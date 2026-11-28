@@ -769,31 +769,33 @@ test("durable attachment migration moves the context record to the conversation 
   assert.equal(values.has(contextKey), true);
 });
 
-test("a durable start that the server confirms missing rejects as not executed", async (t) => {
+test("durable start reconciliation confirms rejection or subscribes from the confirmed cursor", async (t) => {
   const { ExecutionSession, ExecutionStartRejectedError } = await import("./execution-session.ts");
   let missing = true;
-  const connection = {
-    state: HubConnectionState.Disconnected,
-    on() {},
-    onclose() {},
-    onreconnecting() {},
-    onreconnected() {},
-    async start() {
-      connection.state = HubConnectionState.Connected;
-    },
-    async stop() {
-      connection.state = HubConnectionState.Disconnected;
-    },
-    async invoke(method: string, command?: { type: string }) {
-      if (method === "GetExecutionProvider") return "Distributed";
-      if (command?.type === "ExecCommand") throw new Error("HubException: 4090021: busy");
-      if (command?.type === "SubscribeTurnCommand") {
-        if (missing) throw new Error("HubException: 4040011: Durable execution was not found.");
-        throw new Error("temporary transport failure");
+  const connections = replaceExecutionHub(t, {
+    provider: "Distributed",
+    onInvoke({ method, args }, connection) {
+      if (method !== "DispatchCommand") return;
+      const command = args[0] as { type: string; turnId: string };
+      if (command.type === "ExecCommand") {
+        if (missing) throw new Error("HubException: 4090021: busy");
+        connection.receive({
+          messageId: "turn-start",
+          role: "system",
+          contents: [],
+          additionalProperties: {
+            type: "agw-turn-start",
+            turnId: command.turnId,
+            turnSequence: 1,
+            streamingScopeId: command.turnId,
+          },
+        });
+        throw new Error("start acknowledgement lost");
       }
+      if (command.type === "SubscribeTurnCommand" && missing)
+        throw new Error("HubException: 4040011: Durable execution was not found.");
     },
-  };
-  t.mock.method(HubConnectionBuilder.prototype, "build", () => connection as never);
+  });
   const session = new ExecutionSession(
     { onMessage() {} },
     { baseUrl: "https://agw.test", token: null, attachmentStore: null },
@@ -811,11 +813,12 @@ test("a durable start that the server confirms missing rejects as not executed",
     assert.equal(session.hasRunningTurn(), false);
 
     missing = false;
-    await assert.rejects(session.execute({ ...request, turnId: "turn-2" }), (error) => {
-      assert.ok(!(error instanceof ExecutionStartRejectedError));
-      return true;
-    });
+    await session.execute({ ...request, turnId: "turn-2" });
     assert.equal(session.hasRunningTurn(), true);
+    assert.deepEqual(
+      connections[0]!.commands("SubscribeTurnCommand").map((command) => command.cursor),
+      [undefined, "1"],
+    );
   } finally {
     await session.dispose();
   }
@@ -845,7 +848,7 @@ async function createDurableNodeRecoverySession(
 ) {
   const { ExecutionSession, getDurableExecutionStorageKey } =
     await import("./execution-session.ts");
-  const events: ("SubscribeTurnCommand" | ExecutionStatusEvent)[] = [];
+  const events: (string | ExecutionStatusEvent)[] = [];
   const connections = replaceExecutionHub(t, {
     provider: "Distributed",
     onInvoke({ method, args }) {
@@ -866,7 +869,11 @@ async function createDurableNodeRecoverySession(
     ],
   ]);
   const session = new ExecutionSession(
-    { onMessage() {}, onStatus: (status) => events.push(status) },
+    {
+      onMessage() {},
+      onStatus: (status) => events.push(status),
+      onTurnRestoring: (turnId) => events.push(`TurnRestoring:${turnId}`),
+    },
     {
       ...runtime,
       attachmentStore: {
@@ -889,7 +896,7 @@ test("durable restore with a cursor delivers the node snapshot before resubscrib
 
   await session.configure(recoverySetting);
 
-  assert.deepEqual(events, [nodeSnapshotEvent, "SubscribeTurnCommand"]);
+  assert.deepEqual(events, ["TurnRestoring:turn-1", nodeSnapshotEvent, "SubscribeTurnCommand"]);
   const calls = connections[0]!.invocations;
   const snapshotIndex = calls.findIndex(({ method }) => method === "GetAgentflowNodeStatuses");
   assert.deepEqual(calls[snapshotIndex]?.args, ["project-1", "conversation-1", "turn-1"]);
@@ -914,10 +921,10 @@ test("durable restore ignores a snapshot of another turn", async (t) => {
   assert.ok(
     connections[0]!.invocations.some(({ method }) => method === "GetAgentflowNodeStatuses"),
   );
-  assert.deepEqual(events, ["SubscribeTurnCommand"]);
+  assert.deepEqual(events, ["TurnRestoring:turn-1", "SubscribeTurnCommand"]);
 });
 
-test("durable restore without a cursor does not read node statuses", async (t) => {
+test("durable restore without a cursor relies on replay for the turn start and node statuses", async (t) => {
   const { session, connections, events } = await createDurableNodeRecoverySession(
     t,
     null,
@@ -937,7 +944,7 @@ test("a malformed node snapshot fails the restore", async (t) => {
   const { session, events } = await createDurableNodeRecoverySession(t, "9", { turnId: "turn-1" });
 
   await assert.rejects(session.configure(recoverySetting), TypeError);
-  assert.deepEqual(events, []);
+  assert.deepEqual(events, ["TurnRestoring:turn-1"]);
 });
 
 test("in-process recovery delivers a node snapshot on every active poll", async (t) => {

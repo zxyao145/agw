@@ -157,6 +157,7 @@ public sealed class AgentflowTurnExecutor
         var run = new WorkflowRunState();
         await using (workflowLease)
         {
+            yield return AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset);
             await foreach (
                 var message in TurnHistory
                     .ObserveAsync(
@@ -322,6 +323,10 @@ public sealed class AgentflowTurnExecutor
                 {
                     case AgentflowInputEvent inputEvent:
                         yield return inputEvent.Message;
+                        break;
+
+                    case AgentflowTodoEvent todoEvent:
+                        yield return todoEvent.Message;
                         break;
 
                     case ExecutorInvokedEvent invoke:
@@ -586,6 +591,7 @@ public sealed class AgentflowTurnExecutor
                                         "Agentflow checkpoint was not persisted."
                                     ),
                             };
+                            yield return AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset);
                             yield break;
                         }
 

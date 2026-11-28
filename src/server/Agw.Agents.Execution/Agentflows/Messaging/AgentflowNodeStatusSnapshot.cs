@@ -1,5 +1,9 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Agw.Agents.Execution.Turns;
 using Agw.Shared.Exceptions;
+using Agw.Shared.Utils;
 
 namespace Agw.Agents.Execution.Agentflows.Messaging;
 
@@ -26,6 +30,9 @@ public sealed record AgentflowNodeStatusSnapshot
     public Guid AgentflowId { get; }
     public int AgentflowRevision { get; }
     public IReadOnlyList<AgentflowNodeStatusEntry> Statuses { get; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentflowTodoSnapshot? Todo { get; init; }
 }
 
 public sealed record AgentflowNodeStatusEntry(string NodeId, string Status, string? InteractionId);
@@ -55,13 +62,84 @@ internal static class AgentflowNodeStatusSnapshotReader
             );
         var revision = ReadRevision(start);
         var statuses = new List<AgentflowNodeStatusEntry>();
+        OrderedDictionary<string, AgentflowTodoRun> activeRuns = new(StringComparer.Ordinal);
+        long? todoSequence = null;
         while (entries.MoveNext())
         {
             var message = entries.Current;
-            if (AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowNodeStatus)
-                statuses.Add(ReadStatus(message));
+            switch (AgwMessageClassifier.GetMessageType(message))
+            {
+                case AgwMessageTypes.TurnFinished:
+                    return null;
+                case AgwMessageTypes.AgentflowNodeStatus:
+                    statuses.Add(ReadStatus(message));
+                    break;
+                case AgwMessageTypes.AgentflowTodo:
+                    todoSequence = ReadTodoSequence(message);
+                    ApplyTodo(message, activeRuns);
+                    break;
+            }
         }
-        return new AgentflowNodeStatusSnapshot(turnId, agentflowId, revision, statuses);
+        return new AgentflowNodeStatusSnapshot(turnId, agentflowId, revision, statuses)
+        {
+            Todo = todoSequence is { } sequence ? new AgentflowTodoSnapshot(sequence, [.. activeRuns.Values]) : null,
+        };
+    }
+
+    private static void ApplyTodo(AgwMessage message, OrderedDictionary<string, AgentflowTodoRun> activeRuns)
+    {
+        var phase = ReadProperty(message, AgentflowTodoMessages.PhaseKey);
+        if (phase == AgentflowTodoMessages.Reset)
+        {
+            activeRuns.Clear();
+            return;
+        }
+
+        var runId = ReadProperty(message, AgentflowTodoMessages.RunIdKey);
+        if (string.IsNullOrWhiteSpace(runId))
+            throw new AgwException(ErrorCodes.AgentExecutionFailed, "Todo event is missing the run ID.");
+
+        switch (phase)
+        {
+            case AgentflowTodoMessages.Started:
+                var source = ReadTodoProperty<AgentflowTodoSource>(message, AgentflowTodoMessages.SourceKey);
+                activeRuns.TryAdd(runId, new AgentflowTodoRun(runId, source, []));
+                break;
+            case AgentflowTodoMessages.Updated:
+                if (activeRuns.TryGetValue(runId, out var run))
+                {
+                    var items = ReadTodoProperty<IReadOnlyList<AgentflowTodoItem>>(
+                        message,
+                        AgentflowTodoMessages.ItemsKey
+                    );
+                    activeRuns[runId] = run with { Items = items };
+                }
+                break;
+            case AgentflowTodoMessages.Ended:
+                activeRuns.Remove(runId);
+                break;
+            default:
+                throw new AgwException(ErrorCodes.AgentExecutionFailed, "Todo event has an invalid phase.");
+        }
+    }
+
+    private static long ReadTodoSequence(AgwMessage message) =>
+        long.TryParse(
+            ReadProperty(message, TurnMessageFactory.TurnSequenceKey),
+            CultureInfo.InvariantCulture,
+            out var sequence
+        )
+        && sequence > 0
+            ? sequence
+            : throw new AgwException(ErrorCodes.AgentExecutionFailed, "Todo event is missing the turn sequence.");
+
+    private static T ReadTodoProperty<T>(AgwMessage message, string key)
+        where T : class
+    {
+        if (message.AdditionalProperties?.TryGetValue(key, out var value) != true)
+            throw new AgwException(ErrorCodes.AgentExecutionFailed, $"Todo event is missing the '{key}' property.");
+        return (value is JsonElement json ? JsonUtil.Deserialize<T>(json.GetRawText()) : value as T)
+            ?? throw new AgwException(ErrorCodes.AgentExecutionFailed, $"Todo event has an invalid '{key}' property.");
     }
 
     private static int ReadRevision(AgwMessage start)

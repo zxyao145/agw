@@ -211,7 +211,12 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             .ReadByTypesAsync(
                 services.GetRequiredService<IAgentsDbContext>(),
                 turnId,
-                [AgwMessageTypes.TurnStart, AgwMessageTypes.AgentflowNodeStatus],
+                [
+                    AgwMessageTypes.TurnStart,
+                    AgwMessageTypes.AgentflowNodeStatus,
+                    AgwMessageTypes.AgentflowTodo,
+                    AgwMessageTypes.TurnFinished,
+                ],
                 cancellationToken
             )
             .ConfigureAwait(false);

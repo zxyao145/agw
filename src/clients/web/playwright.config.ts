@@ -13,11 +13,13 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "pnpm exec next dev --port 3101 --hostname 127.0.0.1 --webpack",
-    env: { AGW_E2E: "1" },
-    url: "http://127.0.0.1:3101/agentflows",
+    command:
+      "pnpm exec next build && pnpm exec serve .next-e2e --listen tcp://127.0.0.1:3101 --no-request-logging",
+    env: { NEXT_OUTPUT_MODE: "export", AGW_E2E: "1" },
+    url: "http://127.0.0.1:3101/agentflows/",
     reuseExistingServer: false,
-    timeout: 240_000,
+    timeout: 600_000,
+    stdout: "pipe",
   },
   projects: [
     {

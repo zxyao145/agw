@@ -11,3 +11,11 @@ Stage the original input before forwarding transient memory-enriched messages. [
 ## Workflow checkpoint restore
 
 Send the startup `TurnToken` only for a fresh run. A restored MAF checkpoint already contains pending work; another token can replay entry nodes. Verify Agent invocation counts and checkpoint occurrences, not only output counts. The shared rule is documented in the [Execution README](../src/server/Agw.Agents.Execution/README.md#agentflow-runtime-协作边界).
+
+## xUnit v3 test filters
+
+Run `dotnet test --project <test-project> --filter-class "<class-pattern>"` and `dotnet test --project <test-project> --filter-method "<method-pattern>"` as separate commands. Combining the class and method filters returned `Zero tests ran` with exit code 8 on the local Microsoft.Testing.Platform runner.
+
+## Agentflow node status cleanup
+
+Use `ExecutionSessionManager.finishAgentflowNodeRun` when an execution session needs to clear running nodes, pending interactions, and active members. The shared update path preserves completed and failed node statuses and notifies listeners when an attached session changes. See [ExecutionSessionManager](../src/clients/packages/chat-runtime/src/execution-session-manager.ts).

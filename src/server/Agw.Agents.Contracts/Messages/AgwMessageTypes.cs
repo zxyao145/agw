@@ -14,6 +14,7 @@ public static class AgwMessageTypes
     public const string SteerReturned = "steer-returned";
     public const string AgentflowCheckpoint = "agentflow-checkpoint";
     public const string AgentflowNodeStatus = "agentflow-node-status";
+    public const string AgentflowTodo = "agentflow-todo";
     public const string HumanGateRejected = "human-gate-rejected";
     public const string HumanGateUnavailable = "human-gate-unavailable";
     public const string ToolApprovalUnavailable = "tool-approval-unavailable";

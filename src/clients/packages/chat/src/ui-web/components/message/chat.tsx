@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import {
   buildConversationRenderModel,
   EMPTY_AGENTFLOW_NODE_RUN_STATE,
-  getCurrentTurnTodoItems,
+  getAgentflowTodoItems,
   getUnloadedWorkSummaryKeys,
   prepareConversationHistory,
   updateAutoScrollState,
@@ -557,6 +557,14 @@ export function Chat({
   const nodeRun = queueKey
     ? executionSessionManager.getAgentflowNodeRun(queueKey)
     : EMPTY_AGENTFLOW_NODE_RUN_STATE;
+  React.useSyncExternalStore(
+    executionSessionManager.subscribeTodoStateChanges,
+    executionSessionManager.getTodoStateVersion,
+    executionSessionManager.getTodoStateVersion,
+  );
+  const agentflowTodoState = queueKey
+    ? executionSessionManager.getAgentflowTodoState(queueKey)
+    : null;
   const agentflows = useAgentflowsQuery(
     target?.type === "agentflow" || nodeRun.agentflowId !== null,
   );
@@ -599,7 +607,12 @@ export function Chat({
   const shouldAutoLoadOlderMessages =
     unloadedWorkSummaryKeys.length === 0 ||
     unloadedWorkSummaryKeys.some((key) => expandedWorkSummaryKeys.has(key));
-  const currentTurnTodos = React.useMemo(() => getCurrentTurnTodoItems(messages), [messages]);
+  const currentTurnTodos =
+    nodeRun.turnActive && nodeRun.agentflowId !== null
+      ? getAgentflowTodoItems(agentflowTodoState)
+      : queueKey
+        ? executionSessionManager.getStandaloneTodoItems(queueKey)
+        : [];
   const latestAvailableCheckpoint = React.useMemo(
     () =>
       checkpointAvailability
@@ -2192,7 +2205,7 @@ export function Chat({
           </div>
 
           {/* usage 等 panel */}
-          {renderItems.length > 0 || asideAgentflow ? (
+          {renderItems.length > 0 || currentTurnTodos.length > 0 || asideAgentflow ? (
             <ChatAside
               usage={conversationUsage}
               todos={currentTurnTodos}

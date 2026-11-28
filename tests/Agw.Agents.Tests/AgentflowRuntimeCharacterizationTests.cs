@@ -329,7 +329,7 @@ public partial class AgentflowTurnExecutorTests
             sink.Messages.Where(message => message.Contents.Count > 0).Select(MessageShape)
         );
         Assert.All(
-            sink.Messages.Where(message => message.Contents.Count == 0 && !IsNodeStatus(message)),
+            sink.Messages.Where(message => message.Contents.Count == 0 && !IsAgentflowExecutionStatus(message)),
             message => Assert.Equal(AiRole.Assistant, message.Role)
         );
         Assert.DoesNotContain(
@@ -742,17 +742,18 @@ public partial class AgentflowTurnExecutorTests
     }
 
     private static IEnumerable<string> ConversationShapes(IEnumerable<AgwMessage> messages) =>
-        messages.Where(message => !IsNodeStatus(message)).Select(MessageShape);
+        messages.Where(message => !IsAgentflowExecutionStatus(message)).Select(MessageShape);
 
-    private static bool IsNodeStatus(AgwMessage message) =>
-        message.AdditionalProperties?.TryGetValue("type", out var type) == true
-        && Equals(type, AgwMessageTypes.AgentflowNodeStatus);
+    private static bool IsAgentflowExecutionStatus(AgwMessage message) =>
+        AgwMessageClassifier.GetMessageType(message)
+            is AgwMessageTypes.AgentflowNodeStatus
+                or AgwMessageTypes.AgentflowTodo;
 
     private static async Task<bool> MoveNextConversationMessageAsync(IAsyncEnumerator<AgwMessage> enumerator)
     {
         while (await enumerator.MoveNextAsync())
         {
-            if (!IsNodeStatus(enumerator.Current))
+            if (!IsAgentflowExecutionStatus(enumerator.Current))
                 return true;
         }
 

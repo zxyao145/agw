@@ -159,9 +159,9 @@ public sealed class ExecutionWorkspaceAuthorizationTests
         CancellationToken token
     )
     {
-        var first = await sink.NodeStartedOrFinished.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        var first = await sink.RunStartedOrTurnFinished.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
         Assert.True(
-            AgwMessageClassifier.GetMessageType(first) == AgwMessageTypes.AgentflowNodeStatus,
+            AgwMessageClassifier.GetMessageType(first) == AgwMessageTypes.AgentflowTodo,
             JsonUtil.Serialize(sink.Messages.ToArray())
         );
         var snapshot = await ReadNodeStatusSnapshotAsync(registry, seed, UserId, token);
@@ -170,7 +170,21 @@ public sealed class ExecutionWorkspaceAuthorizationTests
         Assert.Equal(turnId, snapshot.TurnId);
         Assert.Equal(agentflowId, snapshot.AgentflowId);
         Assert.Equal(1, snapshot.AgentflowRevision);
+        Assert.NotNull(snapshot.Todo);
+        Assert.Equal(first.AdditionalProperties![TurnMessageFactory.TurnSequenceKey], snapshot.Todo.ThroughSequence);
+        var run = Assert.Single(snapshot.Todo.ActiveRuns);
+        Assert.Equal(new AgentflowTodoSource("agent", "agent"), run.Source);
+        Assert.Empty(run.Items);
         Assert.Null(await ReadNodeStatusSnapshotAsync(registry, seed, ForeignUserId, token));
+        Assert.Null(
+            await registry.GetInProcessAgentflowNodeStatusesAsync(
+                seed.Project.Id,
+                Guid.CreateVersion7(),
+                UserId,
+                "reloaded",
+                token
+            )
+        );
         Assert.Contains(
             snapshot.Statuses,
             status => status.NodeId == "input" && status.Status == AgwAgentflowNodeStatus.Running
@@ -195,7 +209,7 @@ public sealed class ExecutionWorkspaceAuthorizationTests
     {
         public ConcurrentQueue<AgwMessage> Messages { get; } = new();
 
-        public TaskCompletionSource<AgwMessage> NodeStartedOrFinished { get; } =
+        public TaskCompletionSource<AgwMessage> RunStartedOrTurnFinished { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public TaskCompletionSource Continue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -204,12 +218,13 @@ public sealed class ExecutionWorkspaceAuthorizationTests
         {
             Messages.Enqueue(message);
             if (
-                AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowNodeStatus
-                && NodeStartedOrFinished.TrySetResult(message)
+                AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowTodo
+                && Equals(message.AdditionalProperties![AgentflowTodoMessages.PhaseKey], AgentflowTodoMessages.Started)
+                && RunStartedOrTurnFinished.TrySetResult(message)
             )
                 await Continue.Task.WaitAsync(cancellationToken);
             else if (AgwMessageClassifier.IsTurnFinished(message))
-                NodeStartedOrFinished.TrySetResult(message);
+                RunStartedOrTurnFinished.TrySetResult(message);
         }
     }
 

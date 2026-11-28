@@ -37,7 +37,9 @@ public partial class AgentflowTurnExecutorTests
             )
         );
 
-        var snapshot = AgentflowNodeStatusSnapshotReader.Read([start, .. output]);
+        var snapshot = AgentflowNodeStatusSnapshotReader.Read(
+            output.Prepend(start).Select((message, index) => TurnBroadcast.Stamp(message, turnId, index + 1L))
+        );
 
         Assert.NotNull(snapshot);
         Assert.Equal(turnId, snapshot.TurnId);

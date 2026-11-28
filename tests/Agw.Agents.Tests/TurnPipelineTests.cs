@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Turns;
 
@@ -71,6 +72,21 @@ public class TurnPipelineTests
 
         Assert.Equal(
             [AgwMessageTypes.AgentflowCheckpoint, null, AgwMessageTypes.TurnFinished],
+            sink.Messages.Select(GetType)
+        );
+    }
+
+    [Fact]
+    public async Task RunAsync_NonStreaming_BuffersAgentflowTodoInOutputOrder()
+    {
+        var sink = new CapturingSink();
+        var content = CreateMessage("content");
+        var todo = AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset);
+
+        await RunAsync(ToStream(content, todo, TestContext.Current.CancellationToken), false, sink);
+
+        Assert.Equal(
+            [null, AgwMessageTypes.AgentflowTodo, AgwMessageTypes.TurnFinished],
             sink.Messages.Select(GetType)
         );
     }

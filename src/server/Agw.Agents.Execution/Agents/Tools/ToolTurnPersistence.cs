@@ -52,6 +52,7 @@ internal sealed class ToolTurnPersistence
         var messages = _responseMessages
             .Where(ToolStateSnapshots.RequiresSeparatePersistence)
             .Concat(_stateSnapshots)
+            .Select(ToolStateSnapshots.WithoutTodoSidebarItems)
             .ToList();
         await _persistAsync(messages, cancellationToken).ConfigureAwait(false);
         return _stateSnapshots;
