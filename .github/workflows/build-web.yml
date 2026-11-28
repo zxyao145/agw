@@ -54,8 +54,16 @@ jobs:
           pnpm --filter @agw/chat test:server-images
           pnpm --filter @agw/web test:e2e:export
       - name: Test Web end to end
+        id: web-e2e
         if: matrix.suite != 'components'
         run: >-
           pnpm --filter @agw/web test:e2e
           ${{ matrix.suite == 'agentflow' && '--grep' || '--grep-invert' }}
           'agentflow-.*\.spec\.ts'
+      - name: Upload failed Web end-to-end results
+        if: failure() && steps.web-e2e.conclusion == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-e2e-${{ matrix.suite }}-attempt-${{ github.run_attempt }}
+          path: src/clients/web/test-results/
+          retention-days: 7
