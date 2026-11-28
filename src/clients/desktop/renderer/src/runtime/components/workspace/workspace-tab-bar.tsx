@@ -153,6 +153,7 @@ type WorkspaceTabBarProps = {
   onPin(tabId: string): void;
   onClose(tabIds: readonly string[]): void;
   onMove(tabId: string, index: number): void;
+  onNewConversation(): void;
 };
 
 function useTabFocus({ tabs, activeTabId, onActivate, onClose }: WorkspaceTabBarProps) {
@@ -388,6 +389,14 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
           focus={focus}
         />
       ))}
+      <ContextMenu>
+        <ContextMenuTrigger className="flex-1" />
+        <ContextMenuContent>
+          <ContextMenuItem className="cursor-pointer" onSelect={props.onNewConversation}>
+            New Conversation
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
     </div>
   );
 }

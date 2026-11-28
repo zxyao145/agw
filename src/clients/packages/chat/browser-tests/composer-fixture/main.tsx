@@ -4,6 +4,7 @@ import { createUserMessage } from "@agw/chat-core";
 import { EMPTY_EXECUTION_QUEUE, type AgentMode, type PermissionMode } from "@agw/chat-runtime";
 import { ChatInputQueue } from "../../src/ui-web/components/message/chat-input-queue";
 import { ChatInputToolbar } from "../../src/ui-web/components/message/chat-input-toolbar";
+import { FloatingChatPanel } from "../../src/ui-web/components/message/floating-chat-panel";
 import { UserInput } from "../../src/ui-web/components/message/user-input";
 
 const fixture = { submissions: [] as string[], queueEdits: [] as string[] };
@@ -136,8 +137,34 @@ function ComposerFixture() {
   );
 }
 
+function FloatingChatFixture() {
+  const [visible, setVisible] = React.useState(true);
+  return (
+    <div
+      data-testid="floating-chat-workspace"
+      className="relative flex min-h-0 w-screen flex-1 self-center"
+    >
+      <aside data-testid="workspace-sidebar" className="w-64 shrink-0 border-r">
+        <button type="button" className="cursor-pointer" onClick={() => setVisible(true)}>
+          Open chat
+        </button>
+      </aside>
+      <main className="relative min-w-0 flex-1 overflow-hidden" />
+      <FloatingChatPanel mode={visible ? "floating" : "hidden"} onClose={() => setVisible(false)}>
+        <ComposerFixture />
+      </FloatingChatPanel>
+    </div>
+  );
+}
+
 Object.assign(window, { composerFixture: fixture });
-createRoot(document.getElementById("root")!).render(<ComposerFixture />);
+createRoot(document.getElementById("root")!).render(
+  new URLSearchParams(location.search).has("floating") ? (
+    <FloatingChatFixture />
+  ) : (
+    <ComposerFixture />
+  ),
+);
 
 declare global {
   interface Window {

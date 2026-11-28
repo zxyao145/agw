@@ -96,10 +96,11 @@ export function ChatInputQueue({
             ) : (
               <div className="flex items-center gap-2 px-3">
                 <div className="min-w-0 flex-1">
-                  <p className="line-clamp-2 break-words whitespace-pre-wrap">
-                    {item.text.trim() || (
-                      <span className="text-muted-foreground">Code comments only</span>
-                    )}
+                  <p className="line-clamp-2 break-words whitespace-pre-wrap empty:hidden">
+                    {item.text.trim() ||
+                      (item.attachments.length === 0 && (
+                        <span className="text-muted-foreground">Code comments only</span>
+                      ))}
                   </p>
                   <QueueItemDetails item={item} />
                 </div>
@@ -159,10 +160,11 @@ function SteeringSection({ steers }: { steers: readonly SteerRecord[] }) {
             data-status={steer.status}
           >
             <div className="min-w-0 flex-1">
-              <p className="line-clamp-2 break-words whitespace-pre-wrap">
-                {steer.submission.text.trim() || (
-                  <span className="text-muted-foreground">Code comments only</span>
-                )}
+              <p className="line-clamp-2 break-words whitespace-pre-wrap empty:hidden">
+                {steer.submission.text.trim() ||
+                  (steer.submission.attachments.length === 0 && (
+                    <span className="text-muted-foreground">Code comments only</span>
+                  ))}
               </p>
               <QueueItemDetails item={steer.submission} />
             </div>

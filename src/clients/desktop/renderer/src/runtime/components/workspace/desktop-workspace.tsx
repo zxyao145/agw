@@ -52,6 +52,7 @@ import {
   type WorkspaceTabsSnapshot,
 } from "../../extensions/workspace-tabs-store";
 import type { ChatSelection, DesktopChatActions } from "./chat-tab-panel";
+import { DesktopFloatingChat } from "./desktop-floating-chat";
 import { LeftSidebar } from "./left-sidebar";
 import { MainWorkspace, type MainWorkspaceProps } from "./main-workspace";
 import { Ribbon } from "./ribbon";
@@ -521,11 +522,15 @@ function useWorkspaceLayout({
   const { currentTabs, getGroup } = useWorkspaceTabGroup(host, tabs, serverId, selectedProjectId);
   const { group } = currentTabs;
   const activeTab = activeTabOf(group);
-  const { session } = workspaceChatState(
+  const floatingOpen = snapshot.floatingChat?.open === true;
+  const { session, floatingAllowed } = workspaceChatState(
     group,
     layout.fullWorkspaceViewId,
-    snapshot.floatingChat?.open === true,
+    floatingOpen,
   );
+  React.useEffect(() => {
+    if (!floatingAllowed && floatingOpen) host.closeFloatingChat();
+  }, [host, floatingAllowed, floatingOpen]);
   const onChatSelection = useWorkspaceSelection(host, project, serverId, session?.id ?? null);
   useWorkspaceLinks(host, serverId, selectedProjectId, group !== null);
   useWorkspaceCommands(host, desktopBridge);
@@ -540,22 +545,46 @@ function useWorkspaceLayout({
     snapshot,
     workspaceLayout: layout,
     tabs: currentTabs,
+    floatingAllowed,
     ...fileViewerDefaults,
     getChatActions: createChatActions(host, registry, selectedProjectId),
     onChatSelection,
   };
   const activeMainViewId =
     layout.fullWorkspaceViewId ?? (activeTab ? activeViewIdOf(activeTab) : null);
-  return { main, getGroup, registry, serverId, desktopBridge, isReconnecting, activeMainViewId };
+  return {
+    main,
+    getGroup,
+    registry,
+    serverId,
+    desktopBridge,
+    isReconnecting,
+    activeMainViewId,
+    floatingVisible: floatingAllowed && floatingOpen,
+  };
 }
 
 function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHostState }) {
-  const { main, getGroup, registry, serverId, desktopBridge, isReconnecting, activeMainViewId } =
-    useWorkspaceLayout(props);
+  const {
+    main,
+    getGroup,
+    registry,
+    serverId,
+    desktopBridge,
+    isReconnecting,
+    activeMainViewId,
+    floatingVisible,
+  } = useWorkspaceLayout(props);
+  const { scope, group } = main.tabs;
+  const floatingChat = group?.floatingChat;
   const { sidebarVisible, activeSidebarViewId } = props.state.layout;
   const unreadNotificationCount = useNotificationsUnreadCount();
   return (
-    <div className="flex h-full min-h-0 w-full" inert={isReconnecting} aria-hidden={isReconnecting}>
+    <div
+      className="relative flex h-full min-h-0 w-full"
+      inert={isReconnecting}
+      aria-hidden={isReconnecting}
+    >
       <NotificationsLiveSync desktopBridge={desktopBridge} serverId={serverId} />
       <Ribbon
         entries={registry.ribbon}
@@ -567,7 +596,7 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
       />
       <ColResizeSplit>
         {sidebarVisible ? (
-          <ColResizeSplit.Left defaultPanelWidth={320} minWidth={268} maxWidth={420}>
+          <ColResizeSplit.Left defaultPanelWidth={320}>
             <DesktopWorkspaceSidebar
               main={main}
               getGroup={getGroup}
@@ -580,6 +609,17 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
           <MainWorkspace {...main} />
         </ColResizeSplit.Right>
       </ColResizeSplit>
+      {scope && floatingChat ? (
+        <DesktopFloatingChat
+          key={JSON.stringify([scope.serverId, scope.projectId])}
+          host={main.host}
+          snapshot={main.snapshot}
+          floatingChat={floatingChat}
+          visible={floatingVisible}
+          {...main.getChatActions(floatingChat.conversationId)}
+          onSelectionChange={(selection) => main.onChatSelection(floatingChat.draftId, selection)}
+        />
+      ) : null}
     </div>
   );
 }
