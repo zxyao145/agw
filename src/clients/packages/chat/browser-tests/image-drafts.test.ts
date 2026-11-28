@@ -217,6 +217,36 @@ test("submission acceptance clears only submitted images and rejection keeps the
   assert.deepEqual(await names(page), ["next.png"]);
 });
 
+test("an image alone can be sent, queued, or used to steer", async (t) => {
+  const { page } = await openFixture(t);
+  const cases = [
+    { isExecuting: false, preferredSubmitMode: "queue", button: "Send message" },
+    { isExecuting: true, preferredSubmitMode: "queue", button: "Queue message" },
+    { isExecuting: true, preferredSubmitMode: "steer", button: "Steer running task" },
+  ] as const;
+
+  for (const { button, ...selection } of cases) {
+    await select(page, selection);
+    await paste(page, "send.png");
+    const submit = page.getByRole("button", { name: button, exact: true });
+    assert.equal(await submit.isEnabled(), true, button);
+    await submit.click();
+    await ready(page);
+    assert.deepEqual(await names(page), []);
+  }
+
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.imageDraftFixture.submissions.map(({ text, images, mode }) => [
+        text,
+        images.map((image) => image.name),
+        mode,
+      ]),
+    ),
+    cases.map(({ preferredSubmitMode }) => ["", ["send.png"], preferredSubmitMode]),
+  );
+});
+
 test("expanded input preserves pasted images through collapse and submission", async (t) => {
   const { page } = await openFixture(t);
   await paste(page, "before.png");

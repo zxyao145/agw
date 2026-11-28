@@ -15,13 +15,8 @@ import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-s
 import { BUILT_IN_VIEWS, tabIdOfInstance } from "../../extensions/workspace-ids";
 import type { WorkspaceLayoutState } from "../../extensions/workspace-layout-store";
 import { activeViewIdOf, type TabGroup, type WorkspaceTab } from "../../extensions/workspace-tab";
-import {
-  activeTabOf,
-  workspaceChatState,
-  type WorkspaceTabsSnapshot,
-} from "../../extensions/workspace-tabs-store";
+import { activeTabOf, type WorkspaceTabsSnapshot } from "../../extensions/workspace-tabs-store";
 import { ChatTabPanel, type ChatSelection, type DesktopChatActions } from "./chat-tab-panel";
-import { DesktopFloatingChat } from "./desktop-floating-chat";
 import { EmptyWorkspace } from "./empty-workspace";
 import { ExtensionTabView } from "./extension-view";
 import { FileTabPanel } from "./file-tab-panel";
@@ -35,6 +30,7 @@ export type MainWorkspaceProps = {
   snapshot: ExtensionHostSnapshot;
   workspaceLayout: WorkspaceLayoutState;
   tabs: WorkspaceTabsSnapshot;
+  floatingAllowed: boolean;
   fileViewerDefaults: Readonly<Record<string, string>>;
   onSetDefaultFileViewer?: (fileName: string, viewerId: string | null) => void;
   getChatActions(conversationId: string | null): DesktopChatActions;
@@ -213,17 +209,14 @@ function FullWorkspaceView({ workspace }: { workspace: MainWorkspaceProps }) {
 function WorkspacePanels({
   workspace,
   group,
-  floatingVisible,
   tabStripVisible,
 }: {
   workspace: MainWorkspaceProps;
   group: TabGroup;
-  floatingVisible: boolean;
   tabStripVisible: boolean;
 }) {
-  const { host, snapshot, workspaceLayout, onChatSelection, getChatActions } = workspace;
+  const { host, workspaceLayout } = workspace;
   const activeTabId = workspaceLayout.fullWorkspaceViewId === null ? group.activeTabId : null;
-  const { floatingChat } = group;
   return (
     <>
       <TabPanels
@@ -231,14 +224,6 @@ function WorkspacePanels({
         group={group}
         activeTabId={activeTabId}
         tabStripVisible={tabStripVisible}
-      />
-      <DesktopFloatingChat
-        host={host}
-        snapshot={snapshot}
-        floatingChat={floatingChat}
-        visible={floatingVisible}
-        {...getChatActions(floatingChat.conversationId)}
-        onSelectionChange={(selection) => onChatSelection(floatingChat.draftId, selection)}
       />
       {activeTabId === null && workspaceLayout.fullWorkspaceViewId === null ? (
         <EmptyWorkspace onNewConversation={() => host.tabs.openNewConversation()} />
@@ -265,6 +250,7 @@ function WorkspaceTabStrip({
       onPin={(id) => tabs.pin(id)}
       onClose={(ids) => void tabs.close(ids)}
       onMove={(id, index) => tabs.move(id, index)}
+      onNewConversation={() => tabs.openNewConversation()}
     />
   );
 }
@@ -275,15 +261,11 @@ export function MainWorkspace(props: MainWorkspaceProps) {
     snapshot,
     tabs: { scope, group, error },
     workspaceLayout,
+    floatingAllowed,
   } = props;
   const { registry, tabViews } = useTabPresentation(props);
   const fullView = workspaceLayout.fullWorkspaceViewId;
   const activeTab = activeTabOf(group);
-  const floatingOpen = snapshot.floatingChat?.open === true;
-  const { floatingAllowed } = workspaceChatState(group, fullView, floatingOpen);
-  React.useEffect(() => {
-    if (!floatingAllowed && floatingOpen) host.closeFloatingChat();
-  }, [host, floatingAllowed, floatingOpen]);
 
   if (error) throw error;
   const tabStripVisible = fullView === null && tabViews.length > 0;
@@ -312,7 +294,6 @@ export function MainWorkspace(props: MainWorkspaceProps) {
             key={groupKey}
             workspace={props}
             group={group}
-            floatingVisible={floatingAllowed && floatingOpen}
             tabStripVisible={tabStripVisible}
           />
         ) : null}

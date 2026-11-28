@@ -790,7 +790,7 @@ div[role="option"]:hover {
 }
 
 .agw-msg-user {
-  @apply max-w-[80%] rounded-lg bg-(--agw-user-message) px-3 py-3 text-(--agw-user-message-foreground);
+  @apply max-w-[calc(100%-120px)] rounded-lg bg-(--agw-user-message) px-3 py-3 text-(--agw-user-message-foreground);
 }
 
 .agw-msg-user .agw-msg-body > * {

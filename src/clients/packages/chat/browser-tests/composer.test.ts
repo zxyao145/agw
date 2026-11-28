@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { startBrowserFixture, type BrowserFixture } from "@agw/test-harness/browser";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import type {} from "./composer-fixture/main";
 
 let fixture: BrowserFixture;
@@ -384,4 +384,110 @@ test("expanding stays within agw-chat-column and keeps neighboring panels intera
   const collapsed = await dimensions(page);
   assert.equal(collapsed.box.left, expanded.box.left);
   assert.equal(collapsed.box.width, expanded.box.width);
+});
+
+async function openFloatingChat(t: TestContext) {
+  const { page, errors } = await fixture.newPage();
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  await page.goto(`${fixture.origin}?floating`);
+  const panel = page.locator('[data-slot="floating-chat-panel"]');
+  await panel.waitFor();
+  return {
+    page,
+    panel,
+    title: panel.getByRole("group", { name: "Move or resize chat window" }),
+    workspace: page.getByTestId("floating-chat-workspace"),
+  };
+}
+
+async function drag(page: Page, handle: Locator, deltaX: number, deltaY: number) {
+  const handleBounds = await handle.boundingBox();
+  assert.ok(handleBounds);
+  const x = handleBounds.x + handleBounds.width / 2;
+  const y = handleBounds.y + handleBounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + deltaX, y + deltaY, { steps: 3 });
+  await page.mouse.up();
+}
+
+test("the floating chat title moves across the sidebar to both app edges and preserves its draft", async (t) => {
+  const { page, panel, title, workspace } = await openFloatingChat(t);
+  const initial = await panel.boundingBox();
+  const area = await workspace.boundingBox();
+  assert.ok(initial && area);
+  assert.equal(initial.x + initial.width, area.x + area.width);
+  const input = panel.locator("textarea");
+  await input.fill("Keep the floating draft");
+
+  const startX = initial.x + 36;
+  const startY = initial.y + 22;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX - 120, startY + 48);
+  assert.equal(await title.evaluate((element) => getComputedStyle(element).cursor), "move");
+  await page.mouse.up();
+  assert.deepEqual(await panel.boundingBox(), {
+    ...initial,
+    x: initial.x - 120,
+    y: initial.y + 48,
+  });
+
+  await drag(page, title, -1200, 800);
+  const moved = { ...initial, x: area.x, y: area.y + area.height - initial.height };
+  assert.deepEqual(await panel.boundingBox(), moved);
+  const sidebar = await page.getByTestId("workspace-sidebar").boundingBox();
+  assert.ok(sidebar);
+  assert.ok(moved.x < sidebar.x + sidebar.width);
+
+  await drag(page, title, 1200, 0);
+  const atRightEdge = { ...moved, x: area.x + area.width - moved.width };
+  assert.deepEqual(await panel.boundingBox(), atRightEdge);
+  assert.equal(atRightEdge.x + atRightEdge.width, page.viewportSize()?.width);
+
+  await panel.getByRole("button", { name: "Close chat" }).click();
+  await page.getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual(await panel.boundingBox(), atRightEdge);
+  assert.equal(await input.inputValue(), "Keep the floating draft");
+  assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+});
+
+test("floating chat edges and corners resize in place and fit a smaller workspace", async (t) => {
+  const { page, panel, workspace } = await openFloatingChat(t);
+  const initial = await panel.boundingBox();
+  assert.ok(initial);
+  await drag(page, panel.locator('[data-resize-edge="bottom-left"]'), 60, -80);
+  const resized = { ...initial, x: initial.x + 60, width: 420, height: initial.height - 80 };
+  assert.deepEqual(await panel.boundingBox(), resized);
+
+  await drag(page, panel.locator('[data-resize-edge="left"]'), 280, 20);
+  await drag(page, panel.locator('[data-resize-edge="bottom"]'), -20, -400);
+  const minimum = { ...resized, x: initial.x + 160, width: 320, height: 320 };
+  assert.deepEqual(await panel.boundingBox(), minimum);
+
+  await page.setViewportSize({ width: 300, height: 390 });
+  assert.deepEqual(await panel.boundingBox(), await workspace.boundingBox());
+  await page.setViewportSize({ width: 1200, height: 800 });
+  assert.deepEqual(await panel.boundingBox(), minimum);
+});
+
+test("the floating chat title supports keyboard movement and resizing", async (t) => {
+  const { panel, title } = await openFloatingChat(t);
+  const initial = await panel.boundingBox();
+  assert.ok(initial);
+  await title.press("ArrowLeft");
+  await title.press("ArrowDown");
+  await title.press("Shift+ArrowUp");
+  await title.press("Shift+ArrowRight");
+  assert.deepEqual(await panel.boundingBox(), {
+    x: initial.x - 16,
+    y: initial.y + 16,
+    width: initial.width + 16,
+    height: initial.height - 16,
+  });
+  await title.press("Escape");
+  assert.equal(await panel.count(), 0);
 });

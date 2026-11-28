@@ -1322,8 +1322,14 @@ export function Chat({
         return false;
       }
       const submittedFileComments = [...pendingFileComments];
-      if (!isSubmittableInput({ text: value, fileCommentCount: submittedFileComments.length })) {
-        toast.error("Please enter a prompt");
+      if (
+        !isSubmittableInput({
+          text: value,
+          attachments: imageAttachments,
+          fileCommentCount: submittedFileComments.length,
+        })
+      ) {
+        toast.error("Enter a prompt, attach an image, or add code comments before sending.");
         return false;
       }
       if (!projectId) {
