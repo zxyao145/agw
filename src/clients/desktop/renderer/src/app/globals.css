@@ -34,7 +34,9 @@
   background-image: var(--agw-workspace-backdrop);
 }
 
-:root[data-workspace-backdrop] .agw-main-workspace .agw-chat-column {
+:root[data-workspace-backdrop]
+  :is(.agw-main-workspace, [data-slot="floating-chat-panel"])
+  .agw-chat-column {
   --background: var(--card);
   --foreground: var(--card-foreground);
   border-radius: var(--radius-xl);
@@ -47,10 +49,14 @@
 
 /* Chat 列四周留出背景；输入框区域的下边角与卡片一致。Backdrop shows around the Chat column; the composer area's lower
    corners match the card. */
-:root[data-workspace-backdrop] .agw-main-workspace .agw-chat-column-area {
+:root[data-workspace-backdrop]
+  :is(.agw-main-workspace, [data-slot="floating-chat-panel"])
+  .agw-chat-column-area {
   padding: 16px;
 }
 
-:root[data-workspace-backdrop] .agw-main-workspace .agw-chat-composer {
+:root[data-workspace-backdrop]
+  :is(.agw-main-workspace, [data-slot="floating-chat-panel"])
+  .agw-chat-composer {
   border-radius: 0 0 var(--radius-xl) var(--radius-xl);
 }
