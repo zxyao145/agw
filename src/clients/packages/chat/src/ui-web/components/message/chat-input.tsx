@@ -196,7 +196,7 @@ export function ChatInput({
       isExecuting={isExecuting}
       isDisabled={isTransitioning}
       isSubmitDisabled={isImageDraftBusy || Boolean(permissionUnavailable)}
-      canSubmitWithoutText={pendingFileCommentCount > 0}
+      canSubmitWithoutText={imageAttachments.length > 0 || pendingFileCommentCount > 0}
       onExecute={handleExecute}
       onStop={onInterrupt}
       steerAvailability={steerAvailability}

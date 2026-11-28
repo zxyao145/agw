@@ -1180,9 +1180,13 @@ test("queue waits for configuration before sending the first entry", async () =>
   assert.deepEqual(harness.executed.map(harness.text), ["draft"]);
 });
 
-test("queue rejects blank text and image-only input but accepts code comments", async () => {
-  const harness = createQueueHarness();
-  const handle = harness.manager.attach(sessionKey, { onMessage: () => undefined });
+test("queue accepts and edits image-only input, accepts code comments, and rejects empty input", (t) => {
+  const manager = new ExecutionSessionManager(
+    (handlers) =>
+      new ExecutionSession(handlers, { ...getExecutionRuntime(), baseUrl: "http://127.0.0.1" }),
+  );
+  const handle = manager.attach(sessionKey, { onMessage: () => undefined });
+  t.after(() => handle.dispose());
   const image = {
     id: "image-1",
     name: "a.png",
@@ -1192,13 +1196,22 @@ test("queue rejects blank text and image-only input but accepts code comments", 
   };
 
   assert.throws(() => handle.submit(createSubmission("   ")), /Enter a prompt/);
-  assert.throws(
-    () => handle.submit(createSubmission("", { attachments: [image] })),
-    /Enter a prompt/,
-  );
+  assert.equal(handle.submit(createSubmission("", { attachments: [image] })), "queued");
   assert.equal(handle.submit(createSubmission("", { fileCommentCount: 1 })), "queued");
-  assert.equal(handle.submit(createSubmission("look", { attachments: [image] })), "queued");
-  assert.equal(handle.getQueue().items.length, 2);
+  const item = handle.getQueue().items[0]!;
+  handle.updateQueuedItem(item.id, "look");
+  handle.updateQueuedItem(item.id, "");
+  assert.deepEqual(
+    handle.getQueue().items.map(({ text, attachments, fileCommentCount }) => ({
+      text,
+      attachments,
+      fileCommentCount,
+    })),
+    [
+      { text: "", attachments: [image], fileCommentCount: 0 },
+      { text: "", attachments: [], fileCommentCount: 1 },
+    ],
+  );
 });
 
 test("queue edits keep order, images and comments, and wait while the head is edited", async () => {

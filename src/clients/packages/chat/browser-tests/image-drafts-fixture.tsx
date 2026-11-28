@@ -2,7 +2,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Toaster } from "sonner";
-import { EMPTY_EXECUTION_QUEUE } from "@agw/chat-runtime";
+import { EMPTY_EXECUTION_QUEUE, type SubmissionMode } from "@agw/chat-runtime";
 
 import { ChatInput } from "../src/ui-web/components/message/chat-input";
 import {
@@ -20,12 +20,16 @@ type Selection = {
   projectId: string;
   conversationId: string | null;
   persist: boolean;
+  isExecuting: boolean;
+  preferredSubmitMode: SubmissionMode;
 };
 const initialSelection: Selection = {
   serverId: "server-a",
   projectId: "project-a",
   conversationId: "conversation-a",
   persist: true,
+  isExecuting: false,
+  preferredSubmitMode: "queue",
 };
 
 const fixture = {
@@ -35,7 +39,11 @@ const fixture = {
   select: (_selection: Partial<Selection>) => {},
   current: null as ConversationImageDraft | null,
   acceptSubmission: true,
-  submissions: [] as { text: string; images: readonly ChatImageAttachment[] }[],
+  submissions: [] as {
+    text: string;
+    images: readonly ChatImageAttachment[];
+    mode: SubmissionMode;
+  }[],
 };
 
 function createImageFile(name: string, size?: number) {
@@ -53,7 +61,6 @@ function createImageFile(name: string, size?: number) {
 }
 
 const inputProps = {
-  isExecuting: false,
   isTransitioning: false,
   isLoadingHistory: false,
   hasMessages: false,
@@ -103,14 +110,17 @@ function ImageDraftFixture() {
       <ChatInput
         {...inputProps}
         key={JSON.stringify(selection)}
+        isExecuting={selection.isExecuting}
+        preferredSubmitMode={selection.preferredSubmitMode}
+        steerAvailability={{ supported: true }}
         imageAttachments={images.attachments}
         isImageDraftBusy={images.isBusy}
         onAddImages={(files) => void images.draft.add(files).catch(notifyImageDraftError)}
         onRemoveImage={(id) => void images.draft.removeImages([id]).catch(notifyImageDraftError)}
-        onExecute={(value) =>
+        onExecute={(value, _attachments, mode) =>
           images.submit(value, (text, attachments) => {
             if (!fixture.acceptSubmission) return false;
-            fixture.submissions.push({ text, images: attachments });
+            fixture.submissions.push({ text, images: attachments, mode });
             return true;
           })
         }

@@ -318,7 +318,7 @@ export class ExecutionSessionManager {
           throw new Error("Execution session is not available.");
         }
         if (!isSubmittableInput(submission)) {
-          throw new Error("Enter a prompt or add code comments before sending.");
+          throw new Error("Enter a prompt, attach an image, or add code comments before sending.");
         }
         if (attachedEntry.stopping) {
           throw new Error("Please wait for the current execution to stop.");
@@ -349,10 +349,11 @@ export class ExecutionSessionManager {
         if (item.uncertain) {
           throw new Error("This message may have been sent already, so it cannot be edited.");
         }
-        if (!isSubmittableInput({ text, fileCommentCount: item.fileCommentCount })) {
-          throw new Error("Enter a prompt or add code comments before sending.");
+        const updatedItem = { ...item, text };
+        if (!isSubmittableInput(updatedItem)) {
+          throw new Error("Enter a prompt, attach an image, or add code comments before sending.");
         }
-        attachedEntry.queue[index] = { ...item, text };
+        attachedEntry.queue[index] = updatedItem;
         if (attachedEntry.editingItemId === itemId) attachedEntry.editingItemId = null;
         this.emitQueueChange(attachedEntry);
         this.drain(attachedEntry);

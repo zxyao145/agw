@@ -78,9 +78,11 @@ export const EMPTY_EXECUTION_QUEUE: ExecutionQueueSnapshot = Object.freeze({
 export type SubmissionResult = "started" | "queued" | "steering";
 
 /**
- * 可提交的内容：非空白文字，或至少一条代码评论；图片只能与它们一起提交。
- * Submittable content: non-blank text or at least one code comment; images can only go with them.
+ * 可提交的内容包括非空白文字、图片或代码评论。
+ * Submittable content includes non-blank text, images, or code comments.
  */
-export function isSubmittableInput(input: { text: string; fileCommentCount: number }): boolean {
-  return input.text.trim().length > 0 || input.fileCommentCount > 0;
+export function isSubmittableInput(
+  input: Pick<ExecutionSubmission, "text" | "attachments" | "fileCommentCount">,
+): boolean {
+  return input.text.trim().length > 0 || input.attachments.length > 0 || input.fileCommentCount > 0;
 }

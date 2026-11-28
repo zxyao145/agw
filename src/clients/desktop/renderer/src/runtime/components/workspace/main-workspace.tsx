@@ -250,6 +250,7 @@ function WorkspaceTabStrip({
       onPin={(id) => tabs.pin(id)}
       onClose={(ids) => void tabs.close(ids)}
       onMove={(id, index) => tabs.move(id, index)}
+      onNewConversation={() => tabs.openNewConversation()}
     />
   );
 }
