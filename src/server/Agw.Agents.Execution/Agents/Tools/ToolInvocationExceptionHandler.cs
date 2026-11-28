@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -13,10 +16,12 @@ namespace Agw.Agents.Execution.Agents.Tools;
 internal sealed class ToolInvocationExceptionHandler
 {
     private readonly ILogger<ToolInvocationExceptionHandler> _logger;
+    private readonly bool _captureMessageContent;
 
-    public ToolInvocationExceptionHandler(ILogger<ToolInvocationExceptionHandler> logger)
+    public ToolInvocationExceptionHandler(ILogger<ToolInvocationExceptionHandler> logger, bool captureMessageContent)
     {
         _logger = logger;
+        _captureMessageContent = captureMessageContent;
     }
 
     public async ValueTask<object?> InvokeAsync(FunctionInvocationContext context, CancellationToken cancellationToken)
@@ -24,9 +29,32 @@ internal sealed class ToolInvocationExceptionHandler
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
 
+        // 工具 span 以当前 Step span 为父 span，工具执行期间它是 Activity.Current。
+        // The tool span is parented to the current step span and is Activity.Current while the tool runs.
+        var scope = ExecutionScope.Current;
+        using var activity = ExecutionActivities.StartTool(
+            scope?.Telemetry.EnsureStep(scope.StepIndex),
+            context.Function.Name,
+            context.CallContent.CallId,
+            context.Function.Description,
+            scope?.Context.ProjectConversationId.ToString()
+        );
+        if (activity != null)
+        {
+            Activity.Current = activity;
+            if (_captureMessageContent)
+                activity.SetTag(
+                    AgwTelemetry.Attributes.ToolCallArguments,
+                    GenAIMessageSerializer.SerializeValue(context.Arguments)
+                );
+        }
+
         try
         {
-            return await context.Function.InvokeAsync(context.Arguments, cancellationToken).ConfigureAwait(false);
+            var result = await context.Function.InvokeAsync(context.Arguments, cancellationToken).ConfigureAwait(false);
+            if (activity != null && _captureMessageContent)
+                activity.SetTag(AgwTelemetry.Attributes.ToolCallResult, GenAIMessageSerializer.SerializeValue(result));
+            return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

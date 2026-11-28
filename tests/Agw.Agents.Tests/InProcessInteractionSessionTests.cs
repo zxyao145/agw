@@ -1,7 +1,11 @@
+using System.Diagnostics;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Runtimes.InProcess;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
+using Agw.Testing;
 
 namespace Agw.Agents.Tests;
 
@@ -29,6 +33,36 @@ public class InProcessInteractionSessionTests
         Assert.True(decision.Approved);
         Assert.Equal("looks good", decision.ResponseText);
         Assert.False(await session.TrySubmitAsync(decision, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AnsweredWithTelemetry_RecordsRequestedAndAnsweredEvents()
+    {
+        using var root = SpanCapture.StartTestRoot();
+        var telemetry = new ExecutionTelemetry(parent: null, Guid.CreateVersion7().ToString("D"));
+        telemetry.BeginInvocation(root, captureMessageContent: true);
+        var sink = new InteractionTestSink();
+        var session = new InProcessInteractionSession(sink, new InteractionPermissionState(null), telemetry);
+        sink.OnWrite = async (message, token) =>
+            Assert.True(
+                await session.TrySubmitAsync(
+                    InteractionTestData.Decision(InteractionTestData.Read(message), true),
+                    token
+                )
+            );
+        var request = InteractionTestData.Gate("gate");
+
+        await session.ResolveAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [AgwTelemetry.Events.HumanInteractionRequested, AgwTelemetry.Events.HumanInteractionAnswered],
+            root.Events.Select(item => item.Name)
+        );
+        Assert.All(
+            root.Events,
+            item => Assert.Equal([request.InteractionId], EventTag(item, AgwTelemetry.Attributes.InteractionIds))
+        );
+        Assert.Equal(["workflow-gate"], EventTag(root.Events.First(), AgwTelemetry.Attributes.InteractionKinds));
     }
 
     [Fact]
@@ -199,4 +233,7 @@ public class InProcessInteractionSessionTests
         Assert.True(response.Cancelled);
         Assert.Empty(sink.Messages);
     }
+
+    private static string[] EventTag(ActivityEvent item, string key) =>
+        Assert.IsType<string[]>(item.Tags.Single(tag => tag.Key == key).Value);
 }

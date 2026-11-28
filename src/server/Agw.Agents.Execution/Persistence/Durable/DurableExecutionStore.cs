@@ -143,6 +143,7 @@ internal sealed class DurableExecutionStore
                 ExtensionIds = request.ExtensionPins.Select(pin => pin.ExtensionId).Distinct().ToArray(),
                 WorkspaceSnapshot = request.WorkspaceSnapshot,
                 StreamingScopeId = request.Envelope.StreamingScopeId,
+                TraceParent = request.TraceParent,
             }
         );
 

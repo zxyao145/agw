@@ -120,7 +120,7 @@ public sealed class AgentProviderPromptPipelineTests
             Name = "Test Agent",
             ModelId = modelId,
             SystemPrompt = null,
-            OpenTelemetrySourceName = "test-source",
+            CaptureMessageContent = true,
             ChatHistoryProvider = history,
             CompactionProvider = new CompactionProvider(
                 new ContextWindowCompactionStrategy(100_000, 10_000),

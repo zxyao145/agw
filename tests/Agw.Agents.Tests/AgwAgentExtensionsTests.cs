@@ -768,11 +768,11 @@ public sealed class AgwAgentExtensionsTests : IDisposable
 
         Assert.IsType<LoopAgent>(agent);
         Assert.NotNull(agent.GetService<MafApprovalBatchAgent>());
-        Assert.NotNull(agent.GetService<OpenTelemetryAgent>());
+        Assert.Null(agent.GetService<OpenTelemetryAgent>());
     }
 
     [Fact]
-    public void AsAgwAgent_WithoutLoopEvaluator_StillEnablesToolApprovalAndTelemetry()
+    public void AsAgwAgent_WithoutLoopEvaluator_StillEnablesToolApproval()
     {
         var capabilities = AgwAgentTestHost.Capabilities();
 
@@ -784,7 +784,7 @@ public sealed class AgwAgentExtensionsTests : IDisposable
         );
 
         Assert.NotNull(agent.GetService<MafApprovalBatchAgent>());
-        Assert.NotNull(agent.GetService<OpenTelemetryAgent>());
+        Assert.Null(agent.GetService<OpenTelemetryAgent>());
         Assert.Null(agent.GetService<LoopAgent>());
     }
 
@@ -1316,6 +1316,7 @@ public sealed class AgwAgentExtensionsTests : IDisposable
             null,
             null,
             null,
+            ExecutionTestScopes.TelemetryOptions,
             NullLogger<Agw.Agents.Execution.Agents.Turns.AgentTurnExecutor>.Instance
         );
         await foreach (
@@ -1471,7 +1472,7 @@ public sealed class AgwAgentExtensionsTests : IDisposable
             Id = "test-agent",
             Name = "Test agent",
             ModelId = "test-model",
-            OpenTelemetrySourceName = "test-source",
+            CaptureMessageContent = true,
             ChatHistoryProvider = chatHistoryProvider,
             CompactionProvider = compactionProvider,
             MaxOutputTokens = maxOutputTokens,

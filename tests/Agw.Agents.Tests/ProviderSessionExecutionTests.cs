@@ -3,6 +3,7 @@ using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
+using Agw.Testing;
 
 namespace Agw.Agents.Tests;
 
@@ -183,6 +184,74 @@ public sealed class ProviderSessionExecutionTests : IDisposable
         var binding = Assert.Single(await harness.ReadBindingsAsync());
         Assert.True(binding.IsActive);
         Assert.Equal(invocation.SessionId, binding.ProviderSessionId);
+    }
+
+    [Fact(SkipUnless = nameof(CanRunFakeCli), Skip = "The command-line stand-ins are Node scripts with a shebang.")]
+    public async Task StartAsync_PiNewSession_SegmentSpanHasProviderSessionId()
+    {
+        await using var harness = await ProviderSessionExecutionHarness.CreateAsync(EngineKind.Pi);
+        using var capture = new SpanCapture(span => span.OperationName is "turn" or "invoke_agent");
+
+        var turnId = await harness.StartTurnAsync();
+        await harness.WaitIdleAsync();
+        var secondTurnId = await harness.StartTurnAsync();
+        await harness.WaitIdleAsync();
+
+        var sessionId = Assert.Single(harness.Cli.PiInvocations).SessionId;
+        foreach (var id in new[] { turnId, secondTurnId })
+        {
+            var spans = capture
+                .Spans.Where(span => span.GetTagItem("agw.turn.id") as string == id.ToString())
+                .ToArray();
+            var root = Assert.Single(spans, span => span.OperationName == "turn");
+            var segment = Assert.Single(spans, span => span.OperationName == "invoke_agent");
+            Assert.Equal(root.SpanId, segment.ParentSpanId);
+            Assert.Equal(root.TraceId, segment.TraceId);
+            Assert.Equal(sessionId, segment.GetTagItem("agw.session.provider_session_id"));
+        }
+    }
+
+    [Fact(SkipUnless = nameof(CanRunFakeCli), Skip = "The command-line stand-ins are Node scripts with a shebang.")]
+    public async Task CreateAgentflowNodeAgentAsync_PiExternal_InvocationSpanHasProviderSessionId()
+    {
+        await using var harness = await ProviderSessionExecutionHarness.CreateAsync(EngineKind.Pi);
+        var node = await harness.RuntimeFactory.CreateAgentflowNodeAgentAsync(
+            harness.AgentId,
+            harness.ProjectId,
+            harness.ConversationId,
+            environmentVariables: null,
+            deferHumanInteractions: true,
+            TestContext.Current.CancellationToken
+        );
+        Assert.NotNull(node);
+        await using var nodeResource = node.Agent as IAsyncDisposable;
+        var session = await node.Agent.CreateSessionAsync(TestContext.Current.CancellationToken);
+        using var root = SpanCapture.StartTestRoot();
+        var scope = ExecutionTestScopes.Scope(
+            ExecutionTestScopes.Context(
+                projectId: harness.ProjectId,
+                userId: ProviderSessionExecutionHarness.UserId,
+                conversationId: harness.ConversationId
+            )
+        );
+        scope.Telemetry.BeginInvocation(root, captureMessageContent: true);
+
+        using (scope.Push())
+        {
+            await foreach (
+                var _ in node.Agent.RunStreamingAsync(
+                    [new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, "hello")],
+                    session,
+                    cancellationToken: TestContext.Current.CancellationToken
+                )
+            ) { }
+        }
+
+        Assert.Equal(
+            Assert.Single(harness.Cli.PiInvocations).SessionId,
+            root.GetTagItem("agw.session.provider_session_id")
+        );
+        Assert.Empty(await harness.ReadBindingsAsync());
     }
 
     [Fact(SkipUnless = nameof(CanRunFakeCli), Skip = "The command-line stand-ins are Node scripts with a shebang.")]

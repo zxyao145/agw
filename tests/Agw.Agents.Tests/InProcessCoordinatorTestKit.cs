@@ -39,8 +39,19 @@ internal sealed class InProcessCoordinatorTestKit : IAgwFileSystemResolver
     ) =>
         new(
             Runtimes,
-            new AgentTurnExecutor(null, null, null, NullLogger<AgentTurnExecutor>.Instance),
-            new AgentflowTurnExecutor(null!, null!, NullLogger<AgentflowTurnExecutor>.Instance),
+            new AgentTurnExecutor(
+                null,
+                null,
+                null,
+                ExecutionTestScopes.TelemetryOptions,
+                NullLogger<AgentTurnExecutor>.Instance
+            ),
+            new AgentflowTurnExecutor(
+                null!,
+                null!,
+                ExecutionTestScopes.TelemetryOptions,
+                NullLogger<AgentflowTurnExecutor>.Instance
+            ),
             executionContexts,
             this,
             persistence.Services.GetRequiredService<IProjectWorkspaceAccess>(),

@@ -13,14 +13,15 @@ public sealed class ProjectConversationTurnBehavior
     }
 
     /// <summary>
-    /// <para>受理 Turn：Turn 从受理状态开始，起点是受理时对话的下一个序号。</para>
-    /// <para>Accepts the turn: it starts in the accepted state at the conversation's next sequence at acceptance.</para>
+    /// <para>受理 Turn：Turn 从受理状态开始，起点是受理时对话的下一个序号，并记录 Turn 根 span 的 traceparent。</para>
+    /// <para>Accepts the turn: it starts in the accepted state at the conversation's next sequence at acceptance and records the root span's traceparent.</para>
     /// </summary>
-    public void Accept(long firstSequence, DateTimeOffset startedAt)
+    public void Accept(long firstSequence, DateTimeOffset startedAt, string? traceParent)
     {
         _turn.Status = ProjectConversationTurnStatus.Accepted;
         _turn.FirstSequence = firstSequence;
         _turn.StartedAt = startedAt;
+        _turn.TraceParent = traceParent;
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.Outbound;
 using Agw.Shared.Exceptions;
@@ -16,6 +17,7 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
     private readonly InteractionPermissionState _permissions;
     private readonly Action<int>? _pendingCountChanged;
     private readonly bool _allowInteraction;
+    private readonly ExecutionTelemetry? _telemetry;
     private bool _closed;
     public IInteractionRequestRegistry Requests { get; } = new InteractionRequestRegistry();
     internal InteractionPermissionState PermissionState => _permissions;
@@ -26,17 +28,29 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
         Action<int>? pendingCountChanged = null,
         bool allowInteraction = true
     )
-        : this(sink, new InteractionPermissionState(permissionMode), pendingCountChanged, allowInteraction) { }
+        : this(
+            sink,
+            new InteractionPermissionState(permissionMode),
+            telemetry: null,
+            pendingCountChanged,
+            allowInteraction
+        ) { }
 
+    /// <param name="telemetry">
+    /// 绑定本会话的执行作用域的链路追踪状态；External Agent 的交互回调不在执行作用域中运行，所以显式传入。
+    /// The tracing state of the execution scope this session is bound to; External Agent interaction callbacks do not run inside the execution scope, so it is passed explicitly.
+    /// </param>
     internal InProcessInteractionSession(
         IExecutionMessageSink sink,
         InteractionPermissionState permissions,
+        ExecutionTelemetry? telemetry,
         Action<int>? pendingCountChanged = null,
         bool allowInteraction = true
     )
     {
         _sink = sink;
         _permissions = permissions;
+        _telemetry = telemetry;
         _pendingCountChanged = pendingCountChanged;
         _allowInteraction = allowInteraction;
     }
@@ -64,6 +78,7 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
             _pendingCountChanged?.Invoke(_pending.Count);
         }
 
+        _telemetry?.RecordInteractionRequested(request);
         try
         {
             // A response can arrive while WriteAsync is still running.
@@ -74,6 +89,7 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
                 )
                 .ConfigureAwait(false);
             var response = await pending.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _telemetry?.RecordInteractionsAnswered([request.InteractionId]);
             return new InteractionResolution.Resolved(
                 InteractionRules.ValidateAndNormalize(request, response, _permissions.Current)
             );

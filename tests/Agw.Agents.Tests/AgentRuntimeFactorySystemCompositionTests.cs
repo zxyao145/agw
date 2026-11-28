@@ -1113,7 +1113,8 @@ public class AgentRuntimeFactorySystemCompositionTests
             executionContext: null,
             timeProvider: TimeProvider.System,
             generatedToolCatalog: null,
-            executionOptions: Options.Create(new ExecutionRuntimeOptions())
+            executionOptions: Options.Create(new ExecutionRuntimeOptions()),
+            telemetryOptions: ExecutionTestScopes.TelemetryOptions
         );
     }
 

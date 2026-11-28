@@ -257,7 +257,7 @@ public sealed class TurnHistoryAcceptanceTests : IDisposable
             Id = "step-agent",
             Name = "Step agent",
             ModelId = "test-model",
-            OpenTelemetrySourceName = "test-source",
+            CaptureMessageContent = true,
             ChatHistoryProvider = history,
         };
         return HistoryTestFixture.Record(
@@ -278,7 +278,13 @@ public sealed class TurnHistoryAcceptanceTests : IDisposable
 
     private static async Task RunTurnAsync(HistoryTestFixture fixture, HistoryTurn turn, AgentRuntime runtime)
     {
-        var executor = new AgentTurnExecutor(fixture.Store, null, null, NullLogger<AgentTurnExecutor>.Instance);
+        var executor = new AgentTurnExecutor(
+            fixture.Store,
+            null,
+            null,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentTurnExecutor>.Instance
+        );
         var input = new TurnInput(new AgwUserInput { Contents = [new AgwTextContent { Content = "question" }] });
         await foreach (var _ in turn.Scope.RunStreaming(executor.RunAsync(turn.Scope, runtime, input, Token))) { }
     }

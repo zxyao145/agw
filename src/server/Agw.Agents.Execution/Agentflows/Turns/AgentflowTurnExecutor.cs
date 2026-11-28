@@ -5,17 +5,20 @@ using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Workflows;
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
 using Agw.Agents.Execution.Turns;
 using Agw.Projects.Contracts.History;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Extensions;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using static Agw.Agents.Execution.Agentflows.Checkpoints.AgentflowCheckpointSupport;
 using static Agw.Agents.Execution.Agentflows.Messaging.AgentflowMessageMapper;
 
@@ -34,34 +37,77 @@ public sealed class AgentflowTurnExecutor
     private readonly AgentflowRuntimeFactory _runtimeFactory;
     private readonly AgentflowCheckpointSupport _checkpointSupport;
     private readonly IConversationHistoryStore? _historyStore;
+    private readonly bool _captureMessageContent;
     private readonly ILogger<AgentflowTurnExecutor> _logger;
 
     public AgentflowTurnExecutor(
         AgentflowRuntimeFactory runtimeFactory,
         AgentflowCheckpointSupport checkpointSupport,
+        IOptions<AgwTelemetryOptions> telemetryOptions,
         ILogger<AgentflowTurnExecutor> logger,
         IConversationHistoryStore? historyStore = null
     )
     {
         _runtimeFactory = runtimeFactory;
         _checkpointSupport = checkpointSupport;
+        _captureMessageContent = telemetryOptions.Value.CaptureMessageContent;
         _logger = logger;
         _historyStore = historyStore;
     }
 
-    internal async IAsyncEnumerable<AgwMessage> RunAsync(
+    internal IAsyncEnumerable<AgwMessage> RunAsync(
+        ExecutionScope scope,
+        AgentflowRuntime runtime,
+        TurnInput input,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(input);
+        // Agentflow 名称在 PrepareTurnAsync 之后才能读取，Segment span 先以 invoke_workflow 启动。
+        // The Agentflow name is known only after PrepareTurnAsync, so the segment span starts as invoke_workflow.
+        var segment = ExecutionActivities.StartSegment(
+            scope,
+            AgwTelemetry.ParseTraceParent(input.TraceParent),
+            "invoke_workflow",
+            targetName: null,
+            input.SegmentIndex
+        );
+        segment?.SetTag(AgwTelemetry.Attributes.AgentflowId, runtime.AgentflowId.ToString());
+        // WorkflowRunState.CompletedSupersteps 每个 Segment 从 0 开始，Superstep 序号从 1 开始。
+        // WorkflowRunState.CompletedSupersteps starts at 0 in every segment, so superstep indexes start at 1.
+        scope.Telemetry.BeginInvocation(
+            segment,
+            _captureMessageContent,
+            segment == null ? null : new AgentflowSuperstepTracker(segment, firstIndex: 1)
+        );
+        if (input.Resume == null)
+            scope.Telemetry.RecordInvocationInput(input.UserInput);
+        return scope.RunStreaming(
+            ExecutionTelemetry.RunSegment(
+                scope,
+                RunCoreAsync(scope, runtime, input, cancellationToken),
+                cancellationToken
+            )
+        );
+    }
+
+    private async IAsyncEnumerable<AgwMessage> RunCoreAsync(
         ExecutionScope scope,
         AgentflowRuntime runtime,
         TurnInput input,
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
-        ArgumentNullException.ThrowIfNull(scope);
-        ArgumentNullException.ThrowIfNull(runtime);
-        ArgumentNullException.ThrowIfNull(input);
         var resources = await _runtimeFactory
             .PrepareTurnAsync(runtime, scope, input.AgentflowSnapshot, cancellationToken)
             .ConfigureAwait(false);
+        if (scope.Telemetry.InvocationSpan is { } segment)
+        {
+            ExecutionActivities.SetTargetName(segment, "invoke_workflow", resources.Agentflow.Name);
+            segment.SetTag(AgwTelemetry.Attributes.AgentflowRevision, resources.Snapshot.RootRevision);
+        }
         await foreach (
             var message in TurnHistory.RunAsync(
                 scope,
@@ -176,6 +222,7 @@ public sealed class AgentflowTurnExecutor
                 agentflowId,
                 scope.Context.TurnId,
                 resume?.Checkpoint,
+                scope.Telemetry.Supersteps is { } supersteps ? supersteps.OnCheckpointCreated : null,
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -228,7 +275,10 @@ public sealed class AgentflowTurnExecutor
                         var interaction = await resolved.ConfigureAwait(false);
                         if (interaction.Waiting is { } waitingRequest)
                         {
-                            waiting.TryAdd(waitingRequest.InteractionId, waitingRequest);
+                            // 决定来源返回等待边界：请求交给用户，回答在下一个 Segment 恢复时读取。
+                            // The decision source returned a wait boundary: the request goes to the user and its answer is read when the next segment resumes.
+                            if (waiting.TryAdd(waitingRequest.InteractionId, waitingRequest))
+                                scope.Telemetry.RecordInteractionRequested(waitingRequest);
                         }
                         else if (interaction.Answered is { } answeredRequest)
                         {
@@ -358,6 +408,7 @@ public sealed class AgentflowTurnExecutor
                         if (answers.TryGetValue(request.InteractionId, out var answered))
                         {
                             consumed.Add(request.InteractionId);
+                            scope.Telemetry.RecordInteractionsAnswered([request.InteractionId]);
                             var answer = InteractionRules.ValidateAndNormalize(
                                 request,
                                 answered.Response,
@@ -418,6 +469,7 @@ public sealed class AgentflowTurnExecutor
                                 resources.TraceContext,
                                 agentflowId,
                                 resources.Snapshot.RootRevision,
+                                scope.Telemetry.Supersteps,
                                 interactionToken
                             )
                         );
@@ -600,6 +652,7 @@ public sealed class AgentflowTurnExecutor
         AgentflowExecutionTraceContext trace,
         Guid agentflowId,
         int agentflowRevision,
+        AgentflowSuperstepTracker? supersteps,
         CancellationToken cancellationToken
     )
     {
@@ -619,7 +672,8 @@ public sealed class AgentflowTurnExecutor
                 agentflowRevision,
                 gate.Source.NodeId!,
                 gate.Source.NodeName,
-                GetHumanGateMessages(externalRequest)
+                GetHumanGateMessages(externalRequest),
+                supersteps?.EnsureSpan()?.Context
             )
             : null;
         try

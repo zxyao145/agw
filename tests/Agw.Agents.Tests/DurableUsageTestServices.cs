@@ -30,7 +30,13 @@ internal static class DurableUsageTestServices
         services.AddSingleton<IProviderSessionState>(provider => provider.GetRequiredService<HistorySessionState>());
         services.AddSingleton<IAgentUsageRecorder, AgentUsageRecorder>();
         services.AddSingleton<AgentTelemetryMiddleware>();
-        services.AddScoped(_ => new AgentTurnExecutor(null, null, null, NullLogger<AgentTurnExecutor>.Instance));
+        services.AddScoped(_ => new AgentTurnExecutor(
+            null,
+            null,
+            null,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentTurnExecutor>.Instance
+        ));
         services.AddScoped<IAgentRuntimeFactory>(provider => new UsageAgentRuntimeFactory(
             client,
             provider.GetRequiredService<HistorySessionState>(),

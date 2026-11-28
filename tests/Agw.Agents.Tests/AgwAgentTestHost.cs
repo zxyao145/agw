@@ -82,7 +82,8 @@ internal static class AgwAgentTestHost
     public static ResolvedAgentDefinition Definition(
         ChatHistoryProvider history,
         AIContextProvider? compactionProvider = null,
-        string? systemPrompt = null
+        string? systemPrompt = null,
+        bool captureMessageContent = true
     ) =>
         new()
         {
@@ -90,7 +91,7 @@ internal static class AgwAgentTestHost
             Name = "Test agent",
             SystemPrompt = systemPrompt,
             ModelId = "test-model",
-            OpenTelemetrySourceName = "test-source",
+            CaptureMessageContent = captureMessageContent,
             ChatHistoryProvider = history,
             CompactionProvider = compactionProvider,
         };

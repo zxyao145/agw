@@ -6,6 +6,7 @@ using Agw.Agents.Execution.Agents.Tools;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
 using Agw.Agents.Execution.Summaries;
+using Agw.Shared.Diagnostics;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
@@ -289,6 +290,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
                     .ConfigureAwait(false);
             }
             AddNodeAttribution(response.Messages, turn.NodeId, turn.NodePath);
+            turn.Scope.Telemetry.RecordInvocationOutput(response.Messages);
             turnPersistence.RecordRange(response.Messages);
             UpdatePendingFunctionCallIds(
                 response.Messages.SelectMany(message => message.Contents),
@@ -373,6 +375,8 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         Exception? executionFailure = null;
         var observedCalls = new Dictionary<string, FunctionCallContent>(StringComparer.Ordinal);
         List<AgentResponseUpdate>? resultUpdates = _resultOptions == null ? null : [];
+        List<AgentResponseUpdate>? outputUpdates =
+            turn.Scope.Telemetry.InvocationSpan != null && turn.Scope.Telemetry.CaptureMessageContent ? [] : null;
         var awaitingExternalInput = false;
         try
         {
@@ -399,6 +403,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
                     var responseMessage = ToolStateSnapshots.ToMessage(update);
                     turnPersistence.Record(responseMessage);
                     resultUpdates?.Add(update);
+                    outputUpdates?.Add(update);
                     awaitingExternalInput |=
                         update.RawRepresentation is RequestInfoEvent
                         || update.Contents.Any(content => content is ToolApprovalRequestContent);
@@ -446,6 +451,8 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
                 }
             }
 
+            if (outputUpdates != null)
+                turn.Scope.Telemetry.RecordInvocationOutput(outputUpdates.ToAgentResponse().Messages);
             activity?.Complete();
         }
         finally
@@ -502,6 +509,8 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
             input = AgentflowMessageTransforms.PrepareNodeInputs(input);
         UpdatePendingFunctionCallIds(input.SelectMany(message => message.Contents), pendingFunctionCallIds);
         SavePendingFunctionCallIds(scopedSession, pendingFunctionCallIds);
+        var activity = StartExecutionActivity(input, nodeScope);
+        BeginNodeInvocation(nodeScope, activity?.Activity, input);
         return new NodeTurn(
             nodeScope,
             scopedOptions,
@@ -510,9 +519,41 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
             scopedSession,
             pendingFunctionCallIds,
             input,
-            StartExecutionActivity(input),
+            activity,
             new ToolTurnPersistence(InnerAgent, scopedSession, PersistToolBlockMessagesAsync)
         );
+    }
+
+    /// <summary>
+    /// 以节点 span 作为节点作用域的调用 span：节点中 Agent 的 Step span 是它的子 span，内容记录开关继承 Turn。
+    /// Uses the node span as the node scope's invocation span: the node Agent's step spans are its children and content capture follows the turn.
+    /// </summary>
+    private static void BeginNodeInvocation(
+        ExecutionScope nodeScope,
+        System.Diagnostics.Activity? span,
+        IReadOnlyList<ChatMessage> input
+    )
+    {
+        nodeScope.Telemetry.BeginInvocation(span, nodeScope.Telemetry.CaptureMessageContent);
+        if (span == null)
+            return;
+        var context = nodeScope.Context;
+        var node = context.Node!;
+        span.SetTag(AgwTelemetry.Attributes.ConversationId, context.ProjectConversationId.ToString());
+        span.SetTag(AgwTelemetry.Attributes.TurnId, context.TurnId.ToString());
+        span.SetTag(AgwTelemetry.Attributes.NodeActivationIndex, node.ActivationIndex);
+        if (node.NodePath != null)
+            span.SetTag(AgwTelemetry.Attributes.NodePath, node.NodePath);
+        if (context.EngineKind is { } engineKind)
+        {
+            span.SetTag(AgwTelemetry.Attributes.AgentEngine, engineKind.ToString());
+            if (engineKind == EngineKind.Maf)
+                span.SetTag(
+                    AgwTelemetry.Attributes.SessionHistoryScope,
+                    $"agentflow:{node.AgentflowId:N}:node:{node.NodeId}"
+                );
+        }
+        nodeScope.Telemetry.RecordInvocationInput(input);
     }
 
     /// <summary>
@@ -718,13 +759,22 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     /// <para>节点跟踪活动；缺少必要跟踪信息时为空。</para>
     /// <para>Node tracing activity, or null when required trace metadata is missing.</para>
     /// </returns>
-    private AgentflowNodeExecutionActivityScope? StartExecutionActivity(IReadOnlyList<ChatMessage> input)
+    private AgentflowNodeExecutionActivityScope? StartExecutionActivity(
+        IReadOnlyList<ChatMessage> input,
+        ExecutionScope nodeScope
+    )
     {
         if (_executionTraceContext == null || !_agentflowId.HasValue || string.IsNullOrWhiteSpace(_traceNodeId))
         {
             return null;
         }
 
+        // 顶层节点以当前 Superstep span 为父 span；Workflow as Agent 与 Block 内部的节点以外层节点 span 为父 span。
+        // A top-level node is parented to the current superstep span; nodes inside a Workflow as Agent or Block use the outer node span.
+        var parent =
+            nodeScope.Parent?.Context.Node == null
+                ? nodeScope.Telemetry.Supersteps?.EnsureSpan()?.Context
+                : System.Diagnostics.Activity.Current?.Context;
         return AgentflowNodeExecutionActivity.StartAgent(
             _executionTraceContext,
             _agentflowId.Value,
@@ -733,7 +783,8 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
             _name,
             _agentId,
             InnerAgent.Name,
-            input
+            input,
+            parent
         );
     }
 

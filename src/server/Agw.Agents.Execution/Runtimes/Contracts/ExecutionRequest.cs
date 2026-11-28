@@ -47,4 +47,10 @@ internal sealed record ExecutionRequest(
     /// The lease held when the accepting instance runs a durable turn locally; null for Queued and in-process turns.
     /// </summary>
     public DurableLease? Lease { get; init; }
+
+    /// <summary>
+    /// Turn 根 span 的 W3C traceparent；没有导出配置时为空。
+    /// The W3C traceparent of the turn's root span; null without an exporter.
+    /// </summary>
+    public string? TraceParent { get; init; }
 }

@@ -163,7 +163,7 @@ public partial class AgentRuntimeFactory
                     Description = agentDefinition.Description,
                     SystemPrompt = agentDefinition.SystemPrompt,
                     ModelId = model.Name,
-                    OpenTelemetrySourceName = provider.Name,
+                    CaptureMessageContent = _captureMessageContent,
                     ChatHistoryProvider = historyProvider,
                     CompactionProvider = new CompactionProvider(
                         ContextWindowCompactionPipeline.Create(model.MaxContextWindowTokens, model.MaxOutputTokens),

@@ -402,7 +402,13 @@ public sealed class MafApprovalBatchAgentTests : IAsyncDisposable
         CancellationToken cancellationToken
     )
     {
-        var executor = new AgentTurnExecutor(null, null, null, NullLogger<AgentTurnExecutor>.Instance);
+        var executor = new AgentTurnExecutor(
+            null,
+            null,
+            null,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentTurnExecutor>.Instance
+        );
         await foreach (var _ in scope.RunStreaming(executor.RunAsync(scope, runtime, input, cancellationToken))) { }
     }
 
@@ -446,7 +452,7 @@ public sealed class MafApprovalBatchAgentTests : IAsyncDisposable
                 Id = "batch-agent",
                 Name = "Batch Agent",
                 ModelId = "test",
-                OpenTelemetrySourceName = "test",
+                CaptureMessageContent = true,
                 ChatHistoryProvider = new InMemoryChatHistoryProvider(),
             },
             capabilities,

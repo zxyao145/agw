@@ -4,6 +4,7 @@ using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Sessions;
 using Agw.Agents.Execution.Agents.Tools;
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
@@ -13,11 +14,13 @@ using Agw.Agents.Execution.Summaries;
 using Agw.Agents.Execution.Turns;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Data.Entities.Agents;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Utils;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Agw.Agents.Execution.Agents.Turns;
 
@@ -30,18 +33,21 @@ public sealed class AgentTurnExecutor
     private readonly IConversationHistoryStore? _historyStore;
     private readonly AgentSessionStateStore? _sessionStateStore;
     private readonly IConversationHandoffProvider? _conversationHandoffProvider;
+    private readonly bool _captureMessageContent;
     private readonly ILogger<AgentTurnExecutor> _logger;
 
     public AgentTurnExecutor(
         IConversationHistoryStore? historyStore,
         AgentSessionStateStore? sessionStateStore,
         IConversationHandoffProvider? conversationHandoffProvider,
+        IOptions<AgwTelemetryOptions> telemetryOptions,
         ILogger<AgentTurnExecutor> logger
     )
     {
         _historyStore = historyStore;
         _sessionStateStore = sessionStateStore;
         _conversationHandoffProvider = conversationHandoffProvider;
+        _captureMessageContent = telemetryOptions.Value.CaptureMessageContent;
         _logger = logger;
     }
 
@@ -59,18 +65,36 @@ public sealed class AgentTurnExecutor
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(input);
-        return TurnHistory.RunAsync(
+        var segment = ExecutionActivities.StartSegment(
             scope,
-            _historyStore,
-            new ConversationHistoryScope
-            {
-                ProjectId = runtime._projectId,
-                ContextId = runtime._contextId,
-                Generation = scope.Generation,
-                IsExecutionBound = runtime.SessionStateScope?.ProjectConversationId != Guid.Empty,
-            },
-            RunWithHistoryAsync(scope, runtime, input, cancellationToken),
-            cancellationToken
+            AgwTelemetry.ParseTraceParent(input.TraceParent),
+            "invoke_agent",
+            runtime.Agent.Name,
+            input.SegmentIndex
+        );
+        if (runtime.EngineKind == EngineKind.Maf)
+            segment?.SetTag(AgwTelemetry.Attributes.SessionHistoryScope, "conversation");
+        scope.Telemetry.BeginInvocation(segment, _captureMessageContent);
+        if (runtime.ProviderSession?.PersistedProviderSessionId is { } providerSessionId)
+            scope.Telemetry.SetProviderSession(providerSessionId);
+        return scope.RunStreaming(
+            ExecutionTelemetry.RunSegment(
+                scope,
+                TurnHistory.RunAsync(
+                    scope,
+                    _historyStore,
+                    new ConversationHistoryScope
+                    {
+                        ProjectId = runtime._projectId,
+                        ContextId = runtime._contextId,
+                        Generation = scope.Generation,
+                        IsExecutionBound = runtime.SessionStateScope?.ProjectConversationId != Guid.Empty,
+                    },
+                    RunWithHistoryAsync(scope, runtime, input, cancellationToken),
+                    cancellationToken
+                ),
+                cancellationToken
+            )
         );
     }
 
@@ -90,6 +114,7 @@ public sealed class AgentTurnExecutor
                     ? await CreateExecutionInputMessagesAsync(runtime, input.UserInput, cancellationToken)
                         .ConfigureAwait(false)
                     : [CreateApprovalResponseMessage(input.Resume.ResolvedInteractions, scope.Permissions.Current)];
+            scope.Telemetry.RecordInvocationInput(requestMessages);
             await foreach (
                 var message in TurnHistory
                     .ObserveAsync(
@@ -175,6 +200,7 @@ public sealed class AgentTurnExecutor
                     // A Steer input the external engine accepted mid-run: the user message and steer-delivered go to the client and stay out of this response.
                     if (SteerDelivery.GetDeliveredEntry(update) is { } steered)
                     {
+                        scope.Telemetry.RecordSteerDelivered(steered.SteerId, scope.StepIndex);
                         yield return SteerMessages.CreateUserMessage(scope, steered);
                         yield return SteerMessages.CreateDelivered(scope, steered, scope.StepIndex);
                         continue;

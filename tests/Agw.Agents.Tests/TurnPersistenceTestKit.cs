@@ -42,6 +42,7 @@ using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Runtime;
 using Agw.Skills.Application.Facades;
 using Microsoft.EntityFrameworkCore;
@@ -548,6 +549,7 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
             Clock,
             catalog,
             resolver,
+            Options.Create(new AgwTelemetryOptions()),
             permissions,
             durable
         );

@@ -355,6 +355,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         var interactions = new InProcessInteractionSession(
             sink,
             scope.Permissions,
+            scope.Telemetry,
             _pendingInteractionCountChanged,
             allowInteraction
         );
@@ -466,7 +467,11 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
             _agentTurns.RunAsync(
                 scope,
                 runtime,
-                new TurnInput(request.Input) { AgentflowSnapshot = request.AgentflowSnapshot },
+                new TurnInput(request.Input)
+                {
+                    AgentflowSnapshot = request.AgentflowSnapshot,
+                    TraceParent = request.TraceParent,
+                },
                 linkedToken
             ),
             request.Stream,
@@ -477,10 +482,15 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
 
     private static TurnInput CreateAgentflowInput(ExecutionRequest request) =>
         request.ResumeCheckpoint is not { } checkpoint
-            ? new TurnInput(request.Input) { AgentflowSnapshot = request.AgentflowSnapshot }
+            ? new TurnInput(request.Input)
+            {
+                AgentflowSnapshot = request.AgentflowSnapshot,
+                TraceParent = request.TraceParent,
+            }
             : new TurnInput(request.Input)
             {
                 AgentflowSnapshot = request.AgentflowSnapshot,
+                TraceParent = request.TraceParent,
                 Resume = new TurnResume
                 {
                     Checkpoint = checkpoint.Checkpoint,

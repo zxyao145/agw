@@ -3353,6 +3353,11 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("task_id");
 
+                    b.Property<string>("TraceParent")
+                        .HasMaxLength(55)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("trace_parent");
+
                     b.Property<long?>("UsageSettlesAt")
                         .HasColumnType("INTEGER")
                         .HasColumnName("usage_settles_at");

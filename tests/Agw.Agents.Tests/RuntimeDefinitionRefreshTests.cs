@@ -382,7 +382,8 @@ public sealed class RuntimeDefinitionRefreshTests
                 executionContext: null,
                 timeProvider: TimeProvider.System,
                 generatedToolCatalog: null,
-                executionOptions: Options.Create(new ExecutionRuntimeOptions())
+                executionOptions: Options.Create(new ExecutionRuntimeOptions()),
+                telemetryOptions: ExecutionTestScopes.TelemetryOptions
             );
             Service = new RecordingRuntimeFactory(Db, checker, configuration);
             _turnExecutor = new AgentTurnExecutor(
@@ -393,6 +394,7 @@ public sealed class RuntimeDefinitionRefreshTests
                     NullLogger<AgentSessionStateStore>.Instance
                 ),
                 null,
+                ExecutionTestScopes.TelemetryOptions,
                 NullLogger<AgentTurnExecutor>.Instance
             );
             var task = new AgentExecutionTask
@@ -438,7 +440,12 @@ public sealed class RuntimeDefinitionRefreshTests
             Coordinator = new InProcessExecutionCoordinator(
                 Service,
                 _turnExecutor,
-                new AgentflowTurnExecutor(null!, null!, NullLogger<AgentflowTurnExecutor>.Instance),
+                new AgentflowTurnExecutor(
+                    null!,
+                    null!,
+                    ExecutionTestScopes.TelemetryOptions,
+                    NullLogger<AgentflowTurnExecutor>.Instance
+                ),
                 new ExecutionContextFactory(Db),
                 this,
                 _services.GetRequiredService<IProjectWorkspaceAccess>(),

@@ -3,6 +3,7 @@ using Agw.Agents.Execution.Agents.Sessions;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Messaging.Durable;
 using Agw.Agents.Execution.Runtimes.Durable;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -233,5 +234,32 @@ public sealed class ExecutionRuntimeConfigurationTests
 
         Assert.Equal(ErrorCodes.DurableExecutionUnavailable.Code, exception.Code);
         Assert.Contains("LeaseSeconds must exceed LeaseRenewSeconds", exception.Message);
+    }
+
+    [Fact]
+    public void AddAgentExecution_CaptureMessageContentFalse_BindsTelemetryOptions()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(
+                new Dictionary<string, string?> { ["OpenTelemetry:CaptureMessageContent"] = "false" }
+            )
+            .Build();
+        var services = new ServiceCollection();
+
+        services.AddAgentExecution(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        Assert.False(provider.GetRequiredService<IOptions<AgwTelemetryOptions>>().Value.CaptureMessageContent);
+    }
+
+    [Fact]
+    public void AddAgentExecution_NoTelemetrySection_CaptureMessageContentTrue()
+    {
+        var services = new ServiceCollection();
+
+        services.AddAgentExecution(new ConfigurationBuilder().Build());
+        using var provider = services.BuildServiceProvider();
+
+        Assert.True(provider.GetRequiredService<IOptions<AgwTelemetryOptions>>().Value.CaptureMessageContent);
     }
 }

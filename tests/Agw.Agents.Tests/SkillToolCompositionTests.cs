@@ -208,7 +208,7 @@ public sealed class SkillToolCompositionTests
                 Id = "skill-test",
                 Name = "Skill test",
                 ModelId = "test",
-                OpenTelemetrySourceName = "skill-test",
+                CaptureMessageContent = true,
                 ChatHistoryProvider = new InMemoryChatHistoryProvider(),
             },
             capabilities,

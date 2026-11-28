@@ -1201,6 +1201,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         var executor = new AgentflowTurnExecutor(
             runtimeFactory,
             new AgentflowCheckpointSupport(logger, checkpointStore),
+            ExecutionTestScopes.TelemetryOptions,
             NullLogger<AgentflowTurnExecutor>.Instance,
             historyStore
         );

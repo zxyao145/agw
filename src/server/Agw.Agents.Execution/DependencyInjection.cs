@@ -26,6 +26,7 @@ using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Execution.Summaries;
 using Agw.Agents.Execution.Turns;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -78,6 +79,12 @@ public static class DependencyInjection
         var runtimeOptions = Options.Create(executionOptions);
         services.AddSingleton(runtimeOptions);
         services.AddSingleton<IOptions<ExecutionProviderOptions>>(runtimeOptions);
+        services.AddSingleton(
+            Options.Create(
+                configuration.GetSection(AgwTelemetryOptions.SectionName).Get<AgwTelemetryOptions>()
+                    ?? new AgwTelemetryOptions()
+            )
+        );
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<ICodexImagePathReader, CodexImagePathReader>();
         services.AddSingleton<IAgentExecutionContextAccessor, AgentExecutionContextAccessor>();

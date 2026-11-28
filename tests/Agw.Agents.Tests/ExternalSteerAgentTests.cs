@@ -6,7 +6,9 @@ using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Steering;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Data.Entities.Agents;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
+using Agw.Testing;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -44,6 +46,32 @@ public class ExternalSteerAgentTests
         Assert.True(beforeIndex < userIndex && userIndex < deliveredIndex);
         Assert.Equal(steerId, Assert.Single(target.Steered).SteerId);
         Assert.Empty(inbox.TakePending());
+    }
+
+    [Fact]
+    public async Task TurnExecutor_EngineAcceptsSteerMidRun_RecordsSteerDeliveredEvent()
+    {
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        var scope = ExecutionTestScopes.Scope(context: ExternalContext());
+        var inbox = new SteerInbox(8);
+        scope.BindSteers(inbox);
+        var engine = new ScriptedEngine();
+        var target = new ScriptedTarget(ExternalSteerResult.Delivered) { OnSteer = engine.Release };
+        var runtime = await CreateRuntimeAsync(engine, target);
+        var steerId = Guid.CreateVersion7();
+        engine.OnFirstOutput = () => inbox.Offer(steerId, Input("use the new API"));
+
+        await RunAsync(scope, runtime, Input("start"));
+
+        var delivered = Assert.Single(
+            capture.Spans.SelectMany(span => span.Events),
+            item => item.Name == AgwTelemetry.Events.SteerDelivered
+        );
+        Assert.Equal(
+            steerId.ToString("D"),
+            delivered.Tags.Single(tag => tag.Key == AgwTelemetry.Attributes.SteerId).Value
+        );
     }
 
     [Fact]
@@ -241,7 +269,13 @@ public class ExternalSteerAgentTests
     )
     {
         scope.BindInteractions(null, null, null);
-        var executor = new AgentTurnExecutor(null, null, null, NullLogger<AgentTurnExecutor>.Instance);
+        var executor = new AgentTurnExecutor(
+            null,
+            null,
+            null,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentTurnExecutor>.Instance
+        );
         var messages = new List<AgwMessage>();
         await foreach (
             var message in scope.RunStreaming(

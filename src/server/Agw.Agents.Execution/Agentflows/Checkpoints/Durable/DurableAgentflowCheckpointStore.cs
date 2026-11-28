@@ -14,16 +14,23 @@ namespace Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
 internal sealed class DurableAgentflowCheckpointStore : ICheckpointStore<JsonElement>
 {
     private readonly List<DurableAgentflowCheckpoint> _checkpoints = [];
+    private readonly Action? _onCheckpointCreated;
 
     /// <summary>
     /// 创建 checkpoint store，并可用上一个 segment result 中的 checkpoint 作为初始状态。
+    /// onCheckpointCreated 在每次创建 checkpoint 之后调用；MAF 在每个 Superstep 结束时创建 checkpoint。
+    /// onCheckpointCreated runs after each checkpoint is created; MAF creates one at the end of every superstep.
     /// </summary>
-    public DurableAgentflowCheckpointStore(DurableAgentflowCheckpoint? checkpoint = null)
+    public DurableAgentflowCheckpointStore(
+        DurableAgentflowCheckpoint? checkpoint = null,
+        Action? onCheckpointCreated = null
+    )
     {
         if (checkpoint != null)
         {
             _checkpoints.Add(checkpoint);
         }
+        _onCheckpointCreated = onCheckpointCreated;
     }
 
     /// <summary>
@@ -88,6 +95,7 @@ internal sealed class DurableAgentflowCheckpointStore : ICheckpointStore<JsonEle
                 Payload = value.Clone(),
             }
         );
+        _onCheckpointCreated?.Invoke();
         return ValueTask.FromResult(checkpointInfo);
     }
 

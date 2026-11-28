@@ -1186,7 +1186,12 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             snapshot = new AgentflowRevisionSnapshot(manifest.AgentflowRevision, manifest.AgentflowDependencies);
         }
 
-        var turnInput = new TurnInput(manifest.Input) { AgentflowSnapshot = snapshot };
+        var turnInput = new TurnInput(manifest.Input)
+        {
+            AgentflowSnapshot = snapshot,
+            TraceParent = manifest.TraceParent,
+            SegmentIndex = input.SegmentIndex,
+        };
         return input.SegmentIndex == 0 && input.ResolvedInteractions.Count == 0
             ? turnInput
             : turnInput with
