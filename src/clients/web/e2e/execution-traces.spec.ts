@@ -45,6 +45,57 @@ const test = standaloneHostTest.extend({
 
 test.use({ timezoneId: "Asia/Singapore" });
 
+standaloneHostTest(
+  "filters execution traces by searching for a project",
+  async ({ page, standaloneHost }) => {
+    const { root, origin } = standaloneHost;
+    const { userId } = await readApiResult<{ userId: string }>(
+      await page.request.get(`${origin}/api/auth/session`),
+    );
+    seedTurnPage(root, userId);
+    const { requestToken } = await readApiResult<{ requestToken: string }>(
+      await page.request.get(`${origin}/api/auth/antiforgery`),
+    );
+    const { id, name } = await readApiResult<{ id: string; name: string }>(
+      await page.request.post(`${origin}/api/projects`, {
+        headers: { "X-CSRF-TOKEN": requestToken },
+        data: { name: "Project without traces", workspace: root },
+      }),
+    );
+
+    await page.goto("/traces/?pageIndex=2");
+    const project = page.getByRole("combobox", { name: "Project", exact: true });
+    await expect(project).toHaveText("All projects");
+    await expect(project).toHaveCSS("cursor", "pointer");
+    await expect(page.getByText("Showing 21–21 of 21")).toBeVisible();
+
+    await project.press("Enter");
+    const projectSearch = page.getByRole("combobox", { name: "Search projects", exact: true });
+    const options = page.getByRole("listbox", { name: "Project", exact: true }).getByRole("option");
+    await expect(projectSearch).toBeFocused();
+    await projectSearch.fill("WITHOUT");
+    await expect(options).toHaveText([name]);
+    await projectSearch.fill(id);
+    await expect(options).toHaveText([name]);
+    await expect(options).toHaveCSS("cursor", "pointer");
+    await projectSearch.press("ArrowDown");
+    await projectSearch.press("Enter");
+    await expect(project).toHaveText(name);
+    await expect(page.getByText("Showing 21–21 of 21")).toBeVisible();
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("No execution traces match these filters.")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("projectId")).toBe(id);
+    await expect(page.getByText("Page 1 of 1")).toBeVisible();
+
+    await page.reload();
+    await expect(project).toHaveText(name);
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(project).toHaveText("All projects");
+    await expect(page.getByText("Showing 1–20 of 21")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("projectId")).toBeNull();
+  },
+);
+
 test("trace deep link restores a keyboard-selected tool and the filtered list page", async ({
   page,
   standaloneHost,

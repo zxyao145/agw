@@ -191,6 +191,38 @@ test("trace tree preserves parent groups and keeps broken or cyclic nodes reacha
   assert.equal(getTraceNodeDetailKey(tree[2].node, [tree[2].node, tree[3].node]), undefined);
 });
 
+test("trace tree displays the only Segment's children at the top level", () => {
+  const nodes = [
+    { key: "segment", kind: "segment", label: "Segment 0", detailKey: "segment" },
+    { key: "step", kind: "step", label: "Step 1", parentKey: "segment" },
+    { key: "tool", kind: "toolCall", label: "Inspect order", parentKey: "step" },
+    { key: "unassigned", kind: "unassigned", label: "Unassigned spans" },
+  ];
+
+  const tree = buildTraceTree(nodes);
+
+  assert.deepEqual(tree, [
+    { node: nodes[1], children: [{ node: nodes[2], children: [] }] },
+    { node: nodes[3], children: [] },
+  ]);
+  assert.equal(findTraceNode(nodes, "segment"), nodes[0]);
+  assert.equal(nodes[1].parentKey, "segment");
+});
+
+test("trace tree keeps same-numbered Steps in their own Segments", () => {
+  const nodes = [
+    { key: "segment-0", kind: "segment", label: "Segment 0" },
+    { key: "step-a", kind: "step", label: "Step 1", parentKey: "segment-0" },
+    { key: "segment-1", kind: "segment", label: "Segment 1" },
+    { key: "step-b", kind: "step", label: "Step 1", parentKey: "segment-1" },
+  ];
+
+  assert.deepEqual(buildTraceTree(nodes), [
+    { node: nodes[0], children: [{ node: nodes[1], children: [] }] },
+    { node: nodes[2], children: [{ node: nodes[3], children: [] }] },
+  ]);
+});
+
 test("without a Step, selection uses the first detail group and skips Segment wrappers", () => {
   const segment = { key: "segment", kind: "segment", label: "Segment 2", detailKey: "segment" };
   const tools = { key: "tools", kind: "tool-group", label: "Resumed tools", detailKey: "tools" };
