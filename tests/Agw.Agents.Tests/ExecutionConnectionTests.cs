@@ -158,8 +158,19 @@ public class ExecutionConnectionTests
             factories.Add(factory);
             return factory;
         });
-        services.AddScoped(_ => new AgentTurnExecutor(null, null, null, NullLogger<AgentTurnExecutor>.Instance));
-        services.AddScoped(_ => new AgentflowTurnExecutor(null!, null!, NullLogger<AgentflowTurnExecutor>.Instance));
+        services.AddScoped(_ => new AgentTurnExecutor(
+            null,
+            null,
+            null,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentTurnExecutor>.Instance
+        ));
+        services.AddScoped(_ => new AgentflowTurnExecutor(
+            null!,
+            null!,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentflowTurnExecutor>.Instance
+        ));
         services.AddScoped<ExecutionContextFactory>();
         services.AddScoped<InProcessExecutionCoordinatorFactory>();
         services.AddScoped<TurnAcceptanceService>();

@@ -94,7 +94,7 @@ public sealed class BuiltInInteractionIntegrationTests
                 Id = "built-in",
                 Name = "Built-in",
                 ModelId = "test",
-                OpenTelemetrySourceName = "test",
+                CaptureMessageContent = true,
                 ChatHistoryProvider = new InMemoryChatHistoryProvider(),
             },
             capabilities,

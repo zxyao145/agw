@@ -37,6 +37,7 @@ internal static class SteerDelivery
                     SteerMessages.CreateDelivered(scope, entry, scope.StepIndex),
                     cancellationToken
                 );
+                scope.Telemetry.RecordSteerDelivered(entry.SteerId, scope.StepIndex);
                 messages.Add(message);
                 delivered++;
             }
@@ -66,6 +67,7 @@ internal static class SteerDelivery
                 CancellationToken.None
             );
         }
+        scope.Telemetry.RecordSteerReturned(entries.Select(entry => entry.SteerId).ToList(), turnStatus);
     }
 
     /// <summary>

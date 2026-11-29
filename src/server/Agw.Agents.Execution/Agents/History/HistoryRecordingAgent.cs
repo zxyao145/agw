@@ -101,6 +101,8 @@ internal sealed class HistoryRecordingAgent : DelegatingAIAgent
             try
             {
                 forwarded = await CreateForwardedMessagesAsync(input, cancellationToken).ConfigureAwait(false);
+                if (!_history.TracksSteps)
+                    ExecutionScope.Current?.Telemetry.SetNextStepInput(forwarded);
                 enumerator = InnerAgent
                     .RunStreamingAsync(forwarded, safeSession, options, innerCancellation.Token)
                     .GetAsyncEnumerator(innerCancellation.Token);
@@ -144,6 +146,7 @@ internal sealed class HistoryRecordingAgent : DelegatingAIAgent
                         {
                             await PersistStagedInputAsync(recording, cancellationToken).ConfigureAwait(false);
                             afterToolResult = AdvanceExternalStep(update, afterToolResult);
+                            ExecutionScope.Current?.Telemetry.ObserveExternalUpdate(update);
                         }
                         else if (ToToolResultMessage(update) is { } toolResult)
                         {
@@ -262,6 +265,9 @@ internal sealed class HistoryRecordingAgent : DelegatingAIAgent
         finally
         {
             _history.End(session);
+            // 一次运行结束时结束当前 Step span；同一 Step 之后继续执行时启动新的同序号 span。
+            // A run's end closes the current step span; continuing the same step later starts a new span with that index.
+            ExecutionScope.Current?.Telemetry.EndRun();
         }
     }
 

@@ -307,8 +307,7 @@ public sealed class AgentflowWorkflowCompiler
         var start = roots.Count == 1 ? roots[0] : BindChatTransform(GeneratedStartNodeId, messages => messages);
         var builder = new WorkflowBuilder(start)
             .WithName(agentflow.Name)
-            .WithDescription(agentflow.Description ?? string.Empty)
-            .WithOpenTelemetry(options => options.EnableSensitiveData = false);
+            .WithDescription(agentflow.Description ?? string.Empty);
 
         if (roots.Count > 1)
         {

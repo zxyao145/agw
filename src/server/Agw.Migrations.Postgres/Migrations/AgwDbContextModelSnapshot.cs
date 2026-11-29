@@ -3367,6 +3367,11 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("task_id");
 
+                    b.Property<string>("TraceParent")
+                        .HasMaxLength(55)
+                        .HasColumnType("character varying(55)")
+                        .HasColumnName("trace_parent");
+
                     b.Property<DateTimeOffset?>("UsageSettlesAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("usage_settles_at");

@@ -10,7 +10,9 @@ using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Runtimes.Durable.Contracts;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Runtime;
+using Microsoft.Extensions.Options;
 
 namespace Agw.Agents.Tests;
 
@@ -20,6 +22,12 @@ namespace Agw.Agents.Tests;
 /// </summary>
 internal static class ExecutionTestScopes
 {
+    /// <summary>
+    /// 默认的链路追踪配置：记录内容。
+    /// The default tracing settings: content is captured.
+    /// </summary>
+    public static IOptions<AgwTelemetryOptions> TelemetryOptions { get; } = Options.Create(new AgwTelemetryOptions());
+
     public static AgentExecutionContext Context(
         Guid? projectId = null,
         string contextId = "context",

@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Agw.Agents.Execution.Agents.Tools;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
+using Agw.Testing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -133,8 +135,66 @@ public sealed class ToolInvocationExceptionHandlerTests
         Assert.Equal(ErrorCodes.ToolExecutionFailed.Message, error.Message);
     }
 
+    [Fact]
+    public async Task InvokeAsync_ToolThrows_ToolSpanHasErrorStatus()
+    {
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        var scope = ExecutionTestScopes.Scope();
+        scope.Telemetry.BeginInvocation(root, captureMessageContent: true);
+        scope.AdvanceStep();
+        using var pushed = scope.Push();
+
+        await CreateHandler()
+            .InvokeAsync(
+                CreateContext(CreateThrowingFunction(new InvalidOperationException("failure"))),
+                CancellationToken.None
+            );
+
+        var tool = Assert.Single(capture.Spans, span => span.OperationName == "execute_tool");
+        Assert.Equal("execute_tool failing_tool", tool.DisplayName);
+        Assert.Equal(scope.Telemetry.EnsureStep(1)!.SpanId, tool.ParentSpanId);
+        Assert.Equal(ActivityStatusCode.Error, tool.Status);
+        Assert.Single(tool.Events, item => item.Name == "agw.tool.error");
+        Assert.Null(tool.GetTagItem(AgwTelemetry.Attributes.ToolCallResult));
+    }
+
+    [Fact]
+    public async Task InvokeAsync_CaptureMessageContent_RecordsArgumentsAndResult()
+    {
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        var scope = ExecutionTestScopes.Scope();
+        scope.Telemetry.BeginInvocation(root, captureMessageContent: true);
+        scope.AdvanceStep();
+        using var pushed = scope.Push();
+        var function = AIFunctionFactory.Create((int id) => $"found {id}", "lookup", "Looks up a record.");
+
+        var result = await CreateHandler()
+            .InvokeAsync(
+                new FunctionInvocationContext
+                {
+                    Function = function,
+                    Arguments = new AIFunctionArguments { ["id"] = 7 },
+                    CallContent = new FunctionCallContent("call-7", "lookup"),
+                },
+                CancellationToken.None
+            );
+
+        var tool = Assert.Single(capture.Spans, span => span.OperationName == "execute_tool");
+        Assert.Equal("call-7", tool.GetTagItem(AgwTelemetry.Attributes.ToolCallId));
+        Assert.Equal("Looks up a record.", tool.GetTagItem(AgwTelemetry.Attributes.ToolDescription));
+        Assert.Equal(
+            scope.Context.ProjectConversationId.ToString(),
+            tool.GetTagItem(AgwTelemetry.Attributes.ConversationId)
+        );
+        Assert.Equal("{\"id\":7}", tool.GetTagItem(AgwTelemetry.Attributes.ToolCallArguments));
+        Assert.Contains("found 7", Assert.IsType<string>(tool.GetTagItem(AgwTelemetry.Attributes.ToolCallResult)));
+        Assert.Contains("found 7", JsonSerializer.Serialize(result));
+    }
+
     private static ToolInvocationExceptionHandler CreateHandler() =>
-        new(NullLogger<ToolInvocationExceptionHandler>.Instance);
+        new(NullLogger<ToolInvocationExceptionHandler>.Instance, captureMessageContent: true);
 
     private static FunctionInvocationContext CreateContext(AIFunction function) =>
         new()

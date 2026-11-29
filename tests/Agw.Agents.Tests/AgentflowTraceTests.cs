@@ -36,12 +36,16 @@ public class AgentflowTraceTests
                 "Node Alias",
                 agentId,
                 "persisted-agent",
-                [new ChatMessage(ChatRole.User, "hello")]
+                [new ChatMessage(ChatRole.User, "hello")],
+                parent: null
             )
         )
         {
             Assert.NotNull(scope.Activity);
             Assert.Equal("Agw.Agentflow.Execution.Persistence", scope.Activity.Source.Name);
+            Assert.Equal("invoke_agent", scope.Activity.OperationName);
+            Assert.Equal("invoke_agent persisted-agent", scope.Activity.DisplayName);
+            Assert.Equal("node-1", scope.Activity.GetTagItem("agw.agentflow.node.id"));
             Assert.DoesNotContain(
                 scope.Activity.TagObjects,
                 tag => tag.Key.Contains("input", StringComparison.OrdinalIgnoreCase)
@@ -86,7 +90,8 @@ public class AgentflowTraceTests
                 2,
                 "human",
                 "Approval",
-                [new ChatMessage(ChatRole.User, "review")]
+                [new ChatMessage(ChatRole.User, "review")],
+                parent: null
             )
         )
         {
@@ -114,7 +119,8 @@ public class AgentflowTraceTests
                 4,
                 "human",
                 "Approval",
-                [new ChatMessage(ChatRole.User, "review")]
+                [new ChatMessage(ChatRole.User, "review")],
+                parent: null
             )
         )
         {

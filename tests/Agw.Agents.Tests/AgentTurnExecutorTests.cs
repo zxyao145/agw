@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Agw.Agents.Execution.Agents.Runtime;
@@ -7,6 +8,8 @@ using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.Summaries;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Data.Entities.Agents;
+using Agw.Shared.Diagnostics;
+using Agw.Testing;
 using Agw.Tools.Impl.ToolBlocks.Todo;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -320,6 +323,89 @@ public class AgentTurnExecutorTests
         Assert.Empty(scope.Outcome.PendingInteractions);
     }
 
+    [Fact]
+    public async Task RunAsync_TraceParent_SegmentSpanUnderRootWithAttributes()
+    {
+        var runtime = await CreateRuntimeAsync(new StubChatClient("assistant response"));
+        var scope = ExecutionTestScopes.Scope();
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+
+        await RunAsync(runtime, Input("request"), scope: scope, traceParent: AgwTelemetry.FormatTraceParent(root));
+
+        var segment = Assert.Single(capture.Spans, span => span.OperationName == "invoke_agent");
+        Assert.Equal("invoke_agent test-agent", segment.DisplayName);
+        Assert.Equal(root.SpanId, segment.ParentSpanId);
+        Assert.Equal("invoke_agent", segment.GetTagItem(AgwTelemetry.Attributes.OperationName));
+        Assert.Equal("test-agent", segment.GetTagItem(AgwTelemetry.Attributes.AgentName));
+        Assert.Equal(
+            scope.Context.ProjectConversationId.ToString(),
+            segment.GetTagItem(AgwTelemetry.Attributes.ConversationId)
+        );
+        Assert.Equal(scope.Context.TurnId.ToString(), segment.GetTagItem(AgwTelemetry.Attributes.TurnId));
+        Assert.Equal(0, segment.GetTagItem(AgwTelemetry.Attributes.SegmentIndex));
+        Assert.Equal("conversation", segment.GetTagItem(AgwTelemetry.Attributes.SessionHistoryScope));
+        Assert.Equal("completed", segment.GetTagItem(AgwTelemetry.Attributes.SegmentOutcome));
+        Assert.Contains("request", Assert.IsType<string>(segment.GetTagItem(AgwTelemetry.Attributes.InputMessages)));
+        Assert.Contains(
+            "assistant response",
+            Assert.IsType<string>(segment.GetTagItem(AgwTelemetry.Attributes.OutputMessages))
+        );
+    }
+
+    [Fact]
+    public async Task RunAsync_AgentThrows_SegmentOutcomeFailed()
+    {
+        var runtime = await CreateRuntimeAsync(new ThrowingChatClient());
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            RunAsync(runtime, Input("request"), traceParent: AgwTelemetry.FormatTraceParent(root))
+        );
+
+        var segment = Assert.Single(capture.Spans, span => span.OperationName == "invoke_agent");
+        Assert.Equal("failed", segment.GetTagItem(AgwTelemetry.Attributes.SegmentOutcome));
+        Assert.Equal(ActivityStatusCode.Error, segment.Status);
+        Assert.Equal(typeof(InvalidDataException).FullName, segment.GetTagItem(AgwTelemetry.Attributes.ErrorType));
+    }
+
+    [Fact]
+    public async Task RunAsync_Cancelled_SegmentOutcomeCancelled()
+    {
+        var model = new BlockingChatClient();
+        var runtime = await CreateRuntimeAsync(model);
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        var running = RunAsync(
+            runtime,
+            Input("request"),
+            traceParent: AgwTelemetry.FormatTraceParent(root),
+            cancellationToken: cancellation.Token
+        );
+        await model.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        var segment = Assert.Single(capture.Spans, span => span.OperationName == "invoke_agent");
+        Assert.Equal("cancelled", segment.GetTagItem(AgwTelemetry.Attributes.SegmentOutcome));
+    }
+
+    private static async Task<AgentRuntime> CreateRuntimeAsync(IChatClient chatClient)
+    {
+        var agent = CreateAgent(chatClient);
+        return new AgentRuntime(
+            NullLogger.Instance,
+            agent,
+            await agent.CreateSessionAsync(TestContext.Current.CancellationToken),
+            Guid.CreateVersion7(),
+            "context-1",
+            sessionStateScope: null
+        );
+    }
+
     private static AgwUserInput Input(string text) => new() { Contents = [new AgwTextContent { Content = text }] };
 
     /// <summary>
@@ -332,16 +418,29 @@ public class AgentTurnExecutorTests
         IInteractionHandler? handler = null,
         IConversationHandoffProvider? handoffProvider = null,
         bool stopAfterFirst = false,
-        Agw.Agents.Execution.Context.ExecutionScope? scope = null
+        Agw.Agents.Execution.Context.ExecutionScope? scope = null,
+        string? traceParent = null,
+        CancellationToken? cancellationToken = null
     )
     {
         scope ??= ExecutionTestScopes.Scope();
         scope.BindInteractions(handler, null, handler?.Requests);
-        var executor = new AgentTurnExecutor(null, null, handoffProvider, NullLogger<AgentTurnExecutor>.Instance);
+        var executor = new AgentTurnExecutor(
+            null,
+            null,
+            handoffProvider,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentTurnExecutor>.Instance
+        );
         var messages = new List<AgwMessage>();
         await foreach (
             var message in scope.RunStreaming(
-                executor.RunAsync(scope, runtime, new TurnInput(input), TestContext.Current.CancellationToken)
+                executor.RunAsync(
+                    scope,
+                    runtime,
+                    new TurnInput(input) { TraceParent = traceParent },
+                    cancellationToken ?? TestContext.Current.CancellationToken
+                )
             )
         )
         {
@@ -567,6 +666,57 @@ public class AgentTurnExecutorTests
             new(requestId, new FunctionCallContent(callId, "run_shell", new Dictionary<string, object?>()));
 
         private sealed class MultipleApprovalSession : AgentSession;
+    }
+
+    private sealed class ThrowingChatClient : IChatClient
+    {
+        public void Dispose() { }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default
+        )
+        {
+            await Task.Yield();
+            if (!cancellationToken.IsCancellationRequested)
+                throw new InvalidDataException("model failed");
+            yield break;
+        }
+    }
+
+    private sealed class BlockingChatClient : IChatClient
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Dispose() { }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default
+        )
+        {
+            Started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            yield break;
+        }
     }
 
     private sealed class StubChatClient : IChatClient

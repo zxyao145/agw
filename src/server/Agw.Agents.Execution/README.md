@@ -111,6 +111,51 @@ InProcess 重连使用 `RecoverInProcessExecution(connectionId, interrupt)` 查�
 
 `Distributed` provider 要求 `ExecCommand.stream=true`。Events 投递和 A2A 都使用 durable 执行状态机。Job 订阅以 `FullAccess` 执行普通工具调用，人工交互策略为 `Reject`。A2A 沿用调用方权限设置，遇到未处理的人工等待会失败或中断。
 
+<a id="tracing"></a>
+
+## 链路追踪
+
+一个 Turn 对应一个 trace。设计与取舍见 [按 Conversation、Session、Turn、Step 组织链路追踪](../../../docs/designs/2026-11-28-Turn链路追踪.md)，部署配置见 [History and telemetry](../../../docs/4.Deployment.md#history-and-telemetry)。
+
+Agent Turn：
+
+```mermaid
+flowchart TD
+    Root["turn<br/>受理时创建"] --> Seg["invoke_agent {agent}<br/>Segment"]
+    Root --> Finish["turn.finish"]
+    Seg --> S1["step 1"]
+    S1 --> C1["chat {model}"]
+    S1 --> T1["execute_tool {tool}"]
+    T1 --> Sub["invoke_agent {background agent}"]
+    Seg --> S2["step 2"]
+    S2 --> C2["chat {model}"]
+```
+
+Agentflow Turn：
+
+```mermaid
+flowchart TD
+    Root["turn"] --> Seg["invoke_workflow {agentflow}"]
+    Root --> Finish["turn.finish"]
+    Seg --> SS1["superstep 1"]
+    SS1 --> N1["invoke_agent {agent}<br/>节点"]
+    N1 --> NS1["step 1"]
+    NS1 --> NC1["chat {model}"]
+```
+
+创建位置：
+
+- 根 span `turn`：`TurnAcceptanceService` 受理时创建，traceparent 写入 `project_conversation_turn.trace_parent` 与 `DurableExecutionManifest.TraceParent`，经 `TurnInput.TraceParent` 传给执行器。
+- Segment span：`AgentTurnExecutor.RunAsync` 与 `AgentflowTurnExecutor.RunAsync`。InProcess 与 Distributed 都经过这两个方法。
+- 调用 span 与 Step span：每个 `ExecutionScope` 有一个 `ExecutionTelemetry`。`ExecutionScope.Push()` 把调用 span（Segment、节点或后台 Agent）设为 `Activity.Current`；`ExecutionScope.AdvanceStep()` 结束上一个 Step span 并启动下一个。
+- chat span：MEAI `OpenTelemetryChatClient`（ActivitySource `Agw.GenAI`），`StepActivityChatClient` 让它成为当前 Step span 的子 span；`GenAIConversationActivityProcessor` 补上 `gen_ai.conversation.id`。
+- 工具 span：System Agent 由 `ToolInvocationExceptionHandler` 创建，`FunctionInvocationTelemetryBoundaryChatClient` 让 FunctionInvokingChatClient 不再创建自己的工具 span；External Agent 由 `HistoryRecordingAgent` 根据输出流中的工具调用与结果创建。
+- Superstep span：`AgentflowSuperstepTracker` 在顶层节点开始执行时打开，`DurableAgentflowCheckpointStore` 创建存档时结束。
+- 人工交互事件：System Agent 的审批批次由 `InMemoryPendingInteractionSet` 记录；InProcess 模式下 Agentflow 与 External Agent 的请求由 `InProcessInteractionSession` 记录；Distributed 模式下 Agentflow 的等待与恢复由 `AgentflowTurnExecutor` 记录。Steer 送达由 `SteerDelivery.DeliverAsync`（System Agent）与 `AgentTurnExecutor`（External Agent）记录。
+- `turn.finish`：`ConversationTurnStore.FinishAsync` 写入终态之后创建。
+
+没有配置 `OpenTelemetry:OtlpEndpoint` 时 `Agw.Execution` 没有监听者，调用 span 为空，不创建 Step、工具与 Superstep span。
+
 ## 关键目录与入口
 
 共享能力按职责归类，只有存在执行方式差异时才区分 `InProcess` 与 `Durable`。Agent 与 Agentflow 专属实现各自归位；类型名、协议和持久化标识保持稳定。

@@ -100,7 +100,7 @@ public sealed class ConversationTurnStore : IConversationTurnStore
                         : null,
             },
         };
-        new ProjectConversationTurnBehavior(turn).Accept(sequence, now);
+        new ProjectConversationTurnBehavior(turn).Accept(sequence, now, request.TraceParent);
         _dbContext.ProjectConversationTurns.Add(turn);
         await _dbContext
             .SaveConversationChangesAsync(conversation.Id, request.Generation, cancellationToken)
@@ -201,6 +201,7 @@ public sealed class ConversationTurnStore : IConversationTurnStore
         if (!finished)
             return;
         await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        ConversationTurnActivities.RecordFinished(turn);
     }
 
     public async Task SettleUsageAsync(Guid turnId, CancellationToken cancellationToken)

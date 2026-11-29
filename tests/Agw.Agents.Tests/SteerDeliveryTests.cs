@@ -3,6 +3,8 @@ using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Steering;
 using Agw.Agents.Execution.Turns;
+using Agw.Shared.Diagnostics;
+using Agw.Testing;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -229,7 +231,13 @@ public class SteerDeliveryTests
     )
     {
         scope.BindInteractions(null, null, null);
-        var executor = new AgentTurnExecutor(null, null, null, NullLogger<AgentTurnExecutor>.Instance);
+        var executor = new AgentTurnExecutor(
+            null,
+            null,
+            null,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentTurnExecutor>.Instance
+        );
         var messages = new List<AgwMessage>();
         await foreach (
             var message in scope.RunStreaming(
@@ -252,6 +260,55 @@ public class SteerDeliveryTests
 
     private static bool IsType(AgwMessage message, string type) =>
         string.Equals(AgwMessageClassifier.GetMessageType(message), type, StringComparison.Ordinal);
+
+    [Fact]
+    public async Task DeliverAsync_EntryDelivered_StepSpanHasSteerEvent()
+    {
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        var scope = ExecutionTestScopes.Scope();
+        scope.Telemetry.BeginInvocation(root, captureMessageContent: true);
+        scope.AdvanceStep();
+        var steerId = Guid.CreateVersion7();
+
+        await SteerDelivery.DeliverAsync(
+            scope,
+            [new SteerEntry(steerId, Input("change course"))],
+            TestContext.Current.CancellationToken
+        );
+
+        var step = scope.Telemetry.EnsureStep(1)!;
+        var delivered = Assert.Single(step.Events, item => item.Name == AgwTelemetry.Events.SteerDelivered);
+        Assert.Equal(
+            steerId.ToString("D"),
+            delivered.Tags.Single(tag => tag.Key == AgwTelemetry.Attributes.SteerId).Value
+        );
+    }
+
+    [Fact]
+    public async Task ReturnAsync_EntriesReturned_CreatesSteerReturnedSpanUnderInvocation()
+    {
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        var scope = ExecutionTestScopes.Scope();
+        scope.Telemetry.BeginInvocation(root, captureMessageContent: true);
+        var first = Guid.CreateVersion7();
+        var second = Guid.CreateVersion7();
+
+        await SteerDelivery.ReturnAsync(
+            scope,
+            [new SteerEntry(first, Input("one")), new SteerEntry(second, Input("two"))],
+            AgwTurnStatus.Completed
+        );
+
+        var returned = Assert.Single(capture.Spans, span => span.OperationName == "steer.returned");
+        Assert.Equal(root.SpanId, returned.ParentSpanId);
+        Assert.Equal(
+            [first.ToString("D"), second.ToString("D")],
+            Assert.IsType<string[]>(returned.GetTagItem(AgwTelemetry.Attributes.SteerId))
+        );
+        Assert.Equal(AgwTurnStatus.Completed, returned.GetTagItem(AgwTelemetry.Attributes.TurnStatus));
+    }
 
     private static AgwUserInput Input(string text) => new() { Contents = [new AgwTextContent { Content = text }] };
 

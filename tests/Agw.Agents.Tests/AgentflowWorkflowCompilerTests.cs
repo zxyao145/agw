@@ -17,6 +17,7 @@ using Agw.Agents.Execution.Summaries;
 using Agw.Projects.Application.History;
 using Agw.Shared;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Testing;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
@@ -172,8 +173,11 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     }
 
     [Fact]
-    public async Task Compile_AgentNode_EmitsWorkflowTelemetryWithoutSensitiveData()
+    public async Task Compile_AgentNode_EmitsNoWorkflowFrameworkSpans()
     {
+        // Superstep 与节点由 Agw 的 span 表示，编译的 Workflow 不开启 MAF Workflow telemetry。
+        // Supersteps and nodes are represented by Agw spans, so compiled workflows do not enable MAF workflow telemetry.
+        using var root = SpanCapture.StartTestRoot();
         var activities = new ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
@@ -225,19 +229,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             await foreach (var _ in run.WatchStreamAsync(TestContext.Current.CancellationToken)) { }
         }
 
-        Assert.Contains(activities, activity => activity.OperationName == "workflow.build");
-        Assert.Contains(activities, activity => activity.OperationName == "workflow.session");
-        Assert.Contains(activities, activity => activity.OperationName == "workflow_invoke");
-        Assert.Contains(
-            activities,
-            activity => activity.OperationName.StartsWith("executor.process", StringComparison.Ordinal)
-        );
-        Assert.Contains(activities, activity => activity.OperationName == "edge_group.process");
-        Assert.Contains(activities, activity => activity.OperationName == "message.send");
-        Assert.DoesNotContain(
-            activities.SelectMany(activity => activity.TagObjects),
-            tag => tag.Key is "executor.input" or "executor.output" or "message.content"
-        );
+        Assert.DoesNotContain(activities, activity => activity.TraceId == root.TraceId);
     }
 
     [Fact]

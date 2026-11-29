@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Diagnostics;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -30,11 +31,28 @@ internal sealed class BackgroundAgentScopeAgent : DelegatingAIAgent
         CancellationToken cancellationToken = default
     )
     {
-        var scope = ExecutionScope.Required.CreateBackgroundAgentScope(_agentId, _engineKind);
+        var input = messages.ToList();
+        var scope = BeginScope(input);
         using var pushed = scope.Push();
-        return await InnerAgent
-            .RunAsync(messages, session, ExecutionRunOptions.With(options, scope.Context), cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            var response = await InnerAgent
+                .RunAsync(input, session, ExecutionRunOptions.With(options, scope.Context), cancellationToken)
+                .ConfigureAwait(false);
+            scope.Telemetry.RecordInvocationOutput(response.Messages);
+            scope.Telemetry.EndInvocation(null, null);
+            return response;
+        }
+        catch (OperationCanceledException)
+        {
+            scope.Telemetry.EndInvocation(null, null);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            scope.Telemetry.EndInvocation(null, exception);
+            throw;
+        }
     }
 
     protected override IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
@@ -44,14 +62,34 @@ internal sealed class BackgroundAgentScopeAgent : DelegatingAIAgent
         CancellationToken cancellationToken = default
     )
     {
-        var scope = ExecutionScope.Required.CreateBackgroundAgentScope(_agentId, _engineKind);
+        var input = messages.ToList();
+        var scope = BeginScope(input);
         return scope.RunStreaming(
-            InnerAgent.RunStreamingAsync(
-                messages,
-                session,
-                ExecutionRunOptions.With(options, scope.Context),
+            ExecutionTelemetry.RunAgent(
+                scope,
+                InnerAgent.RunStreamingAsync(
+                    input,
+                    session,
+                    ExecutionRunOptions.With(options, scope.Context),
+                    cancellationToken
+                ),
                 cancellationToken
             )
         );
+    }
+
+    /// <summary>
+    /// 派生后台 Agent 作用域，并以调用它的工具 span 为父 span 开始 invoke_agent span。
+    /// Derives the background Agent scope and begins its invoke_agent span under the calling tool span.
+    /// </summary>
+    private ExecutionScope BeginScope(IReadOnlyList<ChatMessage> input)
+    {
+        var scope = ExecutionScope.Required.CreateBackgroundAgentScope(_agentId, _engineKind);
+        scope.Telemetry.BeginInvocation(
+            ExecutionActivities.StartBackgroundAgent(scope, InnerAgent.Name),
+            scope.Telemetry.CaptureMessageContent
+        );
+        scope.Telemetry.RecordInvocationInput(input);
+        return scope;
     }
 }

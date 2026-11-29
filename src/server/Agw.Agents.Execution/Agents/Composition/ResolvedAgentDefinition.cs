@@ -15,7 +15,11 @@ public sealed class ResolvedAgentDefinition
 
     public required string ModelId { get; init; }
 
-    public required string OpenTelemetrySourceName { get; init; }
+    /// <summary>
+    /// chat span 与工具 span 是否记录消息、工具参数与结果。
+    /// Whether chat and tool spans record messages, tool arguments and results.
+    /// </summary>
+    public required bool CaptureMessageContent { get; init; }
 
     public required ChatHistoryProvider ChatHistoryProvider { get; init; }
 

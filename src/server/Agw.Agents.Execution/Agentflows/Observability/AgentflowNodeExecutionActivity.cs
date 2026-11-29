@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Utils;
 using Microsoft.Extensions.AI;
 
@@ -21,7 +22,8 @@ internal static class AgentflowNodeExecutionActivity
         string? nodeName,
         Guid? agentId,
         string? agentName,
-        IReadOnlyList<ChatMessage> input
+        IReadOnlyList<ChatMessage> input,
+        ActivityContext? parent
     )
     {
         return Start(
@@ -33,7 +35,8 @@ internal static class AgentflowNodeExecutionActivity
             AgentflowNodeKind.Agent,
             agentId,
             agentName,
-            input
+            input,
+            parent
         );
     }
 
@@ -43,7 +46,8 @@ internal static class AgentflowNodeExecutionActivity
         int agentflowRevision,
         string nodeId,
         string? nodeName,
-        IReadOnlyList<ChatMessage> input
+        IReadOnlyList<ChatMessage> input,
+        ActivityContext? parent
     )
     {
         return Start(
@@ -55,7 +59,8 @@ internal static class AgentflowNodeExecutionActivity
             AgentflowNodeKind.HumanGate,
             null,
             null,
-            input
+            input,
+            parent
         );
     }
 
@@ -98,14 +103,34 @@ internal static class AgentflowNodeExecutionActivity
         AgentflowNodeKind nodeKind,
         Guid? agentId,
         string? agentName,
-        IReadOnlyList<ChatMessage> input
+        IReadOnlyList<ChatMessage> input,
+        ActivityContext? parent
     )
     {
-        var activity = Source.StartActivity($"agentflow.node {nodeId}", ActivityKind.Internal);
+        // Agent 节点是一次 Agent 调用，按 GenAI 约定命名为 invoke_agent；人工审批节点保持 agentflow.node {nodeId}。
+        // An Agent node is one Agent invocation and is named invoke_agent per the GenAI conventions; a human gate keeps agentflow.node {nodeId}.
+        var operationName = nodeKind == AgentflowNodeKind.Agent ? "invoke_agent" : $"agentflow.node {nodeId}";
+        var activity = Source.StartActivity(operationName, ActivityKind.Internal, parent ?? default);
         if (activity == null)
         {
             return new AgentflowNodeExecutionActivityScope(null, null);
         }
+
+        if (nodeKind == AgentflowNodeKind.Agent)
+        {
+            activity.SetTag(AgwTelemetry.Attributes.OperationName, "invoke_agent");
+            var targetName = agentName ?? nodeName ?? nodeId;
+            activity.DisplayName = $"invoke_agent {targetName}";
+            activity.SetTag(AgwTelemetry.Attributes.AgentName, targetName);
+            if (agentId is { } id)
+                activity.SetTag(AgwTelemetry.Attributes.AgentId, id.ToString());
+        }
+        activity.SetTag(AgwTelemetry.Attributes.AgentflowId, agentflowId.ToString());
+        activity.SetTag(AgwTelemetry.Attributes.AgentflowRevision, agentflowRevision);
+        activity.SetTag(AgwTelemetry.Attributes.NodeId, nodeId);
+        if (nodeName != null)
+            activity.SetTag(AgwTelemetry.Attributes.NodeName, nodeName);
+        activity.SetTag(AgwTelemetry.Attributes.NodeKind, nodeKind.ToString());
 
         var capture = new AgentflowNodeExecutionCapture(
             execution,

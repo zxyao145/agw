@@ -37,10 +37,11 @@ public sealed class AgentflowCheckpointSupport
         Guid agentflowId,
         Guid turnId,
         DurableAgentflowCheckpoint? resumeCheckpoint,
+        Action? onCheckpointCreated,
         CancellationToken cancellationToken
     )
     {
-        var store = new DurableAgentflowCheckpointStore(resumeCheckpoint);
+        var store = new DurableAgentflowCheckpointStore(resumeCheckpoint, onCheckpointCreated);
         var checkpointManager = CheckpointManager.CreateJson(store);
         if (resumeCheckpoint == null)
         {

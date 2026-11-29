@@ -1,5 +1,6 @@
 using Agw.Agents.Execution.Agents.ExternalAgents;
 using Agw.Agents.Execution.Agents.ExternalAgents.Acp;
+using Agw.Agents.Execution.Context;
 using Agw.Projects.Contracts.Execution;
 using Agw.Shared.Data.Entities.Agents;
 using Microsoft.Extensions.Logging;
@@ -142,6 +143,8 @@ public sealed class ExternalProviderSessionBindings
                         callbackCancellationToken
                     )
                 );
+                if (state.PersistedProviderSessionId is { } savedId)
+                    ExecutionScope.Current?.Telemetry.SetProviderSession(savedId);
             }
             catch (Exception ex)
             {

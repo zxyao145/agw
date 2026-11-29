@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Text.Json;
 using Agw.Agents.Execution.Context;
@@ -6,6 +7,7 @@ using Agw.Agents.Execution.Outbound;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Runtime;
+using Agw.Testing;
 using Microsoft.Agents.AI;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
@@ -343,6 +345,53 @@ public sealed class ExecutionScopeTests
             cancellationToken.ThrowIfCancellationRequested();
             yield return ExecutionContextSlot.Current;
         }
+    }
+
+    [Fact]
+    public void Push_InvocationBegun_SetsActivityCurrentAndRestores()
+    {
+        var scope = ExecutionTestScopes.Scope(ExecutionTestScopes.Context(userId: "owner"));
+        using var outer = SpanCapture.StartTestRoot();
+        using var invocation = new Activity("invocation").Start();
+        Activity.Current = outer;
+        scope.Telemetry.BeginInvocation(invocation, captureMessageContent: false);
+
+        using (scope.Push())
+        {
+            Assert.Same(invocation, Activity.Current);
+        }
+
+        Assert.Same(outer, Activity.Current);
+    }
+
+    [Fact]
+    public void CreateNodeScope_ParentCapturesContent_ChildInherits()
+    {
+        var parent = ExecutionTestScopes.Scope();
+        using var invocation = new Activity("invocation").Start();
+        parent.Telemetry.BeginInvocation(invocation, captureMessageContent: true);
+
+        var child = parent.CreateNodeScope(
+            new AgentflowNodeExecution(parent.Context.TurnTargetId, "writer", "Writer", 0, "writer_UserInput"),
+            Guid.CreateVersion7(),
+            EngineKind.Maf
+        );
+
+        Assert.True(child.Telemetry.CaptureMessageContent);
+        Assert.Null(child.Telemetry.InvocationSpan);
+    }
+
+    [Fact]
+    public void BeginInvocation_Twice_ThrowsAgentExecutionFailed()
+    {
+        var scope = ExecutionTestScopes.Scope();
+        scope.Telemetry.BeginInvocation(null, captureMessageContent: false);
+
+        var exception = Assert.Throws<AgwException>(() =>
+            scope.Telemetry.BeginInvocation(null, captureMessageContent: false)
+        );
+
+        Assert.Equal(ErrorCodes.AgentExecutionFailed.Code, exception.Code);
     }
 
     private sealed class ContextProbeAgent : AIAgent

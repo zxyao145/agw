@@ -3,7 +3,9 @@ using System.Net;
 using System.Reflection;
 using Agw.A2A.Extensions;
 using Agw.Agents;
+using Agw.Agents.Contracts.Execution;
 using Agw.Agents.Execution;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.ExternalAgents.Acp;
 using Agw.Auth.Extensions;
 using Agw.Events;
@@ -173,7 +175,11 @@ public static class AgwHostApplication
                                 };
                             })
                             .AddSource("Agw.*")
-                            .AddSource("Microsoft.Agents.AI.Workflows")
+                            // 执行中创建的 chat span 补上 gen_ai.conversation.id。
+                            // Adds gen_ai.conversation.id to chat spans created during execution.
+                            .AddProcessor(serviceProvider => new GenAIConversationActivityProcessor(
+                                serviceProvider.GetRequiredService<IAgentExecutionContextAccessor>()
+                            ))
                             .AddOtlpExporter(options =>
                             {
                                 options.Endpoint = otlpEndpoint;

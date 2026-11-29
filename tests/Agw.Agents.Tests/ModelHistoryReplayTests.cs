@@ -52,7 +52,7 @@ public sealed class ModelHistoryReplayTests
             Id = "anthropic-thinking-agent",
             Name = "Thinking agent",
             ModelId = "thinking-model",
-            OpenTelemetrySourceName = "test",
+            CaptureMessageContent = true,
             ChatHistoryProvider = history,
             CompactionProvider = new CompactionProvider(new ContextWindowCompactionStrategy(100_000, 10_000)),
         };
@@ -159,7 +159,7 @@ public sealed class ModelHistoryReplayTests
             Id = "approval-test",
             Name = "Approval test",
             ModelId = "test-model",
-            OpenTelemetrySourceName = "test",
+            CaptureMessageContent = true,
             ChatHistoryProvider = history,
             CompactionProvider = compact
                 ? new CompactionProvider(new ContextWindowCompactionStrategy(128000, 4096), stateKey: "approval-test")

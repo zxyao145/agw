@@ -154,7 +154,13 @@ public sealed class UnattendedAgentExecutionTests : IDisposable
         );
         var scope = ExecutionTestScopes.Scope(ExecutionTestScopes.Context(permissionMode: permissionMode));
         scope.BindInteractions(new UnattendedInteractionHandler(), null, null);
-        var executor = new AgentTurnExecutor(null, null, null, NullLogger<AgentTurnExecutor>.Instance);
+        var executor = new AgentTurnExecutor(
+            null,
+            null,
+            null,
+            ExecutionTestScopes.TelemetryOptions,
+            NullLogger<AgentTurnExecutor>.Instance
+        );
         var messages = new List<AgwMessage>();
         await foreach (
             var message in scope.RunStreaming(

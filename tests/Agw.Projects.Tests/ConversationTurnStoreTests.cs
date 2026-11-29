@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Agw.Infrastructure.Data;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Diagnostics;
+using Agw.Shared.Exceptions;
 using Agw.Testing;
 using Microsoft.EntityFrameworkCore;
 
@@ -291,6 +294,124 @@ public sealed class ConversationTurnStoreTests : IAsyncLifetime
             .SingleAsync(token);
 
         Assert.Equal("{\"agentflowRevision\":0}", extra);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_TraceParent_PersistsColumn()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var turnId = Guid.CreateVersion7();
+
+        await AcceptAgentTurnAsync(context, conversationId, turnId, FirstTraceParent);
+
+        Assert.Equal(FirstTraceParent, (await ReadTurnAsync(turnId)).TraceParent);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_SameTurnIdResent_KeepsFirstTraceParent()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var turnId = Guid.CreateVersion7();
+        await AcceptAgentTurnAsync(context, conversationId, turnId, FirstTraceParent);
+
+        var resent = await AcceptAgentTurnAsync(
+            context,
+            conversationId,
+            turnId,
+            "00-1bf8762a27de54ee9559fc322d91420d-c8be7c827a314442-01"
+        );
+
+        Assert.False(resent.Created);
+        Assert.Equal(FirstTraceParent, (await ReadTurnAsync(turnId)).TraceParent);
+    }
+
+    [Fact]
+    public async Task FinishAsync_TraceParentPresent_CreatesOneFinishSpanUnderRoot()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        var turnId = Guid.CreateVersion7();
+        await AcceptAgentTurnAsync(context, conversationId, turnId, AgwTelemetry.FormatTraceParent(root));
+        var store = new ConversationTurnStore(context, new TestTimeProvider(Now));
+        var errorCode = ErrorCodes.AgentExecutionFailed.Code.ToString();
+
+        await store.FinishAsync(turnId, ConversationTurnStatus.Failed, 2, errorCode, Now, token);
+        await store.FinishAsync(turnId, ConversationTurnStatus.Completed, 3, null, Now, token);
+
+        var span = Assert.Single(capture.Spans, span => span.OperationName == AgwTelemetry.TurnFinishSpanName);
+        Assert.Equal(root.SpanId, span.ParentSpanId);
+        Assert.Equal(turnId.ToString(), span.GetTagItem(AgwTelemetry.Attributes.TurnId));
+        Assert.Equal("failed", span.GetTagItem(AgwTelemetry.Attributes.TurnStatus));
+        Assert.Equal(2, span.GetTagItem(AgwTelemetry.Attributes.TurnStepCount));
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.Equal(errorCode, span.GetTagItem(AgwTelemetry.Attributes.ErrorType));
+    }
+
+    [Fact]
+    public async Task FinishAsync_TraceParentEmpty_CreatesNoSpan()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var turnId = Guid.CreateVersion7();
+        using var capture = SpanCapture.ForTurn(turnId);
+        await AcceptAgentTurnAsync(context, conversationId, turnId, traceParent: null);
+
+        await new ConversationTurnStore(context, new TestTimeProvider(Now)).FinishAsync(
+            turnId,
+            ConversationTurnStatus.Completed,
+            1,
+            null,
+            Now,
+            token
+        );
+
+        Assert.Empty(capture.Spans);
+    }
+
+    private const string FirstTraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+    private static async Task<ConversationTurnAcceptance> AcceptAgentTurnAsync(
+        AgwDbContext context,
+        Guid conversationId,
+        Guid turnId,
+        string? traceParent
+    )
+    {
+        var token = TestContext.Current.CancellationToken;
+        var projectId = await context
+            .ProjectConversations.Where(conversation => conversation.Id == conversationId)
+            .Select(conversation => conversation.ProjectId)
+            .SingleAsync(token);
+        return await new ConversationTurnStore(context, TimeProvider.System).AcceptAsync(
+            new AcceptConversationTurnRequest
+            {
+                TurnId = turnId,
+                ProjectId = projectId,
+                ContextId = conversationId.ToString("N"),
+                ConversationId = conversationId,
+                Generation = 0,
+                TargetId = Guid.CreateVersion7(),
+                TargetType = ConversationTurnTargetType.Agent,
+                TraceParent = traceParent,
+            },
+            token
+        );
     }
 
     private static readonly DateTimeOffset Now = new(2026, 10, 24, 8, 0, 0, TimeSpan.Zero);

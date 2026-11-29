@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.Outbound;
 using Agw.Shared.Exceptions;
@@ -56,6 +57,7 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
     {
         if (!Register(batch, cancellationToken, out var pendingCount))
             return false;
+        ExecutionScope.Current?.Telemetry.RecordInteractionsRequested(batch);
         _pendingCountChanged?.Invoke(pendingCount);
         if (_requestOutput != null)
         {
@@ -182,6 +184,7 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
             foreach (var id in interactionIds)
                 _entries[id] = _entries[id] with { Status = PendingInteractionStatus.Consumed };
         }
+        ExecutionScope.Current?.Telemetry.RecordInteractionsAnswered(interactionIds);
         return ValueTask.CompletedTask;
     }
 
