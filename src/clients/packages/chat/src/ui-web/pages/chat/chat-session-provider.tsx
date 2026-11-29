@@ -5,7 +5,6 @@ import { ApiError, getApiErrorMessage } from "@agw/api";
 import {
   chatHttpClient,
   executionSessionManager,
-  migrateDurableExecutionAttachment,
   type ChatConversationScope,
   type ExecutionReconnectState,
 } from "@agw/chat-runtime";
@@ -69,11 +68,6 @@ export async function readSessionHistory(
     chatHttpClient.getConversationMessages(scope, { direction: "older", pageSize: 50, signal }),
   ]);
   signal.throwIfAborted();
-  migrateDurableExecutionAttachment({
-    projectId: scope.projectId,
-    conversationId: scope.conversationId,
-    contextId: details.contextId,
-  });
   const mode = details.resumeState?.agentMode;
   const seed: ChatSessionSeed = {
     revision: 1,

@@ -9,6 +9,7 @@ using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.Execution.Runtimes.Durable;
+using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Shared.Utils;
@@ -154,12 +155,7 @@ public partial class ExecutionCommandHandlerTests : IAsyncLifetime
     public async Task DurableAttachment_InterruptWithoutActiveExecution_SendsInterruptedFinish()
     {
         var sink = new CapturingSink();
-        await using var attachment = new DurableExecutionAttachment(
-            "user-id",
-            sink,
-            CancellationToken.None,
-            coordinator: null!
-        );
+        var attachment = new DurableExecutionAttachment("user-id", sink, coordinator: null!);
 
         await attachment.InterruptAsync(
             turnId: null,
@@ -186,10 +182,8 @@ public partial class ExecutionCommandHandlerTests : IAsyncLifetime
         var sink = new CapturingSink();
         Runtimes.HoldTurnOpen = true;
         await using var context = CreateContext(CreateTask("active"), sink: sink);
-        await context.StartTurnAsync(
-            await CreateExecCommand(Guid.CreateVersion7()),
-            TestContext.Current.CancellationToken
-        );
+        var command = await CreateExecCommand(Guid.CreateVersion7());
+        await context.StartTurnAsync(command, TestContext.Current.CancellationToken);
         await Runtimes.TurnStarts.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
 
         await new InterruptCommandHandler().HandleAsync(
@@ -200,7 +194,12 @@ public partial class ExecutionCommandHandlerTests : IAsyncLifetime
         await context.WhenIdleAsync();
 
         Assert.True(Assert.Single(Runtimes.Agents).Canceled);
-        var finished = Assert.Single(sink.Messages, AgwMessageClassifier.IsTurnFinished);
+        var finished = Assert
+            .Single(
+                _persistence.Broadcasts.Find(command.TurnId!.Value, "user-id")!.ReadAll(),
+                entry => AgwMessageClassifier.IsTurnFinished(entry.Message)
+            )
+            .Message;
         Assert.Equal("interrupted", finished.AdditionalProperties!["status"]);
     }
 
@@ -501,19 +500,27 @@ public partial class ExecutionCommandHandlerTests : IAsyncLifetime
     )
     {
         projectTasks ??= new FakeProjectTaskFacade(task, _persistence);
+        sink ??= new CapturingSink();
+        var transport = new ConversationTestTransport(
+            _persistence.Services,
+            new InProcessTurnOutputSource(_persistence.Broadcasts)
+        );
         return new(
             "user-id",
-            sink ?? new CapturingSink(),
+            sink,
             CancellationToken.None,
             _persistence.CreateAcceptance(
                 projectTasks,
-                projects ?? new FakeProjectRuntimeFacade(AppContext.BaseDirectory)
+                projects ?? new FakeProjectRuntimeFacade(AppContext.BaseDirectory),
+                conversations: transport.Conversations
             ),
             projectTasks,
             _persistence.CreateConversationAccess(),
             _kit.CreateFactory(_agents.ContextFactory, _persistence),
             durableCoordinator: null,
-            checkpointStore
+            checkpointStore,
+            connectionId: transport.Register(sink),
+            conversations: transport.Conversations
         );
     }
 
@@ -683,6 +690,12 @@ public partial class ExecutionCommandHandlerTests : IAsyncLifetime
     {
         private readonly object _lock = new();
         private readonly List<AgwMessage> _messages = [];
+        private readonly TaskCompletionSource _firstTurnFinished = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public Task WaitForFirstTurnFinishedAsync() =>
+            _firstTurnFinished.Task.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
 
         public List<AgwMessage> Messages
         {
@@ -701,6 +714,8 @@ public partial class ExecutionCommandHandlerTests : IAsyncLifetime
             {
                 _messages.Add(message);
             }
+            if (AgwMessageClassifier.IsTurnFinished(message))
+                _firstTurnFinished.TrySetResult();
             return ValueTask.CompletedTask;
         }
     }

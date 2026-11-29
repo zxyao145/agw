@@ -35,21 +35,22 @@ function createChatClient(): ChatHttpClient {
       token: "token",
       withCredentials: false,
       webSocket: globalThis.WebSocket,
-      attachmentStore: null,
     }),
   });
 }
 
 test("messages the native session receives are dispatched as message events of its conversation scope", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const client = createChatClient();
   const events: ChatEvent<AiMessage>[] = [];
   client.subscribe({ kinds: ["message"] }, (event) => events.push(event));
   const received: string[] = [];
+  const interactionsSynced: unknown[] = [];
   const native = new NativeExecutionSession({
     client,
     scope,
     onMessage: (message) => received.push(String(message.messageId)),
+    onInteractionsSynced: (result) => interactionsSynced.push(result),
   });
   try {
     await native.configure({
@@ -57,6 +58,9 @@ test("messages the native session receives are dispatched as message events of i
       conversationId: "conversation-1",
       permissionMode: "fullAccess",
     });
+    assert.deepEqual(interactionsSynced, [
+      { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] },
+    ]);
     hubs[0]!.receive({
       messageId: "text-1",
       role: "assistant",

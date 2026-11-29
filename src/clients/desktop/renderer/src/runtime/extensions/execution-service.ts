@@ -17,7 +17,7 @@ import {
   type PermissionMode,
 } from "@agw/execution-core";
 import { createExtensionError, type ExecutionCloseReason } from "@agw/extension-sdk";
-import type { ConnectionIdentity, ContextService } from "./context-service";
+import type { ContextService } from "./context-service";
 
 export const MAX_SESSIONS_PER_EXTENSION = 4;
 
@@ -41,10 +41,10 @@ export type ExecutionServiceOptions = {
   /** 会话的 Project 是当前 Project 时刷新对话列表。Refreshes the conversation list for the current Project. */
   refreshConversations(projectId: string): void;
   /**
-   * 创建会话、读取对话详情与订阅对话实时消息的通信入口。
-   * The traffic entry point that creates sessions, reads conversation details and subscribes to the conversation's live messages.
+   * 创建会话并读取对话详情的通信入口。
+   * The traffic entry point that creates sessions and reads conversation details.
    */
-  chat: Pick<ChatHttpClient, "createExecutionSession" | "getConversation" | "subscribe">;
+  chat: Pick<ChatHttpClient, "createExecutionSession" | "getConversation">;
 };
 
 type SessionRecord = {
@@ -53,11 +53,11 @@ type SessionRecord = {
   projectId: string;
   conversationId: string;
   session: ExecutionSessionLike;
-  /** 取消转发对话实时消息。Stops forwarding the conversation's live messages. */
-  unsubscribe(): void;
+  pendingMessages: ExecutionMessage[];
+  listening: boolean;
 };
 
-type PendingCreation = { owner: SessionOwner; controller: AbortController };
+type PendingCreation = { sessionId: string; owner: SessionOwner; controller: AbortController };
 
 /** 服务端对只读请求方的写入操作返回 ConversationReadOnly（4030008）。The server answers a read-only requester's writes with ConversationReadOnly (4030008). */
 function isConversationReadOnly(error: unknown): boolean {
@@ -125,22 +125,25 @@ export class ExecutionService {
     },
     signal: AbortSignal,
   ): Promise<{ sessionId: string; conversationId: string; readOnly: boolean }> {
+    const sessionId = crypto.randomUUID();
+    const pending: PendingCreation = { sessionId, owner, controller: new AbortController() };
     const open =
       this.count((item) => item.extensionId === owner.extensionId) +
-      [...this.pending].filter((item) => item.owner.extensionId === owner.extensionId).length;
+      [...this.pending].filter(
+        (item) =>
+          item.owner.extensionId === owner.extensionId && !this.sessions.has(item.sessionId),
+      ).length;
     if (open >= MAX_SESSIONS_PER_EXTENSION) {
       throw createExtensionError(
         "ERR_TOO_MANY_SESSIONS",
         `An extension can open at most ${MAX_SESSIONS_PER_EXTENSION} execution sessions.`,
       );
     }
-    const pending: PendingCreation = { owner, controller: new AbortController() };
     const abort = () => pending.controller.abort(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
     this.pending.add(pending);
 
-    const sessionId = crypto.randomUUID();
     const conversationId = options.conversationId ?? createUuidV7();
     let session: ExecutionSessionLike | null = null;
     try {
@@ -173,38 +176,44 @@ export class ExecutionService {
         const runtime: ExecutionRuntimeConfig = {
           baseUrl: identity.baseUrl,
           token: identity.token,
-          attachmentStore: null,
           webSocket: TrackedWebSocket,
         };
         session = this.options.chat.createExecutionSession(scope, handlers, { runtime, origin });
         const created = session;
-        const stop = () => {
-          for (const socket of sockets)
-            if (socket.readyState === WebSocket.CONNECTING) socket.close();
-          void created.dispose();
-        };
-        requestSignal.addEventListener("abort", stop, { once: true });
-        await created.configure({
-          projectId: options.projectId,
-          conversationId,
-          environmentVariables: options.environmentVariables,
-          permissionMode: options.permissionMode ?? "alwaysAsk",
-        });
-        requestSignal.removeEventListener("abort", stop);
-        if (requestSignal.aborted) throw requestSignal.reason;
         this.sessions.set(sessionId, {
           sessionId,
           owner,
           projectId: options.projectId,
           conversationId,
           session: created,
-          unsubscribe: this.forwardLiveMessages(sessionId, owner, scope, identity),
+          pendingMessages: [],
+          listening: false,
         });
+        const stop = () => {
+          for (const socket of sockets)
+            if (socket.readyState === WebSocket.CONNECTING) socket.close();
+          void created.dispose();
+        };
+        requestSignal.addEventListener("abort", stop, { once: true });
+        try {
+          await created.configure({
+            projectId: options.projectId,
+            conversationId,
+            environmentVariables: options.environmentVariables,
+            permissionMode: options.permissionMode ?? "alwaysAsk",
+          });
+        } finally {
+          requestSignal.removeEventListener("abort", stop);
+        }
+        if (requestSignal.aborted) throw requestSignal.reason;
+        if (!this.sessions.has(sessionId)) {
+          throw createExtensionError("ERR_SESSION_CLOSED", "The execution session is closed.");
+        }
         return { sessionId, conversationId, readOnly };
       }, pending.controller.signal);
     } catch (error) {
-      if (session && !this.sessions.has(sessionId))
-        await (session as ExecutionSessionLike).dispose();
+      if (this.sessions.has(sessionId)) await this.closeSession(sessionId, "disposed", false);
+      else if (session) await (session as ExecutionSessionLike).dispose();
       throw error;
     } finally {
       this.pending.delete(pending);
@@ -260,6 +269,20 @@ export class ExecutionService {
     mode: PermissionMode,
   ): Promise<null> {
     await mapReadOnly(this.owned(owner, sessionId).session.setPermissionMode(mode));
+    return null;
+  }
+
+  /** 首次监听时交付配置阶段积压的消息，之后继续实时交付。Starts delivery after draining the setup buffer. */
+  public listen(owner: SessionOwner, sessionId: string): null {
+    const record = this.owned(owner, sessionId);
+    if (!record.listening) {
+      record.listening = true;
+      const pending = record.pendingMessages;
+      record.pendingMessages = [];
+      for (const message of pending) {
+        this.options.deliver(record.owner, "execution.message", { sessionId, message });
+      }
+    }
     return null;
   }
 
@@ -326,7 +349,7 @@ export class ExecutionService {
     const record = this.sessions.get(sessionId);
     if (!record) return;
     this.sessions.delete(sessionId);
-    record.unsubscribe();
+    record.pendingMessages = [];
     await record.session.dispose();
     if (notify) this.options.deliver(record.owner, "execution.closed", { sessionId, reason });
   }
@@ -350,39 +373,14 @@ export class ExecutionService {
     }
   }
 
-  /**
-   * 把这台 Desktop 从其他方收到的该对话实时消息转发给会话：来自这个 extension 的消息经它自己的连接到达，其他连接身份的消息不转发。返回取消订阅的函数。
-   * Forwards the conversation's live messages this Desktop receives from other parties to the session: messages from this extension arrive over its own connection, and those of another connection identity are not forwarded. Returns the unsubscribe function.
-   */
-  private forwardLiveMessages(
-    sessionId: string,
-    owner: SessionOwner,
-    scope: ChatConversationScope,
-    identity: ConnectionIdentity,
-  ): () => void {
-    return this.options.chat.subscribe(
-      {
-        kinds: ["message"],
-        sources: ["live"],
-        serverId: scope.serverId,
-        projectId: scope.projectId,
-        conversationId: scope.conversationId,
-      },
-      (event, connection) => {
-        if (event.kind !== "message") return;
-        if (event.origin.kind === "extension" && event.origin.extensionId === owner.extensionId)
-          return;
-        if (connection.baseUrl !== identity.baseUrl || connection.token !== identity.token) return;
-        if (!this.sessions.has(sessionId)) return;
-        this.options.deliver(owner, "execution.message", { sessionId, message: event.message });
-      },
-    );
-  }
-
   private receive(sessionId: string, message: ExecutionMessage): void {
     const record = this.sessions.get(sessionId);
     if (!record) return;
-    this.options.deliver(record.owner, "execution.message", { sessionId, message });
+    if (record.listening) {
+      this.options.deliver(record.owner, "execution.message", { sessionId, message });
+    } else {
+      record.pendingMessages.push(message);
+    }
     const currentProject = this.options.context.snapshot().project;
     if (
       currentProject?.id === record.projectId &&

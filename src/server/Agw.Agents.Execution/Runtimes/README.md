@@ -148,7 +148,7 @@ internal readonly record struct ExecutionReceipt(Guid TurnId, bool Accepted);
 | 实现 | `Accepted = true` 的含义 | 不能从回执推断的事情 |
 | --- | --- | --- |
 | InProcess | Factory 返回了已注册的 `ActiveTurn` | turn 已经成功完成，或消息一定晚于回执到达 |
-| Durable | 执行登记与当前连接的 attachment 处理完成 | Worker 已经领取，或此时一定仍处于 Queued |
+| Durable | 执行登记已提交 | Worker 已经领取，或此时一定仍处于 Queued |
 
 Durable 幂等重试可以命中已有 execution，包括已经结束的 execution，因此回执不承诺当前持久状态。InProcess 返回空 Runtime 或没有成功注册 turn 时，`Accepted` 为 `false`。参数校验、数据库或基础设施异常继续沿既有异常边界传播，不统一转换为 `false`。
 
@@ -158,13 +158,10 @@ Durable 幂等重试可以命中已有 execution，包括已经结束的 executi
 
 [ExecutionConnectionContext.StartTurnAsync](../Inbound/Connections/ExecutionConnectionContext.cs) 依次处理：
 
-1. 建立连接所有者的用户上下文，检查当前是否忙碌。Durable 当前已附着同一个 execution ID 时走重新订阅。
-2. 进程内旧 turn 的执行任务可能已完成但仍在清理，先等待 `WhenIdleAsync`。
-3. 校验 Agent ID、Conversation ID 和连接绑定关系，沿用现有 execution ID 生成规则。
-4. 解析任务、会话代次和 workspace；代次变化时使旧 Runtime 与解析缓存失效。
-5. 校验 checkpoint 的恢复代次，处理 target 变化及排队的 Agent mode。
-6. 构造 `ExecutionStartRequest`，只调用 `_executionStarter.StartAsync`。
-7. 根据回执更新 execution ID 与 target；启动未被接受时发送既有错误消息。
+1. 建立连接所有者的用户上下文，校验 Agent ID、Conversation ID 和写入权限。
+2. 为连接登记对话订阅，解析任务、会话代次和 workspace。
+3. 通过 `TurnAcceptanceService` 受理 Turn。InProcess 会等待已发出结束消息的前一个 Turn 释放执行锁。受理事务检查对话是否已有活动 Turn。
+4. 新受理的 Turn 交给协调器执行。相同 `turnId` 的重发通过对话订阅回放已有消息。
 
 Starter 因此不重复承担连接鉴权、任务解析和命令并发控制。`ExecutionConnection` 的 command gate 仍负责串行处理命令；启动无需等待整个执行完成，后续中断和人工回答命令才能进入。
 
@@ -303,9 +300,9 @@ AgentflowRuntime 的复用依赖外层 Context / Starter 已处理 target、sett
 
 Agent 路径调用 AgentRuntimeService 的流式或非流式方法；Agentflow 路径通过 AgentflowRuntime 调用 RuntimeService 与 InProcess Runner。两者的输出最终都进入 TurnPipeline，后者发送 `turn-start`、普通消息与 `turn-finished`，并统一处理执行失败和取消。
 
-`stream=false` 时普通输出缓冲到结束；需要用户处理的控制消息保持可见。人工交互通过 `HumanInteractionContextAccessor` 暴露本轮的 `InProcessInteractionSession`；该对象统一登记、发布、等待和清理，并按 pending 总数报告等待状态。等待期间 ActiveTurn 和执行资源仍然存活。
+`stream=false` 时普通输出缓冲到结束。人工交互通过本轮的 `InProcessInteractionSession` 登记、发布、等待和清理。订阅对话时通过 `ActiveTurn` 读取待回答的交互 ID。等待期间 ActiveTurn 和执行资源仍然存活。
 
-启动方法收到的 cancellation token 只在 Starter 受理前检查；Factory 仍使用连接创建时绑定的 Host token。普通断线不直接取消正在运行的 turn，连接先标记 detached，等待持久化与收尾后再释放 scope；若正在等待人工回答，则请求中断。Host 关闭和显式 interrupt 通过既有执行取消链终止工作。
+连接断开时退出对话订阅，正在运行或等待回答的 Turn 继续执行。用户可以从订阅同一对话的连接回答或停止 Turn。发起连接的 scope 在 Turn 完成收尾后释放。Host 关闭和显式中断通过执行取消链终止工作。
 
 <a id="durable"></a>
 
@@ -316,7 +313,7 @@ Agent 路径调用 AgentRuntimeService 的流式或非流式方法；Agentflow �
 | 组件 | 负责什么 | 不由它持有的状态 |
 | --- | --- | --- |
 | [DurableExecutionStarter](Durable/DurableExecutionStarter.cs) | 映射启动请求，委托 Session，再返回启动回执 | Worker 的运行任务和分段领取权 |
-| [DurableExecutionAttachment](Durable/DurableExecutionAttachment.cs) | 当前连接的 turnId、订阅 pump、状态回送、回答、中断和重新附着 | 持久 execution 的生命周期 |
+| [DurableExecutionAttachment](Durable/DurableExecutionAttachment.cs) | 当前连接跟随的 Turn、权限状态、回答与中断 | 持久 execution 的生命周期和对话消息广播 |
 | [DurableExecutionClient](Durable/DurableExecutionClient.cs) | 为 Facade 提供登记、查询、等待、事件读取和中断入口 | SignalR attachment 和可复用 Runtime |
 | [DurableExecutionCoordinator](Durable/DurableExecutionCoordinator.cs) | 编排状态存储、人工回答锁、checkpoint 分支和事件回放 | 长期存活的 DbContext、引擎实例 |
 | [DistributedExecutionWorker](Durable/DistributedExecutionWorker.cs) | 轮询候选、限制本机并发、竞争锁、领取分段、监测中断、提交结果 | SignalR 连接状态 |
@@ -324,32 +321,24 @@ Agent 路径调用 AgentRuntimeService 的流式或非流式方法；Agentflow �
 
 PostgreSQL 中的执行状态决定是否可以继续、等待或结束；event stream 用于输出回放。Coordinator 和 Worker 都访问 Store，但两者之间没有“提交请求后直接调用 Worker”的关系。
 
-### 6.2 启动登记与连接 attachment
+### 6.2 启动登记与对话订阅
 
 ```mermaid
 sequenceDiagram
     participant Context as ExecutionConnectionContext
-    participant Starter as DurableExecutionStarter
-    participant Session as DurableExecutionAttachment
-    participant Coordinator as DurableExecutionCoordinator
-    participant Store as DurableExecutionStore
+    participant Acceptance as TurnAcceptanceService
+    participant Store as 受理事务
+    participant Discovery as ConversationTurnDiscoveryService
+    participant Broadcast as ConversationBroadcast
     participant Worker as DistributedExecutionWorker
-    Context->>Starter: StartAsync(data request)
-    Starter->>Session: StartAsync(command, task, settings)
-    Session->>Session: 确定稳定 execution ID
-    Session->>Coordinator: StartAsync
-    Coordinator->>Store: RegisterAsync(manifest)
-    Store-->>Coordinator: 已登记 / 幂等命中
-    Coordinator-->>Session: 登记完成
-    Session->>Coordinator: GetStatusAsync：校验 owner
-    Coordinator-->>Session: 当前状态
-    Session->>Session: 停止旧订阅，回送状态
-    opt execution 未结束
-        Session->>Session: 启动后台 PumpAsync
-    end
-    Session-->>Starter: attachment 处理完成
-    Starter-->>Context: ExecutionReceipt(id, true)
-    Note over Store,Worker: Worker 独立轮询；可能在回执前或后领取
+    Context->>Broadcast: 登记对话订阅
+    Context->>Acceptance: AcceptAsync
+    Acceptance->>Store: 提交 Turn、执行记录与首条事件
+    Store-->>Acceptance: 已登记或幂等命中
+    Acceptance-->>Context: 已受理
+    Discovery->>Store: 查询订阅对话的新 Turn
+    Discovery->>Broadcast: 按对话登记新 Turn
+    Broadcast-->>Context: 发送对话消息
     Worker->>Store: 查询并尝试领取可运行分段
 ```
 
@@ -357,9 +346,9 @@ sequenceDiagram
 
 登记按 execution ID 幂等：相同 ID、owner 与清单内容可以重复提交，不同内容返回冲突。登记前后仍校验 Conversation 所有权与 Generation，ID 幂等不会绕过会话失效规则。
 
-`AttachAsync` 先查询并鉴权，再停止旧订阅、回送当前 turn 状态。终态直接完成 attachment 处理；非终态建立绑定 Host token 的订阅 pump。`PumpAsync` 持续把 Coordinator 的输出转发到当前连接的 sink，收到结束消息后清除活动 execution ID。
+订阅回放或对话广播开始发送 Turn 时，`TrackAsync` 验证对话归属并登记连接跟随的 Turn。广播在发送结束消息前清除该登记。
 
-断开连接调用 `PrepareForDetach`，只取消 pump；释放 Session 等待订阅退出并清理本地状态。持久记录继续存在，其他连接可以通过 execution ID 与 cursor 重新附着。
+断开连接会退出对话订阅。执行记录保留，连接可通过 `SubscribeConversation` 从指定的 `turnId` 和 cursor 继续读取。
 
 Client 使用同一个 Coordinator，但不维护上述 attachment。`ReadAsync` 先检查已授权 outcome，再输出带 cursor 的事件；`WaitForActionableOutcomeAsync` 在 `WaitingForHuman` 或终态时返回，不能把该方法理解成“只等待成功完成”。
 
@@ -524,15 +513,15 @@ Coordinator 的状态操作创建短 DI scope，Worker 的每次领取和执行�
 | 事件 | InProcess | Durable |
 | --- | --- | --- |
 | 启动请求在受理前取消 | Starter 检查 token；尚未进入 Factory 时不创建 Runtime | 登记 / 鉴权 / attachment 使用请求 token；若登记已经提交，取消调用不等于撤销持久 execution |
-| 普通执行期间断线 | detached 后等待当前 turn 收敛，再释放连接 scope；同一用户可经 Hub 发现原连接并查询/停止，输出不重放 | 取消当前订阅并释放 attachment，execution 继续 |
+| 普通执行期间断线 | 退出订阅，Turn 继续运行。连接重新订阅时可以回放消息 | 退出订阅，Turn 继续运行。连接重新订阅时可以回放消息 |
 | 权限模式切换 | 更新连接的下轮设置；当前 turn 保持快照 | 更新 manifest 的 NextPermissionMode/NextPermissionVersion；当前 execution 恢复继续使用原权限 |
-| 人工等待期间断线 | 请求中断等待中的 ActiveTurn | pending 保留在状态库，可由后续连接回答 |
+| 人工等待期间断线 | 保留待回答交互，后续订阅连接可回答 | 保留待回答交互，后续订阅连接可回答 |
 | 显式中断 | 调用 ActiveTurn 的 hook 并取消执行 token | 先持久写入 Interrupted，再由 Worker 的状态监测取消旧 segment |
 | Host 关闭 | Host token 取消执行，完成资源收尾 | Worker 取消当前段并释放锁，保留可恢复的持久状态 |
 | 领取权丢失 | conversation lease 的丢失信号进入执行取消链 | execution lock 丢失信号取消分段；原版本阻止迟到结果提交 |
-| 最终完成 | 清理 ActiveTurn，兼容 Runtime 可继续复用 | 保存终态并释放本段 Runtime / Workflow；订阅收到终态后结束 |
+| 最终完成 | 清理 ActiveTurn，兼容 Runtime 可继续复用 | 保存终态并释放本段 Runtime / Workflow，对话订阅继续接收后续 Turn |
 
-两个“Session”名称也需要分清：SDK `AgentSession` 是模型会话状态；`ConversationSessionContext` 是当前异步执行的会话代次上下文。`DurableExecutionAttachment` 则是一个连接对持久 Turn 的临时订阅。
+SDK `AgentSession` 保存模型会话状态。`ConversationSessionContext` 保存当前异步执行的会话代次上下文。`DurableExecutionAttachment` 保存连接跟随的持久 Turn 及其权限状态。
 
 <a id="configuration"></a>
 

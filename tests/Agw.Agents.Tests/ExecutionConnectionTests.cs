@@ -16,6 +16,7 @@ using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Commands;
 using Agw.Agents.Execution.Commands.Exec;
+using Agw.Agents.Execution.Commands.Hitl;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Inbound.Connections;
@@ -44,6 +45,7 @@ using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Exceptions;
 using Agw.Shared.Runtime;
 using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.SignalR;
@@ -150,6 +152,7 @@ public class ExecutionConnectionTests
         >();
         services.AddScoped<ITurnAcceptanceWriter, Agw.Infrastructure.Agents.TurnAcceptanceWriter>();
         services.AddSingleton<TurnBroadcastRegistry>();
+        services.AddSingleton<InProcessTurnRegistry>();
         services.AddSingleton<IProjectRuntimeFacade>(new FakeProjectRuntimeFacade());
         services.AddSingleton<IAgwFileSystemResolver>(kit);
         services.AddScoped<IAgentRuntimeFactory>(sp =>
@@ -586,136 +589,69 @@ public class ExecutionConnectionTests
     }
 
     [Fact]
-    public async Task DetachAsync_WaitingForHuman_InterruptsTurn()
+    public async Task DetachAsync_WaitingForHuman_KeepsTurnWaiting()
     {
         await using var fixture = await CreateFixtureAsync(requestsApproval: true);
         await using var connection = fixture.Connection;
-        await fixture.Context.StartTurnAsync(
-            await fixture.CreateExecCommandAsync(),
-            TestContext.Current.CancellationToken
-        );
-        await fixture.Sink.InteractionRequested.Task.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
+        var token = TestContext.Current.CancellationToken;
+        var command = await fixture.CreateExecCommandAsync();
+        await fixture.Context.StartTurnAsync(command, token);
+        await fixture.Sink.InteractionRequested.Task.WaitAsync(TurnTimeout, token);
+        var caller = await CreateCallerAsync(fixture, extensionId: null);
+        await using var callerConnection = caller.Connection;
         var removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await connection.DetachAsync(() => removed.TrySetResult());
 
-        await removed.Task.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
-        var finished = Assert.Single(fixture.Sink.Messages, AgwMessageClassifier.IsTurnFinished);
-        Assert.Equal("interrupted", finished.AdditionalProperties!["status"]);
+        Assert.False(removed.Task.IsCompleted);
+        var subscription = await caller.Connection.SubscribeConversationAsync(null, token);
+        Assert.Equal(command.TurnId, subscription.ActiveTurnId);
+        var interactionId = Assert.Single(subscription.PendingInteractionIds);
+        await caller.Context.SubmitHumanDecisionAsync(
+            new HumanResponseCommand(new ToolApprovalDecision { InteractionId = interactionId, Approved = false })
+            {
+                TurnId = command.TurnId,
+            },
+            token
+        );
+        await removed.Task.WaitAsync(TurnTimeout, token);
+        Assert.Equal(
+            "completed",
+            (await caller.Sink.Finished.Task.WaitAsync(TurnTimeout, token)).AdditionalProperties!["status"]
+        );
     }
 
     [Fact]
-    public async Task RecoverInProcessExecution_RunningAfterDetach_StaysBusyUntilCompletion()
+    public async Task Interrupt_FromSubscriberConnection_StopsInProcessTurn()
     {
         await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
         await using var connection = fixture.Connection;
-        await fixture.Context.StartTurnAsync(
-            await fixture.CreateExecCommandAsync(),
-            TestContext.Current.CancellationToken
-        );
-        await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
+        var token = TestContext.Current.CancellationToken;
+        var command = await fixture.CreateExecCommandAsync();
+        await fixture.Context.StartTurnAsync(command, token);
+        await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, token);
         var agent = Assert.Single(fixture.Runtimes.Agents);
+        var caller = await CreateCallerAsync(fixture, extensionId: null);
+        await using var callerConnection = caller.Connection;
         var removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await connection.DetachAsync(() => removed.TrySetResult());
 
-        Assert.True(
-            await connection.RecoverInProcessExecutionAsync(
-                false,
-                requesterExtensionId: null,
-                TestContext.Current.CancellationToken
-            )
-        );
+        var subscribed = await callerConnection.SubscribeConversationAsync(null, token);
+        Assert.Equal(command.TurnId, subscribed.ActiveTurnId);
         Assert.False(agent.Canceled);
-        var activeAfterInterrupt = await connection.RecoverInProcessExecutionAsync(
-            true,
-            requesterExtensionId: null,
-            TestContext.Current.CancellationToken
-        );
-        if (!activeAfterInterrupt)
-        {
-            Assert.True(fixture.Context.WhenIdleAsync().IsCompleted);
-        }
-        await agent.Cancellation.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
-
-        await removed.Task.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
+        await caller.Context.InterruptTurnAsync(command.TurnId, null, token);
+        var finish = await caller.Sink.Finished.Task.WaitAsync(TurnTimeout, token);
+        Assert.Equal("interrupted", finish.AdditionalProperties!["status"]);
+        await removed.Task.WaitAsync(TurnTimeout, token);
         Assert.True(agent.Canceled);
-        Assert.False(
-            await connection.RecoverInProcessExecutionAsync(
-                false,
-                requesterExtensionId: null,
-                TestContext.Current.CancellationToken
-            )
+        Assert.Equal(
+            1L,
+            caller.Sink.Messages.First(AgwMessageClassifier.IsTurnStart).AdditionalProperties!["turnSequence"]
         );
     }
 
     [Fact]
-    public async Task RecoverInProcessExecution_ForeignOrMissingConnection_DoesNotExposeOrInterruptTurn()
-    {
-        await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
-        await using var connection = fixture.Connection;
-        await fixture.Context.StartTurnAsync(
-            await fixture.CreateExecCommandAsync(),
-            TestContext.Current.CancellationToken
-        );
-        await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
-        var agent = Assert.Single(fixture.Runtimes.Agents);
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        await using var caller = await CreateCallerAsync(fixture, extensionId: null);
-        var connections = GetConnections(registry);
-        connections["old-connection"] = connection;
-        connections["caller"] = caller;
-
-        Assert.False(
-            await registry.RecoverInProcessExecutionAsync(
-                "old-connection",
-                "another-user",
-                "caller",
-                true,
-                TestContext.Current.CancellationToken
-            )
-        );
-        Assert.False(
-            await registry.RecoverInProcessExecutionAsync(
-                "missing",
-                "user-id",
-                "caller",
-                true,
-                TestContext.Current.CancellationToken
-            )
-        );
-        Assert.False(agent.Canceled);
-        var activeAfterInterrupt = await registry.RecoverInProcessExecutionAsync(
-            "old-connection",
-            "user-id",
-            "caller",
-            true,
-            TestContext.Current.CancellationToken
-        );
-        if (!activeAfterInterrupt)
-        {
-            Assert.True(fixture.Context.WhenIdleAsync().IsCompleted);
-        }
-        await agent.Cancellation.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
-        await fixture.Context.WhenIdleAsync().WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
-        Assert.True(agent.Canceled);
-        Assert.False(
-            await registry.RecoverInProcessExecutionAsync(
-                "old-connection",
-                "user-id",
-                "caller",
-                false,
-                TestContext.Current.CancellationToken
-            )
-        );
-    }
-
-    [Fact]
-    public async Task RecoverInProcessExecution_InterruptFromOtherExtension_ThrowsConversationReadOnlyAndKeepsTurn()
+    public async Task Interrupt_FromReadOnlyExtensionConnection_ThrowsConversationReadOnly()
     {
         var token = TestContext.Current.CancellationToken;
         await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
@@ -723,19 +659,12 @@ public class ExecutionConnectionTests
         await fixture.Context.StartTurnAsync(await fixture.CreateExecCommandAsync(), token);
         await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, token);
         var agent = Assert.Single(fixture.Runtimes.Agents);
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        await using var caller = await CreateCallerAsync(fixture, TestExtensionIds.Sample);
-        var connections = GetConnections(registry);
-        connections["old-connection"] = connection;
-        connections["caller"] = caller;
+        var caller = await CreateCallerAsync(fixture, TestExtensionIds.Sample);
+        await using var callerConnection = caller.Connection;
+        Assert.NotNull((await callerConnection.SubscribeConversationAsync(null, token)).ActiveTurnId);
 
         var exception = await Assert.ThrowsAsync<Agw.Shared.Exceptions.AgwException>(() =>
-            registry.RecoverInProcessExecutionAsync("old-connection", "user-id", "caller", true, token)
+            caller.Context.InterruptTurnAsync(null, null, token)
         );
 
         Assert.Equal(Agw.Shared.Exceptions.ErrorCodes.ConversationReadOnly.Code, exception.Code);
@@ -748,7 +677,7 @@ public class ExecutionConnectionTests
     [Theory]
     [InlineData(null)]
     [InlineData(TestExtensionIds.Sample)]
-    public async Task RecoverInProcessExecution_InterruptFromHostOrCreator_StopsTurn(string? extensionId)
+    public async Task Interrupt_FromHostOrCreator_StopsTurn(string? extensionId)
     {
         var token = TestContext.Current.CancellationToken;
         await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
@@ -766,18 +695,10 @@ public class ExecutionConnectionTests
                     token
                 );
         }
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        await using var caller = await CreateCallerAsync(fixture, extensionId);
-        var connections = GetConnections(registry);
-        connections["old-connection"] = connection;
-        connections["caller"] = caller;
-
-        await registry.RecoverInProcessExecutionAsync("old-connection", "user-id", "caller", true, token);
+        var caller = await CreateCallerAsync(fixture, extensionId);
+        await using var callerConnection = caller.Connection;
+        await callerConnection.SubscribeConversationAsync(null, token);
+        await caller.Context.InterruptTurnAsync(null, null, token);
 
         await agent.Cancellation.WaitAsync(TurnTimeout, token);
         await fixture.Context.WhenIdleAsync().WaitAsync(TurnTimeout, token);
@@ -785,311 +706,53 @@ public class ExecutionConnectionTests
     }
 
     [Fact]
-    public async Task RecoverInProcessExecution_StatusFromOtherExtension_ReportsRunningTurn()
+    public async Task StartTurn_PreviousTurnRunning_ThrowsExecutionBusy()
     {
         var token = TestContext.Current.CancellationToken;
         await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
         await using var connection = fixture.Connection;
-        await fixture.Context.StartTurnAsync(await fixture.CreateExecCommandAsync(), token);
+        var first = await fixture.CreateExecCommandAsync();
+        await fixture.Context.StartTurnAsync(first, token);
         await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, token);
-        var agent = Assert.Single(fixture.Runtimes.Agents);
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        await using var caller = await CreateCallerAsync(fixture, TestExtensionIds.Sample);
-        var connections = GetConnections(registry);
-        connections["old-connection"] = connection;
-        connections["caller"] = caller;
+        var caller = await CreateCallerAsync(fixture, extensionId: null);
+        await using var callerConnection = caller.Connection;
+        var next = await fixture.CreateExecCommandAsync();
+        next.ConversationId = first.ConversationId;
 
-        var running = await registry.RecoverInProcessExecutionAsync(
-            "old-connection",
-            "user-id",
-            "caller",
-            false,
-            token
-        );
+        var exception = await Assert.ThrowsAsync<AgwException>(() => caller.Context.StartTurnAsync(next, token));
+        Assert.Equal(ErrorCodes.ExecutionBusy.Code, exception.Code);
 
-        Assert.True(running);
-        Assert.False(agent.Canceled);
+        await callerConnection.SubscribeConversationAsync(null, token);
         fixture.Runtimes.ReleaseHeldTurns();
-        await fixture.Context.WhenIdleAsync().WaitAsync(TurnTimeout, token);
+        await caller.Sink.Finished.Task.WaitAsync(TurnTimeout, token);
+        await caller.Context.StartTurnAsync(next, token);
+        await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, token);
+        await caller.Context.InterruptTurnAsync(next.TurnId, null, token);
+        await caller.Context.WhenIdleAsync().WaitAsync(TurnTimeout, token);
     }
 
     [Fact]
-    public async Task RecoverInProcessExecution_InterruptFromUnknownCaller_ThrowsInvalidParam()
+    public async Task Interrupt_BeforeActiveTurnIsBound_InterruptsWhenBound()
     {
-        var token = TestContext.Current.CancellationToken;
-        await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
-        await using var connection = fixture.Connection;
-        await fixture.Context.StartTurnAsync(await fixture.CreateExecCommandAsync(), token);
-        await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, token);
-        var agent = Assert.Single(fixture.Runtimes.Agents);
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        GetConnections(registry)["old-connection"] = connection;
-
-        var exception = await Assert.ThrowsAsync<Agw.Shared.Exceptions.AgwException>(() =>
-            registry.RecoverInProcessExecutionAsync("old-connection", "user-id", "missing-caller", true, token)
-        );
-
-        Assert.Equal(Agw.Shared.Exceptions.ErrorCodes.InvalidParam.Code, exception.Code);
-        Assert.False(agent.Canceled);
-        fixture.Runtimes.ReleaseHeldTurns();
-        await fixture.Context.WhenIdleAsync().WaitAsync(TurnTimeout, token);
-    }
-
-    [Fact]
-    public async Task GetInProcessAgentflowNodeStatusesAsync_RunningAgentTurn_ReturnsNull()
-    {
-        var token = TestContext.Current.CancellationToken;
-        await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        GetConnections(registry)["original"] = fixture.Connection;
-        await fixture.Context.StartTurnAsync(await fixture.CreateExecCommandAsync(), token);
-        await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, token);
-
-        var snapshot = await registry.GetInProcessAgentflowNodeStatusesAsync(
-            fixture.Context.ProjectId!.Value,
-            fixture.Context.ConversationId!.Value,
-            fixture.Connection.UserId,
-            "reloaded",
-            token
-        );
-
-        Assert.Null(snapshot);
-        fixture.Runtimes.ReleaseHeldTurns();
-        await fixture.Context.WhenIdleAsync().WaitAsync(TurnTimeout, token);
-    }
-
-    [Fact]
-    public async Task GetInProcessAgentflowNodeStatusesAsync_ForeignUser_ReturnsNull()
-    {
-        var token = TestContext.Current.CancellationToken;
-        await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        GetConnections(registry)["original"] = fixture.Connection;
-        await fixture.Context.StartTurnAsync(await fixture.CreateExecCommandAsync(), token);
-        await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, token);
-
-        var snapshot = await registry.GetInProcessAgentflowNodeStatusesAsync(
-            fixture.Context.ProjectId!.Value,
-            fixture.Context.ConversationId!.Value,
-            "another-user",
-            "reloaded",
-            token
-        );
-
-        Assert.Null(snapshot);
-        fixture.Runtimes.ReleaseHeldTurns();
-        await fixture.Context.WhenIdleAsync().WaitAsync(TurnTimeout, token);
-    }
-
-    [Fact]
-    public async Task GetInProcessAgentflowNodeStatusesAsync_NoActiveTurn_ReturnsNull()
-    {
-        var token = TestContext.Current.CancellationToken;
-        await using var fixture = await CreateFixtureAsync();
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        GetConnections(registry)["original"] = fixture.Connection;
-        var projectId = Guid.CreateVersion7();
+        var turnId = Guid.CreateVersion7();
         var conversationId = Guid.CreateVersion7();
-        await fixture.Context.ApplySettingsAsync(
-            TurnPersistenceTestKit.CreateSettings(projectId, conversationId),
-            token
-        );
+        var broadcast = new TurnBroadcast(turnId, "user-id", TimeProvider.System);
+        var registry = new InProcessTurnRegistry();
+        registry.Register(Guid.CreateVersion7(), conversationId, broadcast);
+        var target = Assert.IsType<InProcessTurnTarget>(registry.FindConversation(conversationId, "user-id"));
+        Assert.Null(registry.Find(turnId, "another-user"));
+        Assert.Null(target.ActiveTurn);
 
-        var snapshot = await registry.GetInProcessAgentflowNodeStatusesAsync(
-            projectId,
-            conversationId,
-            fixture.Connection.UserId,
-            "reloaded",
-            token
-        );
+        target.RequestInterrupt();
+        var source = new CancellationTokenSource();
+        await using var active = new ActiveTurn(Task.CompletedTask, source);
+        target.Bind(active);
 
-        Assert.Null(snapshot);
-    }
-
-    [Fact]
-    public async Task FindInProcessExecution_OwnActiveConversation_ReturnsOriginalConnectionOnly()
-    {
-        await using var fixture = await CreateFixtureAsync(holdTurnOpen: true);
-        await using var connection = fixture.Connection;
-        await fixture.Context.StartTurnAsync(
-            await fixture.CreateExecCommandAsync(),
-            TestContext.Current.CancellationToken
-        );
-        await fixture.Runtimes.TurnStarts.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        var connections =
-            (ConcurrentDictionary<string, ExecutionConnection>)
-                typeof(ExecutionConnectionRegistry)
-                    .GetField("_connections", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(registry)!;
-        connections["before-reload"] = connection;
-        var projectId = fixture.Context.ProjectId!.Value;
-        var conversationId = fixture.Context.ConversationId!.Value;
-        var removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await connection.DetachAsync(() => removed.TrySetResult());
-        try
-        {
-            Assert.Equal(
-                "before-reload",
-                await registry.FindInProcessExecutionAsync(
-                    projectId,
-                    conversationId,
-                    "user-id",
-                    "after-reload",
-                    TestContext.Current.CancellationToken
-                )
-            );
-            // 仍在运行的 Turn 对发起它的连接同样可见。A turn still running is also visible to the connection that started it.
-            Assert.Equal(
-                "before-reload",
-                await registry.FindInProcessExecutionAsync(
-                    projectId,
-                    conversationId,
-                    "user-id",
-                    "before-reload",
-                    TestContext.Current.CancellationToken
-                )
-            );
-            Assert.Null(
-                await registry.FindInProcessExecutionAsync(
-                    projectId,
-                    conversationId,
-                    "another-user",
-                    "after-reload",
-                    TestContext.Current.CancellationToken
-                )
-            );
-            Assert.Null(
-                await registry.FindInProcessExecutionAsync(
-                    Guid.CreateVersion7(),
-                    conversationId,
-                    "user-id",
-                    "after-reload",
-                    TestContext.Current.CancellationToken
-                )
-            );
-            Assert.Null(
-                await registry.FindInProcessExecutionAsync(
-                    projectId,
-                    Guid.CreateVersion7(),
-                    "user-id",
-                    "after-reload",
-                    TestContext.Current.CancellationToken
-                )
-            );
-            Assert.False(Assert.Single(fixture.Runtimes.Agents).Canceled);
-        }
-        finally
-        {
-            fixture.Runtimes.ReleaseHeldTurns();
-            await removed.Task.WaitAsync(TurnTimeout, TestContext.Current.CancellationToken);
-        }
-        Assert.Null(
-            await registry.FindInProcessExecutionAsync(
-                projectId,
-                conversationId,
-                "user-id",
-                "after-reload",
-                TestContext.Current.CancellationToken
-            )
-        );
-    }
-
-    [Fact]
-    public async Task FindInProcessExecution_TurnAfterFinishMessage_IsHiddenOnlyFromItsOwnConnection()
-    {
-        // Arrange: the connection's turn has written its finish message and is still releasing resources.
-        // 准备：连接上的 Turn 已写出结束消息，仍在释放资源。
-        var token = TestContext.Current.CancellationToken;
-        var sink = new FinishGateSink();
-        await using var fixture = await CreateFixtureAsync(messageSink: sink);
-        await using var connection = fixture.Connection;
-        await using var registry = new ExecutionConnectionRegistry(
-            null!,
-            null!,
-            new TestLifetime(),
-            NullLoggerFactory.Instance
-        );
-        var connections =
-            (ConcurrentDictionary<string, ExecutionConnection>)
-                typeof(ExecutionConnectionRegistry)
-                    .GetField("_connections", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(registry)!;
-        connections["settling"] = connection;
-        string? forItself;
-        string? forReloadedPage;
-        try
-        {
-            await fixture.Context.StartTurnAsync(await fixture.CreateExecCommandAsync(), token);
-            await sink.FirstFinish.WaitAsync(TurnTimeout, token);
-            var projectId = fixture.Context.ProjectId!.Value;
-            var conversationId = fixture.Context.ConversationId!.Value;
-
-            // Act
-            forItself = await registry.FindInProcessExecutionAsync(
-                projectId,
-                conversationId,
-                "user-id",
-                "settling",
-                token
-            );
-            forReloadedPage = await registry.FindInProcessExecutionAsync(
-                projectId,
-                conversationId,
-                "user-id",
-                "after-reload",
-                token
-            );
-        }
-        finally
-        {
-            sink.ReleaseFinish();
-        }
-        await fixture.Context.WhenIdleAsync();
-
-        // Assert: its own client already has the result; another page still waits for the release.
-        // 断言：它自己的客户端已有结果；另一个页面仍要等待释放完成。
-        Assert.Null(forItself);
-        Assert.Equal("settling", forReloadedPage);
-    }
-
-    private sealed class TestLifetime : IHostApplicationLifetime
-    {
-        public CancellationToken ApplicationStarted => CancellationToken.None;
-        public CancellationToken ApplicationStopping => CancellationToken.None;
-        public CancellationToken ApplicationStopped => CancellationToken.None;
-
-        public void StopApplication() { }
+        Assert.True(source.IsCancellationRequested);
+        Assert.False(target.Released.IsCompleted);
+        registry.Release(turnId, "user-id");
+        Assert.True(target.Released.IsCompletedSuccessfully);
+        Assert.Null(registry.FindConversation(conversationId, "user-id"));
     }
 
     private static async Task<ConnectionFixture> CreateFixtureAsync(
@@ -1105,6 +768,11 @@ public class ExecutionConnectionTests
         kit.Runtimes.RequestsApproval = requestsApproval;
         var agents = new TestExecutionAgents();
         var sink = new RecordingSink();
+        var transport = new ConversationTestTransport(
+            persistence.Services,
+            new InProcessTurnOutputSource(persistence.Broadcasts)
+        );
+        var connectionId = transport.Register(messageSink ?? sink);
         var task = new AgentExecutionTask
         {
             TaskId = Guid.CreateVersion7(),
@@ -1118,14 +786,20 @@ public class ExecutionConnectionTests
             "user-id",
             messageSink ?? sink,
             CancellationToken.None,
-            persistence.CreateAcceptance(projectTasks, new FakeProjectRuntimeFacade()),
+            persistence.CreateAcceptance(
+                projectTasks,
+                new FakeProjectRuntimeFacade(),
+                conversations: transport.Conversations
+            ),
             projectTasks,
             persistence.CreateConversationAccess(),
             kit.CreateFactory(agents.ContextFactory, persistence),
-            durableCoordinator: null
+            durableCoordinator: null,
+            connectionId: connectionId,
+            conversations: transport.Conversations
         );
         var connection = new ExecutionConnection(
-            "connection",
+            connectionId,
             "user-id",
             provider.CreateAsyncScope(),
             new ExecutionCommandDispatcher([]),
@@ -1133,14 +807,18 @@ public class ExecutionConnectionTests
             NullLogger.Instance
         );
         Assert.Equal("user-id", connection.UserId);
-        return new ConnectionFixture(connection, context, kit, agents, sink, persistence);
+        return new ConnectionFixture(connection, context, kit, agents, sink, persistence, transport);
     }
 
     /// <summary>
     /// 发出停止请求的另一条连接（重新加载的页面或 extension 的会话），设置中带它的请求方身份，配置为目标连接的对话。
     /// Another connection that sends the stop request (a reloaded page or an extension session), with its requester identity in its settings and configured for the target connection's conversation.
     /// </summary>
-    private static async Task<ExecutionConnection> CreateCallerAsync(ConnectionFixture fixture, string? extensionId)
+    private static async Task<(
+        ExecutionConnection Connection,
+        ExecutionConnectionContext Context,
+        RecordingSink Sink
+    )> CreateCallerAsync(ConnectionFixture fixture, string? extensionId)
     {
         var task = new AgentExecutionTask
         {
@@ -1154,28 +832,37 @@ public class ExecutionConnectionTests
             task,
             resolved => fixture.Persistence.SeedConversationAsync(resolved)
         );
+        var sink = new RecordingSink();
+        var connectionId = fixture.Transport.Register(sink);
         var context = new ExecutionConnectionContext(
             "user-id",
-            new RecordingSink(),
+            sink,
             CancellationToken.None,
-            fixture.Persistence.CreateAcceptance(projectTasks, new FakeProjectRuntimeFacade()),
+            fixture.Persistence.CreateAcceptance(
+                projectTasks,
+                new FakeProjectRuntimeFacade(),
+                conversations: fixture.Transport.Conversations
+            ),
             projectTasks,
             fixture.Persistence.CreateConversationAccess(),
             fixture.Kit.CreateFactory(fixture.Agents.ContextFactory, fixture.Persistence),
-            durableCoordinator: null
+            durableCoordinator: null,
+            connectionId: connectionId,
+            conversations: fixture.Transport.Conversations
         );
         await context.ApplySettingsAsync(
             TurnPersistenceTestKit.CreateSettings(task.ProjectId, task.ProjectConversationId, extensionId),
             TestContext.Current.CancellationToken
         );
-        return new ExecutionConnection(
-            "caller",
+        var connection = new ExecutionConnection(
+            connectionId,
             "user-id",
             new ServiceCollection().BuildServiceProvider().CreateAsyncScope(),
             new ExecutionCommandDispatcher([]),
             context,
             NullLogger.Instance
         );
+        return (connection, context, sink);
     }
 
     internal static ConcurrentDictionary<string, ExecutionConnection> GetConnections(
@@ -1203,7 +890,8 @@ public class ExecutionConnectionTests
         InProcessCoordinatorTestKit Kit,
         TestExecutionAgents Agents,
         RecordingSink Sink,
-        TurnPersistenceTestKit Persistence
+        TurnPersistenceTestKit Persistence,
+        ConversationTestTransport Transport
     ) : IAsyncDisposable
     {
         public TestAgentRuntimeFactory Runtimes => Kit.Runtimes;
@@ -1334,6 +1022,9 @@ public class ExecutionConnectionTests
         public TaskCompletionSource InteractionRequested { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        public TaskCompletionSource<AgwMessage> Finished { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public IReadOnlyList<AgwMessage> Messages => _messages.ToArray();
 
         public ValueTask WriteAsync(AgwMessage message, CancellationToken cancellationToken)
@@ -1341,6 +1032,8 @@ public class ExecutionConnectionTests
             _messages.Enqueue(message);
             if (AgwMessageClassifier.IsInteractionRequest(message))
                 InteractionRequested.TrySetResult();
+            if (AgwMessageClassifier.IsTurnFinished(message))
+                Finished.TrySetResult(message);
             return ValueTask.CompletedTask;
         }
     }

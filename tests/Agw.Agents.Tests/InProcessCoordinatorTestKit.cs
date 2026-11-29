@@ -56,6 +56,7 @@ internal sealed class InProcessCoordinatorTestKit : IAgwFileSystemResolver
             this,
             persistence.Services.GetRequiredService<IProjectWorkspaceAccess>(),
             persistence.Broadcasts,
+            persistence.InProcessTurns,
             persistence.Services.GetRequiredService<IServiceScopeFactory>(),
             conversationGate
         );

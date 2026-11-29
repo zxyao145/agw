@@ -18,11 +18,9 @@ export type ChatChannel = "http" | "execution";
 /** ExecutionSession 调用的 hub 方法。The hub methods ExecutionSession calls. */
 export type ExecutionHubMethod =
   | "DispatchCommand"
-  | "GetExecutionProvider"
   | "GetAgentflowCheckpoints"
   | "GetAgentflowNodeStatuses"
-  | "FindInProcessExecution"
-  | "RecoverInProcessExecution";
+  | "SubscribeConversation";
 
 export type ChatHttpRequest = {
   method: "GET" | "POST" | "PUT" | "DELETE";

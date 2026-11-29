@@ -1,4 +1,8 @@
-import type { ExecutionStatusEvent, HumanResponseCommandInput } from "@agw/execution-core";
+import type {
+  ConversationSubscription,
+  ExecutionStatusEvent,
+  HumanResponseCommandInput,
+} from "@agw/execution-core";
 import { chatHttpClient } from "./chat-http-client";
 import {
   ExecutionSession,
@@ -35,6 +39,7 @@ import {
   getSteerDelivered,
   getSteerReturned,
   getTurnIdentity,
+  getTurnPosition,
   isSupersededTurnMessage,
   isTurnStartMessage,
   mergeStreamingMessages,
@@ -245,6 +250,7 @@ export class ExecutionSessionManager {
           onMessage: (message) => this.handleMessage(nextEntry, message),
           onStatus: (status) => this.handleStatus(nextEntry, status),
           onTurnRestoring: (turnId) => this.prepareRestoredTurn(nextEntry, turnId),
+          onInteractionsSynced: (result) => this.onInteractionsSynced(nextEntry, result),
           onError: (error) => nextEntry.handler?.onError?.(error),
           onClose: (error) => this.handleClose(nextEntry, error),
           onReconnecting: (state) => this.handleReconnecting(nextEntry, state),
@@ -705,6 +711,38 @@ export class ExecutionSessionManager {
       entry.pendingMessages.push(message);
       if (entry.pendingMessages.length > 200) entry.pendingMessages.shift();
     }
+  }
+
+  private onInteractionsSynced(entry: Entry, result: ConversationSubscription): void {
+    const pendingIds = new Set(result.pendingInteractionIds);
+    const isRunning = entry.client.hasRunningTurn();
+    for (const [interactionId, message] of entry.pendingInteractions) {
+      const position = getTurnPosition(message);
+      if (
+        (result.activeTurnId === null && !isRunning) ||
+        (position?.turnId === result.activeTurnId &&
+          position.turnSequence <= result.throughSequence &&
+          !pendingIds.has(interactionId))
+      ) {
+        this.clearPendingInteraction(entry, interactionId);
+      }
+    }
+
+    const pendingInteraction = Array.from(entry.pendingInteractions.values()).at(-1);
+    if (pendingInteraction) {
+      if (isRunning) this.activity.turnStarted(entry.key);
+      this.activity.waitingForApproval(entry.key);
+      entry.handler?.onMessage(pendingInteraction);
+    } else if (isRunning) {
+      this.activity.turnStarted(entry.key);
+    } else if (
+      this.activity.isActive(entry.key) ||
+      this.activity.getStatus(entry.key) === "waiting-approval"
+    ) {
+      this.activity.turnFinished(entry.key, "completed");
+    }
+
+    entry.handler?.onInteractionsSynced?.(result);
   }
 
   /**

@@ -104,4 +104,7 @@ internal sealed record DurableExecutionStatusResponse(
     AgwPermissionMode? NextPermissionMode = null,
     long NextPermissionVersion = 0,
     long ActivePermissionVersion = 0
-);
+)
+{
+    public IReadOnlyList<InteractionRequest> PendingInteractions { get; init; } = [];
+}

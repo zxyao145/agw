@@ -37,6 +37,7 @@ internal sealed class TurnBroadcast : IExecutionMessageSink
     private IExecutionMessageSink[] _sinks = [];
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _changedObserved;
+    private volatile bool _isFinished;
     private long _lastSequence;
     private AgwMessage? _pending;
     private ITimer? _flushTimer;
@@ -53,7 +54,7 @@ internal sealed class TurnBroadcast : IExecutionMessageSink
 
     public string UserId { get; }
 
-    public bool IsFinished { get; private set; }
+    public bool IsFinished => _isFinished;
 
     public long LastSequence
     {
@@ -301,7 +302,7 @@ internal sealed class TurnBroadcast : IExecutionMessageSink
         _entries.Add(entry);
         _lastSequence = entry.Sequence;
         var finished = !IsFinished && AgwMessageClassifier.IsTurnFinished(entry.Message);
-        IsFinished |= finished;
+        _isFinished |= finished;
         // 只有读者取走过当前的 changed 任务时才需要唤醒并换一个新任务。
         // Only when a reader took the current changed task does it need waking and replacing.
         if (_changedObserved)

@@ -676,6 +676,89 @@ test("manager replays an unresolved question interaction when chat reattaches", 
   assert.deepEqual(replayed, [interaction]);
 });
 
+test("manager syncs pending interactions through the server sequence", async () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  const received: AiMessage[] = [];
+  const syncResults: unknown[] = [];
+  const handle = manager.attach(sessionKey, {
+    onMessage: (message) => received.push(message),
+    onInteractionsSynced: (result) => syncResults.push(result),
+  });
+  const withPosition = (message: AiMessage, turnSequence: number): AiMessage => ({
+    ...message,
+    additionalProperties: { ...message.additionalProperties, turnId: "turn-1", turnSequence },
+  });
+  const answered = withPosition(createQuestionInteraction("answered"), 2);
+  const pending = withPosition(createQuestionInteraction("pending"), 6);
+
+  clientHandlers?.onMessage(answered);
+  clientHandlers?.onMessage(pending);
+  clientHandlers?.onInteractionsSynced?.({
+    activeTurnId: "turn-1",
+    throughSequence: 4,
+    pendingInteractionIds: ["pending"],
+  });
+
+  assert.equal(received.at(-1), pending);
+  assert.equal(handle.getStatus(), "waiting-approval");
+  assert.deepEqual(syncResults, [
+    { activeTurnId: "turn-1", throughSequence: 4, pendingInteractionIds: ["pending"] },
+  ]);
+
+  handle.detach();
+  const replayed: AiMessage[] = [];
+  manager.attach(sessionKey, { onMessage: (message) => replayed.push(message) });
+  await Promise.resolve();
+
+  assert.deepEqual(replayed, [pending]);
+});
+
+test("manager preserves a next-turn interaction while syncing the prior turn", async () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  const handle = manager.attach(sessionKey, { onMessage: () => undefined });
+  const pending: AiMessage = {
+    ...createQuestionInteraction("next-turn-interaction"),
+    additionalProperties: {
+      ...createQuestionInteraction("next-turn-interaction").additionalProperties,
+      turnId: "next-turn",
+      turnSequence: 1,
+    },
+  };
+  clientHandlers?.onMessage({
+    messageId: "next-turn-start",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "agw-turn-start",
+      turnId: "next-turn",
+      turnSequence: 1,
+      agentId: "agent-1",
+      agentType: "agent",
+    },
+  });
+  clientHandlers?.onMessage(pending);
+  clientHandlers?.onInteractionsSynced?.({
+    activeTurnId: "prior-turn",
+    throughSequence: 9,
+    pendingInteractionIds: [],
+  });
+
+  handle.detach();
+  const replayed: AiMessage[] = [];
+  manager.attach(sessionKey, { onMessage: (message) => replayed.push(message) });
+  await Promise.resolve();
+
+  assert.deepEqual(replayed, [pending]);
+});
+
 test("manager clears the replayed question interaction after a response is submitted", async () => {
   let clientHandlers: ExecutionHubHandlers | undefined;
   const manager = new ExecutionSessionManager((handlers) => {
@@ -1737,18 +1820,17 @@ test("a failed finish keeps the next entry queued until its replayed finish succ
   let failFinish = true;
   let replayFinish: (() => void) | null = null;
   const hubs = replaceExecutionHub(t, {
-    provider: "Distributed",
-    onInvoke: ({ args }) => {
+    onInvoke: ({ method, args }) => {
       // 服务端在恢复订阅时补发结束消息。The server replays the finish message while resubscribing.
-      if ((args[0] as { type?: string } | undefined)?.type === "SubscribeTurnCommand")
-        replayFinish?.();
+      const request = args[0] as { resume?: { turnId: string } | null } | undefined;
+      if (method === "SubscribeConversation" && request?.resume?.turnId) replayFinish?.();
     },
   });
   const manager = new ExecutionSessionManager(
     (handlers) =>
       new ExecutionSession(
         handlers,
-        { baseUrl: "https://agw.test", token: null, attachmentStore: null },
+        { baseUrl: "https://agw.test", token: null },
         {
           request: () => () => undefined,
           message(message) {
@@ -1796,9 +1878,9 @@ test("a failed finish keeps the next entry queued until its replayed finish succ
 });
 
 test("the default factory creates each session through chatHttpClient with the session key as scope", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   const previousRuntime = getExecutionRuntime();
-  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null, attachmentStore: null });
+  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null });
   const events: ChatEvent[] = [];
   const unsubscribe = chatHttpClient.subscribe({ channels: ["execution"] }, (event) =>
     events.push(event),

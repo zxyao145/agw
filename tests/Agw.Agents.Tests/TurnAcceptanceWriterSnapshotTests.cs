@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Contracts.Execution;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Persistence.Durable;
@@ -11,6 +12,8 @@ using Agw.Infrastructure.Agents;
 using Agw.Infrastructure.Data;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Exceptions;
 using Agw.Shared.Runtime;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -320,6 +323,188 @@ public sealed class TurnAcceptanceWriterSnapshotTests
             replay.Turn.AgentflowDependencies!.Select(AgentflowDependencyRevisionMapping.FromDto)
         );
         await AssertPersistedSnapshotAsync(kit, turnId, 1, expectedDependency);
+    }
+
+    [Fact]
+    public async Task TurnAcceptanceWriter_ConcurrentNewTurnInSameConversation_SecondReturnsExecutionBusy()
+    {
+        using var userScope = TurnPersistenceTestKit.EnterUser();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var kit = await TurnPersistenceTestKit.CreateAsync();
+        await AssertConcurrentAcceptanceAsync(kit, cancellationToken);
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    public async Task Postgres_TurnAcceptanceWriter_ConcurrentNewTurnInSameConversation_SecondReturnsExecutionBusy()
+    {
+        using var userScope = TurnPersistenceTestKit.EnterUser();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var kit = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!
+        );
+        await AssertConcurrentAcceptanceAsync(kit, cancellationToken);
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    public async Task Postgres_ConversationTurnStoreQueries_ReturnLatestAndSinceTurns()
+    {
+        using var userScope = TurnPersistenceTestKit.EnterUser();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var kit = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!
+        );
+        var conversation = await kit.SeedConversationAsync();
+        var unmarkedConversation = await kit.SeedConversationAsync();
+        var firstLatestId = Guid.Parse("01994000-0000-7000-8000-000000000001");
+        var secondLatestId = Guid.Parse("01994000-0000-7000-8000-000000000002");
+        var rewoundId = Guid.CreateVersion7();
+        await using (var context = kit.CreateContext())
+        {
+            context.ProjectConversationTurns.AddRange(
+                new ProjectConversationTurn
+                {
+                    Id = Guid.CreateVersion7(),
+                    ProjectConversationId = conversation.ProjectConversationId,
+                    TargetId = Guid.CreateVersion7(),
+                    RuntimeType = AgentRuntimeType.Agent,
+                    Status = ProjectConversationTurnStatus.Completed,
+                    FirstSequence = 1,
+                    StartedAt = DateTimeOffset.UnixEpoch,
+                },
+                new ProjectConversationTurn
+                {
+                    Id = rewoundId,
+                    ProjectConversationId = conversation.ProjectConversationId,
+                    TargetId = Guid.CreateVersion7(),
+                    RuntimeType = AgentRuntimeType.Agentflow,
+                    Status = ProjectConversationTurnStatus.Completed,
+                    FirstSequence = 0,
+                    StartedAt = DateTimeOffset.UnixEpoch.AddSeconds(1),
+                },
+                new ProjectConversationTurn
+                {
+                    Id = firstLatestId,
+                    ProjectConversationId = conversation.ProjectConversationId,
+                    TargetId = Guid.CreateVersion7(),
+                    RuntimeType = AgentRuntimeType.Agent,
+                    Status = ProjectConversationTurnStatus.Accepted,
+                    FirstSequence = 2,
+                    StartedAt = DateTimeOffset.UnixEpoch,
+                },
+                new ProjectConversationTurn
+                {
+                    Id = secondLatestId,
+                    ProjectConversationId = conversation.ProjectConversationId,
+                    TargetId = Guid.CreateVersion7(),
+                    RuntimeType = AgentRuntimeType.Agent,
+                    Status = ProjectConversationTurnStatus.Running,
+                    FirstSequence = 2,
+                    StartedAt = DateTimeOffset.UnixEpoch,
+                },
+                new ProjectConversationTurn
+                {
+                    Id = Guid.CreateVersion7(),
+                    ProjectConversationId = unmarkedConversation.ProjectConversationId,
+                    TargetId = Guid.CreateVersion7(),
+                    RuntimeType = AgentRuntimeType.Agent,
+                    Status = ProjectConversationTurnStatus.Completed,
+                    FirstSequence = 20,
+                    StartedAt = DateTimeOffset.UnixEpoch,
+                }
+            );
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        await using var scope = kit.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IConversationTurnStore>();
+        var latest = await store.ListLatestAsync(conversation.ProjectConversationId, cancellationToken);
+        var since = await store.ListSinceAsync(
+            [new ConversationTurnMark(conversation.ProjectConversationId, 2)],
+            cancellationToken
+        );
+
+        Assert.Equal([firstLatestId, secondLatestId], latest.Select(turn => turn.TurnId));
+        Assert.Equal([firstLatestId, secondLatestId], since.Select(turn => turn.TurnId));
+        var afterRewind = await store.ListSinceAsync(
+            [new ConversationTurnMark(conversation.ProjectConversationId, 2, DateTimeOffset.UnixEpoch)],
+            cancellationToken
+        );
+        Assert.Equal([rewoundId, firstLatestId, secondLatestId], afterRewind.Select(turn => turn.TurnId));
+    }
+
+    private static async Task AssertConcurrentAcceptanceAsync(
+        TurnPersistenceTestKit kit,
+        CancellationToken cancellationToken
+    )
+    {
+        var task = await kit.SeedConversationAsync();
+        var writer = new TurnAcceptanceWriter(
+            kit.Services.GetRequiredService<IServiceScopeFactory>(),
+            kit.Locks,
+            kit.Clock
+        );
+        var firstTurnId = Guid.CreateVersion7();
+        var secondTurnId = Guid.CreateVersion7();
+        var registrationEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continueRegistration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstTask = writer.AcceptAsync(
+            new TurnAcceptanceWrite
+            {
+                Turn = new AcceptConversationTurnRequest
+                {
+                    TurnId = firstTurnId,
+                    ProjectId = task.ProjectId,
+                    ContextId = task.ContextId,
+                    ConversationId = task.ProjectConversationId,
+                    Generation = task.Generation,
+                    TaskId = task.TaskId,
+                    TargetId = Guid.CreateVersion7(),
+                    TargetType = ConversationTurnTargetType.Agent,
+                },
+                Register = async (_, token) =>
+                {
+                    registrationEntered.TrySetResult();
+                    await continueRegistration.Task.WaitAsync(WaitTimeout, token);
+                    return new TurnAcceptanceRegistration([], null);
+                },
+            },
+            cancellationToken
+        );
+        Task<TurnAcceptanceResult>? secondTask = null;
+
+        try
+        {
+            await registrationEntered.Task.WaitAsync(WaitTimeout, cancellationToken);
+            secondTask = writer.AcceptAsync(
+                new TurnAcceptanceWrite
+                {
+                    Turn = new AcceptConversationTurnRequest
+                    {
+                        TurnId = secondTurnId,
+                        ProjectId = task.ProjectId,
+                        ContextId = task.ContextId,
+                        ConversationId = task.ProjectConversationId,
+                        Generation = task.Generation,
+                        TaskId = task.TaskId,
+                        TargetId = Guid.CreateVersion7(),
+                        TargetType = ConversationTurnTargetType.Agent,
+                    },
+                    Register = (_, _) => Task.FromResult(new TurnAcceptanceRegistration([], null)),
+                },
+                cancellationToken
+            );
+        }
+        finally
+        {
+            continueRegistration.TrySetResult();
+        }
+
+        var first = await firstTask;
+        var exception = await Assert.ThrowsAsync<AgwException>(() => secondTask!);
+
+        Assert.True(first.Created);
+        Assert.Equal(ErrorCodes.ExecutionBusy.Code, exception.Code);
+        Assert.Equal(1, await kit.CountTurnsAsync(task.ProjectConversationId));
     }
 
     [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]

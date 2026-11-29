@@ -7,6 +7,7 @@ using Agw.Agents.Execution.Commands.Setting;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes;
+using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Turns;
 using Agw.Projects.Contracts.Execution;
 using Agw.Shared.Exceptions;
@@ -340,7 +341,7 @@ public partial class ExecutionCommandHandlerTests
             CreateSettings(task.ProjectId, task.ProjectConversationId, TestExtensionIds.Sample),
             token
         );
-        await context.SubscribeTurnAsync(turnId, cursor: null, token);
+        Assert.Equal(turnId, (await context.SubscribeConversationAsync(null, token)).ActiveTurnId);
         Assert.True(context.HasActiveTurn);
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>
@@ -363,7 +364,7 @@ public partial class ExecutionCommandHandlerTests
             CreateSettings(task.ProjectId, task.ProjectConversationId, TestExtensionIds.Sample),
             token
         );
-        await context.SubscribeTurnAsync(turnId, cursor: null, token);
+        Assert.Equal(turnId, (await context.SubscribeConversationAsync(null, token)).ActiveTurnId);
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>
             context.SubmitHumanDecisionAsync(
@@ -385,7 +386,7 @@ public partial class ExecutionCommandHandlerTests
             CreateSettings(task.ProjectId, task.ProjectConversationId, TestExtensionIds.Sample),
             token
         );
-        await context.SubscribeTurnAsync(turnId, cursor: null, token);
+        Assert.Equal(turnId, (await context.SubscribeConversationAsync(null, token)).ActiveTurnId);
         var settings = context.Settings;
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>
@@ -455,6 +456,10 @@ public partial class ExecutionCommandHandlerTests
     private ExecutionConnectionContext CreateDurableContext(IExecutionMessageSink sink)
     {
         IProjectTaskFacade projectTasks = _persistence.CreateProjectTasks();
+        var transport = new ConversationTestTransport(
+            _persistence.Services,
+            new DurableTurnOutputSource(_persistence.Coordinator)
+        );
         return new(
             TurnPersistenceTestKit.UserId,
             sink,
@@ -467,7 +472,9 @@ public partial class ExecutionCommandHandlerTests
             projectTasks,
             _persistence.CreateConversationAccess(),
             inProcessCoordinators: null,
-            durableCoordinator: _persistence.Coordinator
+            durableCoordinator: _persistence.Coordinator,
+            connectionId: transport.Register(sink),
+            conversations: transport.Conversations
         );
     }
 }

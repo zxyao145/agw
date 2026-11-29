@@ -242,6 +242,17 @@ export function mergeStreamingMessagesById<T extends ExecutionMessage>(messages:
 }
 
 /**
+ * 重放 Turn 时移除该 Turn 的现有消息，同时保留输入消息与其他 Turn 的消息。
+ * Clears existing messages in a turn before replay while preserving its input and every other turn.
+ */
+export function resetTurnForReplay<T extends ExecutionMessage>(messages: T[], turnId: string): T[] {
+  return messages.filter((message) => {
+    if (getMessageStreamingScopeId(message) !== turnId) return true;
+    return isUserTurnMessage(message) && !isSteerUserMessage(message);
+  });
+}
+
+/**
  * Replaces all messages in one streaming turn while preserving the position of
  * that turn and every message belonging to other turns.
  */

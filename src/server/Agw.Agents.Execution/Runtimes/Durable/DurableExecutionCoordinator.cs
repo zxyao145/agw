@@ -311,6 +311,15 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         return ToStatus(snapshot);
     }
 
+    internal async Task<long?> GetLastSequenceAsync(Guid turnId, string userId, CancellationToken cancellationToken)
+    {
+        using var owner = UserInfoUtil.Push(CreateUserPrincipal(userId));
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<DurableExecutionStore>();
+        var snapshot = await store.FindAuthorizedAsync(turnId, userId, cancellationToken);
+        return snapshot?.LastEventSequence;
+    }
+
     /// <summary>
     /// 在锁定执行行的事务中写入 Interrupted、Turn 结局与结束事件；运行中的实例之后的写入都会被租约检查拒绝，本实例的执行立即取消。
     /// 持有租约的执行此时可能还在运行，Turn 的用量按 Store 返回的结算时间结算。
@@ -428,10 +437,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
-        _ = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
+        var snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
         var cursor = afterSequence;
         var nextStatusCheck = _timeProvider.GetUtcNow() + StatusPollingInterval;
-        while (!cancellationToken.IsCancellationRequested)
+        while (cursor < long.MaxValue && !cancellationToken.IsCancellationRequested)
         {
             var broadcast = _broadcasts.Find(turnId, userId);
             Task changed = Task.CompletedTask;
@@ -456,25 +465,34 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             if (now >= nextStatusCheck)
             {
                 nextStatusCheck = now + StatusPollingInterval;
-                var snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
-                if (IsTerminal(snapshot.Status))
+                snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
+            }
+            if (IsTerminal(snapshot.Status))
+            {
+                var tail = await _eventLog.ReadAsync(turnId, cursor, cancellationToken);
+                if (tail.Count > 0 && tail[0].Sequence == cursor + 1)
+                    continue;
+                if (cursor > 0)
                 {
-                    // 终态与结束事件在同一事务提交；记录被隔离时没有结束事件，按持久状态补发一次。
-                    // Terminal states commit with their finish event; a quarantined record has none, so one is issued from the persisted state.
-                    var tail = await _eventLog.ReadAsync(turnId, cursor, cancellationToken).ConfigureAwait(false);
-                    if (tail.Count > 0)
-                        continue;
-                    yield return new TurnBroadcastEntry(
-                        cursor,
-                        TurnMessageFactory.CreateFinished(
-                            CreateEnvelope(snapshot.Manifest),
-                            ToTurnStatus(snapshot.Status),
-                            0,
-                            null
-                        )
-                    );
-                    yield break;
+                    var previous = await _eventLog.ReadAsync(turnId, cursor - 1, cancellationToken);
+                    if (
+                        previous.Count > 0
+                        && previous[0].Sequence == cursor
+                        && AgwMessageClassifier.IsTurnFinished(previous[0].Message)
+                    )
+                        yield break;
                 }
+
+                // 记录被隔离时，按持久状态补发带序号的结束消息。
+                // Issue a numbered finish message from persisted state when the record is quarantined.
+                var finished = TurnMessageFactory.CreateFinished(
+                    CreateEnvelope(snapshot.Manifest),
+                    ToTurnStatus(snapshot.Status),
+                    0,
+                    null
+                );
+                yield return new TurnBroadcastEntry(cursor + 1, TurnBroadcast.Stamp(finished, turnId, cursor + 1));
+                yield break;
             }
 
             // 本实例保留该 Turn 时由广播唤醒；否则按轮询间隔读取事件记录。
@@ -484,20 +502,6 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 ConfigureAwaitOptions.SuppressThrowing
             );
         }
-    }
-
-    /// <summary>
-    /// 以执行所属用户的身份判断会话中是否已有排在这个 Turn 之后的 Turn。
-    /// Determines, as the execution's owner, whether the conversation already has a turn ordered after this one.
-    /// </summary>
-    internal async Task<bool> IsSupersededAsync(Guid turnId, string userId, CancellationToken cancellationToken)
-    {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        using var owner = UserInfoUtil.Push(CreateUserPrincipal(userId));
-        return await scope
-            .ServiceProvider.GetRequiredService<IConversationTurnStore>()
-            .IsSupersededAsync(turnId, cancellationToken)
-            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -909,7 +913,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             snapshot.Manifest.Settings.NextPermissionMode ?? snapshot.Manifest.Settings.PermissionMode,
             Math.Max(snapshot.Manifest.Settings.NextPermissionVersion, snapshot.Manifest.Settings.PermissionVersion),
             snapshot.Manifest.Settings.PermissionVersion
-        );
+        )
+        {
+            PendingInteractions = snapshot.GetUnansweredInteractions(),
+        };
 
     /// <summary>
     /// 由启动清单还原开始与结束消息的字段。
@@ -1274,6 +1281,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         CancellationToken cancellationToken
     )
     {
+        using var owner = UserInfoUtil.Push(CreateUserPrincipal(userId));
         await using var scope = _scopeFactory.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<DurableExecutionStore>();
         return await store.GetAuthorizedAsync(turnId, userId, cancellationToken).ConfigureAwait(false);

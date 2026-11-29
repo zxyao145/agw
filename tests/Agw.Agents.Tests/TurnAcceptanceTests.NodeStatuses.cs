@@ -7,14 +7,13 @@ namespace Agw.Agents.Tests;
 public sealed partial class TurnAcceptanceTests
 {
     [Fact]
-    public async Task ReadAgentflowNodeStatusesAsync_TwoActiveAgentflowTurns_ReturnsRequestedTurnStatuses()
+    public async Task ReadAgentflowNodeStatusesAsync_ActiveAgentflowTurn_ReturnsRequestedTurnStatuses()
     {
         var token = TestContext.Current.CancellationToken;
         var task = await _kit.SeedConversationAsync();
         var agentflowId = Guid.CreateVersion7();
         await _kit.SeedAgentflowAsync(agentflowId);
         var accepted = await AcceptAgentflowAsync(task, agentflowId, durable: _kit.Coordinator);
-        var secondTurn = await AcceptAgentflowAsync(task, agentflowId, durable: _kit.Coordinator);
         await AppendMixedEventsAsync(accepted.Request.TurnId);
 
         var snapshot = await _kit.Coordinator.ReadAgentflowNodeStatusesAsync(
@@ -35,15 +34,6 @@ public sealed partial class TurnAcceptanceTests
             ],
             snapshot.Statuses
         );
-        var secondSnapshot = await _kit.Coordinator.ReadAgentflowNodeStatusesAsync(
-            task.ProjectId,
-            task.ProjectConversationId,
-            secondTurn.Request.TurnId,
-            token
-        );
-        Assert.NotNull(secondSnapshot);
-        Assert.Equal(secondTurn.Request.TurnId, secondSnapshot.TurnId);
-        Assert.Empty(secondSnapshot.Statuses);
     }
 
     [Fact]

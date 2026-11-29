@@ -6,8 +6,9 @@ import { buildMobileSettingCommand, MobileExecutionSession } from "@/features/ch
 
 type ReceiveMessage = (message: AiMessage) => void;
 
-function createConnection(provider = "distributed") {
+function createConnection() {
   const commands: Array<Record<string, unknown>> = [];
+  const invocations: Array<{ methodName: string; args: unknown[] }> = [];
   let receiveMessage: ReceiveMessage | undefined;
   let reconnecting: (() => void) | undefined;
   let reconnected: (() => void) | undefined;
@@ -33,9 +34,20 @@ function createConnection(provider = "distributed") {
     stop: jest.fn(async () => {
       connection.state = HubConnectionState.Disconnected;
     }),
-    invoke: jest.fn(async (methodName: string, command?: Record<string, unknown>) => {
-      if (methodName === "GetExecutionProvider") return provider;
-      if (methodName === "DispatchCommand" && command) commands.push(command);
+    invoke: jest.fn(async (methodName: string, ...args: unknown[]) => {
+      invocations.push({ methodName, args });
+      if (methodName === "DispatchCommand" && args[0])
+        commands.push(args[0] as Record<string, unknown>);
+      if (methodName === "SubscribeConversation") {
+        const resume = (args[0] as { resume: { turnId: string; cursor: string | null } | null })
+          .resume;
+        return {
+          activeTurnId: resume?.turnId ?? null,
+          throughSequence: resume?.cursor ? Number(resume.cursor) : 0,
+          pendingInteractionIds: [],
+        };
+      }
+      if (methodName === "GetAgentflowNodeStatuses") return null;
       return undefined;
     }),
   };
@@ -43,6 +55,7 @@ function createConnection(provider = "distributed") {
   return {
     connection,
     commands,
+    invocations,
     emit: (message: AiMessage) => receiveMessage?.(message),
     reconnect: () => {
       connection.state = HubConnectionState.Reconnecting;
@@ -76,7 +89,6 @@ function createSession(connection: ReturnType<typeof createConnection>) {
         token: "token",
         withCredentials: false,
         webSocket: globalThis.WebSocket,
-        attachmentStore: null,
       }),
     }),
     scope: { serverId: "profile-1", projectId: "project-1", conversationId: "conversation-1" },
@@ -184,6 +196,11 @@ test("sets mode only when requested and reuses the connection across turns", asy
     { type: "SetModeCommand", agentId: "agent-1", mode: "plan" },
   ]);
   expect(fake.commands.filter((command) => command.type === "ExecCommand")).toHaveLength(2);
+  expect(
+    fake.invocations
+      .filter((invocation) => invocation.methodName === "SubscribeConversation")
+      .map((invocation) => invocation.args[0]),
+  ).toEqual([{ resume: null }]);
   expect(messages.map((message) => message.messageId)).toEqual(["finished-1", "finished-2"]);
   expect(statuses).toEqual([{ type: "mode-status", agentId: "agent-1", mode: "plan" }]);
   expect(fake.connection.stop).not.toHaveBeenCalled();
@@ -211,6 +228,18 @@ test("reconnect restores settings and the active turn without resending mode", a
   });
   await flushPromises();
 
+  fake.emit(
+    createMessage("started-1", {
+      type: "agw-turn-start",
+      conversationId: "conversation-1",
+      turnId: "turn-1",
+      turnSequence: 1,
+      streamingScopeId: "turn-1",
+      agentId: "agent-1",
+      agentType: "agent",
+    }),
+  );
+
   fake.reconnect();
   fake.restore();
   await flushPromises();
@@ -229,9 +258,11 @@ test("reconnect restores settings and the active turn without resending mode", a
       permissionMode: "alwaysAsk",
     },
   ]);
-  expect(fake.commands.filter((command) => command.type === "SubscribeTurnCommand")).toEqual([
-    { type: "SubscribeTurnCommand", turnId: "turn-1" },
-  ]);
+  expect(
+    fake.invocations
+      .filter((invocation) => invocation.methodName === "SubscribeConversation")
+      .map((invocation) => invocation.args[0]),
+  ).toEqual([{ resume: null }, { resume: { turnId: "turn-1", cursor: "1" } }]);
   expect(fake.commands.filter((command) => command.type === "SetModeCommand")).toHaveLength(1);
   expect(reconnectStates.at(-1)).toBeNull();
 

@@ -170,7 +170,8 @@ public sealed class ConversationTurnQueryServiceTests : IAsyncLifetime
     [Fact]
     public async Task ListAsync_TurnsSharingFirstSequence_PagesReturnEveryTurnOnce()
     {
-        // Arrange: turns without input write no message, so they and the next input turn share first_sequence 0.
+        // Arrange: no-input turns finish between acceptances, so all turns share first_sequence 0.
+        // 准备：无输入 Turn 在后续受理前结束，因此所有 Turn 共用 first_sequence 0。
         var token = TestContext.Current.CancellationToken;
         var conversationId = Guid.CreateVersion7();
         await using (var seed = new AgwDbContext(_options))
@@ -184,7 +185,8 @@ public sealed class ConversationTurnQueryServiceTests : IAsyncLifetime
             await using var context = new AgwDbContext(_options);
             var turnId = Guid.CreateVersion7();
             var input = index == 3 ? CreateInput(turnId) : null;
-            await new ConversationTurnStore(context, TimeProvider.System).AcceptAsync(
+            var store = new ConversationTurnStore(context, TimeProvider.System);
+            await store.AcceptAsync(
                 new AcceptConversationTurnRequest
                 {
                     TurnId = turnId,
@@ -201,6 +203,17 @@ public sealed class ConversationTurnQueryServiceTests : IAsyncLifetime
                 },
                 token
             );
+            if (input is null)
+            {
+                await store.FinishAsync(
+                    turnId,
+                    ConversationTurnStatus.Completed,
+                    stepCount: 0,
+                    errorCode: null,
+                    usageSettlesAt: TimeProvider.System.GetUtcNow(),
+                    cancellationToken: token
+                );
+            }
             accepted.Add(turnId);
         }
         await using var queryContext = new AgwDbContext(_options);

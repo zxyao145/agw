@@ -16,7 +16,6 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
     private readonly Lock _sync = new();
     private readonly AgwPermissionMode? _permissionMode;
     private readonly IExecutionMessageSink? _requestOutput;
-    private readonly Action<int>? _pendingCountChanged;
     private readonly List<string> _order = [];
     private readonly Dictionary<string, PendingInteractionEntry> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource> _answered = new(StringComparer.Ordinal);
@@ -25,17 +24,14 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
     /// <param name="permissionMode">回答规范化使用的 Turn 权限快照。The turn permission snapshot used to normalize answers.</param>
     /// <param name="snapshot">恢复的集合内容。Restored set content.</param>
     /// <param name="requestOutput">新批次的交互请求消息写到这里。Interaction request messages of new batches are written here.</param>
-    /// <param name="pendingCountChanged">待答请求数量变化时通知。Notified when the number of unanswered requests changes.</param>
     public InMemoryPendingInteractionSet(
         AgwPermissionMode? permissionMode,
         PendingInteractionSnapshot? snapshot = null,
-        IExecutionMessageSink? requestOutput = null,
-        Action<int>? pendingCountChanged = null
+        IExecutionMessageSink? requestOutput = null
     )
     {
         _permissionMode = permissionMode;
         _requestOutput = requestOutput;
-        _pendingCountChanged = pendingCountChanged;
         if (snapshot == null)
             return;
         foreach (var entry in snapshot.Entries)
@@ -55,10 +51,9 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
         CancellationToken cancellationToken
     )
     {
-        if (!Register(batch, cancellationToken, out var pendingCount))
+        if (!Register(batch, cancellationToken))
             return false;
         ExecutionScope.Current?.Telemetry.RecordInteractionsRequested(batch);
-        _pendingCountChanged?.Invoke(pendingCount);
         if (_requestOutput != null)
         {
             // 回答可能在请求写出期间到达；集合已经登记，回答按身份匹配。
@@ -74,7 +69,7 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
         return true;
     }
 
-    private bool Register(InteractionBatch batch, CancellationToken cancellationToken, out int pendingCount)
+    private bool Register(InteractionBatch batch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
         cancellationToken.ThrowIfCancellationRequested();
@@ -95,7 +90,6 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
             if (registered.Length > 0)
             {
                 EnsureSameBatch(registered, batch);
-                pendingCount = CountPending();
                 return false;
             }
 
@@ -126,7 +120,6 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
                 );
                 _order.Add(id);
             }
-            pendingCount = CountPending();
             return true;
         }
     }
@@ -139,7 +132,6 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
         ArgumentNullException.ThrowIfNull(response);
         cancellationToken.ThrowIfCancellationRequested();
         InteractionResolveResult result;
-        int pendingCount;
         lock (_sync)
         {
             if (
@@ -158,9 +150,7 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
             if (complete)
                 GetAnsweredSignal(entry.BatchId).TrySetResult();
             result = new InteractionResolveResult(answered, complete);
-            pendingCount = CountPending();
         }
-        _pendingCountChanged?.Invoke(pendingCount);
         return ValueTask.FromResult<InteractionResolveResult?>(result);
     }
 
@@ -211,8 +201,6 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
             return new PendingInteractionSnapshot(_order.Select(id => _entries[id]).ToArray(), _approvalRounds);
         }
     }
-
-    private int CountPending() => _entries.Values.Count(entry => entry.Status == PendingInteractionStatus.Pending);
 
     private bool IsBatchAnswered(string batchId) =>
         _entries

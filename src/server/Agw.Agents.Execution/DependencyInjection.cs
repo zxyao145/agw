@@ -21,6 +21,8 @@ using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Inbound.Facades;
 using Agw.Agents.Execution.Inbound.SignalR;
 using Agw.Agents.Execution.Messaging.Durable;
+using Agw.Agents.Execution.Outbound;
+using Agw.Agents.Execution.Outbound.SignalR;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Runtimes.InProcess;
@@ -31,6 +33,7 @@ using Agw.Shared.Exceptions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 
@@ -129,6 +132,9 @@ public static class DependencyInjection
                 services.AddScoped<InProcessExecutionCoordinatorFactory>();
         }
         services.AddSingleton<TurnBroadcastRegistry>();
+        services.AddSingleton<InProcessTurnRegistry>();
+        if (executionOptions.Provider == ExecutionProvider.InProcess)
+            services.AddSingleton<ITurnOutputSource, InProcessTurnOutputSource>();
         services.AddScoped(provider =>
             ActivatorUtilities.CreateInstance<TurnAcceptanceService>(
                 provider,
@@ -150,6 +156,14 @@ public static class DependencyInjection
             services.AddScoped<IAgentTurnSummaryService, AgentTurnSummaryService>();
             if (registrationOptions.AddExecutionTransport)
             {
+                services.AddSingleton<IConversationGroupFactory, SignalRConversationGroupFactory>();
+                services.AddSingleton(provider => new ConversationBroadcastRegistry(
+                    provider.GetRequiredService<IServiceScopeFactory>(),
+                    provider.GetRequiredService<IConversationGroupFactory>(),
+                    provider.GetRequiredService<ITurnOutputSource>(),
+                    provider.GetRequiredService<ILoggerFactory>(),
+                    waitForDiscovery: executionOptions.Provider == ExecutionProvider.Distributed
+                ));
                 services.AddExecutionCommands();
                 services.AddScoped<ExecutionCommandDispatcher>();
                 services.AddScoped<ExecutionConnectionContextFactory>();
@@ -180,6 +194,9 @@ public static class DependencyInjection
             services.AddSingleton<DurableExecutionEventLog>();
             AddEventProjection(services, executionOptions);
             services.AddSingleton<DurableExecutionCoordinator>();
+            services.AddSingleton<ITurnOutputSource, DurableTurnOutputSource>();
+            if (registrationOptions.AddRuntime && registrationOptions.AddExecutionTransport)
+                services.AddHostedService<ConversationTurnDiscoveryService>();
             if (registrationOptions.AddRuntime && registrationOptions.AddDistributedWorker)
             {
                 services.AddSingleton<DurableSegmentScheduler>();

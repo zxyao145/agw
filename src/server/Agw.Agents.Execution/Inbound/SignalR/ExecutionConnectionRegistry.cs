@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
-using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Commands;
 using Agw.Agents.Execution.Commands.Abstracts;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Outbound.SignalR;
+using Agw.Agents.Execution.Turns;
 using Agw.Auth.Contracts;
 using Agw.Shared.Exceptions;
 using Microsoft.AspNetCore.SignalR;
@@ -48,7 +48,7 @@ public sealed class ExecutionConnectionRegistry : IAsyncDisposable
         );
         var context = scope
             .ServiceProvider.GetRequiredService<ExecutionConnectionContextFactory>()
-            .Create(userId, sink, _hostToken);
+            .Create(userId, sink, _hostToken, connectionId);
         connection = new ExecutionConnection(
             connectionId,
             userId,
@@ -116,88 +116,22 @@ public sealed class ExecutionConnectionRegistry : IAsyncDisposable
         return occurrences;
     }
 
-    public async Task<string?> FindInProcessExecutionAsync(
-        Guid projectId,
-        Guid conversationId,
-        string userId,
-        string callerConnectionId,
-        CancellationToken cancellationToken
-    )
-    {
-        if (projectId == Guid.Empty || conversationId == Guid.Empty)
-            throw new AgwException(ErrorCodes.InvalidParam);
-        foreach (var (connectionId, connection) in _connections)
-        {
-            if (
-                string.Equals(connection.UserId, userId, StringComparison.Ordinal)
-                && await connection.IsActiveConversationAsync(
-                    projectId,
-                    conversationId,
-                    queriedBySelf: string.Equals(connectionId, callerConnectionId, StringComparison.Ordinal),
-                    cancellationToken
-                )
-            )
-            {
-                return connectionId;
-            }
-        }
-        return null;
-    }
-
-    public async Task<AgentflowNodeStatusSnapshot?> GetInProcessAgentflowNodeStatusesAsync(
-        Guid projectId,
-        Guid conversationId,
-        string userId,
-        string callerConnectionId,
-        CancellationToken cancellationToken
-    )
-    {
-        var connectionId = await FindInProcessExecutionAsync(
-            projectId,
-            conversationId,
-            userId,
-            callerConnectionId,
-            cancellationToken
-        );
-        if (connectionId is null || !_connections.TryGetValue(connectionId, out var connection))
-            return null;
-
-        return await connection.ReadAgentflowNodeStatusesAsync(projectId, conversationId, cancellationToken);
-    }
-
-    public Task<bool> RecoverInProcessExecutionAsync(
+    public Task<ConversationSubscription> SubscribeConversationAsync(
         string connectionId,
         string userId,
-        string callerConnectionId,
-        bool interrupt,
+        ConversationResume? resume,
         CancellationToken cancellationToken
     )
     {
-        // Foreign and missing connections are indistinguishable; neither grants execution access.
         if (
             !_connections.TryGetValue(connectionId, out var connection)
             || !string.Equals(connection.UserId, userId, StringComparison.Ordinal)
         )
         {
-            return Task.FromResult(false);
+            throw new AgwException(ErrorCodes.InvalidParam, "Execution connection is not available.");
         }
 
-        string? requesterExtensionId = null;
-        if (interrupt)
-        {
-            // 停止按调用方连接的请求方检查。Stopping is checked against the requester of the caller's connection.
-            if (
-                !_connections.TryGetValue(callerConnectionId, out var caller)
-                || !string.Equals(caller.UserId, userId, StringComparison.Ordinal)
-            )
-            {
-                throw new AgwException(ErrorCodes.InvalidParam, "Execution connection is not available.");
-            }
-
-            requesterExtensionId = caller.RequesterExtensionId;
-        }
-
-        return connection.RecoverInProcessExecutionAsync(interrupt, requesterExtensionId, cancellationToken);
+        return connection.SubscribeConversationAsync(resume, cancellationToken);
     }
 
     public Task DisconnectAsync(string connectionId)

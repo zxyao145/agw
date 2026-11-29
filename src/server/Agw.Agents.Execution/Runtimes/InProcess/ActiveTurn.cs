@@ -11,6 +11,7 @@ internal sealed class ActiveTurn : IAsyncDisposable
     private readonly CancellationTokenSource _cancellationTokenSource;
     private readonly Action? _interruptAction;
     private readonly Func<InteractionResponse, CancellationToken, ValueTask<bool>>? _submitHumanResponseAsync;
+    private readonly Func<IReadOnlyList<string>>? _getPendingInteractionIds;
     private readonly Lock _sync = new();
     private bool _disposed;
 
@@ -20,7 +21,8 @@ internal sealed class ActiveTurn : IAsyncDisposable
         Action? interruptAction = null,
         Func<InteractionResponse, CancellationToken, ValueTask<bool>>? submitHumanResponseAsync = null,
         SteerInbox? steers = null,
-        Guid? turnId = null
+        Guid? turnId = null,
+        Func<IReadOnlyList<string>>? getPendingInteractionIds = null
     )
     {
         Steers = steers;
@@ -32,6 +34,7 @@ internal sealed class ActiveTurn : IAsyncDisposable
             ?? throw new AgwException(ErrorCodes.InvalidParam, "cancellationTokenSource cannot be null.");
         _interruptAction = interruptAction;
         _submitHumanResponseAsync = submitHumanResponseAsync;
+        _getPendingInteractionIds = getPendingInteractionIds;
     }
 
     public Task ExecutionTask { get; }
@@ -50,13 +53,12 @@ internal sealed class ActiveTurn : IAsyncDisposable
 
     public bool IsCompleted => ExecutionTask.IsCompleted;
 
+    public IReadOnlyList<string> GetPendingInteractionIds() => _getPendingInteractionIds?.Invoke() ?? [];
+
     public void RequestInterrupt()
     {
-        // Some runtimes need an explicit interruption hook in addition to cancellation.
-        _interruptAction?.Invoke();
-
-        // 中断钩子可能让回合当场结束并释放本对象；取消与释放共用一把锁。
-        // The interrupt hook can finish and dispose the turn inline; cancellation and disposal share one lock.
+        // 先标记取消，运行时的中断回调可能立即结束消息流。
+        // Mark cancellation before the runtime hook, which may immediately end the message stream.
         lock (_sync)
         {
             if (_disposed || _cancellationTokenSource.IsCancellationRequested)
@@ -66,6 +68,7 @@ internal sealed class ActiveTurn : IAsyncDisposable
 
             _cancellationTokenSource.Cancel();
         }
+        _interruptAction?.Invoke();
     }
 
     public ValueTask<bool> TrySubmitHumanResponseAsync(InteractionResponse command, CancellationToken cancellationToken)

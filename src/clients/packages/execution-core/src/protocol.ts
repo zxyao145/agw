@@ -106,14 +106,6 @@ export function buildSetPermissionModeCommand(permissionMode: PermissionMode) {
   };
 }
 
-export function buildSubscribeTurnCommand(turnId: string, cursor?: string | null) {
-  return {
-    type: "SubscribeTurnCommand" as const,
-    turnId,
-    ...(cursor ? { cursor } : {}),
-  };
-}
-
 export function buildHumanResponseCommand(input: HumanResponseCommandInput) {
   return {
     type: "HumanResponseCommand" as const,

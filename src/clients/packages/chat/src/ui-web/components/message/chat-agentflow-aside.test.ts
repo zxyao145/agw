@@ -41,7 +41,7 @@ async function fixture(
   const sessionKey = conversationId
     ? { serverId: "browser", projectId: "project-1", conversationId }
     : null;
-  const hubs = replaceExecutionHub(t, { provider: "InProcess", onInvoke });
+  const hubs = replaceExecutionHub(t, { onInvoke });
   const server = await startApiServer({
     "GET /api/agents": [],
     "GET /api/agentflows": catalog,
@@ -60,7 +60,7 @@ async function fixture(
     "GET /api/agents/input-capabilities": { supportsSteer: false },
   });
   configureApiRuntime({ baseUrl: server.baseUrl, token: "token-1" });
-  configureExecutionRuntime({ baseUrl: server.baseUrl, token: "token-1", attachmentStore: null });
+  configureExecutionRuntime({ baseUrl: server.baseUrl, token: "token-1" });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const sessionSeed = {
     revision: 1,
@@ -96,7 +96,7 @@ async function fixture(
   async function receive(...events: Record<string, unknown>[]) {
     await waitFor(
       () =>
-        assert.ok(hubs[0]?.invocations.some(({ method }) => method === "FindInProcessExecution")),
+        assert.ok(hubs[0]?.invocations.some(({ method }) => method === "SubscribeConversation")),
       waitOptions,
     );
     await act(async () => {
@@ -119,7 +119,12 @@ async function fixture(
     });
   }
 
-  return { receive, sessionKey, select: (next: ChatProps["target"]) => view.rerender(chat(next)) };
+  return {
+    receive,
+    hubs,
+    sessionKey,
+    select: (next: ChatProps["target"]) => view.rerender(chat(next)),
+  };
 }
 
 const turnStart = {
@@ -170,11 +175,9 @@ test("a running Agentflow stays visible after the selector changes to an Agent",
 
 test("a recovered node snapshot updates only the sidebar", async (t) => {
   const reported: string[] = [];
-  const { sessionKey, receive } = await fixture(t, {
+  const { sessionKey, receive, hubs } = await fixture(t, {
     target: agent,
-    onInvoke: ({ method }) => {
-      if (method === "FindInProcessExecution") return "previous-connection";
-      if (method === "RecoverInProcessExecution") return true;
+    onInvoke: ({ method, args }) => {
       if (method === "GetAgentflowNodeStatuses")
         return {
           turnId: "turn-1",
@@ -182,10 +185,21 @@ test("a recovered node snapshot updates only the sidebar", async (t) => {
           agentflowRevision: 1,
           statuses: [running],
         };
+      if (method === "SubscribeConversation") {
+        const resume = (args[0] as { resume: { turnId: string; cursor: string | null } | null })
+          .resume;
+        return {
+          activeTurnId: resume?.turnId ?? null,
+          throughSequence: resume?.cursor ? Number(resume.cursor) : 0,
+          pendingInteractionIds: [],
+        };
+      }
     },
     onExecutionStatus: ({ type }) => reported.push(type),
   });
   assert.ok(sessionKey);
+  await receive(turnStart);
+  act(() => hubs[0]!.reconnect());
   await waitFor(() => {
     assert.equal(
       executionSessionManager.getAgentflowNodeRun(sessionKey).statusByNodeId.writer,

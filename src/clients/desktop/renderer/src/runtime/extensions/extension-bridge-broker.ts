@@ -1259,6 +1259,10 @@ export class ExtensionBridgeBroker {
         }
         return execution.createSession(this.owner(connection), params, signal);
       },
+      "execution.listen": (connection, params: { sessionId: string }) => {
+        this.requirePermission(connection, "execution");
+        return execution.listen(this.owner(connection), params.sessionId);
+      },
       "execution.send": (
         connection,
         params: { sessionId: string } & Parameters<ExecutionService["send"]>[2],

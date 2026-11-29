@@ -44,6 +44,8 @@ public partial class AgwDbContext
 
     private readonly EncryptedPropertyProcessor _encryptedPropertyProcessor;
 
+    bool IProjectsDbContext.SupportsDateTimeOffsetComparison => Database.IsNpgsql();
+
     public AgwDbContext(DbContextOptions<AgwDbContext> options)
         : this(options, DefaultEncryptedDataProtector) { }
 

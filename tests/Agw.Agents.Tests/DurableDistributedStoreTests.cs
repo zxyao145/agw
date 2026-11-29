@@ -79,7 +79,7 @@ public sealed class DurableDistributedStoreTests : IDisposable
         SkipUnless = nameof(PostgresEnabled),
         Skip = "Configure an isolated PostgreSQL server with CREATE DATABASE permission in .scratch/postgres-tests.json."
     )]
-    public async Task Postgres_ReadAgentflowNodeStatusesAsync_TwoActiveAgentTurns_ReturnsNull()
+    public async Task Postgres_ReadAgentflowNodeStatusesAsync_RunningAgentTurn_ReturnsNull()
     {
         await using var kit = await TurnPersistenceTestKit.CreatePostgresAsync(
             DurableTestConnections.PostgresConnectionString!
@@ -87,11 +87,8 @@ public sealed class DurableDistributedStoreTests : IDisposable
         var task = await kit.SeedConversationAsync();
         var runningTurnId = await AcceptQueuedAsync(kit, task);
         await ClaimAsync(kit, runningTurnId, "worker-a", TimeSpan.FromSeconds(30));
-        var queuedTurnId = await AcceptQueuedAsync(kit, task);
 
-        Assert.NotEqual(runningTurnId, queuedTurnId);
         Assert.Equal(DurableExecutionStatus.Running, (await kit.ReadExecutionAsync(runningTurnId)).Status);
-        Assert.Equal(DurableExecutionStatus.Queued, (await kit.ReadExecutionAsync(queuedTurnId)).Status);
         Assert.Null(
             await kit.Coordinator.ReadAgentflowNodeStatusesAsync(
                 task.ProjectId,

@@ -1,10 +1,13 @@
 "use client";
 
 import {
+  getTurnPosition,
   isSteerUserMessage,
   isTurnStartMessage,
+  resetTurnForReplay,
   type ExecutionStatusEvent,
   type InteractionResponse,
+  type TurnPosition,
 } from "@agw/execution-core";
 
 import * as React from "react";
@@ -37,7 +40,6 @@ import {
   createStreamingMessageBatcher,
   createUserMessage,
   mergeStreamingMessages,
-  replaceStreamingScope,
   scopeStreamingMessage,
   type StreamingMessageBatcher,
   chatHttpClient,
@@ -146,7 +148,7 @@ export interface ChatProps {
     state: ExecutionReconnectState | null,
     retry: () => Promise<void>,
   ) => void;
-  /** 历史水合后查询服务端活动执行，并恢复 durable attachment。 */
+  /** 历史水合后订阅对话并恢复活动 Turn。Subscribes to the conversation and restores its active turn after history hydration. */
   restoreExecution?: boolean;
   active?: boolean;
   /** "+" 菜单 Extensions 分组的菜单项。Items of the Extensions group in the "+" menu. */
@@ -344,9 +346,18 @@ export function Chat({
   const [isLoadingOlderMessages, setIsLoadingOlderMessages] = React.useState(false);
   const [isJumpingToTop, setIsJumpingToTop] = React.useState(false);
   const [acceptedConversationId, setAcceptedConversationId] = React.useState<string | null>(null);
-  const [pendingInteraction, setPendingInteraction] = React.useState<PendingInteraction | null>(
-    null,
-  );
+  const [pendingInteraction, setPendingInteractionState] =
+    React.useState<PendingInteraction | null>(null);
+  const pendingInteractionRef = React.useRef<PendingInteraction | null>(null);
+  const pendingInteractionPositionRef = React.useRef<TurnPosition | null>(null);
+  const setPendingInteraction = React.useCallback<
+    React.Dispatch<React.SetStateAction<PendingInteraction | null>>
+  >((next) => {
+    const interaction = typeof next === "function" ? next(pendingInteractionRef.current) : next;
+    pendingInteractionRef.current = interaction;
+    if (interaction === null) pendingInteractionPositionRef.current = null;
+    setPendingInteractionState(interaction);
+  }, []);
   const [checkpointAvailability, setCheckpointAvailability] = React.useState<
     AgentflowCheckpointAvailability[]
   >([]);
@@ -890,6 +901,7 @@ export function Chat({
       const interaction = getPendingInteraction(message);
       if (interaction) {
         streamingMessageBatcherRef.current?.flush(generation);
+        pendingInteractionPositionRef.current = getTurnPosition(message);
         setPendingInteraction(
           interaction.kind === "user-input"
             ? {
@@ -904,10 +916,14 @@ export function Chat({
 
       if (isTurnStartMessage(message)) {
         streamingMessageBatcherRef.current?.flush(generation);
-        activeStreamingScopeRef.current = liveMessageScope(
-          message,
-          activeStreamingScopeRef.current,
-        );
+        const turnId = liveMessageScope(message, activeStreamingScopeRef.current);
+        activeStreamingScopeRef.current = turnId;
+        recoveringTurns.current?.add(turnId);
+        setMessages((current) => {
+          const reset = resetTurnForReplay(current, turnId);
+          messagesRef.current = reset;
+          return reset;
+        });
         setIsExecuting(true);
         const acceptedId = conversationIdRef.current;
         setAcceptedConversationId(acceptedId);
@@ -1029,6 +1045,32 @@ export function Chat({
       return {
         onMessage: (message) => applyExecutionMessage(message, generation),
         onStatus: (status) => applyExecutionStatus(status, generation),
+        onInteractionsSynced: (result) => {
+          if (generation !== executionGenerationRef.current) return;
+          const client = executionClientRef.current;
+          const running = ["running", "waiting-approval", "detached"].includes(
+            client?.getStatus() ?? "idle",
+          );
+          const snapshot = client?.getActiveTurnSnapshot();
+          if (snapshot) activeStreamingScopeRef.current = snapshot.streamingScopeId;
+          else if (!running) activeStreamingScopeRef.current = null;
+          else if (activeStreamingScopeRef.current === null)
+            activeStreamingScopeRef.current = result.activeTurnId;
+          setIsExecuting(running);
+          const interaction = pendingInteractionRef.current;
+          const position = pendingInteractionPositionRef.current;
+          const reconciled =
+            (result.activeTurnId === null && !running) ||
+            (position?.turnId === result.activeTurnId &&
+              position.turnSequence <= result.throughSequence);
+          if (
+            interaction &&
+            !result.pendingInteractionIds.includes(interaction.interactionId) &&
+            reconciled
+          ) {
+            setPendingInteraction(null);
+          }
+        },
         onSubmissionStarted: ({ item, message }) =>
           applySubmissionStarted(item, message, generation),
         onSubmissionReturned: ({ item, error }) => applySubmissionReturned(item, error, generation),
@@ -1086,10 +1128,10 @@ export function Chat({
 
       const prepared = prepareChatHistory(snapshot.messages);
       recoveringTurns.current?.add(snapshot.streamingScopeId);
-      const nextMessages = replaceStreamingScope(
+      const nextMessages = mergeRecoveredHistory(
         messagesRef.current,
         prepared.messages,
-        snapshot.streamingScopeId,
+        new Set([snapshot.streamingScopeId]),
       );
       messagesRef.current = nextMessages;
       setMessages(nextMessages);

@@ -7,7 +7,6 @@ import type { ExecutionStatusEvent } from "@agw/execution-core";
 import { replaceExecutionHub } from "@agw/test-harness";
 import type { ExecutionReconnectState } from "./execution-hub";
 import type { ExecutionSubmission } from "./execution-queue";
-import type { SubmissionReturnedEvent } from "./execution-session-manager";
 
 function createSubmission(text: string): ExecutionSubmission {
   return {
@@ -19,10 +18,9 @@ function createSubmission(text: string): ExecutionSubmission {
   };
 }
 
-test("missing execution provider capability fails configuration without dispatching settings", async (t) => {
+test("configuration sends settings then subscribes to the conversation", async (t) => {
   const { ExecutionSession } = await import("./execution-session.ts");
-  const calls: string[] = [];
-  let failures = 0;
+  const calls: { method: string; args: unknown[] }[] = [];
   const connection = {
     state: HubConnectionState.Connected,
     on() {},
@@ -31,28 +29,29 @@ test("missing execution provider capability fails configuration without dispatch
     onreconnected() {},
     async start() {},
     async stop() {},
-    async invoke(method: string) {
-      calls.push(method);
-      throw new Error("Unknown hub method GetExecutionProvider");
+    async invoke(method: string, ...args: unknown[]) {
+      calls.push({ method, args });
+      if (method === "SubscribeConversation") {
+        return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
+      }
     },
   };
   t.mock.method(HubConnectionBuilder.prototype, "build", () => connection as never);
   const session = new ExecutionSession(
     {
       onMessage() {},
-      onReconnectFailed() {
-        failures++;
-      },
     },
-    { baseUrl: "https://agw.test", token: null, attachmentStore: null },
+    { baseUrl: "https://agw.test", token: null },
   );
   try {
-    await assert.rejects(
-      session.configure({ projectId: "project", conversationId: "conversation" }),
-      /Unknown hub method/,
-    );
-    assert.deepEqual(calls, ["GetExecutionProvider"]);
-    assert.equal(failures, 1);
+    await session.configure({ projectId: "project", conversationId: "conversation" });
+    assert.deepEqual(calls, [
+      {
+        method: "DispatchCommand",
+        args: [{ type: "SettingCommand", projectId: "project", conversationId: "conversation" }],
+      },
+      { method: "SubscribeConversation", args: [{ resume: null }] },
+    ]);
   } finally {
     await session.dispose();
   }
@@ -79,15 +78,15 @@ test("concurrent Agentflow initialization and checkpoint queries share the conne
       connection.state = HubConnectionState.Disconnected;
     },
     async invoke(method: string) {
-      if (method === "GetExecutionProvider") return "InProcess";
-      if (method === "FindInProcessExecution") return null;
+      if (method === "SubscribeConversation")
+        return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
       if (method === "GetAgentflowCheckpoints") return [];
     },
   };
   t.mock.method(HubConnectionBuilder.prototype, "build", () => connection as never);
   const session = new ExecutionSession(
     { onMessage() {}, onReconnectFailed: (state) => failures.push(state) },
-    { baseUrl: "https://agw.test", token: null, attachmentStore: null },
+    { baseUrl: "https://agw.test", token: null },
   );
   try {
     const setting = { projectId: "project", conversationId: "conversation" };
@@ -108,16 +107,15 @@ test("concurrent Agentflow initialization and checkpoint queries share the conne
   }
 });
 
-test("Retry recovers a WebSocket-only Agentflow turn when SignalR has no connectionId", async (t) => {
+test("Retry subscribes to the tracked conversation turn", async (t) => {
   const { ExecutionSession } = await import("./execution-session.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let close!: (error: Error) => void;
   let active = false;
   let restored = 0;
-  let stops = 0;
   let upperCloses = 0;
   let reconnectFailures = 0;
-  const recoveryCalls: unknown[][] = [];
+  const calls: { method: string; args: unknown[] }[] = [];
   const connection = {
     connectionId: null,
     state: HubConnectionState.Disconnected,
@@ -131,16 +129,16 @@ test("Retry recovers a WebSocket-only Agentflow turn when SignalR has no connect
       connection.state = HubConnectionState.Connected;
     },
     async stop() {
-      stops++;
       connection.state = HubConnectionState.Disconnected;
     },
     async invoke(method: string, ...args: unknown[]) {
-      if (method === "GetExecutionProvider") return "InProcess";
-      if (method === "FindInProcessExecution") return active ? "original-connection" : null;
-      if (method === "GetAgentflowNodeStatuses") return null;
-      if (method === "RecoverInProcessExecution") {
-        recoveryCalls.push(args);
-        return active;
+      calls.push({ method, args });
+      if (method === "SubscribeConversation") {
+        return {
+          activeTurnId: active ? "turn-1" : null,
+          throughSequence: 0,
+          pendingInteractionIds: [],
+        };
       }
     },
   };
@@ -158,7 +156,7 @@ test("Retry recovers a WebSocket-only Agentflow turn when SignalR has no connect
         restored++;
       },
     },
-    { baseUrl: "https://agw.test", token: null, attachmentStore: null },
+    { baseUrl: "https://agw.test", token: null },
   );
   try {
     await session.configure({ projectId: "project", conversationId: "conversation" });
@@ -166,6 +164,7 @@ test("Retry recovers a WebSocket-only Agentflow turn when SignalR has no connect
       conversationId: "conversation",
       agentId: "flow",
       agentType: 1,
+      turnId: "turn-1",
       input: { messageId: "input", author: "$agw", contents: [] },
     });
     active = true;
@@ -177,28 +176,16 @@ test("Retry recovers a WebSocket-only Agentflow turn when SignalR has no connect
     void session.retryConnection();
     for (let i = 0; i < 40; i++) await Promise.resolve();
     assert.equal(restored, 1);
-    assert.equal(stops, 0);
-    assert.deepEqual(recoveryCalls, [["original-connection", false]]);
+    assert.deepEqual(
+      calls.filter((call) => call.method === "SubscribeConversation").map((call) => call.args[0]),
+      [{ resume: null }, { resume: { turnId: "turn-1", cursor: null } }],
+    );
     assert.equal(session.hasRunningTurn(), true);
     await session.interrupt();
-    assert.deepEqual(recoveryCalls.at(-1), ["original-connection", true]);
-
-    // A later turn also has no negotiated ID; it may finish while disconnected.
-    active = false;
-    await session.interrupt();
-    const restoredBeforeNextTurn = restored;
-    await session.execute({
-      conversationId: "conversation",
-      agentId: "flow",
-      agentType: 1,
-      input: { messageId: "next-input", author: "$agw", contents: [] },
+    assert.deepEqual(calls.at(-1), {
+      method: "DispatchCommand",
+      args: [{ type: "InterruptCommand", turnId: "turn-1" }],
     });
-    connection.state = HubConnectionState.Disconnected;
-    close(new Error("Connection lost after completion"));
-    await session.retryConnection();
-    assert.equal(restored, restoredBeforeNextTurn + 1);
-    assert.equal(session.hasRunningTurn(), false);
-    assert.equal(stops, 0);
   } finally {
     await session.dispose();
   }
@@ -330,16 +317,6 @@ test("buildExecCommand includes a durable execution identity when supplied", asy
   );
 });
 
-test("buildSubscribeTurnCommand resumes a Redis stream cursor", async () => {
-  const { buildSubscribeTurnCommand } = await import("./execution-hub" + ".ts");
-
-  assert.deepEqual(buildSubscribeTurnCommand("turn-1", "3-9"), {
-    type: "SubscribeTurnCommand",
-    turnId: "turn-1",
-    cursor: "3-9",
-  });
-});
-
 test("checkpoint commands preserve the exact occurrence identity", async () => {
   const { buildResumeCheckpointCommand, getAgentflowCheckpointMessage } = await import(
     "./execution-hub" + ".ts"
@@ -399,11 +376,9 @@ test("execution session keeps tool rendering scope across handler replacement an
       connection.state = HubConnectionState.Disconnected;
     },
     invoke: async (methodName: string) =>
-      methodName === "GetExecutionProvider"
-        ? "InProcess"
-        : methodName === "FindInProcessExecution"
-          ? null
-          : undefined,
+      methodName === "SubscribeConversation"
+        ? { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] }
+        : undefined,
   };
   HubConnectionBuilder.prototype.build = () => connection as never;
 
@@ -458,7 +433,6 @@ test("execution session keeps tool rendering scope across handler replacement an
   const client = new ExecutionHubClient(attachHandler(), {
     baseUrl: "https://agw.example.test",
     token: null,
-    attachmentStore: null,
   });
 
   try {
@@ -590,7 +564,7 @@ test("manual reconnect consumes the current attempt and waits on the next after 
         reconnectedCount += 1;
       },
     },
-    { baseUrl: "https://agw.example.test", token: null, attachmentStore: null },
+    { baseUrl: "https://agw.example.test", token: null },
   );
 
   try {
@@ -677,104 +651,19 @@ test("manual reconnect consumes the current attempt and waits on the next after 
   }
 });
 
-test("durable attachment detection connects only for a valid persisted execution", async () => {
-  const { getDurableExecutionStorageKey, hasPersistedDurableExecution } = await import(
-    "./execution-hub" + ".ts"
-  );
-  const values = new Map<string, string>();
-  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
-  });
-
-  try {
-    const runtime = { baseUrl: "https://agw.example.test", token: null };
-    const setting = { projectId: "project-1", conversationId: "conversation-1" };
-    assert.equal(hasPersistedDurableExecution(setting, runtime), false);
-
-    const key = getDurableExecutionStorageKey(runtime, setting);
-    values.set(key, JSON.stringify({ turnId: "", cursor: "1" }));
-    assert.equal(hasPersistedDurableExecution(setting, runtime), false);
-
-    values.set(key, JSON.stringify({ turnId: "turn-1", cursor: "9" }));
-    assert.equal(hasPersistedDurableExecution(setting, runtime), true);
-  } finally {
-    if (originalDescriptor) {
-      Object.defineProperty(globalThis, "localStorage", originalDescriptor);
-    } else {
-      Reflect.deleteProperty(globalThis, "localStorage");
-    }
-  }
-});
-
-test("durable attachment migration moves the context record to the conversation key", async () => {
-  const { getDurableExecutionStorageKey, migrateDurableExecutionAttachment } =
-    await import("./execution-session.ts");
-  const values = new Map<string, string>();
-  const attachmentStore = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => void values.set(key, value),
-    removeItem: (key: string) => void values.delete(key),
-  };
-  const runtime = { baseUrl: "https://agw.example.test/", token: null, attachmentStore };
-  const conversation = {
-    projectId: "project-1",
-    conversationId: "conversation-1",
-    contextId: "context-1",
-  };
-  const contextKey = `agw:durable-execution:v1:${JSON.stringify([
-    "https://agw.example.test",
-    "project-1",
-    "context-1",
-  ])}`;
-  const conversationKey = getDurableExecutionStorageKey(runtime, conversation);
-
-  // A context record moves with its turnId and cursor, and the old record is removed.
-  values.set(contextKey, JSON.stringify({ turnId: "turn-1", cursor: "7" }));
-  migrateDurableExecutionAttachment(conversation, runtime);
-  assert.deepEqual(JSON.parse(values.get(conversationKey) ?? "null"), {
-    turnId: "turn-1",
-    cursor: "7",
-  });
-  assert.equal(values.has(contextKey), false);
-
-  // A newer record under the conversation key wins; the old record is still removed.
-  values.set(contextKey, JSON.stringify({ turnId: "turn-old", cursor: "1" }));
-  migrateDurableExecutionAttachment(conversation, runtime);
-  assert.equal(JSON.parse(values.get(conversationKey) ?? "null").turnId, "turn-1");
-  assert.equal(values.has(contextKey), false);
-
-  // A failed write keeps the old record for the next attempt.
-  values.delete(conversationKey);
-  values.set(contextKey, JSON.stringify({ turnId: "turn-2", cursor: null }));
-  const failingRuntime = {
-    ...runtime,
-    attachmentStore: {
-      ...attachmentStore,
-      setItem: () => {
-        throw new Error("quota exceeded");
-      },
-    },
-  };
-  assert.throws(() => migrateDurableExecutionAttachment(conversation, failingRuntime), /quota/);
-  assert.equal(values.has(contextKey), true);
-
-  // Mobile has no attachment store and nothing to migrate.
-  migrateDurableExecutionAttachment(conversation, { ...runtime, attachmentStore: null });
-  assert.equal(values.has(contextKey), true);
-});
-
-test("durable start reconciliation confirms rejection or subscribes from the confirmed cursor", async (t) => {
+test("start reconciliation rejects a hub refusal and resumes an accepted turn", async (t) => {
   const { ExecutionSession, ExecutionStartRejectedError } = await import("./execution-session.ts");
   let missing = true;
   const connections = replaceExecutionHub(t, {
-    provider: "Distributed",
     onInvoke({ method, args }, connection) {
+      if (method === "SubscribeConversation") {
+        const request = args[0] as { resume: { turnId: string; cursor: string | null } | null };
+        return {
+          activeTurnId: request.resume?.turnId ?? null,
+          throughSequence: 1,
+          pendingInteractionIds: [],
+        };
+      }
       if (method !== "DispatchCommand") return;
       const command = args[0] as { type: string; turnId: string };
       if (command.type === "ExecCommand") {
@@ -792,13 +681,11 @@ test("durable start reconciliation confirms rejection or subscribes from the con
         });
         throw new Error("start acknowledgement lost");
       }
-      if (command.type === "SubscribeTurnCommand" && missing)
-        throw new Error("HubException: 4040011: Durable execution was not found.");
     },
   });
   const session = new ExecutionSession(
     { onMessage() {} },
-    { baseUrl: "https://agw.test", token: null, attachmentStore: null },
+    { baseUrl: "https://agw.test", token: null },
   );
   const request = {
     conversationId: "conversation",
@@ -816,8 +703,10 @@ test("durable start reconciliation confirms rejection or subscribes from the con
     await session.execute({ ...request, turnId: "turn-2" });
     assert.equal(session.hasRunningTurn(), true);
     assert.deepEqual(
-      connections[0]!.commands("SubscribeTurnCommand").map((command) => command.cursor),
-      [undefined, "1"],
+      connections[0]!.invocations
+        .filter(({ method }) => method === "SubscribeConversation")
+        .map(({ args }) => args[0]),
+      [{ resume: null }, { resume: { turnId: "turn-2", cursor: "1" } }],
     );
   } finally {
     await session.dispose();
@@ -839,64 +728,74 @@ const nodeSnapshotEvent = {
   statuses: [{ type: "agentflow-node-status", nodeId: "a", status: "running" }],
 };
 
-const recoverySetting = { projectId: "project-1", conversationId: "conversation-1" };
+const subscriptionSetting = { projectId: "project-1", conversationId: "conversation-1" };
 
-async function createDurableNodeRecoverySession(
+async function createConversationResubscriptionSession(
   t: TestContext,
   cursor: string | null,
   snapshot: unknown,
 ) {
-  const { ExecutionSession, getDurableExecutionStorageKey } =
-    await import("./execution-session.ts");
+  const { ExecutionSession } = await import("./execution-session.ts");
   const events: (string | ExecutionStatusEvent)[] = [];
   const connections = replaceExecutionHub(t, {
-    provider: "Distributed",
     onInvoke({ method, args }) {
       if (method === "GetAgentflowNodeStatuses") return snapshot;
-      if (
-        method === "DispatchCommand" &&
-        (args[0] as { type: string }).type === "SubscribeTurnCommand"
-      ) {
-        events.push("SubscribeTurnCommand");
+      if (method === "SubscribeConversation") {
+        const request = args[0] as { resume: { turnId: string } | null };
+        events.push("SubscribeConversation");
+        return {
+          activeTurnId: request.resume?.turnId ?? null,
+          throughSequence: Number(cursor ?? 0),
+          pendingInteractionIds: [],
+        };
       }
     },
   });
-  const runtime = { baseUrl: "https://agw.test", token: null };
-  const values = new Map([
-    [
-      getDurableExecutionStorageKey(runtime, recoverySetting),
-      JSON.stringify({ turnId: "turn-1", cursor }),
-    ],
-  ]);
   const session = new ExecutionSession(
     {
       onMessage() {},
       onStatus: (status) => events.push(status),
       onTurnRestoring: (turnId) => events.push(`TurnRestoring:${turnId}`),
+      onReconnectFailed: () => events.push("ReconnectFailed"),
     },
-    {
-      ...runtime,
-      attachmentStore: {
-        getItem: (key) => values.get(key) ?? null,
-        setItem: (key, value) => values.set(key, value),
-        removeItem: (key) => values.delete(key),
-      },
-    },
+    { baseUrl: "https://agw.test", token: null },
   );
   t.after(() => session.dispose());
+  await session.configure(subscriptionSetting);
+  await session.execute({
+    conversationId: subscriptionSetting.conversationId,
+    agentId: "flow",
+    agentType: 1,
+    turnId: "turn-1",
+    input: { messageId: "input", author: "$agw", contents: [] },
+  });
+  if (cursor !== null) {
+    for (let turnSequence = 1; turnSequence <= Number(cursor); turnSequence++) {
+      connections[0]!.receive({
+        messageId: `position-${turnSequence}`,
+        role: "assistant",
+        contents: [],
+        additionalProperties: { turnId: "turn-1", turnSequence },
+      });
+    }
+  }
+  events.length = 0;
+  connections[0]!.reconnect();
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (events.includes("SubscribeConversation") || events.includes("ReconnectFailed")) break;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
   return { session, connections, events };
 }
 
-test("durable restore with a cursor delivers the node snapshot before resubscribing", async (t) => {
-  const { session, connections, events } = await createDurableNodeRecoverySession(
+test("a reconnect with a cursor reads the node snapshot before resubscribing", async (t) => {
+  const { connections, events } = await createConversationResubscriptionSession(
     t,
     "9",
     nodeStatusSnapshot,
   );
 
-  await session.configure(recoverySetting);
-
-  assert.deepEqual(events, ["TurnRestoring:turn-1", nodeSnapshotEvent, "SubscribeTurnCommand"]);
+  assert.deepEqual(events, ["TurnRestoring:turn-1", nodeSnapshotEvent, "SubscribeConversation"]);
   const calls = connections[0]!.invocations;
   const snapshotIndex = calls.findIndex(({ method }) => method === "GetAgentflowNodeStatuses");
   assert.deepEqual(calls[snapshotIndex]?.args, ["project-1", "conversation-1", "turn-1"]);
@@ -904,286 +803,56 @@ test("durable restore with a cursor delivers the node snapshot before resubscrib
     snapshotIndex <
       calls.findIndex(
         ({ method, args }) =>
-          method === "DispatchCommand" &&
-          (args[0] as { type: string }).type === "SubscribeTurnCommand",
+          method === "SubscribeConversation" && (args[0] as { resume: unknown }).resume !== null,
       ),
+  );
+  assert.deepEqual(
+    calls.find(
+      ({ method, args }) =>
+        method === "SubscribeConversation" && (args[0] as { resume: unknown }).resume !== null,
+    )?.args,
+    [{ resume: { turnId: "turn-1", cursor: "9" } }],
   );
 });
 
-test("durable restore ignores a snapshot of another turn", async (t) => {
-  const { session, connections, events } = await createDurableNodeRecoverySession(t, "9", {
+test("a reconnect ignores a node snapshot for another turn", async (t) => {
+  const { connections, events } = await createConversationResubscriptionSession(t, "9", {
     ...nodeStatusSnapshot,
     turnId: "another-turn",
   });
 
-  await session.configure(recoverySetting);
-
   assert.ok(
     connections[0]!.invocations.some(({ method }) => method === "GetAgentflowNodeStatuses"),
   );
-  assert.deepEqual(events, ["TurnRestoring:turn-1", "SubscribeTurnCommand"]);
+  assert.deepEqual(events, ["TurnRestoring:turn-1", "SubscribeConversation"]);
 });
 
-test("durable restore without a cursor relies on replay for the turn start and node statuses", async (t) => {
-  const { session, connections, events } = await createDurableNodeRecoverySession(
+test("a new subscription relies on replay without a cursor", async (t) => {
+  const { connections, events } = await createConversationResubscriptionSession(
     t,
     null,
     nodeStatusSnapshot,
   );
 
-  await session.configure(recoverySetting);
-
-  assert.deepEqual(events, ["SubscribeTurnCommand"]);
+  assert.deepEqual(events, ["SubscribeConversation"]);
   assert.equal(
     connections[0]!.invocations.some(({ method }) => method === "GetAgentflowNodeStatuses"),
     false,
   );
 });
 
-test("a malformed node snapshot fails the restore", async (t) => {
-  const { session, events } = await createDurableNodeRecoverySession(t, "9", { turnId: "turn-1" });
-
-  await assert.rejects(session.configure(recoverySetting), TypeError);
-  assert.deepEqual(events, ["TurnRestoring:turn-1"]);
-});
-
-test("in-process recovery delivers a node snapshot on every active poll", async (t) => {
-  const { ExecutionSession } = await import("./execution-session.ts");
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const events: ExecutionStatusEvent[] = [];
-  const connections = replaceExecutionHub(t, {
-    provider: "InProcess",
-    onInvoke({ method }) {
-      if (method === "FindInProcessExecution") return "original-connection";
-      if (method === "RecoverInProcessExecution") return true;
-      if (method === "GetAgentflowNodeStatuses") return nodeStatusSnapshot;
-    },
+test("a malformed node snapshot fails conversation resubscription", async (t) => {
+  const { connections, events } = await createConversationResubscriptionSession(t, "9", {
+    turnId: "turn-1",
   });
-  const session = new ExecutionSession(
-    { onMessage() {}, onStatus: (status) => events.push(status) },
-    { baseUrl: "https://agw.test", token: null, attachmentStore: null },
-  );
-  t.after(() => session.dispose());
 
-  await session.configure(recoverySetting);
-  assert.deepEqual(events, [nodeSnapshotEvent]);
+  assert.deepEqual(events, ["TurnRestoring:turn-1", "ReconnectFailed"]);
   assert.deepEqual(
-    connections[0]!.invocations.find(({ method }) => method === "GetAgentflowNodeStatuses")?.args,
-    ["project-1", "conversation-1", null],
+    connections[0]!.invocations
+      .filter(({ method }) => method === "SubscribeConversation")
+      .map(({ args }) => args[0]),
+    [{ resume: null }],
   );
-  t.mock.timers.tick(1000);
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-  assert.deepEqual(events, [nodeSnapshotEvent, nodeSnapshotEvent]);
-
-  await session.interrupt();
-  assert.deepEqual(connections[0]!.invocations.at(-1), {
-    method: "RecoverInProcessExecution",
-    args: ["original-connection", true],
-  });
-  assert.equal(events.length, 2);
-});
-
-test("in-process recovery ignores a snapshot after another connection takes over the conversation", async (t) => {
-  const { ExecutionSession } = await import("./execution-session.ts");
-  const events: ExecutionStatusEvent[] = [];
-  let activeConnection = "original-connection";
-  replaceExecutionHub(t, {
-    provider: "InProcess",
-    onInvoke({ method }) {
-      if (method === "FindInProcessExecution") return activeConnection;
-      if (method === "RecoverInProcessExecution") return true;
-      if (method === "GetAgentflowNodeStatuses") {
-        activeConnection = "replacement-connection";
-        return nodeStatusSnapshot;
-      }
-    },
-  });
-  const session = new ExecutionSession(
-    { onMessage() {}, onStatus: (status) => events.push(status) },
-    { baseUrl: "https://agw.test", token: null, attachmentStore: null },
-  );
-  t.after(() => session.dispose());
-
-  await session.configure(recoverySetting);
-
-  assert.deepEqual(events, []);
-});
-
-test("durable configure resumes its cursor, clears 404, and preserves temporary failures", async () => {
-  const { ExecutionHubClient, getDurableExecutionStorageKey, hasPersistedDurableExecution } =
-    await import("./execution-hub" + ".ts");
-  const values = new Map<string, string>();
-  const originalStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const originalBuild = HubConnectionBuilder.prototype.build;
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
-  });
-
-  const runtime = { baseUrl: "https://agw.example.test", token: null };
-  const setting = { projectId: "project-1", conversationId: "conversation-1" };
-  const storageKey = getDurableExecutionStorageKey(runtime, setting);
-
-  const createConnection = (
-    subscribe: (
-      command: { turnId: string; cursor?: string },
-      emitMessage: (message: unknown) => void,
-    ) => Promise<void>,
-  ) => {
-    const commands: Array<{ type: string; turnId?: string; cursor?: string }> = [];
-    let receiveMessage: ((message: unknown) => void) | undefined;
-    const connection = {
-      state: HubConnectionState.Disconnected,
-      on: (eventName: string, handler: (message: unknown) => void) => {
-        if (eventName === "ReceiveMessage") receiveMessage = handler;
-      },
-      onreconnecting: () => undefined,
-      onclose: () => undefined,
-      onreconnected: () => undefined,
-      start: async () => {
-        connection.state = HubConnectionState.Connected;
-      },
-      stop: async () => {
-        connection.state = HubConnectionState.Disconnected;
-      },
-      invoke: async (
-        methodName: string,
-        command?: { type: string; turnId?: string; cursor?: string },
-      ) => {
-        if (methodName === "GetExecutionProvider") return "distributed";
-        if (methodName === "GetAgentflowNodeStatuses") return null;
-        if (command) commands.push(command);
-        if (command?.type === "SubscribeTurnCommand" && command.turnId) {
-          await subscribe({ turnId: command.turnId, cursor: command.cursor }, (message) =>
-            receiveMessage?.(message),
-          );
-        }
-      },
-    };
-    return { connection, commands };
-  };
-
-  try {
-    values.set(storageKey, JSON.stringify({ turnId: "turn-1", cursor: "9" }));
-    const resumed = createConnection(async () => undefined);
-    HubConnectionBuilder.prototype.build = () => resumed.connection as never;
-    const resumedClient = new ExecutionHubClient({ onMessage: () => undefined }, runtime);
-
-    assert.deepEqual(await resumedClient.configure(setting), {
-      restoredDurableExecution: true,
-    });
-    assert.deepEqual(resumed.commands.at(-1), {
-      type: "SubscribeTurnCommand",
-      turnId: "turn-1",
-      cursor: "9",
-    });
-    await resumedClient.dispose();
-
-    values.set(storageKey, JSON.stringify({ turnId: "turn-progress", cursor: "3" }));
-    let progressed: string | undefined;
-    const progress = createConnection(async (_command, emitMessage) => {
-      emitMessage({
-        messageId: "progress-4",
-        role: "system",
-        contents: [],
-        additionalProperties: {
-          type: "agentflow-node-status",
-          nodeId: "input",
-          status: "running",
-          turnId: "turn-progress",
-          turnSequence: 4,
-        },
-      });
-      progressed = values.get(storageKey);
-    });
-    HubConnectionBuilder.prototype.build = () => progress.connection as never;
-    const progressClient = new ExecutionHubClient(
-      {
-        onMessage: () => assert.fail("Node statuses do not enter the conversation message handler"),
-      },
-      runtime,
-    );
-
-    assert.deepEqual(await progressClient.configure(setting), {
-      restoredDurableExecution: true,
-    });
-    assert.deepEqual(JSON.parse(progressed ?? "null"), {
-      turnId: "turn-progress",
-      cursor: "4",
-    });
-    await progressClient.dispose();
-
-    values.set(storageKey, JSON.stringify({ turnId: "turn-terminal", cursor: "10" }));
-    const terminal = createConnection(async (_command, emitMessage) => {
-      emitMessage({
-        messageId: "terminal-1",
-        role: "system",
-        author: "$agw",
-        contents: [],
-        additionalProperties: {
-          type: "agw-turn-finished",
-          status: "completed",
-          turnId: "turn-terminal",
-          turnSequence: 11,
-        },
-      });
-    });
-    HubConnectionBuilder.prototype.build = () => terminal.connection as never;
-    const terminalClient = new ExecutionHubClient({ onMessage: () => undefined }, runtime);
-
-    assert.deepEqual(await terminalClient.configure(setting), {
-      restoredDurableExecution: false,
-    });
-    assert.equal(hasPersistedDurableExecution(setting, runtime), false);
-    await terminalClient.dispose();
-
-    values.set(storageKey, JSON.stringify({ turnId: "turn-2", cursor: "4" }));
-    const missing = createConnection(async () => {
-      throw new Error(
-        "An unexpected error occurred invoking 'DispatchCommand' on the server. HubException: 4040011: Durable execution was not found.",
-      );
-    });
-    HubConnectionBuilder.prototype.build = () => missing.connection as never;
-    const missingClient = new ExecutionHubClient({ onMessage: () => undefined }, runtime);
-
-    assert.deepEqual(await missingClient.configure(setting), {
-      restoredDurableExecution: false,
-    });
-    assert.equal(hasPersistedDurableExecution(setting, runtime), false);
-    await missingClient.dispose();
-
-    values.set(storageKey, JSON.stringify({ turnId: "turn-3", cursor: "5" }));
-    const temporary = createConnection(async () => {
-      throw new Error("temporary transport failure");
-    });
-    HubConnectionBuilder.prototype.build = () => temporary.connection as never;
-    let reconnectState: { status: string } | undefined;
-    const temporaryClient = new ExecutionHubClient(
-      {
-        onMessage: () => undefined,
-        onReconnectFailed: (state: ExecutionReconnectState) => {
-          reconnectState = state;
-        },
-      },
-      runtime,
-    );
-
-    await assert.rejects(temporaryClient.configure(setting), /temporary transport failure/);
-    assert.equal(reconnectState?.status, "failed");
-    assert.equal(hasPersistedDurableExecution(setting, runtime), true);
-    await temporaryClient.dispose();
-  } finally {
-    HubConnectionBuilder.prototype.build = originalBuild;
-    if (originalStorageDescriptor) {
-      Object.defineProperty(globalThis, "localStorage", originalStorageDescriptor);
-    } else {
-      Reflect.deleteProperty(globalThis, "localStorage");
-    }
-  }
 });
 
 test("getTurnFinishedStatus reads terminal AgwMessage", async () => {
@@ -1386,360 +1055,238 @@ test("execution reconnect uses the configured retry schedule and then stops", as
   );
 });
 
-test("in-process reconnect keeps the old turn busy until the server confirms it has stopped", async (t) => {
+test("subscription results preserve non-superseded lifecycle messages received during the call", async (t) => {
   const { ExecutionSession } = await import("./execution-session.ts");
-  const { ExecutionSessionManager } = await import("./execution-session-manager.ts");
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let receive!: (message: AiMessage) => void;
-  let reconnect!: () => void;
-  let reconnected!: () => void;
-  let close!: (error?: Error) => void;
-  let active = true;
-  let dispatchError: Error | null = null;
-  let recoveryError: Error | null = null;
-  const recoveryCalls: unknown[][] = [];
-  const execCommands: Array<{ turnId: string }> = [];
-  const connection = {
-    connectionId: "old-connection",
-    state: HubConnectionState.Disconnected,
-    on: (_event: string, handler: typeof receive) => {
-      receive = handler;
-    },
-    onreconnecting: (handler: typeof reconnect) => {
-      reconnect = handler;
-    },
-    onreconnected: (handler: typeof reconnected) => {
-      reconnected = handler;
-    },
-    onclose: (handler: typeof close) => {
-      close = handler;
-    },
-    start: async () => {
-      connection.state = HubConnectionState.Connected;
-    },
-    stop: async () => {
-      connection.state = HubConnectionState.Disconnected;
-    },
-    invoke: async (method: string, ...args: unknown[]) => {
-      if (method === "GetExecutionProvider") return "InProcess";
-      if (method === "FindInProcessExecution") return null;
-      if (method === "GetAgentflowNodeStatuses") return null;
-      if (method === "RecoverInProcessExecution") {
-        recoveryCalls.push(args);
-        if (recoveryError) throw recoveryError;
-        return active;
+  const syncResults: { activeTurnId: string | null }[] = [];
+  let reconnected = false;
+  const connections = replaceExecutionHub(t, {
+    onInvoke({ method, args }, connection) {
+      if (method !== "SubscribeConversation") return undefined;
+      const request = args[0] as { resume: { turnId: string } | null };
+      if (request.resume) {
+        connection.receive({
+          messageId: "turn-start",
+          role: "system",
+          contents: [],
+          additionalProperties: { type: "agw-turn-start", turnId: "turn-1", turnSequence: 1 },
+        });
+        connection.receive({
+          messageId: "turn-finished",
+          role: "system",
+          contents: [],
+          additionalProperties: {
+            type: "agw-turn-finished",
+            status: "completed",
+            turnId: "turn-1",
+            turnSequence: 2,
+          },
+        });
+        return { activeTurnId: "turn-1", throughSequence: 2, pendingInteractionIds: [] };
       }
-      if (method === "DispatchCommand" && (args[0] as { type: string }).type === "ExecCommand") {
-        execCommands.push(args[0] as { turnId: string });
-        if (dispatchError) throw dispatchError;
-      }
-    },
-  };
-  t.mock.method(HubConnectionBuilder.prototype, "build", () => connection as never);
-  const manager = new ExecutionSessionManager(
-    (handlers) =>
-      new ExecutionSession(handlers, {
-        baseUrl: "https://agw.test",
-        token: null,
-        attachmentStore: null,
-      }),
-  );
-  const key = { serverId: "server", projectId: "project", conversationId: "conversation" };
-  const returned: SubmissionReturnedEvent[] = [];
-  const handle = manager.attach(key, {
-    onMessage: () => undefined,
-    onSubmissionReturned: (event) => returned.push(event),
-  });
-  const settle = async () => {
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-  };
-  try {
-    await handle.configure({ projectId: "project", conversationId: "conversation" });
-    assert.equal(handle.submit(createSubmission("first")), "started");
-    await settle();
-    receive({
-      messageId: "start",
-      role: "system",
-      contents: [],
-      additionalProperties: {
-        type: "agw-turn-start",
-        conversationId: "conversation",
-        turnId: execCommands[0]!.turnId,
-        turnSequence: 1,
-        agentId: "agent",
-        agentType: "agent",
-      },
-    });
-    receive({
-      messageId: "error",
-      role: "system",
-      contents: [{ type: "ErrorContent", content: "Reconnecting... waiting for network" }],
-    });
-    assert.equal(handle.getStatus(), "running");
-    connection.state = HubConnectionState.Reconnecting;
-    reconnect();
-    connection.connectionId = "new-connection";
-    connection.state = HubConnectionState.Connected;
-    reconnected();
-    await settle();
-    assert.equal(handle.getStatus(), "running");
-    assert.deepEqual(recoveryCalls.at(-1), ["old-connection", false]);
-    assert.equal(handle.submit(createSubmission("waits for the running turn")), "queued");
-    handle.removeQueuedItem(handle.getQueue().items[0]!.id);
-    assert.deepEqual(handle.getQueue().items, []);
-
-    connection.state = HubConnectionState.Disconnected;
-    close(new Error("network lost again"));
-    assert.equal(handle.getReconnectState()?.status, "failed");
-    connection.connectionId = "third-connection";
-    await manager.retryConnection(key);
-    assert.equal(handle.getStatus(), "running");
-    assert.deepEqual(recoveryCalls.at(-1), ["old-connection", false]);
-    await handle.interrupt();
-    assert.deepEqual(recoveryCalls.at(-1), ["old-connection", true]);
-    assert.equal(handle.getStatus(), "running");
-
-    active = false;
-    t.mock.timers.tick(1000);
-    await settle();
-    assert.equal(handle.getStatus(), "idle");
-    assert.equal(handle.getQueue().paused, false);
-    active = true;
-    dispatchError = new Error("Startup response lost");
-    assert.equal(handle.submit(createSubmission("next")), "started");
-    await settle();
-    assert.equal(handle.getStatus(), "running");
-    assert.deepEqual(recoveryCalls.at(-1), ["third-connection", false]);
-    assert.equal(returned.length, 0);
-
-    recoveryError = new Error("Recovery unavailable");
-    t.mock.timers.tick(1000);
-    await settle();
-    assert.equal(handle.getStatus(), "running");
-    assert.equal(handle.getReconnectState()?.status, "failed");
-    recoveryError = null;
-    active = false;
-    await manager.retryConnection(key);
-    assert.equal(handle.getStatus(), "idle");
-    // 服务端确认空闲，但无法确认刚才的发送是否执行：条目回到队首并锁定编辑，队列暂停。
-    // The server is idle, but whether the send ran is unknown: the entry returns to the head locked, and the queue pauses.
-    const uncertain = handle.getQueue().items[0]!;
-    assert.equal(uncertain.uncertain, true);
-    assert.equal(uncertain.turnId, execCommands.at(-1)?.turnId);
-    assert.equal(handle.getQueue().paused, true);
-    assert.equal(returned.length, 1);
-    assert.throws(() => handle.updateQueuedItem(uncertain.id, "edited"), /cannot be edited/);
-
-    dispatchError = new Error("HubException: 4000001: Invalid request");
-    handle.resumeQueue();
-    await settle();
-    assert.equal(execCommands.at(-1)?.turnId, uncertain.turnId);
-    assert.equal(handle.getStatus(), "idle");
-    const rejected = handle.getQueue().items[0]!;
-    assert.equal(rejected.id, uncertain.id);
-    assert.equal(rejected.uncertain, false);
-    assert.equal(handle.getQueue().paused, true);
-    assert.match(returned.at(-1)?.error.message ?? "", /Invalid request/);
-    assert.equal(returned.at(-1)?.error.name, "ExecutionStartRejectedError");
-  } finally {
-    await handle.dispose();
-  }
-});
-
-test("a refused in-process stop keeps polling until the running turn ends", async (t) => {
-  const { ExecutionSession } = await import("./execution-session.ts");
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let running = true;
-  replaceExecutionHub(t, {
-    provider: "InProcess",
-    onInvoke({ method, args }) {
-      if (method === "FindInProcessExecution") return running ? "original-connection" : null;
-      if (method !== "RecoverInProcessExecution") return undefined;
-      // 只读的 extension 会话停止宿主的 Turn 时，服务端拒绝。The server refuses a read-only extension session's stop of the host's turn.
-      if (args[1] === true)
-        throw new Error("HubException: 4030008: The conversation is read-only for this extension.");
-      return running;
+      return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
     },
   });
   const session = new ExecutionSession(
-    { onMessage() {} },
-    { baseUrl: "https://agw.test", token: null, attachmentStore: null },
+    {
+      onMessage() {},
+      onInteractionsSynced: (result) => syncResults.push(result),
+      onReconnected: () => {
+        reconnected = true;
+      },
+    },
+    { baseUrl: "https://agw.test", token: null },
   );
   try {
     await session.configure({ projectId: "project", conversationId: "conversation" });
-    assert.equal(session.hasRunningTurn(), true);
+    await session.execute({
+      conversationId: "conversation",
+      agentId: "agent",
+      agentType: 0,
+      turnId: "turn-1",
+      input: { messageId: "input", author: "$agw", contents: [] },
+    });
+    connections[0]!.reconnect();
+    for (let attempt = 0; attempt < 50 && !reconnected; attempt++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
 
-    await assert.rejects(session.interrupt(), /4030008/u);
-    running = false;
-    t.mock.timers.tick(1000);
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-
+    assert.equal(reconnected, true);
     assert.equal(session.hasRunningTurn(), false);
+    assert.deepEqual(syncResults.at(-1), {
+      activeTurnId: "turn-1",
+      throughSequence: 2,
+      pendingInteractionIds: [],
+    });
   } finally {
     await session.dispose();
   }
 });
 
-test("a fresh client discovers an in-process turn without local attachment storage", async (t) => {
+test("superseded lifecycle replay leaves the returned active turn authoritative", async (t) => {
   const { ExecutionSession } = await import("./execution-session.ts");
-  const { ExecutionSessionManager } = await import("./execution-session-manager.ts");
-  const calls: { method: string; args: unknown[] }[] = [];
-  let discoveryError = false;
-  let active = true;
-  const connection = {
-    connectionId: "after-reload",
-    state: HubConnectionState.Disconnected,
-    on() {},
-    onclose() {},
-    onreconnecting() {},
-    onreconnected() {},
-    start: async () => {
-      connection.state = HubConnectionState.Connected;
-    },
-    stop: async () => {
-      connection.state = HubConnectionState.Disconnected;
-    },
-    invoke: async (method: string, ...args: unknown[]) => {
-      calls.push({ method, args });
-      if (method === "GetExecutionProvider") return "InProcess";
-      if (method === "FindInProcessExecution") {
-        if (discoveryError) throw new Error("State query unavailable");
-        return active ? "before-reload" : null;
+  let subscriptions = 0;
+  replaceExecutionHub(t, {
+    onInvoke({ method }, connection) {
+      if (method !== "SubscribeConversation") return undefined;
+      subscriptions++;
+      if (subscriptions === 1) {
+        return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
       }
-      if (method === "GetAgentflowNodeStatuses") return null;
-      if (method === "RecoverInProcessExecution") return active;
+      connection.receive({
+        messageId: "old-turn-start",
+        role: "system",
+        contents: [],
+        additionalProperties: {
+          type: "agw-turn-start",
+          turnId: "old-turn",
+          turnSequence: 1,
+          superseded: true,
+        },
+      });
+      connection.receive({
+        messageId: "old-turn-finished",
+        role: "system",
+        contents: [],
+        additionalProperties: {
+          type: "agw-turn-finished",
+          status: "completed",
+          turnId: "old-turn",
+          turnSequence: 2,
+          superseded: true,
+        },
+      });
+      return { activeTurnId: "new-turn", throughSequence: 1, pendingInteractionIds: [] };
     },
-  };
-  t.mock.method(HubConnectionBuilder.prototype, "build", () => connection as never);
-  const manager = new ExecutionSessionManager(
-    (handlers) =>
-      new ExecutionSession(handlers, {
-        baseUrl: "https://agw.test",
-        token: null,
-        attachmentStore: null,
-      }),
+  });
+  const session = new ExecutionSession(
+    { onMessage() {} },
+    { baseUrl: "https://agw.test", token: null },
   );
-  const key = { serverId: "server", projectId: "project", conversationId: "conversation" };
-  const handle = manager.attach(key, { onMessage() {} });
   try {
-    await handle.configure({ projectId: key.projectId, conversationId: key.conversationId });
-    assert.equal(handle.getStatus(), "running");
-    assert.deepEqual(calls.find((call) => call.method === "FindInProcessExecution")?.args, [
-      "project",
-      "conversation",
-    ]);
-    assert.equal(handle.submit(createSubmission("waits")), "queued");
-    await handle.stop();
-    assert.deepEqual(handle.getQueue().items, []);
-    assert.equal(
-      calls.some(
-        (call) =>
-          call.method === "DispatchCommand" &&
-          (call.args[0] as { type: string }).type === "ExecCommand",
-      ),
-      false,
-    );
-    assert.deepEqual(calls.at(-1), {
-      method: "RecoverInProcessExecution",
-      args: ["before-reload", true],
-    });
-  } finally {
-    await handle.dispose();
-  }
+    const setting = { projectId: "project", conversationId: "conversation" };
+    await session.configure(setting);
+    await session.configure(setting);
 
-  const fresh = manager.attach(key, { onMessage() {} });
-  try {
-    discoveryError = true;
-    await assert.rejects(
-      fresh.configure({ projectId: key.projectId, conversationId: key.conversationId }),
-      /State query unavailable/,
-    );
-    assert.equal(fresh.getReconnectState()?.status, "failed");
-    discoveryError = false;
-    await manager.retryConnection(key);
-    assert.equal(fresh.getStatus(), "running");
-    active = false;
-    await fresh.interrupt();
-    assert.equal(fresh.getStatus(), "idle");
+    assert.equal(session.hasRunningTurn(), true);
+    assert.equal(subscriptions, 2);
   } finally {
-    await fresh.dispose();
+    await session.dispose();
   }
 });
 
-for (const disconnected of [false, true]) {
-  test(`an unacknowledged WebSocket-only start stays busy until recovery confirms idle (disconnected: ${disconnected})`, async (t) => {
-    const { ExecutionSession } = await import("./execution-session.ts");
-    let serverActive = false;
-    let reconnected!: () => void;
-    const recoveryCalls: unknown[][] = [];
-    const connection = {
-      connectionId: null,
-      state: HubConnectionState.Disconnected,
-      on() {},
-      onclose() {},
-      onreconnecting() {},
-      onreconnected(handler: typeof reconnected) {
-        reconnected = handler;
-      },
-      async start() {
-        connection.state = HubConnectionState.Connected;
-      },
-      async stop() {
-        connection.state = HubConnectionState.Disconnected;
-      },
-      async invoke(method: string, ...args: unknown[]) {
-        if (method === "GetExecutionProvider") return "InProcess";
-        if (method === "FindInProcessExecution") return serverActive ? "original-connection" : null;
-        if (method === "GetAgentflowNodeStatuses") return null;
-        if (method === "RecoverInProcessExecution") {
-          recoveryCalls.push(args);
-          if (args[1] === true) serverActive = false;
-          return serverActive;
+test("a finish for the requested turn remains recognized after another turn finishes", async (t) => {
+  const { ExecutionSession } = await import("./execution-session.ts");
+  let subscriptions = 0;
+  replaceExecutionHub(t, {
+    onInvoke({ method, args }, connection) {
+      if (method === "SubscribeConversation") {
+        subscriptions++;
+        if (subscriptions === 1) {
+          return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
         }
-        if (method === "DispatchCommand" && (args[0] as { type: string }).type === "ExecCommand") {
-          serverActive = true;
-          if (disconnected) connection.state = HubConnectionState.Disconnected;
-          throw new Error("Connection lost before the execution acknowledgement.");
-        }
-      },
-    };
-    t.mock.method(HubConnectionBuilder.prototype, "build", () => connection as never);
-    const session = new ExecutionSession(
-      { onMessage() {} },
-      {
-        baseUrl: "https://agw.test",
-        token: null,
-        attachmentStore: null,
-      },
-    );
-    try {
-      await session.configure({ projectId: "project", conversationId: "conversation" });
-      await assert.rejects(
-        session.execute({
-          conversationId: "conversation",
-          agentId: "agent",
-          agentType: 0,
-          input: { messageId: "input", author: "$agw", contents: [] },
-        }),
-        /acknowledgement/,
-      );
-      assert.equal(serverActive, true);
-      assert.equal(session.hasRunningTurn(), true);
-      if (disconnected) {
-        connection.state = HubConnectionState.Connected;
-        reconnected();
-        for (let i = 0; i < 40; i++) await Promise.resolve();
+        connection.receive({
+          messageId: "requested-turn-finished",
+          role: "system",
+          contents: [],
+          additionalProperties: {
+            type: "agw-turn-finished",
+            status: "completed",
+            turnId: "requested-turn",
+            turnSequence: 2,
+          },
+        });
+        connection.receive({
+          messageId: "other-turn-start",
+          role: "system",
+          contents: [],
+          additionalProperties: {
+            type: "agw-turn-start",
+            turnId: "other-turn",
+            turnSequence: 1,
+          },
+        });
+        connection.receive({
+          messageId: "other-turn-finished",
+          role: "system",
+          contents: [],
+          additionalProperties: {
+            type: "agw-turn-finished",
+            status: "completed",
+            turnId: "other-turn",
+            turnSequence: 2,
+          },
+        });
+        return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
       }
-      assert.deepEqual(recoveryCalls, [["original-connection", false]]);
-      await session.interrupt();
-      assert.deepEqual(recoveryCalls.at(-1), ["original-connection", true]);
-      assert.equal(serverActive, false);
-      assert.equal(session.hasRunningTurn(), false);
-    } finally {
-      await session.dispose();
-    }
+      if (method === "DispatchCommand" && (args[0] as { type?: string }).type === "ExecCommand") {
+        connection.receive({
+          messageId: "requested-turn-start",
+          role: "system",
+          contents: [],
+          additionalProperties: {
+            type: "agw-turn-start",
+            turnId: "requested-turn",
+            turnSequence: 1,
+          },
+        });
+        throw new Error("start acknowledgement lost");
+      }
+      return undefined;
+    },
   });
-}
+  const session = new ExecutionSession(
+    { onMessage() {} },
+    { baseUrl: "https://agw.test", token: null },
+  );
+  try {
+    await session.configure({ projectId: "project", conversationId: "conversation" });
+    await session.execute({
+      conversationId: "conversation",
+      agentId: "agent",
+      agentType: 0,
+      turnId: "requested-turn",
+      input: { messageId: "input", author: "$agw", contents: [] },
+    });
+
+    assert.equal(session.hasRunningTurn(), false);
+    assert.equal(subscriptions, 2);
+  } finally {
+    await session.dispose();
+  }
+});
+
+test("messages at or before the confirmed turn cursor are dropped", async (t) => {
+  const { ExecutionSession } = await import("./execution-session.ts");
+  const connections = replaceExecutionHub(t);
+  const received: string[] = [];
+  const session = new ExecutionSession(
+    { onMessage: (message) => received.push(message.messageId) },
+    { baseUrl: "https://agw.test", token: null },
+  );
+  const message = (turnSequence: number) => ({
+    messageId: `message-${turnSequence}`,
+    role: "assistant",
+    contents: [],
+    additionalProperties: { turnId: "turn-1", turnSequence },
+  });
+  try {
+    await session.configure({ projectId: "project", conversationId: "conversation" });
+    await session.execute({
+      conversationId: "conversation",
+      agentId: "agent",
+      agentType: 0,
+      turnId: "turn-1",
+      input: { messageId: "input", author: "$agw", contents: [] },
+    });
+    connections[0]!.receive(message(1));
+    connections[0]!.receive(message(2));
+    connections[0]!.receive(message(2));
+
+    assert.deepEqual(received, ["message-1", "message-2"]);
+  } finally {
+    await session.dispose();
+  }
+});
 
 test("a Steer travels as a SteerCommand over the hub and a Hub rejection reaches onSteerRejected", async (t) => {
   // Arrange
@@ -1747,7 +1294,6 @@ test("a Steer travels as a SteerCommand over the hub and a Hub rejection reaches
   const { ExecutionSessionManager } = await import("./execution-session-manager.ts");
   let rejectSteer = false;
   const hubs = replaceExecutionHub(t, {
-    provider: "InProcess",
     onInvoke({ method, args }) {
       if (method === "DispatchCommand" && (args[0] as { type: string }).type === "SteerCommand") {
         if (rejectSteer)
@@ -1763,7 +1309,6 @@ test("a Steer travels as a SteerCommand over the hub and a Hub rejection reaches
       new ExecutionSession(handlers, {
         baseUrl: "https://agw.test",
         token: null,
-        attachmentStore: null,
       }),
   );
   const key = { serverId: "server", projectId: "project", conversationId: "conversation" };

@@ -11,7 +11,6 @@ import {
   buildResumeCheckpointCommand,
   buildSettingCommand,
   buildSteerCommand,
-  buildSubscribeTurnCommand,
   DEFAULT_AGENT_MODE,
   executionReconnectDelaysMs,
   getAgentMode,
@@ -214,11 +213,6 @@ test("shared execution commands match the server contract", () => {
   assert.deepEqual(buildSetPermissionModeCommand("alwaysAsk"), {
     type: "SetPermissionModeCommand",
     permissionMode: "alwaysAsk",
-  });
-  assert.deepEqual(buildSubscribeTurnCommand("turn-1", "3-9"), {
-    type: "SubscribeTurnCommand",
-    turnId: "turn-1",
-    cursor: "3-9",
   });
   assert.deepEqual(
     buildHumanResponseCommand({

@@ -480,61 +480,52 @@ public sealed class AgentflowCheckpointStore
         {
             await validateSnapshot(validatedTarget.Snapshot.RevisionSnapshot, cancellationToken).ConfigureAwait(false);
         }
+        if (resumeTurnId is not { } branchTurnId)
+            return validatedTarget.Snapshot;
 
-        IReadOnlyList<Guid> extensionIds = [];
-        if (resumeTurnId.HasValue)
+        var existingResume = await dbContext
+            .DurableExecutions.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == branchTurnId, cancellationToken)
+            .ConfigureAwait(false);
+        if (existingResume != null)
         {
-            var existingResume = await dbContext
-                .DurableExecutions.AsNoTracking()
-                .SingleOrDefaultAsync(item => item.Id == resumeTurnId.Value, cancellationToken)
-                .ConfigureAwait(false);
-            if (existingResume != null)
-            {
-                EnsureExistingResumeMatches(existingResume, validatedTarget.Record.Id, userId);
-                return validatedTarget.Snapshot;
-            }
+            EnsureExistingResumeMatches(existingResume, validatedTarget.Record.Id, userId);
+            return validatedTarget.Snapshot;
+        }
 
-            var target = validatedTarget;
-            var source =
-                await dbContext
-                    .DurableExecutions.AsNoTracking()
-                    .SingleOrDefaultAsync(
-                        item => item.Id == target.Record.SourceTurnId && item.UserId == userId,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false)
-                ?? throw new AgwException(ErrorCodes.DurableExecutionNotFound);
-            extensionIds = ReadExecutionManifest(source).ExtensionIds;
-            if (
-                await persistence
-                    .RepairAndCheckActiveExecutionsAsync(
-                        projectId,
-                        target.Record.ProjectConversationId,
-                        userId,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false)
-            )
-            {
-                throw new AgwException(
-                    ErrorCodes.DurableExecutionConflict,
-                    "Stop the active Agentflow execution before resuming a checkpoint."
-                );
-            }
+        var source =
+            await dbContext
+                .DurableExecutions.AsNoTracking()
+                .SingleOrDefaultAsync(
+                    item => item.Id == validatedTarget.Record.SourceTurnId && item.UserId == userId,
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+            ?? throw new AgwException(ErrorCodes.DurableExecutionNotFound);
+        var extensionIds = ReadExecutionManifest(source).ExtensionIds;
+        if (
+            await persistence
+                .RepairAndCheckActiveExecutionsAsync(
+                    projectId,
+                    validatedTarget.Record.ProjectConversationId,
+                    userId,
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+        )
+        {
+            throw new AgwException(ErrorCodes.ExecutionBusy);
         }
 
         var extensionLeases = new List<IExtensionGenerationLease>(extensionIds.Count);
         try
         {
-            if (resumeTurnId.HasValue)
+            var generations = scope.ServiceProvider.GetRequiredService<IExtensionGenerationCatalog>();
+            foreach (var extensionId in extensionIds.Order())
             {
-                var generations = scope.ServiceProvider.GetRequiredService<IExtensionGenerationCatalog>();
-                foreach (var extensionId in extensionIds.Order())
-                {
-                    extensionLeases.Add(
-                        await generations.AcquireCurrentAsync(extensionId, cancellationToken).ConfigureAwait(false)
-                    );
-                }
+                extensionLeases.Add(
+                    await generations.AcquireCurrentAsync(extensionId, cancellationToken).ConfigureAwait(false)
+                );
             }
 
             return await persistence
@@ -547,87 +538,62 @@ public sealed class AgentflowCheckpointStore
                                     Agents = session.Agents,
                                 },
                                 occurrenceId,
-                                resumeTurnId.HasValue,
+                                expectsDurable: true,
                                 token
                             )
                             .ConfigureAwait(false);
                         var record = validated.Record;
                         var snapshot = validated.Snapshot;
 
-                        if (resumeTurnId.HasValue)
+                        var existingBranch = await session
+                            .Agents.DurableExecutions.AsNoTracking()
+                            .SingleOrDefaultAsync(item => item.Id == branchTurnId, token)
+                            .ConfigureAwait(false);
+                        if (existingBranch != null)
                         {
-                            var existingResume = await session
-                                .Agents.DurableExecutions.AsNoTracking()
-                                .SingleOrDefaultAsync(item => item.Id == resumeTurnId.Value, token)
-                                .ConfigureAwait(false);
-                            if (existingResume != null)
-                            {
-                                EnsureExistingResumeMatches(existingResume, record.Id, userId);
-                                return new AgentflowCheckpointPersistenceResult<AgentflowCheckpointSnapshot>(
-                                    snapshot,
-                                    Commit: false
-                                );
-                            }
-
-                            if (
-                                await session
-                                    .Agents.DurableExecutions.InConversation(
-                                        projectId,
-                                        record.ProjectConversationId,
-                                        userId
-                                    )
-                                    .Where(DurableExecutionQueries.Active)
-                                    .AnyAsync(token)
-                                    .ConfigureAwait(false)
-                            )
-                            {
-                                throw new AgwException(
-                                    ErrorCodes.DurableExecutionConflict,
-                                    "Stop the active Agentflow execution before resuming a checkpoint."
-                                );
-                            }
-
-                            if (extensionIds.Count > 0)
-                            {
-                                await scope
-                                    .ServiceProvider.GetRequiredService<IExtensionAdmissionValidator>()
-                                    .ValidateEnabledAsync(extensionIds, token)
-                                    .ConfigureAwait(false);
-                            }
-                            await RegisterResumeExecutionAsync(
-                                    session.Agents,
-                                    record,
-                                    resumeTurnId.Value,
-                                    userId,
-                                    token,
-                                    permissionSettings
-                                )
-                                .ConfigureAwait(false);
+                            EnsureExistingResumeMatches(existingBranch, record.Id, userId);
+                            return new AgentflowCheckpointPersistenceResult<AgentflowCheckpointSnapshot>(
+                                snapshot,
+                                Commit: false
+                            );
                         }
 
-                        await session
-                            .DeleteConversationHistoryAfterAsync(
-                                record.ProjectConversationId,
-                                record.BoundarySequence,
-                                token
-                            )
-                            .ConfigureAwait(false);
-                        await session
-                            .Agents.AgentflowCheckpoints.Where(item =>
-                                item.ProjectConversationId == record.ProjectConversationId
-                                && item.BoundarySequence > record.BoundarySequence
-                            )
-                            .ExecuteDeleteAsync(token)
-                            .ConfigureAwait(false);
-                        if (resumeTurnId.HasValue)
-                        {
-                            // 恢复分支是一个新的 Turn：Turn 行与序号 1 的开始事件随执行记录一起提交。
-                            // The resume branch is a new turn: its turn row and the start event with sequence 1 commit with the execution record.
+                        if (
                             await session
-                                .AcceptResumeTurnAsync(resumeTurnId.Value, record, snapshot.RevisionSnapshot, token)
+                                .Agents.DurableExecutions.InConversation(
+                                    projectId,
+                                    record.ProjectConversationId,
+                                    userId
+                                )
+                                .Where(DurableExecutionQueries.Active)
+                                .AnyAsync(token)
+                                .ConfigureAwait(false)
+                        )
+                            throw new AgwException(ErrorCodes.ExecutionBusy);
+
+                        if (extensionIds.Count > 0)
+                        {
+                            await scope
+                                .ServiceProvider.GetRequiredService<IExtensionAdmissionValidator>()
+                                .ValidateEnabledAsync(extensionIds, token)
                                 .ConfigureAwait(false);
-                            AddResumeStartEvent(session.Agents, resumeTurnId.Value, record, userId);
                         }
+                        await RegisterResumeExecutionAsync(
+                                session.Agents,
+                                record,
+                                branchTurnId,
+                                userId,
+                                token,
+                                permissionSettings
+                            )
+                            .ConfigureAwait(false);
+
+                        // 恢复分支的历史变更、Turn 和开始事件随执行记录一起提交。
+                        // The branch's history changes, turn and start event commit with the execution record.
+                        await session
+                            .AcceptResumeTurnAsync(branchTurnId, record, snapshot.RevisionSnapshot, token)
+                            .ConfigureAwait(false);
+                        AddResumeStartEvent(session.Agents, branchTurnId, record, userId);
                         return new AgentflowCheckpointPersistenceResult<AgentflowCheckpointSnapshot>(
                             snapshot,
                             Commit: true
