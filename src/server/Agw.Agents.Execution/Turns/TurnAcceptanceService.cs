@@ -172,13 +172,25 @@ internal sealed class TurnAcceptanceService
                 return CreateReplay(request, resolved.Task, resolved.WorkspaceSnapshot, result.Turn);
             }
 
+            if (root != null)
+            {
+                new ExecutionTraceActivityIdentity
+                {
+                    ProjectId = resolved.Task.ProjectId,
+                    ConversationId = result.Turn.ConversationId,
+                    TurnId = resolved.TurnId,
+                    Generation = resolved.Task.Generation,
+                    OwnerUserId = request.UserId,
+                }.AttachTo(root);
+                root.Stop();
+            }
+
             var registration = state.Prepared ?? throw new AgwException(ErrorCodes.AgentExecutionFailed);
             if (_durable != null)
                 await state.ReleaseAsync().ConfigureAwait(false);
             else
                 state.Detach();
 
-            root?.Stop();
             var accepted = CreateAcceptedTurn(registration, result, request.UserId, resolved.TurnId);
             if (_durable == null)
                 InProcessTurns.Register(resolved.Task.ProjectId, result.Turn.ConversationId, accepted.Broadcast!);
@@ -190,13 +202,6 @@ internal sealed class TurnAcceptanceService
                     CancellationToken.None
                 );
             return accepted;
-        }
-        catch (Exception exception)
-        {
-            root?.SetStatus(ActivityStatusCode.Error, exception.Message);
-            root?.SetTag(AgwTelemetry.Attributes.ErrorType, exception.GetType().FullName);
-            root?.Stop();
-            throw;
         }
         finally
         {
@@ -549,7 +554,7 @@ internal sealed class TurnAcceptanceService
         {
             // 执行没有开始，用量从结束时间起结算。
             // Execution never started, so usage settles at the finish time.
-            await _turns
+            var trace = await _turns
                 .FinishAsync(
                     accepted.Request.TurnId,
                     ConversationTurnStatus.Failed,
@@ -559,6 +564,7 @@ internal sealed class TurnAcceptanceService
                     CancellationToken.None
                 )
                 .ConfigureAwait(false);
+            ExecutionActivities.RecordFinished(trace);
         }
         finally
         {

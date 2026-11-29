@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Agw.Projects.Application.ExecutionTraces;
+namespace Agw.Projects.Application.Persistence;
 
 public interface IExecutionTraceReader
 {
@@ -23,6 +23,15 @@ public sealed record ExecutionTraceReadResult(
 )
 {
     internal const string IdentityMismatchReason = "identityMismatch";
+    internal const string ResponseTooLargeReason = "responseTooLarge";
+    internal const string InvalidResponseReason = "invalidResponse";
+    internal const string UpstreamErrorReason = "upstreamError";
+    internal const string RequestTimeoutReason = "requestTimeout";
+    internal const string InvalidTraceIdReason = "invalidTraceId";
+    internal const string QueryEndpointNotConfiguredReason = "queryEndpointNotConfigured";
+
+    internal static ExecutionTraceReadResult Failure(ExecutionTraceDataState state, string? reason) =>
+        new(state, reason, []);
 }
 
 public sealed record ExecutionTraceSpan(
@@ -42,12 +51,3 @@ public sealed record ExecutionTraceSpan(
 }
 
 public sealed record ExecutionTraceEvent(string Name, IReadOnlyDictionary<string, JsonElement> Attributes);
-
-public sealed class ExecutionTraceProjectionOptions
-{
-    public const string SectionName = "ExecutionTraces";
-
-    public int MaxTreeNodes { get; set; } = 500;
-
-    public int MaxContentBytes { get; set; } = 256 * 1024;
-}

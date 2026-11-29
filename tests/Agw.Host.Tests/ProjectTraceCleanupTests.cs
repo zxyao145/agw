@@ -36,11 +36,19 @@ public class ProjectTraceCleanupTests
             )
             .Select(conversation => conversation.Id)
             .SingleAsync(cancellationToken);
+        var otherConversationId = await dbContext
+            .ProjectConversations.Where(conversation =>
+                conversation.ProjectId == projectId && conversation.ContextId == "context-2"
+            )
+            .Select(conversation => conversation.Id)
+            .SingleAsync(cancellationToken);
 
         await service.ClearRecordsAsync(projectId, conversationId);
 
-        var trace = Assert.Single(await dbContext.AgentflowNodeExecutionTraces.ToListAsync(cancellationToken));
-        Assert.Equal("context-2", trace.ContextId);
+        var traces = await dbContext.Traces.ToListAsync(cancellationToken);
+        Assert.Equal(2, traces.Count);
+        Assert.Contains(traces, trace => trace.ConversationId == otherConversationId);
+        Assert.Contains(traces, trace => trace.ConversationId == null && trace.LegacyContextId == "context-1");
     }
 
     [Fact]
@@ -58,11 +66,19 @@ public class ProjectTraceCleanupTests
             )
             .Select(conversation => conversation.Id)
             .SingleAsync(cancellationToken);
+        var otherConversationId = await dbContext
+            .ProjectConversations.Where(conversation =>
+                conversation.ProjectId == projectId && conversation.ContextId == "context-2"
+            )
+            .Select(conversation => conversation.Id)
+            .SingleAsync(cancellationToken);
 
         await service.DeleteAsync(projectId, conversationId);
 
-        var trace = Assert.Single(await dbContext.AgentflowNodeExecutionTraces.ToListAsync(cancellationToken));
-        Assert.Equal("context-2", trace.ContextId);
+        var traces = await dbContext.Traces.ToListAsync(cancellationToken);
+        Assert.Equal(2, traces.Count);
+        Assert.Contains(traces, trace => trace.ConversationId == otherConversationId);
+        Assert.Contains(traces, trace => trace.ConversationId == null && trace.LegacyContextId == "context-1");
     }
 
     [Fact]
@@ -79,8 +95,8 @@ public class ProjectTraceCleanupTests
 
         await service.DeleteAllAsync(projectId);
 
-        var traces = await dbContext.AgentflowNodeExecutionTraces.ToListAsync(cancellationToken);
-        Assert.Equal(2, traces.Count);
+        var traces = await dbContext.Traces.ToListAsync(cancellationToken);
+        Assert.Equal(4, traces.Count);
         Assert.All(traces, trace => Assert.Equal(otherProjectId, trace.ProjectId));
     }
 
@@ -98,8 +114,8 @@ public class ProjectTraceCleanupTests
 
         await service.DeleteAsync(projectId);
 
-        var traces = await dbContext.AgentflowNodeExecutionTraces.ToListAsync(cancellationToken);
-        Assert.Equal(2, traces.Count);
+        var traces = await dbContext.Traces.ToListAsync(cancellationToken);
+        Assert.Equal(4, traces.Count);
         Assert.All(traces, trace => Assert.Equal(otherProjectId, trace.ProjectId));
     }
 
@@ -141,13 +157,14 @@ public class ProjectTraceCleanupTests
                 CreateTime = TimeProvider.System.GetUtcNow(),
             }
         );
-        dbContext.ProjectConversations.AddRange(
-            CreateProjectConversation(projectId, $"{contextPrefix}context-1"),
-            CreateProjectConversation(projectId, $"{contextPrefix}context-2")
-        );
-        dbContext.AgentflowNodeExecutionTraces.AddRange(
-            CreateTrace(projectId, $"{contextPrefix}context-1"),
-            CreateTrace(projectId, $"{contextPrefix}context-2")
+        var firstConversation = CreateProjectConversation(projectId, $"{contextPrefix}context-1");
+        var secondConversation = CreateProjectConversation(projectId, $"{contextPrefix}context-2");
+        dbContext.ProjectConversations.AddRange(firstConversation, secondConversation);
+        dbContext.Traces.AddRange(
+            CreateTrace(projectId, firstConversation.Id),
+            CreateTrace(projectId, secondConversation.Id),
+            CreateLegacyTrace(projectId, $"{contextPrefix}context-1", firstConversation.Id),
+            CreateLegacyTrace(projectId, $"{contextPrefix}context-1")
         );
         await dbContext.SaveChangesAsync(cancellationToken);
     }
@@ -163,18 +180,36 @@ public class ProjectTraceCleanupTests
             CreateTime = TimeProvider.System.GetUtcNow(),
         };
 
-    private static AgentflowTrace CreateTrace(Guid projectId, string contextId) =>
+    private static ExecutionTrace CreateTrace(Guid projectId, Guid conversationId) =>
         new()
         {
             Id = Guid.CreateVersion7(),
             StartTimeUtc = TimeProvider.System.GetUtcNow(),
             ProjectId = projectId,
-            ContextId = contextId,
-            TaskId = Guid.CreateVersion7(),
+            ConversationId = conversationId,
+            TurnId = Guid.CreateVersion7(),
+            TraceId = System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString(),
+            SpanId = System.Diagnostics.ActivitySpanId.CreateRandom().ToHexString(),
+            Name = "step.execute",
+            Source = "Agw.Execution",
+            EndTimeUtc = TimeProvider.System.GetUtcNow(),
+            StatusCode = 0,
+            PayloadJson = "{}",
+        };
+
+    private static ExecutionTrace CreateLegacyTrace(Guid projectId, string contextId, Guid? conversationId = null) =>
+        new()
+        {
+            Id = Guid.CreateVersion7(),
+            StartTimeUtc = TimeProvider.System.GetUtcNow(),
+            ProjectId = projectId,
+            ConversationId = conversationId,
+            LegacyContextId = contextId,
             AgentflowId = Guid.CreateVersion7(),
             NodeId = "node-1",
             NodeKind = AgentflowNodeKind.Agent,
             Input = "input",
+            DurationMilliseconds = 1,
             Status = AgentflowNodeExecutionStatus.Succeeded,
         };
 

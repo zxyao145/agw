@@ -26,8 +26,7 @@ public sealed class TurnAcceptanceLockTests
             new ConfigurationBuilder().Build(),
             new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                 AddExecutionTransport: false,
-                AddDistributedWorker: false,
-                AddTraceCollector: false
+                AddDistributedWorker: false
             )
         );
         using var provider = services.BuildServiceProvider();

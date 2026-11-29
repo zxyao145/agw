@@ -115,14 +115,13 @@ public sealed class AgentflowRevisionModelTests
         var turnId = Guid.CreateVersion7();
         var rawTraceId = Guid.CreateVersion7();
         var rawTurnId = Guid.CreateVersion7();
-        context.AgentflowNodeExecutionTraces.Add(
-            new AgentflowTrace
+        context.Traces.Add(
+            new ExecutionTrace
             {
                 Id = traceId,
                 StartTimeUtc = now,
                 ProjectId = Guid.CreateVersion7(),
-                ContextId = "trace-context",
-                TaskId = Guid.CreateVersion7(),
+                LegacyContextId = "trace-context",
                 AgentflowId = Guid.CreateVersion7(),
                 NodeId = "input",
                 NodeKind = AgentflowNodeKind.Input,
@@ -147,10 +146,10 @@ public sealed class AgentflowRevisionModelTests
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"""
-            INSERT INTO agentflow_trace
-                (id, start_time_utc, project_id, context_id, task_id, agentflow_id, node_id, node_kind, input, duration_milliseconds, status)
+            INSERT INTO trace
+                (id, start_time_utc, project_id, legacy_context_id, agentflow_id, node_id, node_kind, input, duration_milliseconds, status)
             VALUES
-                ({rawTraceId}, {now}, {Guid.CreateVersion7()}, {"raw-trace"}, {Guid.CreateVersion7()}, {Guid.CreateVersion7()}, {"raw-node"}, {"Input"}, {"input"}, {0L}, {(int)
+                ({rawTraceId}, {now}, {Guid.CreateVersion7()}, {"raw-trace"}, {Guid.CreateVersion7()}, {"raw-node"}, {"Input"}, {"input"}, {0L}, {(int)
                 AgentflowNodeExecutionStatus.Succeeded})
             """,
             TestContext.Current.CancellationToken
@@ -166,13 +165,13 @@ public sealed class AgentflowRevisionModelTests
         );
 
         var traceExtra = await context
-            .Database.SqlQueryRaw<string>("SELECT extra AS Value FROM agentflow_trace WHERE id = {0}", traceId)
+            .Database.SqlQueryRaw<string>("SELECT extra AS Value FROM trace WHERE id = {0}", traceId)
             .SingleAsync(TestContext.Current.CancellationToken);
         var turnExtra = await context
             .Database.SqlQueryRaw<string>("SELECT extra AS Value FROM project_conversation_turn WHERE id = {0}", turnId)
             .SingleAsync(TestContext.Current.CancellationToken);
         var rawTraceExtra = await context
-            .Database.SqlQueryRaw<string>("SELECT extra AS Value FROM agentflow_trace WHERE id = {0}", rawTraceId)
+            .Database.SqlQueryRaw<string>("SELECT extra AS Value FROM trace WHERE id = {0}", rawTraceId)
             .SingleAsync(TestContext.Current.CancellationToken);
         var rawTurnExtra = await context
             .Database.SqlQueryRaw<string>(

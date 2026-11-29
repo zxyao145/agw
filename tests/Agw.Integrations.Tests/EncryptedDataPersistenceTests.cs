@@ -3,6 +3,7 @@ using System.Text.Json;
 using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Data.Encryption;
 using Agw.Shared.Data.Encryption;
+using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Events;
 using Agw.Shared.Data.Entities.Executions;
@@ -288,6 +289,7 @@ public class EncryptedDataPersistenceTests
             {
                 $"{typeof(AgentA2AEndpoint).FullName}.{nameof(AgentA2AEndpoint.Credentials)}",
                 $"{typeof(AgentflowCheckpointRecord).FullName}.{nameof(AgentflowCheckpointRecord.CheckpointJson)}",
+                $"{typeof(ExecutionTrace).FullName}.{nameof(ExecutionTrace.PayloadJson)}",
                 $"{typeof(BackgroundExecution).FullName}.{nameof(BackgroundExecution.Error)}",
                 $"{typeof(BackgroundExecution).FullName}.{nameof(BackgroundExecution.ResultText)}",
                 $"{typeof(McpServer).FullName}.{nameof(McpServer.Headers)}",

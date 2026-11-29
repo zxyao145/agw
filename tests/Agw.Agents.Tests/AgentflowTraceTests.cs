@@ -1,6 +1,9 @@
-using Agw.Agents.Execution.Agentflows.Observability;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Shared.Data.Entities.Agentflows;
-using Microsoft.Extensions.AI;
+using Agw.Shared.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agw.Agents.Tests;
@@ -11,156 +14,165 @@ public sealed class AgentflowExecutionTraceTestCollection
     public const string Name = "Agentflow execution trace";
 }
 
-[Collection(AgentflowExecutionTraceTestCollection.Name)]
-public class AgentflowTraceTests
+internal sealed class AgentflowActivityCapture : IDisposable
+{
+    private readonly ConcurrentQueue<Activity> _activities = new();
+    private readonly ActivityListener _listener;
+
+    public AgentflowActivityCapture()
+    {
+        _listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == AgwTelemetry.AgentflowExecutionSourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            SampleUsingParentId = (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = _activities.Enqueue,
+        };
+        ActivitySource.AddActivityListener(_listener);
+    }
+
+    public IReadOnlyList<Activity> ForAgentflow(Guid agentflowId) =>
+        _activities
+            .Where(activity =>
+                activity.GetTagItem(AgwTelemetry.Attributes.AgentflowId) is string id && id == agentflowId.ToString()
+            )
+            .ToArray();
+
+    public void Dispose() => _listener.Dispose();
+}
+
+public partial class AgentflowTurnExecutorTests
 {
     [Fact]
-    public async Task ActivityCompleted_QueuesTraceWithoutPuttingInputInTags()
+    public async Task ExecuteStreamingAsync_AgentNode_EmitsActivityWithCapturedInput()
     {
-        var store = new CapturingTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            store,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
+        var fixture = CreateCharacterizationFixture(
+            [AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
+            _ => new ScriptedAgent(["answer"])
         );
-        await collector.StartAsync(TestContext.Current.CancellationToken);
+        using var activities = new AgentflowActivityCapture();
 
-        var execution = new AgentflowExecutionTraceContext(Guid.CreateVersion7(), "context-1", Guid.CreateVersion7());
-        var agentflowId = Guid.CreateVersion7();
+        await CollectAsync(
+            fixture.Service.ExecuteStreamingAsync(
+                fixture.Flow.Id,
+                "workflow input",
+                TestContext.Current.CancellationToken
+            )
+        );
+
+        var activity = Assert.Single(activities.ForAgentflow(fixture.Flow.Id));
+        Assert.Equal(AgwTelemetry.AgentflowExecutionSourceName, activity.Source.Name);
+        Assert.Equal("invoke_agent", activity.OperationName);
+        Assert.Equal(ActivityKind.Internal, activity.Kind);
+        Assert.Equal("node-0", activity.GetTagItem(AgwTelemetry.Attributes.NodeId));
+        Assert.Equal("Agent", activity.GetTagItem(AgwTelemetry.Attributes.NodeKind));
+        Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+        Assert.Equal(ActivityStatusCode.Ok, activity.Status);
+        Assert.Contains(
+            "workflow input",
+            Assert.IsType<string>(activity.GetTagItem(AgwTelemetry.Attributes.InputMessages)),
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "answer",
+            Assert.IsType<string>(activity.GetTagItem(AgwTelemetry.Attributes.OutputMessages)),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task ExecuteStreamingAsync_CaptureMessageContentDisabled_EmitsNoMessageAttributes()
+    {
+        var agentflow = new Agentflow
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "no-message-capture",
+            CreateBy = "tester",
+        };
         var agentId = Guid.CreateVersion7();
-        using (
-            var scope = AgentflowNodeExecutionActivity.StartAgent(
-                execution,
-                agentflowId,
-                3,
-                "node-1",
-                "Node Alias",
-                agentId,
-                "persisted-agent",
-                [new ChatMessage(ChatRole.User, "hello")],
-                parent: null
-            )
-        )
+        var nodes = new[]
         {
-            Assert.NotNull(scope.Activity);
-            Assert.Equal("Agw.Agentflow.Execution.Persistence", scope.Activity.Source.Name);
-            Assert.Equal("invoke_agent", scope.Activity.OperationName);
-            Assert.Equal("invoke_agent persisted-agent", scope.Activity.DisplayName);
-            Assert.Equal("node-1", scope.Activity.GetTagItem("agw.agentflow.node.id"));
-            Assert.DoesNotContain(
-                scope.Activity.TagObjects,
-                tag => tag.Key.Contains("input", StringComparison.OrdinalIgnoreCase)
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
+                NodeId = "agent",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = agentId,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
+                NodeId = "output",
+                Kind = AgentflowNodeKind.Output,
+            },
+        };
+        var edges = new[]
+        {
+            new AgentflowEdge
+            {
+                AgentflowId = agentflow.Id,
+                EdgeId = "agent-output",
+                SourceNodeId = "agent",
+                TargetNodeId = "output",
+            },
+        };
+        var service = CreateTestHost(
+            NullLogger<AgentflowCheckpointSupport>.Instance,
+            new TestRepository<Agentflow>([agentflow], item => item.Id),
+            new TestRepository<AgentflowNode>(nodes, item => (item.AgentflowId, item.NodeId)),
+            new TestRepository<AgentflowEdge>(edges, item => (item.AgentflowId, item.EdgeId)),
+            new StubAgentRuntimeFactory(agentId),
+            new StubProviderSessionState(),
+            new RecordingSummaryService(),
+            captureMessageContent: false
+        );
+        using var activities = new AgentflowActivityCapture();
+
+        await CollectAsync(
+            service.ExecuteStreamingAsync(agentflow.Id, "sensitive input", TestContext.Current.CancellationToken)
+        );
+
+        var activity = Assert.Single(activities.ForAgentflow(agentflow.Id));
+        Assert.Null(activity.GetTagItem(AgwTelemetry.Attributes.InputMessages));
+        Assert.Null(activity.GetTagItem(AgwTelemetry.Attributes.OutputMessages));
+    }
+
+    [Fact]
+    public async Task ExecuteStreamingAsync_HumanGateRejected_EmitsRejectedActivityWithoutAgentOutput()
+    {
+        var fixture = CreateCharacterizationFixture(
+            [AgentflowNodeKind.HumanGate, AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
+            _ => new ScriptedAgent(["must not run"])
+        );
+        using var activities = new AgentflowActivityCapture();
+
+        var messages = await CollectAsync(
+            fixture.Service.ExecuteStreamingAsync(
+                fixture.Flow.Id,
+                "review input",
+                TestContext.Current.CancellationToken,
+                interactionHandler: new RejectedApprovalHandler()
+            )
+        );
+
+        var activity = Assert.Single(activities.ForAgentflow(fixture.Flow.Id));
+        Assert.Equal("node-0", activity.GetTagItem(AgwTelemetry.Attributes.NodeId));
+        Assert.Equal("rejected", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+        Assert.Equal(ActivityStatusCode.Ok, activity.Status);
+        Assert.DoesNotContain(
+            messages,
+            message => message.Contents.OfType<AgwTextContent>().Any(content => content.Content == "must not run")
+        );
+    }
+
+    private sealed class RejectedApprovalHandler : IInteractionHandler
+    {
+        public ValueTask<InteractionResolution> ResolveAsync(
+            InteractionRequest request,
+            CancellationToken cancellationToken
+        ) =>
+            ValueTask.FromResult<InteractionResolution>(
+                new InteractionResolution.Resolved(InteractionTestData.Decision(request, approved: false))
             );
-            scope.Complete();
-        }
-
-        var trace = await store.WaitForTraceAsync();
-        Assert.Equal(execution.ProjectId, trace.ProjectId);
-        Assert.Equal(execution.ContextId, trace.ContextId);
-        Assert.Equal(execution.TaskId, trace.TaskId);
-        Assert.Equal(agentflowId, trace.AgentflowId);
-        Assert.Equal(3, trace.Extra.AgentflowRevision);
-        Assert.Equal("node-1", trace.NodeId);
-        Assert.Equal("Node Alias", trace.NodeName);
-        Assert.Equal(AgentflowNodeKind.Agent, trace.NodeKind);
-        Assert.Equal(agentId, trace.AgentId);
-        Assert.Equal("persisted-agent", trace.AgentName);
-        Assert.Contains("hello", trace.Input, StringComparison.Ordinal);
-        Assert.Equal(AgentflowNodeExecutionStatus.Succeeded, trace.Status);
-        Assert.Null(trace.Error);
-        Assert.True(trace.StartTimeUtc > DateTimeOffset.UnixEpoch);
-        Assert.True(trace.DurationMilliseconds >= 0);
-
-        await collector.StopAsync(TestContext.Current.CancellationToken);
-    }
-
-    [Fact]
-    public async Task ActivityFailed_QueuesFailureAndDoesNotThrowWhenStoreFails()
-    {
-        var store = new ThrowingTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            store,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
-        );
-        await collector.StartAsync(TestContext.Current.CancellationToken);
-
-        using (
-            var scope = AgentflowNodeExecutionActivity.StartHumanGate(
-                new AgentflowExecutionTraceContext(Guid.CreateVersion7(), "context-2", Guid.CreateVersion7()),
-                Guid.CreateVersion7(),
-                2,
-                "human",
-                "Approval",
-                [new ChatMessage(ChatRole.User, "review")],
-                parent: null
-            )
-        )
-        {
-            scope.Fail(new InvalidOperationException("approval unavailable"));
-        }
-
-        await store.WriteAttempted.Task.WaitAsync(TestContext.Current.CancellationToken);
-        await collector.StopAsync(TestContext.Current.CancellationToken);
-    }
-
-    [Fact]
-    public async Task HumanGateRejected_QueuesRejectedStatusWithoutAgentOrOutput()
-    {
-        var store = new CapturingTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            store,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
-        );
-        await collector.StartAsync(TestContext.Current.CancellationToken);
-
-        using (
-            var scope = AgentflowNodeExecutionActivity.StartHumanGate(
-                new AgentflowExecutionTraceContext(Guid.CreateVersion7(), "context-3", Guid.CreateVersion7()),
-                Guid.CreateVersion7(),
-                4,
-                "human",
-                "Approval",
-                [new ChatMessage(ChatRole.User, "review")],
-                parent: null
-            )
-        )
-        {
-            scope.Reject();
-        }
-
-        var trace = await store.WaitForTraceAsync();
-        Assert.Equal(AgentflowNodeExecutionStatus.Rejected, trace.Status);
-        Assert.Equal(4, trace.Extra.AgentflowRevision);
-        Assert.Null(trace.AgentId);
-        Assert.Null(trace.AgentName);
-        Assert.Null(trace.Error);
-        Assert.Null(typeof(AgentflowTrace).GetProperty("Output"));
-
-        await collector.StopAsync(TestContext.Current.CancellationToken);
-    }
-
-    private sealed class CapturingTraceStore : IAgentflowNodeExecutionTraceStore
-    {
-        private readonly TaskCompletionSource<AgentflowTrace> _trace = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-
-        public Task SaveAsync(AgentflowTrace trace, CancellationToken cancellationToken)
-        {
-            _trace.TrySetResult(trace);
-            return Task.CompletedTask;
-        }
-
-        public Task<AgentflowTrace> WaitForTraceAsync() => _trace.Task.WaitAsync(TestContext.Current.CancellationToken);
-    }
-
-    private sealed class ThrowingTraceStore : IAgentflowNodeExecutionTraceStore
-    {
-        public TaskCompletionSource WriteAttempted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task SaveAsync(AgentflowTrace trace, CancellationToken cancellationToken)
-        {
-            WriteAttempted.TrySetResult();
-            throw new InvalidOperationException("database unavailable");
-        }
     }
 }

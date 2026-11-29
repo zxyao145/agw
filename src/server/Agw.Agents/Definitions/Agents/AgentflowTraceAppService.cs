@@ -28,7 +28,7 @@ public class AgentflowTraceAppService
     {
         ValidateQuery(query);
 
-        var queryable = _dbContext.AgentflowNodeExecutionTraces.AsNoTracking();
+        var queryable = _dbContext.Traces.AsNoTracking().Where(trace => trace.LegacyContextId != null);
         var ownedProjectIds =
             _projectOwnership == null
                 ? null
@@ -45,7 +45,7 @@ public class AgentflowTraceAppService
 
         if (!string.IsNullOrEmpty(query.ContextId))
         {
-            queryable = queryable.Where(trace => trace.ContextId == query.ContextId);
+            queryable = queryable.Where(trace => trace.LegacyContextId == query.ContextId);
         }
 
         if (query.AgentflowId.HasValue)
@@ -79,7 +79,7 @@ public class AgentflowTraceAppService
         catch (Exception exception) when (IsDateTimeOffsetQueryTranslationException(exception))
         {
             var traces = await queryable.ToListAsync(cancellationToken);
-            IEnumerable<AgentflowTrace> filtered = traces;
+            IEnumerable<ExecutionTrace> filtered = traces;
 
             if (query.FromUtc.HasValue)
             {
@@ -100,7 +100,7 @@ public class AgentflowTraceAppService
 
     private static PagedResult<AgentflowTraceDto> CreatePagedResult(
         AgentflowTraceQuery query,
-        IReadOnlyList<AgentflowTrace> traces,
+        IReadOnlyList<ExecutionTrace> traces,
         int total
     )
     {
@@ -112,19 +112,19 @@ public class AgentflowTraceAppService
                     Id = trace.Id,
                     StartTimeUtc = trace.StartTimeUtc,
                     ProjectId = trace.ProjectId,
-                    ContextId = trace.ContextId,
-                    TaskId = trace.TaskId,
-                    AgentflowId = trace.AgentflowId,
-                    NodeId = trace.NodeId,
+                    ContextId = trace.LegacyContextId!,
+                    TaskId = trace.Extra.LegacyTaskId!.Value,
+                    AgentflowId = trace.AgentflowId!.Value,
+                    NodeId = trace.NodeId!,
                     NodeName = trace.NodeName,
-                    NodeKind = trace.NodeKind,
+                    NodeKind = trace.NodeKind!.Value,
                     AgentId = trace.AgentId,
                     AgentName = trace.AgentName,
-                    Input = trace.Input,
-                    DurationMilliseconds = trace.DurationMilliseconds,
-                    Status = trace.Status,
+                    Input = trace.Input!,
+                    DurationMilliseconds = trace.DurationMilliseconds!.Value,
+                    Status = trace.Status!.Value,
                     Error = trace.Error,
-                    Extra = trace.Extra,
+                    Extra = new AgentflowTraceExtra { AgentflowRevision = trace.Extra.AgentflowRevision },
                 })
                 .ToList(),
             Total = total,

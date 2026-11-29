@@ -7,7 +7,7 @@ using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Projects;
 using Agw.Infrastructure.Tests;
 using Agw.Projects.Application.ExecutionTraces;
-using Agw.Projects.Infrastructure.ExecutionTraces;
+using Agw.Projects.Application.Persistence;
 using Agw.Shared.Configuration;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
@@ -128,7 +128,7 @@ public sealed class ExecutionTraceQueryTests
 
         await using var services = new ServiceCollection()
             .AddLogging()
-            .AddExecutionTraceReader(new ConfigurationBuilder().Build())
+            .AddTempoExecutionTraceReader(new ConfigurationBuilder().Build())
             .BuildServiceProvider();
         var user = new UserInfoService();
         var store = new ExecutionTraceTurnStore(context, user);

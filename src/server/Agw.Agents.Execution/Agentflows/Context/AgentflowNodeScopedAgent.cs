@@ -542,7 +542,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         UpdatePendingFunctionCallIds(input.SelectMany(message => message.Contents), pendingFunctionCallIds);
         SavePendingFunctionCallIds(scopedSession, pendingFunctionCallIds);
         var activity = StartExecutionActivity(input, nodeScope);
-        BeginNodeInvocation(nodeScope, activity?.Activity, input);
+        BeginNodeInvocation(nodeScope, activity?.Activity);
         return new NodeTurn(
             nodeScope,
             scopedOptions,
@@ -560,11 +560,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     /// 以节点 span 作为节点作用域的调用 span：节点中 Agent 的 Step span 是它的子 span，内容记录开关继承 Turn。
     /// Uses the node span as the node scope's invocation span: the node Agent's step spans are its children and content capture follows the turn.
     /// </summary>
-    private static void BeginNodeInvocation(
-        ExecutionScope nodeScope,
-        System.Diagnostics.Activity? span,
-        IReadOnlyList<ChatMessage> input
-    )
+    private static void BeginNodeInvocation(ExecutionScope nodeScope, System.Diagnostics.Activity? span)
     {
         nodeScope.Telemetry.BeginInvocation(span, nodeScope.Telemetry.CaptureMessageContent);
         if (span == null)
@@ -585,7 +581,6 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
                     $"agentflow:{node.AgentflowId:N}:node:{node.NodeId}"
                 );
         }
-        nodeScope.Telemetry.RecordInvocationInput(input);
     }
 
     /// <summary>
@@ -824,6 +819,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     /// <para>仅在跟踪上下文和节点标识完整时创建节点执行活动。</para>
     /// <para>Creates a node execution activity only when tracing context and node identifiers are available.</para>
     /// </summary>
+    /// <param name="nodeScope">节点的执行作用域。The node's execution scope.</param>
     /// <param name="input">
     /// <para>当前节点准备处理的输入消息。</para>
     /// <para>Input messages being prepared for the current node.</para>
@@ -846,17 +842,16 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         // A top-level node is parented to the current superstep span; nodes inside a Workflow as Agent or Block use the outer node span.
         var parent =
             nodeScope.Parent?.Context.Node == null
-                ? nodeScope.Telemetry.Supersteps?.EnsureSpan()?.Context
-                : System.Diagnostics.Activity.Current?.Context;
+                ? nodeScope.Telemetry.Supersteps?.EnsureSpan()
+                : System.Diagnostics.Activity.Current;
         return AgentflowNodeExecutionActivity.StartAgent(
-            _executionTraceContext,
             _agentflowId.Value,
             _agentflowRevision,
             _traceNodeId,
             _name,
             _agentId,
             InnerAgent.Name,
-            input,
+            nodeScope.Telemetry.CaptureMessageContent ? input : null,
             parent
         );
     }

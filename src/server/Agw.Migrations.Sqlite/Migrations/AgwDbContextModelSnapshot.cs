@@ -346,7 +346,7 @@ namespace Agw.Migrations.Sqlite.Migrations
                     b.ToTable("agentflow_revision", (string)null);
                 });
 
-            modelBuilder.Entity("Agw.Shared.Data.Entities.Agentflows.AgentflowTrace", b =>
+            modelBuilder.Entity("Agw.Shared.Data.Entities.Agentflows.ExecutionTrace", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -362,19 +362,21 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("agent_name");
 
-                    b.Property<Guid>("AgentflowId")
+                    b.Property<Guid?>("AgentflowId")
                         .HasColumnType("TEXT")
                         .HasColumnName("agentflow_id");
 
-                    b.Property<string>("ContextId")
-                        .IsRequired()
-                        .HasMaxLength(64)
+                    b.Property<Guid?>("ConversationId")
                         .HasColumnType("TEXT")
-                        .HasColumnName("context_id");
+                        .HasColumnName("conversation_id");
 
-                    b.Property<long>("DurationMilliseconds")
+                    b.Property<long?>("DurationMilliseconds")
                         .HasColumnType("INTEGER")
                         .HasColumnName("duration_milliseconds");
+
+                    b.Property<DateTimeOffset?>("EndTimeUtc")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("end_time_utc");
 
                     b.Property<string>("Error")
                         .HasColumnType("text")
@@ -388,18 +390,24 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasDefaultValueSql("'{}'");
 
                     b.Property<string>("Input")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("input");
 
+                    b.Property<string>("LegacyContextId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("legacy_context_id");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
                     b.Property<string>("NodeId")
-                        .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT")
                         .HasColumnName("node_id");
 
                     b.Property<string>("NodeKind")
-                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("TEXT")
                         .HasColumnName("node_kind");
@@ -409,32 +417,66 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("node_name");
 
+                    b.Property<string>("ParentSpanId")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("parent_span_id");
+
+                    b.Property<string>("PayloadJson")
+                        .HasColumnType("text")
+                        .HasColumnName("payload");
+
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("TEXT")
                         .HasColumnName("project_id");
+
+                    b.Property<string>("Source")
+                        .HasColumnType("text")
+                        .HasColumnName("source");
+
+                    b.Property<string>("SpanId")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("span_id");
 
                     b.Property<DateTimeOffset>("StartTimeUtc")
                         .HasColumnType("TEXT")
                         .HasColumnName("start_time_utc");
 
-                    b.Property<int>("Status")
+                    b.Property<int?>("Status")
                         .HasColumnType("INTEGER")
                         .HasColumnName("status");
 
-                    b.Property<Guid>("TaskId")
+                    b.Property<int?>("StatusCode")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("status_code");
+
+                    b.Property<string>("TraceId")
+                        .HasMaxLength(32)
                         .HasColumnType("TEXT")
-                        .HasColumnName("task_id");
+                        .HasColumnName("trace_id");
+
+                    b.Property<Guid?>("TurnId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("turn_id");
 
                     b.HasKey("Id")
-                        .HasName("pk_agentflow_trace");
+                        .HasName("pk_trace");
+
+                    b.HasIndex("ProjectId", "ConversationId")
+                        .HasDatabaseName("ix_trace_project_id_conversation_id");
+
+                    b.HasIndex("TraceId", "SpanId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_trace_trace_id_span_id");
 
                     b.HasIndex("AgentflowId", "NodeId", "StartTimeUtc")
-                        .HasDatabaseName("ix_agentflow_trace_agentflow_id_node_id_start_time_utc");
+                        .HasDatabaseName("ix_trace_agentflow_id_node_id_start_time_utc");
 
-                    b.HasIndex("ProjectId", "ContextId", "TaskId", "StartTimeUtc")
-                        .HasDatabaseName("ix_agentflow_trace_project_id_context_id_task_id_start_time_utc");
+                    b.HasIndex("ProjectId", "LegacyContextId", "StartTimeUtc")
+                        .HasDatabaseName("ix_trace_project_id_legacy_context_id_start_time_utc");
 
-                    b.ToTable("agentflow_trace", (string)null);
+                    b.ToTable("trace", (string)null);
                 });
 
             modelBuilder.Entity("Agw.Shared.Data.Entities.Agents.Agent", b =>

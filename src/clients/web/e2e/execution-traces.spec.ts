@@ -1,17 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect } from "@playwright/test";
 
+import { executionTraceServices } from "./execution-trace-services";
 import { readApiResult, standaloneHostTest } from "./standalone-host";
 
 const projectId = "11111111-1111-1111-1111-000000000001";
 const conversationId = "20000000-0000-7000-8000-000000000001";
 const turnId = "30000000-0000-7000-8000-000000000001";
 const targetId = "40000000-0000-7000-8000-000000000001";
-const traceId = "5b8efff798038103d269b633813fc700";
 const rootSpanId = "eee19b7ec3c1b100";
 const stepSpanId = "0000000000000002";
 const toolSpanId = "0000000000000003";
@@ -19,28 +17,11 @@ const segmentSpanId = "0000000000000005";
 const startedAt = "2026-11-28T10:20:08.000Z";
 
 const test = standaloneHostTest.extend({
-  // oxlint-disable-next-line no-empty-pattern -- Playwright fixture has no dependencies / Playwright fixture 无依赖
-  standaloneServerArgs: async ({}, use) => {
-    const server = createServer((request, response) => {
-      const tracePath = `/api/v2/traces/${traceId}?span_pruning=false`;
-      if (request.url !== tracePath) {
-        response.writeHead(404).end();
-        return;
-      }
-      response.writeHead(200, { "Content-Type": "application/json" }).end(tempoTrace());
-    }).listen(0, "127.0.0.1");
-    await once(server, "listening");
-    try {
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("Tempo test port is unavailable.");
-      await use([`--ExecutionTraces:Tempo:Endpoint=http://127.0.0.1:${address.port}`]);
-    } finally {
-      const closed = once(server, "close");
-      server.close();
-      await closed;
-    }
-  },
+  standaloneServerArgs: [
+    "--Traces:Provider=Tempo",
+    `--Traces:Tempo:Endpoint=${executionTraceServices.tempo.query}`,
+    `--OpenTelemetry:OtlpEndpoint=${executionTraceServices.tempo.grpc}`,
+  ],
 });
 
 test.use({ timezoneId: "Asia/Singapore" });
@@ -104,7 +85,23 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
   const { userId } = await readApiResult<{ userId: string }>(
     await page.request.get(`${origin}/api/auth/session`),
   );
-  seedTurnPage(root, userId);
+  const traceId = randomUUID().replaceAll("-", "");
+  seedTurnPage(root, userId, traceId);
+  const tempo = executionTraceServices.tempo;
+  const exportResult = await fetch(`${tempo.http}/v1/traces`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(tempoTrace(traceId)),
+  });
+  expect(exportResult.ok, await exportResult.text()).toBe(true);
+  await expect
+    .poll(async () => {
+      const detail = await readApiResult<{ traceDataState: string }>(
+        await page.request.get(`${origin}/api/execution-traces/detail?turnId=${turnId}`),
+      );
+      return detail.traceDataState;
+    })
+    .toBe("available");
   const listSearch = new URLSearchParams({
     conversationId,
     targetType: "agent",
@@ -160,7 +157,7 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
   expect(new URL(page.url()).searchParams.get("fromUtc")).toBe(startedAt);
 });
 
-function seedTurnPage(root: string, owner: string) {
+function seedTurnPage(root: string, owner: string, traceId = randomUUID().replaceAll("-", "")) {
   const database = new DatabaseSync(resolve(root, "agw.db"));
   try {
     database
@@ -196,56 +193,56 @@ function seedTurnPage(root: string, owner: string) {
   }
 }
 
-function tempoTrace() {
+function tempoTrace(traceId: string) {
+  const endTime = Date.now();
   const span = {
     traceId,
-    startTimeUnixNano: "1795861208000000000",
-    endTimeUnixNano: "1795861209000000000",
+    startTimeUnixNano: `${endTime - 1000}000000`,
+    endTimeUnixNano: `${endTime}000000`,
   };
   const attribute = (key: string, stringValue: string) => ({ key, value: { stringValue } });
-  return JSON.stringify({
-    trace: {
-      resourceSpans: [
-        {
-          scopeSpans: [
-            {
-              scope: { name: "Agw.Execution" },
-              spans: [
-                {
-                  ...span,
-                  spanId: rootSpanId,
-                  name: "turn",
-                  attributes: [
-                    attribute("agw.turn.id", turnId),
-                    attribute("agw.project.id", projectId),
-                  ],
-                },
-                {
-                  ...span,
-                  spanId: segmentSpanId,
-                  parentSpanId: rootSpanId,
-                  name: "invoke_agent",
-                  attributes: [{ key: "agw.turn.segment.index", value: { intValue: "1" } }],
-                },
-                { ...span, spanId: stepSpanId, parentSpanId: segmentSpanId, name: "step 1" },
-                {
-                  ...span,
-                  spanId: toolSpanId,
-                  parentSpanId: stepSpanId,
-                  name: "execute_tool inspect_order",
-                  attributes: [attribute("gen_ai.tool.call.result", '{"ok":true}')],
-                },
-                {
-                  ...span,
-                  spanId: "0000000000000004",
-                  parentSpanId: rootSpanId,
-                  name: "turn.finish",
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-  });
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [attribute("service.name", "agw-web-trace-e2e")] },
+        scopeSpans: [
+          {
+            scope: { name: "Agw.Execution" },
+            spans: [
+              {
+                ...span,
+                spanId: rootSpanId,
+                name: "turn",
+                attributes: [
+                  attribute("agw.turn.id", turnId),
+                  attribute("agw.project.id", projectId),
+                ],
+              },
+              {
+                ...span,
+                spanId: segmentSpanId,
+                parentSpanId: rootSpanId,
+                name: "invoke_agent",
+                attributes: [{ key: "agw.turn.segment.index", value: { intValue: "1" } }],
+              },
+              { ...span, spanId: stepSpanId, parentSpanId: segmentSpanId, name: "step 1" },
+              {
+                ...span,
+                spanId: toolSpanId,
+                parentSpanId: stepSpanId,
+                name: "execute_tool inspect_order",
+                attributes: [attribute("gen_ai.tool.call.result", '{"ok":true}')],
+              },
+              {
+                ...span,
+                spanId: "0000000000000004",
+                parentSpanId: rootSpanId,
+                name: "turn.finish",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
 }

@@ -393,8 +393,7 @@ public sealed class ProjectConversationImageAppServiceTests
                     new ConfigurationBuilder().Build(),
                     new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                         AddExecutionTransport: false,
-                        AddDistributedWorker: false,
-                        AddTraceCollector: false
+                        AddDistributedWorker: false
                     )
                 )
                 .BuildServiceProvider();

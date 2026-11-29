@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Contracts.Coordination;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,25 +45,29 @@ internal sealed class TurnRecord
     /// 写入结局；调用时执行已经退出，用量从结束时间起结算。
     /// Writes the outcome; the execution has exited by then, so usage settles at the finish time.
     /// </summary>
-    public Task FinishAsync(
+    public async Task FinishAsync(
         ConversationTurnStatus status,
         int stepCount,
         string? errorCode,
         CancellationToken cancellationToken
-    ) =>
-        RunAsync(
-            (services, token) =>
-                Store(services)
-                    .FinishAsync(
-                        TurnId,
-                        status,
-                        stepCount,
-                        errorCode,
-                        services.GetRequiredService<TimeProvider>().GetUtcNow(),
-                        token
-                    ),
-            cancellationToken
-        );
+    )
+    {
+        var trace = await RunAsync(
+                (services, token) =>
+                    Store(services)
+                        .FinishAsync(
+                            TurnId,
+                            status,
+                            stepCount,
+                            errorCode,
+                            services.GetRequiredService<TimeProvider>().GetUtcNow(),
+                            token
+                        ),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        ExecutionActivities.RecordFinished(trace);
+    }
 
     /// <summary>
     /// 把结束消息的 status 映射为 Turn 行的终态。
@@ -79,27 +84,27 @@ internal sealed class TurnRecord
     private static IConversationTurnStore Store(IServiceProvider services) =>
         services.GetRequiredService<IConversationTurnStore>();
 
-    private async Task RunAsync(
+    private Task RunAsync(
         Func<IServiceProvider, CancellationToken, Task> action,
+        CancellationToken cancellationToken
+    ) =>
+        RunAsync(
+            async (services, token) =>
+            {
+                await action(services, token).ConfigureAwait(false);
+                return true;
+            },
+            cancellationToken
+        );
+
+    private async Task<T> RunAsync<T>(
+        Func<IServiceProvider, CancellationToken, Task<T>> action,
         CancellationToken cancellationToken
     )
     {
         if (_writeGuard != null)
-        {
-            await _writeGuard
-                .RunAsync(
-                    async (services, token) =>
-                    {
-                        await action(services, token).ConfigureAwait(false);
-                        return true;
-                    },
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-            return;
-        }
-
+            return await _writeGuard.RunAsync(action, cancellationToken).ConfigureAwait(false);
         await using var scope = _scopeFactory.CreateAsyncScope();
-        await action(scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
+        return await action(scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
     }
 }

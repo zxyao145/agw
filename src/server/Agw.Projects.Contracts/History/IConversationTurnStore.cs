@@ -1,3 +1,5 @@
+using Agw.Shared.Diagnostics;
+
 namespace Agw.Projects.Contracts.History;
 
 public enum ConversationTurnTargetType
@@ -34,8 +36,8 @@ public sealed record AcceptConversationTurnRequest
     public ConversationTurnInput? Input { get; init; }
 
     /// <summary>
-    /// Turn 根 span 的 W3C traceparent；没有导出配置时为空。
-    /// The W3C traceparent of the turn's root span; null without an exporter.
+    /// Turn 根 span 的 W3C traceparent；没有追踪监听器时为空。
+    /// The W3C traceparent of the turn's root span; null without a tracing listener.
     /// </summary>
     public string? TraceParent { get; init; }
 }
@@ -45,6 +47,19 @@ public sealed record AcceptConversationTurnRequest
 /// The user input row: Payload is the serialized message and MessageId is the row Id.
 /// </summary>
 public sealed record ConversationTurnInput(Guid MessageId, DateTimeOffset CreatedAt, string? Author, string Payload);
+
+public sealed record ConversationTurnFinishTrace
+{
+    public required ExecutionTraceActivityIdentity Identity { get; init; }
+
+    public required string TraceParent { get; init; }
+
+    public required ConversationTurnStatus Status { get; init; }
+
+    public required int StepCount { get; init; }
+
+    public string? ErrorCode { get; init; }
+}
 
 public sealed record ConversationTurnSnapshot(
     Guid TurnId,
@@ -138,8 +153,9 @@ public interface IConversationTurnStore
     /// <summary>
     /// 写入终态、Step 数、结束时间、错误码、用量结算时间与本 Turn 的最大消息序号；已结束的 Turn 保持原结局。
     /// Writes the terminal status, Step count, finish time, error code, usage settlement time and the turn's largest message sequence; a finished turn keeps its outcome.
+    /// 返回新终态的追踪数据，供调用方在事务提交后记录。Returns tracing data for a new terminal state, to be recorded by the caller after commit.
     /// </summary>
-    Task FinishAsync(
+    Task<ConversationTurnFinishTrace?> FinishAsync(
         Guid turnId,
         ConversationTurnStatus status,
         int stepCount,

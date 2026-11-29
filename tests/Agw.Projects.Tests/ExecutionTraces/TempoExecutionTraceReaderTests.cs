@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Agw.Projects.Application.ExecutionTraces;
+using Agw.Projects.Application.Persistence;
 using Agw.Projects.Infrastructure.ExecutionTraces;
 using Agw.Testing;
 using Microsoft.AspNetCore.Builder;
@@ -471,7 +472,7 @@ public class TempoExecutionTraceReaderTests
         services.AddLogging();
         if (timeProvider is not null)
             services.AddSingleton(timeProvider);
-        services.AddExecutionTraceReader(configuration);
+        services.AddTempoExecutionTraceReader(configuration);
         services
             .AddHttpClient(TempoExecutionTraceReader.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(server.CreateHandler);

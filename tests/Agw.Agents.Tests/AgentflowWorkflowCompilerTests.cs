@@ -17,6 +17,7 @@ using Agw.Agents.Execution.Summaries;
 using Agw.Projects.Application.History;
 using Agw.Shared;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Shared.Diagnostics;
 using Agw.Testing;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
@@ -233,15 +234,9 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     }
 
     [Fact]
-    public async Task Compile_AgentNode_PersistsNodeExecutionInputAndPersistentAgentName()
+    public async Task Compile_AgentNode_EmitsActivityWithAgentAttribution()
     {
-        var store = new CapturingExecutionTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            store,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
-        );
-        await collector.StartAsync(TestContext.Current.CancellationToken);
-
+        using var activities = new AgentflowActivityCapture();
         var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "persisted-flow" };
         var agentId = Guid.CreateVersion7();
         var nodes = new[]
@@ -256,7 +251,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             },
             new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
         };
-        var execution = new AgentflowExecutionTraceContext(Guid.CreateVersion7(), "context-1", Guid.CreateVersion7());
+        var execution = new AgentflowExecutionTraceContext(Guid.CreateVersion7());
         var workflow = CompileWorkflow(
             agentflow,
             nodes,
@@ -279,17 +274,15 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             await foreach (var _ in run.WatchStreamAsync(TestContext.Current.CancellationToken)) { }
         }
 
-        var trace = await store.WaitForTraceAsync();
-        Assert.Equal(agentflow.Id, trace.AgentflowId);
-        Assert.Equal("agent-node", trace.NodeId);
-        Assert.Equal("Node Alias", trace.NodeName);
-        Assert.Equal(agentId, trace.AgentId);
-        Assert.Equal("persisted-agent", trace.AgentName);
-        Assert.Contains("workflow input", trace.Input, StringComparison.Ordinal);
-        Assert.Contains("Node instruction", trace.Input, StringComparison.Ordinal);
-        Assert.Equal(AgentflowNodeExecutionStatus.Succeeded, trace.Status);
-
-        await collector.StopAsync(TestContext.Current.CancellationToken);
+        var activity = Assert.Single(activities.ForAgentflow(agentflow.Id));
+        Assert.Equal("invoke_agent", activity.OperationName);
+        Assert.Equal("invoke_agent persisted-agent", activity.DisplayName);
+        Assert.Equal("agent-node", activity.GetTagItem(AgwTelemetry.Attributes.NodeId));
+        Assert.Equal("Node Alias", activity.GetTagItem(AgwTelemetry.Attributes.NodeName));
+        Assert.Equal(agentId.ToString(), activity.GetTagItem(AgwTelemetry.Attributes.AgentId));
+        Assert.Equal("persisted-agent", activity.GetTagItem(AgwTelemetry.Attributes.AgentName));
+        Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+        Assert.Equal(ActivityStatusCode.Ok, activity.Status);
     }
 
     [Fact]
@@ -1148,14 +1141,9 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     }
 
     [Fact]
-    public async Task Compile_ConcurrentBlock_PersistsOnlyParticipantAgents()
+    public async Task Compile_ConcurrentBlock_EmitsActivitiesForParticipantAgents()
     {
-        var store = new CollectingExecutionTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            store,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
-        );
-        await collector.StartAsync(TestContext.Current.CancellationToken);
+        using var activities = new AgentflowActivityCapture();
         var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "parallel-trace-flow" };
         var agentAId = Guid.CreateVersion7();
         var agentBId = Guid.CreateVersion7();
@@ -1179,7 +1167,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                 ["parallel.agent-b"] = CreateAgent("agent-b", "persisted-agent-b"),
             },
             sessionScope: null,
-            new AgentflowExecutionTraceContext(Guid.CreateVersion7(), "context-parallel", Guid.CreateVersion7()),
+            new AgentflowExecutionTraceContext(Guid.CreateVersion7()),
             members:
             [
                 Member("parallel", "agent-a", "Agent A Node", relateId: agentAId),
@@ -1200,35 +1188,39 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             await foreach (var _ in run.WatchStreamAsync(TestContext.Current.CancellationToken)) { }
         }
 
-        var traces = await store.WaitForCountAsync(2);
+        var traces = activities
+            .ForAgentflow(agentflow.Id)
+            .Where(activity => Equals(activity.GetTagItem(AgwTelemetry.Attributes.NodeId), "parallel"))
+            .ToList();
         Assert.Equal(2, traces.Count);
         Assert.Contains(
             traces,
-            trace => trace.NodeId == "parallel" && trace.AgentId == agentAId && trace.AgentName == "persisted-agent-a"
+            activity =>
+                Equals(activity.GetTagItem(AgwTelemetry.Attributes.AgentId), agentAId.ToString())
+                && Equals(activity.GetTagItem(AgwTelemetry.Attributes.AgentName), "persisted-agent-a")
         );
         Assert.Contains(
             traces,
-            trace => trace.NodeId == "parallel" && trace.AgentId == agentBId && trace.AgentName == "persisted-agent-b"
+            activity =>
+                Equals(activity.GetTagItem(AgwTelemetry.Attributes.AgentId), agentBId.ToString())
+                && Equals(activity.GetTagItem(AgwTelemetry.Attributes.AgentName), "persisted-agent-b")
         );
-        Assert.All(traces, trace => Assert.Equal(1, trace.Extra.AgentflowRevision));
-
-        await collector.StopAsync(TestContext.Current.CancellationToken);
+        Assert.All(
+            traces,
+            activity =>
+            {
+                Assert.Equal(1, activity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
+                Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+                Assert.Equal(ActivityStatusCode.Ok, activity.Status);
+            }
+        );
     }
 
     [Fact]
-    public async Task Compile_BlockWithWorkflowAsAgentParticipant_PersistsOnlyNestedAgent()
+    public async Task Compile_BlockWithWorkflowAsAgentParticipant_EmitsNestedAgentActivity()
     {
-        var store = new CollectingExecutionTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            store,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
-        );
-        await collector.StartAsync(TestContext.Current.CancellationToken);
-        var execution = new AgentflowExecutionTraceContext(
-            Guid.CreateVersion7(),
-            "context-nested",
-            Guid.CreateVersion7()
-        );
+        using var activities = new AgentflowActivityCapture();
+        var execution = new AgentflowExecutionTraceContext(Guid.CreateVersion7());
         var nestedAgentId = Guid.CreateVersion7();
         var nestedAgentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "nested-flow" };
         var nestedWorkflow = CompileWorkflow(
@@ -1294,12 +1286,12 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             await foreach (var _ in run.WatchStreamAsync(TestContext.Current.CancellationToken)) { }
         }
 
-        await collector.StopAsync(TestContext.Current.CancellationToken);
-        var trace = Assert.Single(store.GetTraces());
-        Assert.Equal(nestedAgentflow.Id, trace.AgentflowId);
-        Assert.Equal("nested-agent", trace.NodeId);
-        Assert.Equal(nestedAgentId, trace.AgentId);
-        Assert.Equal("persisted-nested-agent", trace.AgentName);
+        var activity = Assert.Single(activities.ForAgentflow(nestedAgentflow.Id));
+        Assert.Equal("nested-agent", activity.GetTagItem(AgwTelemetry.Attributes.NodeId));
+        Assert.Equal(nestedAgentId.ToString(), activity.GetTagItem(AgwTelemetry.Attributes.AgentId));
+        Assert.Equal("persisted-nested-agent", activity.GetTagItem(AgwTelemetry.Attributes.AgentName));
+        Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+        Assert.Equal(ActivityStatusCode.Ok, activity.Status);
     }
 
     [Fact]
@@ -2968,66 +2960,6 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             projectId = call.ProjectId;
             contextId = call.ContextId ?? string.Empty;
             return Calls.Count > 0;
-        }
-    }
-
-    private sealed class CapturingExecutionTraceStore : IAgentflowNodeExecutionTraceStore
-    {
-        private readonly TaskCompletionSource<AgentflowTrace> _trace = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-
-        public Task SaveAsync(AgentflowTrace trace, CancellationToken cancellationToken)
-        {
-            _trace.TrySetResult(trace);
-            return Task.CompletedTask;
-        }
-
-        public Task<AgentflowTrace> WaitForTraceAsync() => _trace.Task.WaitAsync(TestContext.Current.CancellationToken);
-    }
-
-    private sealed class CollectingExecutionTraceStore : IAgentflowNodeExecutionTraceStore
-    {
-        private readonly object _lock = new();
-        private readonly List<AgentflowTrace> _traces = [];
-
-        public Task SaveAsync(AgentflowTrace trace, CancellationToken cancellationToken)
-        {
-            lock (_lock)
-            {
-                _traces.Add(trace);
-                Monitor.PulseAll(_lock);
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task<IReadOnlyList<AgentflowTrace>> WaitForCountAsync(int count)
-        {
-            return Task.Run<IReadOnlyList<AgentflowTrace>>(
-                () =>
-                {
-                    var timeout = TimeProvider.System.GetUtcNow().AddSeconds(2);
-                    lock (_lock)
-                    {
-                        while (_traces.Count < count && TimeProvider.System.GetUtcNow() < timeout)
-                        {
-                            Monitor.Wait(_lock, TimeSpan.FromMilliseconds(20));
-                        }
-
-                        return _traces.ToList();
-                    }
-                },
-                TestContext.Current.CancellationToken
-            );
-        }
-
-        public IReadOnlyList<AgentflowTrace> GetTraces()
-        {
-            lock (_lock)
-            {
-                return _traces.ToList();
-            }
         }
     }
 

@@ -1,14 +1,15 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agentflows.Messaging;
-using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Shared.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agw.Agents.Tests;
@@ -248,12 +249,13 @@ public partial class AgentflowTurnExecutorTests
     }
 
     [Fact]
-    public async Task RunAsync_NodeFails_WritesFailedBeforeWorkflowError()
+    public async Task RunAsync_NodeFails_EmitsErrorActivityBeforeWorkflowError()
     {
         var fixture = CreateCharacterizationFixture(
             [AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
             _ => new ScriptedAgent([], fail: true)
         );
+        using var activities = new AgentflowActivityCapture();
 
         var messages = await CollectAsync(
             fixture.Service.ExecuteStreamingAsync(fixture.Flow.Id, "input", TestContext.Current.CancellationToken)
@@ -270,10 +272,14 @@ public partial class AgentflowTurnExecutorTests
 
         Assert.True(failedIndex >= 0);
         Assert.True(errorIndex > failedIndex);
+        var activity = Assert.Single(activities.ForAgentflow(fixture.Flow.Id));
+        Assert.Equal("failed", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+        Assert.Equal(ActivityStatusCode.Error, activity.Status);
+        Assert.False(string.IsNullOrWhiteSpace(activity.StatusDescription));
     }
 
     [Fact]
-    public async Task RunAsync_AgentflowNodes_TraceExtraRecordsAgentflowRevision()
+    public async Task RunAsync_AgentflowNodes_ActivitiesRecordAgentflowRevision()
     {
         var flow = new Agentflow
         {
@@ -375,11 +381,7 @@ public partial class AgentflowTurnExecutorTests
                 SortOrder = 0,
             },
         };
-        var traceStore = new CollectingTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            traceStore,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
-        );
+        using var activities = new AgentflowActivityCapture();
         var interactionSink = new InteractionTestSink();
         var interactions = new InProcessInteractionSession(interactionSink);
         var responseAccepted = false;
@@ -391,7 +393,6 @@ public partial class AgentflowTurnExecutorTests
                 token
             );
         };
-        await collector.StartAsync(TestContext.Current.CancellationToken);
         var host = CreateTestHost(
             NullLogger<AgentflowCheckpointSupport>.Instance,
             new TestRepository<Agentflow>([flow], item => item.Id),
@@ -417,32 +418,40 @@ public partial class AgentflowTurnExecutorTests
         );
         Assert.True(responseAccepted);
 
-        var agentTrace = await traceStore.WaitForAsync(
-            trace => trace.AgentflowId == flow.Id && trace.NodeId == "agent",
-            TestContext.Current.CancellationToken
+        var flowActivities = activities.ForAgentflow(flow.Id);
+        var agentActivity = Assert.Single(
+            flowActivities,
+            activity => Equals(activity.GetTagItem(AgwTelemetry.Attributes.NodeId), "agent")
         );
-        var memberTrace = await traceStore.WaitForAsync(
-            trace => trace.AgentflowId == flow.Id && trace.NodeId == "block",
-            TestContext.Current.CancellationToken
+        var memberActivity = Assert.Single(
+            flowActivities,
+            activity => Equals(activity.GetTagItem(AgwTelemetry.Attributes.NodeId), "block")
         );
-        var gateTrace = await traceStore.WaitForAsync(
-            trace => trace.AgentflowId == flow.Id && trace.NodeId == "human",
-            TestContext.Current.CancellationToken
+        var gateActivity = Assert.Single(
+            flowActivities,
+            activity => Equals(activity.GetTagItem(AgwTelemetry.Attributes.NodeId), "human")
         );
 
-        Assert.Equal(2, agentTrace.Extra.AgentflowRevision);
-        Assert.Equal(2, memberTrace.Extra.AgentflowRevision);
-        Assert.Equal(2, gateTrace.Extra.AgentflowRevision);
+        Assert.Equal(2, agentActivity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
+        Assert.Equal(2, memberActivity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
+        Assert.Equal(2, gateActivity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
+        Assert.All(
+            flowActivities,
+            activity =>
+            {
+                Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+                Assert.Equal(ActivityStatusCode.Ok, activity.Status);
+            }
+        );
         AssertNodeAttribution(messages, "agent-output", "agent", "agent");
         AssertNodeAttribution(messages, "member-output", "block", "block/block.m1", "block");
         var gateRequest = InteractionTestData.Read(Assert.Single(interactionSink.Messages));
         Assert.Equal("human", gateRequest.Source.NodeId);
         Assert.Equal("human", gateRequest.Source.NodePath);
-        await collector.StopAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
-    public async Task RunAsync_NestedAgentflow_TraceRecordsPinnedDependencyRevision()
+    public async Task RunAsync_NestedAgentflow_ActivityRecordsPinnedDependencyRevision()
     {
         var root = new Agentflow
         {
@@ -524,12 +533,7 @@ public partial class AgentflowTurnExecutorTests
                 TargetNodeId = "inner-output",
             },
         };
-        var traceStore = new CollectingTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            traceStore,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
-        );
-        await collector.StartAsync(TestContext.Current.CancellationToken);
+        using var activities = new AgentflowActivityCapture();
         var host = CreateTestHost(
             NullLogger<AgentflowCheckpointSupport>.Instance,
             new TestRepository<Agentflow>([root, nested], item => item.Id),
@@ -545,14 +549,12 @@ public partial class AgentflowTurnExecutorTests
             host.ExecuteStreamingAsync(root.Id, "input", TestContext.Current.CancellationToken, snapshot: snapshot)
         );
 
-        var trace = await traceStore.WaitForAsync(
-            item => item.AgentflowId == nested.Id && item.NodeId == "inner-agent",
-            TestContext.Current.CancellationToken
-        );
-
-        Assert.Equal(3, trace.Extra.AgentflowRevision);
+        var activity = Assert.Single(activities.ForAgentflow(nested.Id));
+        Assert.Equal("inner-agent", activity.GetTagItem(AgwTelemetry.Attributes.NodeId));
+        Assert.Equal(3, activity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
+        Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+        Assert.Equal(ActivityStatusCode.Ok, activity.Status);
         AssertNodeAttribution(messages, "answer", "nested", "nested/inner-agent");
-        await collector.StopAsync(TestContext.Current.CancellationToken);
     }
 
     private static void AssertNodeAttribution(

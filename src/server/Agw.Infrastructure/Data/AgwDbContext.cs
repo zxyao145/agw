@@ -120,7 +120,7 @@ public partial class AgwDbContext
     public DbSet<AgentflowBlockMember> AgentflowBlockMembers => Set<AgentflowBlockMember>();
     public DbSet<AgentflowNode> AgentflowNodes => Set<AgentflowNode>();
     public DbSet<AgentflowEdge> AgentflowEdges => Set<AgentflowEdge>();
-    public DbSet<AgentflowTrace> AgentflowNodeExecutionTraces => Set<AgentflowTrace>();
+    public DbSet<ExecutionTrace> Traces => Set<ExecutionTrace>();
 
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectMemoryEntry> ProjectMemories => Set<ProjectMemoryEntry>();

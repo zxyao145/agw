@@ -45,7 +45,10 @@ public partial class AgentflowTurnExecutorTests
         services.AddAgents(configuration);
         services.AddAgentExecution(
             configuration,
-            new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(false, false, false)
+            new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
+                AddExecutionTransport: false,
+                AddDistributedWorker: false
+            )
         );
         services.AddSingleton<IApplicationLock, InMemoryApplicationLock>();
         services.AddSingleton<Agw.Projects.Contracts.History.IConversationHistoryStore>(

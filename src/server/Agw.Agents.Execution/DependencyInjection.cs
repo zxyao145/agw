@@ -1,7 +1,6 @@
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
-using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agentflows.Workflows;
@@ -16,6 +15,7 @@ using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Commands;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Inbound.Facades;
@@ -47,9 +47,15 @@ public static class DependencyInjection
     public sealed record RegistrationOptions(
         bool AddExecutionTransport = true,
         bool AddDistributedWorker = true,
-        bool AddTraceCollector = true,
         bool AddRuntime = true
     );
+
+    public static IServiceCollection AddDatabaseExecutionTraceCollection(this IServiceCollection services)
+    {
+        services.AddMetrics();
+        services.TryAddSingleton(TimeProvider.System);
+        return services.AddHostedService<ExecutionTraceActivityCollector>();
+    }
 
     public static IServiceCollection AddExtensionCapabilities(this IServiceCollection services)
     {
@@ -175,14 +181,6 @@ public static class DependencyInjection
                 serviceProvider.GetRequiredService<HumanInteractionContextAccessor>()
             );
             services.AddSingleton<AgentTelemetryMiddleware>();
-            services.AddSingleton<IAgentflowNodeExecutionTraceStore, AgentflowNodeExecutionTraceStore>();
-            if (registrationOptions.AddTraceCollector)
-            {
-                services.AddSingleton<AgentflowNodeExecutionTraceCollector>();
-                services.AddHostedService(serviceProvider =>
-                    serviceProvider.GetRequiredService<AgentflowNodeExecutionTraceCollector>()
-                );
-            }
         }
 
         if (executionOptions.Provider == ExecutionProvider.Distributed)

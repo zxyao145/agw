@@ -4,22 +4,17 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Agw.Projects.Application.ExecutionTraces;
+using Agw.Projects.Application.Persistence;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using static Agw.Projects.Application.Persistence.ExecutionTraceReadResult;
 
 namespace Agw.Projects.Infrastructure.ExecutionTraces;
 
 public sealed class TempoExecutionTraceReader : IExecutionTraceReader
 {
     public const string HttpClientName = "Agw.ExecutionTraces.Tempo";
-
-    private const string ResponseTooLargeReason = "responseTooLarge";
-    private const string InvalidResponseReason = "invalidResponse";
-    private const string UpstreamErrorReason = "upstreamError";
-    private const string RequestTimeoutReason = "requestTimeout";
-    private const string InvalidTraceIdReason = "invalidTraceId";
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IOptionsMonitor<TempoExecutionTraceReaderOptions> _options;
@@ -41,7 +36,7 @@ public sealed class TempoExecutionTraceReader : IExecutionTraceReader
 
     public async Task<ExecutionTraceReadResult> ReadAsync(string traceId, CancellationToken cancellationToken)
     {
-        var expectedTraceId = NormalizeRequestedTraceId(traceId);
+        var expectedTraceId = ExecutionTraceQueryValidation.NormalizeTraceId(traceId);
         if (expectedTraceId == null)
         {
             return Failure(ExecutionTraceDataState.Unavailable, InvalidTraceIdReason);
@@ -50,7 +45,7 @@ public sealed class TempoExecutionTraceReader : IExecutionTraceReader
         var options = _options.CurrentValue;
         if (string.IsNullOrWhiteSpace(options.Endpoint))
         {
-            return Failure(ExecutionTraceDataState.NotConfigured, "queryEndpointNotConfigured");
+            return Failure(ExecutionTraceDataState.NotConfigured, QueryEndpointNotConfiguredReason);
         }
 
         using var timeoutCancellation = new CancellationTokenSource(
@@ -132,7 +127,12 @@ public sealed class TempoExecutionTraceReader : IExecutionTraceReader
 
     private ExecutionTraceReadResult LogFailure(Exception exception, string traceId, string reason)
     {
-        _logger.LogWarning(exception, "Tempo query failed for trace {TraceId} with reason {Reason}", traceId, reason);
+        _logger.LogWarning(
+            exception,
+            "Tempo query failed for trace {ExecutionTraceId} with reason {Reason}",
+            traceId,
+            reason
+        );
         return Failure(ExecutionTraceDataState.Unavailable, reason);
     }
 
@@ -510,21 +510,6 @@ public sealed class TempoExecutionTraceReader : IExecutionTraceReader
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
-    private static string? NormalizeRequestedTraceId(string traceId)
-    {
-        if (
-            string.IsNullOrEmpty(traceId)
-            || traceId.Length != 32
-            || !traceId.All(Uri.IsHexDigit)
-            || traceId.All(character => character == '0')
-        )
-        {
-            return null;
-        }
-
-        return traceId.ToLowerInvariant();
-    }
-
     private static long ReadInt64(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var numericValue))
@@ -606,9 +591,6 @@ public sealed class TempoExecutionTraceReader : IExecutionTraceReader
             await output.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
         }
     }
-
-    private static ExecutionTraceReadResult Failure(ExecutionTraceDataState state, string? reason) =>
-        new(state, reason, Array.Empty<ExecutionTraceSpan>());
 
     private static AgwException InvalidResponse() => new(ErrorCodes.ExecutionTraceUnavailable);
 }

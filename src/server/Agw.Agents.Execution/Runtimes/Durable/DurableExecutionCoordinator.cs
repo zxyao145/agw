@@ -14,6 +14,7 @@ using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
@@ -144,7 +145,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 TurnMessageFactory.CreateFinished(request.Envelope, AgwTurnStatus.Failed, 0, errorCode)
             ),
         };
-        async Task<IReadOnlyList<TurnBroadcastEntry>> WriteAsync(IServiceProvider services, CancellationToken token)
+        async Task<(IReadOnlyList<TurnBroadcastEntry> Events, ConversationTurnFinishTrace? Trace)> WriteAsync(
+            IServiceProvider services,
+            CancellationToken token
+        )
         {
             if (
                 !await services
@@ -152,10 +156,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     .FailAcceptedAsync(request.TurnId, failure.Message, token)
                     .ConfigureAwait(false)
             )
-                return [];
+                return ([], null);
             // 执行没有开始，用量从结束时间起结算。
             // Execution never started, so usage settles at the finish time.
-            await services
+            var trace = await services
                 .GetRequiredService<IConversationTurnStore>()
                 .FinishAsync(
                     request.TurnId,
@@ -166,7 +170,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     token
                 )
                 .ConfigureAwait(false);
-            return await DurableExecutionEvents
+            var committedEvents = await DurableExecutionEvents
                 .AppendAsync(
                     services.GetRequiredService<IAgentsDbContext>(),
                     services.GetRequiredService<IDurableExecutionEventSequence>(),
@@ -179,12 +183,14 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     token
                 )
                 .ConfigureAwait(false);
+            return (committedEvents, trace);
         }
 
         using var ownership = new CancellationTokenSource();
-        var committed = request.Lease is { } lease
+        var (committed, trace) = request.Lease is { } lease
             ? await _leases.CreateGuard(lease, ownership).RunAsync(WriteAsync, cancellationToken).ConfigureAwait(false)
             : await _leases.RunLockedAsync(request.TurnId, WriteAsync, cancellationToken).ConfigureAwait(false);
+        ExecutionActivities.RecordFinished(trace);
         await PublishAsync(request.TurnId, request.UserId, committed).ConfigureAwait(false);
     }
 
@@ -337,7 +343,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         var finished = PendingExecutionEvent.Create(
             TurnMessageFactory.CreateFinished(CreateEnvelope(snapshot.Manifest), AgwTurnStatus.Interrupted, 0, null)
         );
-        var (interrupted, committed) = await _leases
+        var (interrupted, committed, trace) = await _leases
             .RunLockedAsync(
                 turnId,
                 async (services, token) =>
@@ -349,8 +355,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                             .ConfigureAwait(false)
                         is not { } usageSettlesAt
                     )
-                        return (false, (IReadOnlyList<TurnBroadcastEntry>)[]);
-                    await services
+                        return (false, (IReadOnlyList<TurnBroadcastEntry>)[], (ConversationTurnFinishTrace?)null);
+                    var finishTrace = await services
                         .GetRequiredService<IConversationTurnStore>()
                         .FinishAsync(turnId, ConversationTurnStatus.Interrupted, 0, null, usageSettlesAt, token)
                         .ConfigureAwait(false);
@@ -375,7 +381,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                                 lookupCommitted: true,
                                 token
                             )
-                            .ConfigureAwait(false)
+                            .ConfigureAwait(false),
+                        finishTrace
                     );
                 },
                 cancellationToken
@@ -383,6 +390,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             .ConfigureAwait(false);
         if (!interrupted)
             return false;
+        ExecutionActivities.RecordFinished(trace);
         if (_localTurns.TryGetValue(turnId, out var local))
             await local.CancelAsync().ConfigureAwait(false);
         await PublishAsync(turnId, userId, committed).ConfigureAwait(false);
@@ -1061,7 +1069,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             );
         }
 
-        var committed = await guard
+        var (committed, trace) = await guard
             .RunAsync(
                 async (services, token) =>
                 {
@@ -1078,19 +1086,21 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                                 .ConfigureAwait(false);
                     // Segment 的执行已经返回，用量从结束时间起结算。
                     // The segment's execution has returned, so usage settles at the finish time.
-                    if (terminalStatus != null)
-                        await services
-                            .GetRequiredService<IConversationTurnStore>()
-                            .FinishAsync(
-                                lease.TurnId,
-                                TurnRecord.ToTerminalStatus(terminalStatus),
-                                result.StepCount,
-                                result.ErrorCode,
-                                _timeProvider.GetUtcNow(),
-                                token
-                            )
-                            .ConfigureAwait(false);
-                    return await DurableExecutionEvents
+                    var finishTrace =
+                        terminalStatus == null
+                            ? null
+                            : await services
+                                .GetRequiredService<IConversationTurnStore>()
+                                .FinishAsync(
+                                    lease.TurnId,
+                                    TurnRecord.ToTerminalStatus(terminalStatus),
+                                    result.StepCount,
+                                    result.ErrorCode,
+                                    _timeProvider.GetUtcNow(),
+                                    token
+                                )
+                                .ConfigureAwait(false);
+                    var committedEvents = await DurableExecutionEvents
                         .AppendAsync(
                             services.GetRequiredService<IAgentsDbContext>(),
                             services.GetRequiredService<IDurableExecutionEventSequence>(),
@@ -1102,10 +1112,12 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                             token
                         )
                         .ConfigureAwait(false);
+                    return (committedEvents, finishTrace);
                 },
                 cancellationToken
             )
             .ConfigureAwait(false);
+        ExecutionActivities.RecordFinished(trace);
         await PublishAsync(lease.TurnId, snapshot.Manifest.UserId, committed).ConfigureAwait(false);
     }
 
