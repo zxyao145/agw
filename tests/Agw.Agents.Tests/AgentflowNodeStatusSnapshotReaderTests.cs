@@ -17,6 +17,13 @@ public sealed class AgentflowNodeStatusSnapshotReaderTests
         [
             TurnMessageFactory.CreateStarted(envelope),
             CreateStatus("input", AgwAgentflowNodeStatus.Running),
+            AgentflowMessageMapper.CreateNodeStatusMessage(
+                "group",
+                AgwAgentflowNodeStatus.Running,
+                interactionId: null,
+                "round-2",
+                round: 2
+            ),
             new AgwMessage("text", "assistant", AiRole.Assistant, [new AgwTextContent { Content = "text" }]),
             CreateStatus("gate", AgwAgentflowNodeStatus.Waiting, interactionId),
         ];
@@ -36,6 +43,7 @@ public sealed class AgentflowNodeStatusSnapshotReaderTests
         Assert.Equal(
             [
                 new("input", AgwAgentflowNodeStatus.Running, null),
+                new("group", AgwAgentflowNodeStatus.Running, null) { Round = 2 },
                 new("gate", AgwAgentflowNodeStatus.Waiting, interactionId),
             ],
             restored.Statuses

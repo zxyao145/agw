@@ -35,7 +35,11 @@ public sealed record AgentflowNodeStatusSnapshot
     public AgentflowTodoSnapshot? Todo { get; init; }
 }
 
-public sealed record AgentflowNodeStatusEntry(string NodeId, string Status, string? InteractionId);
+public sealed record AgentflowNodeStatusEntry(string NodeId, string Status, string? InteractionId)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Round { get; init; }
+}
 
 internal static class AgentflowNodeStatusSnapshotReader
 {
@@ -180,11 +184,29 @@ internal static class AgentflowNodeStatusSnapshotReader
                 "Node status snapshot contains an invalid node status."
             );
 
+        int? round = null;
+        if (ReadProperty(message, AgwMessageClassifier.RoundKey) is { } value)
+        {
+            if (
+                status != AgwAgentflowNodeStatus.Running
+                || !int.TryParse(value, CultureInfo.InvariantCulture, out var currentRound)
+                || currentRound <= 0
+            )
+                throw new AgwException(
+                    ErrorCodes.AgentExecutionFailed,
+                    "Node status snapshot contains an invalid round."
+                );
+            round = currentRound;
+        }
+
         return new AgentflowNodeStatusEntry(
             nodeId,
             status,
             ReadProperty(message, AgwMessageClassifier.InteractionIdKey)
-        );
+        )
+        {
+            Round = round,
+        };
     }
 
     private static string? ReadProperty(AgwMessage message, string key) =>

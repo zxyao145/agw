@@ -19,7 +19,7 @@ internal sealed class AgentflowInputEvent : WorkflowEvent
     public TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
-internal sealed class AgentflowTodoEvent(AgwMessage message) : WorkflowEvent(message)
+internal sealed class AgentflowStatusEvent(AgwMessage message) : WorkflowEvent(message)
 {
     public AgwMessage Message { get; } = message;
     public TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -37,12 +37,12 @@ internal sealed class AgentflowInputMessages : IDisposable
     {
         _scope = scope;
         scope.InputObserver = PublishAsync;
-        scope.TodoObserver = PublishTodoAsync;
+        scope.StatusObserver = PublishStatusAsync;
     }
 
-    public async ValueTask PublishTodoAsync(AgwMessage message, CancellationToken cancellationToken)
+    private async ValueTask PublishStatusAsync(AgwMessage message, CancellationToken cancellationToken)
     {
-        var notification = new AgentflowTodoEvent(message);
+        var notification = new AgentflowStatusEvent(message);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopped.Token);
         try
         {
@@ -134,8 +134,8 @@ internal sealed class AgentflowInputMessages : IDisposable
             case AgentflowInputEvent inputEvent:
                 inputEvent.Observed.TrySetResult();
                 break;
-            case AgentflowTodoEvent todoEvent:
-                todoEvent.Observed.TrySetResult();
+            case AgentflowStatusEvent statusEvent:
+                statusEvent.Observed.TrySetResult();
                 break;
         }
     }
@@ -143,7 +143,7 @@ internal sealed class AgentflowInputMessages : IDisposable
     public void Dispose()
     {
         _scope.InputObserver = null;
-        _scope.TodoObserver = null;
+        _scope.StatusObserver = null;
         _stopped.Cancel();
         _inputs.Writer.TryComplete();
         _stopped.Dispose();

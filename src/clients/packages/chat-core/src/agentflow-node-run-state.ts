@@ -15,6 +15,7 @@ export type AgentflowNodeRunState = {
   agentflowRevision: number | null;
   turnActive: boolean;
   statusByNodeId: Readonly<Record<string, "running" | "completed" | "failed">>;
+  roundByNodeId: Readonly<Record<string, number>>;
   pendingInteractionIdsByNodeId: Readonly<Record<string, readonly string[]>>;
   activeMemberIdByNodeId: Readonly<Record<string, string>>;
 };
@@ -25,6 +26,7 @@ export const EMPTY_AGENTFLOW_NODE_RUN_STATE: AgentflowNodeRunState = {
   agentflowRevision: null,
   turnActive: false,
   statusByNodeId: {},
+  roundByNodeId: {},
   pendingInteractionIdsByNodeId: {},
   activeMemberIdByNodeId: {},
 };
@@ -37,7 +39,7 @@ function getPendingInteractions(state: AgentflowNodeRunState, nodeId: string): r
 
 function applyNodeStatus(
   state: AgentflowNodeRunState,
-  { nodeId, status, interactionId }: AgentflowNodeStatusEvent,
+  { nodeId, status, interactionId, round }: AgentflowNodeStatusEvent,
 ): AgentflowNodeRunState {
   const pending = getPendingInteractions(state, nodeId);
   if (status === "waiting") {
@@ -64,13 +66,22 @@ function applyNodeStatus(
     state.statusByNodeId[nodeId] === status
       ? state.statusByNodeId
       : { ...state.statusByNodeId, [nodeId]: status };
+  let roundByNodeId = state.roundByNodeId;
+  if (round !== undefined && roundByNodeId[nodeId] !== round) {
+    roundByNodeId = { ...roundByNodeId, [nodeId]: round };
+  } else if (status !== "running" && Object.hasOwn(roundByNodeId, nodeId)) {
+    const remainingRounds = { ...roundByNodeId };
+    delete remainingRounds[nodeId];
+    roundByNodeId = remainingRounds;
+  }
   if (
     statusByNodeId === state.statusByNodeId &&
+    roundByNodeId === state.roundByNodeId &&
     pendingInteractionIdsByNodeId === state.pendingInteractionIdsByNodeId
   ) {
     return state;
   }
-  return { ...state, statusByNodeId, pendingInteractionIdsByNodeId };
+  return { ...state, statusByNodeId, roundByNodeId, pendingInteractionIdsByNodeId };
 }
 
 function recordsEqual<T>(
@@ -111,6 +122,7 @@ export function applyAgentflowNodeStatus(
     current === state &&
     state.turnActive &&
     recordsEqual(state.statusByNodeId, next.statusByNodeId, (left, right) => left === right) &&
+    recordsEqual(state.roundByNodeId, next.roundByNodeId, (left, right) => left === right) &&
     recordsEqual(
       state.pendingInteractionIdsByNodeId,
       next.pendingInteractionIdsByNodeId,
@@ -169,6 +181,7 @@ export function finishAgentflowNodeRun(state: AgentflowNodeRunState): AgentflowN
     statusByNodeId: Object.fromEntries(
       Object.entries(state.statusByNodeId).filter(([, status]) => status !== "running"),
     ),
+    roundByNodeId: {},
     pendingInteractionIdsByNodeId: {},
     activeMemberIdByNodeId: {},
   };

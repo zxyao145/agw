@@ -325,8 +325,8 @@ public sealed class AgentflowTurnExecutor
                         yield return inputEvent.Message;
                         break;
 
-                    case AgentflowTodoEvent todoEvent:
-                        yield return todoEvent.Message;
+                    case AgentflowStatusEvent statusEvent:
+                        yield return statusEvent.Message;
                         break;
 
                     case ExecutorInvokedEvent invoke:

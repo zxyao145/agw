@@ -86,6 +86,30 @@ test("a completed node that runs again shows running", () => {
   assert.equal(getAgentflowNodeStatus(state, "agent"), "running");
 });
 
+test("group rounds restore from a snapshot and clear between activations", () => {
+  const running = status("running", "group");
+  const round1 = { ...running, round: 1 };
+  const round2 = { ...running, round: 2 };
+  const started = applyAgentflowNodeStatus(empty, snapshot([running, round1]));
+  const restored = applyAgentflowNodeStatus(started, snapshot([running, round1, round2]));
+  assert.deepEqual(restored.roundByNodeId, { group: 2 });
+  assert.equal(applyAgentflowNodeStatus(restored, round2), restored);
+
+  const waiting = applyAgentflowNodeStatus(restored, status("waiting", "group", "approval"));
+  assert.equal(getAgentflowNodeStatus(waiting, "group"), "waiting");
+  assert.deepEqual(waiting.roundByNodeId, { group: 2 });
+  const resumed = applyAgentflowNodeStatus(waiting, status("running", "group", "approval"));
+  assert.deepEqual(resumed.roundByNodeId, { group: 2 });
+  assert.deepEqual(finishAgentflowNodeRun(resumed).roundByNodeId, {});
+
+  const reactivated = [status("completed", "group"), running].reduce(
+    applyAgentflowNodeStatus,
+    resumed,
+  );
+  assert.deepEqual(reactivated.roundByNodeId, {});
+  assert.deepEqual(applyAgentflowNodeStatus(reactivated, round1).roundByNodeId, { group: 1 });
+});
+
 test("waiting lasts until its own interaction is answered", () => {
   const waiting = [
     status("waiting", "gate", "i1"),

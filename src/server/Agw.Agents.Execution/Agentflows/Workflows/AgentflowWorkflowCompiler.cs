@@ -54,7 +54,7 @@ internal sealed class AgentflowAgentSessionScope
 
     public Func<ChatMessage, CancellationToken, ValueTask>? InputObserver { get; set; }
 
-    public Func<AgwMessage, CancellationToken, ValueTask>? TodoObserver { get; set; }
+    public Func<AgwMessage, CancellationToken, ValueTask>? StatusObserver { get; set; }
 
     private AgentSessionStateStore? SessionStateStore { get; }
 

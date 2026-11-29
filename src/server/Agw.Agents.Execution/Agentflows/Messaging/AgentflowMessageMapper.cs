@@ -146,7 +146,8 @@ internal static class AgentflowMessageMapper
         string nodeId,
         string status,
         string? interactionId,
-        string messageId
+        string messageId,
+        int? round = null
     )
     {
         var properties = new AdditionalPropertiesDictionary
@@ -157,6 +158,8 @@ internal static class AgentflowMessageMapper
         };
         if (interactionId is not null)
             properties[AgwMessageClassifier.InteractionIdKey] = interactionId;
+        if (round is { } currentRound)
+            properties[AgwMessageClassifier.RoundKey] = currentRound;
         return new AgwMessage(messageId, Constants.DefaultAgentAuthor, AiRole.System, [], properties);
     }
 

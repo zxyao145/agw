@@ -39,6 +39,7 @@ const nodes = [
       isManager: false,
     })),
   },
+  { ...node("group", "groupChatBlock"), instructions: null, members: [], maxRounds: 10 },
 ];
 const nodeIdsInOrder = ["a", "b", ...nodes.slice(2).map(({ nodeId }) => nodeId)];
 
@@ -146,6 +147,23 @@ test("block members are listed and the active member is marked while the block r
   assert.equal(reviewer.getAttribute("aria-current"), "true");
   update({ statusByNodeId: { block: "completed" }, activeMemberIdByNodeId });
   assert.equal(reviewer.getAttribute("aria-current"), null);
+});
+
+test("the GroupChat Room row updates its current round while active", async (t) => {
+  const update = showNodes(t, {
+    statusByNodeId: { group: "running", block: "running" },
+    roundByNodeId: { group: 1, block: 1 },
+  });
+  await findTitle("GroupChat Room");
+  const room = within(nodeRow("GroupChat Room"));
+  assert.ok(room.getByText("Round 1"));
+  assert.equal(within(nodeRow("Concurrent Block")).queryByText("Round 1"), null);
+
+  update({ statusByNodeId: { group: "running" }, roundByNodeId: { group: 2 } });
+  assert.ok(room.getByText("Round 2"));
+  assert.equal(room.queryByText("Round 1"), null);
+  update({ statusByNodeId: { group: "completed" }, roundByNodeId: { group: 2 } });
+  assert.equal(room.queryByText("Round 2"), null);
 });
 
 test("titles fall back to the referenced agent, agentflow, checkpoint name, then kind label", async (t) => {

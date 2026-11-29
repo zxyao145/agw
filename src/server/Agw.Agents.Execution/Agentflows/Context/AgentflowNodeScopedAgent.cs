@@ -619,7 +619,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
 
     private async ValueTask<string?> StartTodoRunAsync(NodeTurn turn, CancellationToken cancellationToken)
     {
-        if (_isWorkflow || _sessionScope?.TodoObserver is not { } observer)
+        if (_isWorkflow || _sessionScope?.StatusObserver is not { } observer)
             return null;
 
         var runId = Guid.CreateVersion7().ToString("N");
@@ -636,7 +636,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         CancellationToken cancellationToken
     )
     {
-        if (runId is null || _sessionScope?.TodoObserver is not { } observer)
+        if (runId is null || _sessionScope?.StatusObserver is not { } observer)
             return;
 
         if (AgentflowTodoMessages.CreateUpdatedFromToolSnapshot(snapshot, runId, GetTodoSource(turn)) is { } update)
@@ -645,7 +645,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
 
     private async ValueTask EndTodoRunAsync(NodeTurn turn, string? runId, CancellationToken cancellationToken)
     {
-        if (runId is null || _sessionScope?.TodoObserver is not { } observer)
+        if (runId is null || _sessionScope?.StatusObserver is not { } observer)
             return;
 
         await observer(

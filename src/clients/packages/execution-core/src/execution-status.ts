@@ -10,6 +10,7 @@ export type AgentflowNodeStatusEvent = {
   nodeId: string;
   status: AgentflowNodeStatus;
   interactionId?: string;
+  round?: number;
 };
 
 export type AgentflowNodeSnapshotEvent = {
@@ -60,6 +61,7 @@ function readAgentflowNodeStatus(
   nodeIdValue: unknown,
   status: unknown,
   interactionId: unknown,
+  round: unknown,
 ): AgentflowNodeStatusEvent {
   const nodeId = readNonEmptyString(nodeIdValue);
   if (
@@ -68,11 +70,15 @@ function readAgentflowNodeStatus(
   ) {
     throw new TypeError("Invalid agentflow-node-status message.");
   }
+  if (round != null && (status !== "running" || !isPositiveSafeInteger(round))) {
+    throw new TypeError("Invalid agentflow-node-status round.");
+  }
   return {
     type: "agentflow-node-status",
     nodeId,
     status,
     ...(typeof interactionId === "string" ? { interactionId } : {}),
+    ...(round == null ? {} : { round }),
   };
 }
 
@@ -176,11 +182,11 @@ export function parseAgentflowNodeSnapshot(value: unknown): AgentflowNodeSnapsho
       if (entry === null || typeof entry !== "object") {
         throw new TypeError("Invalid Agentflow node status snapshot entry.");
       }
-      const { nodeId, status, interactionId } = entry as Record<string, unknown>;
+      const { nodeId, status, interactionId, round } = entry as Record<string, unknown>;
       if (interactionId != null && typeof interactionId !== "string") {
         throw new TypeError("Invalid Agentflow node status snapshot interactionId.");
       }
-      return readAgentflowNodeStatus(nodeId, status, interactionId);
+      return readAgentflowNodeStatus(nodeId, status, interactionId, round);
     }),
     ...(properties.todo === undefined ? {} : { todo: readAgentflowTodoSnapshot(properties.todo) }),
   };
@@ -193,8 +199,8 @@ export function getExecutionStatus(message: ExecutionMessage): ExecutionStatusEv
     case "agentflow-todo":
       return readAgentflowTodoEvent(properties);
     case "agentflow-node-status": {
-      const { nodeId, status, interactionId } = properties;
-      return readAgentflowNodeStatus(nodeId, status, interactionId);
+      const { nodeId, status, interactionId, round } = properties;
+      return readAgentflowNodeStatus(nodeId, status, interactionId, round);
     }
     case "permission-status": {
       const status = getPermissionStatus(message);
