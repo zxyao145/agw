@@ -17,6 +17,7 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <None Update="fixtures/*.sh" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/PiAgentSdk/PiAgentSdk.csproj" />
   </ItemGroup>
 </Project>
