@@ -26,6 +26,11 @@ export {
   type MarkdownRenderer,
   type MarkdownRendererProps,
 } from "./ui-web/components/message/renders/markdown-renderer";
+export {
+  MarkdownFileLinkProvider,
+  type MarkdownFileLinkGetOpenAction,
+  type MarkdownFileLinkOpenAction,
+} from "./ui-web/components/message/renders/markdown-elements";
 export * from "./ui-web/components/message/suggestion-trigger";
 export * from "./ui-web/components/message/user-input";
 export * from "./ui-web/execution-activity";

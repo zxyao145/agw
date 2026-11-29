@@ -175,10 +175,16 @@ export class WorkspaceTabsStore {
 
   public openFile(
     file: FileLocation,
-    options: { preview: boolean; replaceDiffView?: boolean },
+    options: { preview: boolean; diffFileView?: boolean; replaceDiffView?: boolean },
   ): void {
     this.open(
-      { ...file, preview: options.preview, id: newTabId(), kind: "file", diffFileView: false },
+      {
+        ...file,
+        preview: options.preview,
+        id: newTabId(),
+        kind: "file",
+        diffFileView: options.diffFileView ?? false,
+      },
       this.requireGroup(),
       options.replaceDiffView,
     );
@@ -379,9 +385,14 @@ export class WorkspaceTabsStore {
       replaceDiffView &&
       existing.kind === "file" &&
       opened.kind === "file" &&
-      (existing.diffScope !== opened.diffScope || existing.diffFileView);
+      (existing.diffScope !== opened.diffScope || existing.diffFileView !== opened.diffFileView);
     if (diffViewChanged) {
-      return { ...existing, preview, diffScope: opened.diffScope, diffFileView: false };
+      return {
+        ...existing,
+        preview,
+        diffScope: opened.diffScope,
+        diffFileView: opened.diffFileView,
+      };
     }
     return preview === existing.preview ? existing : { ...existing, preview: false };
   }

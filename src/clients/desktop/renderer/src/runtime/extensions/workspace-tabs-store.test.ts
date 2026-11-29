@@ -88,10 +88,16 @@ test("opening the same conversation activates the original tab", async (t) => {
 test("new tabs open to the right of the active tab", async (t) => {
   const { store, group, order } = await setup(t);
   store.openFile(file("a.md"), pinned);
+  const first = activeTabOf(group());
+  assert.ok(first?.kind === "file");
+  assert.equal(first.diffFileView, false);
   store.openFile(file("b.md"), pinned);
   store.activate(group().tabs[1].id);
-  store.openFile(file("c.md"), pinned);
+  store.openFile(file("c.md"), { ...pinned, diffFileView: true });
   assert.deepEqual(order(), ["draft", "a.md", "c.md", "b.md"]);
+  const opened = activeTabOf(group());
+  assert.ok(opened?.kind === "file");
+  assert.equal(opened.diffFileView, true);
 });
 
 test("opening a preview replaces the old preview in place and releases it", async (t) => {
@@ -111,8 +117,11 @@ test("a preview pinned explicitly or by reopening survives the next preview", as
   store.openFile(file("a.md"), preview);
   store.pin(active()!.id);
   store.openFile(file("b.md"), preview);
+  const fileId = active()!.id;
   store.openFile(file("b.md"), pinned);
+  assert.equal(active()!.id, fileId);
   store.openFile(file("b.md"), preview);
+  assert.equal(active()!.id, fileId);
   store.openFile(file("c.md"), preview);
   assert.deepEqual(order(), ["draft", "a.md", "b.md", "c.md"]);
   assert.deepEqual(
@@ -254,18 +263,63 @@ test("only an on-screen conversation tab suppresses floating chat", async (t) =>
   assert.equal(workspaceChatState(group(), null, false).floatingAllowed, true);
 });
 
-test("reopening a file from Diff mode sets the diff view of the existing tab", async (t) => {
+test("reopening a file applies requested diff settings to the existing tab", async (t) => {
   const { store, active } = await setup(t);
   store.openFile({ ...file("a.md"), diffScope: "staged" }, pinned);
   const id = active()!.id;
   store.setFileView(id, { diffScope: "staged", diffFileView: true });
-  store.openFile(file("a.md"), { ...preview, replaceDiffView: true });
+  store.openFile(file("a.md"), { ...pinned, diffFileView: true, replaceDiffView: true });
   const tab = active();
   assert.ok(tab?.kind === "file");
+  assert.deepEqual([tab.id, tab.diffScope, tab.diffFileView, tab.preview], [id, null, true, false]);
+});
+
+test("opening a file keeps its edit identity, MRU return, and persisted diff view", async (t) => {
+  const { store, active, group, saved } = await setup(t);
+  store.openConversation("c1", pinned);
+  const conversationId = active()!.id;
+  store.openFile({ ...file("a.md"), diffScope: "staged" }, preview);
+  const fileId = active()!.id;
+
+  store.openFile(file("a.md"), {
+    ...pinned,
+    diffFileView: true,
+    replaceDiffView: true,
+  });
+  const reopened = active();
+  assert.ok(reopened?.kind === "file");
+  assert.equal(reopened.id, fileId);
+  assert.deepEqual(group().recentTabIds.slice(0, 2), [fileId, conversationId]);
+  assert.equal(reopened.diffScope, null);
+  assert.equal(reopened.diffFileView, true);
+  assert.equal(reopened.preview, false);
+
+  store.openFile(file("a.md"), {
+    ...pinned,
+    diffFileView: true,
+    replaceDiffView: true,
+  });
+  const reopenedAgain = active();
+  assert.ok(reopenedAgain?.kind === "file");
+  assert.equal(reopenedAgain.id, fileId);
+  assert.equal(reopenedAgain.diffFileView, true);
+
+  const persisted = await saved();
+  const persistedFile = persisted?.tabs.find((tab) => tab.kind === "file");
+  assert.ok(persistedFile?.kind === "file");
   assert.deepEqual(
-    [tab.id, tab.diffScope, tab.diffFileView, tab.preview],
-    [id, null, false, false],
+    [persistedFile.id, persistedFile.diffScope, persistedFile.diffFileView],
+    [fileId, null, true],
   );
+
+  await store.setScope(null);
+  await store.setScope(A);
+  const restored = active();
+  assert.ok(restored?.kind === "file");
+  assert.equal(restored.id, fileId);
+  assert.equal(restored.diffFileView, true);
+  assert.equal(await store.close([fileId]), true);
+  assert.equal(active()?.id, conversationId);
 });
 
 test("reopening a file outside Diff mode preserves the existing diff preference", async (t) => {

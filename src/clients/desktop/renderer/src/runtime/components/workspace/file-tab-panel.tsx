@@ -40,6 +40,7 @@ type FileTabPanelProps = {
   snapshot: ExtensionHostSnapshot;
   tab: FileTab;
   active: boolean;
+  sourceAutoFocus: boolean;
   fileViewerDefaults: Readonly<Record<string, string>>;
   onSetDefaultFileViewer?: (fileName: string, viewerId: string | null) => void;
 };
@@ -164,6 +165,7 @@ function FileTabContent(props: FileTabPanelProps & ReturnType<typeof useFileLoca
     host,
     tab,
     active,
+    sourceAutoFocus,
     fileViewerDefaults,
     onSetDefaultFileViewer,
     file,
@@ -180,7 +182,7 @@ function FileTabContent(props: FileTabPanelProps & ReturnType<typeof useFileLoca
       onSetDefaultFileViewer={
         onSetDefaultFileViewer && ((viewerId) => onSetDefaultFileViewer(name, viewerId))
       }
-      editableSource={editableSource}
+      editableSource={{ ...editableSource, autoFocus: sourceAutoFocus }}
       renderSourceAccessory={() =>
         active && sourceChatContext ? (
           <SourceFloatingChatContext host={host} context={sourceChatContext} />

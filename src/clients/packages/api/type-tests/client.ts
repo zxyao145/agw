@@ -43,6 +43,12 @@ function checkContract() {
   apiGet("/api/files/list");
   // @ts-expect-error A required query parameter cannot be omitted.
   apiGet("/api/files/list", { params: { query: {} } });
+  const fileLink: Promise<{ directoryId: string | null; path: string } | null> = apiGet(
+    "/api/files/resolve-link",
+    { params: { query: { projectId: "project-1", path: "docs/notes.md" } } },
+  );
+  // @ts-expect-error File link resolution requires a path. 解析文件链接需要提供路径。
+  apiGet("/api/files/resolve-link", { params: { query: { projectId: "project-1" } } });
   // @ts-expect-error Login has a required body.
   apiPost("/api/auth/login");
   // @ts-expect-error The lower-level request has the same required body.
@@ -85,6 +91,7 @@ function checkContract() {
   void blob;
   void bearerBytes;
   void extensionPackage;
+  void fileLink;
 }
 
 void checkContract;
