@@ -2,7 +2,7 @@
 title: "Server extensions and ACP hosts"
 description: "Install Server extensions, configure ACP registry agents, and manage host runtime dependencies."
 weight: 35
-lastmod: 2026-11-26
+lastmod: 2026-11-29
 translationKey: docs/operations/extensions
 ---
 
@@ -40,13 +40,42 @@ The repository provides two workspace extensions under `src/extensions/`:
 
 ## ACP registry agents
 
-An ACP Agent runs on the execution Host (`Standalone` or `Data Plane`). Install registry agents on the same operating-system account and `AgwDataDir` (or `AcpAgents:InstallRoot`, default `{AgwDataDir}/acp-agents`) used by the running Server:
+An ACP Agent runs on the execution Host (`Standalone` or `Data Plane`). `acp` is a subcommand of the Server executable; invoke it through the Server binary or `dotnet run`, since there is no standalone `acp` program on `PATH`. Run the install command under the same operating-system account and with the same `AgwDataDir` or `AcpAgents:InstallRoot` (default `{AgwDataDir}/acp-agents`; explicit values must be absolute paths) as the running Server.
+
+Invoke `acp install <agentId> [<agentId> ...]` according to your deployment method:
+
+- **Published Standalone Server** (from the directory containing `agw-server`; on Windows use `agw-server.exe`):
 
 ```bash
 ./agw-server acp install goose codex-acp
 ```
 
-Official container images omit Node.js and `uv`. For `npx` or `uvx` ACP distributions, install Node.js or `uv` in a derived execution image and install the agent packages at build time, passing `--AcpAgents:InstallRoot=/opt/agw/acp-agents` to both the installer and the container command.
+- **Published Data Plane Host** (from the directory containing `agw-data-plane`):
+
+```bash
+./agw-data-plane acp install goose codex-acp
+```
+
+- **Running from repository source** (from the repository root; use `src/server/Agw.DataPlane.Host` for Data Plane):
+
+```bash
+dotnet run --project src/server/Agw.Standalone.Host -- acp install goose codex-acp
+```
+
+To use a custom installation directory, pass the same `--AcpAgents:InstallRoot=<absolute-path>` to both the install command and the Server startup arguments.
+
+Official container images omit Node.js and `uv`. For `npx` or `uvx` ACP distributions, install Node.js or `uv` in a derived execution image and install the agent packages at build time, passing `--AcpAgents:InstallRoot=/opt/agw/acp-agents` to both the installer and the container command (for a Standalone image, use `ghcr.io/zxyao145/agw:<version>` and `./agw-server`):
+
+```dockerfile
+FROM ghcr.io/zxyao145/agw-data-plane:<version>
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /opt/agw/acp-agents && chown "$APP_UID:$APP_UID" /opt/agw/acp-agents
+USER $APP_UID
+RUN ./agw-data-plane acp install goose codex-acp --AcpAgents:InstallRoot=/opt/agw/acp-agents
+CMD ["--AcpAgents:InstallRoot=/opt/agw/acp-agents"]
+```
 
 In Distributed mode, deploy the identical derived image to every Data Plane replica, use `FullAccess`, and mount the agent's own session storage at the same shared path across replicas (for example `CODEX_HOME=/shared/agw-acp/codex`).
 

@@ -2,7 +2,7 @@
 title: "接入外部 Agent"
 description: "使用 Claude Code、Codex、Pi、ACP 或远程 A2A Agent 执行任务，为不同用途分别配置 Agent。"
 weight: 30
-lastmod: 2026-11-26
+lastmod: 2026-11-29
 translationKey: docs/guides/external-agents
 ---
 
@@ -56,13 +56,27 @@ ACP（Agent Client Protocol）是基于 stdio JSON-RPC 的外部 Agent 协议。
 
 ### 方式一：从 ACP Registry 选择
 
-1. 先在执行主机（`Standalone` 或 `Data Plane`）安装目标 Agent，安装命令与运行 Server 使用相同的操作系统账号和 `AgwDataDir`（或 `AcpAgents:InstallRoot`）：
+1. 先在执行主机（`Standalone` 或 `Data Plane`）安装目标 Agent。`acp` 是 Server 可执行文件的子命令，需要通过 Server 程序调用，无法在终端中直接运行 `acp install`。按部署方式选择对应命令（可一次传入多个 registry Agent ID）：
 
-```bash
-./agw-server acp install goose codex-acp
-```
+   - **已发布的 Standalone Server**（在 `agw-server` 所在目录运行，Windows 使用 `agw-server.exe`）：
 
-容器部署需在派生执行镜像构建阶段完成安装，详见[Server 扩展与 ACP 主机配置]({{< relref "/docs/operations/extensions" >}})。Server 在运行阶段不会自动联网下载 Agent 程序。
+   ```bash
+   ./agw-server acp install goose codex-acp
+   ```
+
+   - **从仓库源码运行**（在仓库根目录运行）：
+
+   ```bash
+   dotnet run --project src/server/Agw.Standalone.Host -- acp install goose codex-acp
+   ```
+
+   - **分离部署的 Data Plane 主机**（在 `agw-data-plane` 所在目录运行；从源码运行时项目路径为 `src/server/Agw.DataPlane.Host`）：
+
+   ```bash
+   ./agw-data-plane acp install goose codex-acp
+   ```
+
+   安装命令与运行 Server 必须使用相同的操作系统账号，以及相同的 `AgwDataDir` 或 `AcpAgents:InstallRoot`（默认为 `{AgwDataDir}/acp-agents`）。容器部署需在派生执行镜像构建阶段完成安装，详见[Server 扩展与 ACP 主机配置]({{< relref "/docs/operations/extensions" >}})。Server 在运行阶段不会自动联网下载 Agent 程序。
 
 2. 在 **Agents → Create** 中选择 **Agent Type** 为 `External`，外部类型选择 `ACP`。
 3. 在表单的 **ACP Registry** 下拉选择器中搜索并选中已安装的 Agent（可点击 **Refresh** 刷新目录）。选中后表单会自动更新 **Extra Settings** 的 `registry` 字段并清除 `command` / `args`。若当前 **Extra Settings** JSON 存在语法错误，需先修正后再使用选择器。

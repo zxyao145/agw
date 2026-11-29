@@ -2,7 +2,7 @@
 title: "Connect external agents"
 description: "Run tasks with Claude Code, Codex, Pi, ACP, or remote A2A agents and configure separate agents for different purposes."
 weight: 30
-lastmod: 2026-11-26
+lastmod: 2026-11-29
 translationKey: docs/guides/external-agents
 ---
 
@@ -56,13 +56,27 @@ ACP (Agent Client Protocol) runs external agents over stdio JSON-RPC. AGW suppor
 
 ### Option 1: select from the ACP Registry
 
-1. Install the agent on each execution host (`Standalone` or `Data Plane`) under the same operating-system account and `AgwDataDir` (or `AcpAgents:InstallRoot`) used by the running Server:
+1. Install the target agent on each execution host (`Standalone` or `Data Plane`). `acp` is a subcommand of the Server executable; invoke it through the Server binary or `dotnet run`, since there is no standalone `acp` program on `PATH` (you can pass one or more registry agent IDs):
 
-```bash
-./agw-server acp install goose codex-acp
-```
+   - **Published Standalone Server** (from the directory containing `agw-server`; on Windows use `agw-server.exe`):
 
-For container deployments, install registry agents while building a derived execution image; see [Server extensions and ACP hosts]({{< relref "/docs/operations/extensions" >}}). The Server never downloads agent binaries at runtime.
+   ```bash
+   ./agw-server acp install goose codex-acp
+   ```
+
+   - **Running from repository source** (from the repository root):
+
+   ```bash
+   dotnet run --project src/server/Agw.Standalone.Host -- acp install goose codex-acp
+   ```
+
+   - **Split-deployment Data Plane host** (from the directory containing `agw-data-plane`, or `src/server/Agw.DataPlane.Host` when running from source):
+
+   ```bash
+   ./agw-data-plane acp install goose codex-acp
+   ```
+
+   Run the install command under the same operating-system account and with the same `AgwDataDir` or `AcpAgents:InstallRoot` (default `{AgwDataDir}/acp-agents`) as the running Server. For container deployments, install registry agents while building a derived execution image; see [Server extensions and ACP hosts]({{< relref "/docs/operations/extensions" >}}). The Server never downloads agent binaries at runtime.
 
 2. In **Agents → Create**, set **Agent Type** to `External` and choose `ACP`.
 3. Search and pick the installed agent in the **ACP Registry** selector (click **Refresh** to reload the catalog). Selecting an entry writes `registry` into **Extra Settings** and removes `command` / `args`. If **Extra Settings** contains invalid JSON, fix it before using the selector.
