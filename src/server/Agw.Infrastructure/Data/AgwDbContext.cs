@@ -272,6 +272,10 @@ public partial class AgwDbContext
         }
         else
         {
+            modelBuilder
+                .HasDbFunction(() => SqliteUtcTicks.FromTimestamp(default))
+                .HasName(SqliteUtcTicks.Name)
+                .IsBuiltIn();
             // SQLite 不能比较文本形式的 DateTimeOffset；租约到期时间与用量结算时间保存为可比较的 64 位整数。
             // SQLite cannot compare DateTimeOffset text; the lease expiry and the usage settlement time are stored as comparable 64-bit integers.
             modelBuilder

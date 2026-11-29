@@ -28,7 +28,10 @@ function menuItem(route: AppRoute): MenuItem {
 }
 
 const navItems: SidebarMenuGroupProps[] = [
-  { groupLable: "Overview", menus: [menuItem(APP_ROUTES.dashboard)] },
+  {
+    groupLable: "Overview",
+    menus: [APP_ROUTES.dashboard, APP_ROUTES.executionTraces].map(menuItem),
+  },
   {
     groupLable: "Activity",
     menus: [APP_ROUTES.events, APP_ROUTES.notifications].map(menuItem),

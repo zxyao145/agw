@@ -89,6 +89,11 @@ public static class ErrorCodes
         "Event transport is unavailable.",
         HttpStatusCode.ServiceUnavailable
     );
+    public static readonly ErrorCode ExecutionTraceUnavailable = new(
+        503_0005,
+        "The execution trace is unavailable.",
+        HttpStatusCode.ServiceUnavailable
+    );
     public static readonly ErrorCode BackgroundToolPolicyUnsupported = new(
         400_0078,
         "Execution target does not support the requested tool policy.",

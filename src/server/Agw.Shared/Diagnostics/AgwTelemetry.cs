@@ -12,6 +12,8 @@ public static class AgwTelemetry
     /// <summary>Turn、Segment、Step、Superstep、工具调用与后台 Agent 的 span。</summary>
     public const string ExecutionSourceName = "Agw.Execution";
 
+    public const string AgentflowExecutionSourceName = "Agw.Agentflow.Execution.Persistence";
+
     /// <summary>MEAI OpenTelemetryChatClient 的 ActivitySource 与 Meter。</summary>
     public const string GenAISourceName = "Agw.GenAI";
 

@@ -22,6 +22,6 @@ public static class AgwDbContextOptionsConfigurator
         options
             .UseSqlite(connectionString, migrations => migrations.MigrationsAssembly(SqliteMigrationsAssembly))
             .UseSnakeCaseNamingConvention()
-            .AddInterceptors(SqliteBusyTimeoutInterceptor.Instance);
+            .AddInterceptors(SqliteBusyTimeoutInterceptor.Instance, SqliteUtcTicks.Instance);
     }
 }

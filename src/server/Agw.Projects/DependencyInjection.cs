@@ -1,10 +1,12 @@
 using Agw.Files.Abstracts;
+using Agw.Projects.Application.ExecutionTraces;
 using Agw.Projects.Application.Facades;
 using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Contracts.Metrics;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Projects.Domain.Services;
 using Agw.Projects.Infrastructure;
+using Agw.Projects.Infrastructure.ExecutionTraces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -57,6 +59,8 @@ public static class DependencyInjection
         );
         services.AddScoped<Agw.Projects.Contracts.History.IConversationTurnStore, ConversationTurnStore>();
         services.AddScoped<ConversationTurnQueryService>();
+        services.AddScoped<ExecutionTraceQueryService>();
+        services.AddExecutionTraceReader(configuration);
         services.AddSingleton<IAgentUsageRecorder, AgentUsageRecorder>();
 
         return services;

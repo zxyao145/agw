@@ -9,7 +9,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Agw.Agents.Definitions.Facades;
 
-public sealed class AgentCatalogFacade : IAgentCatalogFacade, IAgentReferenceFacade, IAgentProviderCompatibilityFacade
+public sealed class AgentCatalogFacade
+    : IAgentCatalogFacade,
+        IAgentReferenceFacade,
+        IAgentProviderCompatibilityFacade,
+        IAgentTargetNamesFacade
 {
     private readonly IAgentsDbContext _dbContext;
     private readonly IUserInfoService _userInfoService;
@@ -135,6 +139,33 @@ public sealed class AgentCatalogFacade : IAgentCatalogFacade, IAgentReferenceFac
             .Agentflows.CountAsync(agentflow => agentflow.CreateBy == ownerUserId, cancellationToken)
             .ConfigureAwait(false);
         return new AgentCatalogMetrics(agentCount, agentflowCount);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, string>> GetTargetNamesAsync(
+        AgentRuntimeType type,
+        IReadOnlyCollection<Guid> targetIds,
+        CancellationToken cancellationToken
+    )
+    {
+        var owner = ResolveOwnerUserId();
+        return type switch
+        {
+            AgentRuntimeType.Agent => await _dbContext
+                .Agents.AsNoTracking()
+                .Where(agent => targetIds.Contains(agent.Id) && agent.CreateBy == owner)
+                .Select(agent => new
+                {
+                    agent.Id,
+                    Name = string.IsNullOrWhiteSpace(agent.DisplayName) ? agent.Name : agent.DisplayName,
+                })
+                .ToDictionaryAsync(agent => agent.Id, agent => agent.Name, cancellationToken),
+            AgentRuntimeType.Agentflow => await _dbContext
+                .Agentflows.AsNoTracking()
+                .Where(agentflow => targetIds.Contains(agentflow.Id) && agentflow.CreateBy == owner)
+                .Select(agentflow => new { agentflow.Id, agentflow.Name })
+                .ToDictionaryAsync(agentflow => agentflow.Id, agentflow => agentflow.Name, cancellationToken),
+            _ => new Dictionary<Guid, string>(),
+        };
     }
 
     public async Task<bool> UsesAnyModelProviderAsync(

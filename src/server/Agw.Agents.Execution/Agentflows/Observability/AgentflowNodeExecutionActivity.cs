@@ -9,9 +9,8 @@ namespace Agw.Agents.Execution.Agentflows.Observability;
 
 internal static class AgentflowNodeExecutionActivity
 {
-    internal const string SourceName = "Agw.Agentflow.Execution.Persistence";
     private const string CapturePropertyName = "AgentflowNodeExecutionCapture";
-    private static readonly ActivitySource Source = new(SourceName);
+    private static readonly ActivitySource Source = new(AgwTelemetry.AgentflowExecutionSourceName);
     private static readonly JsonSerializerOptions JsonOptions = WebJsonOptions.Default;
 
     public static AgentflowNodeExecutionActivityScope StartAgent(

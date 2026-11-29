@@ -185,11 +185,11 @@ jobs:
           -filterVSTest "Category=Postgres"
           -result-trx TestResults/Postgres/jobs.trx
           -failSkips
-      - name: Test PostgreSQL Jobs/Event Timer migration
+      - name: Test PostgreSQL Jobs/Event Timer migration and execution trace queries
         run: >-
           tests/Agw.Projects.Tests/bin/Release/net10.0/Agw.Projects.Tests
-          -filterVSTest "FullyQualifiedName~JobsEventTimerMigrationTests.Upgrade_Postgres_"
-          -result-trx TestResults/Postgres/jobs-migration.trx
+          -filterVSTest "FullyQualifiedName~JobsEventTimerMigrationTests.Upgrade_Postgres_|FullyQualifiedName~ExecutionTraceQueryTests.ListAsync_Postgres_"
+          -result-trx TestResults/Postgres/projects.trx
           -failSkips
       - name: Test PostgreSQL file write serialization across Hosts
         run: >-

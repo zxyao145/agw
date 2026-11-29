@@ -7519,6 +7519,190 @@
         }
       }
     },
+    "/api/execution-traces": {
+      "get": {
+        "tags": [
+          "ExecutionTraces"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "conversationId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "targetType",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentflowId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fromUtc",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "toUtc",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "pageIndex",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfPagedResultOfExecutionTraceSummary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfPagedResultOfExecutionTraceSummary"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfPagedResultOfExecutionTraceSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/execution-traces/detail": {
+      "get": {
+        "tags": [
+          "ExecutionTraces"
+        ],
+        "parameters": [
+          {
+            "name": "turnId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceDetail"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceDetail"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/execution-traces/node": {
+      "get": {
+        "tags": [
+          "ExecutionTraces"
+        ],
+        "parameters": [
+          {
+            "name": "turnId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "detailKey",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "maxLength": 160,
+              "minLength": 0,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceNodeDetail"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceNodeDetail"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceNodeDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/conversation-image": {
       "get": {
         "tags": [
@@ -13518,6 +13702,70 @@
           }
         }
       },
+      "ApiResultOfExecutionTraceDetail": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionTraceDetail"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfExecutionTraceNodeDetail": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionTraceNodeDetail"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ApiResultOfExtensionCatalog": {
         "required": [
           "code",
@@ -14629,6 +14877,38 @@
               },
               {
                 "$ref": "#/components/schemas/PagedResultOfEventSubscriptionResponse"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfPagedResultOfExecutionTraceSummary": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PagedResultOfExecutionTraceSummary"
               }
             ]
           },
@@ -17409,6 +17689,324 @@
           }
         }
       },
+      "ExecutionTraceContent": {
+        "required": [
+          "recorded",
+          "truncated"
+        ],
+        "type": "object",
+        "properties": {
+          "recorded": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean",
+            "default": false
+          },
+          "value": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ExecutionTraceDetail": {
+        "required": [
+          "summary",
+          "traceDataState",
+          "reason",
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/ExecutionTraceSummary"
+          },
+          "traceDataState": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTraceTreeNode"
+            }
+          }
+        }
+      },
+      "ExecutionTraceModelInput": {
+        "required": [
+          "source",
+          "systemInstructions",
+          "systemMessages",
+          "userMessages"
+        ],
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "systemInstructions": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          },
+          "systemMessages": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          },
+          "userMessages": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          }
+        }
+      },
+      "ExecutionTraceModelResponse": {
+        "required": [
+          "key",
+          "inputKey",
+          "input",
+          "model",
+          "response"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "inputKey": {
+            "type": "string"
+          },
+          "input": {
+            "$ref": "#/components/schemas/ExecutionTraceModelInput"
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "response": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          }
+        }
+      },
+      "ExecutionTraceNodeDetail": {
+        "required": [
+          "node",
+          "modelResponses",
+          "toolCalls",
+          "truncated"
+        ],
+        "type": "object",
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/ExecutionTraceTreeNode"
+          },
+          "modelResponses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTraceModelResponse"
+            }
+          },
+          "toolCalls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTraceToolCall"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "ExecutionTraceSummary": {
+        "required": [
+          "turnId",
+          "traceId",
+          "projectId",
+          "conversationId",
+          "targetType",
+          "targetId",
+          "targetName",
+          "status",
+          "startedAtUtc",
+          "finishedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetType": {
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "startedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ExecutionTraceToolCall": {
+        "required": [
+          "key",
+          "name",
+          "status",
+          "durationMs",
+          "callId",
+          "arguments",
+          "response"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "durationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "callId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "arguments": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          },
+          "response": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          },
+          "outcome": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "errorDescription": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ExecutionTraceTreeNode": {
+        "required": [
+          "key",
+          "parentKey",
+          "kind",
+          "label"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "parentKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "detailKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "startedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "durationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "aliases": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ExtensionCatalog": {
         "required": [
           "serverId",
@@ -19762,6 +20360,39 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/EventSubscriptionResponse"
+            }
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "pageIndex": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "PagedResultOfExecutionTraceSummary": {
+        "required": [
+          "items",
+          "total",
+          "pageIndex",
+          "pageSize"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTraceSummary"
             }
           },
           "total": {
@@ -22707,6 +23338,9 @@
     },
     {
       "name": "ConversationTurns"
+    },
+    {
+      "name": "ExecutionTraces"
     },
     {
       "name": "ProjectConversationImages"
