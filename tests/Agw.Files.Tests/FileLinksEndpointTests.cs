@@ -90,11 +90,16 @@ public sealed class FileLinksEndpointTests : IClassFixture<FileLinksApiFixture>
     public async Task ResolveLink_TildeWorkspaceAndAbsolutePath_ResolveToScratchDirectory()
     {
         var workspace = Path.Combine(_fixture.Root, "tilde-workspace");
+        var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var relativeWorkspace = Path.GetRelativePath(userHome, workspace);
+        Assert.SkipWhen(
+            Path.IsPathRooted(relativeWorkspace),
+            "A home-relative path requires the scratch directory and user profile to share a drive."
+        );
+
         Directory.CreateDirectory(workspace);
         await File.WriteAllTextAsync(Path.Combine(workspace, "notes.md"), "notes", Token);
-        var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var relativeWorkspace = Path.GetRelativePath(userHome, workspace).Replace(Path.DirectorySeparatorChar, '/');
-        var tildeWorkspace = $"~/{relativeWorkspace}";
+        var tildeWorkspace = $"~/{relativeWorkspace.Replace(Path.DirectorySeparatorChar, '/')}";
         var project = await _fixture.CreateProjectAsync(tildeWorkspace);
         var linkPath = $"{tildeWorkspace}/notes.md";
 
@@ -141,14 +146,16 @@ public sealed class FileLinksEndpointTests : IClassFixture<FileLinksApiFixture>
         Assert.Equal(expected, message);
     }
 
-    [Fact]
-    public async Task ResolveLink_RelativePathOutsideMainDirectory_ReturnsForbidden()
+    [Theory]
+    [InlineData("../outside.md", false)]
+    [InlineData("~/outside.md", true)]
+    public async Task ResolveLink_PathOutsideMainDirectory_ReturnsForbidden(string path, bool absolute)
     {
         var workspace = Path.Combine(_fixture.Root, "outside");
         Directory.CreateDirectory(workspace);
         var project = await _fixture.CreateProjectAsync(workspace);
 
-        await _fixture.AssertResolveErrorAsync(project.Id, "../outside.md", ErrorCodes.FilePathOutsideRoot);
+        await _fixture.AssertResolveErrorAsync(project.Id, path, ErrorCodes.FilePathOutsideRoot, absolute);
     }
 
     [Fact(
