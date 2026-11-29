@@ -726,9 +726,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     {
         var parent = ExecutionScope.Required;
         var parentNode = parent.Context.Node;
-        var parentNodePath = parentNode?.NodePath;
-        var nodePath =
-            _nodePath ?? (string.IsNullOrWhiteSpace(parentNodePath) ? _nodeId : $"{parentNodePath}/{_nodeId}");
+        var nodePath = _nodePath ?? ResolveNodePath(_nodeId, parentNode?.NodePath);
         var nodeId = _topLevelNodeId ?? parentNode?.NodeId ?? _nodeId;
         return parent.CreateNodeScope(
             new AgentflowNodeExecution(
@@ -745,6 +743,9 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
             _engineKind
         );
     }
+
+    internal static string ResolveNodePath(string nodeId, string? parentNodePath) =>
+        string.IsNullOrWhiteSpace(parentNodePath) ? nodeId : $"{parentNodePath}/{nodeId}";
 
     /// <summary>
     /// <para>尝试完成工具消息持久化并保存会话；没有原始执行异常时才传播收尾错误。</para>

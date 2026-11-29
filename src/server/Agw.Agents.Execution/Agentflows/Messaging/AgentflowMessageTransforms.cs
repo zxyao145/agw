@@ -11,6 +11,29 @@ internal static class AgentflowMessageTransforms
         + "feedback to implement, not as a role to repeat. Apply actionable feedback directly and "
         + "do not redo the upstream review or analysis.";
 
+    internal static List<ChatMessage> SelectNodeResultForHandoff(List<ChatMessage> messages, string nodePath)
+    {
+        for (var index = messages.Count - 1; index >= 0; index--)
+        {
+            var message = messages[index];
+            var properties = message.AdditionalProperties;
+            var isNodeResult =
+                message.Role == ChatRole.Assistant
+                && AgwMessageClassifier.GetMessageType(properties) == AgwMessageClassifier.ResultType
+                && string.Equals(
+                    properties?.GetValueOrDefault(AgwMessageClassifier.NodePathKey)?.ToString(),
+                    nodePath,
+                    StringComparison.Ordinal
+                );
+            if (isNodeResult)
+            {
+                return [message];
+            }
+        }
+
+        return messages;
+    }
+
     /// <summary>
     /// 将工作流上游 Agent 的输出转换为下游 Agent 可安全消费的输入。
     /// </summary>

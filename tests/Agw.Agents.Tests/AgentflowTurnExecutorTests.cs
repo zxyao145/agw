@@ -1416,9 +1416,10 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             _summaryModelProviderId = summaryModelProviderId;
         }
 
-        public StubAgentRuntimeFactory(Func<Guid, AIAgent?> agentFactory)
+        public StubAgentRuntimeFactory(Func<Guid, AIAgent?> agentFactory, Guid? summaryModelProviderId = null)
         {
             _agentFactory = agentFactory;
+            _summaryModelProviderId = summaryModelProviderId;
         }
 
         public Agw.Agents.Contracts.Execution.AgwPermissionMode? LastPermissionMode { get; private set; }
@@ -1470,10 +1471,10 @@ public partial class AgentflowTurnExecutorTests : IDisposable
     {
         private readonly AgwTodoProvider? _todoProvider;
 
-        public TrackingAIAgent(bool enableTodo = false)
+        public TrackingAIAgent(bool enableTodo = false, IChatClient? chatClient = null)
             : base(
                 new ChatClientAgent(
-                    new StubChatClient(),
+                    chatClient ?? new StubChatClient(),
                     new ChatClientAgentOptions { Id = "tracking", Name = "tracking" }
                 )
             )

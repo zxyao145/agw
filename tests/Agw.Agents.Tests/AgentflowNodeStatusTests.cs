@@ -8,6 +8,7 @@ using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Turns;
+using Agw.Projects.Application.History;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -179,9 +180,13 @@ public partial class AgentflowTurnExecutorTests
     [Fact]
     public async Task RunAsync_ToolApprovalAnswered_WritesWaitingThenRunningWithInteractionId()
     {
+        await using var history = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
         var fixture = CreateCharacterizationFixture(
             [AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
-            _ => new ApprovalRequestAgent()
+            _ => HistoryTestFixture.Record(new ApprovalRequestAgent(), history.CreateProvider(EngineKind.ACP)),
+            providerSessionState: history.SessionState,
+            agentSummaryModelProviderId: Guid.CreateVersion7(),
+            historyStore: history.Store
         );
         var sink = new InteractionTestSink();
         var interactionPublished = new TaskCompletionSource<AgwMessage>(
@@ -203,7 +208,10 @@ public partial class AgentflowTurnExecutorTests
                     fixture.Flow.Id,
                     "input",
                     cancellation.Token,
-                    interactionHandler: interactions
+                    projectId: history.ProjectId,
+                    contextId: HistoryTestFixture.ContextId,
+                    interactionHandler: interactions,
+                    conversationId: history.ConversationId
                 )
             )
                 messages.Enqueue(message);
@@ -219,6 +227,13 @@ public partial class AgentflowTurnExecutorTests
                 InteractionIdentity.ForProviderRequest("node-0", request.Source.ProviderRequestId!),
                 request.InteractionId
             );
+            Assert.DoesNotContain(messages, AgwMessageClassifier.IsResult);
+            Assert.DoesNotContain(
+                messages,
+                message =>
+                    IsMessageType(message.AdditionalProperties, AgwMessageTypes.AgentflowNodeStatus)
+                    && Equals(message.AdditionalProperties![AgwMessageClassifier.NodeIdKey], "node-1")
+            );
             Assert.True(
                 await interactions.TrySubmitAsync(
                     InteractionTestData.Decision(request, approved: true),
@@ -227,6 +242,18 @@ public partial class AgentflowTurnExecutorTests
             );
             await execution.WaitAsync(cancellation.Token);
 
+            Assert.Equal(
+                ["input", "once", "result"],
+                messages.Where(message => message.Contents.Count > 0).Select(MessageShape)
+            );
+            var nodeResult = Assert.Single(messages, AgwMessageClassifier.IsResult);
+            Assert.Equal("node-0", nodeResult.AdditionalProperties![AgwMessageClassifier.NodePathKey]?.ToString());
+            Assert.Contains(
+                await history.ReadAsync(),
+                row =>
+                    row.HistoryScope == $"agentflow:{fixture.Flow.Id:N}:node:node-0"
+                    && row.ToChatMessage()?.Text == "once"
+            );
             var agentStatuses = messages
                 .Where(message =>
                     IsMessageType(message.AdditionalProperties, AgwMessageTypes.AgentflowNodeStatus)

@@ -13,6 +13,7 @@ using Agw.Agents.Execution.Agentflows.Workflows;
 using Agw.Agents.Execution.Agentflows.Workflows.Builders;
 using Agw.Agents.Execution.Agents.History;
 using Agw.Agents.Execution.Agents.Middleware.Telemetry;
+using Agw.Agents.Execution.Agents.Tools;
 using Agw.Agents.Execution.Summaries;
 using Agw.Projects.Application.History;
 using Agw.Shared;
@@ -64,6 +65,68 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             Assert.NotNull(buildMethod);
             Assert.Equal(typeof(ExecutorBinding), buildMethod.ReturnType);
         }
+    }
+
+    [Fact]
+    public void SelectNodeResultForHandoff_MatchingAssistantResults_ReturnsLatestMessageUnchanged()
+    {
+        var previous = CreateResultForNode("outer/node", "previous");
+        var result = CreateJsonResultMessage("""{"status":"ok"}""");
+        result.MessageId = "result-id";
+        result.AdditionalProperties![AgwMessageClassifier.NodePathKey] = "outer/node";
+        result.AdditionalProperties["custom"] = "preserved";
+        var properties = result.AdditionalProperties;
+        List<ChatMessage> batch =
+        [
+            previous,
+            new(ChatRole.Assistant, "process"),
+            result,
+            CreateResultForNode("outer/node/member", "member result"),
+            CreateResultForNode("other/node", "same node ID elsewhere"),
+        ];
+        var original = batch.ToArray();
+
+        var handoff = AgentflowMessageTransforms.SelectNodeResultForHandoff(batch, "outer/node");
+
+        Assert.NotSame(batch, handoff);
+        Assert.Same(result, Assert.Single(handoff));
+        Assert.Equal(original, batch);
+        Assert.Equal("result-id", result.MessageId);
+        Assert.Equal("""{"status":"ok"}""", result.Text);
+        Assert.Same(properties, result.AdditionalProperties);
+        Assert.Equal("json", properties[AgwMessageClassifier.ResultFormatKey]);
+        Assert.Equal("outer/node", properties[AgwMessageClassifier.NodePathKey]);
+        Assert.Equal("preserved", properties["custom"]);
+        Assert.Same(
+            previous,
+            Assert.Single(AgentflowMessageTransforms.SelectNodeResultForHandoff([previous], "outer/node"))
+        );
+    }
+
+    [Fact]
+    public void SelectNodeResultForHandoff_NoOwnedAssistantResult_ReturnsOriginalBatch()
+    {
+        var upstreamInput = CreateResultForNode("outer/node", "forwarded result");
+        upstreamInput.Role = ChatRole.User;
+        var contentMarkedResult = new TextContent("legacy content marker")
+        {
+            AdditionalProperties = new() { [AgwMessageClassifier.TypeKey] = AgwMessageClassifier.ResultType },
+        };
+        List<ChatMessage> batch =
+        [
+            new(ChatRole.Assistant, """{"status":"ok"}"""),
+            new(ChatRole.Assistant, [contentMarkedResult])
+            {
+                AdditionalProperties = new() { [AgwMessageClassifier.NodePathKey] = "outer/node" },
+            },
+            CreateJsonResultMessage("""{"status":"unattributed"}"""),
+            upstreamInput,
+            CreateResultForNode("node", "node ID only"),
+            CreateResultForNode("outer/Node", "case mismatch"),
+            CreateResultForNode("outer/node/member", "member result"),
+        ];
+
+        Assert.Same(batch, AgentflowMessageTransforms.SelectNodeResultForHandoff(batch, "outer/node"));
     }
 
     [Fact]
@@ -362,6 +425,127 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         var mermaid = WorkflowVisualizer.ToMermaidString(workflow!);
         Assert.Contains("start", mermaid);
         Assert.Contains("join", mermaid);
+    }
+
+    [Fact]
+    public async Task Compile_FanInWithOneResult_MergesEachSourceInEdgeOrder()
+    {
+        using var owner = HistoryTestFixture.EnterUser();
+        await using var history = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
+        var sessionScope = new AgentflowAgentSessionScope(
+            history.SessionState,
+            history.ProjectId,
+            HistoryTestFixture.ContextId,
+            taskId: null,
+            conversationId: history.ConversationId
+        );
+        var source = CreateMessageWorkflowAgent(_ =>
+            [
+                new(ChatRole.Assistant, "left process") { MessageId = Guid.CreateVersion7().ToString("D") },
+                AgentTurnSummaryService.CreateResultMessage("left result"),
+            ]
+        );
+        var workflow = CompileWorkflow(
+            new Agentflow { Id = Guid.CreateVersion7(), Name = "result-barrier" },
+            [
+                new AgentflowNode
+                {
+                    NodeId = "input",
+                    Kind = AgentflowNodeKind.Input,
+                    RoutingStrategy = AgentflowRoutingStrategy.FanOut,
+                },
+                new AgentflowNode { NodeId = "left", Kind = AgentflowNodeKind.Agent },
+                new AgentflowNode { NodeId = "right", Kind = AgentflowNodeKind.Agent },
+                new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
+            ],
+            [
+                Edge("input-left", "input", "left"),
+                Edge("input-right", "input", "right"),
+                Edge("a-right", "right", "output", isFanInBarrier: true),
+                Edge("b-left", "left", "output", isFanInBarrier: true),
+            ],
+            new Dictionary<string, AIAgent>
+            {
+                ["left"] = HistoryTestFixture.Record(source, history.CreateProvider(EngineKind.ACP)),
+                ["right"] = CreateMessageWorkflowAgent(_ =>
+                    [
+                        new(ChatRole.Assistant, "right process") { MessageId = "right-process" },
+                        new(ChatRole.Assistant, "right answer") { MessageId = "right-answer" },
+                    ]
+                ),
+            },
+            sessionScope
+        );
+        Assert.NotNull(workflow);
+
+        IReadOnlyList<WorkflowEvent> events;
+        await using (history.BeginTurn())
+            events = await ExecuteAsync(workflow, "start");
+
+        Assert.DoesNotContain(events, evt => evt is WorkflowErrorEvent);
+        var output = Assert.Single(
+            events.OfType<WorkflowOutputEvent>().Select(evt => evt.Data).OfType<List<ChatMessage>>()
+        );
+        Assert.Equal(["right process", "right answer", "left result"], output.Select(message => message.Text));
+        Assert.Contains(events.OfType<AgentResponseUpdateEvent>(), evt => evt.Update.Text == "left process");
+        Assert.Contains(await history.ReadMessagesAsync(), message => message.Text == "left process");
+    }
+
+    [Theory]
+    [InlineData(AgentflowRoutingStrategy.Direct, true)]
+    [InlineData(AgentflowRoutingStrategy.FanOut, true)]
+    [InlineData(AgentflowRoutingStrategy.Choice, true)]
+    [InlineData(AgentflowRoutingStrategy.Switch, false)]
+    public async Task Compile_ResultRouting_EvaluatesOriginalBatchAndHandsOffOnlyResult(
+        AgentflowRoutingStrategy routingStrategy,
+        bool selectsSecond
+    )
+    {
+        var result = CreateJsonResultMessage("""{"status":"ok"}""");
+        result.MessageId = "structured-result";
+        var workflow = CompileWorkflow(
+            new Agentflow { Id = Guid.CreateVersion7(), Name = "result-routing" },
+            [
+                new AgentflowNode
+                {
+                    NodeId = "source",
+                    Kind = AgentflowNodeKind.Agent,
+                    RoutingStrategy = routingStrategy,
+                },
+                new AgentflowNode { NodeId = "first", Kind = AgentflowNodeKind.Output },
+                new AgentflowNode { NodeId = "second", Kind = AgentflowNodeKind.Output },
+                new AgentflowNode { NodeId = "unmatched", Kind = AgentflowNodeKind.Output },
+            ],
+            [
+                Edge("first", "source", "first", [new("contains", "checking data", ""), new("minMessages", "2", "")]),
+                Edge("second", "source", "second", [new("result", "ok", "status")], switchCaseOrder: 1),
+                Edge("unmatched", "source", "unmatched", [new("contains", "missing", "")], switchCaseOrder: 2),
+            ],
+            new Dictionary<string, AIAgent>
+            {
+                ["source"] = CreateMessageWorkflowAgent(_ =>
+                    [new(ChatRole.Assistant, "checking data") { MessageId = "process" }, result]
+                ),
+            }
+        );
+        Assert.NotNull(workflow);
+
+        var events = await ExecuteAsync(workflow, "start");
+
+        Assert.DoesNotContain(events, evt => evt is WorkflowErrorEvent);
+        var deliveries = events
+            .OfType<ExecutorInvokedEvent>()
+            .Where(evt => evt.ExecutorId is "first" or "second" or "unmatched" && evt.Data is List<ChatMessage>)
+            .ToDictionary(evt => evt.ExecutorId, evt => Assert.IsType<List<ChatMessage>>(evt.Data));
+        Assert.Equal(selectsSecond ? ["first", "second"] : new[] { "first" }, deliveries.Keys.Order());
+        foreach (var batch in deliveries.Values)
+        {
+            var received = Assert.Single(batch);
+            Assert.Equal(result.MessageId, received.MessageId);
+            Assert.Equal(result.Text, received.Text);
+            Assert.Equal("json", received.AdditionalProperties![AgwMessageClassifier.ResultFormatKey]);
+            Assert.Equal("source", received.AdditionalProperties[AgwMessageClassifier.NodePathKey]);
+        }
     }
 
     [Fact]
@@ -727,6 +911,161 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         Assert.Equal(2, events.Count(evt => HasTurnTokenInput(evt, "lower")));
         Assert.Single(events, evt => HasChatInput(evt, "output"));
         Assert.DoesNotContain(events, evt => evt is WorkflowErrorEvent);
+    }
+
+    [Fact]
+    public async Task Compile_CyclicBarrierAfterResult_ReusesInputAndForwardsOnlyCurrentTurn()
+    {
+        var (agentflow, nodes, edges) = CreateCyclicBarrierFlow();
+        nodes.Single(node => node.NodeId == "upper").Kind = AgentflowNodeKind.Agent;
+        var feedbackInputs = new List<List<ChatMessage>>();
+        var workflow = CompileWorkflow(
+            agentflow,
+            nodes,
+            edges,
+            new Dictionary<string, AIAgent>
+            {
+                ["upper"] = CreateMessageWorkflowAgent(input =>
+                {
+                    feedbackInputs.Add(input);
+                    return input.Any(message => message.Text == "retry")
+                        ? [new(ChatRole.Assistant, "second answer") { MessageId = "second" }]
+                        :
+                        [
+                            new(ChatRole.Assistant, "first process"),
+                            AgentTurnSummaryService.CreateResultMessage("first result"),
+                        ];
+                }),
+            }
+        );
+        Assert.NotNull(workflow);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var run = await InProcessExecution.RunStreamingAsync(
+            workflow,
+            new List<ChatMessage> { new(ChatRole.User, "original input") },
+            cancellationToken: cancellationToken
+        );
+        await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
+
+        var barrierInputs = new List<List<ChatMessage>>();
+        await foreach (var evt in run.WatchStreamAsync(cancellationToken))
+        {
+            Assert.IsNotType<WorkflowErrorEvent>(evt);
+            if (evt is RequestInfoEvent request)
+            {
+                Assert.True(request.Request.TryGetDataAs<List<ChatMessage>>(out var messages));
+                barrierInputs.Add(messages);
+                Assert.InRange(barrierInputs.Count, 1, 2);
+                await run.SendResponseAsync(
+                    CreateHumanGateResponse(request.Request, barrierInputs.Count == 1 ? "retry" : "done")
+                );
+            }
+        }
+
+        Assert.Collection(
+            barrierInputs,
+            first => Assert.Equal(["original input", "first result"], first.Select(message => message.Text)),
+            second => Assert.Equal(["original input", "second answer"], second.Select(message => message.Text))
+        );
+        Assert.Equal(2, feedbackInputs.Count);
+        Assert.Contains(
+            feedbackInputs[1],
+            message => message.Text == AgentflowMessageTransforms.FeedbackLoopInstruction
+        );
+        Assert.Contains(feedbackInputs[1], message => message.Role == ChatRole.User && message.Text == "first result");
+    }
+
+    [Fact]
+    public async Task Compile_NestedWorkflowResult_MatchesInnerPathAndPreservesItsTerminalBatchAtOuterEdge()
+    {
+        List<ChatMessage>? terminalInput = null;
+        var child = CompileWorkflow(
+            new Agentflow { Id = Guid.CreateVersion7(), Name = "child" },
+            [
+                new AgentflowNode { NodeId = "source", Kind = AgentflowNodeKind.Agent },
+                new AgentflowNode { NodeId = "terminal", Kind = AgentflowNodeKind.Agent },
+            ],
+            [Edge("source-terminal", "source", "terminal")],
+            new Dictionary<string, AIAgent>
+            {
+                ["source"] = CreateMessageWorkflowAgent(_ =>
+                    [
+                        new(ChatRole.Assistant, "inner source process"),
+                        AgentTurnSummaryService.CreateResultMessage("inner source result"),
+                    ]
+                ),
+                ["terminal"] = CreateMessageWorkflowAgent(input =>
+                {
+                    terminalInput = input;
+                    return
+                    [
+                        new(ChatRole.Assistant, "inner terminal process"),
+                        AgentTurnSummaryService.CreateResultMessage("inner terminal result"),
+                    ];
+                }),
+            }
+        );
+        Assert.NotNull(child);
+        var workflow = CompileWorkflow(
+            new Agentflow { Id = Guid.CreateVersion7(), Name = "outer" },
+            [
+                new AgentflowNode { NodeId = "wrapper", Kind = AgentflowNodeKind.WorkflowAsAgent },
+                new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
+            ],
+            [Edge("wrapper-output", "wrapper", "output")],
+            new Dictionary<string, AIAgent>
+            {
+                ["wrapper"] = child.AsAIAgent(executionEnvironment: InProcessExecution.Lockstep),
+            }
+        );
+        Assert.NotNull(workflow);
+
+        var events = await ExecuteAsync(workflow, "start");
+
+        Assert.DoesNotContain(events, evt => evt is WorkflowErrorEvent);
+        Assert.NotNull(terminalInput);
+        var input = Assert.Single(terminalInput);
+        Assert.Equal(ChatRole.User, input.Role);
+        Assert.Equal("inner source result", input.Text);
+        var output = Assert.Single(
+            events.OfType<WorkflowOutputEvent>().Select(evt => evt.Data).OfType<List<ChatMessage>>()
+        );
+        Assert.Contains(output, message => message.Text == "inner terminal process");
+        Assert.Contains(
+            output,
+            message =>
+                message.Text == "inner terminal result"
+                && message.AdditionalProperties?.GetValueOrDefault(AgwMessageClassifier.NodePathKey)?.ToString()
+                    == "wrapper/terminal"
+        );
+    }
+
+    [Fact]
+    public async Task Compile_ImplicitOutputWithResult_ReturnsCompleteTerminalBatch()
+    {
+        var workflow = CompileWorkflow(
+            new Agentflow { Id = Guid.CreateVersion7(), Name = "implicit-output" },
+            [new AgentflowNode { NodeId = "terminal", Kind = AgentflowNodeKind.Agent }],
+            [],
+            new Dictionary<string, AIAgent>
+            {
+                ["terminal"] = CreateMessageWorkflowAgent(_ =>
+                    [
+                        new(ChatRole.Assistant, "terminal process"),
+                        AgentTurnSummaryService.CreateResultMessage("terminal result"),
+                    ]
+                ),
+            }
+        );
+        Assert.NotNull(workflow);
+
+        var events = await ExecuteAsync(workflow, "start");
+
+        var output = Assert.Single(
+            events.OfType<WorkflowOutputEvent>().Select(evt => evt.Data).OfType<List<ChatMessage>>()
+        );
+        Assert.Equal(["terminal process", "terminal result"], output.Select(message => message.Text));
+        Assert.Equal("terminal", output[1].AdditionalProperties![AgwMessageClassifier.NodePathKey]?.ToString());
     }
 
     [Fact]
@@ -1966,6 +2305,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "tool-approval-flow" };
         var worker = new ApprovalRequestAgent();
         var reviewerClient = new CapturingChatClient("reviewed");
+        var summaryService = new RecordingSummaryService();
         var nodes = new[]
         {
             new AgentflowNode
@@ -1990,6 +2330,11 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             {
                 ["worker"] = worker,
                 ["reviewer"] = CreateAgent("reviewer", "Reviewer", reviewerClient),
+            },
+            summaryContext: new AgentflowSummaryContext(summaryService, Guid.CreateVersion7(), "context-1"),
+            nodeResultOptions: new Dictionary<string, AgentflowNodeResultOptions>
+            {
+                ["worker"] = new(Guid.CreateVersion7(), UseStructuredResult: false),
             }
         );
 
@@ -2014,6 +2359,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             )
             {
                 Assert.Equal(0, reviewerClient.TotalCalls);
+                Assert.Empty(summaryService.Calls);
                 responded = true;
                 await run.SendResponseAsync(
                     request.Request.CreateResponse(approvalRequest.CreateResponse(approved: true))
@@ -2025,7 +2371,15 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         Assert.Equal(2, worker.TotalCalls);
         Assert.Equal(1, reviewerClient.TotalCalls);
         var reviewerInput = Assert.Single(reviewerClient.Messages);
-        Assert.Equal("worker completed", reviewerInput.Text);
+        Assert.Equal("summary", reviewerInput.Text);
+        Assert.Equal(ChatRole.User, reviewerInput.Role);
+        Assert.Equal("worker completed", Assert.Single(summaryService.Calls).Messages[^1].Text);
+        Assert.Contains(
+            events,
+            evt =>
+                evt is AgentResponseUpdateEvent { Data: AgentResponseUpdate update }
+                && update.Text == "worker completed"
+        );
         Assert.DoesNotContain(
             reviewerInput.Contents,
             content => content is ToolApprovalRequestContent or ToolApprovalResponseContent
@@ -2227,6 +2581,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     [InlineData(AgentflowRoutingStrategy.Direct, false, true)]
     [InlineData(AgentflowRoutingStrategy.FanOut, false, false)]
     [InlineData(AgentflowRoutingStrategy.FanOut, false, true)]
+    [InlineData(AgentflowRoutingStrategy.Choice, false, true)]
     [InlineData(AgentflowRoutingStrategy.Direct, true, false)]
     [InlineData(AgentflowRoutingStrategy.Direct, true, true)]
     [InlineData(AgentflowRoutingStrategy.Switch, false, false)]
@@ -2279,7 +2634,11 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             new Dictionary<string, AIAgent> { ["commit"] = CreateAgent("commit", "Commit"), ["push"] = agent },
             sessionScope: null,
             executionTraceContext: null,
-            new AgentflowSummaryContext(summaryService, Guid.CreateVersion7(), "context-1")
+            new AgentflowSummaryContext(summaryService, Guid.CreateVersion7(), "context-1"),
+            nodeResultOptions: new Dictionary<string, AgentflowNodeResultOptions>
+            {
+                ["push"] = new(modelProviderId, UseStructuredResult: false),
+            }
         );
         Assert.NotNull(workflow);
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -2312,22 +2671,28 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             evt is AgentResponseUpdateEvent { Data: AgentResponseUpdate update } && update.Text == "completed"
         );
         Assert.True(completedUpdateIndex >= 0 && completedUpdateIndex < events.IndexOf(outputEvent));
-        var expectedText = new[] { "checking repository", "completed" };
-        Assert.Equal(
-            enableSummary ? [.. expectedText, "summary"] : expectedText,
-            output.Select(message => message.Text).Where(text => !string.IsNullOrEmpty(text))
+        Assert.Contains(
+            events,
+            evt =>
+                evt is AgentResponseUpdateEvent { Data: AgentResponseUpdate update }
+                && update.Text == "checking repository"
         );
+        Assert.Single(
+            output,
+            message =>
+                message.AdditionalProperties?.GetValueOrDefault(AgwMessageClassifier.NodePathKey)?.ToString() == "push"
+        );
+        Assert.Equal(
+            enableSummary ? ["summary", "summary"] : new[] { "summary" },
+            output.Select(message => message.Text)
+        );
+        Assert.Equal(enableSummary ? 2 : 1, summaryService.Calls.Count);
+        Assert.Equal("completed", summaryService.Calls[0].Messages[^1].Text);
         if (enableSummary)
         {
-            var summary = Assert.Single(summaryService.Calls);
-            Assert.Equal(
-                expectedText,
-                summary.Messages.Select(message => message.Text).Where(text => !string.IsNullOrEmpty(text))
-            );
-        }
-        else
-        {
-            Assert.Empty(summaryService.Calls);
+            var summaryInput = Assert.Single(summaryService.Calls[1].Messages);
+            Assert.Equal("summary", summaryInput.Text);
+            Assert.Equal(output[0].MessageId, summaryInput.MessageId);
         }
     }
 
@@ -2442,7 +2807,8 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         AgentflowAgentSessionScope? sessionScope = null,
         AgentflowExecutionTraceContext? executionTraceContext = null,
         AgentflowSummaryContext? summaryContext = null,
-        IReadOnlyList<AgentflowBlockMember>? members = null
+        IReadOnlyList<AgentflowBlockMember>? members = null,
+        IReadOnlyDictionary<string, AgentflowNodeResultOptions>? nodeResultOptions = null
     ) =>
         _compiler
             .Compile(
@@ -2454,7 +2820,8 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                 agents,
                 sessionScope,
                 executionTraceContext,
-                summaryContext
+                summaryContext,
+                nodeResultOptions: nodeResultOptions
             )
             ?.Workflow;
 
@@ -2546,6 +2913,40 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                 [AgwMessageClassifier.ResultFormatKey] = "json",
             },
         };
+
+    private static ChatMessage CreateResultForNode(string nodePath, string text)
+    {
+        var result = AgentTurnSummaryService.CreateResultMessage(text);
+        result.AdditionalProperties![AgwMessageClassifier.NodePathKey] = nodePath;
+        return result;
+    }
+
+    private static AIAgent CreateMessageWorkflowAgent(Func<List<ChatMessage>, List<ChatMessage>> respond)
+    {
+        var executor = new MessageResponseExecutor(respond);
+        return new WorkflowBuilder(executor)
+            .WithOutputFrom(executor)
+            .Build()
+            .AsAIAgent(executionEnvironment: InProcessExecution.Lockstep);
+    }
+
+    private sealed class MessageResponseExecutor(Func<List<ChatMessage>, List<ChatMessage>> respond)
+        : ChatProtocolExecutor("respond", new ChatProtocolExecutorOptions { AutoSendTurnToken = true })
+    {
+        protected override async ValueTask TakeTurnAsync(
+            List<ChatMessage> messages,
+            IWorkflowContext context,
+            bool? emitEvents,
+            CancellationToken cancellationToken = default
+        )
+        {
+            foreach (var message in respond(messages))
+                await context.AddEventAsync(
+                    new AgentResponseUpdateEvent(Id, ToolStateSnapshots.ToUpdate(message)),
+                    cancellationToken
+                );
+        }
+    }
 
     private static AgentflowEdge Edge(
         string id,

@@ -7,6 +7,7 @@ using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.Agentflows.Workflows.Builders;
 using Agw.Agents.Execution.Agents.Sessions;
+using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
 using Agw.Agents.Execution.Summaries;
 using Agw.Shared.Data.Entities.Agentflows;
@@ -266,19 +267,12 @@ public sealed class AgentflowWorkflowCompiler
                     requestPortBindings[node.NodeId] = RequestPort
                         .Create<List<ChatMessage>, List<ChatMessage>>(GetCheckpointRequestPortId(node.NodeId))
                         .BindAsExecutor();
-                    sourceOutputBindings[node.NodeId] = BindChatRoutingBridge(
-                        $"{node.NodeId}.{CheckpointOutputSuffix}"
+                    sourceOutputBindings[node.NodeId] = new ChatRoutingBridgeExecutor(
+                        $"{node.NodeId}.{CheckpointOutputSuffix}",
+                        transform: null
                     );
                 }
-                else if (
-                    node.Kind
-                    is AgentflowNodeKind.Agent
-                        or AgentflowNodeKind.WorkflowAsAgent
-                        or AgentflowNodeKind.ConcurrentBlock
-                        or AgentflowNodeKind.HandoffBlock
-                        or AgentflowNodeKind.GroupChatBlock
-                        or AgentflowNodeKind.MagenticBlock
-                )
+                else if (UsesAgentCompletedOutput(node.Kind))
                 {
                     // Agent 等待外部 Tool 时也会发送部分消息；收到 TurnToken 后才交给下游路由和 Output。
                     sourceOutputBindings[node.NodeId] = BindChatProtocolTransform(
@@ -475,7 +469,12 @@ public sealed class AgentflowWorkflowCompiler
         AddDirectRuntimeEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
         AddMultiRouteEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
         AddSwitchRuntimeEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
-        AddFanInBarrierEdges(builder, edges, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
+        AddFanInBarrierEdges(
+            builder,
+            edges,
+            new FanInBindings(nodeMap, bindings, sourceOutputBindings),
+            cyclicComponents
+        );
     }
 
     private void AddDirectRuntimeEdges(
@@ -494,10 +493,7 @@ public sealed class AgentflowWorkflowCompiler
         )
         {
             var source = GetSourceBinding(edge.SourceNodeId, bindings, sourceOutputBindings);
-            var bridge = BindChatRoutingBridge(
-                $"{edge.EdgeId}.{RoutingBridgeSuffix}",
-                IsCyclicHumanGateAgentEdge(edge, nodeMap, cyclicComponents)
-            );
+            var bridge = BindEdgeRoutingBridge(edge, nodeMap, cyclicComponents);
             var condition = BuildEdgeCondition(edge, nodeMap[edge.SourceNodeId]);
             if (condition is null)
                 builder.AddEdge(source, bridge, edge.Label ?? edge.EdgeId, idempotent: true);
@@ -568,24 +564,20 @@ public sealed class AgentflowWorkflowCompiler
     private static void AddFanInBarrierEdges(
         WorkflowBuilder builder,
         IReadOnlyList<AgentflowEdge> edges,
-        IReadOnlyDictionary<string, AgentflowNode> nodeMap,
-        IReadOnlyDictionary<string, ExecutorBinding> bindings,
-        IReadOnlyDictionary<string, ExecutorBinding> sourceOutputBindings,
+        FanInBindings bindings,
         IReadOnlyList<HashSet<string>> cyclicComponents
     )
     {
         foreach (var group in edges.Where(edge => edge.IsFanInBarrier).GroupBy(edge => edge.TargetNodeId))
         {
-            AddFanInBarrierGroup(builder, group, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
+            AddFanInBarrierGroup(builder, group, bindings, cyclicComponents);
         }
     }
 
     private static void AddFanInBarrierGroup(
         WorkflowBuilder builder,
         IGrouping<string, AgentflowEdge> group,
-        IReadOnlyDictionary<string, AgentflowNode> nodeMap,
-        IReadOnlyDictionary<string, ExecutorBinding> bindings,
-        IReadOnlyDictionary<string, ExecutorBinding> sourceOutputBindings,
+        FanInBindings bindings,
         IReadOnlyList<HashSet<string>> cyclicComponents
     )
     {
@@ -601,7 +593,7 @@ public sealed class AgentflowWorkflowCompiler
                 : barrierEdges
                     .Where(edge =>
                         !cyclicComponent.Contains(edge.SourceNodeId)
-                        && nodeMap[edge.SourceNodeId].Kind == AgentflowNodeKind.Input
+                        && bindings.Nodes[edge.SourceNodeId].Kind == AgentflowNodeKind.Input
                     )
                     .ToList();
         var repeatedEdges =
@@ -615,11 +607,11 @@ public sealed class AgentflowWorkflowCompiler
             && reusableInputEdges.Count + repeatedEdges.Count == barrierEdges.Count
         )
         {
-            AddLoopBarrierEdges(builder, group.Key, reusableInputEdges, repeatedEdges, bindings, sourceOutputBindings);
+            AddLoopBarrierEdges(builder, group.Key, reusableInputEdges, repeatedEdges, bindings);
             return;
         }
 
-        AddLoopBarrierEdges(builder, group.Key, [], barrierEdges, bindings, sourceOutputBindings);
+        AddLoopBarrierEdges(builder, group.Key, [], barrierEdges, bindings);
     }
 
     private void AddTypedFanOutEdges(
@@ -635,11 +627,7 @@ public sealed class AgentflowWorkflowCompiler
         var orderedEdges = edges.OrderBy(edge => edge.EdgeId, StringComparer.Ordinal).ToList();
         var bridges = orderedEdges.ToDictionary(
             edge => edge.EdgeId,
-            edge =>
-                BindChatRoutingBridge(
-                    $"{edge.EdgeId}.{RoutingBridgeSuffix}",
-                    IsCyclicHumanGateAgentEdge(edge, nodeMap, cyclicComponents)
-                ),
+            edge => BindEdgeRoutingBridge(edge, nodeMap, cyclicComponents),
             StringComparer.Ordinal
         );
         var conditions = orderedEdges.Select(edge => BuildEdgeCondition(edge, nodeMap[sourceNodeId])).ToList();
@@ -680,11 +668,7 @@ public sealed class AgentflowWorkflowCompiler
         var switchEdges = defaultEdge is null ? cases : [.. cases, defaultEdge];
         var bridges = switchEdges.ToDictionary(
             edge => edge.EdgeId,
-            edge =>
-                BindChatRoutingBridge(
-                    $"{edge.EdgeId}.{RoutingBridgeSuffix}",
-                    IsCyclicHumanGateAgentEdge(edge, nodeMap, cyclicComponents)
-                ),
+            edge => BindEdgeRoutingBridge(edge, nodeMap, cyclicComponents),
             StringComparer.Ordinal
         );
 
@@ -741,8 +725,7 @@ public sealed class AgentflowWorkflowCompiler
         string targetNodeId,
         IReadOnlyList<AgentflowEdge> reusableInputEdges,
         IReadOnlyList<AgentflowEdge> repeatedEdges,
-        IReadOnlyDictionary<string, ExecutorBinding> bindings,
-        IReadOnlyDictionary<string, ExecutorBinding> sourceOutputBindings
+        FanInBindings bindings
     )
     {
         var repeatedSourceNodeIds = repeatedEdges.Select(edge => edge.SourceNodeId).ToList();
@@ -757,10 +740,10 @@ public sealed class AgentflowWorkflowCompiler
 
         foreach (var (edge, reuseAcrossIterations) in barrierEdges)
         {
-            var source = GetSourceBinding(edge.SourceNodeId, bindings, sourceOutputBindings);
+            var source = GetSourceBinding(edge.SourceNodeId, bindings.NodeBindings, bindings.SourceOutputBindings);
             var bridge = BindLoopBarrierSource(
                 $"{edge.EdgeId}.{LoopBarrierSourceSuffix}",
-                edge.SourceNodeId,
+                bindings.Nodes[edge.SourceNodeId],
                 reuseAcrossIterations
             );
             var label = edge.Label ?? edge.EdgeId;
@@ -770,16 +753,40 @@ public sealed class AgentflowWorkflowCompiler
 
         var firstEdge = reusableInputEdges.Concat(repeatedEdges).First();
         var targetLabel = firstEdge.Label ?? firstEdge.EdgeId;
-        builder.AddEdge(barrier, bindings[targetNodeId], targetLabel, idempotent: true);
+        builder.AddEdge(barrier, bindings.NodeBindings[targetNodeId], targetLabel, idempotent: true);
     }
 
-    private static ExecutorBinding BindChatRoutingBridge(string id, bool compactHumanFeedback = false)
+    private sealed record FanInBindings(
+        IReadOnlyDictionary<string, AgentflowNode> Nodes,
+        IReadOnlyDictionary<string, ExecutorBinding> NodeBindings,
+        IReadOnlyDictionary<string, ExecutorBinding> SourceOutputBindings
+    );
+
+    private static ExecutorBinding BindEdgeRoutingBridge(
+        AgentflowEdge edge,
+        IReadOnlyDictionary<string, AgentflowNode> nodeMap,
+        IReadOnlyList<HashSet<string>> cyclicComponents
+    )
     {
         return new ChatRoutingBridgeExecutor(
-            id,
-            compactHumanFeedback ? AgentflowMessageTransforms.CreateFeedbackLoopAgentInput : null
+            $"{edge.EdgeId}.{RoutingBridgeSuffix}",
+            IsCyclicHumanGateAgentEdge(edge, nodeMap, cyclicComponents)
+                ? AgentflowMessageTransforms.CreateFeedbackLoopAgentInput
+                : CreateNodeResultSelector(nodeMap[edge.SourceNodeId])
         );
     }
+
+    private static Func<List<ChatMessage>, List<ChatMessage>>? CreateNodeResultSelector(AgentflowNode source) =>
+        UsesAgentCompletedOutput(source.Kind)
+            ? messages =>
+                AgentflowMessageTransforms.SelectNodeResultForHandoff(
+                    messages,
+                    AgentflowNodeScopedAgent.ResolveNodePath(
+                        source.NodeId,
+                        ExecutionScope.Required.Context.Node?.NodePath
+                    )
+                )
+            : null;
 
     private static ExecutorBinding BindCheckpointInput(string id) => new CheckpointInputExecutor(id);
 
@@ -802,13 +809,14 @@ public sealed class AgentflowWorkflowCompiler
         );
     }
 
-    private static ExecutorBinding BindLoopBarrierSource(string id, string sourceNodeId, bool reuseAcrossIterations)
+    private static ExecutorBinding BindLoopBarrierSource(string id, AgentflowNode source, bool reuseAcrossIterations)
     {
+        var selectResult = CreateNodeResultSelector(source);
         Func<List<ChatMessage>, LoopBarrierInput> transform = messages => new LoopBarrierInput
         {
-            SourceNodeId = sourceNodeId,
+            SourceNodeId = source.NodeId,
             ReuseAcrossIterations = reuseAcrossIterations,
-            Messages = messages.ToList(),
+            Messages = (selectResult?.Invoke(messages) ?? messages).ToList(),
         };
         return transform.BindAsExecutor<List<ChatMessage>, LoopBarrierInput>(id, ChatExecutorOptions, threadsafe: true);
     }
@@ -987,6 +995,9 @@ public sealed class AgentflowWorkflowCompiler
     {
         return new ChatTransformExecutor(id, transform);
     }
+
+    private static bool UsesAgentCompletedOutput(AgentflowNodeKind kind) =>
+        kind is AgentflowNodeKind.Agent or AgentflowNodeKind.WorkflowAsAgent || IsBlockNode(kind);
 
     /// <summary>
     /// 判断节点是否属于 Block。

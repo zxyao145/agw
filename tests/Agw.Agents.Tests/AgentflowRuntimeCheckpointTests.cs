@@ -27,11 +27,14 @@ namespace Agw.Agents.Tests;
 
 public partial class AgentflowTurnExecutorTests
 {
-    [Fact]
-    public async Task RunAsync_RealCheckpoint_ResumesAndPersistsNodeSessions()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_RealCheckpoint_ResumesAndPersistsNodeSessions(bool enableSummary)
     {
         await using var database = await RuntimeCheckpointDatabase.CreateAsync();
         var providerState = new RecordingProviderSessionState();
+        var model = new RecordingModelClient();
         var fixture = CreateCharacterizationFixture(
             [
                 AgentflowNodeKind.Agent,
@@ -39,9 +42,11 @@ public partial class AgentflowTurnExecutorTests
                 AgentflowNodeKind.Agent,
                 AgentflowNodeKind.Output,
             ],
+            _ => new TrackingAIAgent(chatClient: model),
             checkpointStore: database.Checkpoints,
             sessionStateStore: database.Sessions,
-            providerSessionState: providerState
+            providerSessionState: providerState,
+            agentSummaryModelProviderId: enableSummary ? Guid.CreateVersion7() : null
         );
         var manifest = await database.SeedAsync(fixture);
         await using var runtime = CreateRuntime(fixture, manifest);
@@ -63,7 +68,13 @@ public partial class AgentflowTurnExecutorTests
         var occurrence = Assert.Single(runtime.CheckpointOccurrenceIds);
         Assert.True(runtime.TryGetCheckpoint(occurrence, out var checkpoint));
         Assert.NotNull(checkpoint);
-        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationShapes(messages));
+        Assert.Equal(
+            enableSummary
+                ? ["input", "done", "result", "agentflow-checkpoint"]
+                : new[] { "input", "done", "agentflow-checkpoint" },
+            ConversationShapes(messages)
+        );
+        Assert.Equal("input", Assert.Single(Assert.Single(model.Requests).Messages).Text);
         await using (var scope = database.Services.CreateAsyncScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
@@ -102,7 +113,17 @@ public partial class AgentflowTurnExecutorTests
             )
         );
 
-        Assert.Equal(["done", "done"], ConversationShapes(resumed));
+        Assert.Equal(
+            enableSummary ? ["result", "done", "result"] : new[] { "done", "done" },
+            ConversationShapes(resumed)
+        );
+        Assert.Equal(2, model.Requests.Count);
+        Assert.Equal(enableSummary ? "summary" : "done", Assert.Single(model.Requests[1].Messages).Text);
+        if (enableSummary)
+        {
+            var input = Assert.Single(resumed, message => message.Role == AiRole.User);
+            Assert.Equal("summary", Assert.Single(input.Contents.OfType<AgwTextContent>()).Content);
+        }
         Assert.Empty(resumedRuntime.CheckpointOccurrenceIds);
         Assert.DoesNotContain(
             providerState.Scopes.Skip(initializedBeforeResume),
@@ -130,10 +151,15 @@ public partial class AgentflowTurnExecutorTests
         Assert.All(fixture.Agents.CreatedAgents, agent => Assert.True(agent.Disposed));
     }
 
-    [Fact]
-    public async Task ExecuteDurableSegmentAsync_CheckpointAndHumanGate_ResumesWithoutReplayingPreviousNodes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteDurableSegmentAsync_CheckpointAndHumanGate_ResumesWithoutReplayingPreviousNodes(
+        bool enableSummary
+    )
     {
         await using var database = await RuntimeCheckpointDatabase.CreateAsync();
+        var model = new RecordingModelClient();
         var fixture = CreateCharacterizationFixture(
             [
                 AgentflowNodeKind.Agent,
@@ -142,7 +168,9 @@ public partial class AgentflowTurnExecutorTests
                 AgentflowNodeKind.Agent,
                 AgentflowNodeKind.Output,
             ],
-            checkpointStore: database.Checkpoints
+            _ => new TrackingAIAgent(chatClient: model),
+            checkpointStore: database.Checkpoints,
+            agentSummaryModelProviderId: enableSummary ? Guid.CreateVersion7() : null
         );
         var manifest = await database.SeedAsync(fixture);
         var sink = new RecordingSegmentSink();
@@ -153,8 +181,15 @@ public partial class AgentflowTurnExecutorTests
             TestContext.Current.CancellationToken
         );
         Assert.Equal(DurableExecutionSegmentStatus.WaitingForHuman, waiting.Status);
-        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationShapes(sink.Messages));
-        var request = Assert.Single(waiting.PendingInteractions);
+        Assert.Equal(
+            enableSummary
+                ? ["input", "done", "result", "agentflow-checkpoint"]
+                : new[] { "input", "done", "agentflow-checkpoint" },
+            ConversationShapes(sink.Messages)
+        );
+        Assert.Equal("input", Assert.Single(Assert.Single(model.Requests).Messages).Text);
+        var request = Assert.IsType<WorkflowGateInteraction>(Assert.Single(waiting.PendingInteractions));
+        Assert.Equal(enableSummary ? "summary" : "done", request.InputPreview);
         var checkpointMessage = sink.Messages.Single(message => MessageShape(message) == "agentflow-checkpoint");
         Assert.Equal("node-1", checkpointMessage.AdditionalProperties!["nodeId"]);
         var beforeResume = sink.Messages.Where(IsTodoEvent).ToArray();
@@ -187,7 +222,17 @@ public partial class AgentflowTurnExecutorTests
             afterResume.Select(TodoPhase)
         );
         Assert.NotEqual(previousRunId, afterResume[1].AdditionalProperties![AgentflowTodoMessages.RunIdKey]);
-        Assert.Equal(["input", "done", "agentflow-checkpoint", "done", "done"], ConversationShapes(sink.Messages));
+        Assert.Equal(
+            enableSummary
+                ? ["input", "done", "result", "agentflow-checkpoint", "result", "done", "result"]
+                : new[] { "input", "done", "agentflow-checkpoint", "done", "done" },
+            ConversationShapes(sink.Messages)
+        );
+        Assert.Equal(2, model.Requests.Count);
+        Assert.Equal(
+            [enableSummary ? "summary" : "done", "accepted"],
+            model.Requests[1].Messages.Select(message => message.Text)
+        );
         Assert.All(fixture.Agents.CreatedAgents, agent => Assert.True(agent.Disposed));
 
         static bool IsTodoEvent(AgwMessage message) =>
