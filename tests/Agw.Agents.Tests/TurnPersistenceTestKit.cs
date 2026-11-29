@@ -13,6 +13,7 @@ using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Runtimes.Durable;
+using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Execution.Turns;
 using Agw.Auth.Application;
 using Agw.Files;
@@ -108,6 +109,7 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
         services.AddSingleton<IDurableExecutionLeases, DurableExecutionLeases>();
         services.AddSingleton(Options.Create(executionOptions));
         services.AddSingleton<TurnBroadcastRegistry>();
+        services.AddSingleton<InProcessTurnRegistry>();
         services.AddSingleton(provider => new ConversationHistoryStore(
             provider.GetRequiredService<IServiceScopeFactory>(),
             Locks,
@@ -149,6 +151,8 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
     public ServiceProvider Services { get; }
 
     public TurnBroadcastRegistry Broadcasts => Services.GetRequiredService<TurnBroadcastRegistry>();
+
+    public InProcessTurnRegistry InProcessTurns => Services.GetRequiredService<InProcessTurnRegistry>();
 
     public DurableExecutionCoordinator Coordinator => Services.GetRequiredService<DurableExecutionCoordinator>();
 
@@ -525,7 +529,8 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
         DurableExecutionCoordinator? durable = null,
         ExecutionPermissionService? permissions = null,
         IExtensionExecutionSelectionResolver? extensionSelectionResolver = null,
-        IExtensionCapabilityCatalog? extensionCapabilityCatalog = null
+        IExtensionCapabilityCatalog? extensionCapabilityCatalog = null,
+        ConversationBroadcastRegistry? conversations = null
     )
     {
         var scope = Services.CreateAsyncScope();
@@ -546,12 +551,14 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
             scope.ServiceProvider.GetRequiredService<ITurnAcceptanceWriter>(),
             scope.ServiceProvider.GetRequiredService<IConversationTurnStore>(),
             Broadcasts,
+            InProcessTurns,
             Clock,
             catalog,
             resolver,
             Options.Create(new AgwTelemetryOptions()),
             permissions,
-            durable
+            durable,
+            conversations
         );
     }
 

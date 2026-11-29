@@ -8,6 +8,7 @@ import {
   getMessageTextContent,
   mergeStreamingMessage,
   mergeStreamingMessages,
+  resetTurnForReplay,
   replaceStreamingScope,
   scopeMessagesByUserTurn,
   scopeStreamingMessage,
@@ -658,4 +659,49 @@ test("a replayed Steer user message keeps its text instead of concatenating it",
       ["steer-1", "use the other file"],
     ],
   );
+});
+
+test("resetTurnForReplay keeps input messages and clears the rest of that turn", () => {
+  const input = scopeStreamingMessage(
+    textMessage({
+      messageId: "input-1",
+      role: "user",
+      author: "$agw",
+      content: "review this change",
+    }),
+    "turn-1",
+  );
+  const assistant = scopeStreamingMessage(
+    textMessage({
+      messageId: "assistant-1",
+      role: "assistant",
+      author: "agent",
+      content: "old output",
+    }),
+    "turn-1",
+  );
+  const steer = scopeStreamingMessage(
+    textMessage({
+      messageId: "steer-1",
+      role: "user",
+      author: null,
+      content: "check the tests too",
+      additionalProperties: { steerId: "steer-1" },
+    }),
+    "turn-1",
+  );
+  const otherTurn = scopeStreamingMessage(
+    textMessage({
+      messageId: "assistant-2",
+      role: "assistant",
+      author: "agent",
+      content: "other turn",
+    }),
+    "turn-2",
+  );
+
+  assert.deepEqual(resetTurnForReplay([input, assistant, steer, otherTurn], "turn-1"), [
+    input,
+    otherTurn,
+  ]);
 });

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Agw.Auth.Contracts;
@@ -34,7 +35,8 @@ public sealed class ConversationTurnStore : IConversationTurnStore
 
     public async Task<ConversationTurnAcceptance> AcceptAsync(
         AcceptConversationTurnRequest request,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? prepareHistory = null
     )
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -66,6 +68,24 @@ public sealed class ConversationTurnStore : IConversationTurnStore
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
         if (conversation.Generation != request.Generation)
             throw new AgwException(ErrorCodes.ConversationSessionConflict);
+
+        var hasActiveTurn = await _dbContext
+            .ProjectConversationTurns.AsNoTracking()
+            .AnyAsync(
+                turn =>
+                    turn.ProjectConversationId == request.ConversationId
+                    && (
+                        turn.Status == ProjectConversationTurnStatus.Accepted
+                        || turn.Status == ProjectConversationTurnStatus.Running
+                    ),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (hasActiveTurn)
+            throw new AgwException(ErrorCodes.ExecutionBusy);
+
+        if (prepareHistory != null)
+            await prepareHistory(cancellationToken).ConfigureAwait(false);
 
         var sequence =
             (
@@ -115,6 +135,55 @@ public sealed class ConversationTurnStore : IConversationTurnStore
             .SingleOrDefaultAsync(item => item.Id == turnId, cancellationToken)
             .ConfigureAwait(false);
         return turn == null ? null : Map(turn);
+    }
+
+    public async Task<IReadOnlyList<ConversationTurnSnapshot>> ListLatestAsync(
+        Guid conversationId,
+        CancellationToken cancellationToken
+    )
+    {
+        var query = _dbContext
+            .ProjectConversationTurns.AsNoTracking()
+            .Where(turn => turn.ProjectConversationId == conversationId);
+        var turns = await query
+            .Where(turn => !query.Any(later => later.FirstSequence > turn.FirstSequence))
+            .OrderBy(turn => turn.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return turns.Select(Map).ToArray();
+    }
+
+    public async Task<IReadOnlyList<ConversationTurnSnapshot>> ListSinceAsync(
+        IReadOnlyCollection<ConversationTurnMark> marks,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(marks);
+        if (marks.Count == 0)
+            return [];
+
+        var compareTimestampsInSql = _dbContext.SupportsDateTimeOffsetComparison;
+        var turns = await _dbContext
+            .ProjectConversationTurns.AsNoTracking()
+            .Where(CreateSincePredicate(marks, compareTimestampsInSql))
+            .OrderBy(turn => turn.FirstSequence)
+            .ThenBy(turn => turn.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (compareTimestampsInSql || marks.All(mark => mark.StartedAfter is null))
+            return turns.Select(Map).ToArray();
+
+        // SQLite 的 DateTimeOffset 保留文本列格式，在读取后比较时间。
+        // SQLite keeps DateTimeOffset in text columns, so compare timestamps after reading the rows.
+        return turns
+            .Where(turn =>
+                marks.Any(mark =>
+                    mark.ConversationId == turn.ProjectConversationId
+                    && (turn.FirstSequence >= mark.FirstSequence || turn.StartedAt > mark.StartedAfter)
+                )
+            )
+            .Select(Map)
+            .ToArray();
     }
 
     public async Task MarkRunningAsync(Guid turnId, CancellationToken cancellationToken)
@@ -263,6 +332,40 @@ public sealed class ConversationTurnStore : IConversationTurnStore
             .ProjectConversationTurns.SingleOrDefaultAsync(turn => turn.Id == turnId, cancellationToken)
             .ConfigureAwait(false)
         ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+
+    private static Expression<Func<ProjectConversationTurn, bool>> CreateSincePredicate(
+        IReadOnlyCollection<ConversationTurnMark> marks,
+        bool compareTimestampsInSql
+    )
+    {
+        var turn = Expression.Parameter(typeof(ProjectConversationTurn), "turn");
+        Expression? predicate = null;
+        foreach (var mark in marks)
+        {
+            var conversationMatches = Expression.Equal(
+                Expression.Property(turn, nameof(ProjectConversationTurn.ProjectConversationId)),
+                Expression.Constant(mark.ConversationId)
+            );
+            Expression positionMatches = Expression.GreaterThanOrEqual(
+                Expression.Property(turn, nameof(ProjectConversationTurn.FirstSequence)),
+                Expression.Constant(mark.FirstSequence)
+            );
+            if (mark.StartedAfter is { } startedAfter)
+                positionMatches = compareTimestampsInSql
+                    ? Expression.OrElse(
+                        positionMatches,
+                        Expression.GreaterThan(
+                            Expression.Property(turn, nameof(ProjectConversationTurn.StartedAt)),
+                            Expression.Constant(startedAfter)
+                        )
+                    )
+                    : Expression.Constant(true);
+            var matches = Expression.AndAlso(conversationMatches, positionMatches);
+            predicate = predicate is null ? matches : Expression.OrElse(predicate, matches);
+        }
+
+        return Expression.Lambda<Func<ProjectConversationTurn, bool>>(predicate!, turn);
+    }
 
     internal static ConversationTurnSnapshot Map(ProjectConversationTurn turn) =>
         new(

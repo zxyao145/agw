@@ -16,11 +16,7 @@ import {
   ChatHttpClient,
   type ChatConnectionIdentity,
 } from "./chat-http-client";
-import {
-  getDurableExecutionStorageKey,
-  type ExecutionAttachmentStore,
-  type ExecutionRuntimeConfig,
-} from "./execution-session";
+import type { ExecutionRuntimeConfig } from "./execution-session";
 
 const scope = { serverId: "server-1", projectId: "project-1", conversationId: "conversation-1" };
 const setting = { projectId: "project-1", conversationId: "conversation-1" };
@@ -72,7 +68,7 @@ async function createHttpClient(
   const client = new ChatHttpClient({
     api: createBearerApiClient({ baseUrl: server.baseUrl, token: "token-1" }),
     identity: () => identity?.() ?? { baseUrl: server.baseUrl, token: "token-1" },
-    execution: () => ({ baseUrl: "https://agw.test", token: "hub-token", attachmentStore: null }),
+    execution: () => ({ baseUrl: "https://agw.test", token: "hub-token" }),
   });
   const events: ChatEvent<AiMessage>[] = [];
   client.subscribe({}, (event) => events.push(event));
@@ -83,9 +79,7 @@ function createExecutionClient(execution?: () => ExecutionRuntimeConfig): ChatHt
   return new ChatHttpClient({
     api: createBearerApiClient({ baseUrl: "https://agw.test", token: "token-1" }),
     identity: () => ({ baseUrl: "https://agw.test", token: "token-1" }),
-    execution:
-      execution ??
-      (() => ({ baseUrl: "https://agw.test", token: "hub-token", attachmentStore: null })),
+    execution: execution ?? (() => ({ baseUrl: "https://agw.test", token: "hub-token" })),
   });
 }
 
@@ -410,7 +404,7 @@ test("HTTP calls made for an extension carry its origin on request, response and
 });
 
 test("an extension session sends its extension id in every SettingCommand, also after a reconnect", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
+  const hubs = replaceExecutionHub(t);
   const client = createExecutionClient();
   const settings: unknown[] = [];
   client.subscribe({ kinds: ["request"], channels: ["execution"] }, (event) => {
@@ -446,7 +440,7 @@ test("an extension session sends its extension id in every SettingCommand, also 
 });
 
 test("a host session never sends an extension id", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   const client = createExecutionClient();
   const settings: Record<string, unknown>[] = [];
   client.subscribe({ kinds: ["request"], channels: ["execution"] }, (event) => {
@@ -472,7 +466,7 @@ test("subscribe rejects an invalid filter", () => {
 });
 
 test("an execution session reports its hub calls as execution events of its scope", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   const client = createExecutionClient();
   const events: ChatEvent<AiMessage>[] = [];
   client.subscribe({ channels: ["execution"] }, (event) => events.push(event));
@@ -481,22 +475,31 @@ test("an execution session reports its hub calls as execution events of its scop
     await session.configure(setting);
 
     assert.deepEqual(hubCalls(events), [
-      "request:GetExecutionProvider",
-      "response:GetExecutionProvider",
       "request:DispatchCommand",
       "response:DispatchCommand",
-      "request:FindInProcessExecution",
-      "response:FindInProcessExecution",
+      "request:SubscribeConversation",
+      "response:SubscribeConversation",
     ]);
     assert.ok(events.every((event) => JSON.stringify(event.scope) === JSON.stringify(scope)));
     assert.ok(events.every((event) => event.origin.kind === "client"));
-    const dispatch = events[2]!;
+    const dispatch = events[0]!;
     assert.ok(dispatch.kind === "request" && dispatch.channel === "execution");
     assert.equal((dispatch.request.args[0] as { type: string }).type, "SettingCommand");
-    const dispatched = events[3]!;
+    const dispatched = events[1]!;
     assert.ok(dispatched.kind === "response" && dispatched.ok);
     assert.equal(dispatched.value, null);
     assert.equal(dispatched.requestId, dispatch.id);
+    const subscribe = events[2]!;
+    assert.ok(subscribe.kind === "request" && subscribe.channel === "execution");
+    assert.deepEqual(subscribe.request.args[0], { resume: null });
+    const subscribed = events[3]!;
+    assert.ok(subscribed.kind === "response" && subscribed.ok);
+    assert.deepEqual(subscribed.value, {
+      activeTurnId: null,
+      throughSequence: 0,
+      pendingInteractionIds: [],
+    });
+    assert.equal(subscribed.requestId, subscribe.id);
   } finally {
     await session.dispose();
   }
@@ -505,7 +508,6 @@ test("an execution session reports its hub calls as execution events of its scop
 test("a failed hub call dispatches an unsuccessful response and the caller gets the error", async (t) => {
   const failure = new Error("hub failed");
   replaceExecutionHub(t, {
-    provider: "InProcess",
     onInvoke: ({ method }) => {
       if (method === "GetAgentflowCheckpoints") throw failure;
     },
@@ -534,7 +536,7 @@ test("a failed hub call dispatches an unsuccessful response and the caller gets 
 });
 
 test("a pushed message reaches the handler first and is dispatched as the server sent it", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const client = createExecutionClient();
   const order: string[] = [];
   client.subscribe({ kinds: ["message"] }, (event) => {
@@ -556,7 +558,7 @@ test("a pushed message reaches the handler first and is dispatched as the server
 });
 
 test("pushed and history messages can be subscribed to separately", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const server = await startApiServer({
     [`GET ${conversationPath}/messages`]: {
       items: [textMessage("history-1")],
@@ -568,7 +570,7 @@ test("pushed and history messages can be subscribed to separately", async (t) =>
   const client = new ChatHttpClient({
     api: createBearerApiClient({ baseUrl: server.baseUrl, token: "token-1" }),
     identity: () => ({ baseUrl: server.baseUrl, token: "token-1" }),
-    execution: () => ({ baseUrl: "https://agw.test", token: "hub-token", attachmentStore: null }),
+    execution: () => ({ baseUrl: "https://agw.test", token: "hub-token" }),
   });
   const received = { live: [] as string[], history: [] as string[], all: [] as string[] };
   const record = (bucket: string[]) => (event: ChatEvent<AiMessage>) => {
@@ -595,7 +597,7 @@ test("pushed and history messages can be subscribed to separately", async (t) =>
 });
 
 test("an extension session carries its origin and connects with the given runtime", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   class ExtensionWebSocket {}
   const client = createExecutionClient();
   const events: ChatEvent<AiMessage>[] = [];
@@ -608,7 +610,6 @@ test("an extension session carries its origin and connects with the given runtim
         baseUrl: "https://extension.test",
         token: "extension-token",
         webSocket: ExtensionWebSocket as unknown as typeof WebSocket,
-        attachmentStore: null,
       },
       origin: { kind: "extension", extensionId: "sample" },
     },
@@ -630,11 +631,10 @@ test("an extension session carries its origin and connects with the given runtim
 });
 
 test("execution events keep the connection identity the session was created with", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   let runtime: ExecutionRuntimeConfig = {
     baseUrl: " https://agw.test/ ",
     token: "hub-token",
-    attachmentStore: null,
   };
   const client = createExecutionClient(() => runtime);
   const connections: ChatConnectionIdentity[] = [];
@@ -642,7 +642,7 @@ test("execution events keep the connection identity the session was created with
     connections.push(connection),
   );
   const session = client.createExecutionSession(scope, { onMessage() {} });
-  runtime = { baseUrl: "https://other.test", token: "other-token", attachmentStore: null };
+  runtime = { baseUrl: "https://other.test", token: "other-token" };
   try {
     await session.configure(setting);
 
@@ -656,10 +656,10 @@ test("execution events keep the connection identity the session was created with
   }
 });
 
-test("a reconnect reports the restored settings and durable subscription", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
+test("a reconnect reports the restored settings and conversation subscription", async (t) => {
+  const hubs = replaceExecutionHub(t);
   const client = createExecutionClient();
-  const commands: string[] = [];
+  const requests: { method: string; args: readonly unknown[] }[] = [];
   const session = client.createExecutionSession(scope, { onMessage() {} });
   try {
     await session.configure(setting);
@@ -671,36 +671,36 @@ test("a reconnect reports the restored settings and durable subscription", async
       input: { messageId: "input-1", author: "$agw", contents: [] },
     });
     client.subscribe({ kinds: ["request"], channels: ["execution"] }, (event) => {
-      if (
-        event.kind === "request" &&
-        event.channel === "execution" &&
-        event.request.method === "DispatchCommand"
-      ) {
-        commands.push((event.request.args[0] as { type: string }).type);
+      if (event.kind === "request" && event.channel === "execution") {
+        requests.push(event.request);
       }
     });
 
     hubs[0]!.reconnect();
-    for (let attempt = 0; attempt < 50 && commands.length < 2; attempt++) {
+    for (let attempt = 0; attempt < 50 && requests.length < 2; attempt++) {
       await new Promise((resolve) => setImmediate(resolve));
     }
 
-    assert.deepEqual(commands, ["SettingCommand", "SubscribeTurnCommand"]);
+    assert.deepEqual(requests, [
+      {
+        method: "DispatchCommand",
+        args: [
+          { type: "SettingCommand", projectId: "project-1", conversationId: "conversation-1" },
+        ],
+      },
+      {
+        method: "SubscribeConversation",
+        args: [{ resume: { turnId: "turn-1", cursor: null } }],
+      },
+    ]);
   } finally {
     await session.dispose();
   }
 });
 
-test("a pushed message whose subscriber throws leaves the durable cursor unconfirmed", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
-  const values = new Map<string, string>();
-  const store: ExecutionAttachmentStore = {
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => void values.set(key, value),
-    removeItem: (key) => void values.delete(key),
-  };
-  const runtime = { baseUrl: "https://agw.test", token: "hub-token", attachmentStore: store };
-  const client = createExecutionClient(() => runtime);
+test("a pushed message whose subscriber throws leaves the conversation cursor unconfirmed", async (t) => {
+  const hubs = replaceExecutionHub(t);
+  const client = createExecutionClient();
   client.subscribe({ sources: ["live"] }, (event) => {
     if (event.kind === "message" && event.message.additionalProperties?.turnSequence === 2) {
       throw new Error("subscriber failed");
@@ -724,8 +724,18 @@ test("a pushed message whose subscriber throws leaves the durable cursor unconfi
 
     assert.throws(() => hubs[0]!.receive(position(2)), /subscriber failed/);
 
-    const attachment = JSON.parse(values.get(getDurableExecutionStorageKey(runtime, setting))!);
-    assert.deepEqual(attachment, { turnId: "turn-1", cursor: "1" });
+    const subscriptions: unknown[] = [];
+    client.subscribe({ kinds: ["request"], channels: ["execution"] }, (event) => {
+      if (event.kind === "request" && event.request.method === "SubscribeConversation") {
+        subscriptions.push(event.request.args[0]);
+      }
+    });
+    hubs[0]!.reconnect();
+    for (let attempt = 0; attempt < 50 && subscriptions.length === 0; attempt++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    assert.deepEqual(subscriptions, [{ resume: { turnId: "turn-1", cursor: "1" } }]);
   } finally {
     await session.dispose();
   }

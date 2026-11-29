@@ -31,6 +31,8 @@ internal sealed record DurableExecutionSnapshot
 
     public Guid StateVersion { get; init; }
 
+    public long LastEventSequence { get; init; }
+
     public DurableAgentflowCheckpoint? Checkpoint { get; init; }
 
     public IReadOnlyList<InteractionRequest> PendingInteractions { get; init; } = [];
@@ -187,11 +189,19 @@ internal sealed class DurableExecutionStore
         Guid turnId,
         string userId,
         CancellationToken cancellationToken
+    ) =>
+        await FindAuthorizedAsync(turnId, userId, cancellationToken).ConfigureAwait(false)
+        ?? throw new AgwException(ErrorCodes.DurableExecutionNotFound);
+
+    internal async Task<DurableExecutionSnapshot?> FindAuthorizedAsync(
+        Guid turnId,
+        string userId,
+        CancellationToken cancellationToken
     )
     {
-        var record =
-            await FindAsync(turnId, userId, tracking: false, cancellationToken).ConfigureAwait(false)
-            ?? throw new AgwException(ErrorCodes.DurableExecutionNotFound);
+        var record = await FindAsync(turnId, userId, tracking: false, cancellationToken).ConfigureAwait(false);
+        if (record is null)
+            return null;
         var snapshot = ToSnapshot(record);
         await EnsureSessionCurrentAsync(snapshot, cancellationToken);
         return snapshot;
@@ -670,6 +680,7 @@ internal sealed class DurableExecutionStore
             Status = record.Status,
             SegmentIndex = record.SegmentIndex,
             StateVersion = record.StateVersion,
+            LastEventSequence = record.LastEventSequence,
             Checkpoint = string.IsNullOrWhiteSpace(record.CheckpointJson)
                 ? null
                 : DurableExecutionJson.DeserializeRequired<DurableAgentflowCheckpoint>(

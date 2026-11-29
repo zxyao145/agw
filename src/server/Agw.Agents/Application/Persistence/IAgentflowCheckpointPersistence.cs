@@ -47,10 +47,10 @@ public interface IAgentflowCheckpointPersistenceSession
     void AddConversationHistory(AgentflowCheckpointHistoryWrite history);
 
     /// <summary>
-    /// 删除边界之后的历史与完全位于边界之后的 Turn，跨越边界的 Turn 把最大序号收回到边界。
-    /// Deletes history after the boundary and turns lying entirely after it; a turn spanning the boundary has its largest sequence pulled back to the boundary.
+    /// 删除边界之后的历史、checkpoint 与 Turn，并更新跨越边界的 Turn 的最大序号。
+    /// Deletes history, checkpoints and turns after the boundary and caps the largest sequence for a turn spanning it.
     /// </summary>
-    Task DeleteConversationHistoryAfterAsync(
+    Task TrimAfterCheckpointAsync(
         Guid conversationId,
         long boundarySequence,
         CancellationToken cancellationToken = default

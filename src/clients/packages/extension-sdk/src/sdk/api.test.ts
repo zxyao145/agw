@@ -112,3 +112,106 @@ test("server.request reaches the Desktop host with method, query, body and abort
   client.close();
   host.close();
 });
+
+test("execution.onMessage subscribes before requesting buffered delivery once", async (t) => {
+  const channel = new MessageChannel();
+  const requests: { method: string; params: unknown }[] = [];
+  const router = new Map<string, Set<(data: unknown) => void>>();
+  let host!: RpcEndpoint;
+  let resolveListen!: () => void;
+  let resolveMessage!: () => void;
+  const listenCalled = new Promise<void>((resolve) => {
+    resolveListen = resolve;
+  });
+  const messageReceived = new Promise<void>((resolve) => {
+    resolveMessage = resolve;
+  });
+  host = new RpcEndpoint(channel.port1 as never, {
+    request: (method, params) => {
+      requests.push({ method, params });
+      if (method === "execution.createSession") {
+        return { sessionId: "session-1", conversationId: "conversation-1", readOnly: false };
+      }
+      if (method === "execution.listen") {
+        host.emit("execution.message", {
+          sessionId: "session-1",
+          message: { messageId: "message-1", role: "assistant", contents: [] },
+        });
+        resolveListen();
+      }
+      return null;
+    },
+  });
+  const client = new RpcEndpoint(channel.port2 as never, {
+    request: () => null,
+    event: (name, data) => {
+      for (const listener of router.get(name) ?? []) listener(data);
+    },
+  });
+  t.after(() => {
+    client.close();
+    host.close();
+  });
+  const api = createExtensionApi(client, welcome, router, "");
+  const session = await api.execution.createSession({ projectId: "project-1" });
+  const received: string[] = [];
+
+  session.onMessage((message) => {
+    received.push(message.messageId);
+    resolveMessage();
+  });
+  session.onMessage((message) => received.push(message.messageId));
+  await Promise.all([listenCalled, messageReceived]);
+  await api.workspace.toggleSidebarView("agw.conversations");
+
+  assert.deepEqual(received, ["message-1", "message-1"]);
+  assert.deepEqual(
+    requests.filter((request) => request.method === "execution.listen"),
+    [{ method: "execution.listen", params: { sessionId: "session-1" } }],
+  );
+});
+
+test("execution.onMessage reports a closed-session listen failure", async (t) => {
+  const channel = new MessageChannel();
+  const requests: { method: string; params: unknown }[] = [];
+  const errors: string[] = [];
+  const router = new Map<string, Set<(data: unknown) => void>>();
+  let resolveLogged!: () => void;
+  const logged = new Promise<void>((resolve) => {
+    resolveLogged = resolve;
+  });
+  const host = new RpcEndpoint(channel.port1 as never, {
+    request: (method, params) => {
+      requests.push({ method, params });
+      if (method === "execution.createSession") {
+        return { sessionId: "session-closed", conversationId: "conversation-1", readOnly: false };
+      }
+      if (method === "execution.listen") throw new Error("The execution session is closed.");
+      if (method === "log.error") resolveLogged();
+      return null;
+    },
+  });
+  const client = new RpcEndpoint(channel.port2 as never, {
+    request: () => null,
+    event: (name, data) => {
+      for (const listener of router.get(name) ?? []) listener(data);
+    },
+  });
+  t.mock.method(console, "error", (message: unknown) => errors.push(String(message)));
+  t.after(() => {
+    client.close();
+    host.close();
+  });
+  const api = createExtensionApi(client, welcome, router, "");
+  const session = await api.execution.createSession({ projectId: "project-1" });
+
+  session.onMessage(() => undefined);
+  await logged;
+  await api.workspace.toggleSidebarView("agw.conversations");
+
+  assert.deepEqual(errors, ["The execution session is closed."]);
+  assert.deepEqual(
+    requests.filter((request) => request.method === "log.error"),
+    [{ method: "log.error", params: { message: "The execution session is closed.", stack: null } }],
+  );
+});

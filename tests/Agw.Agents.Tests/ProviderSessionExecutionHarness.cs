@@ -478,6 +478,7 @@ internal sealed class ProviderSessionExecutionHarness : IAsyncDisposable
             services.GetRequiredService<IAgwFileSystemResolver>(),
             services.GetRequiredService<IProjectWorkspaceAccess>(),
             services.GetRequiredService<TurnBroadcastRegistry>(),
+            services.GetRequiredService<InProcessTurnRegistry>(),
             services.GetRequiredService<IServiceScopeFactory>(),
             wrapGate is null ? gate : wrapGate(gate)
         ).Create(_host.Token);

@@ -25,6 +25,7 @@ public partial class ExecutionCommandHandlerTests
             TestContext.Current.CancellationToken
         );
         await InterruptAndWaitAsync(context);
+        await sink.WaitForFirstTurnFinishedAsync();
 
         var returnedIndex = sink.Messages.FindIndex(message => IsMessageType(message, AgwMessageTypes.SteerReturned));
         var finishedIndex = sink.Messages.FindIndex(AgwMessageClassifier.IsTurnFinished);
@@ -57,6 +58,7 @@ public partial class ExecutionCommandHandlerTests
         Runtimes.HoldTurnOpen = false;
         Runtimes.ReleaseHeldTurns();
         await context.WhenIdleAsync();
+        await sink.WaitForFirstTurnFinishedAsync();
 
         var userMessage = Assert.Single(sink.Messages, message => message.Role == AiRole.User);
         Assert.Equal(steerId.ToString("D"), userMessage.MessageId);
@@ -81,6 +83,7 @@ public partial class ExecutionCommandHandlerTests
         await context.SteerTurnAsync(steer, TestContext.Current.CancellationToken);
         await context.SteerTurnAsync(steer, TestContext.Current.CancellationToken);
         await InterruptAndWaitAsync(context);
+        await sink.WaitForFirstTurnFinishedAsync();
 
         Assert.Single(sink.Messages, message => IsMessageType(message, AgwMessageTypes.SteerReturned));
     }

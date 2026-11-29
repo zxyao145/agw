@@ -50,9 +50,8 @@ public partial class AgentflowTurnExecutorTests
     {
         var fixture = await CreateParallelGateFixtureAsync();
         var sink = new InteractionTestSink();
-        var waiting = 0;
         var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var interactions = new InProcessInteractionSession(sink, pendingCountChanged: count => waiting = count);
+        var interactions = new InProcessInteractionSession(sink);
         sink.OnWrite = (_, _) =>
         {
             if (sink.Messages.Count == 2)
@@ -70,7 +69,7 @@ public partial class AgentflowTurnExecutorTests
             )
         );
         await published.Task.WaitAsync(cancellation.Token);
-        Assert.Equal(2, waiting);
+        Assert.Equal(2, interactions.GetPendingInteractionIds().Count);
         var requests = sink.Messages.Select(InteractionTestData.Read).ToArray();
         Assert.True(
             await interactions.TrySubmitAsync(
@@ -80,7 +79,7 @@ public partial class AgentflowTurnExecutorTests
         );
         if (approvedCount > 0)
         {
-            Assert.Equal(1, waiting);
+            Assert.Single(interactions.GetPendingInteractionIds());
             Assert.True(
                 await interactions.TrySubmitAsync(
                     InteractionTestData.Decision(requests[1], approvedCount == 2),
@@ -89,7 +88,7 @@ public partial class AgentflowTurnExecutorTests
             );
         }
         var messages = await run;
-        Assert.Equal(0, waiting);
+        Assert.Empty(interactions.GetPendingInteractionIds());
         Assert.Equal(
             approvedCount == 2 ? 0 : 1,
             messages.Count(message => MessageShape(message) == "human-gate-rejected")

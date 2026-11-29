@@ -3,35 +3,14 @@ import test from "node:test";
 
 import type { AiMessage } from "@agw/api";
 import { replaceExecutionHub, type TestHubConnection } from "@agw/test-harness";
-import {
-  ExecutionSession,
-  getDurableExecutionStorageKey,
-  type ExecutionAttachmentStore,
-  type ExecutionRuntimeConfig,
-  type ExecutionTrafficObserver,
-} from "./execution-session";
+import { ExecutionSession, type ExecutionTrafficObserver } from "./execution-session";
 
 const setting = { projectId: "project-1", conversationId: "conversation-1" };
+const runtime = { baseUrl: "https://agw.test", token: null };
+const idleSubscription = { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
 
-function createStore(): ExecutionAttachmentStore & { values: Map<string, string> } {
-  const values = new Map<string, string>();
-  return {
-    values,
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => void values.set(key, value),
-    removeItem: (key) => void values.delete(key),
-  };
-}
-
-function createRuntime(attachmentStore: ExecutionAttachmentStore | null): ExecutionRuntimeConfig {
-  return { baseUrl: "https://agw.test", token: null, attachmentStore };
-}
-
-function readAttachment(
-  runtime: ExecutionRuntimeConfig,
-): { turnId: string; cursor: string | null } | null {
-  const value = runtime.attachmentStore?.getItem(getDurableExecutionStorageKey(runtime, setting));
-  return value ? JSON.parse(value) : null;
+function subscriptionRequests(hub: TestHubConnection) {
+  return hub.invocations.filter(({ method }) => method === "SubscribeConversation");
 }
 
 function request(turnId: string) {
@@ -76,6 +55,23 @@ async function waitUntil(condition: () => boolean): Promise<void> {
   assert.ok(condition(), "the condition did not hold in time");
 }
 
+async function reconnect(hub: TestHubConnection) {
+  const requestCount = subscriptionRequests(hub).length;
+  hub.reconnect();
+  await waitUntil(() => subscriptionRequests(hub).length > requestCount);
+  return subscriptionRequests(hub).at(-1)?.args[0];
+}
+
+function replaceActiveHub(t: Parameters<typeof replaceExecutionHub>[0]) {
+  return replaceExecutionHub(t, {
+    onInvoke({ method, args }) {
+      if (method !== "SubscribeConversation") return;
+      const request = args[0] as { resume: { turnId: string } | null };
+      if (request.resume) return { ...idleSubscription, activeTurnId: request.resume.turnId };
+    },
+  });
+}
+
 /** 只记录消息的观察者；failing 中的序号在报告时抛出。An observer that records messages; sequences in failing throw when reported. */
 function createObserver(failing = new Set<number>()) {
   const delivered: number[] = [];
@@ -92,7 +88,6 @@ function createObserver(failing = new Set<number>()) {
 test("a session reports every hub call before sending it and its outcome after it returns", async (t) => {
   const failure = new Error("checkpoints unavailable");
   const hubs = replaceExecutionHub(t, {
-    provider: "InProcess",
     onInvoke: ({ method }) => {
       if (method === "GetAgentflowCheckpoints") throw failure;
     },
@@ -105,29 +100,27 @@ test("a session reports every hub call before sending it and its outcome after i
     },
     message() {},
   };
-  const session = new ExecutionSession({ onMessage() {} }, createRuntime(null), observer);
+  const session = new ExecutionSession({ onMessage() {} }, runtime, observer);
   try {
     await session.configure(setting);
     await assert.rejects(session.listAgentflowCheckpoints("flow-1"), (error) => error === failure);
 
     assert.deepEqual(events, [
-      { request: "GetExecutionProvider", args: [], sent: 0 },
-      { response: "GetExecutionProvider", outcome: { ok: true, value: "InProcess" } },
-      { request: "DispatchCommand", args: [hubs[0]!.invocations[1]!.args[0]], sent: 1 },
+      { request: "DispatchCommand", args: [hubs[0]!.invocations[0]!.args[0]], sent: 0 },
       { response: "DispatchCommand", outcome: { ok: true, value: undefined } },
-      { request: "FindInProcessExecution", args: ["project-1", "conversation-1"], sent: 2 },
-      { response: "FindInProcessExecution", outcome: { ok: true, value: null } },
-      { request: "GetAgentflowCheckpoints", args: ["flow-1"], sent: 3 },
+      { request: "SubscribeConversation", args: [{ resume: null }], sent: 1 },
+      { response: "SubscribeConversation", outcome: { ok: true, value: idleSubscription } },
+      { request: "GetAgentflowCheckpoints", args: ["flow-1"], sent: 2 },
       { response: "GetAgentflowCheckpoints", outcome: { ok: false, error: failure } },
     ]);
-    assert.equal((hubs[0]!.invocations[1]!.args[0] as { type: string }).type, "SettingCommand");
+    assert.equal((hubs[0]!.invocations[0]!.args[0] as { type: string }).type, "SettingCommand");
   } finally {
     await session.dispose();
   }
 });
 
 test("a throwing request observer keeps the hub call from being sent", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const rejection = new Error("observer failed");
   let rejectDispatch = false;
   const observer: ExecutionTrafficObserver = {
@@ -137,7 +130,7 @@ test("a throwing request observer keeps the hub call from being sent", async (t)
     },
     message() {},
   };
-  const session = new ExecutionSession({ onMessage() {} }, createRuntime(null), observer);
+  const session = new ExecutionSession({ onMessage() {} }, runtime, observer);
   try {
     await session.configure(setting);
     const sent = hubs[0]!.invocations.length;
@@ -152,12 +145,12 @@ test("a throwing request observer keeps the hub call from being sent", async (t)
 });
 
 test("pushed messages reach the handlers first and the observer gets the server's message", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const order: string[] = [];
   const observed: AiMessage[] = [];
   const session = new ExecutionSession(
     { onMessage: (message) => order.push(`handler:${message.streamingScopeId}`) },
-    createRuntime(null),
+    runtime,
     {
       request: () => () => undefined,
       message(message) {
@@ -183,40 +176,39 @@ test("pushed messages reach the handlers first and the observer gets the server'
   assert.equal("streamingScopeId" in observed[0]!, false);
 });
 
-test("a durable cursor commits only after the handler and the observer both return", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
-  const runtime = createRuntime(createStore());
-  const seen: (string | null | undefined)[] = [];
-  const session = new ExecutionSession(
-    { onMessage: () => seen.push(readAttachment(runtime)?.cursor) },
-    runtime,
-    { request: () => () => undefined, message: () => seen.push(readAttachment(runtime)?.cursor) },
-  );
+test("a processed position becomes the reconnect cursor with or without an observer", async (t) => {
+  const hubs = replaceActiveHub(t);
+  const seen: string[] = [];
+  const session = new ExecutionSession({ onMessage: () => seen.push("handler") }, runtime, {
+    request: () => () => undefined,
+    message: () => seen.push("observer"),
+  });
   try {
     await session.configure(setting);
     await session.execute(request("turn-1"));
 
     hubs[0]!.receive(turnMessage("turn-1", 1));
 
-    assert.deepEqual(seen, [null, null]);
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: "1" });
+    assert.deepEqual(seen, ["handler", "observer"]);
+    assert.deepEqual(await reconnect(hubs[0]!), { resume: { turnId: "turn-1", cursor: "1" } });
 
     // 没有观察者时，处理函数返回就确认这条消息。Without an observer, the handler returning confirms the message.
-    const otherRuntime = createRuntime(createStore());
-    const handlerOnly = new ExecutionSession({ onMessage() {} }, otherRuntime);
-    await handlerOnly.configure(setting);
-    await handlerOnly.execute(request("turn-2"));
-    hubs.at(-1)!.receive(turnMessage("turn-2", 1));
-    assert.deepEqual(readAttachment(otherRuntime), { turnId: "turn-2", cursor: "1" });
-    await handlerOnly.dispose();
+    const handlerOnly = new ExecutionSession({ onMessage() {} }, runtime);
+    try {
+      await handlerOnly.configure(setting);
+      await handlerOnly.execute(request("turn-2"));
+      hubs[1]!.receive(turnMessage("turn-2", 1));
+      assert.deepEqual(await reconnect(hubs[1]!), { resume: { turnId: "turn-2", cursor: "1" } });
+    } finally {
+      await handlerOnly.dispose();
+    }
   } finally {
     await session.dispose();
   }
 });
 
 test("a failed position holds its cursor and later positions until the replay succeeds", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
-  const runtime = createRuntime(createStore());
+  const hubs = replaceActiveHub(t);
   const { observer, delivered, failing } = createObserver(new Set([3]));
   const handled: number[] = [];
   const session = new ExecutionSession(
@@ -236,32 +228,28 @@ test("a failed position holds its cursor and later positions until the replay su
 
     assert.deepEqual(handled, [1, 2, 3]);
     assert.deepEqual(delivered, [1, 2]);
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: "2" });
     assert.equal(session.hasRunningTurn(), true);
 
     // 自动重连从已确认的位置恢复订阅。The automatic reconnect resubscribes from the confirmed position.
-    hub.reconnect();
-    await waitUntil(() => hub.commands("SubscribeTurnCommand").length === 1);
-    assert.equal(hub.commands("SubscribeTurnCommand")[0]!.cursor, "2");
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "2" } });
 
     // 恢复期间再次失败，位置仍保持不变。Failing again during the replay keeps the position.
     assert.throws(() => hub.receive(turnMessage("turn-1", 3)), /subscriber failed/);
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: "2" });
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "2" } });
 
     failing.clear();
     hub.receive(turnMessage("turn-1", 3));
     hub.receive(turnMessage("turn-1", 4));
 
     assert.deepEqual(delivered, [1, 2, 3, 4]);
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: "4" });
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "4" } });
   } finally {
     await session.dispose();
   }
 });
 
-test("a manual reconnect and a reloaded session resubscribe from the confirmed position", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
-  const runtime = createRuntime(createStore());
+test("a manual reconnect resumes the confirmed position and a new session starts without a cursor", async (t) => {
+  const hubs = replaceActiveHub(t);
   const { observer } = createObserver(new Set([2]));
   const session = new ExecutionSession({ onMessage() {} }, runtime, observer);
   const reloaded = new ExecutionSession({ onMessage() {} }, runtime);
@@ -276,8 +264,10 @@ test("a manual reconnect and a reloaded session resubscribe from the confirmed p
     await session.retryConnection();
     await reloaded.configure(setting);
 
-    assert.equal(hub.commands("SubscribeTurnCommand")[0]!.cursor, "1");
-    assert.equal(hubs[1]!.commands("SubscribeTurnCommand")[0]!.cursor, "1");
+    assert.deepEqual(subscriptionRequests(hub).at(-1)?.args[0], {
+      resume: { turnId: "turn-1", cursor: "1" },
+    });
+    assert.deepEqual(subscriptionRequests(hubs[1]!)[0]?.args[0], { resume: null });
   } finally {
     await session.dispose();
     await reloaded.dispose();
@@ -285,8 +275,7 @@ test("a manual reconnect and a reloaded session resubscribe from the confirmed p
 });
 
 test("a turn whose first message fails resubscribes without a cursor", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
-  const runtime = createRuntime(createStore());
+  const hubs = replaceActiveHub(t);
   const { observer } = createObserver(new Set([1]));
   const session = new ExecutionSession({ onMessage() {} }, runtime, observer);
   try {
@@ -295,19 +284,14 @@ test("a turn whose first message fails resubscribes without a cursor", async (t)
     const hub = hubs[0]!;
 
     assert.throws(() => hub.receive(turnMessage("turn-1", 1)), /subscriber failed/);
-    hub.reconnect();
-    await waitUntil(() => hub.commands("SubscribeTurnCommand").length === 1);
-
-    assert.equal(hub.commands("SubscribeTurnCommand")[0]!.cursor ?? null, null);
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: null });
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: null } });
   } finally {
     await session.dispose();
   }
 });
 
 test("a handler failure keeps the message from the observer and the cursor in place", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
-  const runtime = createRuntime(createStore());
+  const hubs = replaceActiveHub(t);
   const { observer, delivered } = createObserver();
   let failHandler = true;
   const session = new ExecutionSession(
@@ -328,22 +312,18 @@ test("a handler failure keeps the message from the observer and the cursor in pl
     assert.throws(() => hub.receive(turnMessage("turn-1", 2)), /handler failed/);
 
     assert.deepEqual(delivered, [1]);
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: "1" });
-    hub.reconnect();
-    await waitUntil(() => hub.commands("SubscribeTurnCommand").length === 1);
-    assert.equal(hub.commands("SubscribeTurnCommand")[0]!.cursor, "1");
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "1" } });
     failHandler = false;
     hub.receive(turnMessage("turn-1", 2));
     assert.deepEqual(delivered, [1, 2]);
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: "2" });
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "2" } });
   } finally {
     await session.dispose();
   }
 });
 
-test("a failed finish keeps the attachment, the running turn and its waiters until the replay succeeds", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
-  const runtime = createRuntime(createStore());
+test("a failed finish keeps the running turn and its waiters until the replay succeeds", async (t) => {
+  const hubs = replaceActiveHub(t);
   const { observer, failing } = createObserver(new Set([3]));
   const session = new ExecutionSession({ onMessage() {} }, runtime, observer);
   try {
@@ -365,22 +345,17 @@ test("a failed finish keeps the attachment, the running turn and its waiters unt
       additionalProperties: { type: "agw-turn-finished" },
     });
 
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: "2" });
     assert.equal(session.hasRunningTurn(), true);
     assert.equal(stopped, false);
     await assert.rejects(session.execute(request("turn-2")), /already has a running task/);
 
-    hub.reconnect();
-    await waitUntil(() => hub.commands("SubscribeTurnCommand").length === 1);
-    assert.equal(hub.commands("SubscribeTurnCommand")[0]!.cursor, "2");
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "2" } });
     assert.throws(() => hub.receive(turnFinished("turn-1", 3)), /subscriber failed/);
-    assert.deepEqual(readAttachment(runtime), { turnId: "turn-1", cursor: "2" });
 
     failing.clear();
     hub.receive(turnFinished("turn-1", 3));
     await stopping;
 
-    assert.equal(readAttachment(runtime), null);
     assert.equal(session.hasRunningTurn(), false);
     assert.equal(stopped, true);
   } finally {
@@ -389,15 +364,7 @@ test("a failed finish keeps the attachment, the running turn and its waiters unt
 });
 
 test("a failed finish is cleared when the server confirms the execution no longer exists", async (t) => {
-  const hubs = replaceExecutionHub(t, {
-    provider: "Distributed",
-    onInvoke: ({ args }) => {
-      if ((args[0] as { type?: string } | undefined)?.type === "SubscribeTurnCommand") {
-        throw new Error("HubException: 4040011: Durable execution was not found.");
-      }
-    },
-  });
-  const runtime = createRuntime(createStore());
+  const hubs = replaceExecutionHub(t);
   const { observer } = createObserver(new Set([2]));
   const session = new ExecutionSession({ onMessage() {} }, runtime, observer);
   try {
@@ -407,10 +374,8 @@ test("a failed finish is cleared when the server confirms the execution no longe
     hub.receive(turnMessage("turn-1", 1));
     assert.throws(() => hub.receive(turnFinished("turn-1", 2)), /subscriber failed/);
 
-    hub.reconnect();
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "1" } });
     await waitUntil(() => !session.hasRunningTurn());
-
-    assert.equal(readAttachment(runtime), null);
   } finally {
     await session.dispose();
   }

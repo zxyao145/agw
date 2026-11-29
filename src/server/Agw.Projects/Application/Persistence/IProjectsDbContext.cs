@@ -6,6 +6,8 @@ namespace Agw.Projects.Application.Persistence;
 
 public interface IProjectsDbContext : IModuleDbContext
 {
+    bool SupportsDateTimeOffsetComparison => false;
+
     Task<int> SaveConversationChangesAsync(
         Guid conversationId,
         int expectedGeneration,

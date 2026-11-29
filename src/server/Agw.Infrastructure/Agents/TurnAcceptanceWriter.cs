@@ -154,7 +154,15 @@ public sealed class TurnAcceptanceWriter : ITurnAcceptanceWriter
                 .ConfigureAwait(false);
         }
 
-        var acceptance = await scopedServices.Turns.AcceptAsync(acceptedTurn, cancellationToken).ConfigureAwait(false);
+        var acceptance = await scopedServices
+            .Turns.AcceptAsync(
+                acceptedTurn,
+                cancellationToken,
+                write.InProcessCheckpointOccurrenceId is { } occurrenceId
+                    ? token => TrimInProcessCheckpointAsync(scopedServices.ServiceProvider, turn, occurrenceId, token)
+                    : null
+            )
+            .ConfigureAwait(false);
         var durable = await RegisterDurableAsync(
                 scopedServices.DbContext,
                 turn,
@@ -165,6 +173,38 @@ public sealed class TurnAcceptanceWriter : ITurnAcceptanceWriter
             )
             .ConfigureAwait(false);
         return new TurnAcceptanceResult(acceptance.Turn, acceptance.Created, durable);
+    }
+
+    private static async Task TrimInProcessCheckpointAsync(
+        IServiceProvider services,
+        AcceptConversationTurnRequest turn,
+        Guid occurrenceId,
+        CancellationToken cancellationToken
+    )
+    {
+        var persistence = services.GetRequiredService<IAgentflowCheckpointPersistence>();
+        var checkpoint = await persistence.FindCheckpointAsync(occurrenceId, cancellationToken).ConfigureAwait(false);
+        if (
+            checkpoint is null
+            || checkpoint.ProjectConversationId != turn.ConversationId
+            || checkpoint.AgentflowId != turn.TargetId
+            || checkpoint.UserId != UserInfoUtil.RequiredUserId
+            || checkpoint.IsDurable
+        )
+            throw new AgwException(ErrorCodes.InvalidParam, "The in-process checkpoint is no longer available.");
+
+        await persistence
+            .ExecuteAsync(
+                async (session, token) =>
+                {
+                    await session
+                        .TrimAfterCheckpointAsync(checkpoint.ProjectConversationId, checkpoint.BoundarySequence, token)
+                        .ConfigureAwait(false);
+                    return new AgentflowCheckpointPersistenceResult<bool>(true, Commit: true);
+                },
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     private static async Task<AgentflowRevisionSnapshot?> ResolveSnapshotAsync(

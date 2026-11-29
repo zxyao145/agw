@@ -891,9 +891,10 @@ export interface ExecutionSessionApi {
   /** 只读对话上以 `ERR_CONVERSATION_READ_ONLY` 失败。Fails with `ERR_CONVERSATION_READ_ONLY` on a read-only conversation. */
   setPermissionMode(mode: PermissionMode): Promise<void>;
   /**
-   * 会话自己的消息，以及这台 Desktop 从其他方（宿主与其他 extension 的会话）收到的该对话实时消息；不包括其他设备上运行的 Turn 与历史消息。
+   * 会话自己的消息，以及这台 Desktop 从其他方（宿主与其他 extension 的会话）收到的该对话实时消息；不包括其他设备上运行的 Turn 与历史消息。首次注册监听函数时开始交付，并按顺序收到配置期间缓存的消息。
    * The session's own messages and the conversation's live messages this Desktop receives from other parties (host and
-   * other extensions' sessions); turns running on other devices and history messages are not included.
+   * other extensions' sessions); turns running on other devices and history messages are not included. Delivery starts
+   * when the first listener is registered, and setup messages are delivered in order.
    */
   onMessage(listener: (message: ExecutionMessage) => void): Disposable;
   onClose(listener: (reason: ExecutionCloseReason) => void): Disposable;

@@ -4,6 +4,7 @@ using Agw.Agents.Definitions.Persistence;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Persistence.Durable;
+using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
@@ -71,19 +72,26 @@ public sealed class DurableExecutionPermissionTests
             (await permissions.GetAsync(AgentRuntimeType.Agentflow, rootId, token)).SupportedPermissionModes
         );
 
+        var sink = persistence.Broadcasts.GetOrCreate(Guid.CreateVersion7(), TurnPersistenceTestKit.UserId);
+        var transport = new ConversationTestTransport(
+            persistence.Services,
+            new DurableTurnOutputSource(persistence.Coordinator)
+        );
         await using var connection = new ExecutionConnectionContext(
             TurnPersistenceTestKit.UserId,
-            persistence.Broadcasts.GetOrCreate(accepted.Request.TurnId, TurnPersistenceTestKit.UserId),
+            sink,
             CancellationToken.None,
             acceptance,
             projectTasks,
             persistence.CreateConversationAccess(),
             inProcessCoordinators: null,
             durableCoordinator: persistence.Coordinator,
-            permissions: permissions
+            permissions: permissions,
+            connectionId: transport.Register(sink),
+            conversations: transport.Conversations
         );
         await connection.ApplySettingsAsync(settings, token);
-        await connection.SubscribeTurnAsync(accepted.Request.TurnId, cursor: null, token);
+        Assert.Equal(accepted.Request.TurnId, (await connection.SubscribeConversationAsync(null, token)).ActiveTurnId);
         var originalSettings = connection.Settings;
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>

@@ -1,4 +1,9 @@
-import type { ExecutionStatusEvent, InteractionResponse } from "@agw/execution-core";
+import type {
+  ConversationSubscription,
+  ExecutionStatusEvent,
+  InteractionResponse,
+  TurnPosition,
+} from "@agw/execution-core";
 import {
   addTokenUsage,
   createUuidV7,
@@ -20,6 +25,7 @@ import {
   getAgentMode,
   getLatestAgentMode,
   getMessageStreamingScopeId,
+  getTurnPosition,
   getTurnFinishedStatus,
   isTurnStartMessage,
   isUserTurnMessage,
@@ -88,6 +94,7 @@ type Listener = () => void;
 export class ConversationController {
   private readonly listeners = new Set<Listener>();
   private readonly pendingInteractions = new Map<string, PendingInteraction>();
+  private readonly pendingInteractionPositions = new Map<string, TurnPosition | null>();
   private options: ConversationControllerOptions;
   private agentResultFormatsKey: string;
   private state: ConversationControllerState;
@@ -260,6 +267,7 @@ export class ConversationController {
       await session.submitHumanResponse({ turnId: request.turnId, response });
       if (this.session === session) {
         this.pendingInteractions.delete(response.interactionId);
+        this.pendingInteractionPositions.delete(response.interactionId);
         this.patch({
           pendingInteraction: Array.from(this.pendingInteractions.values()).at(-1) ?? null,
         });
@@ -320,6 +328,7 @@ export class ConversationController {
       const handlers: ExecutionHubHandlers = {
         onMessage: (message) => this.receive(message),
         onStatus: (status) => this.receiveStatus(status),
+        onInteractionsSynced: (result) => this.onInteractionsSynced(result),
         onError: (error) => this.fail(error),
         onClose: (error) => {
           this.patch({ isExecuting: false, reconnectState: null });
@@ -375,6 +384,7 @@ export class ConversationController {
 
     const interaction = getPendingInteraction(message);
     if (interaction) {
+      this.pendingInteractionPositions.set(interaction.interactionId, getTurnPosition(message));
       this.patch({
         pendingInteraction: {
           ...interaction,
@@ -456,6 +466,26 @@ export class ConversationController {
     };
   }
 
+  private onInteractionsSynced(result: ConversationSubscription): void {
+    const pendingIds = new Set(result.pendingInteractionIds);
+    const isExecuting = this.session?.hasRunningTurn() ?? result.activeTurnId !== null;
+    for (const [interactionId, position] of this.pendingInteractionPositions) {
+      if (
+        (result.activeTurnId === null && !isExecuting) ||
+        (position?.turnId === result.activeTurnId &&
+          position.turnSequence <= result.throughSequence &&
+          !pendingIds.has(interactionId))
+      ) {
+        this.pendingInteractions.delete(interactionId);
+        this.pendingInteractionPositions.delete(interactionId);
+      }
+    }
+    this.patch({
+      pendingInteraction: Array.from(this.pendingInteractions.values()).at(-1) ?? null,
+      isExecuting,
+    });
+  }
+
   private patch(patch: Partial<ConversationControllerState>): void {
     if (this.disposed) return;
     if (patch.pendingInteraction) {
@@ -465,6 +495,7 @@ export class ConversationController {
       );
     } else if (patch.pendingInteraction === null) {
       this.pendingInteractions.clear();
+      this.pendingInteractionPositions.clear();
     }
     this.state = { ...this.state, ...patch };
     this.rebuildItems();

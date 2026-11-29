@@ -10,9 +10,11 @@ using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Runtimes.InProcess;
+using Agw.Agents.Execution.Turns;
 using Agw.Files;
 using Agw.Files.Abstracts;
 using Agw.Infrastructure.Data;
+using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Providers.Contracts;
 using Agw.Providers.Contracts.References;
@@ -451,6 +453,7 @@ public sealed class RuntimeDefinitionRefreshTests
                 _services.GetRequiredService<IProjectWorkspaceAccess>(),
                 conversationGate: null,
                 _persistence.Broadcasts,
+                _persistence.InProcessTurns,
                 _persistence.Services.GetRequiredService<IServiceScopeFactory>(),
                 TestContext.Current.CancellationToken
             );
@@ -475,16 +478,31 @@ public sealed class RuntimeDefinitionRefreshTests
         public async Task<AgentRuntime> RunTurnAsync()
         {
             var turnId = Guid.CreateVersion7();
-            var receipt = await Coordinator.StartAsync(
-                await _persistence!.RegisterTurnAsync(
-                    Request with
-                    {
-                        TurnId = turnId,
-                        Envelope = Request.Envelope with { TurnId = turnId },
-                    }
-                ),
-                TestContext.Current.CancellationToken
+            var request = await _persistence!.RegisterTurnAsync(
+                Request with
+                {
+                    TurnId = turnId,
+                    Envelope = Request.Envelope with { TurnId = turnId },
+                }
             );
+            var cancellationToken = TestContext.Current.CancellationToken;
+            ExecutionReceipt receipt;
+            try
+            {
+                receipt = await Coordinator.StartAsync(request, cancellationToken);
+            }
+            catch (AgwException error)
+            {
+                using var user = TurnPersistenceTestKit.EnterUser(request.UserId);
+                var scopes = _persistence.Services.GetRequiredService<IServiceScopeFactory>();
+                await new TurnRecord(scopes, turnId, request.InputMessageId, writeGuard: null).FinishAsync(
+                    ConversationTurnStatus.Failed,
+                    stepCount: 0,
+                    error.Code.ToString(),
+                    cancellationToken
+                );
+                throw;
+            }
             Assert.True(receipt.Accepted);
             var host = Host;
             await host.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

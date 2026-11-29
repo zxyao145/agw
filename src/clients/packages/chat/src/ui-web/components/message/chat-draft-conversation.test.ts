@@ -5,8 +5,9 @@ import {
   setupDomEnvironment,
   replaceExecutionHub,
   startApiServer,
+  type TestHubOptions,
 } from "@agw/test-harness";
-import { configureApiRuntime, getApiRuntime } from "@agw/api";
+import { configureApiRuntime, getApiRuntime, type AiMessage } from "@agw/api";
 import {
   configureExecutionRuntime,
   getExecutionRuntime,
@@ -22,7 +23,7 @@ const { QueryClient, QueryClientProvider } = await import("@agw/components/query
 const id = "0196f3a4-1c2d-7e8f-9a0b-0000000000a1";
 const scope = { serverId: "browser", projectId: "project-a" };
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, hubOptions: TestHubOptions = {}) {
   const server = await startApiServer({
     "GET /api/agents/permission-capabilities": { supportedPermissionModes: ["fullAccess"] },
     "GET /api/agents/input-capabilities": { supportsSteer: false },
@@ -34,8 +35,8 @@ async function fixture(t: TestContext) {
   const previousApi = getApiRuntime(),
     previousExecution = getExecutionRuntime();
   configureApiRuntime({ baseUrl: server.baseUrl, token: null });
-  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null, attachmentStore: null });
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null });
+  const hubs = replaceExecutionHub(t, hubOptions);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   t.after(async () => {
     await executionSessionManager.discard({ ...scope, conversationId: id });
@@ -70,12 +71,107 @@ async function fixture(t: TestContext) {
   async function send() {
     fireEvent.change(screen.getByRole("combobox", { name: "" }), { target: { value: "hello" } });
     const button = screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement;
-    await waitFor(() => assert.equal(button.disabled, false));
+    await waitFor(() => assert.equal(button.disabled, false), { timeout: 5_000 });
     fireEvent.click(button);
     await waitFor(() => assert.equal(hubs[0]?.commands("ExecCommand").length, 1));
     return hubs[0]!.commands("ExecCommand")[0]!;
   }
   return { chat, send, hubs };
+}
+
+async function configureConversationSession() {
+  const handle = executionSessionManager.attach(
+    { ...scope, conversationId: id },
+    { onMessage: () => undefined },
+  );
+  await handle.configure({
+    projectId: scope.projectId,
+    conversationId: id,
+    permissionMode: "fullAccess",
+  });
+}
+
+function replayHistory(turnId: string): AiMessage[] {
+  return [
+    {
+      messageId: "turn-input",
+      author: "$agw",
+      role: "user",
+      contents: [{ type: "TextContent", content: "Saved question" }],
+      additionalProperties: { turnId },
+    },
+    {
+      messageId: "answer",
+      author: "agent",
+      role: "assistant",
+      contents: [{ type: "TextContent", content: "Stored answer" }],
+      additionalProperties: { type: "result", turnId },
+    },
+  ];
+}
+
+function replayMessages(turnId: string): [AiMessage, AiMessage] {
+  return [
+    {
+      messageId: `start-${turnId}`,
+      author: "$agw",
+      role: "system",
+      contents: [],
+      streamingScopeId: turnId,
+      additionalProperties: {
+        type: "agw-turn-start",
+        conversationId: id,
+        turnId,
+        turnSequence: 1,
+        agentId: "agent-1",
+        agentType: "agent",
+      },
+    },
+    {
+      messageId: "answer",
+      author: "agent",
+      role: "assistant",
+      contents: [{ type: "TextContent", content: "Replayed answer" }],
+      streamingScopeId: turnId,
+      additionalProperties: { type: "result", conversationId: id, turnId, turnSequence: 2 },
+    },
+  ];
+}
+
+function interactionMessage(turnId: string, turnSequence: number, messageId: string): AiMessage {
+  return {
+    messageId,
+    author: "Agw",
+    role: "system",
+    contents: [{ type: "TextContent", content: "Input needed" }],
+    additionalProperties: {
+      type: "interaction-request",
+      turnId,
+      conversationId: id,
+      turnSequence,
+      streamingScopeId: turnId,
+      interaction: {
+        kind: "user-input",
+        interactionId: `interaction-${messageId}`,
+        source: { toolName: "ask_user_question", callId: "call-1" },
+        prompt: "Choose before continuing.",
+        inputKind: "questions",
+        payload: {
+          questions: [
+            {
+              question: "Which database?",
+              header: "Database",
+              multiSelect: false,
+              options: [
+                { label: "PostgreSQL", description: "Use the production database." },
+                { label: "SQLite", description: "Use a local database." },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  };
 }
 
 test("a draft's first send uses newConversationId", async (t) => {
@@ -193,6 +289,168 @@ test("a remounted draft attaches to its running session and reports acceptance",
   });
   assert.equal(hubs.length, 1);
   second.unmount();
+});
+
+test("a replay replaces same-turn history when history is already loaded", async (t) => {
+  const { chat, hubs } = await fixture(t);
+  await configureConversationSession();
+  const turnId = "turn-history-first";
+  const view = render(
+    chat({
+      conversationId: id,
+      keepLiveDuringRecovery: true,
+      sessionSeed: {
+        revision: 1,
+        conversationId: id,
+        messages: replayHistory(turnId),
+        historyTurns: [],
+        olderMessagesCursor: null,
+        hasOlderMessages: false,
+        agentMode: null,
+      },
+    }),
+  );
+  const [start, answer] = replayMessages(turnId);
+
+  await act(async () => {
+    hubs[0]!.receive(start);
+    hubs[0]!.receive(answer);
+  });
+
+  await waitFor(() => {
+    const text = view.container.textContent ?? "";
+    assert.match(text, /Saved question/);
+    assert.match(text, /Replayed answer/);
+    assert.doesNotMatch(text, /Stored answer/);
+  });
+  view.unmount();
+});
+
+test("a replay replaces same-turn history when history loads later", async (t) => {
+  const { chat, hubs } = await fixture(t);
+  await configureConversationSession();
+  const turnId = "turn-history-later";
+  const view = render(
+    chat({
+      conversationId: id,
+      keepLiveDuringRecovery: true,
+      sessionSeed: {
+        revision: 0,
+        conversationId: null,
+        messages: [],
+        historyTurns: [],
+        olderMessagesCursor: null,
+        hasOlderMessages: false,
+        agentMode: null,
+      },
+    }),
+  );
+  const [start, answer] = replayMessages(turnId);
+
+  await act(async () => {
+    hubs[0]!.receive(start);
+    hubs[0]!.receive(answer);
+  });
+  view.rerender(
+    chat({
+      conversationId: id,
+      keepLiveDuringRecovery: true,
+      sessionSeed: {
+        revision: 1,
+        conversationId: id,
+        messages: replayHistory(turnId),
+        historyTurns: [],
+        olderMessagesCursor: null,
+        hasOlderMessages: false,
+        agentMode: null,
+      },
+    }),
+  );
+
+  await waitFor(() => {
+    const text = view.container.textContent ?? "";
+    assert.match(text, /Saved question/);
+    assert.match(text, /Replayed answer/);
+    assert.doesNotMatch(text, /Stored answer/);
+  });
+  view.unmount();
+});
+
+test("a subscription clears a prompt that is no longer pending", async (t) => {
+  const { chat, hubs } = await fixture(t);
+  await configureConversationSession();
+  const turnId = "turn-interaction-sync";
+  const view = render(
+    chat({
+      conversationId: id,
+      keepLiveDuringRecovery: true,
+      sessionSeed: {
+        revision: 1,
+        conversationId: id,
+        messages: [],
+        historyTurns: [],
+        olderMessagesCursor: null,
+        hasOlderMessages: false,
+        agentMode: null,
+      },
+    }),
+  );
+
+  await act(async () => {
+    hubs[0]!.receive(replayMessages(turnId)[0]);
+    hubs[0]!.receive(interactionMessage(turnId, 2, "interaction-message"));
+  });
+  await waitFor(() => assert.match(view.container.textContent ?? "", /Choose before continuing/));
+
+  act(() => hubs[0]!.reconnect());
+  await waitFor(() => {
+    assert.equal(
+      hubs[0]!.invocations.filter((invocation) => invocation.method === "SubscribeConversation")
+        .length,
+      2,
+    );
+    assert.doesNotMatch(view.container.textContent ?? "", /Choose before continuing/);
+  });
+  view.unmount();
+});
+
+test("a subscription preserves a newer turn's prompt while syncing an older turn", async (t) => {
+  let subscriptions = 0;
+  const { chat, hubs } = await fixture(t, {
+    onInvoke: (invocation, connection) => {
+      if (invocation.method !== "SubscribeConversation") return;
+      subscriptions++;
+      if (subscriptions !== 2) return;
+      const currentTurnId = "turn-current";
+      connection.receive(replayMessages(currentTurnId)[0]);
+      connection.receive(interactionMessage(currentTurnId, 2, "current-interaction"));
+      return { activeTurnId: "turn-previous", throughSequence: 8, pendingInteractionIds: [] };
+    },
+  });
+  await configureConversationSession();
+  const view = render(
+    chat({
+      conversationId: id,
+      keepLiveDuringRecovery: true,
+      sessionSeed: {
+        revision: 1,
+        conversationId: id,
+        messages: [],
+        historyTurns: [],
+        olderMessagesCursor: null,
+        hasOlderMessages: false,
+        agentMode: null,
+      },
+    }),
+  );
+  await waitFor(() => assert.equal(subscriptions, 1));
+
+  act(() => hubs[0]!.reconnect());
+  await waitFor(() => {
+    assert.equal(subscriptions, 2);
+    assert.match(view.container.textContent ?? "", /Choose before continuing/);
+  });
+  view.unmount();
 });
 
 test("persistInputDraft without draftId throws", async (t) => {

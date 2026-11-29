@@ -1,4 +1,9 @@
-import type { ExecutionStatusEvent, InteractionResponse } from "@agw/execution-core";
+import {
+  getTurnPosition,
+  type ExecutionStatusEvent,
+  type InteractionResponse,
+  type TurnPosition,
+} from "@agw/execution-core";
 import {
   buildChatTargetOptions,
   createUuidV7,
@@ -34,6 +39,7 @@ import {
   isUserTurnMessage,
   markTurnMessage,
   mergeStreamingMessages,
+  resetTurnForReplay,
   scopeMessagesByUserTurn,
   scopeStreamingMessage,
   type AgentMode,
@@ -198,7 +204,6 @@ function NativeWorkspaceSession({
               token: verifiedServer.token,
               withCredentials: false,
               webSocket: globalThis.WebSocket,
-              attachmentStore: null,
             }),
           })
         : null,
@@ -223,12 +228,16 @@ function NativeWorkspaceSession({
   const [isExecuting, setIsExecuting] = React.useState(false);
   const [reconnectState, setReconnectState] = React.useState<ExecutionReconnectState | null>(null);
   const pendingInteractionsRef = React.useRef(new Map<string, PendingInteraction>());
+  const pendingInteractionPositionsRef = React.useRef(new Map<string, TurnPosition | null>());
   const [pendingInteraction, setVisibleInteraction] = React.useState<PendingInteraction | null>(
     null,
   );
   const setPendingInteraction = React.useCallback((interaction: PendingInteraction | null) => {
     if (interaction) pendingInteractionsRef.current.set(interaction.interactionId, interaction);
-    else pendingInteractionsRef.current.clear();
+    else {
+      pendingInteractionsRef.current.clear();
+      pendingInteractionPositionsRef.current.clear();
+    }
     setVisibleInteraction(interaction);
   }, []);
   const [checkpointAvailability, setCheckpointAvailability] = React.useState<
@@ -546,6 +555,10 @@ function NativeWorkspaceSession({
       const interaction = getPendingInteraction(incoming);
       if (interaction) {
         batcherRef.current?.flush(generation);
+        pendingInteractionPositionsRef.current.set(
+          interaction.interactionId,
+          getTurnPosition(incoming),
+        );
         setPendingInteraction({
           ...interaction,
           streamingScopeId:
@@ -556,10 +569,15 @@ function NativeWorkspaceSession({
 
       if (isTurnStartMessage(incoming)) {
         batcherRef.current?.flush(generation);
-        activeStreamingScopeRef.current =
+        const turnId =
           getMessageStreamingScopeId(incoming) ??
+          (typeof incoming.additionalProperties?.turnId === "string"
+            ? incoming.additionalProperties.turnId
+            : null) ??
           activeStreamingScopeRef.current ??
           incoming.messageId;
+        activeStreamingScopeRef.current = turnId;
+        setMessages((current) => resetTurnForReplay(current, turnId));
         setIsExecuting(true);
         // 首轮被受理后草稿对话才保存到服务端，此时成为选中的对话。
         // A draft conversation is saved on the server once its first turn is accepted, and becomes the selected conversation then.
@@ -664,6 +682,29 @@ function NativeWorkspaceSession({
           },
           onStatus: (status) => {
             if (executionSessionRef.current === nextSession) applyExecutionStatus(status);
+          },
+          onInteractionsSynced: (result) => {
+            if (executionSessionRef.current !== nextSession) return;
+            const pendingIds = new Set(result.pendingInteractionIds);
+            const running = nextSession.hasRunningTurn();
+            for (const interactionId of pendingInteractionsRef.current.keys()) {
+              const position = pendingInteractionPositionsRef.current.get(interactionId) ?? null;
+              const reconciled =
+                (result.activeTurnId === null && !running) ||
+                (position?.turnId === result.activeTurnId &&
+                  position.turnSequence <= result.throughSequence);
+              if (!pendingIds.has(interactionId) && reconciled) {
+                pendingInteractionsRef.current.delete(interactionId);
+                pendingInteractionPositionsRef.current.delete(interactionId);
+              }
+            }
+            setVisibleInteraction(
+              Array.from(pendingInteractionsRef.current.values()).at(-1) ?? null,
+            );
+            if (!running) activeStreamingScopeRef.current = null;
+            else if (activeStreamingScopeRef.current === null)
+              activeStreamingScopeRef.current = result.activeTurnId;
+            setIsExecuting(running);
           },
           onClose: () => {
             if (executionSessionRef.current === nextSession) disposeExecutionSession();
@@ -1102,6 +1143,7 @@ function NativeWorkspaceSession({
       if (generation !== executionGenerationRef.current || session !== executionSessionRef.current)
         return;
       pendingInteractionsRef.current.delete(response.interactionId);
+      pendingInteractionPositionsRef.current.delete(response.interactionId);
       setVisibleInteraction(Array.from(pendingInteractionsRef.current.values()).at(-1) ?? null);
     } catch (caught) {
       if (generation === executionGenerationRef.current && session === executionSessionRef.current)

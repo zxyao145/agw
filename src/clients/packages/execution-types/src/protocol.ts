@@ -56,6 +56,21 @@ export type TurnPosition = {
   turnSequence: number;
 };
 
+export type ConversationResume = {
+  turnId: string;
+  cursor: string | null;
+};
+
+export type ConversationSubscriptionRequest = {
+  resume: ConversationResume | null;
+};
+
+export type ConversationSubscription = {
+  activeTurnId: string | null;
+  throughSequence: number;
+  pendingInteractionIds: string[];
+};
+
 /** Turn 生命周期消息所属的会话与 Turn。The conversation and turn of a turn lifecycle message. */
 export type TurnIdentity = {
   conversationId: string;

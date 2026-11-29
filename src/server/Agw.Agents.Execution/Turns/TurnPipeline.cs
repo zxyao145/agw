@@ -67,6 +67,9 @@ internal static class TurnPipeline
             {
                 await sink.WriteAsync(message, CancellationToken.None);
             }
+
+            if (cancellationToken.IsCancellationRequested && !fatalErrorReceived)
+                status = AgwTurnStatus.Interrupted;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

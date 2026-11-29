@@ -9,7 +9,6 @@ using Agw.Agents.Execution.Commands.Mode;
 using Agw.Agents.Execution.Commands.Permission;
 using Agw.Agents.Execution.Commands.Setting;
 using Agw.Agents.Execution.Commands.Steer;
-using Agw.Agents.Execution.Commands.Subscribe;
 using Agw.Shared.Exceptions;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,7 +30,6 @@ public static class ExecutionCommandRegistrationExtensions
             .AddExecutionCommand<SetPermissionModeCommand, SetPermissionModeCommandHandler>(
                 nameof(SetPermissionModeCommand)
             )
-            .AddExecutionCommand<SubscribeTurnCommand, SubscribeTurnCommandHandler>(nameof(SubscribeTurnCommand))
             .AddExecutionCommand<ResumeCheckpointCommand, ResumeCheckpointCommandHandler>(
                 nameof(ResumeCheckpointCommand)
             )

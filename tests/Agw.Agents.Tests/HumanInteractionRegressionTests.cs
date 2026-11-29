@@ -49,11 +49,7 @@ public class HumanInteractionRegressionTests
     [Fact]
     public async Task SubmitAsync_AnotherRequestIsPending_PreservesWaitingState()
     {
-        var waiting = 0;
-        var session = new InProcessInteractionSession(
-            new InteractionTestSink(),
-            pendingCountChanged: count => waiting = count
-        );
+        var session = new InProcessInteractionSession(new InteractionTestSink());
         var first = session
             .ResolveAsync(InteractionTestData.Gate("first"), TestContext.Current.CancellationToken)
             .AsTask();
@@ -65,7 +61,7 @@ public class HumanInteractionRegressionTests
             TestContext.Current.CancellationToken
         );
         await first;
-        Assert.Equal(1, waiting);
+        Assert.Equal(["second"], session.GetPendingInteractionIds());
         Assert.False(second.IsCompleted);
         session.CancelAll();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);

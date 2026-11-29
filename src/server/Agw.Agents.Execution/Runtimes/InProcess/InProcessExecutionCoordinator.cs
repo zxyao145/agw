@@ -36,9 +36,9 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
     private readonly IProjectWorkspaceAccess _workspaceAccess;
     private readonly IConversationExecutionGate? _conversationGate;
     private readonly TurnBroadcastRegistry _broadcasts;
+    private readonly InProcessTurnRegistry _turns;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly CancellationToken _hostToken;
-    private readonly Action<int>? _pendingInteractionCountChanged;
     private readonly int _steerMaxPending;
     private ExtensionCapabilitySnapshot? _hostExtensionCapabilities;
 
@@ -51,9 +51,9 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         IProjectWorkspaceAccess workspaceAccess,
         IConversationExecutionGate? conversationGate,
         TurnBroadcastRegistry broadcasts,
+        InProcessTurnRegistry turns,
         IServiceScopeFactory scopeFactory,
         CancellationToken hostToken,
-        Action<int>? pendingInteractionCountChanged = null,
         int steerMaxPending = SteerExecutionOptions.DefaultMaxPendingPerTurn
     )
     {
@@ -65,9 +65,9 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         _workspaceAccess = workspaceAccess;
         _conversationGate = conversationGate;
         _broadcasts = broadcasts;
+        _turns = turns;
         _scopeFactory = scopeFactory;
         _hostToken = hostToken;
-        _pendingInteractionCountChanged = pendingInteractionCountChanged;
         _steerMaxPending = steerMaxPending;
     }
 
@@ -121,11 +121,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
             context,
             request.Task.TaskId,
             output,
-            new InMemoryPendingInteractionSet(
-                context.PermissionMode,
-                requestOutput: output,
-                pendingCountChanged: _pendingInteractionCountChanged
-            ),
+            new InMemoryPendingInteractionSet(context.PermissionMode, requestOutput: output),
             new InMemoryTurnCheckpointStore(),
             new TurnRecord(_scopeFactory, request.TurnId, request.InputMessageId, writeGuard: null)
         );
@@ -171,7 +167,8 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                     ownership,
                     request.Settings,
                     request.TurnId,
-                    hostExtensionCapabilities
+                    hostExtensionCapabilities,
+                    request.UserId
                 );
             }
             return new ExecutionReceipt(request.TurnId, activeTurn != null);
@@ -225,7 +222,6 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         }
         else if (extensionCapabilities != null)
             await extensionCapabilities.DisposeAsync().ConfigureAwait(false);
-        _pendingInteractionCountChanged?.Invoke(0);
     }
 
     public async ValueTask DisposeAsync() => await ReleaseAsync();
@@ -243,6 +239,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
             return null;
 
         request = ApplyAgentflowSettingsForTurn(host, request);
+        var target = _turns.Find(request.TurnId, request.UserId);
 
         await scope.Turn!.MarkRunningAsync(cancellationToken);
         if (host.AgentRuntime is { } agent)
@@ -267,7 +264,14 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                     ct => ExecuteAgentTurnAsync(scope, agent, request, sink, ct),
                     async (response, ct) =>
                         await scope.Interactions.TryResolveAsync(response, ct).ConfigureAwait(false) != null,
-                    steers
+                    steers,
+                    () =>
+                        scope
+                            .Interactions.Snapshot()
+                            .Entries.Where(entry => entry.Status == PendingInteractionStatus.Pending)
+                            .Select(entry => entry.Identity.InteractionId)
+                            .ToArray(),
+                    target
                 );
             }
 
@@ -282,7 +286,9 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                 },
                 ct => ExecuteAgentTurnAsync(scope, agent, request, sink, ct),
                 interactions == null ? null : interactions.TrySubmitAsync,
-                steers
+                steers,
+                interactions == null ? null : interactions.GetPendingInteractionIds,
+                target
             );
         }
 
@@ -301,7 +307,11 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                     scope.Output,
                     ct
                 ),
-            agentflowInteractions == null ? null : agentflowInteractions.TrySubmitAsync
+            agentflowInteractions == null ? null : agentflowInteractions.TrySubmitAsync,
+            getPendingInteractionIds: agentflowInteractions == null
+                ? null
+                : agentflowInteractions.GetPendingInteractionIds,
+            target: target
         );
     }
 
@@ -352,13 +362,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
             return null;
         }
 
-        var interactions = new InProcessInteractionSession(
-            sink,
-            scope.Permissions,
-            scope.Telemetry,
-            _pendingInteractionCountChanged,
-            allowInteraction
-        );
+        var interactions = new InProcessInteractionSession(sink, scope.Permissions, scope.Telemetry, allowInteraction);
         scope.BindInteractions(interactions, interactions, interactions.Requests);
         return interactions;
     }
@@ -567,7 +571,8 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         CancellationTokenSource ownership,
         ExecutionSettings settings,
         Guid turnId,
-        ExtensionCapabilitySnapshot? extensionCapabilities
+        ExtensionCapabilitySnapshot? extensionCapabilities,
+        string userId
     )
     {
         try
@@ -579,12 +584,19 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         }
         finally
         {
-            if (extensionCapabilities != null)
-                await extensionCapabilities.ReleaseTurnAsync(turnId).ConfigureAwait(false);
-            await settings.DisposeExtensionCapabilityLeaseAsync().ConfigureAwait(false);
-            if (lease != null)
-                await lease.DisposeAsync();
-            ownership.Dispose();
+            try
+            {
+                if (extensionCapabilities != null)
+                    await extensionCapabilities.ReleaseTurnAsync(turnId).ConfigureAwait(false);
+                await settings.DisposeExtensionCapabilityLeaseAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (lease != null)
+                    await lease.DisposeAsync();
+                _turns.Release(turnId, userId);
+                ownership.Dispose();
+            }
         }
     }
 

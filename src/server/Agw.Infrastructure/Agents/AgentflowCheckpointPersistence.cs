@@ -142,7 +142,7 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
             );
         }
 
-        public async Task DeleteConversationHistoryAfterAsync(
+        public async Task TrimAfterCheckpointAsync(
             Guid conversationId,
             long boundarySequence,
             CancellationToken cancellationToken = default
@@ -168,6 +168,12 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
                     setters => setters.SetProperty(turn => turn.LastSequence, boundarySequence),
                     cancellationToken
                 )
+                .ConfigureAwait(false);
+            await _dbContext
+                .AgentflowCheckpoints.Where(checkpoint =>
+                    checkpoint.ProjectConversationId == conversationId && checkpoint.BoundarySequence > boundarySequence
+                )
+                .ExecuteDeleteAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -201,7 +207,9 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
                             .Dependencies.Select(AgentflowDependencyRevisionMapping.ToDto)
                             .ToArray(),
                     },
-                    cancellationToken
+                    cancellationToken,
+                    token =>
+                        TrimAfterCheckpointAsync(checkpoint.ProjectConversationId, checkpoint.BoundarySequence, token)
                 )
                 .ConfigureAwait(false);
         }

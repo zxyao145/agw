@@ -4,8 +4,6 @@ import { HubConnectionBuilder, HubConnectionState } from "@microsoft/signalr";
 export type HubInvocation = { method: string; args: unknown[] };
 
 export type TestHubOptions = {
-  /** GetExecutionProvider 的返回值。The GetExecutionProvider result. */
-  provider: "InProcess" | "Distributed";
   /**
    * 每次 hub 调用时执行；返回 undefined 时使用默认结果，抛出时这次调用失败。
    * Runs on every hub call; undefined keeps the default result, and a throw fails the call.
@@ -62,7 +60,7 @@ export class TestHubConnection {
     const invocation = { method, args };
     this.invocations.push(invocation);
     const result = await this.options.onInvoke?.(invocation, this);
-    return result === undefined ? defaultResult(method, this.options.provider) : result;
+    return result === undefined ? defaultResult(method) : result;
   }
 
   /**
@@ -110,7 +108,10 @@ export class TestHubConnection {
  * 在本测试内替换 HubConnectionBuilder.build；返回的数组按建立顺序收集每个连接。
  * Replaces HubConnectionBuilder.build for this test; the returned array collects every connection in creation order.
  */
-export function replaceExecutionHub(t: TestContext, options: TestHubOptions): TestHubConnection[] {
+export function replaceExecutionHub(
+  t: TestContext,
+  options: TestHubOptions = {},
+): TestHubConnection[] {
   const connections: TestHubConnection[] = [];
   t.mock.method(HubConnectionBuilder.prototype, "build", function (this: HubConnectionBuilder) {
     // withUrl 把地址与选项保存在构建器的 url 与 httpConnectionOptions 字段中。
@@ -126,15 +127,12 @@ export function replaceExecutionHub(t: TestContext, options: TestHubOptions): Te
   return connections;
 }
 
-function defaultResult(method: string, provider: TestHubOptions["provider"]): unknown {
+function defaultResult(method: string): unknown {
   switch (method) {
-    case "GetExecutionProvider":
-      return provider;
-    case "FindInProcessExecution":
+    case "SubscribeConversation":
+      return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
     case "GetAgentflowNodeStatuses":
       return null;
-    case "RecoverInProcessExecution":
-      return false;
     case "GetAgentflowCheckpoints":
       return [];
     default:

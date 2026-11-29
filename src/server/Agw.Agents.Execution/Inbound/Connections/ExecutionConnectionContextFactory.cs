@@ -58,7 +58,8 @@ internal sealed class ExecutionConnectionContextFactory : IAsyncDisposable
     public ExecutionConnectionContext Create(
         string userId,
         IExecutionMessageSink messageSink,
-        CancellationToken hostToken
+        CancellationToken hostToken,
+        string? connectionId = null
     )
     {
         InProcessExecutionCoordinatorFactory? inProcessCoordinators = null;
@@ -92,7 +93,9 @@ internal sealed class ExecutionConnectionContextFactory : IAsyncDisposable
             durableCoordinator,
             _checkpointStore,
             _projectDefaults,
-            _permissions
+            _permissions,
+            connectionId,
+            _serviceProvider.GetService<ConversationBroadcastRegistry>()
         );
     }
 

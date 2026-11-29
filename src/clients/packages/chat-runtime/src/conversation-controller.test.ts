@@ -396,6 +396,78 @@ test("response identity rejects stale kinds and preserves a newer pending intera
   await controller.dispose();
 });
 
+test("subscription sync removes answered prompts and keeps prompts from a later turn", async () => {
+  let handlers!: ExecutionHubHandlers;
+  let isRunning = true;
+  const session = {
+    configure: async () => ({ restoredDurableExecution: false }),
+    execute: async () => undefined,
+    hasRunningTurn: () => isRunning,
+    dispose: async () => undefined,
+  } as unknown as ExecutionSession;
+  const controller = new ConversationController({
+    adapter: {
+      execution: { baseUrl: "https://agw.test", token: null },
+      createSession: (value) => {
+        handlers = value;
+        return session;
+      },
+    },
+    projectId: "project-1",
+    target: { id: "agent-1", type: "agent" },
+    sessionSeed: {
+      revision: 1,
+      conversationId: "conversation-1",
+      messages: [],
+    },
+  });
+  await controller.send("Hello", []);
+  const request = (interactionId: string, turnId: string, turnSequence: number): AiMessage => ({
+    messageId: interactionId,
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "interaction-request",
+      turnId,
+      turnSequence,
+      interaction: {
+        kind: "user-input",
+        interactionId,
+        prompt: "Confirm?",
+        source: {},
+        inputKind: "confirm",
+        payload: {},
+      },
+    },
+  });
+
+  handlers.onMessage(request("answered", "turn-1", 3));
+  handlers.onInteractionsSynced?.({
+    activeTurnId: "turn-1",
+    throughSequence: 3,
+    pendingInteractionIds: [],
+  });
+  assert.equal(controller.getSnapshot().pendingInteraction, null);
+
+  const nextTurn = request("next-turn", "turn-2", 1);
+  handlers.onMessage(nextTurn);
+  handlers.onInteractionsSynced?.({
+    activeTurnId: "turn-1",
+    throughSequence: 9,
+    pendingInteractionIds: [],
+  });
+  assert.equal(controller.getSnapshot().pendingInteraction?.interactionId, "next-turn");
+
+  isRunning = false;
+  handlers.onInteractionsSynced?.({
+    activeTurnId: null,
+    throughSequence: 0,
+    pendingInteractionIds: [],
+  });
+  assert.equal(controller.getSnapshot().pendingInteraction, null);
+  await controller.dispose();
+});
+
 test("conversation controller owns raw messages, control state, usage, and render items", async () => {
   let handlers!: ExecutionHubHandlers;
   let announcedConversationId: string | null = null;

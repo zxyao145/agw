@@ -64,35 +64,48 @@ public partial class ExecutionCommandHandlerTests
         // Arrange: the client has received the finish message while the turn task is still settling.
         // 准备：客户端已经收到结束消息，Turn 任务仍在收尾。
         var token = TestContext.Current.CancellationToken;
-        var sink = new FinishGateSink();
+        var sink = new CapturingSink();
+        var finishGate = new FinishGateSink();
         await using var context = CreateContext(CreateTask("settling-context"), sink: sink);
         var first = await CreateExecCommand(Guid.CreateVersion7());
+        first.TurnId = Guid.CreateVersion7();
+        var broadcast = _persistence.Broadcasts.GetOrCreate(first.TurnId.Value, "user-id");
+        broadcast.AddSink(finishGate);
+        var second = CreateNextCommand(first);
         Task next;
         try
         {
             await context.StartTurnAsync(first, token);
-            await sink.FirstFinish.WaitAsync(TurnTimeout, token);
+            await finishGate.FirstFinish.WaitAsync(TurnTimeout, token);
+            await sink.WaitForFirstTurnFinishedAsync();
             Assert.True(context.HasActiveTurn);
 
             // Act: the next turn arrives at once and waits for the settling turn.
             // 执行：下一轮立即到达，等待正在收尾的 Turn。
-            next = context.StartTurnAsync(CreateNextCommand(first), token);
+            next = context.StartTurnAsync(second, token);
             Assert.False(next.IsCompleted);
         }
         finally
         {
-            sink.ReleaseFinish();
+            finishGate.ReleaseFinish();
         }
         await next.WaitAsync(TurnTimeout, token);
         await context.WhenIdleAsync();
 
         // Assert
         Assert.Equal(2, Runtimes.TurnContexts.Count);
-        Assert.Equal(2, sink.Messages.Count(AgwMessageClassifier.IsTurnStart));
-        Assert.All(
-            sink.Messages.Where(AgwMessageClassifier.IsTurnFinished),
-            message => Assert.Equal("completed", message.AdditionalProperties!["status"])
+        Assert.Single(
+            sink.Messages,
+            message =>
+                AgwMessageClassifier.IsTurnStart(message)
+                && Equals(message.AdditionalProperties!["turnId"], first.TurnId.Value.ToString("D"))
         );
+        var secondBroadcast = _persistence.Broadcasts.Find(second.TurnId!.Value, "user-id")!;
+        var finished = Assert.Single(
+            secondBroadcast.ReadAll(),
+            entry => AgwMessageClassifier.IsTurnFinished(entry.Message)
+        );
+        Assert.Equal("completed", finished.Message.AdditionalProperties!["status"]);
     }
 
     [Fact]
