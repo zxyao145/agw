@@ -198,6 +198,7 @@ export type ExecutionSteerRequest = {
 export type ExecutionHubHandlers = {
   onMessage: (message: AiMessage) => void;
   onStatus?: (status: ExecutionStatusEvent) => void;
+  onTurnRestoring?: (turnId: string) => void;
   onError?: (error: Error) => void;
   onClose?: (error?: Error) => void;
   /** SignalR 进入重连，或准备下一次重试时触发。 */
@@ -1022,7 +1023,8 @@ export class ExecutionSession {
     if (this.connection.state !== HubConnectionState.Connected) return false;
     let restored: DurableRestoreResult;
     try {
-      restored = await this.restoreDurableSubscription(turnId, null);
+      const cursor = this.activeTurnId === turnId ? this.streamCursor : null;
+      restored = await this.restoreDurableSubscription(turnId, cursor);
     } catch {
       // 短暂探测失败不能证明服务端未接受启动，因此保留 turnId 供后续恢复。
       return false;
@@ -1118,7 +1120,11 @@ export class ExecutionSession {
     turnId: string,
     cursor: string | null,
   ): Promise<DurableRestoreResult> {
-    if (cursor !== null) await this.restoreAgentflowNodeStatuses(turnId);
+    if (cursor !== null) {
+      this.activeStreamingScopeId = turnId;
+      this.handlers.onTurnRestoring?.(turnId);
+      await this.restoreAgentflowNodeStatuses(turnId);
+    }
     try {
       await this.invoke("DispatchCommand", buildSubscribeTurnCommand(turnId, cursor));
       return this.hasRunningTurn() ? "active" : "finished";

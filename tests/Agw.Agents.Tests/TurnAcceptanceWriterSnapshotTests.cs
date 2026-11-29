@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Text.Json;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Inbound.Connections;
@@ -63,6 +64,101 @@ public sealed class TurnAcceptanceWriterSnapshotTests
             kit.Coordinator.ReadAgentflowNodeStatusesAsync(task.ProjectId, task.ProjectConversationId, turnId, token);
     }
 
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    [Trait("Category", "Postgres")]
+    public async Task ReadAgentflowNodeStatusesAsync_PostgresNodeSwitch_RecoversTodoWithEitherCursor()
+    {
+        using var userScope = TurnPersistenceTestKit.EnterUser();
+        var token = TestContext.Current.CancellationToken;
+        await using var kit = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!
+        );
+        var task = await kit.SeedConversationAsync();
+        var other = await kit.SeedConversationAsync();
+        var agentflowId = Guid.CreateVersion7();
+        await kit.SeedAgentflowAsync(agentflowId);
+        var turnId = Guid.CreateVersion7();
+        await AcceptDurableAgentflowAsync(kit, task, agentflowId, turnId, token);
+        var first = new AgentflowTodoSource("first", "first");
+        var second = new AgentflowTodoSource("second", "second");
+        await AppendEventsAsync(
+            kit,
+            turnId,
+            token,
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Started, "first-run", first),
+            AgentflowTodoMessages.Create(
+                AgentflowTodoMessages.Updated,
+                "first-run",
+                first,
+                [new AgentflowTodoItem(JsonSerializer.SerializeToElement(1), "First task", false)]
+            )
+        );
+
+        var initial = await ReadTodoAsync();
+        Assert.Equal("First task", Assert.Single(Assert.Single(initial.ActiveRuns).Items).Title);
+
+        await AppendEventsAsync(
+            kit,
+            turnId,
+            token,
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Ended, "first-run", first),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Started, "second-run", second)
+        );
+        var switched = await ReadTodoAsync();
+        var emptyRun = Assert.Single(switched.ActiveRuns);
+        Assert.Equal("second-run", emptyRun.RunId);
+        Assert.Empty(emptyRun.Items);
+
+        await AppendEventsAsync(
+            kit,
+            turnId,
+            token,
+            AgentflowTodoMessages.Create(
+                AgentflowTodoMessages.Updated,
+                "second-run",
+                second,
+                [new AgentflowTodoItem(JsonSerializer.SerializeToElement(1), "Second task", true)]
+            )
+        );
+        var updated = await ReadTodoAsync();
+        Assert.Equal("Second task", Assert.Single(Assert.Single(updated.ActiveRuns).Items).Title);
+
+        foreach (var cursor in new[] { 0L, initial.ThroughSequence })
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(WaitTimeout);
+            var replayed = new List<TurnBroadcastEntry>();
+            await foreach (
+                var entry in kit.Coordinator.ReadAsync(turnId, TurnPersistenceTestKit.UserId, cursor, timeout.Token)
+            )
+            {
+                replayed.Add(entry);
+                if (entry.Sequence == updated.ThroughSequence)
+                    break;
+            }
+            Assert.Equal(cursor + 1, replayed[0].Sequence);
+            Assert.Equal(updated.ThroughSequence, replayed[^1].Sequence);
+            Assert.Equal(AgwMessageTypes.AgentflowTodo, AgwMessageClassifier.GetMessageType(replayed[^1].Message));
+        }
+
+        using (TurnPersistenceTestKit.EnterUser("other-user"))
+            Assert.Null(await ReadSnapshotAsync(task.ProjectId, task.ProjectConversationId));
+        Assert.Null(await ReadSnapshotAsync(other.ProjectId, other.ProjectConversationId));
+        Assert.True(await kit.Coordinator.InterruptAsync(turnId, TurnPersistenceTestKit.UserId, reason: null, token));
+        Assert.Null(await ReadSnapshotAsync(task.ProjectId, task.ProjectConversationId));
+
+        Task<AgentflowNodeStatusSnapshot?> ReadSnapshotAsync(Guid projectId, Guid conversationId) =>
+            kit.Coordinator.ReadAgentflowNodeStatusesAsync(projectId, conversationId, turnId, token);
+
+        async Task<AgentflowTodoSnapshot> ReadTodoAsync()
+        {
+            var snapshot = await ReadSnapshotAsync(task.ProjectId, task.ProjectConversationId);
+            Assert.NotNull(snapshot?.Todo);
+            return snapshot.Todo;
+        }
+    }
+
     private static async Task AcceptDurableAgentflowAsync(
         TurnPersistenceTestKit kit,
         AgentExecutionTask task,
@@ -98,7 +194,16 @@ public sealed class TurnAcceptanceWriterSnapshotTests
             null,
             Guid.CreateVersion7().ToString("D")
         );
-        return kit.Leases.RunLockedAsync(
+        return AppendEventsAsync(kit, turnId, token, status);
+    }
+
+    private static Task AppendEventsAsync(
+        TurnPersistenceTestKit kit,
+        Guid turnId,
+        CancellationToken token,
+        params AgwMessage[] messages
+    ) =>
+        kit.Leases.RunLockedAsync(
             turnId,
             (services, ct) =>
                 DurableExecutionEvents.AppendAsync(
@@ -107,13 +212,12 @@ public sealed class TurnAcceptanceWriterSnapshotTests
                     turnId,
                     leaseEpoch: 0,
                     segmentIndex: 0,
-                    [PendingExecutionEvent.Create(status)],
+                    messages.Select(message => PendingExecutionEvent.Create(message)).ToArray(),
                     lookupCommitted: false,
                     ct
                 ),
             token
         );
-    }
 
     [Fact]
     public async Task TurnAcceptanceWriter_AcceptAsync_UsesOneSnapshotForRootAndDependencies()

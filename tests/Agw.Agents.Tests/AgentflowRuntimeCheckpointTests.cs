@@ -2,6 +2,7 @@ using System.Globalization;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Persistence;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agents.Sessions;
 using Agw.Agents.Execution.Persistence.Durable;
@@ -62,7 +63,7 @@ public partial class AgentflowTurnExecutorTests
         var occurrence = Assert.Single(runtime.CheckpointOccurrenceIds);
         Assert.True(runtime.TryGetCheckpoint(occurrence, out var checkpoint));
         Assert.NotNull(checkpoint);
-        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationContentShapes(messages));
+        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationShapes(messages));
         await using (var scope = database.Services.CreateAsyncScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
@@ -101,7 +102,7 @@ public partial class AgentflowTurnExecutorTests
             )
         );
 
-        Assert.Equal(["done", "done"], ConversationContentShapes(resumed));
+        Assert.Equal(["done", "done"], ConversationShapes(resumed));
         Assert.Empty(resumedRuntime.CheckpointOccurrenceIds);
         Assert.DoesNotContain(
             providerState.Scopes.Skip(initializedBeforeResume),
@@ -152,10 +153,22 @@ public partial class AgentflowTurnExecutorTests
             TestContext.Current.CancellationToken
         );
         Assert.Equal(DurableExecutionSegmentStatus.WaitingForHuman, waiting.Status);
-        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationContentShapes(sink.Messages));
+        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationShapes(sink.Messages));
         var request = Assert.Single(waiting.PendingInteractions);
         var checkpointMessage = sink.Messages.Single(message => MessageShape(message) == "agentflow-checkpoint");
         Assert.Equal("node-1", checkpointMessage.AdditionalProperties!["nodeId"]);
+        var beforeResume = sink.Messages.Where(IsTodoEvent).ToArray();
+        Assert.Equal(
+            [
+                AgentflowTodoMessages.Reset,
+                AgentflowTodoMessages.Started,
+                AgentflowTodoMessages.Ended,
+                AgentflowTodoMessages.Reset,
+            ],
+            beforeResume.Select(TodoPhase)
+        );
+        var previousRunId = beforeResume[1].AdditionalProperties![AgentflowTodoMessages.RunIdKey];
+        var waitingMessageCount = sink.Messages.Count;
         await PublishSecondRevisionAsync(database, fixture);
 
         var resumed = await fixture.Service.ExecuteDurableSegmentInScopeAsync(
@@ -168,11 +181,20 @@ public partial class AgentflowTurnExecutorTests
         Assert.Equal(DurableExecutionSegmentStatus.Completed, resumed.Status);
         Assert.Empty(resumed.PendingInteractions);
         Assert.Null(resumed.Checkpoint);
+        var afterResume = sink.Messages.Skip(waitingMessageCount).Where(IsTodoEvent).ToArray();
         Assert.Equal(
-            ["input", "done", "agentflow-checkpoint", "done", "done"],
-            ConversationContentShapes(sink.Messages)
+            [AgentflowTodoMessages.Reset, AgentflowTodoMessages.Started, AgentflowTodoMessages.Ended],
+            afterResume.Select(TodoPhase)
         );
+        Assert.NotEqual(previousRunId, afterResume[1].AdditionalProperties![AgentflowTodoMessages.RunIdKey]);
+        Assert.Equal(["input", "done", "agentflow-checkpoint", "done", "done"], ConversationShapes(sink.Messages));
         Assert.All(fixture.Agents.CreatedAgents, agent => Assert.True(agent.Disposed));
+
+        static bool IsTodoEvent(AgwMessage message) =>
+            AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowTodo;
+
+        static string? TodoPhase(AgwMessage message) =>
+            message.AdditionalProperties![AgentflowTodoMessages.PhaseKey]?.ToString();
     }
 
     [Fact]
@@ -285,7 +307,7 @@ public partial class AgentflowTurnExecutorTests
                 break;
         }
         var occurrenceId = Assert.Single(runtime.CheckpointOccurrenceIds);
-        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationContentShapes(initialMessages));
+        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationShapes(initialMessages));
 
         await PublishSecondRevisionAsync(database, fixture);
         var restored = await database.Checkpoints.PrepareInProcessResumeAsync(
@@ -318,8 +340,8 @@ public partial class AgentflowTurnExecutorTests
             )
         );
 
-        Assert.Contains("done", ConversationContentShapes(resumedMessages));
-        Assert.DoesNotContain("agentflow-checkpoint", ConversationContentShapes(resumedMessages));
+        Assert.Contains("done", ConversationShapes(resumedMessages));
+        Assert.DoesNotContain("agentflow-checkpoint", ConversationShapes(resumedMessages));
         Assert.Empty(resumedRuntime.CheckpointOccurrenceIds);
     }
 
@@ -427,9 +449,6 @@ public partial class AgentflowTurnExecutorTests
 
     private static AgentflowRevisionSnapshot CreateSnapshot(DurableExecutionManifest manifest) =>
         new(manifest.AgentflowRevision, manifest.AgentflowDependencies!);
-
-    private static IEnumerable<string> ConversationContentShapes(IEnumerable<AgwMessage> messages) =>
-        messages.Where(message => MessageShape(message) != "agentflow-node-status").Select(MessageShape);
 
     private sealed class RuntimeCheckpointDatabase : IAsyncDisposable
     {

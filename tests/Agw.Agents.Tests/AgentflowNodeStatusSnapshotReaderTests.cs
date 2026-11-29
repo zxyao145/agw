@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Exceptions;
@@ -30,6 +31,7 @@ public sealed class AgentflowNodeStatusSnapshotReaderTests
         Assert.Equal(envelope.TurnId, restored.TurnId);
         Assert.Equal(envelope.AgentId, restored.AgentflowId);
         Assert.Equal(3, restored.AgentflowRevision);
+        Assert.Null(restored.Todo);
         Assert.Equal(snapshot.Statuses, restored.Statuses);
         Assert.Equal(
             [
@@ -38,6 +40,78 @@ public sealed class AgentflowNodeStatusSnapshotReaderTests
             ],
             restored.Statuses
         );
+    }
+
+    [Fact]
+    public void Read_ParallelAgentRuns_ProjectsActiveRunsInStartOrderFromBroadcastAndEventLog()
+    {
+        var envelope = CreateEnvelope(AgentRuntimeType.Agentflow);
+        var firstSource = new AgentflowTodoSource("nested", "nested/review");
+        var secondSource = new AgentflowTodoSource("nested", "nested/check");
+        var firstItem = new AgentflowTodoItem(JsonSerializer.SerializeToElement(1), "Review", false);
+        var secondItem = new AgentflowTodoItem(JsonSerializer.SerializeToElement("plan:1"), "Check", true)
+        {
+            Description = "Check the results",
+        };
+        AgwMessage[] messages =
+        [
+            TurnMessageFactory.CreateStarted(envelope),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Started, "old", firstSource),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Started, "review", firstSource),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Started, "check", secondSource),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Updated, "check", secondSource, [secondItem]),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Updated, "old", firstSource, [firstItem]),
+            AgentflowTodoMessages.Create(AgentflowTodoMessages.Updated, "review", firstSource, [firstItem]),
+            CreateStatus("nested", AgwAgentflowNodeStatus.Running),
+        ];
+        var stamped = messages.Select((message, index) => TurnBroadcast.Stamp(message, envelope.TurnId, index + 1L));
+
+        AssertSnapshot(AgentflowNodeStatusSnapshotReader.Read(stamped));
+        AssertSnapshot(
+            AgentflowNodeStatusSnapshotReader.Read(
+                stamped.Select(message => JsonUtil.Deserialize<AgwMessage>(JsonUtil.Serialize(message))!)
+            )
+        );
+
+        void AssertSnapshot(AgentflowNodeStatusSnapshot? snapshot)
+        {
+            Assert.NotNull(snapshot?.Todo);
+            Assert.Equal(8, snapshot.Todo.ThroughSequence);
+            Assert.Collection(
+                snapshot.Todo.ActiveRuns,
+                run =>
+                {
+                    Assert.Equal("review", run.RunId);
+                    Assert.Equal(firstSource, run.Source);
+                    Assert.Equal(1, Assert.Single(run.Items).Id.GetInt32());
+                },
+                run =>
+                {
+                    Assert.Equal("check", run.RunId);
+                    Assert.Equal(secondSource, run.Source);
+                    var item = Assert.Single(run.Items);
+                    Assert.Equal("plan:1", item.Id.GetString());
+                    Assert.Equal(secondItem.Description, item.Description);
+                    Assert.True(item.IsComplete);
+                }
+            );
+        }
+    }
+
+    [Fact]
+    public void Read_FinishAfterTodoEvents_ReturnsNull()
+    {
+        var envelope = CreateEnvelope(AgentRuntimeType.Agentflow);
+        var reset = TurnBroadcast.Stamp(AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset), envelope.TurnId, 2);
+
+        var snapshot = AgentflowNodeStatusSnapshotReader.Read([
+            TurnMessageFactory.CreateStarted(envelope),
+            reset,
+            TurnMessageFactory.CreateFinished(envelope, AgwTurnStatus.Interrupted, 0, errorCode: null),
+        ]);
+
+        Assert.Null(snapshot);
     }
 
     [Fact]

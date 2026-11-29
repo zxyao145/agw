@@ -414,6 +414,12 @@ async function checkConversationSession(kind: string, strictMode = false) {
         getAgentflowNodeRunVersion: manager.getAgentflowNodeRunVersion,
         getAgentflowNodeRun: (key: chatRuntime.ExecutionSessionKey) =>
           manager.getAgentflowNodeRun(key),
+        subscribeTodoStateChanges: manager.subscribeTodoStateChanges,
+        getTodoStateVersion: manager.getTodoStateVersion,
+        getAgentflowTodoState: (key: chatRuntime.ExecutionSessionKey) =>
+          manager.getAgentflowTodoState(key),
+        getStandaloneTodoItems: (key: chatRuntime.ExecutionSessionKey) =>
+          manager.getStandaloneTodoItems(key),
         has: (key: chatRuntime.ExecutionSessionKey) => manager.has(key),
         attach: (key: chatRuntime.ExecutionSessionKey, handlers: ExecutionHubHandlers) => {
           reconnectHandlers = handlers;

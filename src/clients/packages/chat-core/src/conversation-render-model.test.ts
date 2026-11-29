@@ -7,7 +7,8 @@ import {
   buildConversationRenderModel,
   formatToolContent,
   formatToolResultContent,
-  getCurrentTurnTodoItems,
+  getAgentflowTodoItems,
+  getStandaloneTurnTodoItems,
   isSupportedImageDataUrl,
   prepareVisibleMessages,
 } from "./conversation-render-model";
@@ -1219,17 +1220,45 @@ test("Todo cards exclude items created in earlier turns", () => {
   assert.equal(cards.length, 2);
   assert.deepEqual(cards[0]?.message.additionalProperties?.items, [firstTodo]);
   assert.deepEqual(cards[1]?.message.additionalProperties?.items, [secondTodo]);
-  assert.deepEqual(getCurrentTurnTodoItems(messages), [secondTodo]);
+  assert.deepEqual(getStandaloneTurnTodoItems(messages, "turn-2"), [firstTodo, secondTodo]);
   assert.deepEqual(
-    getCurrentTurnTodoItems([
-      ...messages,
-      {
-        messageId: "turn-3-user",
-        role: "user",
-        streamingScopeId: "turn-3",
-        contents: [{ type: "TextContent", content: "New turn" }],
-      },
-    ]),
+    getAgentflowTodoItems({
+      turnId: "turn-1",
+      throughSequence: 4,
+      activeRuns: [
+        { runId: "run-a", source: { nodeId: "a", nodePath: "a" }, items: [firstTodo] },
+        { runId: "run-b", source: { nodeId: "b", nodePath: "b" }, items: [secondTodo] },
+      ],
+    }),
+    [secondTodo],
+  );
+  assert.deepEqual(
+    getAgentflowTodoItems({ turnId: "turn-1", throughSequence: 5, activeRuns: [] }),
     [],
   );
+  assert.deepEqual(getAgentflowTodoItems(null), []);
+  assert.deepEqual(getStandaloneTurnTodoItems(messages, "turn-3"), []);
+});
+
+test("a remaining-items tool card and the active sidebar use their respective snapshots", () => {
+  const item = { id: 1, title: "Complete the review", isComplete: true };
+  const snapshot: AiMessage = {
+    messageId: "remaining-snapshot",
+    role: "system",
+    streamingScopeId: "active-turn",
+    contents: [],
+    additionalProperties: {
+      type: "tool-todo-snapshot",
+      callId: "remaining",
+      toolName: "todos_get_remaining",
+      items: [],
+      sidebarItems: [item],
+    },
+  };
+
+  assert.deepEqual(getStandaloneTurnTodoItems([snapshot], "active-turn"), [item]);
+  const card = buildConversationRenderModel([snapshot]).find(
+    (entry) => entry.type === "tool-state",
+  );
+  assert.deepEqual(card?.message.additionalProperties?.items, []);
 });

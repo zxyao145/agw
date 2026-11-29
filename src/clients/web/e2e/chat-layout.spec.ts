@@ -35,7 +35,7 @@ test("a conversation with messages keeps the composer at the bottom", async ({ p
   );
 });
 
-test("an Agentflow conversation lists its nodes between Token usage and Todo", async ({
+test("a completed Agentflow conversation lists its nodes below Token usage and hides Todo", async ({
   page,
 }, testInfo) => {
   const isMobile = testInfo.project.name === "mobile-chromium";
@@ -52,17 +52,11 @@ test("an Agentflow conversation lists its nodes between Token usage and Todo", a
   await expect(card).toBeVisible();
   await expect(card.locator("ol > li").first()).toHaveText("Input");
   const tokenUsage = page.getByText("Token usage", { exact: true }).locator("..");
-  const todo = page.getByLabel("Current turn todos");
-  await expect(todo).toBeInViewport();
-  const [tokenBox, cardBox, todoBox] = await Promise.all([
-    tokenUsage.boundingBox(),
-    card.boundingBox(),
-    todo.boundingBox(),
-  ]);
-  if (!tokenBox || !cardBox || !todoBox)
-    throw new Error("The conversation sidebar is not rendered.");
+  await expect(page.getByText("Body with")).toBeVisible();
+  await expect(page.getByLabel("Current turn todos")).toHaveCount(0);
+  const [tokenBox, cardBox] = await Promise.all([tokenUsage.boundingBox(), card.boundingBox()]);
+  if (!tokenBox || !cardBox) throw new Error("The conversation sidebar is not rendered.");
   expect(cardBox.y).toBeGreaterThanOrEqual(tokenBox.y + tokenBox.height);
-  expect(todoBox.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
 
   const list = card.locator("ol").locator("..");
   const { clientHeight, scrollHeight } = await list.evaluate((element) => ({

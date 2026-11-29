@@ -99,3 +99,39 @@ test("getExecutionStatus leaves conversation messages in the message stream", ()
     assert.equal(getExecutionStatus({ ...message, additionalProperties: { type } }), null);
   }
 });
+
+test("getExecutionStatus parses Agentflow Todo lifecycle events", () => {
+  const event = {
+    type: "agentflow-todo",
+    turnId: "turn-1",
+    turnSequence: 16,
+    phase: "updated",
+    runId: "run-1",
+    source: { nodeId: "review", nodePath: "review/check" },
+    items: [{ id: 1, title: "Review changes", isComplete: false }],
+  };
+  assert.deepEqual(getExecutionStatus({ ...message, additionalProperties: event }), event);
+  assert.throws(
+    () => getExecutionStatus({ ...message, additionalProperties: { ...event, turnSequence: 0 } }),
+    TypeError,
+  );
+});
+
+test("parseAgentflowNodeSnapshot parses optional Todo recovery data", () => {
+  assert.deepEqual(
+    parseAgentflowNodeSnapshot({
+      ...snapshot,
+      todo: {
+        throughSequence: 16,
+        activeRuns: [
+          {
+            runId: "run-1",
+            source: { nodeId: "review", nodePath: "review/check" },
+            items: [{ id: 1, title: "Review changes", isComplete: false }],
+          },
+        ],
+      },
+    }).todo?.activeRuns[0]?.runId,
+    "run-1",
+  );
+});

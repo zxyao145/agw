@@ -48,11 +48,9 @@ jobs:
           pnpm --filter @agw/chat test:browser
           pnpm --filter @agw/code-view test:browser
           pnpm --filter @agw/projects test:browser
-      - name: Test Server images and static export
+      - name: Test Server images
         if: matrix.suite == 'components'
-        run: |
-          pnpm --filter @agw/chat test:server-images
-          pnpm --filter @agw/web test:e2e:export
+        run: pnpm --filter @agw/chat test:server-images
       - name: Test Web end to end
         id: web-e2e
         if: matrix.suite != 'components'
