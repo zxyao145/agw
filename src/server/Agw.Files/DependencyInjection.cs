@@ -18,6 +18,7 @@ public static class DependencyInjection
             .Bind(configuration.GetSection(ProjectWorkspaceOptions.SectionName));
         services.TryAddSingleton<IProjectWorkspaceAccess, ProjectWorkspaceAccess>();
         services.AddSingleton<FileAppService>();
+        services.AddScoped<FileLinkAppService>();
         services.AddSingleton<RepositoryWorkspaceAppService>();
         services.AddSingleton<IRepositoryWorkspace, RepositoryWorkspace>();
         services.TryAddSingleton(TimeProvider.System);

@@ -23,7 +23,18 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/server/Agw.Files/Agw.Files.csproj" />
+    <ProjectReference Include="../../src/server/Agw.Host/Agw.Host.csproj" />
     <ProjectReference Include="../../src/server/Agw.Infrastructure/Agw.Infrastructure.csproj" />
     <ProjectReference Include="../../src/server/Agw.Jobs/Agw.Jobs.csproj" />
+    <ProjectReference Include="../../src/server/Agw.Standalone.Host/Agw.Standalone.Host.csproj" />
   </ItemGroup>
+
+  <Target Name="RemoveHostXmlDocsFromOpenApiGenerator" AfterTargets="GenerateAdditionalXmlFilesForOpenApi">
+    <ItemGroup>
+      <AdditionalFiles
+        Remove="@(AdditionalFiles)"
+        Condition="$([System.String]::Copy('%(Filename)').StartsWith('agw-'))"
+      />
+    </ItemGroup>
+  </Target>
 </Project>

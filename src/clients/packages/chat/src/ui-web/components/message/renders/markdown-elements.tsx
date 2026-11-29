@@ -10,6 +10,24 @@ import { ConversationImage } from "../conversation-image";
 
 const COPY_STATE_DURATION_MS = 2_000;
 
+export type MarkdownFileLinkOpenAction = (event: React.MouseEvent<HTMLButtonElement>) => void;
+export type MarkdownFileLinkGetOpenAction = (
+  href: string,
+) => MarkdownFileLinkOpenAction | undefined;
+
+const MarkdownFileLinkContext = React.createContext<MarkdownFileLinkGetOpenAction | null>(null);
+
+export function MarkdownFileLinkProvider({
+  getOpenAction,
+  children,
+}: React.PropsWithChildren<{ getOpenAction: MarkdownFileLinkGetOpenAction }>) {
+  return (
+    <MarkdownFileLinkContext.Provider value={getOpenAction}>
+      {children}
+    </MarkdownFileLinkContext.Provider>
+  );
+}
+
 export function isHttpLink(href: string | undefined): href is string {
   if (!href) return false;
   try {
@@ -105,24 +123,49 @@ export function MarkdownLink({
   title,
   children,
 }: React.PropsWithChildren<{ href?: string; title?: string | null }>) {
-  return isHttpLink(href) ? (
-    <a
-      href={href}
-      title={title ?? undefined}
-      target="_blank"
-      rel="noreferrer"
-      className="hover:underline focus-visible:underline"
-    >
-      {children}
-      <ExternalLink
-        aria-hidden="true"
-        className="ml-1 inline-block size-[0.85em] align-[-0.06em]"
-      />
-    </a>
-  ) : (
-    <span title={title ?? href} className="text-(color:--agw-prose-link)">
+  const getOpenAction = React.useContext(MarkdownFileLinkContext);
+  if (isHttpLink(href)) {
+    return (
+      <a
+        href={href}
+        title={title ?? undefined}
+        target="_blank"
+        rel="noreferrer"
+        className="cursor-pointer hover:underline focus-visible:underline"
+      >
+        {children}
+        <ExternalLink
+          aria-hidden="true"
+          className="ml-1 inline-block size-[0.85em] align-[-0.06em]"
+        />
+      </a>
+    );
+  }
+
+  const openAction = href ? getOpenAction?.(href) : undefined;
+  const content = (
+    <>
       <FileText aria-hidden="true" className="mr-1 inline-block size-[0.9em] align-[-0.08em]" />
       {children}
+    </>
+  );
+
+  if (openAction) {
+    return (
+      <button
+        type="button"
+        title={title ?? href}
+        className="cursor-pointer text-(color:--agw-prose-link) hover:underline focus-visible:underline"
+        onClick={openAction}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <span title={title ?? href} className="text-(color:--agw-prose-link)">
+      {content}
     </span>
   );
 }

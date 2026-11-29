@@ -3708,6 +3708,80 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/files/resolve-link": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          path: string;
+          absolute?: boolean;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfFileLinkLocationResponse"];
+            "application/json": components["schemas"]["ApiResultOfFileLinkLocationResponse"];
+            "text/json": components["schemas"]["ApiResultOfFileLinkLocationResponse"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Forbidden */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/files/list": {
     parameters: {
       query?: never;
@@ -8869,6 +8943,13 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfFileLinkLocationResponse: {
+      data?: null | components["schemas"]["FileLinkLocationResponse"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfFileListResponse: {
       data?: null | components["schemas"]["FileListResponse"];
       /** Format: int32 */
@@ -9898,6 +9979,11 @@ export interface components {
       gitStatus?: null | string;
       gitStagedStatus?: null | string;
       gitUnstagedStatus?: null | string;
+    };
+    FileLinkLocationResponse: {
+      /** Format: uuid */
+      directoryId: null | string;
+      path: string;
     };
     FileListResponse: {
       items?: components["schemas"]["FileItem"][];

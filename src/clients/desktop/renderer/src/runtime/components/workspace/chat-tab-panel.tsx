@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   ChatConversationPane,
   ChatSessionProvider,
+  MarkdownFileLinkProvider,
   useChatSession,
   type ChatConversationPaneProps,
   type ChatSessionProviderProps,
@@ -13,6 +14,7 @@ import { createExtensionError } from "@agw/extension-sdk";
 
 import type { ExtensionHost } from "../../extensions/extension-host";
 import type { ChatTab } from "../../extensions/workspace-tab";
+import { useChatFileLinks } from "./use-chat-file-links";
 
 export type ChatSelection = Parameters<
   NonNullable<ChatSessionProviderProps["onSelectionChange"]>
@@ -72,15 +74,18 @@ export function ChatTabPanel({
   host,
   tab,
   active,
+  onKeyboardFileOpen,
   onSelectionChange,
   ...actions
 }: DesktopChatActions & {
   host: ExtensionHost;
   tab: ChatTab;
   active: boolean;
+  onKeyboardFileOpen(tabId: string): void;
   onSelectionChange(selection: ChatSelection): void;
 }) {
   const tabs = host.tabs;
+  const fileLinks = useChatFileLinks(host, tab.id, onKeyboardFileOpen);
   const isOpen = () => tabs.getSnapshot().group?.tabs.some((item) => item.id === tab.id);
   const close = () => {
     void tabs.close([tab.id]);
@@ -109,13 +114,20 @@ export function ChatTabPanel({
       onSelectionChange={onSelectionChange}
     >
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <DesktopChatPane
-          host={host}
-          visible={active}
-          onClose={close}
-          closeLabel="Close tab"
-          {...actions}
-        />
+        {fileLinks.error !== null ? (
+          <p role="alert" className="border-b px-4 py-2 text-sm text-destructive">
+            {fileLinks.error}
+          </p>
+        ) : null}
+        <MarkdownFileLinkProvider getOpenAction={fileLinks.getOpenAction}>
+          <DesktopChatPane
+            host={host}
+            visible={active}
+            onClose={close}
+            closeLabel="Close tab"
+            {...actions}
+          />
+        </MarkdownFileLinkProvider>
       </div>
     </ChatSessionProvider>
   );

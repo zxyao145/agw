@@ -65,6 +65,7 @@ export interface CodeViewerProps extends CodeViewSideProps {
   filePath: string;
   ariaLabel: string;
   wordWrap: boolean;
+  autoFocus?: boolean;
   content: TextCodeContent | EditableCodeContent;
 }
 

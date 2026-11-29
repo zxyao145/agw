@@ -105,9 +105,10 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
   const portals = useCodeViewSide(side, props);
 
   const shown = content.kind === "text" || content.shown;
+  const shouldAutoFocus = React.useEffectEvent(() => props.autoFocus !== false);
   // 新读入的文件显示后编辑器获得焦点，键盘输入直接进入编辑器。A newly shown file focuses the editor for typing.
   React.useEffect(() => {
-    if (editable && shown && side !== null) side.editor.focus();
+    if (editable && shown && side !== null && shouldAutoFocus()) side.editor.focus();
   }, [editable, shown, side]);
 
   const reportLines = React.useEffectEvent((changes: readonly LineChange[]) => {
