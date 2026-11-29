@@ -18,14 +18,18 @@ export async function readApiResult<T>(response: APIResponse | Response): Promis
   return result.data;
 }
 
-export const standaloneHostTest = test.extend<{ standaloneHost: StandaloneHost }>({
-  standaloneHost: async ({ page }, use) => {
+export const standaloneHostTest = test.extend<{
+  standaloneHost: StandaloneHost;
+  standaloneServerArgs: string[];
+}>({
+  standaloneServerArgs: [[], { option: true }],
+  standaloneHost: async ({ page, standaloneServerArgs }, use) => {
     await access(serverAssembly);
     await mkdir(scratch, { recursive: true });
     const root = await mkdtemp(resolve(scratch, "run-"));
     try {
       const origin = await reserveOrigin();
-      const server = startServer(root, origin);
+      const server = startServer(root, origin, standaloneServerArgs);
       try {
         await waitForServer(server, origin);
         // 转发实际的 Server 响应，Web 页面使用同源 API 地址。
@@ -64,7 +68,7 @@ async function reserveOrigin() {
   return `http://127.0.0.1:${address.port}`;
 }
 
-function startServer(root: string, origin: string) {
+function startServer(root: string, origin: string, extraArgs: string[]) {
   return spawn(
     "dotnet",
     [
@@ -77,6 +81,7 @@ function startServer(root: string, origin: string) {
       `--Database:ConnectionString=Data Source=${resolve(root, "agw.db")}`,
       "--Execution:Provider=InProcess",
       `--Setup:AdminPassword=${randomUUID()}`,
+      ...extraArgs,
     ],
     { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
   );

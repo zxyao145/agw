@@ -4,7 +4,7 @@ import { useQuery } from "@agw/components/query";
 
 import { apiGet, getApiErrorMessage } from "@agw/api";
 
-import { TraceTable } from "./components/trace-table";
+import { ExecutionTraceList } from "../traces/components/execution-trace-list";
 
 type DashboardStatsResponse = {
   jobCount: number;
@@ -142,7 +142,7 @@ export default function Page() {
         </div>
       ) : null}
 
-      <TraceTable />
+      <ExecutionTraceList variant="dashboard" />
     </div>
   );
 }

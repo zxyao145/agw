@@ -6323,6 +6323,131 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/execution-traces": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          projectId?: string;
+          conversationId?: string;
+          targetType?: string;
+          agentflowId?: string;
+          fromUtc?: string;
+          toUtc?: string;
+          pageIndex?: number;
+          pageSize?: number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfPagedResultOfExecutionTraceSummary"];
+            "application/json": components["schemas"]["ApiResultOfPagedResultOfExecutionTraceSummary"];
+            "text/json": components["schemas"]["ApiResultOfPagedResultOfExecutionTraceSummary"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/execution-traces/detail": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          turnId?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfExecutionTraceDetail"];
+            "application/json": components["schemas"]["ApiResultOfExecutionTraceDetail"];
+            "text/json": components["schemas"]["ApiResultOfExecutionTraceDetail"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/execution-traces/node": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          turnId?: string;
+          detailKey: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfExecutionTraceNodeDetail"];
+            "application/json": components["schemas"]["ApiResultOfExecutionTraceNodeDetail"];
+            "text/json": components["schemas"]["ApiResultOfExecutionTraceNodeDetail"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/projects/conversation-image": {
     parameters: {
       query?: never;
@@ -8901,6 +9026,20 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfExecutionTraceDetail: {
+      data?: null | components["schemas"]["ExecutionTraceDetail"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfExecutionTraceNodeDetail: {
+      data?: null | components["schemas"]["ExecutionTraceNodeDetail"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfExtensionCatalog: {
       data?: null | components["schemas"]["ExtensionCatalog"];
       /** Format: int32 */
@@ -9148,6 +9287,13 @@ export interface components {
     };
     ApiResultOfPagedResultOfEventSubscriptionResponse: {
       data?: null | components["schemas"]["PagedResultOfEventSubscriptionResponse"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfPagedResultOfExecutionTraceSummary: {
+      data?: null | components["schemas"]["PagedResultOfExecutionTraceSummary"];
       /** Format: int32 */
       code: number;
       title: string;
@@ -9868,6 +10014,82 @@ export interface components {
       supportsNoTools: boolean;
       reason?: null | string;
     };
+    ExecutionTraceContent: {
+      recorded: boolean;
+      /** @default false */
+      truncated: boolean;
+      value?: null | string;
+    };
+    ExecutionTraceDetail: {
+      summary: components["schemas"]["ExecutionTraceSummary"];
+      traceDataState: string;
+      reason: null | string;
+      nodes: components["schemas"]["ExecutionTraceTreeNode"][];
+    };
+    ExecutionTraceModelInput: {
+      source: string;
+      systemInstructions: components["schemas"]["ExecutionTraceContent"];
+      systemMessages: components["schemas"]["ExecutionTraceContent"];
+      userMessages: components["schemas"]["ExecutionTraceContent"];
+    };
+    ExecutionTraceModelResponse: {
+      key: string;
+      inputKey: string;
+      input: components["schemas"]["ExecutionTraceModelInput"];
+      model: null | string;
+      response: components["schemas"]["ExecutionTraceContent"];
+    };
+    ExecutionTraceNodeDetail: {
+      node: components["schemas"]["ExecutionTraceTreeNode"];
+      modelResponses: components["schemas"]["ExecutionTraceModelResponse"][];
+      toolCalls: components["schemas"]["ExecutionTraceToolCall"][];
+      /** @default false */
+      truncated: boolean;
+    };
+    ExecutionTraceSummary: {
+      /** Format: uuid */
+      turnId: string;
+      traceId: string;
+      /** Format: uuid */
+      projectId: string;
+      /** Format: uuid */
+      conversationId: string;
+      targetType: string;
+      /** Format: uuid */
+      targetId: string;
+      targetName: null | string;
+      status: string;
+      /** Format: date-time */
+      startedAtUtc: string;
+      /** Format: date-time */
+      finishedAtUtc: null | string;
+    };
+    ExecutionTraceToolCall: {
+      key: string;
+      name: string;
+      status: string;
+      /** Format: double */
+      durationMs: null | number | string;
+      callId: null | string;
+      arguments: components["schemas"]["ExecutionTraceContent"];
+      response: components["schemas"]["ExecutionTraceContent"];
+      outcome?: null | string;
+      errorCode?: null | string;
+      errorDescription?: null | string;
+    };
+    ExecutionTraceTreeNode: {
+      key: string;
+      parentKey: null | string;
+      kind: string;
+      label: string;
+      detailKey?: null | string;
+      status?: null | string;
+      /** Format: date-time */
+      startedAtUtc?: null | string;
+      /** Format: double */
+      durationMs?: null | number | string;
+      aliases?: null | string[];
+    };
     ExtensionCatalog: {
       serverId: string;
       /** Format: int64 */
@@ -10522,6 +10744,15 @@ export interface components {
     };
     PagedResultOfEventSubscriptionResponse: {
       items: components["schemas"]["EventSubscriptionResponse"][];
+      /** Format: int64 */
+      total: number | string;
+      /** Format: int32 */
+      pageIndex: number;
+      /** Format: int32 */
+      pageSize: number;
+    };
+    PagedResultOfExecutionTraceSummary: {
+      items: components["schemas"]["ExecutionTraceSummary"][];
       /** Format: int64 */
       total: number | string;
       /** Format: int32 */

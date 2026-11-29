@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./date-time": "./src/lib/date-time.ts",
     "./query": "./src/ui-web/query.ts",
     "./ui-tokens.css": "./src/ui-tokens/tokens.css",
     "./typography.css": "./src/ui-tokens/typography.css"

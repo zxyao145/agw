@@ -9,6 +9,7 @@ import {
   Clock,
   FolderKanban,
   Gauge,
+  ListTree,
   MessagesSquare,
   Network,
   Settings,
@@ -30,6 +31,7 @@ export type AppRoute = {
 // Desktop 专属的 Chat 路由留在 Desktop 应用内。
 export const APP_ROUTES = {
   dashboard: { href: "/dashboard", title: "Dashboard", icon: Gauge },
+  executionTraces: { href: "/traces", title: "Execution traces", icon: ListTree },
   chat: { href: "/chat", title: "Chat", icon: MessagesSquare },
   projects: { href: "/projects", title: "Projects", icon: FolderKanban },
   jobs: { href: "/jobs", title: "Jobs", icon: Clock },

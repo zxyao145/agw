@@ -1,0 +1,38 @@
+using System.Data.Common;
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+
+namespace Agw.Infrastructure.Data;
+
+internal sealed class SqliteUtcTicks : DbConnectionInterceptor
+{
+    public const string Name = "agw_utc_ticks";
+    public static readonly SqliteUtcTicks Instance = new();
+
+    private SqliteUtcTicks() { }
+
+    public static long FromTimestamp(DateTimeOffset timestamp) => timestamp.UtcTicks;
+
+    public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) =>
+        Register(connection);
+
+    public override Task ConnectionOpenedAsync(
+        DbConnection connection,
+        ConnectionEndEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        Register(connection);
+        return Task.CompletedTask;
+    }
+
+    private static void Register(DbConnection connection)
+    {
+        ((SqliteConnection)connection).CreateFunction(
+            Name,
+            (string timestamp) => DateTimeOffset.Parse(timestamp, CultureInfo.InvariantCulture).UtcTicks,
+            isDeterministic: true
+        );
+    }
+}

@@ -19,6 +19,7 @@
   },
   "peerDependencies": {
     "lucide-react": "catalog:",
+    "next": "catalog:",
     "react": "catalog:"
   }
 }

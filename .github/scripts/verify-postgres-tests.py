@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("directory", type=Path)
-parser.add_argument("--suite", choices=("all", "agents", "jobs", "files", "events", "extensions"), default="all")
+parser.add_argument("--suite", choices=("all", "agents", "jobs", "projects", "files", "events", "extensions"), default="all")
 args = parser.parse_args()
 
 agent_tests = (
@@ -27,6 +27,7 @@ file_tests = (
     "WriteAsync_TwoHostsWithSameExpectedSha256_SerializesAndOnlyOneSucceeds",
     "WriteAsync_LeaseLostBeforeCommit_StaleHolderFailsAndKeepsNewContent",
 )
+project_tests = ("ListAsync_Postgres_FiltersByUtcInstantAndPagesByTurnId",)
 event_tests = (
     "ListAsync_WaitingRecordsOnPostgres_PagesAcrossRecordKinds",
     "ListSchedulesAsync_NullDueAtOnPostgres_SortsLast",
@@ -41,6 +42,7 @@ extension_tests = (
 suites = {
     "agents": agent_tests,
     "jobs": job_tests,
+    "projects": project_tests,
     "files": file_tests,
     "events": event_tests,
     "extensions": extension_tests,

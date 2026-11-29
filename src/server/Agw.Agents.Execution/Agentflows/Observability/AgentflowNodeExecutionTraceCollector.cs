@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Agw.Agents.Application.Persistence;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Shared.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -57,7 +58,7 @@ internal sealed class AgentflowNodeExecutionTraceCollector : BackgroundService
         );
         _listener = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == AgentflowNodeExecutionActivity.SourceName,
+            ShouldListenTo = source => source.Name == AgwTelemetry.AgentflowExecutionSourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             SampleUsingParentId = (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = OnActivityStopped,

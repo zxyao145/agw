@@ -88,7 +88,10 @@ const SETTINGS_GROUPS: ReadonlyArray<{
   },
   {
     label: "Operations",
-    items: [settingsItem(APP_ROUTES.dashboard, { label: "Overview" })],
+    items: [
+      settingsItem(APP_ROUTES.dashboard, { label: "Overview" }),
+      settingsItem(APP_ROUTES.executionTraces),
+    ],
   },
   { label: "Workspace", items: [settingsItem(APP_ROUTES.projects)] },
   {
