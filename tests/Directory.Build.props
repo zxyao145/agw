@@ -16,4 +16,15 @@
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)TestTimeProvider.cs" Link="TestTimeProvider.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <!--
+      扩展测试反复加载和卸载可回收的扩展 AssemblyLoadContext。线程池工作线程空闲退出时，.NET 运行时缺陷
+      dotnet/runtime#135441 会释放新一代 ALC 中的 GC 静态字段，进程以 AccessViolationException 或 SIGSEGV 退出。
+      让所有工作线程常驻，避免线程退出。
+      Extension tests load and unload collectible extension AssemblyLoadContexts repeatedly. When an idle thread
+      pool worker exits, .NET runtime bug dotnet/runtime#135441 frees GC statics of a newer ALC and the process
+      dies with AccessViolationException or SIGSEGV. Keep every worker thread alive so none exits.
+    -->
+    <RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.ThreadsToKeepAlive" Value="-1" />
+  </ItemGroup>
 </Project>
