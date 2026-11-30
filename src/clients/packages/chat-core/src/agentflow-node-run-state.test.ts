@@ -110,6 +110,47 @@ test("group rounds restore from a snapshot and clear between activations", () =>
   assert.deepEqual(applyAgentflowNodeStatus(reactivated, round1).roundByNodeId, { group: 1 });
 });
 
+test("GroupChat scheduling restores and switches the active member before output", () => {
+  const running = status("running", "group");
+  const coding = { ...running, round: 1, activeMemberId: "coding" };
+  const review = { ...running, round: 2, activeMemberId: "review" };
+  const restored = applyAgentflowNodeStatus(empty, snapshot([running, coding]));
+  assert.equal(restored.activeMemberByNodeId.group?.memberId, "coding");
+
+  const switched = applyAgentflowNodeStatus(restored, review);
+  assert.equal(switched.activeMemberByNodeId.group?.memberId, "review");
+  assert.deepEqual(
+    switched,
+    applyAgentflowNodeStatus(restored, snapshot([running, coding, review])),
+  );
+  assert.equal(applyAgentflowNodeStatus(switched, snapshot([running, coding, review])), switched);
+  assert.equal(
+    applyAgentflowNodeMessage(
+      switched,
+      message({ nodeId: "group", nodePath: "group/group.coding" }),
+    ),
+    switched,
+  );
+  assert.deepEqual(finishAgentflowNodeRun(switched).activeMemberByNodeId, {});
+
+  const completed = applyAgentflowNodeStatus(switched, status("completed", "group"));
+  const reactivated = applyAgentflowNodeStatus(completed, running);
+  assert.deepEqual(reactivated.activeMemberByNodeId, {});
+});
+
+test("a GroupChat round without a scheduled member can still infer the member from output", () => {
+  const round = { ...status("running", "group"), round: 1 };
+  const running = applyAgentflowNodeStatus(empty, snapshot([round]));
+  const output = message({ nodeId: "group", nodePath: "group/group.coding" });
+  const withMember = applyAgentflowNodeMessage(running, output);
+  assert.equal(withMember.activeMemberByNodeId.group?.memberId, "coding");
+  const restored = applyAgentflowNodeStatus(
+    withMember,
+    snapshot([round, status("completed", "group"), round]),
+  );
+  assert.equal(restored, withMember);
+});
+
 test("waiting lasts until its own interaction is answered", () => {
   const waiting = [
     status("waiting", "gate", "i1"),
@@ -195,9 +236,10 @@ test("a superseded turn start leaves the state unchanged", () => {
 
 test("member output marks the active member", () => {
   const output = message({ nodeId: "block", nodePath: "block/block.writer.manager" });
-  assert.deepEqual(applyAgentflowNodeMessage(empty, output).activeMemberIdByNodeId, {
-    block: "writer",
-  });
+  assert.equal(
+    applyAgentflowNodeMessage(empty, output).activeMemberByNodeId.block?.memberId,
+    "writer",
+  );
 });
 
 test("unchanged inputs return the same object", () => {

@@ -119,7 +119,7 @@ Agentflow node output carries `nodeId` and `nodePath` in `additionalProperties`.
 
 Agentflow execution emits `agentflow-node-status` messages between `agw-turn-start` and `agw-turn-finished`. Their `contents` array is empty. `additionalProperties` includes `nodeId` and one of `running`, `waiting`, `completed`, or `failed`, plus `interactionId` when a human interaction changes the state. A node can report multiple `running` and `completed` events during one turn. Clients use the last status and process Durable replay in the original order after reconnecting. These messages are streamed outside conversation history.
 
-A top-level Group Chat node also sends a `running` status with `round` when it schedules a participant. The round starts at 1 each time the node runs. `GetAgentflowNodeStatuses` includes the same `round` on the corresponding snapshot entry.
+A top-level Group Chat node sends a `running` status with `round` and `activeMemberId` when it schedules a participant. The round starts at 1 each time the node runs. `GetAgentflowNodeStatuses` includes both fields on the corresponding snapshot entry.
 
 Agentflow Todo updates use `agentflow-todo` process messages with empty `contents`. The `started`, `updated`, and `ended` phases carry a call-specific `runId` and a `source` containing `nodeId` and `nodePath`. The `updated` phase carries the full `items` list for that call. The `reset` phase clears the active calls at a segment boundary. The sidebar displays the list of the most recently started call that is still active.
 

@@ -11,6 +11,7 @@ export type AgentflowNodeStatusEvent = {
   status: AgentflowNodeStatus;
   interactionId?: string;
   round?: number;
+  activeMemberId?: string;
 };
 
 export type AgentflowNodeSnapshotEvent = {
@@ -57,12 +58,13 @@ export type ExecutionStatusEvent =
   | { type: "mode-status"; agentId: string; mode: AgentMode }
   | { type: "mode-change-failed"; agentId: string; mode: string; message: string | null };
 
-function readAgentflowNodeStatus(
-  nodeIdValue: unknown,
-  status: unknown,
-  interactionId: unknown,
-  round: unknown,
-): AgentflowNodeStatusEvent {
+function readAgentflowNodeStatus({
+  nodeId: nodeIdValue,
+  status,
+  interactionId,
+  round,
+  activeMemberId: activeMemberIdValue,
+}: Record<string, unknown>): AgentflowNodeStatusEvent {
   const nodeId = readNonEmptyString(nodeIdValue);
   if (
     nodeId === null ||
@@ -73,12 +75,17 @@ function readAgentflowNodeStatus(
   if (round != null && (status !== "running" || !isPositiveSafeInteger(round))) {
     throw new TypeError("Invalid agentflow-node-status round.");
   }
+  const activeMemberId = readNonEmptyString(activeMemberIdValue);
+  if (activeMemberIdValue != null && (round == null || activeMemberId === null)) {
+    throw new TypeError("Invalid agentflow-node-status active member ID.");
+  }
   return {
     type: "agentflow-node-status",
     nodeId,
     status,
     ...(typeof interactionId === "string" ? { interactionId } : {}),
     ...(round == null ? {} : { round }),
+    ...(activeMemberId === null ? {} : { activeMemberId }),
   };
 }
 
@@ -182,11 +189,12 @@ export function parseAgentflowNodeSnapshot(value: unknown): AgentflowNodeSnapsho
       if (entry === null || typeof entry !== "object") {
         throw new TypeError("Invalid Agentflow node status snapshot entry.");
       }
-      const { nodeId, status, interactionId, round } = entry as Record<string, unknown>;
+      const properties = entry as Record<string, unknown>;
+      const { interactionId } = properties;
       if (interactionId != null && typeof interactionId !== "string") {
         throw new TypeError("Invalid Agentflow node status snapshot interactionId.");
       }
-      return readAgentflowNodeStatus(nodeId, status, interactionId, round);
+      return readAgentflowNodeStatus(properties);
     }),
     ...(properties.todo === undefined ? {} : { todo: readAgentflowTodoSnapshot(properties.todo) }),
   };
@@ -198,10 +206,8 @@ export function getExecutionStatus(message: ExecutionMessage): ExecutionStatusEv
   switch (properties?.type) {
     case "agentflow-todo":
       return readAgentflowTodoEvent(properties);
-    case "agentflow-node-status": {
-      const { nodeId, status, interactionId, round } = properties;
-      return readAgentflowNodeStatus(nodeId, status, interactionId, round);
-    }
+    case "agentflow-node-status":
+      return readAgentflowNodeStatus(properties);
     case "permission-status": {
       const status = getPermissionStatus(message);
       return status ? { type: "permission-status", ...status } : null;

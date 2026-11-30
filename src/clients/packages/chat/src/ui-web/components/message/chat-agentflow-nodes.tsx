@@ -151,7 +151,7 @@ function ChatAgentflowNodeList({
             title={getNodeTitle(node, agents, agentflows)}
             round={node.kind === "groupChatBlock" ? run.roundByNodeId[node.nodeId] : undefined}
             activeMemberId={
-              status === "running" ? run.activeMemberIdByNodeId[node.nodeId] : undefined
+              status === "running" ? run.activeMemberByNodeId[node.nodeId]?.memberId : undefined
             }
           />
         ))}

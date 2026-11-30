@@ -39,6 +39,9 @@ public sealed record AgentflowNodeStatusEntry(string NodeId, string Status, stri
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? Round { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ActiveMemberId { get; init; }
 }
 
 internal static class AgentflowNodeStatusSnapshotReader
@@ -199,6 +202,13 @@ internal static class AgentflowNodeStatusSnapshotReader
             round = currentRound;
         }
 
+        var activeMemberId = ReadProperty(message, AgwMessageClassifier.ActiveMemberIdKey);
+        if (activeMemberId is not null && (round is null || activeMemberId.Length == 0))
+            throw new AgwException(
+                ErrorCodes.AgentExecutionFailed,
+                "Node status snapshot contains an invalid active member ID."
+            );
+
         return new AgentflowNodeStatusEntry(
             nodeId,
             status,
@@ -206,6 +216,7 @@ internal static class AgentflowNodeStatusSnapshotReader
         )
         {
             Round = round,
+            ActiveMemberId = activeMemberId,
         };
     }
 

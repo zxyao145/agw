@@ -108,7 +108,7 @@ function createCanvasNode(node: AgentflowNode, context: CanvasNodeContext): Flow
       hasProblem: context.problemNodeIds.has(id),
       isInvalidConnectionTarget: source !== null && !isValidConnection(document, source, id),
       waitsForIncoming: context.waitingNodeIds.has(id),
-      activeMemberId: runState.activeMemberIdByNodeId[id] ?? null,
+      activeMemberId: runState.activeMemberByNodeId[id]?.memberId ?? null,
       currentAgentflowId: context.agentflowId,
       agents: lookups.agents,
       agentflows: lookups.agentflows,

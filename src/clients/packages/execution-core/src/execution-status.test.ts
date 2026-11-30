@@ -11,7 +11,7 @@ const snapshot = {
   agentflowRevision: 3,
   statuses: [
     { nodeId: "agent", status: "running", interactionId: null },
-    { nodeId: "group", status: "running", round: 2 },
+    { nodeId: "group", status: "running", round: 2, activeMemberId: "review" },
     { nodeId: "gate", status: "waiting", interactionId: "approval" },
   ],
 };
@@ -22,7 +22,13 @@ test("parseAgentflowNodeSnapshot accepts a snapshot", () => {
     ...snapshot,
     statuses: [
       { type: "agentflow-node-status", nodeId: "agent", status: "running" },
-      { type: "agentflow-node-status", nodeId: "group", status: "running", round: 2 },
+      {
+        type: "agentflow-node-status",
+        nodeId: "group",
+        status: "running",
+        round: 2,
+        activeMemberId: "review",
+      },
       {
         type: "agentflow-node-status",
         nodeId: "gate",
@@ -78,6 +84,27 @@ test("getExecutionStatus reads only positive integer rounds on running nodes", (
     { ...status, round: 1.5 },
     { ...status, round: "2" },
     { ...status, status: "completed" },
+  ]) {
+    assert.throws(
+      () => getExecutionStatus({ ...message, additionalProperties: invalid }),
+      TypeError,
+    );
+  }
+});
+
+test("getExecutionStatus reads the active GroupChat member with its round", () => {
+  const status = {
+    type: "agentflow-node-status",
+    nodeId: "group",
+    status: "running",
+    round: 1,
+    activeMemberId: "coding",
+  };
+  assert.deepEqual(getExecutionStatus({ ...message, additionalProperties: status }), status);
+  for (const invalid of [
+    { ...status, activeMemberId: "" },
+    { ...status, activeMemberId: 1 },
+    { ...status, round: undefined },
   ]) {
     assert.throws(
       () => getExecutionStatus({ ...message, additionalProperties: invalid }),

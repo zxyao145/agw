@@ -24,8 +24,18 @@ internal static class GroupChatBlockBuilder
 
         var config = AgentflowDefinitionJson.ReadOptions<GroupChatBlockOptions>(context.BlockNode);
         var maxRounds = Math.Max(1, config.MaxRounds ?? 10);
+        var memberIdsByAgentId = participants.ToDictionary(
+            participant => participant.Agent.Id,
+            participant => participant.Member.MemberId,
+            StringComparer.Ordinal
+        );
         var workflow = AgentWorkflowBuilder
-            .CreateGroupChatBuilderWith(agents => new ReportingGroupChatManager(agents, context, maxRounds))
+            .CreateGroupChatBuilderWith(agents => new ReportingGroupChatManager(
+                agents,
+                context,
+                memberIdsByAgentId,
+                maxRounds
+            ))
             .AddParticipants(participants.Select(participant => participant.Agent))
             .Build();
 
@@ -35,16 +45,19 @@ internal static class GroupChatBlockBuilder
     private sealed class ReportingGroupChatManager : RoundRobinGroupChatManager
     {
         private readonly AgentflowBlockBuildContext _context;
+        private readonly IReadOnlyDictionary<string, string> _memberIdsByAgentId;
         private readonly bool _hasMultipleParticipants;
 
         public ReportingGroupChatManager(
             IReadOnlyList<AIAgent> agents,
             AgentflowBlockBuildContext context,
+            IReadOnlyDictionary<string, string> memberIdsByAgentId,
             int maxRounds
         )
             : base(agents, (manager, _, _) => ValueTask.FromResult(manager.IterationCount >= maxRounds))
         {
             _context = context;
+            _memberIdsByAgentId = memberIdsByAgentId;
             _hasMultipleParticipants = agents.Count > 1;
             MaximumIterationCount = maxRounds;
         }
@@ -68,7 +81,8 @@ internal static class GroupChatBlockBuilder
                             AgwAgentflowNodeStatus.Running,
                             interactionId: null,
                             Guid.CreateVersion7().Normalize(),
-                            round: IterationCount + 1
+                            round: IterationCount + 1,
+                            activeMemberId: _memberIdsByAgentId[agent.Id]
                         ),
                         cancellationToken
                     )
