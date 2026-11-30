@@ -454,7 +454,9 @@ test("Uint8Array contents are transferred in both directions", async () => {
 
 test("repository operations require their approved permission before reaching the Server", async () => {
   const { api } = await createHarness(["context.project", "fs.cloud.write"]);
-  const input = { projectId: PROJECT, repository: "alpha", feature: "261127-feature" };
+  const input = { projectId: PROJECT, repository: "alpha" };
+  const feature = "261127-feature";
+  const commit = "a".repeat(40);
   for (const operation of [
     () => api.repositories.get(PROJECT),
     () =>
@@ -465,20 +467,23 @@ test("repository operations require their approved permission before reaching th
         name: "feature",
         repositories: ["alpha"],
       }),
-    () => api.repositories.deleteFeature({ projectId: PROJECT, feature: input.feature }),
-    () => api.repositories.switchBranch({ ...input, branch: "other" }),
-    () => api.repositories.merge(input),
-    () => api.repositories.sync({ projectId: PROJECT, repository: "alpha" }),
-    () => api.repositories.restoreDefaultBranch({ projectId: PROJECT, repository: "alpha" }),
-    () => api.repositories.tree({ projectId: PROJECT, repository: "alpha", branch: "main" }),
-    () => api.repositories.changes({ projectId: PROJECT, repository: "alpha", branch: "main" }),
+    () => api.repositories.deleteFeature({ projectId: PROJECT, feature }),
+    () => api.repositories.switchBranch({ ...input, feature, branch: "other" }),
+    () => api.repositories.fetch(input),
+    () => api.repositories.createBranch({ ...input, name: "feature", startPoint: "main" }),
     () =>
-      api.repositories.blob({
-        projectId: PROJECT,
-        repository: "alpha",
-        branch: "main",
-        path: "README.md",
-      }),
+      api.repositories.merge({ ...input, target: "main", source: "other", fastForward: "never" }),
+    () => api.repositories.rebase({ ...input, target: "other", upstream: "main" }),
+    () => api.repositories.cherryPick({ ...input, target: "main", commits: [commit] }),
+    () => api.repositories.restoreDefaultBranch(input),
+    () => api.repositories.tree({ ...input, ref: "main" }),
+    () => api.repositories.changes({ ...input, branch: "main" }),
+    () => api.repositories.blob({ ...input, ref: commit, path: "README.md" }),
+    () => api.repositories.branches(input),
+    () => api.repositories.log({ ...input, ref: "main", limit: 10 }),
+    () => api.repositories.commit({ ...input, commit }),
+    () => api.repositories.commitDiff({ ...input, commit, path: "README.md" }),
+    () => api.repositories.compare({ ...input, left: "main", right: "other" }),
   ])
     await assert.rejects(operation, { code: "ERR_PERMISSION_DENIED" });
 });

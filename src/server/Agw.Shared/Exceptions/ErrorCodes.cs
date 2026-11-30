@@ -714,7 +714,7 @@ public static class ErrorCodes
     );
     public static readonly ErrorCode RepositoryMergeConflict = new(
         409_0026,
-        "The merge has conflicts. Merge the default branch into the feature branch and resolve them first.",
+        "The changes conflict. Nothing was changed.",
         HttpStatusCode.Conflict
     );
     public static readonly ErrorCode SteerNoActiveTurn = new(
@@ -936,6 +936,11 @@ public static class ErrorCodes
     public static readonly ErrorCode A2AUnsupportedOperation = new(
         501_0007,
         "A2A operation is not supported.",
+        HttpStatusCode.NotImplemented
+    );
+    public static readonly ErrorCode GitVersionUnsupported = new(
+        501_0008,
+        "Git 2.40 or later is required on the Server for this operation.",
         HttpStatusCode.NotImplemented
     );
 

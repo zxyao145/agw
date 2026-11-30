@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using Agw.Auth.Contracts;
@@ -20,11 +21,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Agw.Files.Tests;
 
-public sealed class FileLinksEndpointTests : IClassFixture<FileLinksApiFixture>
+[Collection(nameof(FilesApiFixture))]
+public sealed class FileLinksEndpointTests
 {
-    private readonly FileLinksApiFixture _fixture;
+    private readonly FilesApiFixture _fixture;
 
-    public FileLinksEndpointTests(FileLinksApiFixture fixture)
+    public FileLinksEndpointTests(FilesApiFixture fixture)
     {
         _fixture = fixture;
     }
@@ -251,7 +253,10 @@ public sealed class FileLinksEndpointTests : IClassFixture<FileLinksApiFixture>
     }
 }
 
-public sealed class FileLinksApiFixture : IAsyncLifetime
+[CollectionDefinition(nameof(FilesApiFixture))]
+public sealed class FilesApiCollection : ICollectionFixture<FilesApiFixture> { }
+
+public sealed class FilesApiFixture : IAsyncLifetime
 {
     private readonly string _root = TestDirectoryHelper.Create("file-links-api");
     private readonly HostStartup _startup = new();
@@ -259,6 +264,7 @@ public sealed class FileLinksApiFixture : IAsyncLifetime
     private HttpClient? _client;
 
     public string Root => _root;
+    public HttpClient Client => _client!;
 
     public async ValueTask InitializeAsync()
     {
@@ -290,6 +296,14 @@ public sealed class FileLinksApiFixture : IAsyncLifetime
         var app = await startup;
         _client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient();
         _client.BaseAddress = new Uri(app.Urls.Single());
+        var token = TestContext.Current.CancellationToken;
+        using var antiforgery = await _client.GetAsync("/api/auth/antiforgery", token);
+        antiforgery.EnsureSuccessStatusCode();
+        var payload = await antiforgery.Content.ReadFromJsonAsync<JsonElement>(token);
+        _client.DefaultRequestHeaders.Add(
+            "X-CSRF-TOKEN",
+            payload.GetProperty("data").GetProperty("requestToken").GetString()
+        );
     }
 
     public async Task<Project> CreateProjectAsync(

@@ -29,10 +29,10 @@ public sealed class RepositoryWorkspaceController : ControllerBase
     public async Task<IActionResult> TreeAsync(
         [FromQuery, BindRequired] Guid projectId,
         [FromQuery, BindRequired] string repository,
-        [FromQuery, BindRequired] string branch,
+        [FromQuery(Name = "ref"), BindRequired] string reference,
         [FromQuery] string? path,
         CancellationToken ct
-    ) => ApiResult.Ok(await _service.ListTreeAsync(projectId, repository, branch, path, ct));
+    ) => ApiResult.Ok(await _service.ListTreeAsync(projectId, repository, reference, path, ct));
 
     [HttpGet("changes")]
     [ProducesResponseType(typeof(ApiResult<RepositoryChange[]>), StatusCodes.Status200OK)]
@@ -48,10 +48,10 @@ public sealed class RepositoryWorkspaceController : ControllerBase
     public async Task<IActionResult> BlobAsync(
         [FromQuery, BindRequired] Guid projectId,
         [FromQuery, BindRequired] string repository,
-        [FromQuery, BindRequired] string branch,
+        [FromQuery(Name = "ref"), BindRequired] string reference,
         [FromQuery, BindRequired] string path,
         CancellationToken ct
-    ) => ApiResult.Ok(await _service.ReadBlobAsync(projectId, repository, branch, path, ct));
+    ) => ApiResult.Ok(await _service.ReadBlobAsync(projectId, repository, reference, path, ct));
 
     [HttpPost("clone")]
     [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]
@@ -108,17 +108,6 @@ public sealed class RepositoryWorkspaceController : ControllerBase
                 ct
             )
         );
-
-    [HttpPost("merge")]
-    [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> MergeAsync([FromBody] WorktreeRequest request, CancellationToken ct) =>
-        ApiResult.Ok(await _service.MergeAsync(request.ProjectId, request.Feature, request.Repository, ct));
-
-    [HttpPost("sync")]
-    [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status502BadGateway)]
-    public async Task<IActionResult> SyncAsync([FromBody] SyncRepositoryRequest request, CancellationToken ct) =>
-        ApiResult.Ok(await _service.SyncAsync(request.ProjectId, request.Repository, ct, request.ProxyUrl));
 
     [HttpPost("restore")]
     [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]

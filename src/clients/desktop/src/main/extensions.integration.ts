@@ -754,11 +754,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
   await clickHost(`.agw-ribbon [data-entry-id="${EXTENSION_IDS.bareRepository}:repositories"]`);
   let sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
   await until(
-    () =>
-      evalFrame<boolean>(
-        sidebar,
-        'Boolean(document.querySelector(".sidebar-empty button.primary"))',
-      ),
+    () => evalFrame<boolean>(sidebar, 'Boolean(document.querySelector(".sidebar-empty button"))'),
     "the empty repository sidebar",
   );
   let frame!: FrameHandle;
@@ -818,7 +814,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
         () =>
           evalFrame<boolean>(
             frame,
-            `${JSON.stringify(Object.keys(fields))}.every((name) => document.querySelector(\`dialog[open] input[name="\${name}"]\`) instanceof HTMLInputElement)`,
+            `${JSON.stringify(Object.keys(fields))}.every((name) => document.querySelector(\`[role="dialog"] input[name="\${name}"]\`) instanceof HTMLInputElement)`,
           ),
         `the repository dialog inputs: ${Object.keys(fields).join(", ")}`,
       );
@@ -827,30 +823,41 @@ async function bareRepositoryWorkflow(): Promise<void> {
         `(() => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
         for (const [name, value] of Object.entries(${JSON.stringify(fields)})) {
-          const input = document.querySelector(\`dialog[open] input[name="\${name}"]\`);
+          const input = document.querySelector(\`[role="dialog"] input[name="\${name}"]\`);
           setter.call(input, value);
           input.dispatchEvent(new Event("input", { bubbles: true }));
         }
       })()`,
       );
     };
-    const submitDialog = async (label: string) => {
-      await evalFrame(frame, 'document.querySelector("dialog form").requestSubmit()');
+    const submitDialog = async (label: string, dialogFrame = frame) => {
       await until(
         () =>
           evalFrame<boolean>(
-            frame,
-            '!document.querySelector("dialog") && document.querySelector("main").getAttribute("aria-busy") === "false"',
+            dialogFrame,
+            'Boolean(document.querySelector(\'[role="dialog"] form button[type="submit"]:not(:disabled)\'))',
+          ),
+        `${label}: the dialog is ready to submit`,
+      );
+      await evalFrame(
+        dialogFrame,
+        "document.querySelector('[role=\"dialog\"] form').requestSubmit()",
+      );
+      await until(
+        () =>
+          evalFrame<boolean>(
+            dialogFrame,
+            '!document.querySelector(\'[role="dialog"]\') && document.querySelector("main").getAttribute("aria-busy") !== "true"',
           ),
         label,
         undefined,
         () =>
           evalFrame<string>(
-            frame,
+            dialogFrame,
             `JSON.stringify({
-              dialog: document.querySelector("dialog")?.textContent?.trim() ?? null,
-              error: document.querySelector('dialog [role="alert"]')?.textContent?.trim() ?? null,
-              dialogBusy: document.querySelector("dialog form")?.getAttribute("aria-busy") ?? null,
+              dialog: document.querySelector('[role="dialog"]')?.textContent?.trim() ?? null,
+              error: document.querySelector('[role="dialog"] [role="alert"]')?.textContent?.trim() ?? null,
+              dialogBusy: document.querySelector('[role="dialog"] form')?.getAttribute("aria-busy") ?? null,
               mainBusy: document.querySelector("main")?.getAttribute("aria-busy") ?? null,
             })`,
           ),
@@ -858,10 +865,14 @@ async function bareRepositoryWorkflow(): Promise<void> {
     };
     const url = `git://127.0.0.1:${port}/repository-seed`;
     // 侧边栏的 Clone 打开管理视图并显示 Clone 弹窗。The sidebar's Clone opens the management view with its dialog.
-    await clickInFrame(sidebar, 'document.querySelector(".sidebar-empty button.primary")');
+    await clickInFrame(sidebar, 'document.querySelector(".sidebar-empty button")');
     frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
     await until(
-      () => evalFrame<boolean>(frame, 'Boolean(document.querySelector("dialog input[name=url]"))'),
+      () =>
+        evalFrame<boolean>(
+          frame,
+          "Boolean(document.querySelector('[role=\"dialog\"] input[name=url]'))",
+        ),
       "the clone dialog opened from the sidebar",
     );
     await fill({ url, name: "module-alpha" });
@@ -882,8 +893,8 @@ async function bareRepositoryWorkflow(): Promise<void> {
     }
     await clickInFrame(frame, "document.querySelector('button[aria-label=\"New feature\"]')");
     await fill({ name: "add-extensions" });
-    const repositoryCheckboxes = `[...document.querySelectorAll('dialog[open] input[name="repositories"]')]
-      .map((input) => ({ value: input.value, checked: input.checked, disabled: input.disabled, ariaChecked: input.getAttribute("aria-checked") }))
+    const repositoryCheckboxes = `[...document.querySelectorAll('[role="dialog"] .choice:not(.all) [role="checkbox"]')]
+      .map((checkbox) => ({ value: checkbox.getAttribute("aria-label").split(" ")[0], checked: checkbox.getAttribute("aria-checked") === "true", disabled: checkbox.matches(":disabled"), ariaChecked: checkbox.getAttribute("aria-checked") }))
       .sort((left, right) => left.value.localeCompare(right.value))`;
     const repositoryChoices = await until(
       async () => {
@@ -899,7 +910,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
           frame,
           `JSON.stringify({
             choices: ${repositoryCheckboxes},
-            selectAllDisabled: document.querySelector('dialog[open] label.choice.all input')?.disabled ?? null,
+            selectAllDisabled: document.querySelector('[role="dialog"] .choice.all [role="checkbox"]')?.disabled ?? null,
           })`,
         ),
     );
@@ -907,7 +918,10 @@ async function bareRepositoryWorkflow(): Promise<void> {
       repositoryChoices.map((choice) => choice.value),
       ["module-alpha", "module-beta"],
     );
-    await clickInFrame(frame, 'document.querySelector("dialog[open] label.choice.all input")');
+    await clickInFrame(
+      frame,
+      `document.querySelector('[role="dialog"] .choice.all [role="checkbox"]')`,
+    );
     const selectedRepositories = await until(
       async () => {
         const choices = await evalFrame<
@@ -941,6 +955,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
     git(tree, "add", ".");
     git(tree, "commit", "-m", "Add feature");
     const row = "document.querySelector('li[data-repository=\"module-alpha\"]')";
+    const mergeFeature = `[...${row}.querySelectorAll('.actions button')].find((button) => button.textContent.trim() === 'Merge')`;
     await clickInFrame(frame, `${row}.querySelector(".actions button")`);
     await fill({ branch: "alternate-feature" });
     await submitDialog("the worktree branch switched");
@@ -948,25 +963,12 @@ async function bareRepositoryWorkflow(): Promise<void> {
       () =>
         evalFrame<boolean>(
           frame,
-          `${row}.querySelector(".badges").textContent.includes("alternate-feature") && !${row}.querySelector("button.primary").disabled`,
+          `${row}.querySelector(".badges").textContent.includes("alternate-feature") && (${mergeFeature})?.disabled === false`,
         ),
       "the switched branch ready to merge",
     );
-    await clickInFrame(frame, `${row}.querySelector("button.primary")`);
-    await expectConfirmation(
-      "message",
-      ["Bare Repository", "Merge alternate-feature into module-alpha/trunk?"],
-      "the merge confirmation",
-    );
-    await answerConfirmation("Merge");
-    await until(
-      () =>
-        evalFrame<boolean>(
-          frame,
-          'document.querySelector("[role=status]").textContent.includes("Merged alternate-feature into module-alpha/trunk")',
-        ),
-      "the merge completed",
-    );
+    await clickInFrame(frame, mergeFeature);
+    await submitDialog("the feature branch merged into trunk");
     const main = join(config.projectDirectory, "module-alpha");
     assert.equal(await readFile(join(main, "feature.txt"), "utf8"), "feature content\n");
     assert.equal(git(main, "show", "-s", "--format=%P", "HEAD").split(" ").length, 2);
@@ -975,15 +977,15 @@ async function bareRepositoryWorkflow(): Promise<void> {
       "Bare Repository clones two default branches, creates feature worktrees, switches a worktree branch and merges with two parents through the extension UI",
     );
 
-    const choose = async (label: string, value: string) => {
-      const trigger = `document.querySelector('button[aria-label="${label}"]')`;
+    const chooseRepository = async (value: string) => {
+      const trigger = `document.querySelector('button[aria-label="Repository"]')`;
       await until(
         () =>
           evalFrame<boolean>(
             sidebar,
-            `Boolean(${trigger}) && !document.querySelector('[data-slot="select-content"]')`,
+            `Boolean(${trigger}) && ${trigger}.getAttribute("aria-expanded") !== "true"`,
           ),
-        `the ${label} picker`,
+        "the repository picker",
       );
       await evalFrame(
         sidebar,
@@ -992,7 +994,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
           return true;
         })()`,
       );
-      const option = `[...document.querySelectorAll('[data-slot="select-content"][data-state="open"] [role="option"]')].find((item) => item.textContent === ${JSON.stringify(value)} || item.textContent.startsWith(${JSON.stringify(`${value} — `)}))`;
+      const option = `[...document.querySelectorAll('[role="option"]')].find((item) => item.textContent.trim().startsWith(${JSON.stringify(value)}))`;
       await until(() => evalFrame<boolean>(sidebar, `Boolean(${option})`), `the ${value} option`);
       await evalFrame(
         sidebar,
@@ -1012,18 +1014,61 @@ async function bareRepositoryWorkflow(): Promise<void> {
         `${value} selected`,
       );
     };
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"Refresh\"]')");
-    await choose("Repository", "module-beta");
-    await choose("Repository", "module-alpha");
-    await choose("Branch", "alternate-feature");
+    const managerView = `${EXTENSION_IDS.bareRepository}:repositories`;
+    const managerTab = await selectedWorkspaceTab(managerView);
+    const manage = async () => {
+      await activateWorkspaceTab(managerTab, managerView);
+      frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
+    };
+    const tab = (label: string) =>
+      `[...document.querySelectorAll('[role="tab"]')].find((tab) => (tab.getAttribute('aria-label') ?? tab.textContent.trim()) === ${JSON.stringify(label)})`;
+    const button = (label: string) =>
+      `[...document.querySelectorAll('button')].find((button) => (button.getAttribute('aria-label') ?? button.textContent.trim()) === ${JSON.stringify(label)})`;
+    const sidebarMenu = async (trigger: string, label: string) => {
+      await clickInFrame(sidebar, button(trigger));
+      await clickInFrame(
+        sidebar,
+        `[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === ${JSON.stringify(label)})`,
+      );
+    };
+    const chooseBranch = async (branch: string) => {
+      await clickInFrame(sidebar, tab("Branches"));
+      await clickInFrame(sidebar, `document.querySelector('button[data-branch="${branch}"]')`);
+      await clickInFrame(sidebar, tab("Files"));
+    };
+    await chooseRepository("module-beta");
+    await chooseRepository("module-alpha");
+    await chooseBranch("alternate-feature");
     await until(
       () =>
         evalFrame<boolean>(
           sidebar,
-          '!document.querySelector(".location") && !document.querySelectorAll("[role=tab]")[1].disabled && Boolean(document.querySelector(\'.tree-item[data-path="feature.txt"]\'))',
+          'document.querySelector(".location")?.textContent.includes("On disk") && Boolean(document.querySelector(\'.tree-item[data-path="feature.txt"]\'))',
         ),
       "the selected worktree before switching its branch",
     );
+    const history = await untilViewerFrame(EXTENSION_IDS.bareRepository, "history");
+    const featureCommit = git(tree, "rev-parse", "HEAD");
+    await clickInFrame(history, `document.querySelector('[data-commit-id="${featureCommit}"]')`);
+    await clickInFrame(
+      history,
+      `document.querySelector('[data-testid="history-file"][data-path="feature.txt"]')`,
+    );
+    await until(
+      () => evalFrame<boolean>(history, 'document.body.textContent.includes("feature content")'),
+      "the selected commit diff",
+    );
+    await clickInFrame(history, tab("File tree"));
+    await clickInFrame(
+      history,
+      `document.querySelector('[data-testid="history-tree-file"][data-path="feature.txt"]')`,
+    );
+    await until(
+      () => evalFrame<boolean>(history, 'document.body.textContent.includes("feature content")'),
+      "the selected commit file tree and contents",
+    );
+    pass("the sidebar opens History, and the selected commit shows its diff and file tree");
+    await manage();
     await clickInFrame(frame, `${row}.querySelector(".actions button")`);
     await fill({ branch: "sidebar-other" });
     await submitDialog("the selected worktree switched from the management view");
@@ -1035,7 +1080,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
       () =>
         evalFrame<boolean>(
           switchedFile,
-          'document.querySelector(".badge")?.textContent.includes("alternate-feature") && [...document.querySelectorAll(".line")].some((line) => line.textContent === "feature content")',
+          'document.body.textContent.includes("alternate-feature") && [...document.querySelectorAll(".file-line")].some((line) => line.textContent.includes("feature content"))',
         ),
       "the original branch opened read-only after its worktree switched",
     );
@@ -1043,7 +1088,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
       () =>
         evalFrame<boolean>(
           sidebar,
-          'document.querySelector(".location")?.textContent.includes("Read-only") && document.querySelectorAll("[role=tab]")[1].disabled',
+          'document.querySelector(".location")?.textContent.includes("Committed tree")',
         ),
       "the sidebar refreshed after the branch left its worktree",
     );
@@ -1057,19 +1102,19 @@ async function bareRepositoryWorkflow(): Promise<void> {
       () =>
         evalFrame<boolean>(
           sidebar,
-          '!document.querySelector(".location") && !document.querySelectorAll("[role=tab]")[1].disabled',
+          'document.querySelector(".location")?.textContent.includes("On disk")',
         ),
       "the sidebar refreshed after its branch was checked out again",
     );
     pass(
       "the sidebar opens the selected branch read-only after a management switch and refreshes when its checkout changes",
     );
-    await choose("Branch", feature);
+    await chooseBranch(feature);
     await until(
       () =>
         evalFrame<boolean>(
           sidebar,
-          'document.querySelector(".location").textContent.includes("Read-only") && Boolean(document.querySelector(\'.tree-item[data-path="feature.txt"]\'))',
+          'document.querySelector(".location")?.textContent.includes("Committed tree") && Boolean(document.querySelector(\'.tree-item[data-path="feature.txt"]\'))',
         ),
       "the committed tree of a branch that is not checked out",
     );
@@ -1079,30 +1124,29 @@ async function bareRepositoryWorkflow(): Promise<void> {
       () =>
         evalFrame<boolean>(
           fileFrame,
-          '[...document.querySelectorAll(".line")].some((line) => line.textContent === "feature content")',
+          '[...document.querySelectorAll(".file-line")].some((line) => line.textContent.includes("feature content"))',
         ),
       "the read-only file view",
     );
-    await choose("Branch", "alternate-feature");
+    await chooseBranch("alternate-feature");
     await until(
       () =>
         evalFrame<boolean>(
           sidebar,
-          '!document.querySelector(".location") && !document.querySelectorAll("[role=tab]")[1].disabled',
+          'document.querySelector(".location")?.textContent.includes("On disk")',
         ),
       "the checked-out worktree in the sidebar",
     );
     await writeFile(join(tree, "draft.md"), "draft\n");
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"Refresh\"]')");
+    await clickInFrame(sidebar, tab("Changes"));
     await until(
       () =>
         evalFrame<boolean>(
           sidebar,
-          'document.querySelector("[role=tab] .count")?.textContent === "1"',
+          'document.querySelector(".changes .name")?.textContent === "draft.md"',
         ),
       "one uncommitted change",
     );
-    await clickInFrame(sidebar, '[...document.querySelectorAll("[role=tab]")][1]');
     assert.equal(
       await evalFrame<string>(
         sidebar,
@@ -1113,6 +1157,32 @@ async function bareRepositoryWorkflow(): Promise<void> {
     pass(
       "the Bare Repository sidebar browses a branch that is not checked out read-only and lists a worktree's uncommitted changes",
     );
+
+    git(main, "branch", "A");
+    git(main, "switch", "-c", "B");
+    await writeFile(join(main, "only-on-B.txt"), "B branch content\n");
+    git(main, "add", "only-on-B.txt");
+    git(main, "commit", "-m", "Add a file on B");
+    const branchB = git(main, "rev-parse", "B");
+    git(main, "switch", "trunk");
+    const trunk = git(main, "rev-parse", "HEAD");
+    const trunkStatus = git(main, "status", "--porcelain");
+    await clickInFrame(sidebar, tab("Branches"));
+    await sidebarMenu("More", "Refresh");
+    await sidebarMenu("Actions for A", "Merge into A…");
+    await clickInFrame(sidebar, button("From"));
+    await clickInFrame(
+      sidebar,
+      `[...document.querySelectorAll('[role="option"]')].find((option) => option.querySelector('span')?.textContent.trim() === "B")`,
+    );
+    await submitDialog("B merged into the unchecked-out A branch", sidebar);
+    assert.deepEqual(git(main, "show", "-s", "--format=%P", "A").split(" "), [trunk, branchB]);
+    assert.equal(git(main, "show", "A:only-on-B.txt"), "B branch content");
+    assert.equal(git(main, "branch", "--show-current"), "trunk");
+    assert.equal(git(main, "rev-parse", "HEAD"), trunk);
+    assert.equal(git(main, "status", "--porcelain"), trunkStatus);
+    assert.equal(existsSync(join(main, "only-on-B.txt")), false);
+    pass("merging B into A leaves the main checkout on trunk and preserves its files");
 
     const rootDirectory = resolve(".scratch/extension-tests/root-repository");
     await mkdir(rootDirectory);
@@ -1131,45 +1201,42 @@ async function bareRepositoryWorkflow(): Promise<void> {
     await clickHost(`.agw-ribbon [data-entry-id="${EXTENSION_IDS.bareRepository}:repositories"]`);
     sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
     await until(
-      () =>
-        evalFrame<boolean>(
-          sidebar,
-          'Boolean(document.querySelector(".sidebar-empty button.primary"))',
-        ),
+      () => evalFrame<boolean>(sidebar, 'Boolean(document.querySelector(".sidebar-empty button"))'),
       "the empty root project",
     );
-    await clickInFrame(sidebar, 'document.querySelector(".sidebar-empty button.primary")');
+    await clickInFrame(sidebar, 'document.querySelector(".sidebar-empty button")');
     frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
     await fill({ url });
     await evalFrame(
       frame,
       `(() => {
-      const select = document.querySelector("dialog select");
+      const select = document.querySelector('[role="dialog"] select');
       select.value = "root";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     })()`,
     );
     await until(
-      () => evalFrame<boolean>(frame, '!document.querySelector("dialog input[name=name]")'),
+      () =>
+        evalFrame<boolean>(frame, "!document.querySelector('[role=\"dialog\"] input[name=name]')"),
       "the root clone destination",
     );
     await submitDialog("the repository cloned into the project root");
     assert.equal(existsSync(join(rootDirectory, ".git")), true);
     git(rootDirectory, "config", "user.name", "Agw Tests");
     git(rootDirectory, "config", "user.email", "tests@agw.local");
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"Refresh\"]')");
+    const rootManagerTab = await selectedWorkspaceTab(managerView);
+    await clickInFrame(sidebar, tab("Files"));
     await until(
       () =>
         evalFrame<boolean>(
           sidebar,
           `
-        document.querySelector('button[aria-label="Repository"]')?.textContent === "root-repository"
-        && !document.querySelector('[role="tab"][disabled]')
-        && document.querySelector('button[aria-label="Clone repository"]')?.disabled
+        document.querySelector('button[aria-label="Repository"]')?.textContent.includes("root-repository")
+        && document.querySelector('.location')?.textContent.includes("On disk")
         && Boolean(document.querySelector('.tree-item[data-path="root.txt"]'))
       `,
         ),
-      "the editable root checkout and disabled Clone",
+      "the editable root checkout",
     );
     await clickInFrame(sidebar, "document.querySelector('.tree-item[data-path=\"root.txt\"]')");
     await untilHost(sourceIncludes("root content"), "the root file in the Source editor");
@@ -1182,8 +1249,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
       "root edited\n",
       "the root file saved through Desktop",
     );
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"Refresh\"]')");
-    await clickInFrame(sidebar, '[...document.querySelectorAll("[role=tab]")][1]');
+    await clickInFrame(sidebar, tab("Changes"));
     await until(
       () =>
         evalFrame<boolean>(
@@ -1194,40 +1260,27 @@ async function bareRepositoryWorkflow(): Promise<void> {
     );
     git(rootDirectory, "commit", "-am", "Edit root file");
     git(rootDirectory, "switch", "-c", "root-alternate");
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"Refresh\"]')");
-    await choose("Branch", "root-alternate");
+    await activateWorkspaceTab(rootManagerTab, managerView);
+    frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
+    await clickInFrame(frame, button("Refresh"));
+    await clickInFrame(frame, button("Restore trunk"));
+    await until(() => git(rootDirectory, "branch", "--show-current") === "trunk", "trunk restored");
+    await clickInFrame(frame, button("Sync"));
     await until(
       () =>
         evalFrame<boolean>(
-          sidebar,
-          "Boolean(document.querySelector('button[aria-label=\"Restore trunk\"]'))",
-        ),
-      "Restore for the root checkout",
-    );
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"Restore trunk\"]')");
-    await choose("Branch", "trunk");
-    await until(
-      () =>
-        evalFrame<boolean>(
-          sidebar,
-          "Boolean(document.querySelector('button[aria-label=\"Sync\"]'))",
-        ),
-      "Sync for the root default branch",
-    );
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"Sync\"]')");
-    await until(
-      () =>
-        evalFrame<boolean>(
-          sidebar,
-          'document.querySelector("main").getAttribute("aria-busy") === "false" && !document.querySelector("[role=alert]")',
+          frame,
+          `Boolean(${button("Sync")}) && !document.querySelector("[role=alert]")`,
         ),
       "the root default branch synced",
     );
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"New feature\"]')");
-    frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
+    await clickInFrame(frame, button("New feature"));
     await fill({ name: "root-feature" });
     assert.equal(
-      await evalFrame<boolean>(frame, 'document.querySelector("input[name=repositories]").checked'),
+      await evalFrame<boolean>(
+        frame,
+        `document.querySelector('[role="dialog"] .choice:not(.all) [role="checkbox"]')?.getAttribute('aria-checked') === 'true'`,
+      ),
       true,
     );
     await submitDialog("the root feature created with the repository selected");
@@ -1246,26 +1299,9 @@ async function bareRepositoryWorkflow(): Promise<void> {
     await writeFile(join(rootWorktree, "feature.txt"), "root feature content\n");
     git(rootWorktree, "add", "feature.txt");
     git(rootWorktree, "commit", "-m", "Add root feature");
-    await clickInFrame(sidebar, "document.querySelector('button[aria-label=\"Refresh\"]')");
-    await choose("Branch", rootFeature);
-    await until(
-      () =>
-        evalFrame<boolean>(
-          sidebar,
-          "Boolean(document.querySelector('button[aria-label=\"Merge into trunk\"]')) && !document.querySelector('button[aria-label=\"Merge into trunk\"]').disabled",
-        ),
-      "Merge for the root feature worktree",
-    );
-    await clickInFrame(
-      sidebar,
-      "document.querySelector('button[aria-label=\"Merge into trunk\"]')",
-    );
-    await expectConfirmation(
-      "message",
-      ["Bare Repository", `Merge ${rootFeature} into root-repository/trunk?`],
-      "the root merge confirmation",
-    );
-    await answerConfirmation("Merge");
+    await clickInFrame(frame, button("Refresh"));
+    await clickInFrame(frame, button("Merge"));
+    await submitDialog("the root feature merged into trunk");
     await untilFileText(
       join(rootDirectory, "feature.txt"),
       "root feature content\n",
@@ -10730,29 +10766,16 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   const bareSidebar = `${EXTENSION_IDS.bareRepository}:repositories`;
   await showSidebarView(bareSidebar);
   const sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
-  const branchTrigger = `document.querySelector('button[aria-label="Branch"]')`;
-  await until(
-    () => evalFrame<boolean>(sidebar, `Boolean(${branchTrigger})`),
-    "the Bare Repository branch picker",
-  );
-  await evalFrame(
+  await clickInFrame(sidebar, `document.querySelector('button[data-branch="tab-fixture"]')`);
+  await clickInFrame(
     sidebar,
-    `${branchTrigger}.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })); true`,
-  );
-  const branch = `[...document.querySelectorAll('[role="option"]')].find((option) => option.textContent === "tab-fixture")`;
-  await until(
-    () => evalFrame<boolean>(sidebar, `Boolean(${branch})`),
-    "the unchecked-out branch option",
-  );
-  await evalFrame(
-    sidebar,
-    `(${branch}).focus(); (${branch}).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); true`,
+    `[...document.querySelectorAll('[role="tab"]')].find((tab) => (tab.getAttribute('aria-label') ?? tab.textContent.trim()) === "Files")`,
   );
   await until(
     () =>
       evalFrame<boolean>(
         sidebar,
-        `${branchTrigger}?.textContent === "tab-fixture" && document.querySelector('.location')?.textContent.includes('Read-only')`,
+        `document.querySelector('.location')?.textContent.includes('Committed tree')`,
       ),
     "the unchecked-out repository branch",
   );

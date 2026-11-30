@@ -20,10 +20,6 @@ public sealed record WorkspaceRepository
     /// <summary>相对上游分支的领先、落后提交数；没有上游时为 null。Commits ahead of and behind the upstream; null without one.</summary>
     public int? Ahead { get; init; }
     public int? Behind { get; init; }
-    public string[] Branches { get; init; } = [];
-
-    /// <summary>远程跟踪分支，例如 <c>origin/main</c>。Remote-tracking branches such as <c>origin/main</c>.</summary>
-    public string[] RemoteBranches { get; init; } = [];
 
     /// <summary>读取失败的原因；非空时其他状态字段不可信。Why reading failed; other status fields are unreliable when set.</summary>
     public string? Error { get; init; }
@@ -51,25 +47,28 @@ public sealed record WorkspaceFeature(string Name, FeatureRepository[] Repositor
 
 public sealed record RepositoryWorkspaceState(WorkspaceRepository[] Repositories, WorkspaceFeature[] Features);
 
-/// <summary>分支中的一个目录项；路径相对仓库根目录。A directory entry of a branch; the path is relative to the repository.</summary>
+/// <summary>
+/// 仓库引用中的一个目录项，路径相对仓库根目录。
+/// A directory entry in a repository reference, with a path relative to the repository root.
+/// </summary>
 public sealed record RepositoryTreeEntry(string Name, string Path, bool IsDirectory);
 
 /// <summary>
-/// 分支的一层目录。<see cref="Checkout"/> 为检出该分支的目录（相对 Project 根目录），此时条目来自磁盘；为 null 时条目来自
-/// 提交。One directory level of a branch. <see cref="Checkout"/> is the directory where the branch is checked out
-/// (relative to the Project root), and the entries then come from the disk; when null they come from the commit.
+/// 引用中的一层目录。One directory level of a reference.
+/// <see cref="Checkout"/> 是相对 Project 根目录的检出路径。<see cref="Checkout"/> is relative to the Project root.
+/// 有检出路径时读取磁盘，否则读取提交。Entries come from the checkout when present, or from the commit otherwise.
 /// 空字符串表示项目根目录。An empty string denotes the project root.
 /// </summary>
 public sealed record RepositoryTree(string? Checkout, RepositoryTreeEntry[] Entries);
 
 /// <summary>
-/// 未提交的改动；<see cref="Status"/> 为 modified、added、deleted、renamed、untracked 或 conflicted。An uncommitted
-/// change; <see cref="Status"/> is modified, added, deleted, renamed, untracked or conflicted.
+/// 未提交的改动。An uncommitted change.
+/// <see cref="Status"/> is modified, added, deleted, renamed, untracked or conflicted.
 /// </summary>
 public sealed record RepositoryChange(string Path, string Status);
 
 /// <summary>
-/// 分支中文件的已提交内容；二进制或超过大小上限时 <see cref="Content"/> 为 null。A file's committed content in a branch;
+/// 引用中文件的已提交内容；二进制或超过大小上限时 <see cref="Content"/> 为 null。A file's committed content at a reference;
 /// <see cref="Content"/> is null for binary files or above the size limit.
 /// </summary>
 public sealed record RepositoryBlob(string? Content, long Size, bool IsBinary, bool TooLarge);
@@ -116,37 +115,31 @@ public interface IRepositoryWorkspace
         CancellationToken ct
     );
 
-    /// <summary>
-    /// 用 <c>--no-ff</c> 把 worktree 的 HEAD 合并到默认分支；冲突时中止合并。Merges the worktree HEAD into the default
-    /// branch with <c>--no-ff</c>; aborts the merge on conflicts.
-    /// </summary>
-    Task MergeAsync(string root, string feature, string repository, CancellationToken ct);
-
-    /// <summary>拉取 origin 并快进默认分支。Fetches origin and fast-forwards the default branch.</summary>
-    Task SyncAsync(string root, string repository, CancellationToken ct, string? proxyUrl = null);
-
     Task RestoreDefaultBranchAsync(string root, string repository, CancellationToken ct);
 
     /// <summary>
-    /// 列出本地或远程跟踪分支 <paramref name="branch"/> 中 <paramref name="path"/> 的直接子项（空路径为根目录）。
-    /// Lists the direct children of <paramref name="path"/> (empty for the root) in the local or remote-tracking
-    /// <paramref name="branch"/>.
+    /// 列出本地分支、远程跟踪分支或提交 <paramref name="reference"/> 中 <paramref name="path"/> 的直接子项（空路径为根目录）。
+    /// Lists the direct children of <paramref name="path"/> (empty for the root) at the local or remote-tracking
+    /// branch or commit <paramref name="reference"/>.
     /// </summary>
     Task<RepositoryTree> ListTreeAsync(
         string root,
         string repository,
-        string branch,
+        string reference,
         string path,
         CancellationToken ct
     );
 
-    /// <summary>检出 <paramref name="branch"/> 的目录中的未提交改动。Uncommitted changes where <paramref name="branch"/> is checked out.</summary>
-    Task<RepositoryChange[]> ListChangesAsync(string root, string repository, string branch, CancellationToken ct);
+    /// <summary>
+    /// 检出 <paramref name="reference"/> 的目录中的未提交改动。
+    /// Uncommitted changes in the checkout of <paramref name="reference"/>.
+    /// </summary>
+    Task<RepositoryChange[]> ListChangesAsync(string root, string repository, string reference, CancellationToken ct);
 
     Task<RepositoryBlob> ReadBlobAsync(
         string root,
         string repository,
-        string branch,
+        string reference,
         string path,
         CancellationToken ct
     );
