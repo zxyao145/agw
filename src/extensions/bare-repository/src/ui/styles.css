@@ -156,7 +156,7 @@ pre,
   border: 1px solid transparent;
   border-radius: 999px;
   padding: 1px 7px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   white-space: nowrap;
 }
@@ -293,7 +293,7 @@ button.ui-ref-chip {
   padding: 0 5px;
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .ui-tooltip,
@@ -301,18 +301,21 @@ button.ui-ref-chip {
 .ui-popover,
 .ui-ref-picker-content,
 .ui-select-content {
-  z-index: 1000;
+  z-index: 1002;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--popover);
   color: var(--foreground);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 16%, transparent);
+  overflow-wrap: anywhere;
 }
 
+/* 弹出层尺寸限制在 Radix 计算的可用空间内，长文本换行显示。
+   Popups are limited to the space Radix reports as available; long text wraps. */
 .ui-tooltip {
-  max-width: 280px;
+  max-width: min(280px, var(--radix-tooltip-content-available-width));
   padding: 5px 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .ui-tooltip-arrow {
@@ -320,8 +323,17 @@ button.ui-ref-chip {
 }
 
 .ui-menu-content {
-  min-width: 180px;
-  max-height: min(70vh, 420px);
+  --ui-menu-available-width: var(
+    --radix-dropdown-menu-content-available-width,
+    var(--radix-context-menu-content-available-width)
+  );
+  --ui-menu-available-height: var(
+    --radix-dropdown-menu-content-available-height,
+    var(--radix-context-menu-content-available-height)
+  );
+  min-width: min(180px, var(--ui-menu-available-width));
+  max-width: var(--ui-menu-available-width);
+  max-height: min(70vh, 420px, var(--ui-menu-available-height));
   overflow: auto;
   padding: 4px;
 }
@@ -367,8 +379,16 @@ button.ui-ref-chip {
 
 .ui-popover,
 .ui-ref-picker-content {
-  min-width: 220px;
+  min-width: min(220px, var(--radix-popover-content-available-width));
+  max-width: var(--radix-popover-content-available-width);
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
   padding: 8px;
+}
+
+.ui-ref-picker-content {
+  display: flex;
+  flex-direction: column;
 }
 
 .ui-ref-picker {
@@ -404,7 +424,7 @@ button.ui-ref-chip {
 .ui-ref-picker-group-label {
   padding: 5px 7px 3px;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
 }
@@ -441,7 +461,7 @@ button.ui-ref-chip {
 .ui-ref-picker-option small,
 .ui-ref-picker-empty {
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .ui-ref-picker-empty {
@@ -459,6 +479,8 @@ button.ui-ref-chip {
 }
 
 .ui-select-content {
+  /* item-aligned 模式下 Radix 与视图左右各保持 10px。 Radix keeps item-aligned Select 10px from each edge. */
+  max-width: var(--radix-select-content-available-width, calc(100vw - 20px));
   max-height: var(--radix-select-content-available-height, 280px);
   min-width: var(--radix-select-trigger-width, 180px);
   overflow: auto;
@@ -468,7 +490,7 @@ button.ui-ref-chip {
 .ui-select-label {
   padding: 5px 7px;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
   text-transform: uppercase;
 }
 
@@ -508,7 +530,7 @@ button.ui-ref-chip {
 .ui-radio-option small,
 .ui-checkbox-option small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -711,7 +733,7 @@ button.ui-ref-chip {
   border-radius: 50%;
   background: color-mix(in srgb, var(--avatar-color) 16%, transparent);
   color: var(--avatar-color);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -783,7 +805,7 @@ button.ui-ref-chip {
 .ui-dialog-description {
   margin-top: 2px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .ui-dialog-fields {
@@ -816,7 +838,7 @@ button.ui-ref-chip {
 
 .ui-dialog-fields small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .ui-what-will-happen {
@@ -824,14 +846,14 @@ button.ui-ref-chip {
   padding: 6px 8px;
   background: color-mix(in srgb, var(--primary) 7%, transparent);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .ui-what-will-happen strong {
   display: block;
   margin-bottom: 2px;
   color: var(--foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .ui-feature-preview {
@@ -1042,7 +1064,7 @@ nav {
   margin: 16px 0 4px;
   padding-left: 12px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1159,7 +1181,7 @@ nav {
   gap: 6px;
   margin-top: 4px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .row-dir svg {
@@ -1225,11 +1247,6 @@ main.sidebar {
   padding: 8px 8px 4px 12px;
 }
 
-.sidebar-head h1 {
-  font-size: 13px;
-  font-weight: 600;
-}
-
 .sidebar-head .actions {
   gap: 2px;
 }
@@ -1264,7 +1281,7 @@ main.sidebar {
   gap: 6px;
   padding: 8px 12px 0;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .location svg {
@@ -1286,7 +1303,7 @@ main.sidebar {
   padding: 0 3px;
   background: var(--primary);
   color: var(--background);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 14px;
   text-align: center;
 }
@@ -1313,6 +1330,7 @@ main.sidebar {
   padding: 2px 10px 2px 8px;
   background: transparent;
   color: var(--foreground);
+  font-size: 14px;
   text-align: left;
 }
 
@@ -1348,7 +1366,7 @@ main.sidebar {
   flex: 1;
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1357,7 +1375,7 @@ main.sidebar {
   width: 14px;
   flex: none;
   margin-left: auto;
-  font: 600 10px var(--font-mono, monospace);
+  font: 600 12px var(--font-mono, monospace);
   text-align: center;
 }
 
@@ -1399,7 +1417,7 @@ main.sidebar {
   min-width: 0;
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1431,7 +1449,7 @@ main.sidebar {
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-align: left;
@@ -1457,7 +1475,7 @@ main.sidebar {
   background: transparent;
   color: var(--foreground);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 14px;
   text-align: left;
 }
 
@@ -1493,7 +1511,7 @@ main.sidebar {
   max-width: 42%;
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1503,7 +1521,7 @@ main.sidebar {
   flex: none;
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .branch-row-default {
@@ -1511,7 +1529,7 @@ main.sidebar {
   padding: 0 4px;
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .branch-row-menu-trigger {

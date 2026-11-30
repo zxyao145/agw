@@ -906,9 +906,7 @@ function HistoryPage({
           <>
             <Spinner label="Loading more commits" /> Loading…
           </>
-        ) : hasMore ? (
-          "Scroll for more history"
-        ) : commits.length ? (
+        ) : hasMore ? null : commits.length ? (
           "End of history"
         ) : (
           "No commits found."

@@ -26,6 +26,10 @@ import {
   X,
 } from "lucide-react";
 
+// 扩展视图有固定边界，弹出层不能超出视图，与视图边缘保持该距离。
+// Extension views have fixed bounds; popups cannot extend past them and keep this gap from the edges.
+const POPUP_COLLISION_PADDING = 8;
+
 export type ButtonVariant = "default" | "primary" | "ghost" | "destructive";
 export type ButtonSize = "sm" | "md";
 
@@ -77,7 +81,11 @@ export function Tooltip({
       <TooltipPrimitive.Root>
         <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>
-          <TooltipPrimitive.Content className="ui-tooltip" sideOffset={5}>
+          <TooltipPrimitive.Content
+            className="ui-tooltip"
+            sideOffset={5}
+            collisionPadding={POPUP_COLLISION_PADDING}
+          >
             {content}
             <TooltipPrimitive.Arrow className="ui-tooltip-arrow" />
           </TooltipPrimitive.Content>
@@ -214,7 +222,12 @@ function DropdownContent({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
     <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content className="ui-menu-content" sideOffset={4} {...props}>
+      <DropdownMenuPrimitive.Content
+        className="ui-menu-content"
+        sideOffset={4}
+        collisionPadding={POPUP_COLLISION_PADDING}
+        {...props}
+      >
         {children}
       </DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>
@@ -259,7 +272,13 @@ function DropdownSubTrigger(props: React.ComponentProps<typeof DropdownMenuPrimi
 }
 
 function DropdownSubContent(props: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
-  return <DropdownMenuPrimitive.SubContent className="ui-menu-content" {...props} />;
+  return (
+    <DropdownMenuPrimitive.SubContent
+      className="ui-menu-content"
+      collisionPadding={POPUP_COLLISION_PADDING}
+      {...props}
+    />
+  );
 }
 
 export const Menu = {
@@ -285,7 +304,11 @@ function ContextTrigger(props: React.ComponentProps<typeof ContextMenuPrimitive.
 function ContextContent(props: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Content className="ui-menu-content" {...props} />
+      <ContextMenuPrimitive.Content
+        className="ui-menu-content"
+        collisionPadding={POPUP_COLLISION_PADDING}
+        {...props}
+      />
     </ContextMenuPrimitive.Portal>
   );
 }
@@ -328,7 +351,13 @@ function ContextSubTrigger(props: React.ComponentProps<typeof ContextMenuPrimiti
 }
 
 function ContextSubContent(props: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
-  return <ContextMenuPrimitive.SubContent className="ui-menu-content" {...props} />;
+  return (
+    <ContextMenuPrimitive.SubContent
+      className="ui-menu-content"
+      collisionPadding={POPUP_COLLISION_PADDING}
+      {...props}
+    />
+  );
 }
 
 export const ContextMenu = {
@@ -473,6 +502,7 @@ export const Popover = {
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           className={["ui-popover", className].filter(Boolean).join(" ")}
+          collisionPadding={POPUP_COLLISION_PADDING}
           {...props}
         >
           {children}
@@ -596,7 +626,12 @@ export function RefPicker({
         </Button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
-        <PopoverPrimitive.Content className="ui-ref-picker-content" align="start" sideOffset={4}>
+        <PopoverPrimitive.Content
+          className="ui-ref-picker-content"
+          align="start"
+          sideOffset={4}
+          collisionPadding={POPUP_COLLISION_PADDING}
+        >
           <label className="ui-ref-picker-search">
             <span className="sr-only">Filter references</span>
             <input
@@ -713,6 +748,7 @@ export function SelectContent({
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         className={["ui-select-content", className].filter(Boolean).join(" ")}
+        collisionPadding={POPUP_COLLISION_PADDING}
         {...props}
       >
         <SelectPrimitive.Viewport>{children}</SelectPrimitive.Viewport>

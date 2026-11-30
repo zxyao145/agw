@@ -43,6 +43,7 @@
   width: 100%;
   height: 100%;
   min-height: 0;
+  border-bottom: 1px solid var(--border);
   outline: none;
 }
 .history-list-head,
@@ -65,7 +66,7 @@
   border-bottom: 1px solid var(--border);
   background: var(--background);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 .history-commit-virtual-list {
@@ -171,7 +172,7 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
 }
 .commit-ref-tooltip {
   display: block;
@@ -187,6 +188,9 @@
   min-height: 30px;
   color: var(--muted-foreground);
   font-size: 12px;
+}
+.history-list-end:empty {
+  min-height: 0;
 }
 .history-detail {
   display: flex;
@@ -330,7 +334,7 @@
 .history-file-directory,
 .history-file-count {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 .history-diff-panel,
 .history-tree-content {
@@ -376,7 +380,7 @@
   padding: 5px 10px;
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 .history-diff-rows {
   flex: 1;

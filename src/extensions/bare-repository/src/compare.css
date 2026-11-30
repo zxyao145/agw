@@ -125,7 +125,7 @@
   border-bottom: 1px solid var(--border);
   background: var(--background);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 .compare-commit-list {
@@ -209,7 +209,7 @@
   margin: 0;
   padding: 4px 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 11px;
+  font-size: 12px;
 }
 .compare-column > .ui-empty-state {
   flex: 1;

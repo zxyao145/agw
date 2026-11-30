@@ -794,7 +794,6 @@ function RepositorySidebar({
     <main className="sidebar" aria-busy={busy}>
       <header className="sidebar-head">
         <div className="sidebar-title-wrap">
-          <h1>Repositories</h1>
           {repo && (
             <span className="sidebar-current-branch" title={displayBranch}>
               {displayBranch}

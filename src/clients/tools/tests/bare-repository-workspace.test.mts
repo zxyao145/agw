@@ -155,6 +155,34 @@ async function openRepository(t: TestContext, view: string) {
   return { page, errors, ...repository };
 }
 
+async function openNarrowSidebarWithLongBranch(t: TestContext) {
+  const repository = await openRepository(t, "sidebar");
+  const branch = "feature/a-long-branch-name-that-does-not-fit-in-a-narrow-sidebar";
+  repository.git("branch", branch);
+  await repository.page.setViewportSize({ width: 280, height: 600 });
+  await repository.page.reload();
+  return { ...repository, branch, row: repository.page.locator(`[data-branch="${branch}"]`) };
+}
+
+async function assertMenuInsideViewport(page: Page) {
+  await page.getByRole("menuitem", { name: "Copy branch name" }).click({ trial: true });
+  const bounds = await page.getByRole("menu").evaluate((menu) => {
+    const rect = menu.getBoundingClientRect();
+    return {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      viewportWidth: innerWidth,
+      viewportHeight: innerHeight,
+      hiddenWidth: menu.scrollWidth - menu.clientWidth,
+    };
+  });
+  assert.ok(bounds.left >= 0 && bounds.right <= bounds.viewportWidth, JSON.stringify(bounds));
+  assert.ok(bounds.top >= 0 && bounds.bottom <= bounds.viewportHeight, JSON.stringify(bounds));
+  assert.equal(bounds.hiddenWidth, 0);
+}
+
 test(
   "History_ReshownTab_KeepsReferenceAndCommitUntilExplicitlyOpened",
   { timeout: 20_000 },
@@ -245,6 +273,69 @@ test("History_NewBranchFromCommit_SelectsTheBranchInTheSidebar", async (t) => {
   assert.deepEqual(errors, []);
 });
 
+test("History_MoreCommitsToLoad_ShowsNoStatusTextAndKeepsTheListBorder", async (t) => {
+  const { page, errors, git } = await openRepository(t, "history");
+  git("switch", "A");
+  for (let index = 0; index < 200; index += 1)
+    git("commit", "--allow-empty", "-m", `Filler ${index}`);
+  git("switch", "main");
+  await page.reload();
+  await page.getByTestId("history-commit").first().waitFor();
+
+  const status = page.locator(".history-list-end");
+  assert.equal(await status.textContent(), "");
+  assert.equal((await status.boundingBox())!.height, 0);
+  assert.deepEqual(
+    await page
+      .locator(".history-commit-list")
+      .evaluate((list) => [
+        getComputedStyle(list).borderBottomStyle,
+        getComputedStyle(list).borderBottomWidth,
+      ]),
+    ["solid", "1px"],
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("DebugTemporary_HistoryLayout", async (t) => {
+  const { page } = await openRepository(t, "history");
+  await page.setViewportSize({ width: 1230, height: 740 });
+  await page.getByTestId("history-commit").first().waitFor();
+  console.log(
+    JSON.stringify(
+      await page.evaluate(() => {
+        const list = document.querySelector(".history-commit-list")!;
+        const head = document.querySelector(".history-list-head")!;
+        const main = document.querySelector(".history-toolbar-main")!;
+        const picker = main.querySelector(".ui-ref-picker")!;
+        const count = main.querySelector(".history-count")!;
+        const probe = count.cloneNode(true) as HTMLElement;
+        probe.style.cssText = "position:absolute;white-space:nowrap;visibility:hidden";
+        document.body.append(probe);
+        const rules = [...document.styleSheets].flatMap((sheet) =>
+          [...sheet.cssRules].map((rule) => rule.cssText).filter((text) => text.includes("history-commit-list")),
+        );
+        return {
+          listBorder: getComputedStyle(list).borderBottom,
+          headBorder: getComputedStyle(head).borderBottom,
+          rootBorderToken: getComputedStyle(document.documentElement).getPropertyValue("--border"),
+          listBorderToken: getComputedStyle(list).getPropertyValue("--border"),
+          rules,
+          mainWidth: main.getBoundingClientRect().width,
+          pickerWidth: picker.getBoundingClientRect().width,
+          pickerCssWidth: getComputedStyle(picker).width,
+          pickerFlex: getComputedStyle(picker).flex,
+          countWidth: count.getBoundingClientRect().width,
+          countHeight: count.getBoundingClientRect().height,
+          countWhiteSpace: getComputedStyle(count).whiteSpace,
+          countFlex: getComputedStyle(count).flex,
+          countMaxContent: probe.getBoundingClientRect().width,
+        };
+      }),
+    ),
+  );
+});
+
 test("Sidebar_FileOpenedDuringPoll_OpensTheSelectedFile", { timeout: 20_000 }, async (t) => {
   const { page, projectId, beforeRequest, errors } = await openRepository(t, "sidebar");
   await page.getByRole("tab", { name: "Files", exact: true }).click();
@@ -301,6 +392,21 @@ test("Sidebar_FeatureWithoutCommitsAhead_DisablesMergeIntoDefaultBranch", async 
   const merge = page.getByRole("menuitem", { name: "Merge into main…" });
   assert.equal(await merge.isDisabled(), true);
   assert.equal(await merge.getAttribute("title"), "No commits ahead of main.");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_ContextMenuInNarrowView_StaysInsideTheView", async (t) => {
+  const { page, errors, row } = await openNarrowSidebarWithLongBranch(t);
+  const box = (await row.boundingBox())!;
+  await row.click({ button: "right", position: { x: 140 - box.x, y: box.height / 2 } });
+  await assertMenuInsideViewport(page);
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_BranchActionsInNarrowView_StaysInsideTheView", async (t) => {
+  const { page, errors, branch } = await openNarrowSidebarWithLongBranch(t);
+  await page.getByRole("button", { name: `Actions for ${branch}` }).click();
+  await assertMenuInsideViewport(page);
   assert.deepEqual(errors, []);
 });
 
@@ -398,6 +504,12 @@ test("NewBranchDialog_SelectedStartPoint_SubmitsNameAndRef", async (t) => {
     "create-branch",
   );
   await page.getByRole("button", { name: "Start point" }).click();
+  const picker = page.locator(".ui-ref-picker-content");
+  const dialog = page.locator(".ui-dialog-sm");
+  assert.ok(
+    Number(await picker.evaluate((element) => getComputedStyle(element).zIndex)) >
+      Number(await dialog.evaluate((element) => getComputedStyle(element).zIndex)),
+  );
   await page.getByRole("option", { name: /^B\b/ }).click();
   await page.getByLabel("Name", { exact: true }).fill("C");
   await page.getByRole("button", { name: "Create branch" }).click();
