@@ -4,7 +4,7 @@ import type {
   RepositoryCompare,
   RepositoryCompareCommit,
 } from "@agw/extension-sdk";
-import { ArrowLeftRight, RotateCcw, Upload } from "lucide-react";
+import { ArrowLeftRight, CloudDownload, RotateCcw } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -435,7 +435,7 @@ function ComparePage({
             onCheckedChange={setHideEquivalent}
           />
           <Button size="sm" onClick={() => void fetchAndRefresh()} disabled={fetching}>
-            <Upload size={14} />
+            <CloudDownload size={14} />
             {fetching ? "Fetching…" : "Fetch"}
           </Button>
           <Button

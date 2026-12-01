@@ -86,6 +86,11 @@ pre,
   font-family: var(--font-mono, monospace);
 }
 
+/* small 只用于提示与次要信息。small holds only hints and secondary details. */
+small {
+  font-size: 12px;
+}
+
 .ui-button {
   display: inline-flex;
   align-items: center;
@@ -96,7 +101,7 @@ pre,
   padding: 0 10px;
   background: var(--background);
   color: var(--foreground);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
   white-space: nowrap;
   transition:
@@ -193,10 +198,22 @@ pre,
 }
 
 .ui-ref-chip {
+  min-width: 0;
   border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
   background: color-mix(in srgb, var(--primary) 12%, transparent);
   color: var(--primary);
   font-family: var(--font-mono, monospace);
+}
+
+.ui-ref-chip > svg {
+  flex: none;
+}
+
+/* 名称过长时以省略号结尾。A long name ends with an ellipsis. */
+.ui-ref-chip > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ui-ref-chip-remote {
@@ -224,6 +241,7 @@ button.ui-ref-chip {
 .ui-ref-chip-dot {
   width: 6px;
   height: 6px;
+  flex: none;
   border-radius: 50%;
   background: currentColor;
 }
@@ -257,7 +275,7 @@ button.ui-ref-chip {
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 14px;
   white-space: nowrap;
 }
 
@@ -350,7 +368,7 @@ button.ui-ref-chip {
   background: transparent;
   color: var(--foreground);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 14px;
   outline: none;
   text-align: left;
   user-select: none;
@@ -412,7 +430,7 @@ button.ui-ref-chip {
   padding: 6px 8px;
   background: var(--background);
   color: var(--foreground);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .ui-ref-picker-options {
@@ -441,7 +459,7 @@ button.ui-ref-chip {
   background: transparent;
   color: var(--foreground);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 14px;
   text-align: left;
 }
 
@@ -504,7 +522,7 @@ button.ui-ref-chip {
   padding: 5px 7px;
   color: var(--foreground);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 14px;
   outline: none;
 }
 
@@ -522,7 +540,7 @@ button.ui-ref-chip {
   flex-direction: column;
   gap: 5px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
 }
 
@@ -550,33 +568,49 @@ button.ui-ref-chip {
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 14px;
 }
 
+.ui-radio-option:has([role="radio"]:disabled),
+.ui-checkbox-option:has([role="checkbox"]:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* 控件是 button，去掉浏览器默认的内边距，指示标记才能居中。The controls are buttons; without the browser's default padding the indicator centers. */
 .ui-radio-option [role="radio"],
 .ui-checkbox-option [role="checkbox"] {
   display: grid;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   flex: none;
   place-items: center;
-  border: 1px solid var(--border);
+  border: 1px solid var(--input);
   border-radius: 50%;
+  padding: 0;
   background: var(--background);
   color: var(--primary);
-  cursor: pointer;
+  cursor: inherit;
 }
 
 .ui-checkbox-option [role="checkbox"] {
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
-.ui-radio-option [role="radio"][data-state="checked"]::after {
-  width: 7px;
-  height: 7px;
+/* 勾选图标不放在行内，避免按基线对齐偏离中心。The check icon is not inline, so baseline alignment cannot shift it. */
+.ui-checkbox-option [role="checkbox"] > span {
+  display: grid;
+}
+
+.ui-radio-option [role="radio"][data-state="checked"] {
+  border-color: var(--primary);
+}
+
+.ui-radio-indicator {
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: currentColor;
-  content: "";
 }
 
 .ui-checkbox-option [role="checkbox"][data-state="checked"] {
@@ -676,6 +710,13 @@ button.ui-ref-chip {
   font-size: 14px;
 }
 
+/* 只有标题的空状态是一行提示。An empty state with only a title is a one-line hint. */
+.ui-empty-state h2:only-child {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .ui-empty-state p {
   max-width: 480px;
   margin: 0;
@@ -689,7 +730,7 @@ button.ui-ref-chip {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .ui-inline-alert > div {
@@ -833,7 +874,7 @@ button.ui-ref-chip {
 }
 
 .ui-dialog-fields label {
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .ui-dialog-fields small {
@@ -1236,23 +1277,68 @@ main.sidebar {
   flex-direction: column;
   margin: 0;
   padding: 0;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .sidebar-head {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 8px 4px 12px;
+  gap: 6px;
+  padding: 8px 8px 0;
 }
 
 .sidebar-head .actions {
+  flex: none;
   gap: 2px;
+  margin-left: auto;
 }
 
 .sidebar-head .ui-icon-button {
-  width: 26px;
+  border-color: transparent;
+  background: transparent;
+}
+
+/* 仓库选择器显示为标题样式的下拉按钮。The repository picker reads as a title with a dropdown. */
+.sidebar-repository.ui-select-trigger {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  flex: 0 1 auto;
+  border-color: transparent;
+  padding: 0 6px;
+  background: transparent;
+  font-weight: 600;
+}
+
+.sidebar-repository.ui-select-trigger:hover {
+  background: var(--accent);
+}
+
+.sidebar-repository > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-repository svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.sidebar-tabs {
+  flex: none;
+  padding: 8px 12px 0;
+}
+
+.sidebar-tabs .ui-tabs-segmented {
+  width: 100%;
+}
+
+.sidebar-tabs .ui-tab {
+  flex: 1;
+  justify-content: center;
 }
 
 .inset {
@@ -1265,13 +1351,6 @@ main.sidebar {
   align-items: flex-start;
   gap: 10px;
   padding: 12px;
-}
-
-.pickers {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 4px 12px 0;
 }
 
 .location {
@@ -1289,9 +1368,16 @@ main.sidebar {
 }
 
 .location span {
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.location .location-branch {
+  color: var(--foreground);
+  font-weight: 500;
 }
 
 .icon-count {
@@ -1344,8 +1430,8 @@ main.sidebar {
 }
 
 .tree-item[aria-current="true"] {
-  border-left: 2px solid var(--primary);
   background: color-mix(in srgb, var(--primary) 12%, transparent);
+  box-shadow: inset 2px 0 var(--primary);
 }
 
 .chevron-space {
@@ -1479,36 +1565,44 @@ main.sidebar {
   text-align: left;
 }
 
+/* 悬停与选中的背景画在整行上，包含右侧的操作按钮。Hover and selection paint the whole row, actions included. */
 .branch-row-container {
   display: flex;
   min-width: 0;
   align-items: center;
+  border-radius: 4px;
+}
+
+.branch-row-container:hover {
+  background: var(--accent);
+}
+
+.branch-row-container:has(> .branch-row[data-selected="true"]) {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  box-shadow: inset 2px 0 var(--primary);
 }
 
 .branch-row.ui-button {
   height: 26px;
 }
 
-.branch-row:hover,
-.branch-row[data-selected="true"] {
-  background: var(--accent);
+.branch-row.ui-button,
+.branch-row.ui-button:hover:not(:disabled) {
+  background: transparent;
 }
 
-.branch-row[data-selected="true"] {
-  border-left: 2px solid var(--primary);
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-}
-
+/* 分支名优先显示，位置占用剩余宽度。The branch name shows first; the location takes the remaining width. */
 .branch-row-name {
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .branch-row-path {
-  max-width: 42%;
+  min-width: 0;
+  flex: 1 1 0;
   overflow: hidden;
   color: var(--muted-foreground);
   font-size: 12px;
@@ -1516,15 +1610,23 @@ main.sidebar {
   white-space: nowrap;
 }
 
-.branch-row-counts,
-.branch-row-dirty {
+.branch-row-counts {
   flex: none;
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
   font-size: 12px;
 }
 
+.branch-row-dirty {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--repo-modified);
+}
+
 .branch-row-default {
+  flex: none;
   border-radius: 999px;
   padding: 0 4px;
   background: var(--muted);
@@ -1532,18 +1634,24 @@ main.sidebar {
   font-size: 12px;
 }
 
-.branch-row-menu-trigger {
+.branch-row-container .branch-row-menu-trigger {
   width: 22px;
   height: 22px;
   flex: none;
   border: 0;
   padding: 0;
+  background: transparent;
   opacity: 0;
 }
 
-.branch-row:hover .branch-row-menu-trigger,
-.branch-row-menu-trigger:focus-visible {
+.branch-row-container:hover .branch-row-menu-trigger,
+.branch-row-menu-trigger:focus-visible,
+.branch-row-menu-trigger[aria-expanded="true"] {
   opacity: 1;
+}
+
+.branch-row-menu-trigger:disabled {
+  visibility: hidden;
 }
 
 .branch-context-target {
@@ -1639,7 +1747,7 @@ main.file {
 .file-lines {
   height: 100%;
   overflow: auto;
-  font: 13px / 1.6 var(--font-mono, monospace);
+  font: 14px / 22px var(--font-mono, monospace);
 }
 
 .file-lines .ui-virtual-list-content {

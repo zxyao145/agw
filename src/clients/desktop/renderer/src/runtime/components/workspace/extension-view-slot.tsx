@@ -35,10 +35,14 @@ export function ExtensionViewSlot({ host, layout, frameId, snapshot }: Extension
       data-frame-id={frameId}
     >
       {snapshot ? (
-        // 同步解码：加载完成后的下一次绘制一定包含截图，宿主随后隐藏 view。
+        // 同步解码：加载完成后的下一次绘制一定包含截图，宿主随后隐藏 view。截图按设备像素截取，密度描述符让它的尺寸等于
+        // 截取时的区域；区域之后变化时截图被裁剪或留出空白，不会被拉伸。
         // Synchronous decoding: the paint after loading always includes the snapshot, then the host hides the view.
+        // The snapshot is captured in device pixels; the density descriptor sizes it to the area it was captured from,
+        // so later area changes crop it or leave a gap instead of stretching it.
         <img
           src={snapshot}
+          srcSet={`${snapshot} ${window.devicePixelRatio}x`}
           alt=""
           aria-hidden="true"
           decoding="sync"

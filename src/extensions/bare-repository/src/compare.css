@@ -13,8 +13,8 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  min-height: 48px;
-  padding: 6px 12px;
+  min-height: 40px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
 }
 .compare-toolbar-actions {
@@ -146,7 +146,7 @@
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   color: var(--foreground);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
   text-align: left;
   user-select: none;
 }
@@ -174,6 +174,7 @@
   gap: 7px;
   min-width: 0;
   color: var(--muted-foreground);
+  font-size: 12px;
   white-space: nowrap;
 }
 .compare-date time,
@@ -202,6 +203,7 @@
 }
 .compare-hash {
   color: var(--muted-foreground);
+  font-size: 12px;
   text-align: right;
 }
 .compare-truncated {
@@ -230,7 +232,7 @@
   padding: 6px 12px;
   border-top: 1px solid var(--border);
   background: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 @media (max-width: 900px) {

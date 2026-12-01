@@ -537,15 +537,6 @@ div[role="option"]:hover {
     right: 0;
   }
 
-  .agw-extension-view-header {
-    @apply flex h-8 shrink-0 items-center gap-2 border-b px-2.5 text-sm text-muted-foreground;
-  }
-
-  .agw-extension-view-header svg,
-  .agw-extension-view-header img {
-    @apply size-4 shrink-0;
-  }
-
   .agw-extension-view-slot {
     @apply relative min-h-0 flex-1 overflow-hidden bg-background;
   }
@@ -556,7 +547,7 @@ div[role="option"]:hover {
   }
 
   .agw-extension-view-slot.is-snapshot > img {
-    @apply pointer-events-none absolute inset-0 size-full object-fill;
+    @apply pointer-events-none absolute top-0 left-0 max-w-none;
   }
 
   .agw-settings-titlebar {

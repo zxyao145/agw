@@ -12,13 +12,13 @@ import { NotificationsPage } from "@agw/notifications";
 
 import type { ExtensionHost, ExtensionHostSnapshot } from "../../extensions/extension-host";
 import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-sampler";
-import { BUILT_IN_VIEWS, tabIdOfInstance } from "../../extensions/workspace-ids";
+import { BUILT_IN_VIEWS, tabIdOfInstance, tabInstanceKey } from "../../extensions/workspace-ids";
 import type { WorkspaceLayoutState } from "../../extensions/workspace-layout-store";
 import { activeViewIdOf, type TabGroup, type WorkspaceTab } from "../../extensions/workspace-tab";
 import { activeTabOf, type WorkspaceTabsSnapshot } from "../../extensions/workspace-tabs-store";
 import { ChatTabPanel, type ChatSelection, type DesktopChatActions } from "./chat-tab-panel";
 import { EmptyWorkspace } from "./empty-workspace";
-import { ExtensionTabView } from "./extension-view";
+import { ExtensionTabView, reloadExtensionView } from "./extension-view";
 import { FileTabPanel } from "./file-tab-panel";
 import { JobsWorkspace } from "./jobs-workspace";
 import { WindowFloatingChatButton } from "./window-floating-chat-button";
@@ -263,7 +263,14 @@ function WorkspaceTabStrip({
   tabViews: ReturnType<typeof describeTabs>;
   group: TabGroup;
 }) {
-  const { tabs } = workspace.host;
+  const { host } = workspace;
+  const { tabs } = host;
+  function reloadView(tabId: string) {
+    const tab = group.tabs.find((item) => item.id === tabId);
+    if (tab?.kind !== "extension") return;
+    const view = host.registry.getSnapshot().views.get(tab.viewId);
+    if (view) void reloadExtensionView(host, view, tabInstanceKey(tabId));
+  }
   return (
     <WorkspaceTabBar
       tabs={tabViews}
@@ -273,6 +280,7 @@ function WorkspaceTabStrip({
       onClose={(ids) => void tabs.close(ids)}
       onMove={(id, index) => tabs.move(id, index)}
       onNewConversation={() => tabs.openNewConversation()}
+      onReloadView={reloadView}
     />
   );
 }

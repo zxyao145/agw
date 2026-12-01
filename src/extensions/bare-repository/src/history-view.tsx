@@ -12,8 +12,8 @@ import type {
 import {
   ChevronDown,
   ChevronRight,
+  CloudDownload,
   Copy,
-  Download,
   GitCompareArrows,
   FileCode2,
   Folder,
@@ -56,9 +56,18 @@ import {
   type UnifiedDiffRow,
 } from "./git/diff-rows";
 import { graphCommits, type GraphState } from "./git/graph";
-import { GraphView } from "./git/graph-view";
+import { GraphView, graphColumnWidth } from "./git/graph-view";
 import { highlightLines } from "./git/highlight";
 import { formatCommitDate, formatCommitDateTooltip } from "./git/time";
+import {
+  DEFAULT_HISTORY_COLUMN_WIDTHS,
+  MIN_DESCRIPTION_WIDTH,
+  MIN_HISTORY_COLUMN_WIDTHS,
+  readHistoryColumnWidths,
+  saveHistoryColumnWidths,
+  type HistoryColumn,
+  type HistoryColumnWidths,
+} from "./history-columns";
 import { CherryPickDialog, NewBranchDialog } from "./operation-dialogs";
 import { listenForRefsChanged } from "./refs-events";
 import { openCompare, openHistory, type HistoryParams } from "./repository-views";
@@ -136,6 +145,66 @@ function CommitRefs({
         </Tooltip>
       )}
     </span>
+  );
+}
+
+/**
+ * 列边界上的拖动条：拖动或用方向键调整一列的宽度，双击恢复默认宽度。`end` 位于列的右边界，`start` 位于左边界。
+ * A handle on a column boundary: drag it or use the arrow keys to resize one column, and double-click to restore the
+ * default width. `end` sits on the column's right boundary and `start` on its left boundary.
+ */
+function ColumnResizeHandle({
+  column,
+  label,
+  edge,
+  width,
+  room,
+  onResize,
+}: {
+  column: HistoryColumn;
+  label: string;
+  edge: "start" | "end";
+  width: number;
+  /** 这一列当前还能增加的宽度。How much wider the column can currently get. */
+  room(): number;
+  onResize(column: HistoryColumn, width: number | null): void;
+}) {
+  const drag = useRef<{ x: number; width: number; max: number } | null>(null);
+  const direction = edge === "end" ? 1 : -1;
+  const min = MIN_HISTORY_COLUMN_WIDTHS[column];
+  const resize = (value: number, max: number) =>
+    onResize(column, Math.round(Math.min(max, Math.max(min, value))));
+  const end = () => {
+    drag.current = null;
+  };
+  return (
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuenow={width}
+      tabIndex={0}
+      className={`history-column-resizer history-column-resizer-${edge}`}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { x: event.clientX, width, max: width + room() };
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (start) resize(start.width + direction * (event.clientX - start.x), start.max);
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => onResize(column, DEFAULT_HISTORY_COLUMN_WIDTHS[column])}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        resize(width + direction * (event.key === "ArrowRight" ? 8 : -8), width + room());
+      }}
+    />
   );
 }
 
@@ -340,6 +409,8 @@ function HistoryPage({
       ? "split"
       : "unified",
   );
+  const [columnWidths, setColumnWidths] = useState<HistoryColumnWidths>(readHistoryColumnWidths);
+  const descriptionHead = useRef<HTMLSpanElement>(null);
   const [newBranchOpen, setNewBranchOpen] = useState(false);
   const [newBranchStart, setNewBranchStart] = useState("");
   const [cherryPickOpen, setCherryPickOpen] = useState(false);
@@ -467,6 +538,8 @@ function HistoryPage({
   useEffect(() => {
     if (params) localStorage.setItem(`bare-repository:history:diff:${params.repository}`, diffMode);
   }, [diffMode, params]);
+
+  useEffect(() => saveHistoryColumnWidths(columnWidths), [columnWidths]);
 
   const activeCommit = useMemo(
     () =>
@@ -761,10 +834,27 @@ function HistoryPage({
       ),
     2,
   );
-  const graphWidth = Math.max(28, Math.min(168, graphColumns * 14));
-  const graphStyle: CSSProperties & { "--history-graph-width": string } = {
+  const graphWidth = columnWidths.graph ?? graphColumnWidth(graphColumns);
+  const columnStyle = {
     "--history-graph-width": `${graphWidth}px`,
-  };
+    "--history-author-width": `${columnWidths.author}px`,
+    "--history-date-width": `${columnWidths.date}px`,
+    "--history-commit-width": `${columnWidths.commit}px`,
+  } as CSSProperties;
+  const descriptionRoom = () =>
+    Math.max(0, descriptionHead.current!.getBoundingClientRect().width - MIN_DESCRIPTION_WIDTH);
+  const resizeColumn = (column: HistoryColumn, width: number | null) =>
+    setColumnWidths((current) => ({ ...current, [column]: width }));
+  const resizeHandle = (column: HistoryColumn, title: string, edge: "start" | "end") => (
+    <ColumnResizeHandle
+      column={column}
+      label={`Resize ${title} column`}
+      edge={edge}
+      width={column === "graph" ? graphWidth : columnWidths[column]}
+      room={descriptionRoom}
+      onResize={resizeColumn}
+    />
+  );
   const pickerGroups = useMemo(() => branchRefGroups(branches), [branches]);
   const mergeSelected = selectedCommits.some((commit) => commit.parents.length > 1);
   const cherryPickCommits = [...selectedCommits].reverse();
@@ -783,14 +873,29 @@ function HistoryPage({
     <section
       className="history-commit-list"
       aria-label="Commit history"
+      style={columnStyle}
       onKeyDown={handleListKeyDown}
     >
-      <div className="history-list-head" style={graphStyle} aria-hidden="true">
-        <span>Graph</span>
-        <span>Description</span>
-        <span>Author</span>
-        <span>Date</span>
-        <span>Commit</span>
+      <div className="history-list-head">
+        <span className="history-column">
+          <span className="history-column-title">Graph</span>
+          {resizeHandle("graph", "Graph", "end")}
+        </span>
+        <span className="history-column" ref={descriptionHead}>
+          <span className="history-column-title">Description</span>
+        </span>
+        <span className="history-column">
+          {resizeHandle("author", "Author", "start")}
+          <span className="history-column-title">Author</span>
+        </span>
+        <span className="history-column">
+          {resizeHandle("date", "Date", "start")}
+          <span className="history-column-title">Date</span>
+        </span>
+        <span className="history-column">
+          {resizeHandle("commit", "Commit", "start")}
+          <span className="history-column-title">Commit</span>
+        </span>
       </div>
       {loading && commits.length === 0 ? (
         <div className="history-loading">
@@ -816,7 +921,6 @@ function HistoryPage({
                   tabIndex={0}
                   aria-pressed={selectedIds.has(commit.id)}
                   className={`history-commit-row${selectedIds.has(commit.id) ? " selected" : ""}`}
-                  style={graphStyle}
                   data-testid="history-commit"
                   data-commit-id={commit.id}
                   onClick={(event) => selectCommit(commit, index, event)}
@@ -833,7 +937,7 @@ function HistoryPage({
                     }
                   }}
                 >
-                  <GraphView row={graph} columns={graphColumns} />
+                  <GraphView row={graph} columns={graphColumns} visibleWidth={graphWidth} />
                   <span className="history-commit-description">
                     <CommitRefs commit={commit} branches={branches} />
                     <span className="history-commit-subject" title={commit.subject}>
@@ -842,7 +946,7 @@ function HistoryPage({
                   </span>
                   <span className="history-commit-author">
                     <Avatar name={commit.authorName} email={commit.authorEmail} />
-                    {commit.authorName}
+                    <span className="history-commit-author-name">{commit.authorName}</span>
                   </span>
                   <Tooltip content={formatCommitDateTooltip(commit.committedAt)}>
                     <time dateTime={commit.committedAt}>
@@ -1210,7 +1314,7 @@ function HistoryPage({
                         <VirtualList
                           items={diffRows}
                           getItemKey={(_, index) => index}
-                          estimateSize={(index) => (diffRows[index]?.type === "hunk" ? 28 : 22)}
+                          estimateSize={(index) => (diffRows[index]?.type === "hunk" ? 31 : 22)}
                           label={`Diff for ${selectedFile.path}`}
                           className={`history-diff-rows history-diff-${diffMode}`}
                           renderItem={(row) => (
@@ -1339,7 +1443,7 @@ function HistoryPage({
             disabled={fetching}
             onClick={() => void fetchAndRefresh()}
           >
-            {fetching ? <Spinner label="Fetching" /> : <Download size={15} />}
+            {fetching ? <Spinner label="Fetching" /> : <CloudDownload size={15} />}
           </IconButton>
           <IconButton
             aria-label="Refresh history"

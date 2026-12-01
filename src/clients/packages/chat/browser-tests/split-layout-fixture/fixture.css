@@ -1,0 +1,14 @@
+@import "tailwindcss";
+@import "@agw/components/ui-tokens.css";
+
+@source "../../src/ui-web/pages/chat/components";
+@source "./";
+
+body {
+  margin: 0;
+}
+
+#root {
+  display: flex;
+  height: 100dvh;
+}

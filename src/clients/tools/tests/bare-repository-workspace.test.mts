@@ -144,6 +144,35 @@ test("FeatureDialog_SubdirectoryRepository_RequiresSelectionAndPreviewsRepositor
   assert.deepEqual(errors, []);
 });
 
+test("FeatureDialog_CheckedRepository_CentresTheCheckMark", async (t) => {
+  const { page, errors } = await fixture.newPage();
+  t.after(() => page.close());
+  await page.goto(`${fixture.origin}/?view=multi-feature`);
+  const checkbox = page.getByRole("checkbox", { name: "project main" });
+  await checkbox.check();
+  const layout = await checkbox.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const mark = element.querySelector("svg")!.getBoundingClientRect();
+    return {
+      size: [box.width, box.height],
+      offset: [
+        mark.left + mark.width / 2 - (box.left + box.width / 2),
+        mark.top + mark.height / 2 - (box.top + box.height / 2),
+      ],
+      label: getComputedStyle(
+        element.closest(".ui-checkbox-option")!.querySelector(":scope > span")!,
+      ).fontSize,
+    };
+  });
+  assert.deepEqual(layout.size, [16, 16]);
+  assert.ok(
+    layout.offset.every((value) => Math.abs(value) <= 0.5),
+    JSON.stringify(layout),
+  );
+  assert.equal(layout.label, "14px");
+  assert.deepEqual(errors, []);
+});
+
 async function openRepository(t: TestContext, view: string) {
   const { page, errors } = await fixture.newPage();
   t.after(() => page.close());
@@ -285,55 +314,236 @@ test("History_MoreCommitsToLoad_ShowsNoStatusTextAndKeepsTheListBorder", async (
   const status = page.locator(".history-list-end");
   assert.equal(await status.textContent(), "");
   assert.equal((await status.boundingBox())!.height, 0);
-  assert.deepEqual(
+  // 测试页没有主题样式表，按宿主主题的方式提供 `--border`。
+  // The test page has no theme stylesheet, so it provides `--border` the way the host theme does.
+  await page.evaluate(() => document.documentElement.style.setProperty("--border", "rgb(1, 2, 3)"));
+  assert.equal(
     await page
       .locator(".history-commit-list")
-      .evaluate((list) => [
-        getComputedStyle(list).borderBottomStyle,
-        getComputedStyle(list).borderBottomWidth,
-      ]),
-    ["solid", "1px"],
+      .evaluate((list) => getComputedStyle(list).borderBottom),
+    "1px solid rgb(1, 2, 3)",
   );
   assert.deepEqual(errors, []);
 });
 
-test("DebugTemporary_HistoryLayout", async (t) => {
-  const { page } = await openRepository(t, "history");
+/** 表头各列与第一行各单元格的左右边界。The left and right edges of the header columns and the first row's cells. */
+async function historyColumns(page: Page) {
+  // 页面中执行的函数不能定义具名函数：tsx 会插入页面中不存在的 `__name`。
+  // Functions evaluated in the page cannot define named functions: tsx inserts `__name`, which the page lacks.
+  return page.evaluate(() => {
+    const list = document.querySelector<HTMLElement>(".history-commit-virtual-list")!;
+    const row = document.querySelector('[data-testid="history-commit"]')!;
+    const code = row.querySelector(".history-commit-hash code")!;
+    return {
+      head: [...document.querySelectorAll(".history-list-head > .history-column")].map(
+        (element) => element.getBoundingClientRect().toJSON() as DOMRect,
+      ),
+      row: [...row.children].map((element) => element.getBoundingClientRect().toJSON() as DOMRect),
+      graph: row.querySelector(".commit-graph")!.getBoundingClientRect().width,
+      hashTruncated: code.scrollWidth > code.clientWidth,
+      gutter: list.offsetWidth - list.clientWidth,
+    };
+  });
+}
+
+function assertColumnsAligned(columns: Awaited<ReturnType<typeof historyColumns>>) {
+  assert.equal(columns.head.length, 5);
+  columns.head.forEach((head, index) => {
+    const cell = columns.row[index]!;
+    assert.ok(
+      Math.abs(head.left - cell.left) <= 0.5 && Math.abs(head.right - cell.right) <= 0.5,
+      `column ${index}: ${JSON.stringify({ head, cell })}`,
+    );
+  });
+}
+
+async function dragSeparator(page: Page, name: string, distance: number) {
+  const box = (await page.getByRole("separator", { name }).boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + distance, y, { steps: 5 });
+  await page.mouse.up();
+}
+
+test(
+  "History_ColumnBoundaries_ResizeColumnsKeepRowsAlignedAndPersist",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, errors, git } = await openRepository(t, "history");
+    git("switch", "A");
+    for (let index = 0; index < 60; index += 1)
+      git("commit", "--allow-empty", "-m", `Filler ${index}`);
+    git("switch", "main");
+    await page.reload();
+    // 滚动条占用宽度时表头必须预留同样的宽度。With scrollbars that take width the header must reserve the same gutter.
+    await page.addStyleTag({
+      content: "::-webkit-scrollbar { width: 12px } ::-webkit-scrollbar-thumb { background: gray }",
+    });
+    await page.getByTestId("history-commit").first().waitFor();
+
+    const initial = await historyColumns(page);
+    assert.ok(initial.gutter > 0, `gutter ${initial.gutter}`);
+    assertColumnsAligned(initial);
+    assert.deepEqual(
+      initial.head.slice(2).map((column) => column.width),
+      [170, 110, 100],
+    );
+    assert.equal(initial.hashTruncated, false);
+
+    await dragSeparator(page, "Resize Author column", -40);
+    await dragSeparator(page, "Resize Graph column", 20);
+    await dragSeparator(page, "Resize Commit column", -30);
+    await page.getByRole("separator", { name: "Resize Date column" }).focus();
+    await page.keyboard.press("ArrowLeft");
+    const resized = await historyColumns(page);
+    assertColumnsAligned(resized);
+    assert.deepEqual(
+      resized.head.map((column, index) => Math.round(column.width - initial.head[index]!.width)),
+      [20, -98, 40, 8, 30],
+    );
+    assert.equal(resized.graph, resized.head[0]!.width);
+
+    await page.getByRole("separator", { name: "Resize Author column" }).dblclick();
+    assert.equal((await historyColumns(page)).head[2]!.width, 170);
+    await dragSeparator(page, "Resize Author column", -2000);
+    const widest = await historyColumns(page);
+    assertColumnsAligned(widest);
+    assert.ok(Math.abs(widest.head[1]!.width - 160) <= 1, JSON.stringify(widest.head[1]));
+
+    // 重新加载后保留 Graph、Author、Date 与 Commit 的宽度。Reloading keeps the Graph, Author, Date and Commit widths.
+    const fixed = (columns: Awaited<ReturnType<typeof historyColumns>>) =>
+      [0, 2, 3, 4].map((index) => columns.head[index]!.width);
+    await page.reload();
+    await page.getByTestId("history-commit").first().waitFor();
+    const reloaded = await historyColumns(page);
+    assertColumnsAligned(reloaded);
+    assert.deepEqual(fixed(reloaded), fixed(widest));
+    assert.deepEqual(errors, []);
+  },
+);
+
+test("History_Toolbar_StaysOneRowAndTheEmptyDetailIsAPlainHint", async (t) => {
+  const { page, errors } = await openRepository(t, "history");
   await page.setViewportSize({ width: 1230, height: 740 });
   await page.getByTestId("history-commit").first().waitFor();
-  console.log(
-    JSON.stringify(
-      await page.evaluate(() => {
-        const list = document.querySelector(".history-commit-list")!;
-        const head = document.querySelector(".history-list-head")!;
-        const main = document.querySelector(".history-toolbar-main")!;
-        const picker = main.querySelector(".ui-ref-picker")!;
-        const count = main.querySelector(".history-count")!;
-        const probe = count.cloneNode(true) as HTMLElement;
-        probe.style.cssText = "position:absolute;white-space:nowrap;visibility:hidden";
-        document.body.append(probe);
-        const rules = [...document.styleSheets].flatMap((sheet) =>
-          [...sheet.cssRules].map((rule) => rule.cssText).filter((text) => text.includes("history-commit-list")),
-        );
-        return {
-          listBorder: getComputedStyle(list).borderBottom,
-          headBorder: getComputedStyle(head).borderBottom,
-          rootBorderToken: getComputedStyle(document.documentElement).getPropertyValue("--border"),
-          listBorderToken: getComputedStyle(list).getPropertyValue("--border"),
-          rules,
-          mainWidth: main.getBoundingClientRect().width,
-          pickerWidth: picker.getBoundingClientRect().width,
-          pickerCssWidth: getComputedStyle(picker).width,
-          pickerFlex: getComputedStyle(picker).flex,
-          countWidth: count.getBoundingClientRect().width,
-          countHeight: count.getBoundingClientRect().height,
-          countWhiteSpace: getComputedStyle(count).whiteSpace,
-          countFlex: getComputedStyle(count).flex,
-          countMaxContent: probe.getBoundingClientRect().width,
-        };
-      }),
+  const toolbar = await page.locator(".history-toolbar").evaluate((element) => ({
+    height: element.getBoundingClientRect().height,
+    countHeight: element.querySelector(".history-count")!.getBoundingClientRect().height,
+    centres: [".ui-ref-picker", ".history-count", 'button[aria-label="Fetch"]'].map((selector) => {
+      const box = element.querySelector(selector)!.getBoundingClientRect();
+      return (box.top + box.bottom) / 2;
+    }),
+  }));
+  assert.ok(toolbar.height <= 41, JSON.stringify(toolbar));
+  assert.ok(toolbar.countHeight <= 20, JSON.stringify(toolbar));
+  assert.ok(
+    toolbar.centres.every((centre) => Math.abs(centre - toolbar.centres[0]!) <= 1),
+    JSON.stringify(toolbar),
+  );
+  assert.equal(
+    await page
+      .getByRole("heading", { name: "Select a commit to see its changes" })
+      .evaluate((heading) => getComputedStyle(heading).fontWeight),
+    "400",
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("History_Toolbar_ShowsTheWholeCommitCountWhenTheRowHasRoom", async (t) => {
+  const { page, errors } = await openRepository(t, "history");
+  await page.setViewportSize({ width: 1230, height: 740 });
+  await page.getByTestId("history-commit").first().waitFor();
+  const count = await page.locator(".history-count").evaluate((element) => ({
+    text: element.textContent,
+    hiddenWidth: element.scrollWidth - element.clientWidth,
+    pickerWidth: document.querySelector(".history-toolbar .ui-ref-picker")!.getBoundingClientRect()
+      .width,
+  }));
+  assert.match(count.text ?? "", /^\d+ commits loaded$/u);
+  assert.equal(count.hiddenWidth, 0, JSON.stringify(count));
+  assert.equal(count.pickerWidth, 320, JSON.stringify(count));
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t) => {
+  const { page, errors } = await openRepository(t, "sidebar");
+  await page.locator('[data-branch="main"][aria-current="true"]').waitFor();
+  const [repository, fetch, add, more, tabs, filter] = await page.evaluate(() =>
+    [
+      'button[aria-label="Repository"]',
+      'button[aria-label="Fetch"]',
+      'button[aria-label="New"]',
+      'button[aria-label="More"]',
+      '[role="tablist"][aria-label="Repository views"]',
+      'input[aria-label="Filter branches"]',
+    ].map(
+      (selector) => document.querySelector(selector)!.getBoundingClientRect().toJSON() as DOMRect,
     ),
   );
+  const layout = {
+    repository: repository!,
+    actions: [fetch!, add!, more!],
+    tabs: tabs!,
+    filter: filter!,
+  };
+  const centre = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
+  for (const action of layout.actions)
+    assert.ok(Math.abs(centre(action) - centre(layout.repository)) <= 1, JSON.stringify(layout));
+  assert.ok(layout.tabs.top >= layout.repository.bottom + 4, JSON.stringify(layout));
+  assert.deepEqual(
+    [layout.tabs.left, layout.tabs.right],
+    [layout.filter.left, layout.filter.right],
+  );
+
+  // 测试页没有主题样式表，按宿主主题的方式提供 `--primary`。
+  // The test page has no theme stylesheet, so it provides `--primary` the way the host theme does.
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("--primary", "rgb(1, 2, 3)"),
+  );
+  const row = page.locator('[data-branch="main"]');
+  const highlight = () =>
+    row.evaluate((element) => {
+      const container = element.parentElement!;
+      const trigger = container.querySelector(".branch-row-menu-trigger")!;
+      return {
+        background: getComputedStyle(container).backgroundColor,
+        rowRight: element.getBoundingClientRect().right,
+        triggerRight: trigger.getBoundingClientRect().right,
+        containerRight: container.getBoundingClientRect().right,
+        opacity: getComputedStyle(trigger).opacity,
+      };
+    });
+  const before = await highlight();
+  assert.notEqual(before.background, "rgba(0, 0, 0, 0)");
+  assert.equal(before.opacity, "0");
+  assert.ok(before.triggerRight <= before.containerRight, JSON.stringify(before));
+  await row.hover();
+  assert.equal((await highlight()).opacity, "1");
+
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md" }).waitFor();
+  assert.equal(await page.locator(".location .location-branch").textContent(), "main");
+  assert.match((await page.locator(".location").textContent())!, /On disk/u);
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_NarrowWorktreeRow_ShowsTheBranchNameBeforeItsLocation", async (t) => {
+  const { page, errors } = await openRepository(t, "sidebar-feature");
+  await page.setViewportSize({ width: 300, height: 600 });
+  const row = page.locator('[data-branch="261130-feature"]');
+  await row.waitFor();
+  const [name, path] = await row.evaluate((element) =>
+    [".branch-row-name", ".branch-row-path"].map((selector) => {
+      const part = element.querySelector(selector)!;
+      return { scroll: part.scrollWidth, client: part.clientWidth };
+    }),
+  );
+  const parts = { name: name!, path: path! };
+  assert.ok(parts.name.scroll <= parts.name.client, JSON.stringify(parts));
+  assert.ok(parts.path.client > 0, JSON.stringify(parts));
+  assert.deepEqual(errors, []);
 });
 
 test("Sidebar_FileOpenedDuringPoll_OpensTheSelectedFile", { timeout: 20_000 }, async (t) => {
@@ -473,6 +683,59 @@ test("UpdateRemoteDialog_DivergedBranches_SubmitsChosenRebaseAfterFetch", async 
   );
   assert.equal(git("rev-parse", "A^"), newer);
   assert.equal(git("show", "A:local.txt"), "Local");
+  assert.deepEqual(errors, []);
+});
+
+test("UpdateRemoteDialog_ModeOptions_CentreTheMarkAndUse14pxTextWith12pxHints", async (t) => {
+  const { page, errors } = await openRepository(t, "update-rebase");
+  await page.getByText(/2 incoming commits/).waitFor();
+  await page.getByRole("radio", { name: "Rebase", exact: true }).click();
+  const dialog = await page.getByRole("dialog").evaluate((element) => ({
+    options: [...element.querySelectorAll(".ui-radio-option")].map((option) => {
+      const radio = option.querySelector('[role="radio"]')!.getBoundingClientRect();
+      const mark = option.querySelector(".ui-radio-indicator")?.getBoundingClientRect();
+      const hint = option.querySelector(":scope > small");
+      return {
+        label: getComputedStyle(option.querySelector(":scope > span")!).fontSize,
+        hint: hint ? getComputedStyle(hint).fontSize : null,
+        opacity: getComputedStyle(option).opacity,
+        size: [radio.width, radio.height],
+        markOffset: mark
+          ? [
+              mark.left + mark.width / 2 - (radio.left + radio.width / 2),
+              mark.top + mark.height / 2 - (radio.top + radio.height / 2),
+            ]
+          : null,
+      };
+    }),
+    fieldLabels: [...element.querySelectorAll("label.ui-field")].map(
+      (label) => getComputedStyle(label).fontSize,
+    ),
+    buttons: [...element.querySelectorAll(".ui-dialog-footer button")].map(
+      (button) => getComputedStyle(button).fontSize,
+    ),
+    explanation: getComputedStyle(element.querySelector(".ui-what-will-happen")!).fontSize,
+  }));
+  assert.deepEqual(
+    dialog.options.map(({ label, hint, opacity, size }) => [label, hint, opacity, size]),
+    [
+      ["14px", "12px", "0.55", [16, 16]],
+      ["14px", null, "1", [16, 16]],
+      ["14px", null, "1", [16, 16]],
+    ],
+  );
+  const offsets = dialog.options.map(({ markOffset }) => markOffset);
+  assert.deepEqual(
+    offsets.map((offset) => offset !== null),
+    [false, false, true],
+  );
+  assert.ok(
+    offsets[2]!.every((value) => Math.abs(value) <= 0.5),
+    JSON.stringify(offsets),
+  );
+  assert.deepEqual(dialog.fieldLabels, ["14px", "14px"]);
+  assert.deepEqual(dialog.buttons, ["14px", "14px"]);
+  assert.equal(dialog.explanation, "12px");
   assert.deepEqual(errors, []);
 });
 

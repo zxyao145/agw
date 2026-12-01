@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
+  CloudDownload,
   Download,
   File,
   Folder,
@@ -50,7 +51,6 @@ import {
   type SidebarSelection,
 } from "./sidebar-selection";
 import {
-  Badge,
   Button,
   ContextMenu,
   EmptyState,
@@ -256,7 +256,13 @@ function BranchRow({
                 data-branch={branch.name}
                 data-selected={selected || undefined}
                 aria-current={selected ? "true" : undefined}
-                title={row.detached ? "Detached HEAD" : branchTitle(branch)}
+                title={
+                  row.detached
+                    ? "Detached HEAD"
+                    : row.kind === "worktree"
+                      ? `${row.location || "Project root"}\n${branchTitle(branch)}`
+                      : branchTitle(branch)
+                }
                 disabled={row.detached}
                 onClick={() => onSelect(false)}
                 onDoubleClick={() => onSelect(true)}
@@ -773,34 +779,32 @@ function RepositorySidebar({
       </main>
     );
 
-  const mainCheckout = repo && branchList?.local.find((item) => item.name === repo.branch);
-  const displayBranch =
-    selection?.repository === repo?.name && selection.branch
-      ? branch
-      : repo?.branch || "detached HEAD";
-  const currentDirty = Boolean(
-    (repo?.branch === "" && selection?.repository !== repo?.name && repo.dirty) ||
-    (mainCheckout && mainCheckout.checkout === repo?.path && repo?.dirty) ||
-    state.features.some((feature) =>
-      feature.repositories.some(
-        (item) => item.name === repo?.name && item.branch === branch && item.dirty,
-      ),
-    ),
-  );
   const allWorktrees = groupByFilter(checkouts.worktrees, filter);
   const allLocal = groupByFilter(checkouts.local, filter);
 
   return (
     <main className="sidebar" aria-busy={busy}>
       <header className="sidebar-head">
-        <div className="sidebar-title-wrap">
-          {repo && (
-            <span className="sidebar-current-branch" title={displayBranch}>
-              {displayBranch}
-              {currentDirty && <i className="sidebar-dirty-dot" title="Uncommitted changes" />}
-            </span>
-          )}
-        </div>
+        {repo && (
+          <Select
+            value={repo.name}
+            onValueChange={(name) => {
+              const next = repositories.find((item) => item.name === name)!;
+              select(next.name, next.branch || next.defaultBranch);
+            }}
+          >
+            <SelectTrigger aria-label="Repository" className="sidebar-repository">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" side="bottom" align="start" avoidCollisions={false}>
+              {repositories.map((item) => (
+                <SelectItem key={item.name} value={item.name}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <div className="actions">
           {repo && (
             <IconButton
@@ -809,7 +813,7 @@ function RepositorySidebar({
               disabled={busy}
               onClick={() => void runFetch()}
             >
-              {busy ? <Spinner label="Fetching" /> : <RefreshCw size={14} />}
+              {busy ? <Spinner label="Fetching" /> : <CloudDownload size={15} />}
             </IconButton>
           )}
           <Menu.Root>
@@ -879,46 +883,28 @@ function RepositorySidebar({
         </div>
       ) : (
         <>
-          <div className="pickers">
-            <Select
-              value={repo.name}
-              onValueChange={(name) => {
-                const next = repositories.find((item) => item.name === name)!;
-                select(next.name, next.branch || next.defaultBranch);
-              }}
-            >
-              <SelectTrigger aria-label="Repository">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper" side="bottom" align="start" avoidCollisions={false}>
-                {repositories.map((item) => (
-                  <SelectItem key={item.name} value={item.name}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <div className="sidebar-tabs">
+            <Tabs
+              label="Repository views"
+              value={tab}
+              onValueChange={setTab}
+              variant="segmented"
+              items={[
+                { value: "branches", label: "Branches" },
+                { value: "files", label: "Files" },
+                {
+                  value: "changes",
+                  label: "Changes",
+                  count: changes.length || undefined,
+                  disabled: checkout === null,
+                  disabledReason:
+                    checkout === null
+                      ? "Only checked-out branches have uncommitted changes."
+                      : undefined,
+                },
+              ]}
+            />
           </div>
-          <Tabs
-            label="Repository views"
-            value={tab}
-            onValueChange={setTab}
-            variant="segmented"
-            items={[
-              { value: "branches", label: "Branches" },
-              { value: "files", label: "Files" },
-              {
-                value: "changes",
-                label: "Changes",
-                count: changes.length || undefined,
-                disabled: checkout === null,
-                disabledReason:
-                  checkout === null
-                    ? "Only checked-out branches have uncommitted changes."
-                    : undefined,
-              },
-            ]}
-          />
           {tab === "branches" ? (
             <>
               <input
@@ -997,14 +983,16 @@ function RepositorySidebar({
           ) : (
             <>
               <div className="location">
-                <FolderOpen size={13} />
-                <span>
+                <GitBranch size={13} />
+                <span className="location-branch" title={branch}>
+                  {branch}
+                </span>
+                <span className="location-detail">
                   {checkout === null
                     ? "Committed tree · read-only"
                     : `On disk · ${checkout || "Project root"}`}
                 </span>
               </div>
-              {checkout === null && <Badge tone="outline">Read-only</Badge>}
               {tab === "changes" ? (
                 <ul className="changes" aria-label="Uncommitted changes">
                   {changesError ? (

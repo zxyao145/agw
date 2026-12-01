@@ -15,7 +15,7 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 
 ## History and Compare
 
-**History** shows the commit graph, authors, dates, branch names, and tags. Select a commit for its full message and changed files, with unified or split diffs. The **File tree** tab browses the snapshot at that commit. Select multiple commits to cherry-pick them onto a local branch.
+**History** shows the commit graph, authors, dates, branch names, and tags. Drag the boundaries between the column headers (or focus one and use the arrow keys) to resize Graph, Author, Date and Commit; Description takes the remaining width, and double-clicking a boundary restores that column's default width. The widths are kept in the view's local storage. Select a commit for its full message and changed files, with unified or split diffs. The **File tree** tab browses the snapshot at that commit. Select multiple commits to cherry-pick them onto a local branch.
 
 **Compare** shows the common ancestor and the commits unique to each reference. Equivalent patches are marked with `=`. Select commits from one side to open them in History or cherry-pick them onto the other side when it is a local branch.
 

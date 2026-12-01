@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Button } from "@agw/components";
 import type { FileViewerFile } from "@agw/extension-sdk";
-import { AlertTriangle, RotateCw } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 
 import type {
   ExtensionFailure,
@@ -31,38 +31,9 @@ export async function reloadExtensionView(
   else await host.reloadView(instanceKey);
 }
 
-/** 宿主绘制的标题条，标明这块内容由哪个 extension 提供。The host-drawn title bar naming the extension behind the view. */
-export function ExtensionViewHeader({
-  view,
-  onReload,
-}: {
-  view: Pick<WorkspaceView, "icon" | "title" | "extensionName">;
-  onReload(): void;
-}) {
-  return (
-    <div className="agw-extension-view-header">
-      <WorkspaceIconView icon={view.icon} />
-      <span className="truncate font-medium text-foreground">{view.title}</span>
-      <span className="truncate">{view.extensionName}</span>
-      <span className="flex-1" />
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="size-6"
-        aria-label="Reload view"
-        onClick={onReload}
-      >
-        <RotateCw className="size-3.5" />
-      </Button>
-    </div>
-  );
-}
-
 /**
- * 文件查看器的说明，显示在文件标题栏 "More" 菜单的顶部：标题条的内容，标明查看器由哪个 extension 提供。
- * A file viewer's info, shown at the top of the file header's "More" menu: the title bar content, naming the extension
- * behind the viewer.
+ * 文件查看器的说明，显示在文件标题栏 "More" 菜单的顶部，标明查看器由哪个 extension 提供。
+ * A file viewer's info, shown at the top of the file header's "More" menu, naming the extension behind the viewer.
  */
 export function ExtensionViewInfo({
   view,
@@ -145,14 +116,13 @@ export type ExtensionViewProps = {
   active?: boolean;
   /** 文件查看器显示的文件。The file a file viewer shows. */
   file?: FileViewerFile;
-  /**
-   * 显示宿主标题条；文件查看器的标题条内容与 "Reload view" 在文件标题行的 "More" 菜单中。
-   * Shows the host title bar; file viewers have its content and "Reload view" in the file title row's "More" menu.
-   */
-  showHeader?: boolean;
 };
 
-/** 一个 extension 视图：标题条 + 占位组件或错误面板。One extension view: the title bar plus the slot or an error panel. */
+/**
+ * 一个 extension 视图：占位组件或错误面板。来源与 "Reload view" 在标签页、Ribbon 项或文件标题行的菜单中。
+ * One extension view: the slot or an error panel. Its source and "Reload view" are in the menus of its tab, Ribbon
+ * item or file title row.
+ */
 export function ExtensionView({
   host,
   layout,
@@ -162,7 +132,6 @@ export function ExtensionView({
   openRequest,
   active = true,
   file,
-  showHeader = true,
 }: ExtensionViewProps) {
   const viewError = snapshot.instanceErrors[instanceKey] ?? null;
   const failed = view.failure !== null;
@@ -207,12 +176,6 @@ export function ExtensionView({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col" data-extension-view={view.id}>
-      {showHeader ? (
-        <ExtensionViewHeader
-          view={view}
-          onReload={() => void reloadExtensionView(host, view, instanceKey)}
-        />
-      ) : null}
       {failed && view.failure && view.extensionId ? (
         <ExtensionErrorView
           view={view}

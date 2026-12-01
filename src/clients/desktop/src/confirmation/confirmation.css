@@ -1,15 +1,66 @@
-/* 确认窗口的固定样式：系统字体与系统颜色，不使用主题。Fixed confirmation window styles: system fonts and colors, no theme. */
+/* 确认窗口的固定样式：系统字体与固定颜色，不使用主题。Fixed confirmation window styles: system fonts and fixed colors, no theme. */
 :root {
   color-scheme: light dark;
+  --surface: #ffffff;
+  --text: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
+  --border: #e4e4e7;
+  --box: #f4f4f5;
+  --button: #ffffff;
+  --button-border: #d4d4d8;
+  --button-hover: #f4f4f5;
+  --primary: #18181b;
+  --primary-text: #fafafa;
+  --primary-hover: #3f3f46;
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
+  --focus: #71717a;
+  --info: #2563eb;
+  --info-box: #eff6ff;
+  --info-border: #bfdbfe;
+  --warning: #b45309;
+  --warning-box: #fffbeb;
+  --warning-border: #fde68a;
+  --error: #dc2626;
+  --error-box: #fef2f2;
+  --error-border: #fecaca;
   font-family:
     system-ui,
     -apple-system,
     "Segoe UI",
     sans-serif;
-  font-size: 13px;
-  line-height: 1.45;
-  background: Canvas;
-  color: CanvasText;
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--surface);
+  color: var(--text);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1f1f1f;
+    --text: #fafafa;
+    --text-secondary: #d4d4d8;
+    --text-muted: #a1a1aa;
+    --border: #3f3f46;
+    --box: #27272a;
+    --button: #27272a;
+    --button-border: #3f3f46;
+    --button-hover: #323236;
+    --primary: #fafafa;
+    --primary-text: #18181b;
+    --primary-hover: #d4d4d8;
+    --focus: #a1a1aa;
+    --info: #60a5fa;
+    --info-box: rgb(59 130 246 / 12%);
+    --info-border: rgb(96 165 250 / 30%);
+    --warning: #fbbf24;
+    --warning-box: rgb(245 158 11 / 12%);
+    --warning-border: rgb(251 191 36 / 30%);
+    --error: #f87171;
+    --error-box: rgb(239 68 68 / 12%);
+    --error-border: rgb(248 113 113 / 30%);
+  }
 }
 
 * {
@@ -23,14 +74,15 @@ body {
 main {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px 20px 16px;
+  gap: 16px;
+  padding: 20px 20px 16px;
 }
 
 h1 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
@@ -39,35 +91,96 @@ ul {
   margin: 0;
 }
 
-.source,
-.muted {
-  color: GrayText;
-}
-
+/* 来源是提示性文字。The source is hint text. */
 .source {
   margin-top: 2px;
+  color: var(--text-muted);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+.muted {
+  color: var(--text-secondary);
 }
 
 .body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 ul {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   padding-left: 18px;
+}
+
+.files .muted {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 code,
 .url {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+.url {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--box);
+}
+
+/* extension 给出的消息放在框中，框的颜色与图标表示类型。The extension's message sits in a box colored by its type. */
+.message-box {
+  display: flex;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--box);
+}
+
+.message-box.info {
+  border-color: var(--info-border);
+  background: var(--info-box);
+}
+
+.message-box.warning {
+  border-color: var(--warning-border);
+  background: var(--warning-box);
+}
+
+.message-box.error {
+  border-color: var(--error-border);
+  background: var(--error-box);
+}
+
+.message-icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.message-box.info .message-icon {
+  color: var(--info);
+}
+
+.message-box.warning .message-icon {
+  color: var(--warning);
+}
+
+.message-box.error .message-icon {
+  color: var(--error);
+}
+
+.message-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .message,
@@ -76,19 +189,28 @@ code,
   overflow-wrap: anywhere;
 }
 
-.section-title,
-.message-type {
+.message {
+  font-weight: 600;
+}
+
+.detail {
+  color: var(--text-secondary);
+}
+
+.section-title {
   font-weight: 600;
 }
 
 .warning,
-.high-risk,
-.message-type.warning {
-  color: #b45309;
+.high-risk {
+  color: var(--warning);
 }
 
-.message-type.error {
-  color: #dc2626;
+.notice {
+  border: 1px solid var(--warning-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--warning-box);
 }
 
 footer {
@@ -96,35 +218,55 @@ footer {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+  padding-top: 4px;
 }
 
 button {
-  min-height: 28px;
+  min-height: 32px;
   max-width: 100%;
-  padding: 4px 14px;
-  border: 1px solid ButtonBorder;
-  border-radius: 6px;
-  background: ButtonFace;
-  color: ButtonText;
+  padding: 5px 14px;
+  border: 1px solid var(--button-border);
+  border-radius: 8px;
+  background: var(--button);
+  color: var(--text);
   font: inherit;
+  font-weight: 500;
+  line-height: 20px;
   white-space: normal;
   overflow-wrap: anywhere;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+button:hover:not(:disabled) {
+  background: var(--button-hover);
 }
 
 button.primary {
-  border-color: AccentColor;
-  background: AccentColor;
-  color: AccentColorText;
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-text);
+}
+
+button.primary:hover:not(:disabled) {
+  border-color: var(--primary-hover);
+  background: var(--primary-hover);
 }
 
 button.danger {
-  border-color: #dc2626;
-  background: #dc2626;
+  border-color: var(--danger);
+  background: var(--danger);
   color: #ffffff;
 }
 
+button.danger:hover:not(:disabled) {
+  border-color: var(--danger-hover);
+  background: var(--danger-hover);
+}
+
 button:focus-visible {
-  outline: 2px solid AccentColor;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -132,14 +274,8 @@ button:disabled {
   opacity: 0.6;
 }
 
-@media (prefers-color-scheme: dark) {
-  .warning,
-  .high-risk,
-  .message-type.warning {
-    color: #fbbf24;
-  }
-
-  .message-type.error {
-    color: #f87171;
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
   }
 }

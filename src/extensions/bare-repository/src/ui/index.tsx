@@ -847,7 +847,7 @@ export function RadioGroup({
       {items.map((item) => (
         <label key={item.value} className="ui-radio-option">
           <RadioGroupPrimitive.Item value={item.value} disabled={item.disabled}>
-            <RadioGroupPrimitive.Indicator />
+            <RadioGroupPrimitive.Indicator className="ui-radio-indicator" />
           </RadioGroupPrimitive.Item>
           <span>{item.label}</span>
           {item.description && <small>{item.description}</small>}

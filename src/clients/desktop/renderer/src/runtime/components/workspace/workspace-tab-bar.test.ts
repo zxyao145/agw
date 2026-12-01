@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { afterEach, before } from "node:test";
 
+import type { WorkspaceView } from "../../extensions/workspace-registry";
 import type { FileTab, TabGroup, WorkspaceTab } from "../../extensions/workspace-tab";
 import { activeTabOf } from "../../extensions/workspace-tabs-store";
 import { createTestTabs } from "../../extensions/workspace-tabs-store.test-helper";
@@ -188,6 +189,7 @@ function renderBar() {
       onClose: (ids) => closed.push(ids),
       onMove: (id, index) => moved.push([id, index]),
       onNewConversation: () => assert.fail("Unexpected New Conversation selection"),
+      onReloadView: () => assert.fail("Unexpected Reload view selection"),
     }),
   );
   const a = environment.screen.getByRole("tab", { name: "a.md" });
@@ -234,6 +236,71 @@ test("the context menu closes tab groups or keeps the preview open", async () =>
   assert.deepEqual(pinned, ["b"]);
 });
 
+test("a registered extension tab reloads its view from the context menu", async () => {
+  const extensionTab = (id: string, viewId: string) =>
+    ({
+      id,
+      kind: "extension",
+      preview: false,
+      viewId,
+      key: null,
+      title: null,
+      sequence: 0,
+      params: null,
+    }) as const;
+  const registered: WorkspaceView = {
+    id: "sample:app",
+    location: "main",
+    title: "Greeting app",
+    icon: { kind: "lucide", name: "Smile" },
+    extensionId: "sample",
+    extensionName: "Sample",
+    entry: "index.html",
+    retainContextWhenHidden: false,
+    failure: null,
+    priority: "default",
+  };
+  const reloaded: string[] = [];
+  const tabs = tabBar.describeTabs(
+    group([
+      extensionTab("app", "sample:app"),
+      extensionTab("gone", "missing:app"),
+      file("a", "a.md"),
+    ]),
+    { ...context, view: (id) => (id === registered.id ? registered : undefined) },
+  );
+  environment.render(
+    environment.React.createElement(tabBar.WorkspaceTabBar, {
+      tabs,
+      activeTabId: "app",
+      onActivate: () => undefined,
+      onPin: () => undefined,
+      onClose: () => undefined,
+      onMove: () => undefined,
+      onNewConversation: () => assert.fail("Unexpected New Conversation selection"),
+      onReloadView: (id) => reloaded.push(id),
+    }),
+  );
+  async function menuItems(name: string) {
+    environment.fireEvent.contextMenu(environment.screen.getByRole("tab", { name }));
+    await environment.screen.findByRole("menu");
+    return environment.screen.getAllByRole("menuitem").map((item) => item.textContent);
+  }
+  async function closeMenu() {
+    environment.fireEvent.keyDown(environment.screen.getByRole("menu"), { key: "Escape" });
+    await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  }
+
+  assert.equal((await menuItems("Greeting app")).at(0), "Reload view");
+  environment.fireEvent.click(environment.screen.getByRole("menuitem", { name: "Reload view" }));
+  await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  assert.deepEqual(reloaded, ["app"]);
+  assert.equal((await menuItems("missing:app")).includes("Reload view"), false);
+  await closeMenu();
+  assert.equal((await menuItems("a.md")).includes("Reload view"), false);
+  await closeMenu();
+});
+
 test("the empty space after the tabs opens a new conversation from its context menu", async (t) => {
   const store = await createTestTabs(t);
   store.openConversation("existing", { preview: false });
@@ -247,6 +314,7 @@ test("the empty space after the tabs opens a new conversation from its context m
       onClose: (ids) => void store.close(ids),
       onMove: (id, index) => store.move(id, index),
       onNewConversation: () => store.openNewConversation(),
+      onReloadView: () => assert.fail("Unexpected Reload view selection"),
     }),
   );
 

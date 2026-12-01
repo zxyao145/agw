@@ -14,8 +14,8 @@
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  min-height: 48px;
-  padding: 6px 12px;
+  min-height: 40px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
 }
 .history-toolbar-main,
@@ -25,9 +25,30 @@
   gap: 10px;
   min-width: 0;
 }
+/* 占用操作按钮左侧的全部宽度，提交数量只在宽度确实不够时截断。
+   Takes all the width left of the actions, so the commit count truncates only when the width runs out. */
+.history-toolbar-main {
+  flex: 1;
+}
+.history-toolbar .actions {
+  flex: none;
+  gap: 4px;
+}
+.history-toolbar .ui-icon-button {
+  border-color: transparent;
+  background: transparent;
+}
+.history-toolbar .ui-ref-picker {
+  width: auto;
+  min-width: 140px;
+  flex: 0 1 320px;
+}
 .history-count {
+  overflow: hidden;
   color: var(--muted-foreground);
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .history-page > .ui-inline-alert {
   flex: none;
@@ -46,33 +67,84 @@
   border-bottom: 1px solid var(--border);
   outline: none;
 }
+/* 表头与各行使用同一组列宽变量。The header and the rows share the column width variables. */
 .history-list-head,
 .history-commit-row {
   display: grid;
-  grid-template-columns: var(--history-graph-width, 56px) minmax(180px, 1fr) minmax(
-      120px,
-      190px
-    ) 120px 88px;
+  grid-template-columns:
+    var(--history-graph-width) minmax(0, 1fr) var(--history-author-width)
+    var(--history-date-width) var(--history-commit-width);
   align-items: center;
   gap: 8px;
   padding: 0 10px;
 }
+/* 表头与列表预留相同的滚动条宽度，各列左右对齐。The header reserves the list's scrollbar gutter so columns line up. */
 .history-list-head {
   position: sticky;
   z-index: 1;
   top: 0;
   flex: none;
   height: 30px;
+  overflow: hidden;
   border-bottom: 1px solid var(--border);
   background: var(--background);
   color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 600;
+  scrollbar-gutter: stable;
+}
+.history-column {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  align-items: center;
+}
+.history-column-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 拖动条占满两列之间 8px 的间距。The handle fills the 8px gap between two columns. */
+.history-column-resizer {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  outline: none;
+  touch-action: none;
+}
+.history-column-resizer-end {
+  right: -8px;
+}
+.history-column-resizer-start {
+  left: -8px;
+}
+.history-column-resizer::after {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 3.5px;
+  width: 1px;
+  background: var(--border);
+  content: "";
+}
+.history-column-resizer:hover::after,
+.history-column-resizer:focus-visible::after,
+.history-column-resizer:active::after {
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--primary);
 }
 .history-commit-virtual-list {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 .history-commit-virtual-list .ui-virtual-list-content {
   position: relative;
@@ -88,7 +160,7 @@
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   color: var(--foreground);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
   text-align: left;
   user-select: none;
 }
@@ -116,28 +188,36 @@
   overflow: hidden;
 }
 .history-commit-subject,
-.history-commit-author,
+.history-commit-author-name,
+.history-commit-row time,
 .history-commit-hash code {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .history-commit-author {
   color: var(--muted-foreground);
+  font-size: 12px;
 }
 .history-commit-author .ui-avatar {
   flex: none;
 }
 .history-commit-row time {
   color: var(--muted-foreground);
-  white-space: nowrap;
+  font-size: 12px;
 }
 .history-commit-hash {
-  justify-content: flex-end;
+  gap: 4px;
   font-family: var(--font-mono, monospace);
+  font-size: 12px;
 }
 .history-commit-hash .ui-icon-button {
+  width: 24px;
+  height: 24px;
   flex: none;
+  border-color: transparent;
+  background: transparent;
   opacity: 0;
 }
 .history-commit-row:hover .history-commit-hash .ui-icon-button,
@@ -158,10 +238,7 @@
   overflow: hidden;
 }
 .commit-ref-list .ui-ref-chip {
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 150px;
 }
 .commit-ref-more {
   display: inline-flex;
@@ -303,7 +380,7 @@
   padding: 0 8px;
   border: 0;
   border-radius: 0;
-  font-size: 12px;
+  font-size: 14px;
   text-align: left;
 }
 .history-file-item.selected,
@@ -364,7 +441,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 14px;
 }
 .history-diff-path strong {
   overflow: hidden;
@@ -373,6 +450,7 @@
 }
 .history-diff-path > span:last-child {
   color: var(--muted-foreground);
+  font-size: 12px;
   white-space: nowrap;
 }
 .history-diff-base {
@@ -386,7 +464,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  font: 12px / 1.6 var(--font-mono, monospace);
+  font: 14px / 22px var(--font-mono, monospace);
 }
 .history-diff-rows .ui-virtual-list-content {
   position: relative;
@@ -482,7 +560,7 @@
   border-color: transparent;
   border-radius: 0;
   text-align: left;
-  font-size: 12px;
+  font-size: 14px;
 }
 .history-tree-item span:last-child {
   overflow: hidden;
@@ -525,7 +603,9 @@
 @media (max-width: 850px) {
   .history-list-head,
   .history-commit-row {
-    grid-template-columns: var(--history-graph-width, 42px) minmax(140px, 1fr) 100px 74px;
+    grid-template-columns:
+      var(--history-graph-width) minmax(0, 1fr) var(--history-author-width)
+      var(--history-commit-width);
   }
   .history-list-head span:nth-child(4),
   .history-commit-row > :nth-child(4) {

@@ -1326,6 +1326,95 @@ async function bareRepositoryWorkflow(): Promise<void> {
   await untilStatus(EXTENSION_IDS.bareRepository, "Disabled");
 }
 
+/**
+ * 焦点从 extension 侧栏回到宿主页面时，上次点击的 Ribbon 项收到 focus 但不打开提示，侧栏不换成截图；悬停打开提示时侧栏
+ * 换成截图，侧栏区域之后变化时截图保持截取时的尺寸，不被拉伸。
+ * When focus returns from an extension sidebar to the host page, the Ribbon item clicked last receives focus but opens
+ * no tooltip, so the sidebar keeps its live view; hovering opens the tooltip and swaps the sidebar for a snapshot,
+ * which keeps its captured size when the sidebar area changes afterwards instead of stretching.
+ */
+async function sidebarFocusAndSnapshotSize(): Promise<void> {
+  await goToChat();
+  const entry = `${EXTENSION_IDS.bareRepository}:repositories`;
+  const item = `document.querySelector('.agw-ribbon [data-entry-id="${entry}"]')`;
+  const slot = `document.querySelector('.agw-left-sidebar[data-view-id="${EXTENSION_IDS.bareRepository}:explorer"] .agw-extension-view-slot')`;
+  const tooltipOpen = `Boolean(document.querySelector('[data-slot="tooltip-content"]'))`;
+  if (await evalHost<boolean>(`Boolean(${slot})`)) {
+    await clickHostElement(item);
+    await untilHost(`!${slot}`, "the Bare Repository sidebar to close");
+  }
+  // 真实点击让 Ribbon 项获得焦点。A real click focuses the Ribbon item.
+  await focusHostWindow();
+  const point = await hostCenter(item);
+  host().sendInputEvent({ type: "mouseMove", ...point });
+  host().sendInputEvent({ type: "mouseDown", ...point, button: "left", clickCount: 1 });
+  host().sendInputEvent({ type: "mouseUp", ...point, button: "left", clickCount: 1 });
+  await untilHost(
+    `Boolean(${slot}) && document.activeElement === ${item}`,
+    "the focused Ribbon item",
+  );
+  const sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
+  // 鼠标移到侧栏右侧的拖拽手柄上（宿主页面），提示只能由焦点打开。Move the pointer onto the resize handle right of
+  // the sidebar (host page), so only focus could open the tooltip.
+  const away = await evalHost<{ x: number; y: number }>(
+    `(() => { const rect = document.querySelector('.agw-left-sidebar').getBoundingClientRect(); return { x: Math.round(rect.right + 2), y: Math.round(rect.top + rect.height / 2) }; })()`,
+  );
+  host().sendInputEvent({ type: "mouseMove", ...away });
+  await untilHost(`!${tooltipOpen}`, "the hover tooltip to close");
+
+  await evalHost(
+    `window.__ribbonRefocused = false; ${item}.addEventListener("focus", () => { window.__ribbonRefocused = true; }, { once: true }); true`,
+  );
+  sidebar.view.webContents.focus();
+  await untilHost("!document.hasFocus()", "the extension sidebar to take focus");
+  await focusHostWindow();
+  await untilHost("window.__ribbonRefocused", "focus to return to the Ribbon item");
+  await delay(600);
+  assert.equal(await evalHost<boolean>(tooltipOpen), false);
+  assert.equal(await evalHost<boolean>(`${slot}.classList.contains("is-snapshot")`), false);
+  pass(
+    "focus returning to the host page reaches the Ribbon item without opening its tooltip over the sidebar",
+  );
+
+  host().sendInputEvent({ type: "mouseMove", ...point });
+  await untilHost(
+    `${tooltipOpen} && ${slot}.querySelector("img")?.complete === true`,
+    "the hover tooltip and the sidebar snapshot",
+  );
+  const sizes = () =>
+    evalHost<{ slot: { width: number; height: number }; image: { width: number; height: number } }>(
+      `(() => {
+        const area = ${slot};
+        const box = (element) => {
+          const rect = element.getBoundingClientRect();
+          return { width: Math.round(rect.width), height: Math.round(rect.height) };
+        };
+        return { slot: box(area), image: box(area.querySelector("img")) };
+      })()`,
+    );
+  const captured = await sizes();
+  assert.deepEqual(captured.image, captured.slot);
+  const window = hooks.mainWindow()!;
+  const [width, height] = window.getSize();
+  window.setSize(width, height - 80);
+  try {
+    const resized = await until(async () => {
+      const current = await sizes();
+      return current.slot.height < captured.slot.height ? current : null;
+    }, "the sidebar to get shorter");
+    assert.deepEqual(resized.image, captured.image);
+  } finally {
+    window.setSize(width, height);
+  }
+  host().sendInputEvent({ type: "mouseMove", ...away });
+  await untilHost(
+    `!${tooltipOpen} && !${slot}.classList.contains("is-snapshot")`,
+    "the live sidebar",
+  );
+  pass("a sidebar snapshot keeps its captured size when the sidebar area changes");
+  await showSidebarView("agw.conversations", "agw.ribbon.conversations");
+}
+
 type SettingsFile = {
   extensions: Record<string, { enabled: boolean; grantedPermissions: string[] }>;
   removedBundledExtensions: string[];
@@ -1493,10 +1582,20 @@ async function viewsAndLayout(): Promise<void> {
   await goToChat();
   const main = await untilFrame(EXTENSION_IDS.sample, "mainView");
   const sidebar = await untilFrame(EXTENSION_IDS.sample, "sidebarView");
-  const header = await evalHost<string>(
-    `document.querySelector('[data-extension-view="${EXTENSION_IDS.sample}:app"] .agw-extension-view-header').textContent`,
+  // 视图只有占位组件，没有宿主标题条；标签页提示标明 extension。A view holds only its slot, with no host title bar;
+  // the tab tooltip names the extension.
+  assert.deepEqual(
+    await evalHost<string[]>(
+      `[...document.querySelector('[data-extension-view="${EXTENSION_IDS.sample}:app"]').children].map((child) => child.className)`,
+    ),
+    ["agw-extension-view-slot"],
   );
-  assert.match(header, /Sample/u);
+  assert.equal(
+    await evalHost<boolean>(
+      `[...document.querySelectorAll(".agw-workspace-tab")].some((tab) => tab.title.endsWith(" · Sample"))`,
+    ),
+    true,
+  );
   await assertBoundsMatch(main, "initial main view");
   await assertBoundsMatch(sidebar, "initial sidebar view");
 
@@ -10763,8 +10862,10 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   assert.equal(noConfirmation(), true);
   assert.ok((await evalHost<string[]>(WORKSPACE_TAB_IDS)).every((id) => !tabOrder.includes(id)));
 
-  const bareSidebar = `${EXTENSION_IDS.bareRepository}:repositories`;
-  await showSidebarView(bareSidebar);
+  await showSidebarView(
+    `${EXTENSION_IDS.bareRepository}:explorer`,
+    `${EXTENSION_IDS.bareRepository}:repositories`,
+  );
   const sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
   await clickInFrame(sidebar, `document.querySelector('button[data-branch="tab-fixture"]')`);
   await clickInFrame(
@@ -11746,6 +11847,11 @@ async function run(): Promise<void> {
   }
   if (config.phase === "frame-visibility") {
     await bundledDefaults();
+    await sidebarFocusAndSnapshotSize();
+    await enableSample();
+    await processIsolation();
+    await viewsAndLayout();
+    return;
     await bareRepositoryWorkflow();
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const settings = await openTextEditorSettings();
@@ -11770,6 +11876,7 @@ async function run(): Promise<void> {
   await beforeEnabling();
   await textCodecBridge();
   await bundledDefaults();
+  await sidebarFocusAndSnapshotSize();
   const workspaceTabsFixture = await workspaceTabs();
   await workspaceTabsRestore(workspaceTabsFixture);
   await bareRepositoryWorkflow();

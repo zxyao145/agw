@@ -139,7 +139,6 @@ function fileViewerControls(
         instanceKey={instanceKeyOf(viewerId)}
         openRequest={undefined}
         file={file}
-        showHeader={false}
       />
     ) : null;
   };

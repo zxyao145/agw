@@ -39,12 +39,14 @@ test("extension text renders as text, and the message box answers with button in
   });
   assert.equal(container.querySelector("img, b"), null);
   assert.equal(container.querySelector("h1")?.textContent, `Sample ${markup}`);
-  assert.equal(
-    container.querySelector(".source")?.textContent,
-    `Message from Sample ${markup} (sample)`,
-  );
-  assert.equal(container.querySelector(".message")?.textContent, markup);
-  assert.equal(container.querySelector(".message-type")?.textContent, "Warning");
+  assert.equal(container.querySelector(".source")?.textContent, "Extension ID sample");
+  const box = container.querySelector(".message-box");
+  assert.equal(box?.className, "message-box warning");
+  assert.equal(box?.querySelector(".message")?.textContent, markup);
+  assert.equal(box?.querySelector(".detail")?.textContent, "Line 1\nLine 2");
+  const icon = box?.querySelector("svg.message-icon");
+  assert.equal(icon?.getAttribute("role"), "img");
+  assert.equal(icon?.getAttribute("aria-label"), "Warning");
   assert.deepEqual(
     buttons.map((button) => [button.textContent, button.className]),
     [
@@ -61,7 +63,7 @@ test("extension text renders as text, and the message box answers with button in
   assert.ok(buttons.every((button) => button.disabled));
 });
 
-test("a host message box names Agw Desktop as its title and source", () => {
+test("a host message box is titled Agw Desktop without a separate source line", () => {
   const { container, answers, buttons } = render({
     kind: "message",
     origin: { kind: "host" },
@@ -73,9 +75,27 @@ test("a host message box names Agw Desktop as its title and source", () => {
     cancelId: 2,
   });
   assert.equal(container.querySelector("h1")?.textContent, "Agw Desktop");
-  assert.equal(container.querySelector(".source")?.textContent, "Agw Desktop");
+  assert.equal(container.querySelector(".source"), null);
   buttons[1].click();
   assert.deepEqual(answers, [1]);
+});
+
+test("a message box without a type shows a plain box with no icon", () => {
+  const { container } = render({
+    kind: "message",
+    origin: { kind: "extension", extensionId: "sample", extensionName: "Sample" },
+    type: null,
+    message: "Done.",
+    detail: null,
+    buttons: ["OK"],
+    defaultId: null,
+    cancelId: 0,
+  });
+  const box = container.querySelector(".message-box");
+  assert.equal(box?.className, "message-box plain");
+  assert.equal(box?.querySelector("svg"), null);
+  assert.equal(box?.querySelector(".detail"), null);
+  assert.equal(box?.textContent, "Done.");
 });
 
 test("permission approvals show the app's descriptions, the source and the app's buttons", () => {

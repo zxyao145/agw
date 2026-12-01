@@ -8,15 +8,28 @@ function x(column: number): number {
   return column * LANE_WIDTH + LANE_WIDTH / 2;
 }
 
-export function GraphView({ row, columns }: { row: GraphRow; columns: number }) {
+/** 按分支线数量计算的列宽。The column width that fits the lanes. */
+export function graphColumnWidth(columns: number): number {
+  return Math.max(28, Math.min(168, columns * LANE_WIDTH));
+}
+
+export function GraphView({
+  row,
+  columns,
+  visibleWidth,
+}: {
+  row: GraphRow;
+  columns: number;
+  visibleWidth: number;
+}) {
   const width = columns * LANE_WIDTH;
-  const visibleWidth = Math.max(28, Math.min(168, width));
   return (
     <div
       className="commit-graph"
       style={{
         width: visibleWidth,
-        maskImage: width > 168 ? "linear-gradient(90deg, #000 78%, transparent)" : undefined,
+        maskImage:
+          width > visibleWidth ? "linear-gradient(90deg, #000 78%, transparent)" : undefined,
       }}
       aria-hidden="true"
     >
