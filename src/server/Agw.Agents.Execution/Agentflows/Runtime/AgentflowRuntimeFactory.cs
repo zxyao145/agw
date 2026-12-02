@@ -1,8 +1,12 @@
 using System.Collections.Frozen;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Contracts;
+using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Definitions.Domain.Topology;
 using Agw.Agents.Definitions.Domain.ValueObjects;
+using Agw.Agents.Execution.Agentflows.Context;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.Agentflows.Workflows;
 using Agw.Agents.Execution.Agents.Composition;
@@ -21,6 +25,7 @@ using Agw.Shared.Exceptions;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Agw.Agents.Execution.Agentflows.Runtime;
@@ -42,6 +47,7 @@ public sealed class AgentflowRuntimeFactory
     private readonly IConversationHandoffProvider? _conversationHandoffProvider;
     private readonly ExecutionPermissionService? _permissions;
     private readonly AgentflowWorkflowCompiler _workflowCompiler;
+    private readonly IServiceScopeFactory? _services;
 
     public AgentflowRuntimeFactory(
         IAgentflowDefinitionReader definitions,
@@ -54,7 +60,8 @@ public sealed class AgentflowRuntimeFactory
         AgentSessionStateStore? sessionStateStore = null,
         IConversationHistoryWriter? conversationHistoryWriter = null,
         IConversationHandoffProvider? conversationHandoffProvider = null,
-        ExecutionPermissionService? permissions = null
+        ExecutionPermissionService? permissions = null,
+        IServiceScopeFactory? services = null
     )
     {
         _definitions = definitions;
@@ -68,6 +75,7 @@ public sealed class AgentflowRuntimeFactory
         _conversationHistoryWriter = conversationHistoryWriter;
         _conversationHandoffProvider = conversationHandoffProvider;
         _permissions = permissions;
+        _services = services;
     }
 
     internal static AgentflowRuntime CreateRuntime(
@@ -107,9 +115,19 @@ public sealed class AgentflowRuntimeFactory
                 runtime.Task.TaskId,
                 runtime.Task.ProjectConversationId,
                 cancellationToken,
-                new MafPermissionState(scope.Permissions)
+                new MafPermissionState(scope.Permissions),
+                runtime.AgentflowId,
+                runtime
+                    .Settings.NodePermissionModes.Select(entry => new AgentflowNodePermissionMode(
+                        entry.AgentflowId,
+                        entry.NodePath,
+                        entry.AgentId,
+                        entry.PermissionMode
+                    ))
+                    .ToArray()
             )
             .ConfigureAwait(false);
+        sessionScope.FlowRuntime = runtime;
         return new AgentflowTurnResources(
             agentflow,
             sessionScope,
@@ -129,7 +147,9 @@ public sealed class AgentflowRuntimeFactory
         Guid? taskId,
         Guid? conversationId,
         CancellationToken cancellationToken,
-        MafPermissionState permissionState
+        MafPermissionState permissionState,
+        Guid? rootAgentflowId = null,
+        IReadOnlyList<AgentflowNodePermissionMode>? nodePermissionModes = null
     )
     {
         var resolvedConversationId =
@@ -145,7 +165,9 @@ public sealed class AgentflowRuntimeFactory
             _sessionStateStore,
             _conversationHistoryWriter,
             resolvedConversationId,
-            permissionState
+            permissionState,
+            rootAgentflowId,
+            nodePermissionModes
         );
     }
 
@@ -193,14 +215,19 @@ public sealed class AgentflowRuntimeFactory
         IReadOnlySet<Guid>? ancestors = null,
         IReadOnlyList<ExtensionExecutionPin>? extensionPins = null,
         ExtensionCapabilitySnapshot? acceptedExtensionCapabilities = null,
-        IReadOnlyList<Guid>? extensionIds = null
+        IReadOnlyList<Guid>? extensionIds = null,
+        string? workflowPath = null,
+        string? topLevelNodeId = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (_permissions != null && ancestors is null)
-            ExecutionPermissionService.Validate(
-                await _permissions.GetAgentflowAsync(agentflow.Id, snapshot, cancellationToken),
-                sessionScope?.PermissionState.Current
+            await _permissions.ValidateAgentflowAsync(
+                sessionScope?.RootAgentflowId ?? agentflow.Id,
+                snapshot,
+                sessionScope?.PermissionState.Current,
+                sessionScope?.NodePermissionModes ?? [],
+                cancellationToken
             );
         if (ancestors?.Contains(agentflow.Id) == true)
         {
@@ -221,9 +248,69 @@ public sealed class AgentflowRuntimeFactory
 
         var orderedNodes = AgentflowTopology.OrderNodesByEdges(agentflowNodes, agentflowEdges);
         var nodeIdToAgent = new Dictionary<string, AIAgent>(StringComparer.Ordinal);
-        var nodeEngineKinds = new Dictionary<string, EngineKind>(StringComparer.Ordinal);
-        var nodeResultOptions = new Dictionary<string, AgentflowNodeResultOptions>(StringComparer.Ordinal);
+        var flowRequests = new Dictionary<string, AgentflowFlowRequestNode>(StringComparer.Ordinal);
         var resources = new AgentResourceLease();
+
+        AgentExecutionNodeAgent CreateExecutionNodeAgent(
+            Guid agentId,
+            string nodeId,
+            string? name,
+            string? instructions,
+            string owningNodeId
+        )
+        {
+            var session = sessionScope ?? throw new AgwException(ErrorCodes.ExecutionContextMissing);
+            var flow = session.FlowRuntime ?? throw new AgwException(ErrorCodes.ExecutionContextMissing);
+            var services = _services ?? throw new AgwException(ErrorCodes.ExecutionContextMissing);
+            var executions =
+                ExecutionScope.Current?.Executions ?? throw new AgwException(ErrorCodes.ExecutionContextMissing);
+            var nodePath = AgentflowNodePathRules.Append(workflowPath, nodeId);
+            var execution = new AgentExecutionNodeAgent(
+                services,
+                flow,
+                session,
+                agentId,
+                nodeId,
+                name,
+                instructions,
+                nodePath,
+                topLevelNodeId ?? owningNodeId,
+                agentflow.Id,
+                owningNodeId,
+                agentflowRevision
+            );
+            executions.RegisterNode(nodePath, execution);
+            return execution;
+        }
+
+        foreach (var node in orderedNodes)
+        {
+            var flowRequest = node.Kind switch
+            {
+                AgentflowNodeKind.HumanGate => new AgentflowFlowRequestNode(
+                    node.NodeId,
+                    node.NodeId,
+                    node.Name,
+                    node.Kind,
+                    AgentflowDefinitionJson.ReadOptions<HumanGateOptions>(node)
+                ),
+                AgentflowNodeKind.CheckpointMarker => new AgentflowFlowRequestNode(
+                    node.NodeId,
+                    AgentflowWorkflowCompiler.GetCheckpointRequestPortId(node.NodeId),
+                    AgentflowWorkflowCompiler.ResolveCheckpointName(node),
+                    node.Kind
+                ),
+                AgentflowNodeKind.MagenticBlock => new AgentflowFlowRequestNode(
+                    node.NodeId,
+                    AgentflowRequestOrigin.PlanReviewPort,
+                    node.Name,
+                    node.Kind
+                ),
+                _ => null,
+            };
+            if (flowRequest != null)
+                flowRequests.Add(AgentflowNodePathRules.EncodeSegment(node.NodeId), flowRequest);
+        }
 
         try
         {
@@ -232,31 +319,14 @@ public sealed class AgentflowRuntimeFactory
                 AIAgent? aiAgent;
                 if (node.Kind == AgentflowNodeKind.Agent && node.RelateId.HasValue)
                 {
-                    var nodeAgent = await _agentRuntimeFactory.CreateAgentflowNodeAgentAsync(
+                    nodeIdToAgent[node.NodeId] = CreateExecutionNodeAgent(
                         node.RelateId.Value,
-                        sessionScope?.ProjectId,
-                        sessionScope?.ConversationId ?? Guid.Empty,
-                        environmentVariables,
-                        deferHumanInteractions,
-                        cancellationToken: cancellationToken,
-                        permissionMode: sessionScope?.PermissionState.Current,
-                        extensionPins: extensionPins,
-                        acceptedExtensionCapabilities: acceptedExtensionCapabilities,
-                        extensionIds: extensionIds
+                        node.NodeId,
+                        node.Name,
+                        node.Instructions,
+                        node.NodeId
                     );
-                    aiAgent = nodeAgent?.Agent;
-                    if (nodeAgent != null)
-                    {
-                        resources.Add(new AgentflowAgentLifetime(nodeAgent.Agent));
-                        nodeEngineKinds[node.NodeId] = nodeAgent.EngineKind;
-                        if (nodeAgent.SummaryModelProviderId is { } modelProviderId)
-                        {
-                            nodeResultOptions[node.NodeId] = new AgentflowNodeResultOptions(
-                                modelProviderId,
-                                nodeAgent.UseStructuredResult
-                            );
-                        }
-                    }
+                    continue;
                 }
                 else if (node.Kind == AgentflowNodeKind.WorkflowAsAgent && node.RelateId.HasValue)
                 {
@@ -286,7 +356,9 @@ public sealed class AgentflowRuntimeFactory
                         path,
                         extensionPins,
                         acceptedExtensionCapabilities,
-                        extensionIds
+                        extensionIds,
+                        AgentflowNodePathRules.Append(workflowPath, node.NodeId),
+                        topLevelNodeId ?? node.NodeId
                     );
                     if (flowNode == null)
                     {
@@ -295,6 +367,7 @@ public sealed class AgentflowRuntimeFactory
                     }
 
                     resources.Add(flowNode);
+                    AddNestedRequests(flowRequests, node.NodeId, node.NodeId, flowNode.Metadata);
                     // 2026-10-13: 由当前枚举推进嵌套 Workflow 的 SuperStep，按顺序处理暂停和恢复。
                     // Advance nested SuperSteps through the current enumeration to order pause and resume.
                     aiAgent = flowNode.Workflow.AsAIAgent(executionEnvironment: InProcessExecution.Lockstep);
@@ -318,30 +391,14 @@ public sealed class AgentflowRuntimeFactory
                 AIAgent? memberAgent;
                 if (member.Kind == AgentflowNodeKind.Agent)
                 {
-                    var nodeAgent = await _agentRuntimeFactory.CreateAgentflowNodeAgentAsync(
+                    var memberKey = AgentflowBlockMemberKey.Create(member.NodeId, member.MemberId);
+                    memberAgent = CreateExecutionNodeAgent(
                         member.RelateId,
-                        sessionScope?.ProjectId,
-                        sessionScope?.ConversationId ?? Guid.Empty,
-                        environmentVariables,
-                        deferHumanInteractions,
-                        cancellationToken: cancellationToken,
-                        permissionMode: sessionScope?.PermissionState.Current,
-                        extensionPins: extensionPins,
-                        acceptedExtensionCapabilities: acceptedExtensionCapabilities,
-                        extensionIds: extensionIds
+                        memberKey,
+                        member.Name,
+                        member.Instructions,
+                        member.NodeId
                     );
-                    memberAgent = nodeAgent?.Agent;
-                    if (nodeAgent is not null)
-                    {
-                        resources.Add(new AgentflowAgentLifetime(nodeAgent.Agent));
-                        var memberKey = AgentflowBlockMemberKey.Create(member.NodeId, member.MemberId);
-                        nodeEngineKinds[memberKey] = nodeAgent.EngineKind;
-                        if (nodeAgent.SummaryModelProviderId is { } modelProviderId)
-                            nodeResultOptions[memberKey] = new AgentflowNodeResultOptions(
-                                modelProviderId,
-                                nodeAgent.UseStructuredResult
-                            );
-                    }
                 }
                 else if (member.Kind == AgentflowNodeKind.WorkflowAsAgent)
                 {
@@ -371,7 +428,12 @@ public sealed class AgentflowRuntimeFactory
                             path,
                             extensionPins,
                             acceptedExtensionCapabilities,
-                            extensionIds
+                            extensionIds,
+                            AgentflowNodePathRules.Append(
+                                workflowPath,
+                                AgentflowBlockMemberKey.Create(member.NodeId, member.MemberId)
+                            ),
+                            topLevelNodeId ?? member.NodeId
                         )
                         .ConfigureAwait(false);
                     if (flowNode is null)
@@ -381,6 +443,12 @@ public sealed class AgentflowRuntimeFactory
                     }
 
                     resources.Add(flowNode);
+                    AddNestedRequests(
+                        flowRequests,
+                        member.NodeId,
+                        AgentflowBlockMemberKey.Create(member.NodeId, member.MemberId),
+                        flowNode.Metadata
+                    );
                     memberAgent = flowNode.Workflow.AsAIAgent(executionEnvironment: InProcessExecution.Lockstep);
                 }
                 else
@@ -403,6 +471,31 @@ public sealed class AgentflowRuntimeFactory
                 return null;
             }
 
+            var magenticManagerAgents = new Dictionary<string, AIAgent>(StringComparer.Ordinal);
+            foreach (var blockNode in orderedNodes.Where(node => node.Kind == AgentflowNodeKind.MagenticBlock))
+            {
+                var options = AgentflowDefinitionJson.ReadOptions<MagenticBlockOptions>(blockNode);
+                if (options.ManagerModelProviderId is not { } modelProviderId || modelProviderId == Guid.Empty)
+                {
+                    throw new AgwException(
+                        ErrorCodes.InvalidParam,
+                        $"{blockNode.Name ?? blockNode.NodeId} needs a manager model."
+                    );
+                }
+
+                var manager =
+                    await _agentRuntimeFactory
+                        .CreateMagenticManagerAgentAsync(
+                            modelProviderId,
+                            options.ManagerInstructions,
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false)
+                    ?? throw new AgwException(ErrorCodes.ResourceNotFound, "Magentic manager model is unavailable.");
+                resources.Add(new AgentflowAgentLifetime(manager));
+                magenticManagerAgents.Add(blockNode.NodeId, manager);
+            }
+
             var summaryContext =
                 sessionScope != null
                     ? new AgentflowSummaryContext(_summaryService, sessionScope.ProjectId, sessionScope.ContextId)
@@ -417,8 +510,8 @@ public sealed class AgentflowRuntimeFactory
                 sessionScope,
                 executionTraceContext,
                 summaryContext,
-                nodeEngineKinds,
-                nodeResultOptions
+                magenticManagerAgents,
+                workflowPath
             );
             if (compilation == null)
             {
@@ -437,7 +530,7 @@ public sealed class AgentflowRuntimeFactory
                             AgentflowDefinitionJson.ReadOptions<HumanGateOptions>(node)
                         )
                         {
-                            NodePath = node.NodeId,
+                            NodePath = AgentflowNodePathRules.Append(null, node.NodeId),
                         },
                         StringComparer.Ordinal
                     ),
@@ -452,7 +545,17 @@ public sealed class AgentflowRuntimeFactory
                         StringComparer.Ordinal
                     ),
                 compilation.NodeIdsByExecutorId
-            );
+            )
+            {
+                FlowRequestNodes = flowRequests.ToFrozenDictionary(StringComparer.Ordinal),
+                HasSummaryOutput =
+                    sessionScope != null
+                    && agentflowNodes.Any(node =>
+                        node.Kind == AgentflowNodeKind.Output
+                        && node.SummaryModelProviderId.HasValue
+                        && AgentflowDefinitionJson.ReadOptions<OutputOptions>(node).EnableSummary
+                    ),
+            };
             return new AgentflowWorkflowLease(compilation.Workflow, resources, metadata);
         }
         catch
@@ -460,6 +563,18 @@ public sealed class AgentflowRuntimeFactory
             await DisposeWorkflowResourcesWithoutThrowingAsync(resources).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static void AddNestedRequests(
+        Dictionary<string, AgentflowFlowRequestNode> requests,
+        string topLevelNodeId,
+        string pathSegment,
+        AgentflowWorkflowMetadata metadata
+    )
+    {
+        var prefix = AgentflowNodePathRules.EncodeSegment(pathSegment);
+        foreach (var (path, request) in metadata.FlowRequestNodes)
+            requests.Add($"{prefix}/{path}", request with { NodeId = topLevelNodeId });
     }
 
     internal async Task<Agentflow?> GetVisibleAgentflowAsync(

@@ -6,6 +6,8 @@ namespace Agw.Agents.Contracts.Messages;
 /// </summary>
 public static class AgwMessageTypes
 {
+    public const string AgentExecutionStatus = "agent-execution-status";
+
     public const string TurnStart = "agw-turn-start";
     public const string TurnFinished = "agw-turn-finished";
     public const string StepDiscarded = "agw-step-discarded";

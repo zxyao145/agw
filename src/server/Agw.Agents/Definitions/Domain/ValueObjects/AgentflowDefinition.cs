@@ -91,13 +91,26 @@ public sealed record GroupChatBlockOptions(int? MaxRounds) : AgentflowNodeOption
 
 public sealed record MagenticBlockOptions : AgentflowNodeOptions
 {
-    public MagenticBlockOptions(int? maxRounds, int? maxStalls, int? maxResets, bool? requirePlanSignoff)
+    public MagenticBlockOptions(
+        int? maxRounds,
+        int? maxStalls,
+        int? maxResets,
+        bool? requirePlanSignoff,
+        Guid? managerModelProviderId = null,
+        string? managerInstructions = null
+    )
     {
         MaxRounds = maxRounds;
         MaxStalls = maxStalls;
         MaxResets = maxResets;
         RequirePlanSignoff = requirePlanSignoff;
+        ManagerModelProviderId = managerModelProviderId;
+        ManagerInstructions = managerInstructions;
     }
+
+    public Guid? ManagerModelProviderId { get; init; }
+
+    public string? ManagerInstructions { get; init; }
 
     public int? MaxRounds { get; init; }
 

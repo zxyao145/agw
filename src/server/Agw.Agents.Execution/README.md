@@ -40,6 +40,32 @@ InProcess 连接的控制查询与后台 Runtime 使用独立的 DI scope，避�
 
 页面重新载入后，客户端通过 `GetAgentflowNodeStatuses(projectId, conversationId, turnId)` 恢复运行中 Agentflow Turn 的节点状态。Distributed 传入待恢复的 Turn ID，InProcess 传入 `null`。快照包含 Turn 使用的 revision，并按 Turn 内序号返回节点状态事件。
 
+### 节点 Agent 执行实例
+
+Agent 节点的每次激活都会创建独立的 `AgentExecution`，由普通 Agent Turn 共用的 `AgentExecutionRunner` 执行。`executionId` 标识实例，`nodePath` 保存完整编码路径，`activationIndex` 表示该路径在本 Turn 中的激活次序。InProcess 的 `AgentExecutionRegistry` 管理活动实例与 Steer；Distributed 将实例输入、应用模式、checkpoint 和最终响应保存在 `execution_instance`。
+
+实例等待回答时，节点 wrapper 向 Workflow 发出 `agw_execution_wait:{executionId:N}` 请求。`AgentflowTurnExecutor` 保留该请求并继续读取 Workflow 事件，同一 Superstep 的其他分支可以继续运行。InProcess 在回答后继续原实例；Distributed 保存等待状态并结束当前 segment，Worker 在回答已保存后恢复该实例。实例完成后的 `FinalResponse` 才会传给下游节点。
+
+每个实例发送 `agent-execution-status`，包含 `executionId`、`nodeId`、`nodePath`、`nodeName`、`activationIndex`、`agentId`、`status`、`steerable`、`permissionMode` 与 `interactionIds`。`waiting` 的 `interactionIds` 属于该实例。`GetAgentflowNodeStatuses` 快照的 `executions` 按 `executionId` 返回每个实例的最新状态；HumanGate 与计划审核仍用顶层节点状态消息。
+
+节点路径段中的 `%` 编码为 `%25`，`/` 编码为 `%2F`，各级路径段以 `/` 连接。节点会话键为 `{rootAgentflowId:N}:{SHA-256(UTF-8 nodePath) 的小写十六进制}`；历史范围为 `agentflow:{rootAgentflowId:N}:node:{same hash}`。Agent session、provider session 和模型历史都按完整节点路径隔离。InProcess runtime 按节点会话键保留已完成实例的运行时。
+
+`SetModeCommand` 为节点目标提供 `agentflowId`、`nodePath` 与可选 `agentflowRevision`；未应用的选择按对话保存，节点首次运行时应用。`SetPermissionModeCommand` 为节点目标提供 `agentflowId`、`nodePath` 与 `agentId`，空 `permissionMode` 清除该节点选择。执行设置中的 `nodePermissionModes` 保存各节点选择；节点实例启动时按流程、路径与 Agent ID 读取自己的权限模式，未选择时继承 Turn 模式。运行中的实例和 pending 请求保留启动时的权限快照。
+
+Magentic manager 使用块选项 `managerModelProviderId` 与 `managerInstructions` 创建。manager 不属于成员执行实例；每个成员节点各自拥有 `executionId`，可以提问、审批与接收 Steer。
+
+嵌套 Workflow 的 HumanGate、计划审核与 `CheckpointMarker` 请求在返回根 Workflow 时保留 `Agw.FlowRequest` 来源，其中包含请求节点的 `nodePath` 与端口 ID。客户端的 workflow-gate 请求使用顶层 `nodeId`，并通过 `nodePath` 标识实际关卡；checkpoint 消息也写入 `nodePath`。
+
+A2A Task 进入 `input-required` 后，执行实例发出 `inputKind = "reply"`，回答载荷为完整的 `AgwUserInput`。恢复时，实例读取远端 Task 历史与状态，使用预先保存的回复 `MessageId` 核对该回复是否已到达；远端没有足够信息确认时，执行返回明确错误。
+
+### 命名 checkpoint 与外部 Agent 会话
+
+命名 checkpoint 保存每个节点实例的 `executionId`、`activationIndex`、输入、checkpoint 或最终响应，以及节点历史范围与边界；Codex 节点还保存原生 provider Turn 的数量。恢复计划按固定的 Agentflow revision 遍历 Agent 节点，并检查节点历史在存档边界之后是否有新内容。
+
+受影响的 Claude Code、Pi 与 ACP 节点会清除对应 provider session binding；A2A 节点会清除对应的 Agent session 状态。Codex 节点按存档记录的 Turn 数量与未结束实例的 `executionId` 找到第一个需要排除的原生 Turn，以该 Turn 的 `turnId` 调用 `thread/fork` 并排除该 Turn 及之后内容。新 thread 的 provider binding 保留存档前的 Turn 列表。若节点在存档边界仍有未结束实例，也会排除该实例的原生 Turn。
+
+历史裁剪、A2A session 清除、provider binding 清除或 Codex thread 重绑定在同一 checkpoint mutation 中提交。InProcess 会释放受影响的节点 runtime；分支使用节点历史范围恢复上下文，并以新的 provider session 启动后续运行。
+
 ### Agentflow revision 快照
 
 Turn 受理时，`TurnAcceptanceWriter` 在 Serializable 事务内固定根 Agentflow revision，并沿 Workflow as Agent 节点与 Block 成员展开已发布的嵌套 revision。完整快照写入 Turn 的 `extra` 和 Durable manifest；runtime 编译、后续分段、重试与 checkpoint 恢复都使用同一份快照。相同 `turnId` 的重发沿用已保存快照。旧 Durable manifest 缺少依赖快照时按冲突结束。
@@ -151,7 +177,7 @@ flowchart TD
 - chat span：MEAI `OpenTelemetryChatClient`（ActivitySource `Agw.GenAI`），`StepActivityChatClient` 让它成为当前 Step span 的子 span；`GenAIConversationActivityProcessor` 补上 `gen_ai.conversation.id`。
 - 工具 span：System Agent 由 `ToolInvocationExceptionHandler` 创建，`FunctionInvocationTelemetryBoundaryChatClient` 让 FunctionInvokingChatClient 不再创建自己的工具 span；External Agent 由 `HistoryRecordingAgent` 根据输出流中的工具调用与结果创建。
 - Superstep span：`AgentflowSuperstepTracker` 在顶层节点开始执行时打开，`DurableAgentflowCheckpointStore` 创建存档时结束。
-- 人工交互事件：System Agent 的审批批次由 `InMemoryPendingInteractionSet` 记录；InProcess 模式下 Agentflow 与 External Agent 的请求由 `InProcessInteractionSession` 记录；Distributed 模式下 Agentflow 的等待与恢复由 `AgentflowTurnExecutor` 记录。Steer 送达由 `SteerDelivery.DeliverAsync`（System Agent）与 `AgentTurnExecutor`（External Agent）记录。
+- System Agent 的审批批次由 `InMemoryPendingInteractionSet` 记录。InProcess 模式下 Agentflow 与 External Agent 的请求由 `InProcessInteractionSession` 记录。Distributed 模式下 Agentflow 的等待与恢复由 `AgentflowTurnExecutor` 记录。Steer 送达由 `SteerDelivery.DeliverAsync`（System Agent）与 `AgentExecutionRunner`（External Agent）记录。
 - `turn.finish`：`ConversationTurnStore.FinishAsync` 写入终态之后创建。
 
 没有配置 `OpenTelemetry:OtlpEndpoint` 时 `Agw.Execution` 没有监听者，调用 span 为空，不创建 Step、工具与 Superstep span。
@@ -427,9 +453,9 @@ flowchart TB
 
 连接只按 `conversationId` 标识对话。需要 `contextId` 的操作（checkpoint 查询与恢复）通过 `IProjectTaskFacade.FindContextIdAsync` 按项目、对话和当前用户读取已保存对话的 `ContextId`；对话尚未保存或属于其他用户时，查询返回空列表，恢复返回 `ResourceNotFound`。
 
-权限策略的初始值由 `SettingCommand.permissionMode` 保存。`SetPermissionModeCommand` 只修改下一 turn 的设置；当前 turn、待处理审批以及同一 Distributed turn 的恢复均使用启动时快照。权限版本随选择变化递增，因此 `A → B → A` 也会在下一轮使旧授权失效。外部 SDK 实例需要变更模式时，在下一轮开始前重建并恢复 provider session，不重放用户输入。Agentflow 所有节点共享本轮快照，权限变更不删除已有 checkpoint。
+Turn 权限策略的初始值由 `SettingCommand.permissionMode` 保存，Agentflow 节点选择由 `SettingCommand.nodePermissionModes` 保存。`SetPermissionModeCommand` 未带节点身份字段时修改下一 turn 的权限；带齐 `agentflowId`、`nodePath` 与 `agentId` 时修改该节点之后执行的实例，`permissionMode: null` 清除节点选择。运行中的 turn、节点实例与待处理审批都保留启动时的权限快照。权限版本随选择变化递增，因此 `A → B → A` 也会使对应范围的旧授权失效。Turn 权限变更不删除已有 checkpoint。
 
-`GET /api/agents/permission-capabilities?type=0&id=<agentId>` 返回 `supportedPermissionModes` 与 `reason`；`type=1` 查询 Agentflow，包括嵌套图的能力交集。查询及执行前校验遵守目标用户归属。`permission-status` 控制消息携带 `activePermissionMode`、`nextPermissionMode`、`permissionChangePending`，客户端据此分别显示本轮与下轮权限，不能因选择 Full access 隐藏当前审批。
+`GET /api/agents/permission-capabilities?type=0&id=<agentId>` 返回 `supportedPermissionModes` 与 `reason`；`type=1` 查询 Agentflow，包括嵌套图的能力交集和逐节点 `agentNodes`。每个节点条目带有 `nodePath`、`nodeName`、`agentId`、`supportedPermissionModes`、`supportsNoTools` 与 `reason`。查询及执行前校验遵守目标用户归属。`permission-status` 控制消息携带 `activePermissionMode`、`nextPermissionMode`、`permissionChangePending`、`activeNodePermissionModes` 和 `nextNodePermissionModes`，客户端据此展示本轮与后续权限，不能因选择 Full access 隐藏当前审批。
 
 Agentflow 权限查询默认使用已发布的 revision。编辑器的 Run 面板通过正数 `agentflowRevision` 查询即将运行的根 revision，已保存的草稿也适用。
 
@@ -490,7 +516,7 @@ sequenceDiagram
 9. 后台任务进入 `RuntimeTurnContextAccessor` 作用域，并把输出交给 `TurnPipeline`。
 10. turn 结束后，runtime 清理 `ActiveTurn`；runtime 本身仍由连接内的 `InProcessExecutionStarter` 持有，供下一轮复用。
 
-Agent 执行结束时，`AgentTurnExecutor` 在 `finally` 中保存 Maf 和 A2A 的 SDK session state。Claude Code、Codex 和 Pi 通过 project conversation 作用域内的 provider session binding 恢复原生会话。Codex 使用 app-server 的 `thread/start` 或 `thread/resume`。首次观察到模型内容时，Agw 在交付响应前保存 thread ID，后续 Runtime 使用该 ID 恢复 `CodexAppServerAgentSession`。Claude Code 首次运行使用 `SessionId + IsResume=false`，从 `subtype=init` 消息确认实际 `session_id` 后保存，后续以 `Resume=<session_id> + IsResume=true` 恢复。
+`AgentExecutionRunner` 保存 Maf 和 A2A 的 SDK session state。Claude Code、Codex、Pi 和 ACP 通过 project conversation 作用域内的 provider session binding 恢复原生会话。Agentflow 节点的会话按完整 `nodePath` 保存。Codex 使用 app-server 的 `thread/start` 或 `thread/resume`。首次观察到模型内容时，Agw 在交付响应前保存 thread ID，后续 Runtime 使用该 ID 恢复 `CodexAppServerAgentSession`。Claude Code 首次运行使用 `SessionId + IsResume=false`，从 `subtype=init` 消息确认实际 `session_id` 后保存，后续以 `Resume=<session_id> + IsResume=true` 恢复。
 
 External Agent 的外层历史记录统一使用 `HistoryRecordingAgent`。原始输入在注入上下文前暂存，流式增量通过 Engine 适配器归并到 `HistoryRecording`，再由 Projects 的 `ConversationHistoryStore` 按 `ConversationHistory` 配置缓冲和提交。运行完成、取消、异常或消费方提前释放时完成本次记录。External Agent 返回的 System/User 展示消息标记为 `modelHistoryExcluded`，可在 UI 历史中显示，模型上下文与跨目标 handoff 会过滤这些消息。
 
@@ -594,12 +620,15 @@ Agentflow 中的 Agent 节点同样遵守所引用 Agent 的 `EnableSummary`：�
 
 `SteerCommand` 由 `ExecutionConnectionContext.SteerTurnAsync` 处理：先做对话只读检查，再确认 `conversationId` 与连接一致、`turnId` 是活动 Turn；引擎不支持时抛 `SteerNotSupported`。输入放入该 Turn 的 `SteerInbox`，命令返回只表示已受理。
 
-`SteerInbox` 属于 `ActiveTurn`，并绑定在 Turn 的 `ExecutionScope` 上，子作用域（节点、后台 Agent）不继承。每条输入恰好有一个终态，取走与关闭在同一把锁内完成：
+普通 Agent Turn 的 `SteerInbox` 属于 `ActiveTurn`，并绑定在 Turn 的 `ExecutionScope` 上。Agentflow 的 Steer 经 `AgentExecutionRegistry` 按 `executionId` 路由到一个节点实例；实例状态的 `steerable` 表示该目标是否接受输入。每条输入恰好有一个终态，取走与关闭在同一把锁内完成：
 
-- 送达：MAF 管线最外层的 `SteerInjectionChatClient` 在每次模型调用前取走输入，追加到请求末尾（位于上一 Step 的工具结果之后），并向客户端写出用户消息（`messageId = steerId`）和 `steer-delivered`。它在历史持久化层之外，所以输入与工具结果一起写入历史。`AgentTurnExecutor` 在模型不再请求工具时调用 `TakePendingOrClose`，有输入就继续同一个 Turn。
-- 交还：`TurnPipeline` 在写出 `turn-finished` 之前关闭集合，剩余输入以 `steer-returned` 交还，内容是原始输入。送达写出被取消时，未送达的输入同样交还。
+- MAF 管线最外层的 `SteerInjectionChatClient` 在每次模型调用前取走输入，追加到请求末尾（位于上一 Step 的工具结果之后），并向客户端写出用户消息（`messageId = steerId`）和 `steer-delivered`。输入与工具结果一起写入历史。模型输出结束时，`AgentExecutionRunner` 调用 `TakePendingOrCloseAsync`，有输入就继续同一个实例。
+- 节点送达：节点实例的 runner 在下次模型调用前取走目标 Steer，并写出用户消息及 `steer-delivered`。实例等待用户回答时，Steer 保留在这个实例上；实例取得回答后，在下一次模型调用前发送输入。
+- 交还：Turn 或目标实例结束时关闭相应集合，剩余输入以 `steer-returned` 交还，内容是原始输入。Agentflow 返回消息还带 `executionId` 与 `nodePath`。送达写出被取消时，未送达的输入同样交还。
 
 System Agent 在两种执行方式下都支持 Steer。Codex 和 Pi 在 InProcess 方式下支持。能力由 `ExecutionInputCapabilities` 按引擎判断。`Execution:Steer:MaxPendingPerTurn`（默认 8）限制同时等待送达的数量。
+
+`agw_steer_total` 记录 Steer 送达或交还的次数，`agw_steer_pending_duration` 记录 Steer 等待终态的秒数。两项指标都带有 `engine`、`outcome` 和 `runtime_type` 标签。
 
 ### Interrupt、HumanGate 与用户信息交互
 
@@ -607,7 +636,7 @@ System Agent 在两种执行方式下都支持 Steer。Codex 和 Pi 在 InProces
 
 工具审批、HumanGate 和用户输入分别使用类型化请求。`InProcessInteractionSession` 在一个操作内登记 pending、发布 `interaction-request` 并等待响应；连接等待状态来自整个 pending 集合。客户端提交 `HumanResponseCommand.response`，其中 `kind` 和 `interactionId` 必须匹配原请求。普通工具决定携带 `approved` / `scope`，HumanGate 携带 `approved` / 可选 `responseText`，用户输入携带 `cancelled` / `responseData`。命令 handler 只负责翻译和转发，交互模块负责响应校验与生命周期。完整场景和扩展示例见 [HumanInteraction](HumanInteraction/README.md)。
 
-Claude Code External Agent 的原生 `AskUserQuestion` 通过 SDK stdio `can_use_tool` 回调接入同一套 channel。Agw 在每次 Agent run 内显式绑定当前 channel，把原生 `tool_use_id` 作为 `callId` 发出问卷 control message，并将客户端提交的 `answers` 作为 `updatedInput` 返回 Claude Code。后台执行和没有活动 channel 的调用会被拒绝；External Agent 仍不进入 Distributed HITL 恢复流程。
+Claude Code External Agent 的原生 `AskUserQuestion` 通过 SDK stdio `can_use_tool` 回调接入同一套 channel。Agw 在每次 Agent run 内显式绑定当前 channel，把原生 `tool_use_id` 作为 `callId` 发出问卷 control message，并将客户端提交的 `answers` 作为 `updatedInput` 返回 Claude Code。后台执行和没有活动 channel 的调用会被拒绝；Claude Code 的此类请求经 InProcess channel 处理，不进入 Distributed HITL 恢复流程。
 
 Claude Code External Agent 默认启用 SDK partial messages。适配器读取原生 `StreamEvent` 的内容块索引，SDK 后续补充的工具内容继续追加到同一条消息。Codex 按 thread、turn 和 item ID 保持消息身份，文本、thinking、工具和图片内容按收到的顺序保存；reasoning summary 与正文通过 `reasoningKind` 和内容索引分别归并。Pi 输出文本增量和新增内容块，每个内容只通过流式路径交付一次。usage 继续走计量链路，Result 使用独立消息 ID。
 
@@ -722,7 +751,7 @@ sequenceDiagram
 
     C->>P: HumanResponseCommand(turnId, response.interactionId)
     P->>L: acquire(turnId)
-    P->>PG: append response; all answered => Resuming
+    P->>PG: append response and set Resuming when a resume unit is ready
     W->>L: acquire(turnId)
     W->>PG: status=Running
     W->>W: restore checkpoint and inject response
@@ -737,7 +766,7 @@ sequenceDiagram
 - standalone System Agent：重建 Agent runtime，把回答还原为 `ToolApprovalResponseContent`，再由 `ResolvedHumanInteractionChannel` 将结构化回答注入真正的 `ask_user_question` Tool；
 - Agentflow：用 PostgreSQL 中的 JSON checkpoint 初始化 `DurableAgentflowCheckpointStore`，调用 MAF `ResumeStreamingAsync`，并把已解析回答送入恢复后的 workflow。
 
-同一个 checkpoint 可以包含多个 pending request。每个回答按 `requestId` 幂等保存；只有全部 pending 都有 response 时，状态才变为 `Resuming`。
+同一个 checkpoint 可以包含多个 pending request。每个回答按 `requestId` 幂等保存。一个恢复单元的全部请求收到回答后，Durable Turn 可以进入 `Resuming`，其他单元可以继续等待。仍在运行的分段也能继续已经答完的单元。
 
 ### 状态机与一致性边界
 

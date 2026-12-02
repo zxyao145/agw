@@ -100,6 +100,7 @@ public static class DependencyInjection
         services.AddScoped<IAgentflowMermaidProvider, AgentflowMermaidProvider>();
         services.AddScoped<IAgentflowRevisionUsageReader, AgentflowRevisionUsageReader>();
         services.AddSingleton<AgentflowCheckpointStore>();
+        services.AddScoped<AgentflowCheckpointRestorePlanBuilder>();
         if (!registrationOptions.AddRuntime && executionOptions.Provider != ExecutionProvider.Distributed)
             throw new AgwException(
                 ErrorCodes.DurableExecutionUnavailable,
@@ -118,6 +119,7 @@ public static class DependencyInjection
             );
             services.AddSingleton<IConversationHistoryWriter, ConversationHistoryWriter>();
             services.AddScoped<AgentSessionStateStore>();
+            services.AddScoped<IAgentflowNodeModeRequestStore, AgentflowNodeModeRequestStore>();
             services.AddScoped(provider =>
                 ActivatorUtilities.CreateInstance<AgentCapabilityComposer>(
                     provider,
@@ -188,6 +190,7 @@ public static class DependencyInjection
             ValidateDistributedConfiguration(configuration, executionOptions);
             services.AddScoped<DurableExecutionStore>();
             services.AddScoped<DurableSteerStore>();
+            services.AddScoped<DurableExecutionInstanceStore>();
             services.AddSingleton<DurableWorkerIdentity>();
             services.AddSingleton<DurableExecutionEventLog>();
             AddEventProjection(services, executionOptions);

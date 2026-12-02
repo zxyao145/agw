@@ -8,12 +8,15 @@ using Agw.Agents.Execution.Agents.Middleware.ModelInput;
 using Agw.Agents.Execution.Agents.Middleware.Telemetry;
 using Agw.Agents.Execution.Agents.Tools;
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Extensions.Contracts;
 using Agw.Providers.Contracts;
 using Agw.Providers.Contracts.References;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
+using Agw.Shared.Tooling;
 using Anthropic;
 using Anthropic.Core;
 using Microsoft.Agents.AI;
@@ -38,7 +41,8 @@ public partial class AgentRuntimeFactory
         IReadOnlyList<ExtensionExecutionPin>? extensionPins = null,
         ExtensionCapabilitySnapshot? acceptedExtensionCapabilities = null,
         IReadOnlyList<Guid>? extensionIds = null,
-        BackgroundToolPolicy toolPolicy = BackgroundToolPolicy.Default
+        BackgroundToolPolicy toolPolicy = BackgroundToolPolicy.Default,
+        Action<bool>? reportQuestionCapability = null
     )
     {
         if (!agentDefinition.ModelProviderId.HasValue)
@@ -108,6 +112,9 @@ public partial class AgentRuntimeFactory
         AIAgent? aiAgent = null;
         try
         {
+            reportQuestionCapability?.Invoke(
+                capabilities.Tools.Any(tool => tool.Name == ToolDefinitionNames.AskUserQuestion)
+            );
             var skillsProvider = await CreateSkillsProviderAsync(
                     agentDefinition,
                     project,
@@ -214,6 +221,97 @@ public partial class AgentRuntimeFactory
             }
 
             await DisposeResourceWithoutThrowingAsync(capabilities).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async Task<AIAgent?> CreateMagenticManagerAgentAsync(
+        Guid modelProviderId,
+        string? instructions,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var configuration =
+            await _agentAppService.GetModelRuntimeConfigurationAsync(modelProviderId).ConfigureAwait(false)
+            ?? throw new AgwException(ErrorCodes.ResourceNotFound, "Magentic manager model is unavailable.");
+        var model = configuration.Model;
+        var provider = configuration.Provider;
+        var stableInstructions = instructions ?? string.Empty;
+        ProviderAuthConfigSnapshot? authConfig = null;
+        if (provider.ProviderType != ProviderType.OllamaNative)
+        {
+            var authConfigs = provider.AuthConfigs.Where(config => config.Enable).ToArray();
+            if (authConfigs.Length == 0)
+            {
+                throw new AgwException(
+                    ErrorCodes.InvalidParam,
+                    "The Magentic manager model has no enabled auth config."
+                );
+            }
+
+            authConfig = authConfigs[Random.Shared.Next(authConfigs.Length)];
+        }
+
+        var chatClient = provider.ProviderType switch
+        {
+            ProviderType.OpenAIChatCompletions => CreateOpenAiChatClient(
+                model,
+                provider,
+                authConfig!,
+                stableInstructions
+            ),
+            ProviderType.OpenAIResponses => CreateOpenAiResponsesChatClient(
+                model,
+                provider,
+                authConfig!,
+                stableInstructions
+            ),
+            ProviderType.Anthropic => CreateAnthropicChatClient(model, provider, authConfig!),
+            ProviderType.OllamaNative => _ollamaChatClientFactory.CreateClient(model, provider),
+            _ => throw new AgwException(
+                ErrorCodes.UnsupportedProviderType,
+                $"Provider type '{provider.ProviderType}' is not supported."
+            ),
+        };
+        var resources = new AgentResourceLease();
+        try
+        {
+            var configuredChatClient = chatClient
+                .AsBuilder()
+                .UseOpenTelemetry(
+                    sourceName: AgwTelemetry.GenAISourceName,
+                    configure: options => options.EnableSensitiveData = _captureMessageContent
+                )
+                .Build(_services);
+            resources.Add(configuredChatClient);
+            const string managerName = "Magentic manager";
+            var managerClient = new RecordedModelCallChatClient(
+                configuredChatClient,
+                usage => _telemetryMiddleware.RecordWorkflowUsageAsync(managerName, usage),
+                _loggerFactory.CreateLogger<RecordedModelCallChatClient>()
+            );
+            var manager = managerClient.AsAIAgent(
+                new ChatClientAgentOptions
+                {
+                    Id = $"magentic-manager-{modelProviderId:N}",
+                    Name = managerName,
+                    Description = "Agentflow orchestration manager",
+                    ChatOptions = new ChatOptions
+                    {
+                        ModelId = model.Name,
+                        Instructions = instructions,
+                        MaxOutputTokens = model.MaxOutputTokens,
+                    },
+                    UseProvidedChatClientAsIs = true,
+                },
+                _loggerFactory,
+                _services
+            );
+            return new ResourceOwningAIAgent(manager, resources);
+        }
+        catch
+        {
+            await resources.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }

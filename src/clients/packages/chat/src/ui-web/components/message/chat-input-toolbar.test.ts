@@ -5,6 +5,12 @@ import { setupDomEnvironment } from "@agw/test-harness";
 import type { AgentCommandSuggestion, CommandSource } from "../../../lib/chat/search-command";
 import type { AgentMode, PermissionMode } from "@agw/chat-runtime";
 import type { ExtensionMenuItem } from "./chat-extension-types";
+import type { AgentflowNodePermissionMode } from "@agw/execution-core";
+import type {
+  AgentNodeCapability,
+  AgentSuggestionGroup,
+  NodeModeState,
+} from "./chat-input-toolbar";
 
 const { React, act, fireEvent, render, screen } = await setupDomEnvironment();
 const { ChatInputToolbar } = await import("./chat-input-toolbar.tsx");
@@ -40,6 +46,18 @@ type ToolbarOptions = {
   permissionModes?: PermissionMode[];
   agentModes?: AgentMode[];
   composerActions?: ExtensionMenuItem<Record<string, never>>[];
+  agentflowId?: string;
+  agentNodes?: AgentNodeCapability[];
+  nodeModes?: NodeModeState[];
+  nodePermissionModes?: AgentflowNodePermissionMode[];
+  suggestionGroups?: AgentSuggestionGroup[];
+  nodeModeChanges?: { nodePath: string; agentId: string; mode: AgentMode }[];
+  nodePermissionChanges?: {
+    agentflowId: string;
+    nodePath: string;
+    agentId: string;
+    permissionMode: PermissionMode | null;
+  }[];
 };
 
 function renderToolbar(options: ToolbarOptions = {}) {
@@ -60,6 +78,19 @@ function renderToolbar(options: ToolbarOptions = {}) {
       onPermissionModeChange: (mode: PermissionMode) => options.permissionModes?.push(mode),
       onAgentModeChange: (mode: AgentMode) => options.agentModes?.push(mode),
       composerActions: options.composerActions,
+      agentflowId: options.agentflowId,
+      agentNodes: options.agentNodes,
+      nodeModes: options.nodeModes,
+      nodePermissionModes: options.nodePermissionModes,
+      suggestionGroups: options.suggestionGroups,
+      onNodeModeChange: (nodePath: string, agentId: string, mode: AgentMode) =>
+        options.nodeModeChanges?.push({ nodePath, agentId, mode }),
+      onNodePermissionModeChange: (
+        agentflowId: string,
+        nodePath: string,
+        agentId: string,
+        permissionMode: PermissionMode | null,
+      ) => options.nodePermissionChanges?.push({ agentflowId, nodePath, agentId, permissionMode }),
     }),
   );
 }
@@ -80,6 +111,17 @@ async function openPermissionMenu() {
     fireEvent.click(screen.getByRole("combobox", { name: "Tool permission mode" }));
   });
   return screen.findByRole("listbox");
+}
+
+async function openNodePermissionMenu() {
+  await act(async () => {
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Node permission modes" }), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+  });
+  return screen.findByRole("menu");
 }
 
 test("the Add menu groups plan mode, skills, and tools", async () => {
@@ -164,6 +206,117 @@ test("selecting a capability reports its command", async () => {
   });
 
   assert.deepEqual(commands, ["/review"]);
+});
+
+test("node mode options are shown per supported node with pending state", async () => {
+  const nodeModeChanges: NonNullable<ToolbarOptions["nodeModeChanges"]> = [];
+  renderToolbar({
+    agentflowId: "flow-a",
+    agentNodes: [
+      {
+        agentId: "agent-writer",
+        nodePath: "writer",
+        nodeName: "Writer",
+        supportsMode: true,
+        defaultMode: "execute",
+        supportedPermissionModes: ["alwaysAsk"],
+      },
+      {
+        agentId: "agent-reviewer",
+        nodePath: "reviewer",
+        nodeName: "Reviewer",
+        supportsMode: false,
+        defaultMode: "execute",
+        supportedPermissionModes: ["fullAccess"],
+      },
+    ],
+    nodeModes: [{ nodePath: "writer", mode: "plan", pending: true }],
+    nodeModeChanges,
+  });
+  await openAddMenu();
+
+  assert.ok(screen.getByText("Node mode"));
+  assert.ok(screen.getByText("Writer"));
+  assert.ok(screen.getByText("Plan · Next execution"));
+  assert.equal(screen.queryByText("Reviewer"), null);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("menuitem", { name: /Writer/ }));
+  });
+  assert.deepEqual(nodeModeChanges, [
+    { nodePath: "writer", agentId: "agent-writer", mode: "execute" },
+  ]);
+});
+
+test("node permission options include Follow Turn and explain fixed modes", async () => {
+  const nodePermissionChanges: NonNullable<ToolbarOptions["nodePermissionChanges"]> = [];
+  renderToolbar({
+    agentflowId: "flow-a",
+    agentNodes: [
+      {
+        agentId: "agent-writer",
+        nodePath: "writer",
+        nodeName: "Writer",
+        supportsMode: false,
+        defaultMode: "execute",
+        supportedPermissionModes: ["alwaysAsk", "allowSameArguments"],
+      },
+      {
+        agentId: "agent-codex",
+        nodePath: "codex",
+        nodeName: "Codex",
+        supportsMode: false,
+        defaultMode: "execute",
+        supportedPermissionModes: ["fullAccess"],
+        reason: "Codex requires full access.",
+      },
+    ],
+    nodePermissionModes: [
+      {
+        agentflowId: "flow-b",
+        nodePath: "writer",
+        agentId: "agent-writer",
+        permissionMode: "allowSameArguments",
+      },
+    ],
+    nodePermissionChanges,
+  });
+  await openNodePermissionMenu();
+
+  assert.ok(screen.getByText("Follow Turn · Always ask"));
+  assert.ok(screen.getByText("Codex requires full access."));
+  assert.ok(screen.getByText("Full access"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Follow Turn/ }));
+  });
+  assert.deepEqual(nodePermissionChanges, [
+    {
+      agentflowId: "flow-a",
+      nodePath: "writer",
+      agentId: "agent-writer",
+      permissionMode: null,
+    },
+  ]);
+});
+
+test("suggestion capabilities are grouped by Agentflow node", async () => {
+  renderToolbar({
+    suggestionGroups: [
+      {
+        nodeName: "Writer",
+        commandSource: systemSource([skillCommand]),
+      },
+      {
+        nodeName: "Reviewer",
+        commandSource: systemSource([toolCommand]),
+      },
+    ],
+  });
+  await openAddMenu();
+
+  assert.ok(screen.getByText("Writer"));
+  assert.ok(screen.getByText("Reviewer"));
+  assert.ok(screen.getByText("/review"));
+  assert.ok(screen.getByText("/search"));
 });
 
 test("plan mode toggles from the Add menu", async () => {

@@ -62,7 +62,10 @@ public sealed class InitialMigrationTests
                 "project_conversation_turn",
                 "durable_execution",
                 "execution_steer",
-                "ix_execution_steer_turn_id_status",
+                "ix_execution_steer_turn_id_status_execution_id",
+                "execution_instance",
+                "execution_flow_model_call",
+                "agentflow_node_mode_request",
                 "scope_backfilled",
                 "generation",
                 "ix_durable_execution_scope_backfilled_user_id_id",
@@ -163,7 +166,13 @@ public sealed class InitialMigrationTests
                 connection,
                 "project_conversation_binding",
                 "ux_project_conversation_binding_session",
-                ["project_conversation_id", "agent_id", "external_agent_name", "provider_session_id"],
+                [
+                    "project_conversation_id",
+                    "agent_id",
+                    "external_agent_name",
+                    "provider_session_id",
+                    "agentflow_node_id",
+                ],
                 cancellationToken
             )
         );
@@ -172,7 +181,7 @@ public sealed class InitialMigrationTests
                 connection,
                 "project_conversation_binding",
                 "ux_project_conversation_binding_active",
-                ["project_conversation_id", "agent_id", "external_agent_name"],
+                ["project_conversation_id", "agent_id", "external_agent_name", "agentflow_node_id"],
                 cancellationToken
             )
         );
@@ -222,6 +231,10 @@ public sealed class InitialMigrationTests
         Assert.False(await TableExistsAsync(connection, "task_session_binding", cancellationToken));
         Assert.True(await TableExistsAsync(connection, "durable_execution", cancellationToken));
         Assert.True(await TableExistsAsync(connection, "execution_steer", cancellationToken));
+        Assert.True(await TableExistsAsync(connection, "execution_instance", cancellationToken));
+        Assert.True(await TableExistsAsync(connection, "execution_flow_model_call", cancellationToken));
+        Assert.True(await TableExistsAsync(connection, "agentflow_node_mode_request", cancellationToken));
+        Assert.False(await ColumnExistsAsync(connection, "agentflow_block_member", "is_manager", cancellationToken));
         Assert.True(await TableExistsAsync(connection, "execution_stream_entry", cancellationToken));
         Assert.True(await TableExistsAsync(connection, "agentflow_checkpoint", cancellationToken));
         Assert.True(await TableExistsAsync(connection, "api_token", cancellationToken));

@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.Agentflows.Workflows;
@@ -25,6 +26,7 @@ namespace Agw.Agents.Execution.Agentflows.Context;
 internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
 {
     private const string NodeNamePropertyName = "nodeName";
+    private const string ProjectedWorkflowRequestKey = "Agw.ProjectedWorkflowRequest";
     private const string PendingFunctionCallIdsStateKey =
         "Agw.Agentflows.AgentflowNodeScopedAgent.PendingFunctionCallIds";
 
@@ -43,6 +45,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     private readonly Guid? _agentId;
     private readonly EngineKind? _engineKind;
     private readonly bool _isWorkflow;
+    private readonly bool _blockMember;
     private readonly AgentflowNodeResultOptions? _resultOptions;
     private readonly AgentflowSummaryContext? _summaryContext;
 
@@ -135,7 +138,8 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         AgentflowNodeResultOptions? resultOptions = null,
         AgentflowSummaryContext? summaryContext = null,
         string? topLevelNodeId = null,
-        string? nodePath = null
+        string? nodePath = null,
+        bool blockMember = false
     )
         : base(innerAgent)
     {
@@ -154,6 +158,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         _nodePath = nodePath;
         _agentId = agentId;
         _isWorkflow = isWorkflow;
+        _blockMember = blockMember;
         _resultOptions = resultOptions;
         _summaryContext = summaryContext;
     }
@@ -413,7 +418,10 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
                         break;
                     }
 
-                    update = ProjectWorkflowObservation(enumerator.Current, observedCalls);
+                    var projected = ProjectWorkflowObservation(enumerator.Current, turn.NodePath, observedCalls);
+                    if (projected == null)
+                        continue;
+                    update = projected;
                     AddNodeAttribution(update, turn.NodeId, turn.NodePath);
                     var responseMessage = ToolStateSnapshots.ToMessage(update);
                     turnPersistence.Record(responseMessage);
@@ -533,10 +541,29 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         // Prepare the node-scoped session and restore pending calls so approval continuations keep the same state.
         var scopedSession = await PrepareSessionAsync(session, cancellationToken).ConfigureAwait(false);
         var pendingFunctionCallIds = GetPendingFunctionCallIds(scopedSession);
-        var input = AgentflowMessageTransforms.ApplyInstructions(
-            AgentflowMessageTransforms.CreatePortableAgentInput(messages.ToList(), pendingFunctionCallIds),
-            _instructions
+        var portableInput = AgentflowMessageTransforms.CreatePortableAgentInput(
+            messages.ToList(),
+            pendingFunctionCallIds
         );
+        var continuing =
+            _isWorkflow
+            && portableInput.Count > 0
+            && portableInput.All(message =>
+                message.Contents.All(content =>
+                    content is FunctionResultContent result && pendingFunctionCallIds.Contains(result.CallId)
+                    || content is ToolApprovalResponseContent approval
+                        && pendingFunctionCallIds.Contains(approval.ToolCall.CallId)
+                )
+            );
+        if (continuing)
+        {
+            // 回答继续存档中的 Workflow 并解除请求等待。
+            // Replies resume the workflow checkpoint and resolve its pending request.
+            scopedSession.GetService<WorkflowSessionCheckpointRecovery>()?.TryPrepare();
+        }
+        var input = continuing
+            ? portableInput
+            : AgentflowMessageTransforms.ApplyInstructions(portableInput, _instructions);
         if (!_isWorkflow)
             input = AgentflowMessageTransforms.PrepareNodeInputs(input);
         UpdatePendingFunctionCallIds(input.SelectMany(message => message.Contents), pendingFunctionCallIds);
@@ -674,13 +701,30 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     /// <para>可由父节点安全观察的更新；无需投影时返回原更新。</para>
     /// <para>Update safe for parent-node observation, or the original update when projection is unnecessary.</para>
     /// </returns>
-    private AgentResponseUpdate ProjectWorkflowObservation(
+    private AgentResponseUpdate? ProjectWorkflowObservation(
         AgentResponseUpdate update,
+        string nodePath,
         Dictionary<string, FunctionCallContent> observedCalls
     )
     {
-        if (!_isWorkflow || update.RawRepresentation is RequestInfoEvent)
+        if (!_isWorkflow)
             return update;
+
+        if (update.RawRepresentation is WorkflowErrorEvent { Exception: { } failure })
+            ExceptionDispatchInfo.Capture(failure).Throw();
+
+        if (update.RawRepresentation is RequestInfoEvent requestInfo)
+        {
+            if (update.AdditionalProperties?.ContainsKey(ProjectedWorkflowRequestKey) == true)
+                return null;
+            AgentflowRequestOrigin.Annotate(update, requestInfo.Request, nodePath);
+            update.AdditionalProperties ??= new AdditionalPropertiesDictionary();
+            update.AdditionalProperties[ProjectedWorkflowRequestKey] = true;
+            return update;
+        }
+
+        if (update.Contents.Count == 0 && update.RawRepresentation is WorkflowEvent)
+            return null;
 
         // 嵌套 Workflow 自己执行子调用；仅把已完成调用连同结果暴露给父级，未解决调用只能经 RequestInfoEvent 交接。
         // The nested workflow owns child calls. Expose handled calls with their results;
@@ -726,7 +770,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     {
         var parent = ExecutionScope.Required;
         var parentNode = parent.Context.Node;
-        var nodePath = _nodePath ?? ResolveNodePath(_nodeId, parentNode?.NodePath);
+        var nodePath = _nodePath ?? ResolveNodePath(_nodeId, parentNode?.NodePath, _blockMember);
         var nodeId = _topLevelNodeId ?? parentNode?.NodeId ?? _nodeId;
         return parent.CreateNodeScope(
             new AgentflowNodeExecution(
@@ -737,6 +781,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
                 MafApprovalAdapter.GetWorkflowRequestScope(this)
             )
             {
+                ExecutionId = _isWorkflow ? Guid.Empty : parent.ExecutionId,
                 NodePath = nodePath,
             },
             _agentId,
@@ -744,8 +789,15 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         );
     }
 
-    internal static string ResolveNodePath(string nodeId, string? parentNodePath) =>
-        string.IsNullOrWhiteSpace(parentNodePath) ? nodeId : $"{parentNodePath}/{nodeId}";
+    internal static string ResolveNodePath(string nodeId, string? parentNodePath, bool blockMember = false)
+    {
+        if (blockMember && parentNodePath != null)
+        {
+            var parentSeparator = parentNodePath.LastIndexOf('/');
+            parentNodePath = parentSeparator < 0 ? null : parentNodePath[..parentSeparator];
+        }
+        return AgentflowNodePathRules.Append(parentNodePath, nodeId);
+    }
 
     /// <summary>
     /// <para>尝试完成工具消息持久化并保存会话；没有原始执行异常时才传播收尾错误。</para>
@@ -1142,9 +1194,17 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
             {
                 pendingFunctionCallIds.Add(functionCall.CallId);
             }
+            else if (content is ToolApprovalRequestContent approval)
+            {
+                pendingFunctionCallIds.Add(approval.ToolCall.CallId);
+            }
             else if (content is Microsoft.Extensions.AI.FunctionResultContent functionResult)
             {
                 pendingFunctionCallIds.Remove(functionResult.CallId);
+            }
+            else if (content is ToolApprovalResponseContent response)
+            {
+                pendingFunctionCallIds.Remove(response.ToolCall.CallId);
             }
         }
     }

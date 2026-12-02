@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AiMessage } from "@agw/api";
-import type { AgentflowNodeStatusEvent } from "@agw/execution-core";
+import type { AgentExecutionStatusEvent, AgentflowNodeStatusEvent } from "@agw/execution-core";
 import {
   applyAgentflowNodeMessage,
   applyAgentflowNodeStatus,
+  decodeNodePathSegments,
   EMPTY_AGENTFLOW_NODE_RUN_STATE,
   finishAgentflowNodeRun,
   getAgentflowNodeStatus,
@@ -41,13 +42,37 @@ function status(
   };
 }
 
-function snapshot(statuses: AgentflowNodeStatusEvent[], turnId = "turn-2") {
+function snapshot(
+  statuses: AgentflowNodeStatusEvent[],
+  turnId = "turn-2",
+  executions?: AgentExecutionStatusEvent[],
+) {
   return {
     type: "agentflow-node-snapshot" as const,
     turnId,
     agentflowId: "flow-2",
     agentflowRevision: 4,
     statuses,
+    ...(executions === undefined ? {} : { executions }),
+  };
+}
+
+function executionStatus(
+  status: AgentExecutionStatusEvent["status"],
+  interactionIds: string[] = [],
+): AgentExecutionStatusEvent {
+  return {
+    type: "agent-execution-status",
+    executionId: "execution-1",
+    nodeId: "coding",
+    nodePath: "coding",
+    nodeName: "coding",
+    activationIndex: 0,
+    agentId: "agent-1",
+    status,
+    steerable: true,
+    permissionMode: "fullAccess",
+    interactionIds,
   };
 }
 
@@ -165,6 +190,34 @@ test("waiting lasts until its own interaction is answered", () => {
   assert.deepEqual(answered.pendingInteractionIdsByNodeId, {});
 });
 
+test("Agent executions retain unanswered requests until a running update returns them", () => {
+  const waiting = applyAgentflowNodeStatus(
+    empty,
+    executionStatus("waiting", ["interaction-1", "interaction-2"]),
+  );
+  assert.equal(getAgentflowNodeStatus(waiting, "coding"), "waiting");
+  assert.deepEqual(waiting.agentExecutionById["execution-1"]?.interactionIds, [
+    "interaction-1",
+    "interaction-2",
+  ]);
+
+  const resumed = applyAgentflowNodeStatus(waiting, executionStatus("running", ["interaction-1"]));
+  assert.equal(getAgentflowNodeStatus(resumed, "coding"), "waiting");
+  assert.equal(resumed.agentExecutionById["execution-1"]?.status, "running");
+  assert.deepEqual(resumed.agentExecutionById["execution-1"]?.interactionIds, ["interaction-2"]);
+});
+
+test("execution instances and unanswered interaction IDs restore from the snapshot", () => {
+  const restored = applyAgentflowNodeStatus(
+    empty,
+    snapshot([], "turn-2", [executionStatus("waiting", ["interaction-1"])]),
+  );
+
+  assert.equal(restored.agentExecutionById["execution-1"]?.status, "waiting");
+  assert.deepEqual(restored.agentExecutionById["execution-1"]?.interactionIds, ["interaction-1"]);
+  assert.equal(getAgentflowNodeStatus(restored, "coding"), "waiting");
+});
+
 test("a snapshot of a new turn replaces the state", () => {
   const previous = applyAgentflowNodeStatus(
     applyAgentflowNodeMessage(empty, start()),
@@ -239,6 +292,21 @@ test("member output marks the active member", () => {
   assert.equal(
     applyAgentflowNodeMessage(empty, output).activeMemberByNodeId.block?.memberId,
     "writer",
+  );
+});
+
+test("encoded path segments preserve block and member IDs containing slashes", () => {
+  assert.deepEqual(decodeNodePathSegments("outer/review%2Fblock.writer%2Fmember%25a"), [
+    "outer",
+    "review/block.writer/member%a",
+  ]);
+  const output = message({
+    nodeId: "review/block",
+    nodePath: "outer/review%2Fblock.writer%2Fmember",
+  });
+  assert.equal(
+    applyAgentflowNodeMessage(empty, output).activeMemberByNodeId["review/block"]?.memberId,
+    "writer/member",
   );
 });
 

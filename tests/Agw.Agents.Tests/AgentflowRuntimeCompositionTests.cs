@@ -1,5 +1,6 @@
 using System.Reflection;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Contracts.Messages;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
@@ -146,7 +147,7 @@ public partial class AgentflowTurnExecutorTests
     }
 
     [Fact]
-    public async Task CreateAiWorkflow_BuildAndCleanupFail_PreservesOriginalException()
+    public async Task ExecuteStreamingAsync_RuntimeCreationAndCleanupFail_ReportsOriginalException()
     {
         var agent = new ScriptedAgent([], failOnDispose: true);
         var failure = new InvalidOperationException("construction failed");
@@ -156,15 +157,26 @@ public partial class AgentflowTurnExecutorTests
             _ => ++count == 1 ? agent : throw failure
         );
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            fixture.Service.CreateAiWorkflow(
+        var messages = new List<AgwMessage>();
+        await foreach (
+            var message in fixture.Service.ExecuteStreamingAsync(
                 fixture.Flow.Id,
-                AgentflowTurnTestHost.FirstRevision,
+                "run",
                 TestContext.Current.CancellationToken
             )
-        );
+        )
+            messages.Add(message);
 
-        Assert.Same(failure, exception);
+        var error = Assert.Single(
+            messages,
+            message =>
+                string.Equals(
+                    AgwMessageClassifier.GetMessageType(message),
+                    AgwMessageTypes.WorkflowError,
+                    StringComparison.Ordinal
+                )
+        );
+        Assert.Equal("construction failed", Assert.Single(error.Contents.OfType<AgwErrorContent>()).Content);
         Assert.Equal(1, agent.DisposeCount);
     }
 
@@ -203,7 +215,7 @@ public partial class AgentflowTurnExecutorTests
 
         Assert.Equal(["input", "interaction-request"], ConversationShapes(messages));
         Assert.Empty(agent.Inputs);
-        Assert.Equal(1, agent.DisposeCount);
+        Assert.Equal(0, agent.DisposeCount);
     }
 
     [Fact]
@@ -224,7 +236,7 @@ public partial class AgentflowTurnExecutorTests
         );
 
         Assert.Same(failure, exception);
-        Assert.Equal(1, agent.DisposeCount);
+        Assert.Equal(0, agent.DisposeCount);
     }
 
     private sealed class FailingSegmentSink : IExecutionMessageSink

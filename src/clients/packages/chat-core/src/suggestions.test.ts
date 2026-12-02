@@ -88,15 +88,48 @@ test("searches system and Claude commands while preserving the five item limit",
   assert.equal(searchCommand("", { mode: "system", suggestions: many }).length, 5);
 });
 
-test("converts API modes and enables queries only for single agents", () => {
-  assert.deepEqual(getAgentSuggestionQueryParams("project-1", { id: "agent-1", type: "agent" }), {
-    projectId: "project-1",
-    agentId: "agent-1",
-  });
-  assert.equal(
-    getAgentSuggestionQueryParams("project-1", { id: "flow-1", type: "agentflow" }),
-    null,
+test("builds suggestion queries for each Agentflow input receiver", () => {
+  const agentTarget = { id: "agent-1", type: "agent" as const, projectId: "project-1" };
+  const flowTarget = { id: "flow-1", type: "agentflow" as const, projectId: "project-1" };
+
+  assert.deepEqual(getAgentSuggestionQueryParams(agentTarget, { kind: "agent" }), [
+    { projectId: "project-1", agentId: "agent-1" },
+  ]);
+  assert.deepEqual(
+    getAgentSuggestionQueryParams(flowTarget, { kind: "steer", agentId: "agent-2" }),
+    [{ projectId: "project-1", agentId: "agent-2" }],
   );
+  assert.deepEqual(
+    getAgentSuggestionQueryParams(flowTarget, {
+      kind: "turn-input",
+      agentNodes: [
+        {
+          agentId: "agent-2",
+          nodeName: "review",
+          nodePath: "review",
+          receivesTurnInput: true,
+        },
+        {
+          agentId: "agent-3",
+          nodeName: "coding",
+          nodePath: "nested/coding",
+          receivesTurnInput: false,
+        },
+      ],
+    }),
+    [
+      {
+        projectId: "project-1",
+        agentId: "agent-2",
+        nodeName: "review",
+        nodePath: "review",
+      },
+    ],
+  );
+  assert.deepEqual(getAgentSuggestionQueryParams(agentTarget, { kind: "reply" }), [
+    { projectId: "project-1", agentId: "agent-1" },
+  ]);
+  assert.deepEqual(getAgentSuggestionQueryParams(null, { kind: "agent" }), []);
 
   assert.deepEqual(toCommandSource({ mode: "claudeCode", suggestions: [] }, ["custom"]), {
     mode: "claudeCode",

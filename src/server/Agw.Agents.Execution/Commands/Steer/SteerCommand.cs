@@ -36,5 +36,7 @@ public class SteerCommand : AgentRunCommand
     /// </summary>
     public Guid SteerId { get; set; }
 
+    public Guid? ExecutionId { get; set; }
+
     public AgwUserInput Input { get; set; }
 }

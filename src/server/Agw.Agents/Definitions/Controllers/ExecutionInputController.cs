@@ -22,6 +22,8 @@ public sealed class ExecutionInputController : ControllerBase
     public async Task<IActionResult> GetAsync(
         [FromQuery] AgentRuntimeType type,
         [FromQuery] Guid id,
-        CancellationToken cancellationToken
-    ) => ApiResult.Ok(await _input.GetAsync(type, id, cancellationToken));
+        CancellationToken cancellationToken,
+        [FromQuery] int? agentflowRevision = null,
+        [FromQuery] Guid? projectId = null
+    ) => ApiResult.Ok(await _input.GetAsync(type, id, agentflowRevision, projectId, cancellationToken));
 }

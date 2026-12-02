@@ -253,6 +253,17 @@ public sealed class AgentTelemetryMiddleware
             return;
         }
 
+        await RecordUsageAsync(projectId, contextId, agentName, usage);
+    }
+
+    internal Task RecordWorkflowUsageAsync(string agentName, UsageDetails usage)
+    {
+        var context = ExecutionScope.Required.Context;
+        return RecordUsageAsync(context.ProjectId, context.ContextId, agentName, usage);
+    }
+
+    private async Task RecordUsageAsync(Guid projectId, string contextId, string agentName, UsageDetails usage)
+    {
         try
         {
             await _usageRecorder.AddAsync(

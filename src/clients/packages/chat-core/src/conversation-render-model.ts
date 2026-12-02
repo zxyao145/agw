@@ -21,6 +21,7 @@ import { parseClaudeInitCommands } from "./claude-commands";
 import {
   getAgentflowCheckpointMessage,
   getHumanInteractionQuestionResult,
+  isReplyRequest,
   matchesHumanInteractionCall,
   type AgentflowCheckpointAvailability,
   type AgentflowCheckpointMessage,
@@ -245,7 +246,7 @@ export type ConversationRenderItem =
 export type BuildConversationRenderModelOptions = {
   /** 当前轮次的执行状态；Result 始终按消息边界折叠。 Current execution state; Results always fold at message boundaries. */
   isCurrentTurnActive?: boolean;
-  pendingInteraction?: PendingInteraction | null;
+  pendingInteractions?: readonly PendingInteraction[];
   checkpointAvailability?: readonly AgentflowCheckpointAvailability[];
   collapseToolRuns?: boolean;
   activeAgentId?: string | null;
@@ -558,7 +559,7 @@ export function buildConversationRenderModel(
   );
   const occurrences = new Map<string, number>();
   const items: ConversationMessageRenderItem[] = [];
-  let embeddedInteraction = false;
+  const embeddedInteractionIds = new Set<string>();
   const agentResultFormats = new Map(
     (options.agentResultFormats ?? []).map(
       (agent) => [agent.id.toLowerCase(), agent.resultFormat ?? "markdown"] as const,
@@ -675,17 +676,21 @@ export function buildConversationRenderModel(
       continue;
     }
 
-    if (
-      options.pendingInteraction?.kind === "user-input" &&
-      matchesHumanInteractionCall(message, options.pendingInteraction)
-    ) {
-      embeddedInteraction = true;
+    const pendingInteraction = options.pendingInteractions?.find(
+      (interaction) =>
+        interaction.kind === "user-input" &&
+        interaction.inputKind !== "reply" &&
+        !embeddedInteractionIds.has(interaction.interactionId) &&
+        matchesHumanInteractionCall(message, interaction),
+    );
+    if (pendingInteraction) {
+      embeddedInteractionIds.add(pendingInteraction.interactionId);
       items.push({
         type: "human-interaction",
-        key: uniqueKey(`interaction:${options.pendingInteraction.interactionId}`),
+        key: uniqueKey(`interaction:${pendingInteraction.interactionId}`),
         alignment: "left",
         width: "full",
-        request: options.pendingInteraction,
+        request: pendingInteraction,
         embedded: true,
       });
       continue;
@@ -733,13 +738,16 @@ export function buildConversationRenderModel(
     });
   }
 
-  if (options.pendingInteraction && !embeddedInteraction) {
+  for (const interaction of options.pendingInteractions ?? []) {
+    if (isReplyRequest(interaction)) continue;
+    if (embeddedInteractionIds.has(interaction.interactionId)) continue;
+    embeddedInteractionIds.add(interaction.interactionId);
     items.push({
       type: "human-interaction",
-      key: uniqueKey(`interaction:${options.pendingInteraction.interactionId}`),
+      key: uniqueKey(`interaction:${interaction.interactionId}`),
       alignment: "left",
       width: "full",
-      request: options.pendingInteraction,
+      request: interaction,
       embedded: false,
     });
   }

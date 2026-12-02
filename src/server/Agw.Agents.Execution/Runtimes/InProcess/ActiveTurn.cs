@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Steering;
 using Agw.Shared.Exceptions;
 
@@ -44,6 +45,8 @@ internal sealed class ActiveTurn : IAsyncDisposable
     /// The inbox through which this turn receives Steer inputs; null means the execution engine does not support steering.
     /// </summary>
     public SteerInbox? Steers { get; }
+
+    public AgentExecutionRegistry? Executions { get; init; }
 
     /// <summary>
     /// 本 Turn 的标识；Steer 命令据此确认客户端跟踪的是同一个 Turn。

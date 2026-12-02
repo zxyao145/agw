@@ -23,7 +23,8 @@ public sealed class ProjectProviderSessionFacade : IProjectProviderSessionFacade
                 reference.AgentId,
                 reference.ExternalAgentName,
                 cancellationToken,
-                reference.Generation
+                reference.Generation,
+                reference.AgentflowNodeId
             )
             .ConfigureAwait(false);
         return binding?.ProviderSessionId;
@@ -45,9 +46,29 @@ public sealed class ProjectProviderSessionFacade : IProjectProviderSessionFacade
                 providerSessionId,
                 ownerUserId,
                 cancellationToken,
-                reference.Generation
+                reference.Generation,
+                reference.AgentflowNodeId
             )
             .ConfigureAwait(false);
         return binding.ProviderSessionId;
     }
+
+    public Task AppendProviderTurnAsync(
+        ProjectProviderSessionReference reference,
+        string providerTurnId,
+        Guid executionId,
+        CancellationToken cancellationToken = default
+    ) => _bindings.AppendProviderTurnAsync(reference, providerTurnId, executionId, cancellationToken);
+
+    public Task<IReadOnlyList<ProjectProviderTurn>> ReadProviderTurnsAsync(
+        ProjectProviderSessionReference reference,
+        CancellationToken cancellationToken = default
+    ) => _bindings.ReadProviderTurnsAsync(reference, cancellationToken);
+
+    public Task ApplyCheckpointRebindAsync(
+        Guid conversationId,
+        ProjectProviderSessionRebind rebind,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default
+    ) => _bindings.ApplyCheckpointRebindAsync(conversationId, rebind, now, cancellationToken);
 }

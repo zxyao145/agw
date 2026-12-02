@@ -337,6 +337,10 @@ public sealed class ProjectDeletionCoordinator : IProjectDeletionCoordinator
             .ExecuteDeleteAsync(cancellationToken)
             .ConfigureAwait(false);
         await _dbContext
+            .AgentflowNodeModeRequests.Where(request => conversationIds.Contains(request.ProjectConversationId))
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+        await _dbContext
             .AgentSessionStates.IgnoreUserScope()
             .Where(session =>
                 conversationIds.Contains(session.ProjectConversationId)
@@ -393,6 +397,14 @@ public sealed class ProjectDeletionCoordinator : IProjectDeletionCoordinator
             .ConfigureAwait(false);
         await _dbContext
             .DurableExecutionSteers.Where(steer => turnIds.Contains(steer.TurnId))
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+        await _dbContext
+            .DurableExecutionInstances.Where(instance => turnIds.Contains(instance.TurnId))
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+        await _dbContext
+            .DurableExecutionFlowModelCalls.Where(call => turnIds.Contains(call.TurnId))
             .ExecuteDeleteAsync(cancellationToken)
             .ConfigureAwait(false);
         await executions.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);

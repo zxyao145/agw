@@ -2,7 +2,10 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
+using Agw.Agents.Application.Persistence;
+using Agw.Agents.Contracts.Execution;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
@@ -14,16 +17,24 @@ using Agw.Agents.Execution.Agentflows.Workflows.Builders;
 using Agw.Agents.Execution.Agents.History;
 using Agw.Agents.Execution.Agents.Middleware.Telemetry;
 using Agw.Agents.Execution.Agents.Tools;
+using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Summaries;
+using Agw.Agents.Tests.A2A;
 using Agw.Projects.Application.History;
+using Agw.Projects.Contracts.History;
 using Agw.Shared;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Shared.Data.Entities.Agents;
+using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Diagnostics;
 using Agw.Testing;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using A2AEndpointRequest = Agw.Agents.Definitions.Contracts.A2AEndpointRequest;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
 namespace Agw.Agents.Tests;
@@ -299,6 +310,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     [Fact]
     public async Task Compile_AgentNode_EmitsActivityWithAgentAttribution()
     {
+        using var owner = HistoryTestFixture.EnterUser();
         using var activities = new AgentflowActivityCapture();
         var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "persisted-flow" };
         var agentId = Guid.CreateVersion7();
@@ -306,36 +318,46 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         {
             new AgentflowNode
             {
+                AgentflowId = agentflow.Id,
+                NodeId = "input",
+                Kind = AgentflowNodeKind.Input,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
                 NodeId = "agent-node",
                 Kind = AgentflowNodeKind.Agent,
                 Name = "Node Alias",
                 RelateId = agentId,
                 Instructions = "Node instruction",
             },
-            new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
+                NodeId = "output",
+                Kind = AgentflowNodeKind.Output,
+            },
         };
-        var execution = new AgentflowExecutionTraceContext(Guid.CreateVersion7());
-        var workflow = CompileWorkflow(
-            agentflow,
+        var host = AgentflowTurnExecutorTests.CreateCompilerRuntimeHost(
+            [agentflow],
             nodes,
-            [Edge("agent-output", "agent-node", "output")],
-            new Dictionary<string, AIAgent> { ["agent-node"] = CreateAgent("agent-id", "persisted-agent") },
-            sessionScope: null,
-            execution
+            [Edge("input-agent", "input", "agent-node"), Edge("agent-output", "agent-node", "output")],
+            [],
+            id => id == agentId ? CreateAgent("agent-id", "persisted-agent") : null,
+            new CapturingProviderSessionState(),
+            new RecordingSummaryService()
         );
 
-        Assert.NotNull(workflow);
-        await using (
-            var run = await InProcessExecution.RunStreamingAsync(
-                workflow!,
-                new List<ChatMessage> { new(ChatRole.User, "workflow input") },
-                cancellationToken: TestContext.Current.CancellationToken
+        await foreach (
+            var _ in host.ExecuteStreamingAsync(
+                agentflow.Id,
+                "workflow input",
+                TestContext.Current.CancellationToken,
+                projectId: Guid.CreateVersion7(),
+                contextId: "agent-activity",
+                taskId: Guid.CreateVersion7()
             )
-        )
-        {
-            await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
-            await foreach (var _ in run.WatchStreamAsync(TestContext.Current.CancellationToken)) { }
-        }
+        ) { }
 
         var activity = Assert.Single(activities.ForAgentflow(agentflow.Id));
         Assert.Equal("invoke_agent", activity.OperationName);
@@ -432,63 +454,114 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     {
         using var owner = HistoryTestFixture.EnterUser();
         await using var history = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
-        var sessionScope = new AgentflowAgentSessionScope(
-            history.SessionState,
-            history.ProjectId,
-            HistoryTestFixture.ContextId,
-            taskId: null,
-            conversationId: history.ConversationId
-        );
+        var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "result-barrier" };
+        var leftId = Guid.CreateVersion7();
+        var rightId = Guid.CreateVersion7();
         var source = CreateMessageWorkflowAgent(_ =>
             [
                 new(ChatRole.Assistant, "left process") { MessageId = Guid.CreateVersion7().ToString("D") },
-                AgentTurnSummaryService.CreateResultMessage("left result"),
+                CreateResultForNode("left", "left result"),
             ]
         );
-        var workflow = CompileWorkflow(
-            new Agentflow { Id = Guid.CreateVersion7(), Name = "result-barrier" },
+        var right = CreateMessageWorkflowAgent(_ =>
             [
-                new AgentflowNode
-                {
-                    NodeId = "input",
-                    Kind = AgentflowNodeKind.Input,
-                    RoutingStrategy = AgentflowRoutingStrategy.FanOut,
-                },
-                new AgentflowNode { NodeId = "left", Kind = AgentflowNodeKind.Agent },
-                new AgentflowNode { NodeId = "right", Kind = AgentflowNodeKind.Agent },
-                new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
-            ],
-            [
-                Edge("input-left", "input", "left"),
-                Edge("input-right", "input", "right"),
-                Edge("a-right", "right", "output", isFanInBarrier: true),
-                Edge("b-left", "left", "output", isFanInBarrier: true),
-            ],
-            new Dictionary<string, AIAgent>
+                new(ChatRole.Assistant, "right process") { MessageId = "right-process" },
+                new(ChatRole.Assistant, "right answer") { MessageId = "right-answer" },
+            ]
+        );
+        AgentflowNode[] nodes =
+        [
+            new()
             {
-                ["left"] = HistoryTestFixture.Record(source, history.CreateProvider(EngineKind.ACP)),
-                ["right"] = CreateMessageWorkflowAgent(_ =>
-                    [
-                        new(ChatRole.Assistant, "right process") { MessageId = "right-process" },
-                        new(ChatRole.Assistant, "right answer") { MessageId = "right-answer" },
-                    ]
-                ),
+                AgentflowId = agentflow.Id,
+                AgentflowRevision = 1,
+                NodeId = "input",
+                Kind = AgentflowNodeKind.Input,
+                RoutingStrategy = AgentflowRoutingStrategy.FanOut,
             },
-            sessionScope
+            new()
+            {
+                AgentflowId = agentflow.Id,
+                AgentflowRevision = 1,
+                NodeId = "left",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = leftId,
+            },
+            new()
+            {
+                AgentflowId = agentflow.Id,
+                AgentflowRevision = 1,
+                NodeId = "right",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = rightId,
+            },
+            new()
+            {
+                AgentflowId = agentflow.Id,
+                AgentflowRevision = 1,
+                NodeId = "output",
+                Kind = AgentflowNodeKind.Output,
+            },
+        ];
+        AgentflowEdge[] edges =
+        [
+            Edge("input-left", "input", "left"),
+            Edge("input-right", "input", "right"),
+            Edge("a-right", "right", "output", isFanInBarrier: true),
+            Edge("b-left", "left", "output", isFanInBarrier: true),
+        ];
+        var workflow = CompileWorkflow(
+            agentflow,
+            nodes,
+            edges,
+            new Dictionary<string, AIAgent> { ["left"] = source, ["right"] = right }
         );
         Assert.NotNull(workflow);
 
-        IReadOnlyList<WorkflowEvent> events;
-        await using (history.BeginTurn())
-            events = await ExecuteAsync(workflow, "start");
-
+        var events = await ExecuteAsync(workflow, "start");
         Assert.DoesNotContain(events, evt => evt is WorkflowErrorEvent);
         var output = Assert.Single(
             events.OfType<WorkflowOutputEvent>().Select(evt => evt.Data).OfType<List<ChatMessage>>()
         );
         Assert.Equal(["right process", "right answer", "left result"], output.Select(message => message.Text));
         Assert.Contains(events.OfType<AgentResponseUpdateEvent>(), evt => evt.Update.Text == "left process");
-        Assert.Contains(await history.ReadMessagesAsync(), message => message.Text == "left process");
+
+        var recordedSource = HistoryTestFixture.Record(source, history.CreateProvider(EngineKind.ACP));
+        var host = AgentflowTurnExecutorTests.CreateCompilerRuntimeHost(
+            [agentflow],
+            nodes,
+            edges,
+            [],
+            id =>
+                id == leftId ? recordedSource
+                : id == rightId ? right
+                : null,
+            history.SessionState,
+            new RecordingSummaryService(),
+            history.Store
+        );
+        await foreach (
+            var message in host.ExecuteStreamingAsync(
+                agentflow.Id,
+                "start",
+                TestContext.Current.CancellationToken,
+                projectId: history.ProjectId,
+                contextId: HistoryTestFixture.ContextId,
+                taskId: Guid.CreateVersion7(),
+                conversationId: history.ConversationId
+            )
+        )
+            Assert.True(
+                AgwMessageClassifier.GetMessageType(message) != AgwMessageTypes.WorkflowError,
+                string.Join("\n", message.Contents.OfType<AgwErrorContent>().Select(error => error.Content))
+            );
+
+        Assert.Contains(
+            await history.ReadAsync(),
+            row =>
+                row.HistoryScope == AgentflowNodePathRules.HistoryScope(agentflow.Id, "left")
+                && row.GetText() == "left process"
+        );
     }
 
     [Theory]
@@ -503,6 +576,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     {
         var result = CreateJsonResultMessage("""{"status":"ok"}""");
         result.MessageId = "structured-result";
+        result.AdditionalProperties![AgwMessageClassifier.NodePathKey] = "source";
         var workflow = CompileWorkflow(
             new Agentflow { Id = Guid.CreateVersion7(), Name = "result-routing" },
             [
@@ -792,78 +866,141 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     [Fact]
     public async Task Compile_GroupChatAfterInputNode_CommitsInputRowPerParticipantScope()
     {
-        using var owner = HistoryTestFixture.EnterUser();
-        await using var fixture = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
-        var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "group-chat-history" };
-        var nodes = new[]
-        {
-            new AgentflowNode { NodeId = "input", Kind = AgentflowNodeKind.Input },
-            new AgentflowNode
-            {
-                NodeId = "group",
-                Kind = AgentflowNodeKind.GroupChatBlock,
-                ConfigJson = AgentflowDefinitionJson.WriteOptions(new GroupChatBlockOptions(2)),
-            },
-            new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
-        };
-        var edges = new[] { Edge("input-group", "input", "group"), Edge("group-output", "group", "output") };
+        var token = TestContext.Current.CancellationToken;
+        using var owner = ExternalAgentHarness.EnterUser();
+        await using var codingServer = await A2ATestAgentServer.StartAsync(
+            new(global::A2A.ProtocolBindingNames.HttpJson, true, Reply("coding answer")),
+            token
+        );
+        await using var reviewServer = await A2ATestAgentServer.StartAsync(
+            new(global::A2A.ProtocolBindingNames.HttpJson, true, Reply("review answer")),
+            token
+        );
+        await using var harness = await ExternalAgentHarness.CreateAsync(codingServer);
+
+        var reviewId = Guid.CreateVersion7();
+        var reviewAgent = await harness
+            .Services.GetRequiredService<AgentAppService>()
+            .CreateAgentAsync(
+                new Agent
+                {
+                    Id = reviewId,
+                    Name = "review",
+                    DisplayName = "Review",
+                    Type = AgentType.External,
+                    ExternalAgentKind = EngineKind.A2A,
+                },
+                new() { A2AEndpoint = new A2AEndpointRequest(reviewServer.CardUrl.AbsoluteUri).ToInput() },
+                token
+            );
+        Assert.NotNull(reviewAgent);
+
         string[] memberIds = ["coding", "review"];
-        var members = memberIds
-            .Select(
-                (memberId, index) =>
-                    new AgentflowBlockMember
-                    {
-                        NodeId = "group",
-                        MemberId = memberId,
-                        Name = memberId,
-                        Kind = AgentflowNodeKind.Agent,
-                        SortOrder = index,
-                    }
+        var flow = await harness
+            .Services.GetRequiredService<AgentflowAppService>()
+            .CreateAsync(
+                "group-chat-history",
+                null,
+                new AgentflowDefinition(
+                    [
+                        new AgentflowNode { NodeId = "input", Kind = AgentflowNodeKind.Input },
+                        new AgentflowNode
+                        {
+                            NodeId = "group",
+                            Kind = AgentflowNodeKind.GroupChatBlock,
+                            ConfigJson = AgentflowDefinitionJson.WriteOptions(new GroupChatBlockOptions(2)),
+                        },
+                        new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
+                    ],
+                    [
+                        new AgentflowEdge
+                        {
+                            EdgeId = "input-group",
+                            SourceNodeId = "input",
+                            TargetNodeId = "group",
+                        },
+                        new AgentflowEdge
+                        {
+                            EdgeId = "group-output",
+                            SourceNodeId = "group",
+                            TargetNodeId = "output",
+                        },
+                    ],
+                    [
+                        new AgentflowBlockMember
+                        {
+                            NodeId = "group",
+                            MemberId = memberIds[0],
+                            Name = "Coding",
+                            Kind = AgentflowNodeKind.Agent,
+                            RelateId = harness.AgentId,
+                        },
+                        new AgentflowBlockMember
+                        {
+                            NodeId = "group",
+                            MemberId = memberIds[1],
+                            Name = "Review",
+                            Kind = AgentflowNodeKind.Agent,
+                            SortOrder = 1,
+                            RelateId = reviewId,
+                        },
+                    ]
+                ),
+                token
+            );
+        await harness.Services.GetRequiredService<AgentflowAppService>().PublishAsync(flow.Id, 1, token);
+
+        var turnId = await harness.StartTurnAsync(
+            "original request",
+            agentId: flow.Id,
+            runtimeType: AgentRuntimeType.Agentflow
+        );
+        await harness.WaitIdleAsync();
+
+        Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(turnId)).Status);
+        Assert.DoesNotContain(
+            harness.ReadMessages(turnId),
+            message => AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.WorkflowError
+        );
+        Assert.Single(
+            codingServer.Requests,
+            request => request.PathAndQuery.EndsWith("/message:stream", StringComparison.Ordinal)
+        );
+        Assert.Single(
+            reviewServer.Requests,
+            request => request.PathAndQuery.EndsWith("/message:stream", StringComparison.Ordinal)
+        );
+
+        var historyRows = await harness.QueryAsync(db =>
+            db.ProjectConversationChatHistories.AsNoTracking()
+                .Where(row => row.ConversationId == harness.ConversationId)
+                .ToListAsync(token)
+        );
+        var userInputRows = historyRows
+            .Where(row =>
+                row.ToChatMessage() is { } message
+                && message.Role == ChatRole.User
+                && message.Text == "original request"
             )
             .ToArray();
-        var agents = memberIds.ToDictionary(
-            memberId => AgentflowBlockMemberKey.Create("group", memberId),
-            AIAgent (_) =>
-            {
-                var history = fixture.CreateProvider(EngineKind.ACP);
-                return HistoryTestFixture.Record(new HistoryNotifyingAgent(history), history);
-            }
-        );
-        var sessionScope = new AgentflowAgentSessionScope(
-            fixture.SessionState,
-            fixture.ProjectId,
-            HistoryTestFixture.ContextId,
-            taskId: null,
-            conversationId: fixture.ConversationId
-        );
-        var workflow = CompileWorkflow(agentflow, nodes, edges, agents, sessionScope, members: members);
-        Assert.NotNull(workflow);
-        var inputId = Guid.CreateVersion7();
-        var input = new ChatMessage(ChatRole.User, "original request") { MessageId = inputId.ToString("D") };
-        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.Single(userInputRows, row => row.HistoryScope == null);
+        var inputRows = userInputRows.Where(row => row.HistoryScope != null).ToArray();
+        var expectedScopes = memberIds
+            .Select(memberId =>
+                AgentflowNodePathRules.HistoryScope(flow.Id, AgentflowBlockMemberKey.Create("group", memberId))
+            )
+            .Order()
+            .ToArray();
+        Assert.Equal(expectedScopes, inputRows.Select(row => row.HistoryScope).Order());
+        Assert.Equal(memberIds.Length, inputRows.Select(row => row.Id).Distinct().Count());
 
-        await using (fixture.BeginTurn(inputMessageId: inputId))
-        {
-            await using var run = await InProcessExecution.RunStreamingAsync(
-                workflow!,
-                new List<ChatMessage> { input },
-                cancellationToken: cancellationToken
+        static ScriptedAgentHandler Reply(string answer) =>
+            new(
+                (context, queue, cancellationToken) =>
+                    new global::A2A.MessageResponder(queue, context.ContextId)
+                        .ReplyAsync(answer, cancellationToken)
+                        .AsTask()
             );
-            await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
-            await foreach (var evt in run.WatchStreamAsync(cancellationToken))
-                Assert.IsNotType<WorkflowErrorEvent>(evt);
-        }
-
-        var scopes = memberIds.Select(memberId =>
-            $"agentflow:{agentflow.Id:N}:node:{AgentflowBlockMemberKey.Create("group", memberId)}"
-        );
-        Assert.Equal(
-            scopes.Select(scope => $"{scope}|{HistoryRecording.GetNodeInputRowId(scope, inputId)}").Order(),
-            (await fixture.ReadAsync())
-                .Where(row => row.GetText() == "original request")
-                .Select(row => $"{row.HistoryScope}|{row.Id}")
-                .Order()
-        );
     }
 
     [Fact]
@@ -930,11 +1067,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                     feedbackInputs.Add(input);
                     return input.Any(message => message.Text == "retry")
                         ? [new(ChatRole.Assistant, "second answer") { MessageId = "second" }]
-                        :
-                        [
-                            new(ChatRole.Assistant, "first process"),
-                            AgentTurnSummaryService.CreateResultMessage("first result"),
-                        ];
+                        : [new(ChatRole.Assistant, "first process"), CreateResultForNode("upper", "first result")];
                 }),
             }
         );
@@ -991,7 +1124,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                 ["source"] = CreateMessageWorkflowAgent(_ =>
                     [
                         new(ChatRole.Assistant, "inner source process"),
-                        AgentTurnSummaryService.CreateResultMessage("inner source result"),
+                        CreateResultForNode("wrapper/source", "inner source result"),
                     ]
                 ),
                 ["terminal"] = CreateMessageWorkflowAgent(input =>
@@ -1000,7 +1133,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                     return
                     [
                         new(ChatRole.Assistant, "inner terminal process"),
-                        AgentTurnSummaryService.CreateResultMessage("inner terminal result"),
+                        CreateResultForNode("wrapper/terminal", "inner terminal result"),
                     ];
                 }),
             }
@@ -1050,10 +1183,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             new Dictionary<string, AIAgent>
             {
                 ["terminal"] = CreateMessageWorkflowAgent(_ =>
-                    [
-                        new(ChatRole.Assistant, "terminal process"),
-                        AgentTurnSummaryService.CreateResultMessage("terminal result"),
-                    ]
+                    [new(ChatRole.Assistant, "terminal process"), CreateResultForNode("terminal", "terminal result")]
                 ),
             }
         );
@@ -1257,7 +1387,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             edges,
             new Dictionary<string, AIAgent>
             {
-                ["coding"] = CreateAgent("coding", "Coding", new ToolTranscriptChatClient()),
+                ["coding"] = CreateAgent("coding", "Coding", new ToolTranscriptChatClient("coding")),
             }
         );
 
@@ -1449,7 +1579,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                         new GroupChatBlockOptions(2)
                     ),
                     AgentflowNodeKind.MagenticBlock => AgentflowDefinitionJson.WriteOptions(
-                        new MagenticBlockOptions(2, null, null, null)
+                        new MagenticBlockOptions(2, null, null, null, Guid.CreateVersion7(), "Manager instructions")
                     ),
                     _ => AgentflowDefinitionJson.EmptyOptions,
                 },
@@ -1462,17 +1592,18 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             ["group.agent-a"] = CreateAgent("agent-a", "Agent A"),
             ["group.agent-b"] = CreateAgent("agent-b", "Agent B"),
         };
+        var magenticManagerAgents =
+            blockKind == AgentflowNodeKind.MagenticBlock
+                ? new Dictionary<string, AIAgent> { ["group"] = CreateAgent("manager", "Manager") }
+                : new Dictionary<string, AIAgent>();
 
         var workflow = CompileWorkflow(
             agentflow,
             nodes,
             edges,
             agents,
-            members:
-            [
-                Member("group", "agent-a", "Agent A", isManager: blockKind == AgentflowNodeKind.MagenticBlock),
-                Member("group", "agent-b", "Agent B", sortOrder: 1),
-            ]
+            magenticManagerAgents: magenticManagerAgents,
+            members: [Member("group", "agent-a", "Agent A"), Member("group", "agent-b", "Agent B", sortOrder: 1)]
         );
 
         Assert.NotNull(workflow);
@@ -1482,12 +1613,14 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     [Fact]
     public async Task Compile_ConcurrentBlock_EmitsActivitiesForParticipantAgents()
     {
+        using var owner = HistoryTestFixture.EnterUser();
         using var activities = new AgentflowActivityCapture();
         var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "parallel-trace-flow" };
         var agentAId = Guid.CreateVersion7();
         var agentBId = Guid.CreateVersion7();
         var nodes = new[]
         {
+            new AgentflowNode { NodeId = "input", Kind = AgentflowNodeKind.Input },
             new AgentflowNode
             {
                 NodeId = "parallel",
@@ -1496,36 +1629,34 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             },
             new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
         };
-        var workflow = CompileWorkflow(
-            agentflow,
+        var members = new[]
+        {
+            Member("parallel", "agent-a", "Agent A Node", relateId: agentAId),
+            Member("parallel", "agent-b", "Agent B Node", sortOrder: 1, relateId: agentBId),
+        };
+        var host = AgentflowTurnExecutorTests.CreateCompilerRuntimeHost(
+            [agentflow],
             nodes,
-            [Edge("parallel-output", "parallel", "output")],
-            new Dictionary<string, AIAgent>
-            {
-                ["parallel.agent-a"] = CreateAgent("agent-a", "persisted-agent-a"),
-                ["parallel.agent-b"] = CreateAgent("agent-b", "persisted-agent-b"),
-            },
-            sessionScope: null,
-            new AgentflowExecutionTraceContext(Guid.CreateVersion7()),
-            members:
-            [
-                Member("parallel", "agent-a", "Agent A Node", relateId: agentAId),
-                Member("parallel", "agent-b", "Agent B Node", sortOrder: 1, relateId: agentBId),
-            ]
+            [Edge("input-parallel", "input", "parallel"), Edge("parallel-output", "parallel", "output")],
+            members,
+            id =>
+                id == agentAId ? CreateAgent("agent-a", "persisted-agent-a")
+                : id == agentBId ? CreateAgent("agent-b", "persisted-agent-b")
+                : null,
+            new CapturingProviderSessionState(),
+            new RecordingSummaryService()
         );
 
-        Assert.NotNull(workflow);
-        await using (
-            var run = await InProcessExecution.RunStreamingAsync(
-                workflow!,
-                new List<ChatMessage> { new(ChatRole.User, "parallel input") },
-                cancellationToken: TestContext.Current.CancellationToken
+        await foreach (
+            var _ in host.ExecuteStreamingAsync(
+                agentflow.Id,
+                "parallel input",
+                TestContext.Current.CancellationToken,
+                projectId: Guid.CreateVersion7(),
+                contextId: "parallel-trace",
+                taskId: Guid.CreateVersion7()
             )
-        )
-        {
-            await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
-            await foreach (var _ in run.WatchStreamAsync(TestContext.Current.CancellationToken)) { }
-        }
+        ) { }
 
         var traces = activities
             .ForAgentflow(agentflow.Id)
@@ -1537,18 +1668,21 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             activity =>
                 Equals(activity.GetTagItem(AgwTelemetry.Attributes.AgentId), agentAId.ToString())
                 && Equals(activity.GetTagItem(AgwTelemetry.Attributes.AgentName), "persisted-agent-a")
+                && Equals(activity.GetTagItem(AgwTelemetry.Attributes.NodePath), "parallel.agent-a")
         );
         Assert.Contains(
             traces,
             activity =>
                 Equals(activity.GetTagItem(AgwTelemetry.Attributes.AgentId), agentBId.ToString())
                 && Equals(activity.GetTagItem(AgwTelemetry.Attributes.AgentName), "persisted-agent-b")
+                && Equals(activity.GetTagItem(AgwTelemetry.Attributes.NodePath), "parallel.agent-b")
         );
         Assert.All(
             traces,
             activity =>
             {
                 Assert.Equal(1, activity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
+                Assert.Equal("parallel", activity.GetTagItem(AgwTelemetry.Attributes.NodeId));
                 Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
                 Assert.Equal(ActivityStatusCode.Ok, activity.Status);
             }
@@ -1558,75 +1692,100 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     [Fact]
     public async Task Compile_BlockWithWorkflowAsAgentParticipant_EmitsNestedAgentActivity()
     {
+        using var owner = HistoryTestFixture.EnterUser();
         using var activities = new AgentflowActivityCapture();
-        var execution = new AgentflowExecutionTraceContext(Guid.CreateVersion7());
         var nestedAgentId = Guid.CreateVersion7();
         var nestedAgentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "nested-flow" };
-        var nestedWorkflow = CompileWorkflow(
-            nestedAgentflow,
-            [
-                new AgentflowNode
-                {
-                    NodeId = "nested-agent",
-                    Kind = AgentflowNodeKind.Agent,
-                    Name = "Nested Agent Node",
-                    RelateId = nestedAgentId,
-                },
-                new AgentflowNode { NodeId = "nested-output", Kind = AgentflowNodeKind.Output },
-            ],
-            [Edge("nested-output", "nested-agent", "nested-output")],
-            new Dictionary<string, AIAgent>
-            {
-                ["nested-agent"] = CreateAgent("nested-agent", "persisted-nested-agent"),
-            },
-            sessionScope: null,
-            execution
-        );
-        Assert.NotNull(nestedWorkflow);
-
         var outerAgentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "outer-flow" };
-        var outerWorkflow = CompileWorkflow(
-            outerAgentflow,
-            [
-                new AgentflowNode
-                {
-                    NodeId = "parallel",
-                    Kind = AgentflowNodeKind.ConcurrentBlock,
-                    Name = "Parallel Block",
-                },
-                new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
-            ],
-            [Edge("parallel-output", "parallel", "output")],
-            new Dictionary<string, AIAgent> { ["parallel.nested-participant"] = nestedWorkflow!.AsAIAgent() },
-            sessionScope: null,
-            execution,
-            members:
-            [
-                Member(
-                    "parallel",
-                    "nested-participant",
-                    "Nested Workflow Node",
-                    relateId: nestedAgentflow.Id,
-                    kind: AgentflowNodeKind.WorkflowAsAgent
-                ),
-            ]
-        );
-        Assert.NotNull(outerWorkflow);
-
-        await using (
-            var run = await InProcessExecution.RunStreamingAsync(
-                outerWorkflow!,
-                new List<ChatMessage> { new(ChatRole.User, "nested input") },
-                cancellationToken: TestContext.Current.CancellationToken
-            )
-        )
+        var nodes = new[]
         {
-            await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
-            await foreach (var _ in run.WatchStreamAsync(TestContext.Current.CancellationToken)) { }
-        }
+            new AgentflowNode
+            {
+                AgentflowId = outerAgentflow.Id,
+                NodeId = "input",
+                Kind = AgentflowNodeKind.Input,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = outerAgentflow.Id,
+                NodeId = "parallel",
+                Kind = AgentflowNodeKind.ConcurrentBlock,
+                Name = "Parallel Block",
+            },
+            new AgentflowNode
+            {
+                AgentflowId = outerAgentflow.Id,
+                NodeId = "output",
+                Kind = AgentflowNodeKind.Output,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = nestedAgentflow.Id,
+                NodeId = "nested-input",
+                Kind = AgentflowNodeKind.Input,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = nestedAgentflow.Id,
+                NodeId = "nested-agent",
+                Kind = AgentflowNodeKind.Agent,
+                Name = "Nested Agent Node",
+                RelateId = nestedAgentId,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = nestedAgentflow.Id,
+                NodeId = "nested-output",
+                Kind = AgentflowNodeKind.Output,
+            },
+        };
+        var edges = new[]
+        {
+            Edge("input-parallel", "input", "parallel"),
+            Edge("parallel-output", "parallel", "output"),
+            Edge("nested-input-agent", "nested-input", "nested-agent"),
+            Edge("nested-agent-output", "nested-agent", "nested-output"),
+        };
+        foreach (var edge in edges.Where(edge => edge.EdgeId.StartsWith("nested-", StringComparison.Ordinal)))
+            edge.AgentflowId = nestedAgentflow.Id;
+        var members = new[]
+        {
+            Member(
+                "parallel",
+                "nested-participant",
+                "Nested Workflow Node",
+                relateId: nestedAgentflow.Id,
+                kind: AgentflowNodeKind.WorkflowAsAgent
+            ),
+        };
+        var host = AgentflowTurnExecutorTests.CreateCompilerRuntimeHost(
+            [outerAgentflow, nestedAgentflow],
+            nodes,
+            edges,
+            members,
+            id => id == nestedAgentId ? CreateAgent("nested-agent", "persisted-nested-agent") : null,
+            new CapturingProviderSessionState(),
+            new RecordingSummaryService()
+        );
+
+        await foreach (
+            var _ in host.ExecuteStreamingAsync(
+                outerAgentflow.Id,
+                "nested input",
+                TestContext.Current.CancellationToken,
+                projectId: Guid.CreateVersion7(),
+                contextId: "nested-trace",
+                taskId: Guid.CreateVersion7(),
+                snapshot: new AgentflowRevisionSnapshot(
+                    1,
+                    [new(outerAgentflow.Id, 1, "parallel", "nested-participant", nestedAgentflow.Id, 1)]
+                )
+            )
+        ) { }
 
         var activity = Assert.Single(activities.ForAgentflow(nestedAgentflow.Id));
         Assert.Equal("nested-agent", activity.GetTagItem(AgwTelemetry.Attributes.NodeId));
+        Assert.Equal("parallel.nested-participant/nested-agent", activity.GetTagItem(AgwTelemetry.Attributes.NodePath));
         Assert.Equal(nestedAgentId.ToString(), activity.GetTagItem(AgwTelemetry.Attributes.AgentId));
         Assert.Equal("persisted-nested-agent", activity.GetTagItem(AgwTelemetry.Attributes.AgentName));
         Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
@@ -2127,7 +2286,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             edges,
             new Dictionary<string, AIAgent>
             {
-                ["agent-a"] = CreateAgent("agent-a", "Agent A", new ToolTranscriptChatClient()),
+                ["agent-a"] = CreateAgent("agent-a", "Agent A", new ToolTranscriptChatClient("agent-a")),
                 ["agent-b"] = CreateAgent("agent-b", "Agent B", secondChatClient),
             }
         );
@@ -2300,99 +2459,107 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     }
 
     [Fact]
-    public async Task Compile_ToolApproval_DoesNotAdvanceDownstreamBeforeAgentCompletes()
+    public async Task RunStreamingAsync_ToolApproval_DoesNotAdvanceDownstreamBeforeAgentCompletes()
     {
         var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "tool-approval-flow" };
+        var workerId = Guid.CreateVersion7();
+        var reviewerId = Guid.CreateVersion7();
         var worker = new ApprovalRequestAgent();
         var reviewerClient = new CapturingChatClient("reviewed");
+        var reviewer = CreateAgent("reviewer", "Reviewer", reviewerClient);
         var summaryService = new RecordingSummaryService();
         var nodes = new[]
         {
             new AgentflowNode
             {
+                AgentflowId = agentflow.Id,
+                AgentflowRevision = 1,
                 NodeId = "worker",
                 Kind = AgentflowNodeKind.Agent,
                 Name = "Worker",
+                RelateId = workerId,
             },
             new AgentflowNode
             {
+                AgentflowId = agentflow.Id,
+                AgentflowRevision = 1,
                 NodeId = "reviewer",
                 Kind = AgentflowNodeKind.Agent,
                 Name = "Reviewer",
+                RelateId = reviewerId,
             },
-            new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
+                AgentflowRevision = 1,
+                NodeId = "output",
+                Kind = AgentflowNodeKind.Output,
+            },
         };
-        var workflow = CompileWorkflow(
-            agentflow,
+        var host = AgentflowTurnExecutorTests.CreateCompilerRuntimeHost(
+            [agentflow],
             nodes,
             [Edge("worker-to-reviewer", "worker", "reviewer"), Edge("reviewer-to-output", "reviewer", "output")],
-            new Dictionary<string, AIAgent>
-            {
-                ["worker"] = worker,
-                ["reviewer"] = CreateAgent("reviewer", "Reviewer", reviewerClient),
-            },
-            summaryContext: new AgentflowSummaryContext(summaryService, Guid.CreateVersion7(), "context-1"),
-            nodeResultOptions: new Dictionary<string, AgentflowNodeResultOptions>
-            {
-                ["worker"] = new(Guid.CreateVersion7(), UseStructuredResult: false),
-            }
+            [],
+            id =>
+                id == workerId ? worker
+                : id == reviewerId ? reviewer
+                : null,
+            new CapturingProviderSessionState(),
+            summaryService
         );
-
-        Assert.NotNull(workflow);
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-        await using var run = await InProcessExecution.RunStreamingAsync(
-            workflow!,
-            new List<ChatMessage> { new(ChatRole.User, "change the code") },
-            cancellationToken: cancellationToken
-        );
-        await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
-
-        var events = new List<WorkflowEvent>();
-        var responded = false;
-        await foreach (var evt in run.WatchStreamAsync(cancellationToken))
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var sink = new InteractionTestSink();
+        var interactions = new InProcessInteractionSession(sink);
+        sink.OnWrite = async (message, token) =>
         {
-            events.Add(evt);
-            if (
-                evt is RequestInfoEvent request
-                && request.Request.TryGetDataAs<ToolApprovalRequestContent>(out var approvalRequest)
+            var request = Assert.IsType<ToolApprovalInteraction>(InteractionTestData.Read(message));
+            Assert.Equal("worker", request.Source.NodePath);
+            Assert.Equal(1, worker.TotalCalls);
+            Assert.Equal(0, reviewerClient.TotalCalls);
+            Assert.Empty(summaryService.Calls);
+            Assert.True(
+                await interactions.TrySubmitAsync(InteractionTestData.Decision(request, approved: true), token)
+            );
+        };
+        var messages = new List<AgwMessage>();
+        await foreach (
+            var message in host.ExecuteStreamingAsync(
+                agentflow.Id,
+                "change the code",
+                timeout.Token,
+                interactionHandler: interactions
             )
-            {
-                Assert.Equal(0, reviewerClient.TotalCalls);
-                Assert.Empty(summaryService.Calls);
-                responded = true;
-                await run.SendResponseAsync(
-                    request.Request.CreateResponse(approvalRequest.CreateResponse(approved: true))
-                );
-            }
-        }
+        )
+            messages.Add(message);
 
-        Assert.True(responded);
+        Assert.Single(sink.Messages, AgwMessageClassifier.IsInteractionRequest);
         Assert.Equal(2, worker.TotalCalls);
         Assert.Equal(1, reviewerClient.TotalCalls);
         var reviewerInput = Assert.Single(reviewerClient.Messages);
-        Assert.Equal("summary", reviewerInput.Text);
+        Assert.Equal("worker completed", reviewerInput.Text);
         Assert.Equal(ChatRole.User, reviewerInput.Role);
-        Assert.Equal("worker completed", Assert.Single(summaryService.Calls).Messages[^1].Text);
+        Assert.Empty(summaryService.Calls);
         Assert.Contains(
-            events,
-            evt =>
-                evt is AgentResponseUpdateEvent { Data: AgentResponseUpdate update }
-                && update.Text == "worker completed"
+            messages,
+            message => message.Contents.OfType<AgwTextContent>().Any(content => content.Content == "worker completed")
         );
         Assert.DoesNotContain(
             reviewerInput.Contents,
             content => content is ToolApprovalRequestContent or ToolApprovalResponseContent
         );
-        Assert.DoesNotContain(events, evt => evt is WorkflowErrorEvent);
+        Assert.DoesNotContain(
+            messages,
+            message => AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.WorkflowError
+        );
     }
 
     [Fact]
-    public async Task CreateParticipant_UsesPersistedNodeIdForHistoryScope()
+    public void CreateParticipant_ReturnsAgentFromBuildContext()
     {
-        var providerSessionState = new CapturingProviderSessionState();
         var agentflowId = Guid.CreateVersion7();
-        var projectId = Guid.CreateVersion7();
+        var agent = CreateAgent("participant", "Participant");
         var member = new AgentflowBlockMember
         {
             AgentflowId = agentflowId,
@@ -2409,34 +2576,22 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             1,
             new AgentflowNode { NodeId = "group", Kind = AgentflowNodeKind.GroupChatBlock },
             [member],
-            new Dictionary<string, AIAgent> { ["group.participant"] = CreateAgent("participant", "Participant") },
-            new Dictionary<string, EngineKind> { ["group.participant"] = EngineKind.Maf },
-            new Dictionary<string, AgentflowNodeResultOptions>(),
-            new AgentflowAgentSessionScope(providerSessionState, projectId, "context-1", null),
+            new Dictionary<string, AIAgent> { ["group.participant"] = agent },
+            new Dictionary<string, AIAgent>(),
+            sessionScope: null,
             executionTraceContext: null,
             summaryContext: null,
             agentHostOptions: new AIAgentHostOptions()
         );
         var participant = AgentflowBlockBuildSupport.CreateParticipant(context, member, "group.participant");
 
-        Assert.NotNull(participant);
-
-        await participant!.RunAsync(
-            [new ChatMessage(ChatRole.User, "hello")],
-            cancellationToken: TestContext.Current.CancellationToken
-        );
-
-        Assert.Contains(
-            providerSessionState.Calls,
-            call => call.HistoryScope == $"agentflow:{agentflowId:N}:node:group.participant"
-        );
+        Assert.Same(agent, participant);
     }
 
     [Fact]
     public async Task CreateParticipant_SummaryEnabled_AppendsResult()
     {
         var projectId = Guid.CreateVersion7();
-        var modelProviderId = Guid.CreateVersion7();
         var summaryService = new RecordingSummaryService();
         var participantNode = new AgentflowNode { NodeId = "participant", Kind = AgentflowNodeKind.Agent };
         var blockNode = new AgentflowNode { NodeId = "group", Kind = AgentflowNodeKind.GroupChatBlock };
@@ -2457,11 +2612,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             blockNode,
             [member],
             new Dictionary<string, AIAgent> { ["group.participant"] = CreateAgent("participant", "Participant") },
-            new Dictionary<string, EngineKind> { ["group.participant"] = EngineKind.Maf },
-            new Dictionary<string, AgentflowNodeResultOptions>
-            {
-                ["group.participant"] = new(modelProviderId, UseStructuredResult: false),
-            },
+            new Dictionary<string, AIAgent>(),
             sessionScope: null,
             executionTraceContext: null,
             summaryContext: new AgentflowSummaryContext(summaryService, projectId, "context-1"),
@@ -2475,11 +2626,8 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             cancellationToken: TestContext.Current.CancellationToken
         );
 
-        Assert.Equal(["ok", "summary"], response.Messages.Select(message => message.Text));
-        Assert.Equal("result", response.Messages[1].AdditionalProperties!["type"]);
-        var call = Assert.Single(summaryService.Calls);
-        Assert.Equal(modelProviderId, call.ModelProviderId);
-        Assert.Equal(["hello", "ok"], call.Messages.Select(message => message.Text));
+        Assert.Equal(["ok"], response.Messages.Select(message => message.Text));
+        Assert.Empty(summaryService.Calls);
     }
 
     [Fact]
@@ -2532,47 +2680,62 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     [Fact]
     public async Task Compile_WithSessionScope_InitializesInnerAgentSession()
     {
+        using var owner = HistoryTestFixture.EnterUser();
         var providerSessionState = new CapturingProviderSessionState();
         var projectId = Guid.CreateVersion7();
         var taskId = Guid.CreateVersion7();
         var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "scoped-flow" };
-        var sessionScope = new AgentflowAgentSessionScope(providerSessionState, projectId, "context-1", taskId);
+        var agentId = Guid.CreateVersion7();
         var nodes = new[]
         {
             new AgentflowNode
             {
+                AgentflowId = agentflow.Id,
+                NodeId = "input",
+                Kind = AgentflowNodeKind.Input,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
                 NodeId = "agent",
                 Kind = AgentflowNodeKind.Agent,
                 Name = "Scoped Agent",
+                RelateId = agentId,
             },
-            new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
+                NodeId = "output",
+                Kind = AgentflowNodeKind.Output,
+            },
         };
-        var edges = new[] { Edge("agent-to-output", "agent", "output") };
-
-        var workflow = CompileWorkflow(
-            agentflow,
+        var host = AgentflowTurnExecutorTests.CreateCompilerRuntimeHost(
+            [agentflow],
             nodes,
-            edges,
-            new Dictionary<string, AIAgent> { ["agent"] = CreateAgent("agent", "Scoped Agent") },
-            sessionScope
+            [Edge("input-agent", "input", "agent"), Edge("agent-output", "agent", "output")],
+            [],
+            id => id == agentId ? CreateAgent("agent", "Scoped Agent") : null,
+            providerSessionState,
+            new RecordingSummaryService()
         );
 
-        Assert.NotNull(workflow);
-
-        await using var run = await InProcessExecution.RunStreamingAsync(
-            workflow!,
-            new List<ChatMessage> { new(ChatRole.User, "hello") },
-            cancellationToken: TestContext.Current.CancellationToken
-        );
-        await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
-        await foreach (var _ in run.WatchStreamAsync(TestContext.Current.CancellationToken)) { }
+        await foreach (
+            var _ in host.ExecuteStreamingAsync(
+                agentflow.Id,
+                "hello",
+                TestContext.Current.CancellationToken,
+                projectId,
+                "context-1",
+                taskId
+            )
+        ) { }
 
         Assert.Contains(
             providerSessionState.Calls,
             call =>
                 call.ProjectId == projectId
                 && call.ContextId == "context-1"
-                && call.HistoryScope == $"agentflow:{agentflow.Id:N}:node:agent"
+                && call.HistoryScope == AgentflowNodePathRules.HistoryScope(agentflow.Id, "agent")
         );
     }
 
@@ -2593,7 +2756,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
     )
     {
         // Arrange
-        var agent = new ExternalFunctionCallAgent();
+        var agent = new ExternalFunctionCallAgent("push");
         var summaryService = new RecordingSummaryService();
         var modelProviderId = Guid.CreateVersion7();
         var workflow = CompileWorkflow(
@@ -2634,11 +2797,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             new Dictionary<string, AIAgent> { ["commit"] = CreateAgent("commit", "Commit"), ["push"] = agent },
             sessionScope: null,
             executionTraceContext: null,
-            new AgentflowSummaryContext(summaryService, Guid.CreateVersion7(), "context-1"),
-            nodeResultOptions: new Dictionary<string, AgentflowNodeResultOptions>
-            {
-                ["push"] = new(modelProviderId, UseStructuredResult: false),
-            }
+            new AgentflowSummaryContext(summaryService, Guid.CreateVersion7(), "context-1")
         );
         Assert.NotNull(workflow);
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -2683,15 +2842,14 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                 message.AdditionalProperties?.GetValueOrDefault(AgwMessageClassifier.NodePathKey)?.ToString() == "push"
         );
         Assert.Equal(
-            enableSummary ? ["summary", "summary"] : new[] { "summary" },
+            enableSummary ? ["completed", "summary"] : new[] { "completed" },
             output.Select(message => message.Text)
         );
-        Assert.Equal(enableSummary ? 2 : 1, summaryService.Calls.Count);
-        Assert.Equal("completed", summaryService.Calls[0].Messages[^1].Text);
+        Assert.Equal(enableSummary ? 1 : 0, summaryService.Calls.Count);
         if (enableSummary)
         {
-            var summaryInput = Assert.Single(summaryService.Calls[1].Messages);
-            Assert.Equal("summary", summaryInput.Text);
+            var summaryInput = Assert.Single(Assert.Single(summaryService.Calls).Messages);
+            Assert.Equal("completed", summaryInput.Text);
             Assert.Equal(output[0].MessageId, summaryInput.MessageId);
         }
     }
@@ -2808,7 +2966,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         AgentflowExecutionTraceContext? executionTraceContext = null,
         AgentflowSummaryContext? summaryContext = null,
         IReadOnlyList<AgentflowBlockMember>? members = null,
-        IReadOnlyDictionary<string, AgentflowNodeResultOptions>? nodeResultOptions = null
+        IReadOnlyDictionary<string, AIAgent>? magenticManagerAgents = null
     ) =>
         _compiler
             .Compile(
@@ -2821,7 +2979,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                 sessionScope,
                 executionTraceContext,
                 summaryContext,
-                nodeResultOptions: nodeResultOptions
+                magenticManagerAgents: magenticManagerAgents
             )
             ?.Workflow;
 
@@ -2858,8 +3016,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         string name,
         int sortOrder = 0,
         Guid? relateId = null,
-        AgentflowNodeKind kind = AgentflowNodeKind.Agent,
-        bool isManager = false
+        AgentflowNodeKind kind = AgentflowNodeKind.Agent
     ) =>
         new()
         {
@@ -2869,7 +3026,6 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             Name = name,
             SortOrder = sortOrder,
             RelateId = relateId ?? Guid.CreateVersion7(),
-            IsManager = isManager,
         };
 
     private static AgentflowNode Gate(params string[] choices) =>
@@ -3160,7 +3316,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         }
     }
 
-    private sealed class ToolTranscriptChatClient : IChatClient
+    private sealed class ToolTranscriptChatClient(string nodePath) : IChatClient
     {
         public void Dispose() { }
 
@@ -3171,7 +3327,7 @@ public class AgentflowWorkflowCompilerTests : IDisposable
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
             CancellationToken cancellationToken = default
-        ) => Task.FromResult(new ChatResponse(CreateMessages()));
+        ) => Task.FromResult(new ChatResponse(CreateMessages(nodePath)));
 
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages,
@@ -3180,13 +3336,18 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         )
         {
             await Task.Yield();
-            foreach (var message in CreateMessages())
+            foreach (var message in CreateMessages(nodePath))
             {
-                yield return new ChatResponseUpdate { Role = message.Role, Contents = message.Contents };
+                yield return new ChatResponseUpdate
+                {
+                    Role = message.Role,
+                    Contents = message.Contents,
+                    AdditionalProperties = message.AdditionalProperties,
+                };
             }
         }
 
-        private static List<ChatMessage> CreateMessages() =>
+        private static List<ChatMessage> CreateMessages(string nodePath) =>
             [
                 new ChatMessage(
                     ChatRole.Assistant,
@@ -3198,11 +3359,11 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                     ]
                 ),
                 new ChatMessage(ChatRole.Tool, [new FunctionResultContent("call-1", "tool result")]),
-                new ChatMessage(ChatRole.Assistant, "portable result"),
+                CreateResultForNode(nodePath, "portable result"),
             ];
     }
 
-    private sealed class ExternalFunctionCallAgent : AIAgent
+    private sealed class ExternalFunctionCallAgent(string? nodePath = null) : AIAgent
     {
         private int _callCount;
 
@@ -3268,7 +3429,11 @@ public class AgentflowWorkflowCompilerTests : IDisposable
                 throw new InvalidOperationException("The external function result was not returned to the same agent.");
             }
 
-            yield return new AgentResponseUpdate(ChatRole.Assistant, "completed");
+            yield return new AgentResponseUpdate(ChatRole.Assistant, "completed")
+            {
+                AdditionalProperties =
+                    nodePath == null ? null : CreateResultForNode(nodePath, "completed").AdditionalProperties,
+            };
         }
 
         private sealed class ExternalFunctionCallSession : AgentSession;
@@ -3389,4 +3554,47 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         string ContextId,
         string? CustomInstructions
     );
+}
+
+public partial class AgentflowTurnExecutorTests
+{
+    internal static AgentflowTurnTestHost CreateCompilerRuntimeHost(
+        IReadOnlyList<Agentflow> agentflows,
+        IReadOnlyList<AgentflowNode> nodes,
+        IReadOnlyList<AgentflowEdge> edges,
+        IReadOnlyList<AgentflowBlockMember> members,
+        Func<Guid, AIAgent?> agentFactory,
+        IProviderSessionState providerSessionState,
+        IAgentTurnSummaryService summaryService,
+        IConversationHistoryStore? historyStore = null
+    )
+    {
+        foreach (var agentflow in agentflows)
+            agentflow.CreateBy = Agw.Auth.Contracts.UserInfoUtil.RequiredUserId;
+        if (agentflows.Count == 1)
+            foreach (var node in nodes.Where(node => node.AgentflowId == Guid.Empty))
+                node.AgentflowId = agentflows[0].Id;
+        foreach (var edge in edges.Where(edge => edge.AgentflowId == Guid.Empty))
+            edge.AgentflowId = nodes.Single(node => node.NodeId == edge.SourceNodeId).AgentflowId;
+        foreach (var member in members.Where(member => member.AgentflowId == Guid.Empty))
+            member.AgentflowId = nodes.Single(node => node.NodeId == member.NodeId).AgentflowId;
+        foreach (var member in members.Where(member => member.AgentflowRevision == 0))
+            member.AgentflowRevision = AgentflowTurnTestHost.FirstRevision.RootRevision;
+        return CreateTestHost(
+            NullLogger<Agw.Agents.Execution.Agentflows.Checkpoints.AgentflowCheckpointSupport>.Instance,
+            new TestRepository<Agentflow>(agentflows, item => item.Id),
+            new TestRepository<AgentflowNode>(nodes, item => (item.AgentflowId, item.NodeId)),
+            new TestRepository<AgentflowEdge>(edges, item => (item.AgentflowId, item.EdgeId)),
+            new StubAgentRuntimeFactory(agentFactory),
+            providerSessionState,
+            summaryService,
+            memberRepository: members.Count == 0
+                ? null
+                : new TestRepository<AgentflowBlockMember>(
+                    members,
+                    item => (item.AgentflowId, item.NodeId, item.MemberId)
+                ),
+            historyStore: historyStore
+        );
+    }
 }

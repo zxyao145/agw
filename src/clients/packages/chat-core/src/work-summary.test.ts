@@ -241,12 +241,14 @@ test("no Result, no process, or an incomplete history page produces no summary",
 
 test("pending interaction and work after a Result remain visible", () => {
   const items = buildConversationRenderModel([...turn(), message("pending-work", "assistant")], {
-    pendingInteraction: {
-      kind: "tool-approval",
-      interactionId: "approval",
-      prompt: "Approve this command?",
-      source: {},
-    },
+    pendingInteractions: [
+      {
+        kind: "tool-approval",
+        interactionId: "approval",
+        prompt: "Approve this command?",
+        source: {},
+      },
+    ],
   });
   assert.deepEqual(
     items.map((item) => item.type),

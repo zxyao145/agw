@@ -87,11 +87,12 @@ public sealed class MafInteractionIntegrationTests : IDisposable
         Assert.Equal(["ficc_call-a", "ficc_call-b"], approvals.Select(approval => approval.RequestId));
         Assert.Empty(completed);
         Assert.Equal(2, registry.Snapshot().Count);
+        var executionId = HumanInteractionToolMetadata.Read(approvals[0])!.Source.ExecutionId!.Value;
         var first = Assert.IsType<UserInputInteraction>(
-            MafApprovalAdapter.CreateRequest(approvals[0], "standalone", registry: registry)
+            MafApprovalAdapter.CreateRequest(executionId, approvals[0], "standalone", registry: registry)
         );
         var second = Assert.IsType<UserInputInteraction>(
-            MafApprovalAdapter.CreateRequest(approvals[1], "standalone", registry: registry)
+            MafApprovalAdapter.CreateRequest(executionId, approvals[1], "standalone", registry: registry)
         );
         Assert.NotEqual(first.InteractionId, second.InteractionId);
         Assert.Equal("keep", first.Arguments!.Value.GetProperty("marker").GetString());
@@ -105,7 +106,8 @@ public sealed class MafInteractionIntegrationTests : IDisposable
             ExecutionTestScopes.PushInteractions(
                 ExecutionTestScopes.ResolvedChannel([new(first, firstAnswer)]),
                 new InteractionRequestRegistry(state.InputCatalog),
-                permissions
+                permissions,
+                turnId: executionId
             )
         )
         {
@@ -120,7 +122,10 @@ public sealed class MafInteractionIntegrationTests : IDisposable
         Assert.Equal(1, model.CallCount);
         session = await RoundTripAsync(agent, session, token);
         var batch = Assert.IsType<MafApprovalBatchState>(MafApprovalBatchAgent.ReadBatch(session));
-        Assert.Equal(InteractionIdentity.ForBatch("standalone", ["ficc_call-a", "ficc_call-b"]), batch.BatchId);
+        Assert.Equal(
+            InteractionIdentity.ForBatch(executionId, "standalone", ["ficc_call-a", "ficc_call-b"]),
+            batch.BatchId
+        );
         Assert.All(batch.Items, item => Assert.True(item.RequiresHuman));
         Assert.NotNull(batch.Items[0].Response!.AdditionalProperties![MafApprovalAdapter.UserInputResponseProperty]);
         Assert.Null(batch.Items[1].Response);
@@ -134,7 +139,8 @@ public sealed class MafInteractionIntegrationTests : IDisposable
             ExecutionTestScopes.PushInteractions(
                 ExecutionTestScopes.ResolvedChannel(state.ResolvedInputs),
                 new InteractionRequestRegistry(state.InputCatalog),
-                permissions
+                permissions,
+                turnId: executionId
             )
         )
             await agent.RunAsync(

@@ -1,5 +1,8 @@
 using System.Runtime.CompilerServices;
+using Agw.Agents.Contracts.Messages;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.Agentflows.Runtime;
@@ -9,18 +12,23 @@ using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
+using Agw.Agents.Execution.Outbound.Durable;
+using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Turns;
 using Agw.Projects.Contracts.History;
+using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Extensions;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using static Agw.Agents.Execution.Agentflows.Checkpoints.AgentflowCheckpointSupport;
 using static Agw.Agents.Execution.Agentflows.Messaging.AgentflowMessageMapper;
+using AgentExecutionResult = Agw.Agents.Execution.Agents.Turns.AgentExecutionResult;
 
 namespace Agw.Agents.Execution.Agentflows.Turns;
 
@@ -194,6 +202,7 @@ public sealed class AgentflowTurnExecutor
         var agentflowId = resources.Agentflow.Id;
         using var inputs = new AgentflowInputMessages(sessionScope);
         var workflow = workflowLease.Workflow;
+        var resultOnlyOutput = runtime.Settings.ResultOnly && workflowLease.Metadata.HasSummaryOutput;
         var checkpointNodeNames = workflowLease.Metadata.CheckpointNodes;
         var humanGateNodes = workflowLease.Metadata.HumanGateNodes;
         var nodeIds = workflowLease.Metadata.NodeIdsByExecutorId.Values.ToHashSet(StringComparer.Ordinal);
@@ -204,6 +213,10 @@ public sealed class AgentflowTurnExecutor
         );
         var handler = scope.InteractionHandler;
         var resume = input.Resume;
+        using var interactionCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var interactionToken = interactionCancellation.Token;
+        if (scope.Executions != null)
+            scope.Executions.CancellationToken = interactionToken;
         _logger.LogInformation("Constructed workflow: {Workflow}", WorkflowVisualizer.ToMermaidString(workflow));
 
         var messages =
@@ -241,16 +254,37 @@ public sealed class AgentflowTurnExecutor
         var consumed = new HashSet<string>(StringComparer.Ordinal);
         var waiting = new Dictionary<string, InteractionRequest>(StringComparer.Ordinal);
         var deliveredMessages = new HashSet<(string ExecutorId, string MessageId, AiRole Role, string? Author)>();
-        var executorsWithUpdates = new HashSet<string>(StringComparer.Ordinal);
         var pendingCheckpointRequests = new Dictionary<string, PendingCheckpointRequest>(StringComparer.Ordinal);
-        var resumedCheckpointNodeIds = new HashSet<string>(
-            resume?.CheckpointNodeIds ?? new HashSet<string>(),
+        var resumedCheckpointNodePaths = new HashSet<string>(
+            resume?.CheckpointNodePaths ?? new HashSet<string>(),
             StringComparer.Ordinal
         );
 
-        using var interactionCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var interactionToken = interactionCancellation.Token;
         var pendingInteractions = new List<Task<WorkflowInteractionResult>>();
+        var instanceWaits =
+            new Dictionary<
+                Guid,
+                (ExternalRequest Request, ToolApprovalRequestContent Approval, Guid CallExecutionId)
+            >();
+        var workflowWaits = new Dictionary<string, ExternalRequest>(StringComparer.Ordinal);
+        var activeResumes = new Dictionary<Guid, Task<AgentExecutionResult>>();
+        var continuedUnits = new HashSet<string>(StringComparer.Ordinal);
+        var registeredRequests = new HashSet<string>(StringComparer.Ordinal);
+        var namedRecoveryPoints = (resume?.Checkpoint?.RecoveryPoints ?? []).ToDictionary(item => item.ExecutionId);
+        if (
+            resume?.Checkpoint is { RestoredExecutions: { } restoredExecutions }
+            && scope.Executions is { } restoredRegistry
+        )
+        {
+            foreach (var (original, current) in restoredExecutions)
+                restoredRegistry.RecordRestoredExecution(original, current);
+        }
+        var renewals = scope.Executions?.Renewals;
+        Task<bool>? nextRenewal = null;
+        var restoredPending = scope.Executions?.PendingInteractions ?? [];
+        var restoredWaitBoundary = scope.WriteGuard != null && restoredPending.Count > 0 ? resume?.Checkpoint : null;
+        DurableAgentflowCheckpoint? waitingCheckpoint = null;
+        var checkReady = false;
         await using var events = inputs
             .ObserveAsync(run.WatchStreamAsync(interactionToken), interactionToken)
             .GetAsyncEnumerator(interactionToken);
@@ -259,11 +293,168 @@ public sealed class AgentflowTurnExecutor
         {
             while (true)
             {
-                nextEvent ??= events.MoveNextAsync().AsTask();
-                if (pendingInteractions.Count > 0)
+                if (scope.WriteGuard is { } guard && checkReady && waiting.Count > 0)
                 {
-                    var ready = await Task.WhenAny(pendingInteractions.Cast<Task>().Append(nextEvent))
+                    checkReady = false;
+                    var readyUnits = await guard
+                        .RunAsync(
+                            (services, token) =>
+                                services
+                                    .GetRequiredService<DurableExecutionStore>()
+                                    .ReadAnsweredResumeUnitsAsync(scope.Context.TurnId, continuedUnits, token),
+                            interactionToken
+                        )
                         .ConfigureAwait(false);
+                    foreach (var unit in readyUnits)
+                    {
+                        if (unit.ExecutionId is { } instanceId && unit.ExecutionId != scope.Context.TurnId)
+                        {
+                            if (instanceWaits.ContainsKey(instanceId) && !activeResumes.ContainsKey(instanceId))
+                                activeResumes.Add(
+                                    instanceId,
+                                    ContinueDurableInstanceAsync(scope, instanceId, unit.Interactions, interactionToken)
+                                );
+                            else
+                                continue;
+                        }
+                        else
+                        {
+                            var answer = unit.Interactions.Single();
+                            if (!workflowWaits.Remove(answer.Request.InteractionId, out var externalRequest))
+                                continue;
+                            waiting.Remove(answer.Request.InteractionId);
+                            waitingCheckpoint = null;
+                            var rejection = await SendResponseAsync(
+                                    run,
+                                    externalRequest,
+                                    answer.Request,
+                                    answer.Response
+                                )
+                                .ConfigureAwait(false);
+                            if (rejection != null)
+                            {
+                                await run.CancelRunAsync().ConfigureAwait(false);
+                                yield return rejection;
+                                state.Outcome = TurnOutcome.Completed;
+                                yield break;
+                            }
+                            if (
+                                CreateInteractionNodeStatus(
+                                    answer.Request,
+                                    nodeIds,
+                                    AgwAgentflowNodeStatus.Completed
+                                ) is
+                                { } status
+                            )
+                                yield return status;
+                        }
+                        continuedUnits.Add(unit.ResumeUnitId);
+                        foreach (var answer in unit.Interactions)
+                            consumed.Add(answer.Request.InteractionId);
+                        scope.Telemetry.RecordInteractionsAnswered(
+                            unit.Interactions.Select(item => item.Request.InteractionId).ToArray()
+                        );
+                    }
+                }
+
+                foreach (
+                    var (instanceId, continuation) in activeResumes.Where(item => item.Value.IsCompleted).ToArray()
+                )
+                {
+                    activeResumes.Remove(instanceId);
+                    var result = await continuation.ConfigureAwait(false);
+                    foreach (
+                        var requestId in waiting
+                            .Values.Where(item => item.Source.ExecutionId == instanceId)
+                            .Select(item => item.InteractionId)
+                            .ToArray()
+                    )
+                        waiting.Remove(requestId);
+                    if (result.Status == Agents.Turns.AgentExecutionStatus.WaitingForHuman)
+                    {
+                        foreach (var request in result.PendingInteractions)
+                            waiting[request.InteractionId] = request;
+                        checkReady = true;
+                    }
+                    else
+                    {
+                        var (request, approval, _) = instanceWaits[instanceId];
+                        instanceWaits.Remove(instanceId);
+                        waitingCheckpoint = null;
+                        await run.SendResponseAsync(request.CreateResponse(approval.CreateResponse(approved: true)))
+                            .ConfigureAwait(false);
+                    }
+                }
+                if (checkReady && waiting.Count > 0)
+                    continue;
+
+                if (
+                    restoredWaitBoundary != null
+                    && restoredPending.All(request =>
+                        (request.Source.ExecutionId is { } executionId && instanceWaits.ContainsKey(executionId))
+                        || workflowWaits.ContainsKey(request.InteractionId)
+                    )
+                )
+                {
+                    // 节点再次提问时，Workflow 仍在等待原请求，存档继续有效。
+                    // A node asking again leaves the original Workflow request pending, so the checkpoint stays valid.
+                    waitingCheckpoint ??= restoredWaitBoundary;
+                    restoredWaitBoundary = null;
+                }
+
+                if (
+                    waitingCheckpoint != null
+                    && waiting.Count > 0
+                    && activeResumes.Count == 0
+                    && pendingInteractions.Count == 0
+                )
+                {
+                    ThrowIfAnswerNotRestored(answers, consumed);
+                    await run.CancelRunAsync().ConfigureAwait(false);
+                    state.Outcome = new TurnOutcome(TurnOutcomeStatus.WaitingForHuman)
+                    {
+                        PendingInteractions = waiting.Values.ToArray(),
+                        Checkpoint =
+                            scope.Executions == null
+                                ? waitingCheckpoint
+                                : waitingCheckpoint with
+                                {
+                                    RestoredExecutions = scope.Executions.GetRestoredExecutions(),
+                                },
+                    };
+                    yield return AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset);
+                    yield break;
+                }
+
+                nextEvent ??= events.MoveNextAsync().AsTask();
+                if (renewals != null)
+                    nextRenewal ??= renewals.WaitToReadAsync(interactionToken).AsTask();
+                if (pendingInteractions.Count > 0 || activeResumes.Count > 0 || nextRenewal != null)
+                {
+                    var candidates = pendingInteractions.Cast<Task>().Concat(activeResumes.Values).Append(nextEvent);
+                    if (nextRenewal != null)
+                        candidates = candidates.Append(nextRenewal);
+                    Task ready;
+                    try
+                    {
+                        ready = await Task.WhenAny(candidates).WaitAsync(interactionToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (interactionToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    if (interactionToken.IsCancellationRequested)
+                        break;
+                    if (ready == nextRenewal)
+                    {
+                        if (await nextRenewal!.ConfigureAwait(false))
+                            renewals!.TryRead(out _);
+                        nextRenewal = null;
+                        checkReady = true;
+                        continue;
+                    }
+                    if (ready is Task<AgentExecutionResult>)
+                        continue;
                     if (ready != nextEvent)
                     {
                         var resolved = (Task<WorkflowInteractionResult>)ready;
@@ -274,12 +465,15 @@ public sealed class AgentflowTurnExecutor
                             yield break;
                         }
                         var interaction = await resolved.ConfigureAwait(false);
+                        if (interaction.CompletedExecutionId is { } completedExecutionId)
+                            instanceWaits.Remove(completedExecutionId);
                         if (interaction.Waiting is { } waitingRequest)
                         {
                             // 决定来源返回等待边界：请求交给用户，回答在下一个 Segment 恢复时读取。
                             // The decision source returned a wait boundary: the request goes to the user and its answer is read when the next segment resumes.
                             if (waiting.TryAdd(waitingRequest.InteractionId, waitingRequest))
                                 scope.Telemetry.RecordInteractionRequested(waitingRequest);
+                            checkReady = scope.WriteGuard != null;
                         }
                         else if (interaction.Answered is { } answeredRequest)
                         {
@@ -308,7 +502,7 @@ public sealed class AgentflowTurnExecutor
                 bool available;
                 try
                 {
-                    available = await nextEvent.ConfigureAwait(false);
+                    available = await nextEvent.WaitAsync(interactionToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (interactionToken.IsCancellationRequested)
                 {
@@ -346,7 +540,7 @@ public sealed class AgentflowTurnExecutor
                         break;
 
                     case ExecutorCompletedEvent complete:
-                        _logger.LogInformation("Completed {ExecutorId}, {Data}", complete.ExecutorId, complete.Data);
+                        _logger.LogInformation("Completed {ExecutorId}", complete.ExecutorId);
                         if (
                             workflowLease.Metadata.NodeIdsByExecutorId.TryGetValue(
                                 complete.ExecutorId,
@@ -385,9 +579,130 @@ public sealed class AgentflowTurnExecutor
                             externalRequest.PortInfo.PortId
                         );
 
-                        if (TryCreateCheckpointRequest(externalRequest, checkpointNodeNames, out var checkpointRequest))
+                        if (
+                            scope.Executions is { } executions
+                            && externalRequest.TryGetDataAs<ToolApprovalRequestContent>(out var wait)
+                            && wait.ToolCall is FunctionCallContent { Name: AgentExecutionNodeAgent.WaitTool } call
+                            && AgentExecutionNodeAgent.ReadWaitExecutionId(call.CallId) is { } executionId
+                        )
                         {
-                            if (resumedCheckpointNodeIds.Remove(checkpointRequest.NodeId))
+                            var originalExecutionId = executionId;
+                            executionId = executions.ResolveRestoredExecution(originalExecutionId);
+                            if (namedRecoveryPoints.Remove(originalExecutionId, out var recoveryPoint))
+                            {
+                                var node = executions.GetNode(recoveryPoint.NodePath);
+                                executionId = await node.AllocateRestoredExecutionIdAsync(
+                                        scope,
+                                        recoveryPoint,
+                                        interactionToken
+                                    )
+                                    .ConfigureAwait(false);
+                                instanceWaits.Add(executionId, (externalRequest, wait, originalExecutionId));
+                                activeResumes.Add(
+                                    executionId,
+                                    node.ResumeNamedAsync(scope, recoveryPoint, executionId, interactionToken)
+                                );
+                            }
+                            else if (scope.WriteGuard == null)
+                            {
+                                instanceWaits[executionId] = (externalRequest, wait, originalExecutionId);
+                                pendingInteractions.Add(
+                                    RespondToInstanceWaitAsync(
+                                        run,
+                                        externalRequest,
+                                        wait,
+                                        executions.Find(executionId),
+                                        interactionToken
+                                    )
+                                );
+                            }
+                            else if (executions.TryFind(executionId) is { } activeInstance)
+                            {
+                                var result = await activeInstance
+                                    .Result.Task.WaitAsync(interactionToken)
+                                    .ConfigureAwait(false);
+                                if (result.Status == Agents.Turns.AgentExecutionStatus.WaitingForHuman)
+                                {
+                                    instanceWaits[executionId] = (externalRequest, wait, originalExecutionId);
+                                    foreach (var pending in result.PendingInteractions)
+                                        waiting.TryAdd(pending.InteractionId, pending);
+                                    checkReady = true;
+                                }
+                                else
+                                    await run.SendResponseAsync(
+                                            externalRequest.CreateResponse(wait.CreateResponse(approved: true))
+                                        )
+                                        .ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                var instanceWaiting = executions
+                                    .PendingInteractions.Where(request => request.Source.ExecutionId == executionId)
+                                    .ToArray();
+                                if (instanceWaiting.Length > 0)
+                                {
+                                    instanceWaits[executionId] = (externalRequest, wait, originalExecutionId);
+                                    foreach (var pending in instanceWaiting)
+                                        waiting.TryAdd(pending.InteractionId, pending);
+                                    checkReady = true;
+                                }
+                                else
+                                {
+                                    foreach (
+                                        var answer in executions.ResolvedInteractions.Where(item =>
+                                            item.Request.Source.ExecutionId == executionId
+                                        )
+                                    )
+                                        consumed.Add(answer.Request.InteractionId);
+                                    await run.SendResponseAsync(
+                                            externalRequest.CreateResponse(wait.CreateResponse(approved: true))
+                                        )
+                                        .ConfigureAwait(false);
+                                }
+                            }
+                            break;
+                        }
+
+                        WorkflowGateInteraction? nestedGate = null;
+                        PendingCheckpointRequest? nestedCheckpoint = null;
+                        if (
+                            externalRequest.TryGetDataAs<FunctionCallContent>(out var flowCall)
+                            && AgentflowRequestOrigin.Read(flowCall) is { } origin
+                        )
+                        {
+                            if (
+                                !workflowLease.Metadata.FlowRequestNodes.TryGetValue(origin.NodePath, out var flowNode)
+                                || origin.PortId != flowNode.PortId
+                                || origin.PortId != flowCall.Name
+                            )
+                                throw new AgwException(
+                                    ErrorCodes.AgentExecutionFailed,
+                                    $"Unknown workflow request at '{origin.NodePath}'."
+                                );
+
+                            if (flowNode.Kind == AgentflowNodeKind.CheckpointMarker)
+                            {
+                                nestedCheckpoint = new PendingCheckpointRequest(
+                                    externalRequest,
+                                    flowNode.NodeId,
+                                    flowNode.Name!,
+                                    AgentflowRequestOrigin.GetPayload<List<ChatMessage>>(flowCall)
+                                )
+                                {
+                                    NodePath = origin.NodePath,
+                                    CallId = flowCall.CallId,
+                                };
+                            }
+                            else
+                                nestedGate = CreateNestedWorkflowInteraction(flowNode, origin, flowCall);
+                        }
+
+                        if (
+                            TryCreateCheckpointRequest(externalRequest, checkpointNodeNames, out var checkpointRequest)
+                            || (checkpointRequest = nestedCheckpoint!) != null
+                        )
+                        {
+                            if (resumedCheckpointNodePaths.Remove(checkpointRequest.NodePath))
                             {
                                 await ContinueCheckpointRequestsAsync(run, [checkpointRequest], cancellationToken)
                                     .ConfigureAwait(false);
@@ -400,7 +715,9 @@ public sealed class AgentflowTurnExecutor
                         }
 
                         var request =
-                            CreateInteractionRequest(
+                            nestedGate
+                            ?? CreateInteractionRequest(
+                                scope.ExecutionId,
                                 externalRequest,
                                 humanGateNodes,
                                 nodeIdsByRequestPortId,
@@ -410,9 +727,52 @@ public sealed class AgentflowTurnExecutor
                                 ErrorCodes.AgentExecutionFailed,
                                 $"External request '{externalRequest.RequestId}' is unsupported."
                             );
+                        if (
+                            request is WorkflowGateInteraction
+                            && scope.Executions is { } instances
+                            && scope.WriteGuard != null
+                        )
+                        {
+                            var previous =
+                                instances
+                                    .PendingInteractionDetails.Select(item => item.Request)
+                                    .OfType<WorkflowGateInteraction>()
+                                    .FirstOrDefault(item =>
+                                        !registeredRequests.Contains(item.InteractionId)
+                                        && item.InteractionId == request.InteractionId
+                                    )
+                                ?? instances
+                                    .PendingInteractionDetails.Select(item => item.Request)
+                                    .OfType<WorkflowGateInteraction>()
+                                    .FirstOrDefault(item =>
+                                        !registeredRequests.Contains(item.InteractionId)
+                                        && item.Source.NodePath == request.Source.NodePath
+                                    );
+                            if (previous != null)
+                            {
+                                request = previous;
+                                _logger.LogInformation(
+                                    "Reused workflow request {InteractionId} on node {NodeId}.",
+                                    request.InteractionId,
+                                    request.Source.NodeId
+                                );
+                            }
+                            registeredRequests.Add(request.InteractionId);
+                        }
+                        if (nestedGate != null)
+                        {
+                            _logger.LogInformation(
+                                "Workflow request {InteractionId} at {NodePath} from port {PortId}.",
+                                request.InteractionId,
+                                request.Source.NodePath,
+                                flowCall!.Name
+                            );
+                        }
                         if (answers.TryGetValue(request.InteractionId, out var answered))
                         {
                             consumed.Add(request.InteractionId);
+                            continuedUnits.Add(answered.ResumeUnitId);
+                            waitingCheckpoint = null;
                             scope.Telemetry.RecordInteractionsAnswered([request.InteractionId]);
                             var answer = InteractionRules.ValidateAndNormalize(
                                 request,
@@ -443,14 +803,16 @@ public sealed class AgentflowTurnExecutor
                             break;
                         }
 
+                        if (request is WorkflowGateInteraction)
+                            InteractionRules.RequireInteractiveExecution(
+                                request,
+                                runtime.Settings.HumanInteractionPolicy
+                            );
                         if (handler is null)
                         {
                             await run.CancelRunAsync().ConfigureAwait(false);
                             yield return request is WorkflowGateInteraction gate
-                                ? CreateHumanGateUnavailableMessage(
-                                    humanGateNodes[gate.Source.NodeId!],
-                                    Guid.CreateVersion7().Normalize()
-                                )
+                                ? CreateHumanGateUnavailableMessage(gate, Guid.CreateVersion7().Normalize())
                                 : CreateToolApprovalUnavailableMessage(
                                     GetToolApproval(externalRequest),
                                     Guid.CreateVersion7().Normalize()
@@ -458,10 +820,34 @@ public sealed class AgentflowTurnExecutor
                             state.Outcome = TurnOutcome.Completed;
                             yield break;
                         }
-                        if (
-                            CreateInteractionNodeStatus(request, nodeIds, AgwAgentflowNodeStatus.Waiting) is
-                            { } waitingStatus
-                        )
+                        var waitingStatus = CreateInteractionNodeStatus(
+                            request,
+                            nodeIds,
+                            AgwAgentflowNodeStatus.Waiting
+                        );
+                        if (request is WorkflowGateInteraction && scope.Output is DurableEventSink durableSink)
+                        {
+                            await durableSink
+                                .CommitInteractionsAsync(
+                                    [
+                                        new DurablePendingInteraction(
+                                            request,
+                                            request.InteractionId,
+                                            scope.Permissions.Current
+                                        ),
+                                    ],
+                                    waitingStatus,
+                                    null,
+                                    interactionToken
+                                )
+                                .ConfigureAwait(false);
+                            waiting.TryAdd(request.InteractionId, request);
+                            workflowWaits.Add(request.InteractionId, externalRequest);
+                            scope.Telemetry.RecordInteractionRequested(request);
+                            checkReady = true;
+                            break;
+                        }
+                        if (waitingStatus != null)
                             yield return waitingStatus;
                         // 每个独立请求等待回答期间继续消费 Workflow 事件。
                         // Keep consuming workflow events while each independent request awaits its response.
@@ -481,44 +867,13 @@ public sealed class AgentflowTurnExecutor
                         break;
                     }
 
-                    case AgentResponseUpdateEvent updateEvt when updateEvt.Data is AgentResponseUpdate:
-                        executorsWithUpdates.Add(updateEvt.ExecutorId);
-                        _logger.LogInformation(
-                            "AgentResponseUpdateEvent {ExecutorId}, {Data}",
-                            updateEvt.ExecutorId,
-                            updateEvt.Data
-                        );
-                        foreach (var chatMsg in MapEvent(evt, deliveredMessages))
-                        {
-                            yield return chatMsg;
-                        }
-
-                        break;
-
-                    case AgentResponseEvent responseEvt when responseEvt.Data is AgentResponse response:
-                        _logger.LogInformation(
-                            "AgentResponseEvent {ExecutorId}, {Data}",
-                            responseEvt.ExecutorId,
-                            responseEvt.Data
-                        );
-                        if (
-                            executorsWithUpdates.Contains(responseEvt.ExecutorId)
-                            && response.Messages.All(message =>
-                                message.Contents.All(content => content is ToolApprovalRequestContent)
-                            )
-                        )
-                            break;
-                        foreach (var responseMsg in MapEvent(evt, deliveredMessages))
-                        {
-                            yield return responseMsg;
-                        }
-
-                        break;
-
-                    case WorkflowOutputEvent outputEvt:
-                        _logger.LogInformation("Workflow output: {Data}", outputEvt.Data);
+                    case WorkflowOutputEvent:
                         foreach (var outputMessage in MapEvent(evt, deliveredMessages))
                         {
+                            if (scope.Executions?.ShouldSuppressWorkflowMessage(outputMessage) == true)
+                                continue;
+                            if (resultOnlyOutput && !IsFlowResultOnlyOutputMessage(outputMessage))
+                                continue;
                             yield return outputMessage;
                         }
 
@@ -531,6 +886,15 @@ public sealed class AgentflowTurnExecutor
                             await turn.CompleteStepAsync(state.CompletedSupersteps, cancellationToken)
                                 .ConfigureAwait(false);
                         var checkpointMarkers = CreateCheckpointMarkers(pendingCheckpointRequests.Values);
+                        var recoveryPoints =
+                            checkpointMarkers.Count > 0 && scope.Executions != null
+                                ? await CaptureRecoveryPointsAsync(
+                                        scope,
+                                        instanceWaits.Select(item => (item.Key, item.Value.CallExecutionId)),
+                                        cancellationToken
+                                    )
+                                    .ConfigureAwait(false)
+                                : [];
                         var recorded = await _checkpointSupport
                             .RecordCheckpointAsync(
                                 scope.Context.TurnId,
@@ -546,7 +910,15 @@ public sealed class AgentflowTurnExecutor
                                 checkpointedRun.Store,
                                 completed.CompletionInfo?.Checkpoint,
                                 checkpointMarkers,
-                                cancellationToken
+                                cancellationToken,
+                                pendingCheckpointRequests
+                                    .Values.GroupBy(request => request.NodePath, StringComparer.Ordinal)
+                                    .ToDictionary(
+                                        group => group.Key,
+                                        group => group.First().NodeId,
+                                        StringComparer.Ordinal
+                                    ),
+                                recoveryPoints
                             )
                             .ConfigureAwait(false);
                         if (recorded != null)
@@ -558,7 +930,11 @@ public sealed class AgentflowTurnExecutor
                             }
                         }
                         _checkpointSupport.LogCheckpoint(completed, checkpointMarkers);
-                        if (waiting.Count > 0 && completed.CompletionInfo is { HasPendingRequests: true } completion)
+                        if (
+                            waiting.Count > 0
+                            && completed.CompletionInfo
+                                is { HasPendingRequests: true, HasPendingMessages: false } completion
+                        )
                         {
                             if (completion.Checkpoint == null)
                             {
@@ -579,20 +955,17 @@ public sealed class AgentflowTurnExecutor
                                 break;
                             }
 
-                            ThrowIfAnswerNotRestored(answers, consumed);
-                            await run.CancelRunAsync().ConfigureAwait(false);
-                            state.Outcome = new TurnOutcome(TurnOutcomeStatus.WaitingForHuman)
-                            {
-                                PendingInteractions = waiting.Values.ToArray(),
-                                Checkpoint =
-                                    checkpointedRun.Store.Latest
-                                    ?? throw new AgwException(
-                                        ErrorCodes.AgentExecutionFailed,
-                                        "Agentflow checkpoint was not persisted."
-                                    ),
-                            };
-                            yield return AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset);
-                            yield break;
+                            waitingCheckpoint =
+                                checkpointedRun.Store.FindCheckpoint(
+                                    completion.Checkpoint.SessionId,
+                                    completion.Checkpoint.CheckpointId
+                                )
+                                ?? throw new AgwException(
+                                    ErrorCodes.AgentExecutionFailed,
+                                    "Agentflow checkpoint was not persisted."
+                                );
+                            checkReady = scope.WriteGuard != null;
+                            break;
                         }
 
                         await ContinueCheckpointRequestsAsync(run, pendingCheckpointRequests.Values, cancellationToken)
@@ -611,10 +984,16 @@ public sealed class AgentflowTurnExecutor
         }
         finally
         {
+            await inputs.StopAsync().ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested)
+                await run.CancelRunAsync().ConfigureAwait(false);
             await interactionCancellation.CancelAsync().ConfigureAwait(false);
             await ((Task)Task.WhenAll(pendingInteractions)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await ((Task)Task.WhenAll(activeResumes.Values)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             if (nextEvent is not null)
                 await ((Task)nextEvent).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (scope.Executions is { } registry)
+                await registry.WaitForInstancesAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
         if (cancellationToken.IsCancellationRequested)
@@ -623,6 +1002,107 @@ public sealed class AgentflowTurnExecutor
         }
         ThrowIfAnswerNotRestored(answers, consumed);
         state.Outcome = TurnOutcome.Completed;
+    }
+
+    private static async Task<IReadOnlyList<AgentExecutionRecoveryPoint>> CaptureRecoveryPointsAsync(
+        ExecutionScope scope,
+        IEnumerable<(Guid ExecutionId, Guid CallExecutionId)> executionIds,
+        CancellationToken cancellationToken
+    )
+    {
+        var points = new List<AgentExecutionRecoveryPoint>();
+        var registry = scope.Executions!;
+        foreach (var (executionId, callExecutionId) in executionIds)
+        {
+            if (scope.WriteGuard is { } guard)
+            {
+                var row =
+                    await guard
+                        .RunAsync(
+                            (services, token) =>
+                                services
+                                    .GetRequiredService<DurableExecutionInstanceStore>()
+                                    .FindAsync(scope.Context.TurnId, executionId, token),
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false)
+                    ?? throw new AgwException(
+                        ErrorCodes.DurableExecutionConflict,
+                        "The waiting instance cannot be recorded."
+                    );
+                points.Add(
+                    await registry
+                        .GetNode(row.NodePath)
+                        .CreateRecoveryPointAsync(row, callExecutionId, cancellationToken)
+                        .ConfigureAwait(false)
+                );
+            }
+            else if (registry.TryFind(executionId) is { RecoveryPoint: { } point } instance)
+            {
+                var result = instance.Result.Task.IsCompletedSuccessfully ? instance.Result.Task.Result : null;
+                var checkpoint =
+                    instance.EngineKind == EngineKind.Maf && instance.Checkpoints != null
+                        ? await instance
+                            .Checkpoints.LoadAsync(scope.Context.TurnId, cancellationToken)
+                            .ConfigureAwait(false)
+                        : null;
+                var final = result?.Status == Agents.Turns.AgentExecutionStatus.Completed ? result.FinalResponse : null;
+                points.Add(
+                    point with
+                    {
+                        ExecutionId = callExecutionId,
+                        InstanceCheckpoint = checkpoint is { Kind: TurnCheckpointKind.AwaitingInput }
+                            ? checkpoint
+                            : null,
+                        HistoryBoundary =
+                            final == null ? checkpoint?.HistoryThroughSequence ?? point.HistoryBoundary : long.MaxValue,
+                        FinalResponse = final,
+                    }
+                );
+            }
+        }
+        return points;
+    }
+
+    private static async Task<AgentExecutionResult> ContinueDurableInstanceAsync(
+        ExecutionScope scope,
+        Guid executionId,
+        IReadOnlyList<DurableResolvedInteraction> answers,
+        CancellationToken cancellationToken
+    )
+    {
+        var instance =
+            await scope
+                .WriteGuard!.RunAsync(
+                    (services, token) =>
+                        services
+                            .GetRequiredService<DurableExecutionInstanceStore>()
+                            .FindAsync(scope.Context.TurnId, executionId, token),
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+            ?? throw new AgwException(
+                ErrorCodes.DurableExecutionConflict,
+                "The waiting execution instance is unavailable."
+            );
+        var node = scope.Executions!.GetNode(instance.NodePath);
+        return await node.ResumeDurableAsync(scope, instance, answers, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<WorkflowInteractionResult> RespondToInstanceWaitAsync(
+        StreamingRun run,
+        ExternalRequest request,
+        ToolApprovalRequestContent wait,
+        AgentExecutionRegistry.Instance instance,
+        CancellationToken cancellationToken
+    )
+    {
+        await ((Task)instance.Result.Task.WaitAsync(cancellationToken)).ConfigureAwait(
+            ConfigureAwaitOptions.SuppressThrowing
+        );
+        cancellationToken.ThrowIfCancellationRequested();
+        await run.SendResponseAsync(request.CreateResponse(wait.CreateResponse(approved: true))).ConfigureAwait(false);
+        return new WorkflowInteractionResult(null, null, null) { CompletedExecutionId = instance.ExecutionId };
     }
 
     private static void ThrowIfAnswerNotRestored(
@@ -650,7 +1130,7 @@ public sealed class AgentflowTurnExecutor
     /// 向决定来源请求回答；得到回答后交回 Workflow，HumanGate 被拒绝时返回拒绝消息，决定来源返回等待边界时返回该请求。
     /// Asks the decision source for an answer; an answer goes back to the Workflow, a rejected HumanGate returns its message and a wait boundary returns the request.
     /// </summary>
-    private static async Task<WorkflowInteractionResult> ResolveWorkflowInteractionAsync(
+    private async Task<WorkflowInteractionResult> ResolveWorkflowInteractionAsync(
         StreamingRun run,
         ExternalRequest externalRequest,
         InteractionRequest request,
@@ -716,29 +1196,38 @@ public sealed class AgentflowTurnExecutor
     /// 把回答交回原请求；HumanGate 被拒绝时不交回，返回拒绝消息，由调用方停止 Workflow。
     /// Sends the answer back to its original request; a rejected HumanGate is not sent and returns its message so the caller stops the Workflow.
     /// </summary>
-    private static async Task<AgwMessage?> SendResponseAsync(
+    private async Task<AgwMessage?> SendResponseAsync(
         StreamingRun run,
         ExternalRequest externalRequest,
         InteractionRequest request,
         InteractionResponse response
     )
     {
-        if (response is WorkflowGateDecision decision)
+        if (response is WorkflowGateDecision decision && request is WorkflowGateInteraction gate)
         {
             if (!decision.Approved)
             {
-                return CreateHumanGateRejectedMessage(
-                    (WorkflowGateInteraction)request,
-                    Guid.CreateVersion7().Normalize()
-                );
+                return CreateHumanGateRejectedMessage(gate, Guid.CreateVersion7().Normalize());
             }
+            var function = externalRequest.TryGetDataAs<FunctionCallContent>(out var call) ? call : null;
+            object payload;
+            if (gate.Source.ToolName == AgentflowRequestOrigin.PlanReviewPort && function != null)
+            {
+                var plan = AgentflowRequestOrigin.GetPayload<MagenticPlanReviewRequest>(function);
+                _logger.LogInformation(
+                    "Answered plan review {InteractionId} at {NodePath} with {ChoiceId}.",
+                    gate.InteractionId,
+                    gate.Source.NodePath,
+                    decision.ChoiceId
+                );
+                payload = decision.ChoiceId == "revise" ? plan.Revise(decision.ResponseText!) : plan.Approve();
+            }
+            else
+                payload = CreateHumanGateResponseMessages(GetHumanGateMessages(externalRequest), gate, decision);
+
             await run.SendResponseAsync(
                     externalRequest.CreateResponse(
-                        CreateHumanGateResponseMessages(
-                            GetHumanGateMessages(externalRequest),
-                            (WorkflowGateInteraction)request,
-                            decision
-                        )
+                        function == null ? payload : new FunctionResultContent(function.CallId, payload)
                     )
                 )
                 .ConfigureAwait(false);
@@ -766,11 +1255,21 @@ public sealed class AgentflowTurnExecutor
             : null;
     }
 
+    internal static bool IsFlowResultOnlyOutputMessage(AgwMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return AgwMessageClassifier.IsResult(message)
+            && message.AdditionalProperties?.ContainsKey(AgentExecutionStatusMessage.ExecutionIdKey) != true;
+    }
+
     private sealed record WorkflowInteractionResult(
         AgwMessage? Rejection,
         InteractionRequest? Waiting,
         InteractionRequest? Answered
-    );
+    )
+    {
+        public Guid? CompletedExecutionId { get; init; }
+    }
 
     private sealed class WorkflowRunState
     {

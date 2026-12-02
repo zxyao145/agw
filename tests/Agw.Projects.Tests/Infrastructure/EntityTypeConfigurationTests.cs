@@ -219,7 +219,7 @@ public class EntityTypeConfigurationTests
             .OrderBy(type => type.FullName)
             .ToArray();
 
-        Assert.Equal(58, entityTypes.Length);
+        Assert.Equal(61, entityTypes.Length);
         AssertConfigured(entityTypes);
     }
 

@@ -1,5 +1,6 @@
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Agents.Sessions;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes.Durable;
@@ -95,7 +96,9 @@ internal sealed class ExecutionConnectionContextFactory : IAsyncDisposable
             _projectDefaults,
             _permissions,
             connectionId,
-            _serviceProvider.GetService<ConversationBroadcastRegistry>()
+            _serviceProvider.GetService<ConversationBroadcastRegistry>(),
+            _serviceProvider.GetRequiredService<AgentflowNodeModeService>(),
+            _serviceProvider.GetRequiredService<IAgentflowNodeModeRequestStore>()
         );
     }
 

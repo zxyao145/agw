@@ -49,6 +49,8 @@ test("a question request renders the question form", () => {
           question: "Which database provider?",
           header: "Database",
           multiSelect: false,
+          allowOther: true,
+          secret: false,
           options: [
             { label: "PostgreSQL", description: "Shared deployments" },
             { label: "SQLite", description: "Single host" },

@@ -42,10 +42,13 @@ internal sealed class SteerInjectionChatClient : DelegatingChatClient
         var scope = ExecutionScope.Current;
         if (scope?.Steers is not { } inbox)
             return messages;
-        var taken = await inbox.TakePendingAsync(cancellationToken);
+        var modelMessages = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
+        var taken = inbox is DurableSteerInbox durable
+            ? await durable.TakePendingForModelAsync(modelMessages, cancellationToken)
+            : await inbox.TakePendingAsync(cancellationToken);
         if (taken.Count == 0)
-            return messages;
+            return modelMessages;
         var delivered = await SteerDelivery.DeliverAsync(scope, taken, cancellationToken);
-        return [.. messages, .. delivered];
+        return [.. modelMessages, .. delivered];
     }
 }

@@ -1,7 +1,52 @@
 namespace Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 
-/// <summary>The decision belongs to exactly one persisted request.</summary>
-internal sealed record DurableResolvedInteraction(InteractionRequest Request, InteractionResponse Response);
+/// <summary>
+/// <para>一条持久化请求及其回答。</para>
+/// <para>A persisted request and its response.</para>
+/// </summary>
+internal sealed record DurableResolvedInteraction(InteractionRequest Request, InteractionResponse Response)
+{
+    public string ResumeUnitId { get; init; } = Request.InteractionId;
+
+    public AgwPermissionMode? PermissionMode { get; init; }
+
+    public string? ReplyMessageId { get; init; }
+}
+
+/// <summary>
+/// <para>可独立恢复的一组待回答请求。</para>
+/// <para>A set of pending interactions that can be resumed independently.</para>
+/// </summary>
+internal sealed record DurablePendingInteraction
+{
+    public DurablePendingInteraction(
+        InteractionRequest request,
+        string resumeUnitId,
+        AgwPermissionMode? permissionMode,
+        string? replyMessageId = null
+    )
+    {
+        Request = request;
+        ResumeUnitId = resumeUnitId;
+        PermissionMode = permissionMode;
+        ReplyMessageId = replyMessageId;
+    }
+
+    public InteractionRequest Request { get; init; }
+    public string ResumeUnitId { get; init; }
+    public AgwPermissionMode? PermissionMode { get; init; }
+    public string? ReplyMessageId { get; init; }
+}
+
+/// <summary>
+/// <para>已经答齐的一组可恢复请求。</para>
+/// <para>A resume unit whose interactions all have answers.</para>
+/// </summary>
+internal sealed record DurableAnsweredResumeUnit(
+    string ResumeUnitId,
+    Guid? ExecutionId,
+    IReadOnlyList<DurableResolvedInteraction> Interactions
+);
 
 internal sealed record SubmitDurableHumanResponseRequest(Guid TurnId, InteractionResponse Response);
 
@@ -9,6 +54,7 @@ internal sealed record SubmitDurableHumanResponseRequest(Guid TurnId, Interactio
 internal sealed record DurableInteractionState
 {
     public IReadOnlyList<InteractionRequest> Pending { get; init; } = [];
+    public IReadOnlyList<DurablePendingInteraction> PendingDetails { get; init; } = [];
     public IReadOnlyList<UserInputInteraction> InputCatalog { get; init; } = [];
     public IReadOnlyList<DurableResolvedInteraction> ResolvedInputs { get; init; } = [];
 }

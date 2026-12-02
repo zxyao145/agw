@@ -61,11 +61,21 @@ internal static class AgentflowMessageTransforms
             {
                 var continuationContents = message
                     .Contents.Where(content =>
-                        content is not FunctionResultContent functionResult
-                        || pendingFunctionCallIds.Contains(functionResult.CallId)
+                        content switch
+                        {
+                            FunctionResultContent functionResult => pendingFunctionCallIds.Contains(
+                                functionResult.CallId
+                            ),
+                            ToolApprovalResponseContent approval => pendingFunctionCallIds.Contains(
+                                approval.ToolCall.CallId
+                            ),
+                            _ => true,
+                        }
                     )
                     .ToList();
-                if (continuationContents.OfType<FunctionResultContent>().Any())
+                if (
+                    continuationContents.Any(content => content is FunctionResultContent or ToolApprovalResponseContent)
+                )
                 {
                     if (continuationContents.Count == message.Contents.Count)
                     {
@@ -103,8 +113,14 @@ internal static class AgentflowMessageTransforms
     /// <summary>
     /// 将节点指令作为平台生成的 system 消息添加到现有消息列表之前。
     /// </summary>
-    internal static List<ChatMessage> ApplyInstructions(IReadOnlyList<ChatMessage> messages, string? instructions)
+    internal static List<ChatMessage> ApplyInstructions(
+        IReadOnlyList<ChatMessage> messages,
+        string? instructions,
+        string? guidance = null
+    )
     {
+        if (!string.IsNullOrWhiteSpace(guidance))
+            instructions = string.IsNullOrWhiteSpace(instructions) ? guidance : $"{instructions}\n\n{guidance}";
         if (string.IsNullOrWhiteSpace(instructions))
         {
             return messages.ToList();

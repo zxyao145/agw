@@ -127,8 +127,9 @@ public sealed class BuiltInInteractionIntegrationTests
                 approval = Assert.Single(
                     response.Messages.SelectMany(message => message.Contents).OfType<ToolApprovalRequestContent>()
                 );
+                var executionId = HumanInteractionToolMetadata.Read(approval)!.Source.ExecutionId!.Value;
                 request = Assert.IsType<UserInputInteraction>(
-                    MafApprovalAdapter.CreateRequest(approval, "standalone", registry: registry)
+                    MafApprovalAdapter.CreateRequest(executionId, approval, "standalone", registry: registry)
                 );
             }
             Assert.Null(model.Result);
@@ -144,7 +145,8 @@ public sealed class BuiltInInteractionIntegrationTests
                 ExecutionTestScopes.PushInteractions(
                     ExecutionTestScopes.ResolvedChannel([new(request, answer)]),
                     new InteractionRequestRegistry(registry.Snapshot()),
-                    permissions
+                    permissions,
+                    turnId: request.Source.ExecutionId
                 )
             )
                 finalResponse = await agent.RunAsync(

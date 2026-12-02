@@ -34,6 +34,8 @@ public sealed record TurnAcceptanceWrite
 
     public Guid? InProcessCheckpointOccurrenceId { get; init; }
 
+    public AgentflowCheckpointMutation? CheckpointMutation { get; init; }
+
     /// <summary>
     /// 快照确定之后、写入 Turn 之前，在受理事务内调用，返回 extension 与 Durable 登记。
     /// Called inside the acceptance transaction after the snapshot is fixed and before the turn is written; returns the extensions and Durable registration.

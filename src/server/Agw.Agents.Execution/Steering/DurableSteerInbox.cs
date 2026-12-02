@@ -1,7 +1,10 @@
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Shared.Contracts.Coordination;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Agw.Agents.Execution.Steering;
 
@@ -15,26 +18,83 @@ internal sealed class DurableSteerInbox : ISteerInbox
 {
     private readonly IExecutionWriteGuard _guard;
     private readonly Guid _turnId;
+    private readonly Guid? _executionId;
+    private readonly int _segmentIndex;
+    private List<DurableSteerStore.DeliveredSteer>? _replay;
 
-    public DurableSteerInbox(IExecutionWriteGuard guard, Guid turnId)
+    public DurableSteerInbox(IExecutionWriteGuard guard, Guid turnId, Guid? executionId = null, int segmentIndex = 0)
     {
         ArgumentNullException.ThrowIfNull(guard);
         _guard = guard;
         _turnId = turnId;
+        _executionId = executionId;
+        _segmentIndex = segmentIndex;
     }
 
-    public async ValueTask<IReadOnlyList<SteerEntry>> TakePendingAsync(CancellationToken cancellationToken)
+    public ValueTask<IReadOnlyList<SteerEntry>> TakePendingAsync(CancellationToken cancellationToken) =>
+        TakeAsync([], closeWhenEmpty: false, cancellationToken);
+
+    internal ValueTask<IReadOnlyList<SteerEntry>> TakePendingForModelAsync(
+        IReadOnlyList<ChatMessage> messages,
+        CancellationToken cancellationToken
+    ) => TakeAsync(messages, closeWhenEmpty: false, cancellationToken);
+
+    public ValueTask<IReadOnlyList<SteerEntry>> TakePendingOrCloseAsync(CancellationToken cancellationToken) =>
+        TakeAsync([], closeWhenEmpty: true, cancellationToken);
+
+    private async ValueTask<IReadOnlyList<SteerEntry>> TakeAsync(
+        IReadOnlyList<ChatMessage> messages,
+        bool closeWhenEmpty,
+        CancellationToken cancellationToken
+    )
     {
-        var stepIndex = ExecutionScope.Current?.StepIndex ?? 0;
-        return await _guard
+        var stepIndex = (ExecutionScope.Current?.StepIndex ?? 0) + (closeWhenEmpty ? 1 : 0);
+        var (replayed, pending) = await _guard
             .RunAsync(
-                (services, token) =>
-                    services.GetRequiredService<DurableSteerStore>().TakePendingAsync(_turnId, stepIndex, token),
+                async (services, token) =>
+                {
+                    var store = services.GetRequiredService<DurableSteerStore>();
+                    _replay ??= (
+                        await store
+                            .ReadDeliveredOfSegmentAsync(_turnId, _executionId, _segmentIndex, token)
+                            .ConfigureAwait(false)
+                    ).ToList();
+                    var seen = messages
+                        .Select(message => message.MessageId)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    _replay.RemoveAll(delivered => seen.Contains(delivered.Entry.SteerId.ToString("D")));
+                    var replay = _replay.Where(item => closeWhenEmpty || item.StepIndex <= stepIndex).ToArray();
+                    var pending =
+                        closeWhenEmpty && replay.Length == 0 && _executionId is { } id
+                            ? await store
+                                .TakePendingOrCloseAsync(_turnId, id, stepIndex, _segmentIndex, token)
+                                .ConfigureAwait(false)
+                            : await store
+                                .TakePendingAsync(_turnId, _executionId, stepIndex, _segmentIndex, token)
+                                .ConfigureAwait(false);
+                    if (replay.Length > 0 || pending.Count > 0)
+                    {
+                        services
+                            .GetRequiredService<ILogger<DurableSteerInbox>>()
+                            .LogDebug(
+                                "Delivered durable steer entries for turn {TurnId}, execution {ExecutionId}, segment {SegmentIndex}: {ReplayCount} replayed and {PendingCount} newly claimed.",
+                                _turnId,
+                                _executionId,
+                                _segmentIndex,
+                                replay.Length,
+                                pending.Count
+                            );
+                    }
+                    foreach (var delivered in replay)
+                        _replay.Remove(delivered);
+                    return (replay.Select(item => item.Entry).ToArray(), pending);
+                },
                 cancellationToken
             )
             .ConfigureAwait(false);
-    }
 
-    public ValueTask<IReadOnlyList<SteerEntry>> TakePendingOrCloseAsync(CancellationToken cancellationToken) =>
-        TakePendingAsync(cancellationToken);
+        foreach (var entry in pending)
+            SteerMetrics.RecordDurableTerminal(entry, SteerTerminalOutcome.Delivered);
+        return [.. replayed, .. pending];
+    }
 }

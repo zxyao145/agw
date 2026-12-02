@@ -764,6 +764,89 @@ test("fetchInputCapabilities reads the target's capabilities once per server and
   assert.deepEqual(queries, ["0:agent-1", "0:agent-2", "1:agent-1"]);
 });
 
+test("input capability cache uses server, target, published revision and project", async () => {
+  let identityBaseUrl: string | null = null;
+  const { client, server } = await createHttpClient(
+    {
+      "GET /api/agents/input-capabilities": (request: ApiRequestRecord) => ({
+        supportsSteer: true,
+        reason: null,
+        agentflowRevision: Number(request.query.get("agentflowRevision") ?? 9),
+        agentNodes: [],
+      }),
+    },
+    () => ({ baseUrl: identityBaseUrl ?? server.baseUrl, token: "token-1" }),
+  );
+
+  await client.fetchInputCapabilities(scope, {
+    type: "agentflow",
+    id: "flow-1",
+    agentflowRevision: 5,
+  });
+  await client.fetchInputCapabilities(scope, {
+    type: "agentflow",
+    id: "flow-1",
+    agentflowRevision: 5,
+  });
+  identityBaseUrl = "https://other-server.test";
+  await client.fetchInputCapabilities(scope, {
+    type: "agentflow",
+    id: "flow-1",
+    agentflowRevision: 5,
+  });
+  identityBaseUrl = null;
+  await client.fetchInputCapabilities(scope, {
+    type: "agentflow",
+    id: "flow-1",
+    agentflowRevision: 5,
+    projectId: "project-2",
+  });
+  await client.fetchInputCapabilities(scope, {
+    type: "agentflow",
+    id: "flow-1",
+    agentflowRevision: 6,
+  });
+  await client.fetchInputCapabilities(scope, { type: "agentflow", id: "flow-1" });
+  await client.fetchInputCapabilities(scope, { type: "agentflow", id: "flow-1" });
+  await client.fetchInputCapabilities(scope, {
+    type: "agentflow",
+    id: "flow-1",
+    agentflowRevision: 9,
+  });
+
+  assert.deepEqual(
+    server.requests
+      .filter((request) => request.path === "/api/agents/input-capabilities")
+      .map((request) => [request.query.get("agentflowRevision"), request.query.get("projectId")]),
+    [
+      ["5", "project-1"],
+      ["5", "project-1"],
+      ["5", "project-2"],
+      ["6", "project-1"],
+      [null, "project-1"],
+      [null, "project-1"],
+    ],
+  );
+});
+
+test("agentflow node modes are read for each request", async () => {
+  const { client, server } = await createHttpClient({
+    "GET /api/agents/agentflow-node-modes": (request: ApiRequestRecord) => [
+      { nodePath: request.query.get("agentflowId") ?? "", mode: "plan" },
+    ],
+  });
+
+  const first = await client.getAgentflowNodeModes(scope, "flow-1");
+  const second = await client.getAgentflowNodeModes(scope, "flow-1");
+
+  assert.deepEqual(first, [{ nodePath: "flow-1", mode: "plan" }]);
+  assert.deepEqual(second, first);
+  assert.equal(
+    server.requests.filter((request) => request.path === "/api/agents/agentflow-node-modes").length,
+    2,
+  );
+});
+
 test("fetchInputCapabilities treats a server without the endpoint (404) as not supporting Steer", async () => {
   const { client, server } = await createHttpClient({});
 

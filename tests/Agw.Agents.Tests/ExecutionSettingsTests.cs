@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Commands.Setting;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Runtimes;
@@ -213,5 +214,103 @@ public class ExecutionSettingsTests
         var restored = JsonSerializer.Deserialize<DurableExecutionSettings>(JsonSerializer.Serialize(snapshot))!;
 
         Assert.True(restored.ToRuntimeSettings(Guid.CreateVersion7(), Guid.CreateVersion7()).ResultOnly);
+    }
+
+    [Fact]
+    public void NodePermissionVersion_OtherNodeChanged_Unchanged()
+    {
+        var agentflowId = Guid.CreateVersion7();
+        var nodeAAgentId = Guid.CreateVersion7();
+        var nodeBAgentId = Guid.CreateVersion7();
+        var settings = ExecutionSettings
+            .CreateDefault()
+            .WithNodePermissionModes([
+                new AgentflowNodePermissionMode(agentflowId, "a", nodeAAgentId, AgwPermissionMode.AllowSameArguments),
+                new AgentflowNodePermissionMode(agentflowId, "b", nodeBAgentId, AgwPermissionMode.AllowSameArguments),
+            ]);
+        var nodeBVersion = settings.ResolveNodePermission(agentflowId, "b", nodeBAgentId).Version;
+
+        var changedNodeA = settings.WithNodePermissionMode(
+            new AgentflowNodePermissionMode(agentflowId, "a", nodeAAgentId, AgwPermissionMode.AlwaysAsk)
+        );
+        var changedTurnMode = changedNodeA.WithPermissionMode(AgwPermissionMode.FullAccess);
+
+        Assert.Equal(nodeBVersion, changedNodeA.ResolveNodePermission(agentflowId, "b", nodeBAgentId).Version);
+        Assert.Equal(nodeBVersion, changedTurnMode.ResolveNodePermission(agentflowId, "b", nodeBAgentId).Version);
+    }
+
+    [Fact]
+    public void NodePermissionVersion_SwitchedAndReturned_Changes()
+    {
+        var agentflowId = Guid.CreateVersion7();
+        var agentId = Guid.CreateVersion7();
+        var selection = new AgentflowNodePermissionMode(
+            agentflowId,
+            "node",
+            agentId,
+            AgwPermissionMode.AllowSameArguments
+        );
+        var settings = ExecutionSettings
+            .CreateDefault()
+            .WithPermissionMode(AgwPermissionMode.FullAccess)
+            .WithNodePermissionModes([selection]);
+        var originalVersion = settings.ResolveNodePermission(agentflowId, "node", agentId).Version;
+
+        var changed = settings.WithNodePermissionMode(selection with { PermissionMode = AgwPermissionMode.AlwaysAsk });
+        var returned = changed.WithNodePermissionMode(selection);
+        var cleared = returned.WithNodePermissionMode(selection with { PermissionMode = null });
+
+        Assert.True(changed.ResolveNodePermission(agentflowId, "node", agentId).Version > originalVersion);
+        Assert.True(returned.ResolveNodePermission(agentflowId, "node", agentId).Version > originalVersion);
+        Assert.True(cleared.ResolveNodePermission(agentflowId, "node", agentId).Version > originalVersion);
+        Assert.Equal(AgwPermissionMode.FullAccess, cleared.ResolveNodePermission(agentflowId, "node", agentId).Mode);
+    }
+
+    [Fact]
+    public void ResolveNodePermission_OtherAgentflowOrAgent_UsesTurnMode()
+    {
+        var agentflowId = Guid.CreateVersion7();
+        var agentId = Guid.CreateVersion7();
+        var settings = ExecutionSettings
+            .CreateDefault()
+            .WithPermissionMode(AgwPermissionMode.FullAccess)
+            .WithNodePermissionModes([
+                new AgentflowNodePermissionMode(agentflowId, "node", agentId, AgwPermissionMode.AllowSameArguments),
+            ]);
+
+        var otherAgentflow = settings.ResolveNodePermission(Guid.CreateVersion7(), "node", agentId);
+        var otherAgent = settings.ResolveNodePermission(agentflowId, "node", Guid.CreateVersion7());
+
+        Assert.Equal(AgwPermissionMode.FullAccess, otherAgentflow.Mode);
+        Assert.Equal(settings.PermissionModeVersion, otherAgentflow.Version);
+        Assert.Equal(AgwPermissionMode.FullAccess, otherAgent.Mode);
+        Assert.Equal(settings.PermissionModeVersion, otherAgent.Version);
+    }
+
+    [Fact]
+    public void DurableManifest_NodePermissionModes_RoundTrip()
+    {
+        var agentflowId = Guid.CreateVersion7();
+        var firstAgentId = Guid.CreateVersion7();
+        var secondAgentId = Guid.CreateVersion7();
+        var settings = ExecutionSettings
+            .CreateDefault()
+            .WithPermissionMode(AgwPermissionMode.FullAccess)
+            .WithNodePermissionModes([
+                new AgentflowNodePermissionMode(agentflowId, "review", firstAgentId, AgwPermissionMode.AlwaysAsk),
+                new AgentflowNodePermissionMode(
+                    agentflowId,
+                    "coding",
+                    secondAgentId,
+                    AgwPermissionMode.AllowSameArguments
+                ),
+            ]);
+        var snapshot = DurableExecutionMapper.FromSettings(settings);
+
+        var restored = JsonSerializer.Deserialize<DurableExecutionSettings>(JsonSerializer.Serialize(snapshot))!;
+        var runtimeSettings = restored.ToRuntimeSettings(Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        Assert.Equal(settings.NodePermissionModes, runtimeSettings.NodePermissionModes);
+        Assert.Equal(settings.PermissionModeVersion, runtimeSettings.PermissionModeVersion);
     }
 }

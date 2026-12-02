@@ -41,18 +41,23 @@ internal static class AgentflowTodoMessages
         ChatMessage snapshot,
         string runId,
         AgentflowTodoSource source
+    ) => CreateUpdatedFromToolSnapshot(snapshot.AdditionalProperties, runId, source);
+
+    public static AgwMessage? CreateUpdatedFromToolSnapshot(
+        AdditionalPropertiesDictionary? properties,
+        string runId,
+        AgentflowTodoSource source
     )
     {
         if (
             !string.Equals(
-                AgwMessageClassifier.GetMessageType(snapshot.AdditionalProperties),
+                AgwMessageClassifier.GetMessageType(properties),
                 AgwMessageTypes.ToolTodoSnapshot,
                 StringComparison.Ordinal
             )
         )
             return null;
 
-        var properties = snapshot.AdditionalProperties;
         if (
             properties?.TryGetValue("sidebarItems", out var sidebarItems) != true
             && properties?.TryGetValue("items", out sidebarItems) != true

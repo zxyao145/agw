@@ -24,7 +24,8 @@ export const ChatScreen = React.forwardRef<NativeConversationHistoryHandle>(
           workspace.selectedTarget?.type === "agent" ? workspace.selectedTarget.id : null
         }
         agentResultFormats={workspace.agents}
-        pendingInteraction={workspace.pendingInteraction}
+        pendingInteractions={workspace.pendingInteractions}
+        secretQuestionsByCallId={workspace.secretQuestionsByCallId}
         checkpointAvailability={workspace.checkpointAvailability}
         loading={workspace.isChatLoading}
         reconnectState={workspace.reconnectState}

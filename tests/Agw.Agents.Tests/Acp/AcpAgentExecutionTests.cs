@@ -7,8 +7,10 @@ using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agents.Runtime;
+using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.ExternalAgents.Acp;
 using Agw.Projects.Application.History;
+using Agw.Projects.Contracts.Execution;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
@@ -438,7 +440,7 @@ public sealed class AcpAgentExecutionTests
     }
 
     [Fact]
-    public async Task RunTurn_AgentflowNode_CreatesSessionPerInvocation()
+    public async Task RunTurn_AgentflowNode_ReusesRunningProcessAndSession()
     {
         using var user = EnterUser();
         await using var agent = await ScenarioAsync(
@@ -503,12 +505,14 @@ public sealed class AcpAgentExecutionTests
             await agent.WaitIdleAsync();
             await agent.AssertCompletedAsync(id);
         }
-        Assert.Equal(2, agent.Requests("session/new").Count);
+        Assert.Single(agent.Events("start"));
+        Assert.Single(agent.Requests("session/new"));
+        var prompts = agent.Requests("session/prompt");
+        Assert.Equal(2, prompts.Count);
         Assert.Equal(
-            2,
-            agent.Requests("session/prompt").Select(r => r.GetProperty("sessionId").GetString()).Distinct().Count()
+            Assert.Single(prompts.Select(request => request.GetProperty("sessionId").GetString()).Distinct()),
+            await agent.ReadProviderSessionIdAsync()
         );
-        Assert.Null(await agent.ReadProviderSessionIdAsync());
     }
 
     [Fact]
@@ -717,23 +721,27 @@ public sealed class AcpAgentExecutionTests
         JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web);
 
     [Fact]
-    public async Task RunTurn_NonStreamingNode_AggregatesResult()
+    public async Task RunAsync_NonStreamingNodeRuntime_AggregatesResult()
     {
         using var user = EnterUser();
         await using var agent = await ScenarioAsync(new { turns = new[] { Turn(Text("node "), Text("answer")) } });
         var factory = agent.Runtime.Services.GetRequiredService<AgentRuntimeFactory>();
-        var node = await factory.CreateAgentflowNodeAgentAsync(
+        var runtime = await factory.CreateRuntimeAsync(
             agent.Runtime.AgentId,
-            agent.Runtime.ProjectId,
-            agent.Runtime.ConversationId,
-            null,
-            true,
-            Ct
+            new AgentExecutionTask
+            {
+                ProjectId = agent.Runtime.ProjectId,
+                ProjectConversationId = agent.Runtime.ConversationId,
+                ContextId = ExternalAgentHarness.ContextId,
+            },
+            new ExecutionSettings(agent.Runtime.ProjectId, agent.Runtime.ConversationId),
+            Ct,
+            new AgentflowNodeSessionKey(Guid.CreateVersion7(), "acp", "ACP")
         );
-        Assert.NotNull(node);
-        await using var resource = Assert.IsAssignableFrom<IAsyncDisposable>(node.Agent);
-        var session = await node.Agent.CreateSessionAsync(Ct);
-        var result = await node.Agent.RunAsync("node input", session, cancellationToken: Ct);
+        await using var node = Assert.IsType<AgentRuntime>(runtime);
+
+        var result = await node.Agent.RunAsync("node input", node.Session, cancellationToken: Ct);
+
         Assert.Contains(result.Messages, m => m.Text == "node answer");
     }
 }

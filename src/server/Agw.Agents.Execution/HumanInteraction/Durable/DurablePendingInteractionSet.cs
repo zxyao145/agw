@@ -16,8 +16,11 @@ internal sealed class DurablePendingInteractionSet : PendingInteractionSet
         _entries = new InMemoryPendingInteractionSet(permissionMode, snapshot);
     }
 
-    public override ValueTask<bool> RegisterBatchAsync(InteractionBatch batch, CancellationToken cancellationToken) =>
-        _entries.RegisterBatchAsync(batch, cancellationToken);
+    public override ValueTask<bool> RegisterBatchAsync(
+        InteractionBatch batch,
+        AgwPermissionMode? permissionMode,
+        CancellationToken cancellationToken
+    ) => _entries.RegisterBatchAsync(batch, permissionMode, cancellationToken);
 
     public override ValueTask<InteractionResolveResult?> TryResolveAsync(
         InteractionResponse response,

@@ -1,11 +1,17 @@
 import {
+  getActiveReplyRequest,
+  getReplyMessage,
+  getSuggestionTrigger,
+  isReplyRequest,
   replaceSuggestion,
   resolveInputSuggestions,
+  searchCommand,
   toFileSuggestions,
+  type PendingReplyInteraction,
   type SuggestionItem,
 } from "@agw/chat-core";
 import { listQuickPrompts, type QuickPrompt } from "@agw/api";
-import type { PermissionMode } from "@agw/execution-core";
+import { PERMISSION_LABELS as permissionLabels, type PermissionMode } from "@agw/execution-core";
 import { Image as ExpoImage } from "expo-image";
 import {
   ArrowDown,
@@ -37,7 +43,13 @@ import {
 
 import { groupChatTargets } from "./chat-targets";
 import { IconButton } from "./icon-button";
-import { useNativeChat, useNativeComposer } from "./native-chat-provider";
+import {
+  useNativeChat,
+  useNativeComposer,
+  type NativeAgentSuggestionGroup,
+} from "./native-chat-provider";
+
+type NativeComposerSuggestion = SuggestionItem & { receiverName?: string };
 
 const colors = {
   background: "#FFFFFF",
@@ -62,12 +74,6 @@ const typography = {
   semibold: "Inter_600SemiBold",
 } as const;
 
-const permissionLabels: Record<PermissionMode, string> = {
-  fullAccess: "Full access",
-  alwaysAsk: "Always ask",
-  allowSameArguments: "Allow same arguments",
-};
-
 export function NativeChatComposer({
   safeBottom,
   onScrollToBottom,
@@ -80,60 +86,81 @@ export function NativeChatComposer({
   const workspace = useNativeChat();
   const composer = useNativeComposer();
   const [targetPickerOpen, setTargetPickerOpen] = React.useState(false);
+  const [replyTargetPickerOpen, setReplyTargetPickerOpen] = React.useState(false);
   const [permissionPickerOpen, setPermissionPickerOpen] = React.useState(false);
   const [addPanelOpen, setAddPanelOpen] = React.useState(false);
-  const [suggestions, setSuggestions] = React.useState<SuggestionItem[]>([]);
+  const [suggestions, setSuggestions] = React.useState<NativeComposerSuggestion[]>([]);
   const [caretIndex, setCaretIndex] = React.useState(0);
   const [selectionOverride, setSelectionOverride] = React.useState<
     { start: number; end: number } | undefined
   >();
   const inputRef = React.useRef<TextInput>(null);
   const suggestionRequestRef = React.useRef(0);
-  const canSend = Boolean(
+  const replyRequests = workspace.pendingInteractions.filter(isReplyRequest);
+  const activeReplyRequest = getActiveReplyRequest(
+    replyRequests,
+    workspace.activeReplyInteractionId,
+  );
+  const replyTargetName =
+    activeReplyRequest?.source.nodeName ??
+    (workspace.selectedTarget?.type === "agent" ? workspace.selectedTarget.label : "Agent");
+  const replyMessage = getReplyMessage(activeReplyRequest);
+  const replyMode = workspace.isExecuting && activeReplyRequest !== null;
+  const conversationReady = Boolean(
     workspace.selectedProjectId &&
     workspace.selectedTarget &&
     (!workspace.selectedConversationId ||
-      workspace.readyConversationId === workspace.selectedConversationId) &&
-    (composer.text.trim() || composer.attachments.length > 0),
+      workspace.readyConversationId === workspace.selectedConversationId),
   );
+  const hasDraft = Boolean(composer.text.trim() || composer.attachments.length > 0);
+  const canSend = Boolean(conversationReady && hasDraft && (replyMode || !workspace.isExecuting));
 
   React.useEffect(() => {
     const requestId = suggestionRequestRef.current + 1;
     suggestionRequestRef.current = requestId;
 
-    if (workspace.isExecuting) {
+    if (workspace.isExecuting && !replyMode) {
       setSuggestions([]);
       return;
     }
 
-    const result = resolveInputSuggestions(
-      composer.text,
-      caretIndex,
-      workspace.commandSource,
-      async (keyword) => {
-        if (!workspace.selectedProjectId || !workspace.filesService) {
-          return [];
-        }
+    const trigger = getSuggestionTrigger(composer.text, caretIndex);
+    const result: NativeComposerSuggestion[] | Promise<NativeComposerSuggestion[]> =
+      trigger?.type === "command" && workspace.agentSuggestionGroups.length > 1
+        ? workspace.agentSuggestionGroups.flatMap((group) =>
+            searchCommand(trigger.query, group.commandSource).map((suggestion) => ({
+              ...suggestion,
+              receiverName: group.nodeName ?? "Agent",
+            })),
+          )
+        : resolveInputSuggestions(
+            composer.text,
+            caretIndex,
+            workspace.commandSource,
+            async (keyword) => {
+              if (!workspace.selectedProjectId || !workspace.filesService) {
+                return [];
+              }
 
-        const directoryIds = [
-          null,
-          ...(workspace.selectedProject?.additionalDirectories ?? []).map(
-            (directory) => directory.id,
-          ),
-        ];
-        const response = await workspace.filesService.searchFilesInDirectories(
-          workspace.selectedProjectId,
-          "",
-          keyword,
-          true,
-          directoryIds,
-        );
-        return toFileSuggestions(
-          response.results,
-          directoryIds.every((id) => id === null),
-        );
-      },
-    );
+              const directoryIds = [
+                null,
+                ...(workspace.selectedProject?.additionalDirectories ?? []).map(
+                  (directory) => directory.id,
+                ),
+              ];
+              const response = await workspace.filesService.searchFilesInDirectories(
+                workspace.selectedProjectId,
+                "",
+                keyword,
+                true,
+                directoryIds,
+              );
+              return toFileSuggestions(
+                response.results,
+                directoryIds.every((id) => id === null),
+              );
+            },
+          );
 
     if (result instanceof Promise) {
       setSuggestions([]);
@@ -155,7 +182,9 @@ export function NativeChatComposer({
   }, [
     caretIndex,
     composer.text,
+    replyMode,
     workspace.commandSource,
+    workspace.agentSuggestionGroups,
     workspace.filesService,
     workspace.isExecuting,
     workspace.selectedProjectId,
@@ -218,7 +247,7 @@ export function NativeChatComposer({
             icon={ImagePlus}
             label="Attach images"
             divided={false}
-            disabled={workspace.isExecuting}
+            disabled={workspace.isExecuting && !replyMode}
             onPress={() => void composer.pickImages()}
           />
           <UtilityButton
@@ -239,6 +268,26 @@ export function NativeChatComposer({
       <View style={styles.inputStack}>
         <ComposerSuggestions suggestions={suggestions} onSelect={handleSuggestionSelect} />
         <View style={styles.inputCard}>
+          {replyMode ? (
+            <View style={styles.replyContext}>
+              {replyRequests.length > 1 ? (
+                <Pressable
+                  accessibilityLabel="Reply target"
+                  accessibilityRole="button"
+                  onPress={() => setReplyTargetPickerOpen(true)}
+                  style={({ pressed }) => [styles.replyTarget, pressed && styles.utilityPressed]}
+                >
+                  <Text numberOfLines={1} style={styles.replyTargetText}>
+                    Reply to {replyTargetName}
+                  </Text>
+                  <ChevronDown color={colors.subtle} size={15} />
+                </Pressable>
+              ) : (
+                <Text style={styles.replyTargetText}>Reply to {replyTargetName}</Text>
+              )}
+              {replyMessage ? <Text style={styles.replyMessage}>{replyMessage}</Text> : null}
+            </View>
+          ) : null}
           {composer.attachments.length ? (
             <ScrollView
               horizontal
@@ -254,7 +303,7 @@ export function NativeChatComposer({
                   />
                   <Pressable
                     accessibilityLabel={`Remove ${attachment.name}`}
-                    disabled={workspace.isExecuting}
+                    disabled={workspace.isExecuting && !replyMode}
                     onPress={() => composer.removeAttachment(attachment.id)}
                     style={({ pressed }) => [styles.removeAttachment, pressed && styles.pressed]}
                   >
@@ -269,8 +318,8 @@ export function NativeChatComposer({
             ref={inputRef}
             accessibilityLabel="Message"
             multiline
-            editable={!workspace.isExecuting}
-            placeholder="Type your message..."
+            editable={!workspace.isExecuting || replyMode}
+            placeholder={replyMode ? `Reply to ${replyTargetName}...` : "Type your message..."}
             placeholderTextColor={colors.subtle}
             value={composer.text}
             selection={selectionOverride}
@@ -284,7 +333,7 @@ export function NativeChatComposer({
               <Pressable
                 accessibilityLabel="Add"
                 accessibilityRole="button"
-                disabled={workspace.isExecuting}
+                disabled={workspace.isExecuting && !replyMode}
                 onPress={() => setAddPanelOpen(true)}
                 style={({ pressed }) => [styles.addButton, pressed && styles.utilityPressed]}
               >
@@ -314,22 +363,47 @@ export function NativeChatComposer({
               </Pressable>
             </View>
 
+            {replyMode ? (
+              <IconButton
+                icon={Square}
+                label="Stop generating"
+                color={colors.danger}
+                onPress={workspace.stopExecution}
+                style={styles.utilityButton}
+              />
+            ) : null}
             <Pressable
-              accessibilityLabel={workspace.isExecuting ? "Stop generating" : "Send message"}
+              accessibilityLabel={
+                replyMode
+                  ? `Reply ${replyTargetName}`
+                  : workspace.isExecuting
+                    ? "Stop generating"
+                    : "Send message"
+              }
               accessibilityRole="button"
               disabled={
-                workspace.isExecuting ? false : !canSend || Boolean(workspace.permissionUnavailable)
+                workspace.isExecuting
+                  ? replyMode
+                    ? !canSend
+                    : false
+                  : !canSend || Boolean(workspace.permissionUnavailable)
               }
-              onPress={
-                workspace.isExecuting ? workspace.stopExecution : () => void composer.submit()
-              }
+              onPress={() => {
+                if (replyMode && activeReplyRequest) {
+                  void composer.submit(activeReplyRequest.interactionId);
+                } else if (workspace.isExecuting) {
+                  workspace.stopExecution();
+                } else {
+                  void composer.submit();
+                }
+              }}
               style={({ pressed }) => [
                 styles.sendButton,
-                !workspace.isExecuting && !canSend && styles.sendDisabled,
+                (replyMode || !workspace.isExecuting) && !canSend && styles.sendDisabled,
                 pressed && styles.pressed,
               ]}
             >
-              {workspace.isExecuting ? (
+              {workspace.isExecuting && !replyMode ? (
                 <Square color={colors.white} fill={colors.white} size={16} />
               ) : (
                 <ArrowUp color={colors.white} size={24} strokeWidth={2.2} />
@@ -341,6 +415,13 @@ export function NativeChatComposer({
 
       {composer.error ? <Text style={styles.error}>{composer.error}</Text> : null}
       <TargetPicker open={targetPickerOpen} onClose={() => setTargetPickerOpen(false)} />
+      <ReplyTargetPicker
+        open={replyTargetPickerOpen}
+        requests={replyRequests}
+        selectedInteractionId={activeReplyRequest?.interactionId ?? null}
+        onSelect={workspace.setActiveReplyInteractionId}
+        onClose={() => setReplyTargetPickerOpen(false)}
+      />
       <PermissionPicker
         open={permissionPickerOpen}
         onClose={() => setPermissionPickerOpen(false)}
@@ -361,7 +442,7 @@ function ComposerSuggestions({
   suggestions,
   onSelect,
 }: {
-  suggestions: SuggestionItem[];
+  suggestions: NativeComposerSuggestion[];
   onSelect(suggestion: SuggestionItem): void;
 }): React.JSX.Element | null {
   if (suggestions.length === 0) return null;
@@ -375,27 +456,34 @@ function ComposerSuggestions({
         showsVerticalScrollIndicator={false}
       >
         {suggestions.map((suggestion, index) => (
-          <Pressable
-            key={`${suggestion.kind ?? "file"}:${suggestion.text}:${index}`}
-            accessibilityLabel={`Use suggestion ${suggestion.text}`}
-            accessibilityRole="button"
-            onPress={() => onSelect(suggestion)}
-            style={({ pressed }) => [styles.suggestionRow, pressed && styles.utilityPressed]}
+          <React.Fragment
+            key={`${suggestion.receiverName ?? ""}:${suggestion.kind ?? "file"}:${suggestion.text}:${index}`}
           >
-            <View style={styles.suggestionHeader}>
-              <Text numberOfLines={1} style={styles.suggestionText}>
-                {suggestion.text}
-              </Text>
-              {suggestion.kind ? (
-                <Text style={styles.suggestionKind}>{suggestion.kind}</Text>
-              ) : null}
-            </View>
-            {suggestion.description ? (
-              <Text numberOfLines={2} style={styles.suggestionDescription}>
-                {suggestion.description}
-              </Text>
+            {suggestion.receiverName &&
+            suggestions[index - 1]?.receiverName !== suggestion.receiverName ? (
+              <Text style={styles.suggestionGroupTitle}>{suggestion.receiverName}</Text>
             ) : null}
-          </Pressable>
+            <Pressable
+              accessibilityLabel={`Use suggestion ${suggestion.text}`}
+              accessibilityRole="button"
+              onPress={() => onSelect(suggestion)}
+              style={({ pressed }) => [styles.suggestionRow, pressed && styles.utilityPressed]}
+            >
+              <View style={styles.suggestionHeader}>
+                <Text numberOfLines={1} style={styles.suggestionText}>
+                  {suggestion.text}
+                </Text>
+                {suggestion.kind ? (
+                  <Text style={styles.suggestionKind}>{suggestion.kind}</Text>
+                ) : null}
+              </View>
+              {suggestion.description ? (
+                <Text numberOfLines={2} style={styles.suggestionDescription}>
+                  {suggestion.description}
+                </Text>
+              ) : null}
+            </Pressable>
+          </React.Fragment>
         ))}
       </ScrollView>
     </View>
@@ -451,7 +539,18 @@ function AddPanel({
       suggestion.text !== "/mode_get" &&
       suggestion.text !== "/mode_set",
   );
-  const hasActions = workspace.supportsAgentMode || skills.length > 0 || tools.length > 0;
+  const hasSuggestionActions = workspace.agentSuggestionGroups.some(
+    (group) =>
+      group.suggestions.some((suggestion) => suggestion.kind === "skill") ||
+      group.suggestions.some(
+        (suggestion) =>
+          suggestion.kind === "tool" &&
+          suggestion.text !== "/mode_get" &&
+          suggestion.text !== "/mode_set",
+      ),
+  );
+  const hasActions =
+    workspace.supportsAgentMode || hasSuggestionActions || workspace.agentNodes.length > 0;
 
   const selectCommand = (command: string) => {
     composer.selectQuickText(command);
@@ -492,7 +591,19 @@ function AddPanel({
               />
             ) : null}
 
-            {!workspace.isSuggestionsLoading && skills.length > 0 ? (
+            {!workspace.isSuggestionsLoading && workspace.selectedTarget?.type === "agentflow" ? (
+              <AgentflowNodeSettings />
+            ) : null}
+
+            {!workspace.isSuggestionsLoading && workspace.agentSuggestionGroups.length > 1 ? (
+              workspace.agentSuggestionGroups.map((group, index) => (
+                <SuggestionReceiverGroup
+                  key={`${group.nodeName ?? "Agent"}:${index}`}
+                  group={group}
+                  onSelect={selectCommand}
+                />
+              ))
+            ) : !workspace.isSuggestionsLoading && skills.length > 0 ? (
               <CapabilityGroup
                 label="Skills"
                 icon={Sparkles}
@@ -501,7 +612,9 @@ function AddPanel({
               />
             ) : null}
 
-            {!workspace.isSuggestionsLoading && tools.length > 0 ? (
+            {!workspace.isSuggestionsLoading &&
+            workspace.agentSuggestionGroups.length <= 1 &&
+            tools.length > 0 ? (
               <CapabilityGroup label="Tools" icon={Wrench} items={tools} onSelect={selectCommand} />
             ) : null}
 
@@ -525,7 +638,7 @@ function CapabilityGroup({
   items,
   onSelect,
 }: {
-  label: "Skills" | "Tools";
+  label: string;
   icon: LucideIcon;
   items: ReturnType<typeof useNativeChat>["agentSuggestions"];
   onSelect(command: string): void;
@@ -542,6 +655,200 @@ function CapabilityGroup({
           onPress={() => onSelect(item.text)}
         />
       ))}
+    </View>
+  );
+}
+
+function SuggestionReceiverGroup({
+  group,
+  onSelect,
+}: {
+  group: NativeAgentSuggestionGroup;
+  onSelect(command: string): void;
+}): React.JSX.Element | null {
+  const skills = group.suggestions.filter((suggestion) => suggestion.kind === "skill");
+  const tools = group.suggestions.filter(
+    (suggestion) =>
+      suggestion.kind === "tool" &&
+      suggestion.text !== "/mode_get" &&
+      suggestion.text !== "/mode_set",
+  );
+  if (skills.length === 0 && tools.length === 0) return null;
+  return (
+    <View style={styles.capabilityReceiverGroup}>
+      <Text style={styles.capabilityReceiverName}>{group.nodeName ?? "Agent"}</Text>
+      {skills.length > 0 ? (
+        <CapabilityGroup label="Skills" icon={Sparkles} items={skills} onSelect={onSelect} />
+      ) : null}
+      {tools.length > 0 ? (
+        <CapabilityGroup label="Tools" icon={Wrench} items={tools} onSelect={onSelect} />
+      ) : null}
+    </View>
+  );
+}
+
+function AgentflowNodeSettings(): React.JSX.Element | null {
+  const workspace = useNativeChat();
+  const [openModePath, setOpenModePath] = React.useState<string | null>(null);
+  const [openPermissionPath, setOpenPermissionPath] = React.useState<string | null>(null);
+  const nodes = workspace.agentNodes;
+  if (nodes.length === 0) return null;
+
+  return (
+    <View style={styles.nodeSettings}>
+      <Text style={styles.capabilityLabel}>Node settings</Text>
+      {nodes.map((node) => {
+        const nodeMode = workspace.nodeModes.find(
+          (mode) =>
+            mode.agentflowId === workspace.selectedTarget?.id && mode.nodePath === node.nodePath,
+        );
+        const mode = nodeMode?.mode ?? (node.defaultMode === "plan" ? "plan" : "execute");
+        const selectedPermission = workspace.nodePermissionModes.find(
+          (permission) =>
+            permission.agentflowId === workspace.selectedTarget?.id &&
+            permission.nodePath === node.nodePath &&
+            permission.agentId === node.agentId,
+        );
+        const permissionModes = node.supportedPermissionModes ?? [];
+        const permissionSummary = selectedPermission
+          ? permissionLabels[selectedPermission.permissionMode]
+          : `Follow Turn · ${permissionLabels[workspace.permissionMode]}`;
+        return (
+          <View key={`${node.nodePath}:${node.agentId}`} style={styles.nodeSetting}>
+            <Text style={styles.nodeSettingName}>{node.nodeName}</Text>
+            {node.supportsMode ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Node mode for ${node.nodeName}`}
+                  accessibilityState={{ expanded: openModePath === node.nodePath }}
+                  onPress={() =>
+                    setOpenModePath((current) => (current === node.nodePath ? null : node.nodePath))
+                  }
+                  style={({ pressed }) => [styles.nodeSettingRow, pressed && styles.utilityPressed]}
+                >
+                  <Lightbulb color={colors.muted} size={18} />
+                  <Text style={styles.nodeSettingText}>
+                    Node mode · {mode === "plan" ? "Plan" : "Execute"}
+                    {nodeMode?.pending ? " · Next execution" : ""}
+                  </Text>
+                  <ChevronDown color={colors.subtle} size={15} />
+                </Pressable>
+                {openModePath === node.nodePath ? (
+                  <View style={styles.nodeSettingOptions}>
+                    {(["plan", "execute"] as const).map((nextMode) => (
+                      <Pressable
+                        key={nextMode}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: mode === nextMode }}
+                        onPress={() => {
+                          workspace.setNodeMode(node.nodePath, node.agentId, nextMode);
+                          setOpenModePath(null);
+                        }}
+                        style={({ pressed }) => [
+                          styles.nodeSettingOption,
+                          pressed && styles.utilityPressed,
+                        ]}
+                      >
+                        <Text style={styles.nodeSettingText}>
+                          {nextMode === "plan" ? "Plan" : "Execute"}
+                        </Text>
+                        {mode === nextMode ? <View style={styles.selectedDot} /> : null}
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+              </>
+            ) : null}
+            {permissionModes.length === 1 ? (
+              <View style={styles.nodeSettingReadOnly}>
+                <ShieldAlert color={colors.muted} size={18} />
+                <View style={styles.nodeSettingCopy}>
+                  <Text style={styles.nodeSettingText}>
+                    Tool permission · {permissionLabels[permissionModes[0]!]}
+                  </Text>
+                  {node.reason ? <Text style={styles.nodeSettingReason}>{node.reason}</Text> : null}
+                </View>
+              </View>
+            ) : permissionModes.length > 1 ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Node tool permission for ${node.nodeName}`}
+                  accessibilityState={{ expanded: openPermissionPath === node.nodePath }}
+                  onPress={() =>
+                    setOpenPermissionPath((current) =>
+                      current === node.nodePath ? null : node.nodePath,
+                    )
+                  }
+                  style={({ pressed }) => [styles.nodeSettingRow, pressed && styles.utilityPressed]}
+                >
+                  <ShieldAlert color={colors.muted} size={18} />
+                  <Text numberOfLines={2} style={styles.nodeSettingText}>
+                    Tool permission · {permissionSummary}
+                  </Text>
+                  <ChevronDown color={colors.subtle} size={15} />
+                </Pressable>
+                {openPermissionPath === node.nodePath ? (
+                  <View style={styles.nodeSettingOptions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: selectedPermission === undefined }}
+                      onPress={() => {
+                        workspace.setNodePermissionMode(node.nodePath, node.agentId, null);
+                        setOpenPermissionPath(null);
+                      }}
+                      style={({ pressed }) => [
+                        styles.nodeSettingOption,
+                        pressed && styles.utilityPressed,
+                      ]}
+                    >
+                      <Text style={styles.nodeSettingText}>
+                        Follow Turn · {permissionLabels[workspace.permissionMode]}
+                      </Text>
+                      {selectedPermission === undefined ? (
+                        <View style={styles.selectedDot} />
+                      ) : null}
+                    </Pressable>
+                    {permissionModes.map((nextPermissionMode) => (
+                      <Pressable
+                        key={nextPermissionMode}
+                        accessibilityRole="button"
+                        accessibilityState={{
+                          selected: selectedPermission?.permissionMode === nextPermissionMode,
+                        }}
+                        onPress={() => {
+                          workspace.setNodePermissionMode(
+                            node.nodePath,
+                            node.agentId,
+                            nextPermissionMode,
+                          );
+                          setOpenPermissionPath(null);
+                        }}
+                        style={({ pressed }) => [
+                          styles.nodeSettingOption,
+                          pressed && styles.utilityPressed,
+                        ]}
+                      >
+                        <Text style={styles.nodeSettingText}>
+                          {permissionLabels[nextPermissionMode]}
+                        </Text>
+                        {selectedPermission?.permissionMode === nextPermissionMode ? (
+                          <View style={styles.selectedDot} />
+                        ) : null}
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+              </>
+            ) : (
+              <Text style={styles.nodeSettingReason}>
+                {node.reason ?? "No tool permissions available."}
+              </Text>
+            )}
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -622,6 +929,57 @@ function TargetPicker({ open, onClose }: { open: boolean; onClose(): void }): Re
               </View>
             ))}
           </ScrollView>
+        </View>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function ReplyTargetPicker({
+  open,
+  requests,
+  selectedInteractionId,
+  onSelect,
+  onClose,
+}: {
+  open: boolean;
+  requests: PendingReplyInteraction[];
+  selectedInteractionId: string | null;
+  onSelect(interactionId: string): void;
+  onClose(): void;
+}): React.JSX.Element {
+  const workspace = useNativeChat();
+  return (
+    <Modal animationType="slide" transparent visible={open} onRequestClose={onClose}>
+      <Pressable style={styles.modalBackdrop} onPress={onClose}>
+        <View style={styles.sheet}>
+          <Text style={styles.sheetTitle}>Reply target</Text>
+          {requests.map((request) => {
+            const label =
+              request.source.nodeName ??
+              (workspace.selectedTarget?.type === "agent"
+                ? workspace.selectedTarget.label
+                : "Agent");
+            return (
+              <Pressable
+                key={request.interactionId}
+                accessibilityRole="button"
+                accessibilityState={{ selected: request.interactionId === selectedInteractionId }}
+                onPress={() => {
+                  onSelect(request.interactionId);
+                  onClose();
+                }}
+                style={styles.option}
+              >
+                <Text numberOfLines={1} style={styles.optionTitle}>
+                  {label}
+                </Text>
+                {request.interactionId === selectedInteractionId ? (
+                  <View style={styles.selectedDot} />
+                ) : null}
+              </Pressable>
+            );
+          })}
         </View>
       </Pressable>
     </Modal>
@@ -818,6 +1176,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     textTransform: "uppercase",
   },
+  suggestionGroupTitle: {
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 3,
+    color: colors.primary,
+    fontFamily: typography.semibold,
+    fontSize: 12,
+  },
   suggestionRow: {
     minHeight: 48,
     paddingHorizontal: 9,
@@ -870,6 +1236,34 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 5,
     elevation: 3,
+  },
+  replyContext: {
+    marginBottom: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: colors.surface,
+    gap: 4,
+  },
+  replyTarget: {
+    minHeight: 44,
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+  },
+  replyTargetText: {
+    color: colors.primary,
+    fontFamily: typography.medium,
+    fontSize: 13,
+  },
+  replyMessage: {
+    color: colors.ink,
+    fontFamily: typography.regular,
+    fontSize: 13,
+    lineHeight: 18,
   },
   attachments: { gap: 8, paddingBottom: 8, paddingRight: 6 },
   attachment: { width: 72, height: 72, borderRadius: 12, overflow: "visible" },
@@ -1055,6 +1449,80 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
+  },
+  capabilityReceiverGroup: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  capabilityReceiverName: {
+    paddingHorizontal: 10,
+    paddingBottom: 4,
+    color: colors.primary,
+    fontFamily: typography.semibold,
+    fontSize: 14,
+  },
+  nodeSettings: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  nodeSetting: {
+    paddingVertical: 5,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  nodeSettingName: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    color: colors.ink,
+    fontFamily: typography.semibold,
+    fontSize: 14,
+  },
+  nodeSettingRow: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 12,
+  },
+  nodeSettingReadOnly: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  nodeSettingCopy: { flex: 1, minWidth: 0 },
+  nodeSettingText: {
+    flex: 1,
+    color: colors.muted,
+    fontFamily: typography.medium,
+    fontSize: 13,
+  },
+  nodeSettingReason: {
+    paddingHorizontal: 10,
+    paddingBottom: 7,
+    color: colors.subtle,
+    fontFamily: typography.regular,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  nodeSettingOptions: {
+    marginLeft: 28,
+    borderLeftWidth: 2,
+    borderColor: colors.primarySoft,
+  },
+  nodeSettingOption: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 10,
   },
   capabilityLabel: {
     paddingHorizontal: 10,

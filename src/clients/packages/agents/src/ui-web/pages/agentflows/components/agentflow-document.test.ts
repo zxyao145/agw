@@ -51,15 +51,16 @@ test("createEditorDocument keeps node order, positions and members", () => {
               memberId: "manager",
               kind: "agent",
               relateId: null,
-              name: "Manager",
+              name: "Member",
               instructions: null,
-              isManager: true,
             },
           ],
           maxRounds: 3,
           maxStalls: 2,
           maxResets: 1,
           requirePlanSignoff: false,
+          managerModelProviderId: "model-1",
+          managerInstructions: "Coordinate the team",
         },
       ],
       edges: [],
@@ -74,6 +75,11 @@ test("createEditorDocument keeps node order, positions and members", () => {
   assert.deepEqual(document.nodes[1].position, { x: 300, y: 160 });
   const team = document.nodes[1];
   assert.equal(team.kind === "magenticBlock" ? team.members[0]?.memberId : undefined, "manager");
+  assert.equal(team.kind === "magenticBlock" ? team.managerModelProviderId : undefined, "model-1");
+  assert.equal(
+    team.kind === "magenticBlock" ? team.managerInstructions : undefined,
+    "Coordinate the team",
+  );
 });
 
 test("replacing a revision graph keeps the current name and description", () => {
@@ -128,7 +134,7 @@ test("a new Human Gate has the choice strategy and one choice named Continue", (
   );
 });
 
-test("the first member of a Magentic Team is the manager", () => {
+test("a new Magentic Team stores manager configuration on the block", () => {
   const team = createNode("magenticBlock", { x: 0, y: 0 });
   const withMember = addMember({ ...createEmptyDocument(), nodes: [team] }, team.nodeId, {
     kind: "agent",
@@ -138,11 +144,16 @@ test("the first member of a Magentic Team is the manager", () => {
 
   assert.equal(withMember.nodes[0].kind, "magenticBlock");
   if (withMember.nodes[0].kind !== "magenticBlock") assert.fail("Expected a Magentic Team");
-  assert.equal(withMember.nodes[0].members[0].isManager, true);
+  assert.equal(withMember.nodes[0].managerModelProviderId, null);
+  assert.equal(withMember.nodes[0].managerInstructions, null);
+  assert.equal(withMember.nodes[0].members[0].name, "Agent");
 });
 
-test("removing the manager makes the first member the manager", () => {
+test("removing a Magentic participant keeps the block manager configuration", () => {
   const team = createNode("magenticBlock", { x: 0, y: 0 });
+  if (team.kind !== "magenticBlock") assert.fail("Expected a Magentic Team");
+  team.managerModelProviderId = "model-1";
+  team.managerInstructions = "Coordinate the team";
   let document = addMember({ ...createEmptyDocument(), nodes: [team] }, team.nodeId, {
     kind: "agent",
     relateId: "agent-1",
@@ -160,7 +171,8 @@ test("removing the manager makes the first member the manager", () => {
   assert.equal(remaining.nodes[0].kind, "magenticBlock");
   if (remaining.nodes[0].kind !== "magenticBlock") assert.fail("Expected a Magentic Team");
   assert.equal(remaining.nodes[0].members[0].name, "Second");
-  assert.equal(remaining.nodes[0].members[0].isManager, true);
+  assert.equal(remaining.nodes[0].managerModelProviderId, "model-1");
+  assert.equal(remaining.nodes[0].managerInstructions, "Coordinate the team");
 });
 
 test("a connection to Input, to the same node or in an existing direction is rejected", () => {

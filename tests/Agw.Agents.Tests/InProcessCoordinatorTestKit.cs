@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Sessions;
@@ -44,7 +45,8 @@ internal sealed class InProcessCoordinatorTestKit : IAgwFileSystemResolver
                 null,
                 null,
                 ExecutionTestScopes.TelemetryOptions,
-                NullLogger<AgentTurnExecutor>.Instance
+                NullLogger<AgentTurnExecutor>.Instance,
+                Runtimes
             ),
             new AgentflowTurnExecutor(
                 null!,
@@ -58,6 +60,7 @@ internal sealed class InProcessCoordinatorTestKit : IAgwFileSystemResolver
             persistence.Broadcasts,
             persistence.InProcessTurns,
             persistence.Services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<AgentExecutionRegistry>.Instance,
             conversationGate
         );
 
@@ -124,7 +127,8 @@ internal sealed class TestAgentRuntimeFactory : IAgentRuntimeFactory
         Guid agentId,
         AgentExecutionTask task,
         ExecutionSettings settings,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        AgentflowNodeSessionKey? nodeSessionKey = null
     )
     {
         if (CreatesNoRuntime)
@@ -168,17 +172,10 @@ internal sealed class TestAgentRuntimeFactory : IAgentRuntimeFactory
         return Task.CompletedTask;
     }
 
-    public Task<AgentflowNodeAgent?> CreateAgentflowNodeAgentAsync(
-        Guid agentId,
-        Guid? projectId,
-        Guid conversationId,
-        IReadOnlyDictionary<string, string>? environmentVariables,
-        bool deferHumanInteractions,
-        CancellationToken cancellationToken = default,
-        AgwPermissionMode? permissionMode = null,
-        IReadOnlyList<Agw.Extensions.Contracts.ExtensionExecutionPin>? extensionPins = null,
-        Agw.Agents.Execution.Agents.Composition.ExtensionCapabilitySnapshot? acceptedExtensionCapabilities = null,
-        IReadOnlyList<Guid>? extensionIds = null
+    public Task<Microsoft.Agents.AI.AIAgent?> CreateMagenticManagerAgentAsync(
+        Guid modelProviderId,
+        string? instructions,
+        CancellationToken cancellationToken = default
     ) => throw new NotSupportedException();
 }
 

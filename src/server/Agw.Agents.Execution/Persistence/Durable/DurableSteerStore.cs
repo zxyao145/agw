@@ -3,6 +3,7 @@ using Agw.Agents.Execution.Steering;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Agw.Agents.Execution.Persistence.Durable;
 
@@ -16,11 +17,20 @@ internal sealed class DurableSteerStore
 {
     private readonly IAgentsDbContext _dbContext;
     private readonly DurableExecutionStore _executions;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<DurableExecutionInstanceStore> _instanceLogger;
 
-    public DurableSteerStore(IAgentsDbContext dbContext, DurableExecutionStore executions)
+    public DurableSteerStore(
+        IAgentsDbContext dbContext,
+        DurableExecutionStore executions,
+        TimeProvider timeProvider,
+        ILogger<DurableExecutionInstanceStore> instanceLogger
+    )
     {
         _dbContext = dbContext;
         _executions = executions;
+        _timeProvider = timeProvider;
+        _instanceLogger = instanceLogger;
     }
 
     /// <summary>
@@ -33,35 +43,52 @@ internal sealed class DurableSteerStore
         Guid conversationId,
         SteerEntry entry,
         int maxPending,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Guid? executionId = null
     )
     {
         ArgumentNullException.ThrowIfNull(entry);
         var snapshot = await _executions.GetAuthorizedAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
-        if (
-            snapshot.Manifest.Task.ProjectConversationId != conversationId
-            || DurableExecutionQueries.IsTerminal(snapshot.Status)
-        )
+        if (snapshot.Manifest.Task.ProjectConversationId != conversationId)
             throw new AgwException(ErrorCodes.SteerNoActiveTurn);
-        if (snapshot.Manifest.AgentType != AgentRuntimeType.Agent)
-            throw new AgwException(ErrorCodes.SteerNotSupported);
+        if ((snapshot.Manifest.AgentType == AgentRuntimeType.Agentflow) != executionId.HasValue)
+            throw new AgwException(ErrorCodes.InvalidParam, "A node execution ID is required for Agentflow steering.");
 
         var existing = await _dbContext
             .DurableExecutionSteers.AsNoTracking()
             .Where(steer => steer.Id == entry.SteerId)
-            .Select(steer => (Guid?)steer.TurnId)
+            .Select(steer => new { steer.TurnId, steer.ExecutionId })
             .SingleOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (existing.HasValue)
+        if (existing != null)
         {
-            if (existing.Value != turnId)
-                throw new AgwException(ErrorCodes.InvalidParam, "The steerId is already used by another turn.");
+            if (existing.TurnId != turnId || existing.ExecutionId != executionId)
+                throw new AgwException(ErrorCodes.InvalidParam, "The steerId is already used by another execution.");
             return;
         }
 
+        if (DurableExecutionQueries.IsTerminal(snapshot.Status))
+            throw new AgwException(ErrorCodes.SteerNoActiveTurn);
+        if (executionId is { } id)
+        {
+            var instance =
+                await LockInstanceAsync(turnId, id, cancellationToken).ConfigureAwait(false)
+                ?? throw new AgwException(
+                    ErrorCodes.InvalidParam,
+                    "The execution instance does not belong to this turn."
+                );
+            if (instance.Status == DurableInstanceStatus.Closed)
+                throw new AgwException(ErrorCodes.SteerNoActiveTurn);
+            if (!instance.Steerable)
+                throw new AgwException(ErrorCodes.SteerNotSupported);
+        }
+        SteerDelivery.Validate(entry.Input);
         var pending = await _dbContext
             .DurableExecutionSteers.CountAsync(
-                steer => steer.TurnId == turnId && steer.Status == DurableExecutionSteerStatus.Pending,
+                steer =>
+                    steer.TurnId == turnId
+                    && steer.Status == DurableExecutionSteerStatus.Pending
+                    && steer.ExecutionId == executionId,
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -73,6 +100,7 @@ internal sealed class DurableSteerStore
             {
                 Id = entry.SteerId,
                 TurnId = turnId,
+                ExecutionId = executionId,
                 Status = DurableExecutionSteerStatus.Pending,
                 InputJson = DurableExecutionJson.Serialize(entry.Input),
             }
@@ -88,6 +116,14 @@ internal sealed class DurableSteerStore
         Guid turnId,
         int stepIndex,
         CancellationToken cancellationToken
+    ) => TakePendingAsync(turnId, null, stepIndex, 0, cancellationToken);
+
+    public Task<IReadOnlyList<SteerEntry>> TakePendingAsync(
+        Guid turnId,
+        Guid? executionId,
+        int stepIndex,
+        int segmentIndex,
+        CancellationToken cancellationToken
     ) =>
         CompletePendingAsync(
             turnId,
@@ -95,41 +131,138 @@ internal sealed class DurableSteerStore
             {
                 steer.Status = DurableExecutionSteerStatus.Delivered;
                 steer.StepIndex = stepIndex;
+                steer.SegmentIndex = segmentIndex;
             },
-            cancellationToken
+            cancellationToken,
+            scopeToExecution: true,
+            executionId
         );
+
+    public async Task<IReadOnlyList<SteerEntry>> TakePendingOrCloseAsync(
+        Guid turnId,
+        Guid executionId,
+        int stepIndex,
+        int segmentIndex,
+        CancellationToken cancellationToken
+    )
+    {
+        var instance =
+            await LockInstanceAsync(turnId, executionId, cancellationToken).ConfigureAwait(false)
+            ?? throw new AgwException(ErrorCodes.DurableExecutionConflict);
+        var pending = await TakePendingAsync(turnId, executionId, stepIndex, segmentIndex, cancellationToken)
+            .ConfigureAwait(false);
+        if (pending.Count == 0 && instance.Status == DurableInstanceStatus.Open)
+            await _dbContext
+                .DurableExecutionInstances.Where(item => item.Id == executionId)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(item => item.Status, DurableInstanceStatus.Closed),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        return pending;
+    }
+
+    private async Task<DurableExecutionInstanceRecord?> LockInstanceAsync(
+        Guid turnId,
+        Guid executionId,
+        CancellationToken cancellationToken
+    )
+    {
+        var instances = _dbContext.DurableExecutionInstances.Where(item =>
+            item.Id == executionId && item.TurnId == turnId
+        );
+        var updated = await instances
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(item => item.Status, item => item.Status),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return updated == 0
+            ? null
+            : await instances.AsNoTracking().SingleAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<DeliveredSteer>> ReadDeliveredOfSegmentAsync(
+        Guid turnId,
+        Guid? executionId,
+        int segmentIndex,
+        CancellationToken cancellationToken
+    )
+    {
+        var delivered = await _dbContext
+            .DurableExecutionSteers.AsNoTracking()
+            .Where(steer =>
+                steer.TurnId == turnId
+                && steer.ExecutionId == executionId
+                && steer.Status == DurableExecutionSteerStatus.Delivered
+                && steer.SegmentIndex == segmentIndex
+            )
+            .OrderBy(steer => steer.CreateTime)
+            .ThenBy(steer => steer.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return delivered
+            .Select(steer => new DeliveredSteer(
+                steer.StepIndex ?? throw new AgwException(ErrorCodes.DurableExecutionConflict),
+                ToEntry(steer)
+            ))
+            .ToArray();
+    }
 
     /// <summary>
     /// Turn 结束时交还全部等待中的输入并记为 Returned，按受理顺序返回。
     /// Hands back all waiting inputs when the turn ends, records them as Returned, and returns them in acceptance order.
     /// </summary>
-    public Task<IReadOnlyList<SteerEntry>> ReturnPendingAsync(
+    public async Task<IReadOnlyList<SteerEntry>> ReturnPendingAsync(
         Guid turnId,
         string reason,
         CancellationToken cancellationToken
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-        return CompletePendingAsync(
-            turnId,
-            steer =>
-            {
-                steer.Status = DurableExecutionSteerStatus.Returned;
-                steer.ReturnReason = reason;
-            },
-            cancellationToken
-        );
+        await new DurableExecutionInstanceStore(_dbContext, _instanceLogger)
+            .CloseAllAsync(turnId, cancellationToken)
+            .ConfigureAwait(false);
+        var returned = await CompletePendingAsync(
+                turnId,
+                steer =>
+                {
+                    steer.Status = DurableExecutionSteerStatus.Returned;
+                    steer.ReturnReason = reason;
+                },
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        var instanceIds = returned
+            .Where(item => item.ExecutionId.HasValue)
+            .Select(item => item.ExecutionId!.Value)
+            .Distinct()
+            .ToArray();
+        if (instanceIds.Length == 0)
+            return returned;
+        var paths = await _dbContext
+            .DurableExecutionInstances.AsNoTracking()
+            .Where(instance => instance.TurnId == turnId && instanceIds.Contains(instance.Id))
+            .ToDictionaryAsync(instance => instance.Id, instance => instance.NodePath, cancellationToken)
+            .ConfigureAwait(false);
+        return returned
+            .Select(item => item.ExecutionId is { } id ? item with { NodePath = paths[id] } : item)
+            .ToArray();
     }
 
     private async Task<IReadOnlyList<SteerEntry>> CompletePendingAsync(
         Guid turnId,
         Action<DurableExecutionSteerRecord> complete,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool scopeToExecution = false,
+        Guid? executionId = null
     )
     {
         var pending = await _dbContext
             .DurableExecutionSteers.Where(steer =>
-                steer.TurnId == turnId && steer.Status == DurableExecutionSteerStatus.Pending
+                steer.TurnId == turnId
+                && steer.Status == DurableExecutionSteerStatus.Pending
+                && (!scopeToExecution || steer.ExecutionId == executionId)
             )
             .OrderBy(steer => steer.CreateTime)
             .ThenBy(steer => steer.Id)
@@ -140,11 +273,17 @@ internal sealed class DurableSteerStore
         foreach (var steer in pending)
             complete(steer);
         await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        var terminalAt = _timeProvider.GetUtcNow();
         return pending
-            .Select(steer => new SteerEntry(
-                steer.Id,
-                DurableExecutionJson.DeserializeRequired<AgwUserInput>(steer.InputJson, "steering input")
-            ))
+            .Select(steer => ToEntry(steer) with { DurablePendingDuration = terminalAt - steer.CreateTime })
             .ToArray();
     }
+
+    private static SteerEntry ToEntry(DurableExecutionSteerRecord steer) =>
+        new(steer.Id, DurableExecutionJson.DeserializeRequired<AgwUserInput>(steer.InputJson, "steering input"))
+        {
+            ExecutionId = steer.ExecutionId,
+        };
+
+    internal sealed record DeliveredSteer(int StepIndex, SteerEntry Entry);
 }

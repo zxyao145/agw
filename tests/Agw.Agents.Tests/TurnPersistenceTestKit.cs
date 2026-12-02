@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.Services;
 using Agw.Agents.Definitions.Facades;
@@ -100,6 +101,12 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
         services.AddScoped<IAgentsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
         services.AddScoped<IAgentConversationChangesWriter>(provider => provider.GetRequiredService<AgwDbContext>());
         services.AddScoped<IProjectsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
+        services.AddScoped<IUserInfoService, UserInfoService>();
+        services.AddScoped<IAgentCatalogFacade, AgentCatalogFacade>();
+        services.AddScoped<IConversationExecutionGate, ConversationExecutionGate>();
+        services.AddScoped<IProjectProviderSessionCoordinator, ProjectProviderSessionCoordinator>();
+        services.AddScoped<ITaskSessionBindingService, TaskSessionBindingService>();
+        services.AddScoped<IProjectProviderSessionFacade, ProjectProviderSessionFacade>();
         services.AddScoped<IAgentflowRevisionSnapshotReader, AgentflowRevisionSnapshotReader>();
         services.AddScoped<IDurableExecutionScopeMaintenance, DurableExecutionScopeMaintenance>();
         services.AddScoped<IExtensionExecutionUsage, DurableExecutionScopeMaintenance>();
@@ -135,7 +142,6 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
             services.AddScoped<ISettingsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
             services.AddScoped<ISettingsPersistence, EfSettingsPersistence>();
             services.AddScoped<ICurrentUser, UserInfoService>();
-            services.AddScoped<IUserInfoService, UserInfoService>();
             services.AddSettings();
             services.AddTestExtensions(extensionConfiguration);
         }
@@ -452,6 +458,16 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
         );
         return new ProjectRuntimeFacade(projectService, workspaceAccess);
     }
+
+    public ExecutionInputService CreateExecutionInputService(AgwDbContext db) =>
+        new(
+            db,
+            new AgentflowRevisionSnapshotReader(db),
+            new AgentflowAgentNodeEnumerator(db),
+            CreateProjectRuntime(),
+            new ProjectDefaultResolver(new ProjectResolver(db, new UserInfoService())),
+            Microsoft.Extensions.Options.Options.Create(new ExecutionProviderOptions())
+        );
 
     /// <summary>
     /// 实际的写入检查：extension 只能写入自己创建的对话、开放对话与草稿对话。

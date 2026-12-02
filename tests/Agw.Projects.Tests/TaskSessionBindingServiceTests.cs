@@ -1,6 +1,8 @@
 using System.Data.Common;
+using System.Text.Json;
 using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Projects;
+using Agw.Projects.Contracts.Execution;
 using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Data.Entities.Projects;
@@ -12,6 +14,8 @@ namespace Agw.Projects.Tests;
 
 public sealed class TaskSessionBindingServiceTests : IDisposable
 {
+    private static readonly JsonSerializerOptions ProviderTurnJsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly IDisposable _user = ProviderSessionTestFixture.PushUser(ProviderSessionTestFixture.Owner);
 
     public void Dispose() => _user.Dispose();
@@ -59,6 +63,156 @@ public sealed class TaskSessionBindingServiceTests : IDisposable
         Assert.Null(binding.UpdateBy);
         Assert.Null(binding.UpdateTime);
     }
+
+    [Fact]
+    public async Task AppendProviderTurnAsync_SameTurn_IsIdempotentAndReadPreservesOrder()
+    {
+        await using var fixture = await ProviderSessionTestFixture.CreateAsync();
+        const string nodePath = "outer/worker";
+        var token = TestContext.Current.CancellationToken;
+        await fixture.Service.UpsertAsync(
+            fixture.ProjectId,
+            ProviderSessionTestFixture.ContextId,
+            fixture.AgentId,
+            "codex",
+            "thread-a",
+            ProviderSessionTestFixture.Owner,
+            token,
+            agentflowNodeId: nodePath
+        );
+        var reference = CreateReference(fixture, nodePath);
+        var firstExecution = Guid.CreateVersion7();
+        var secondExecution = Guid.CreateVersion7();
+
+        await fixture.Service.AppendProviderTurnAsync(reference, "turn-1", firstExecution, token);
+        await fixture.Service.AppendProviderTurnAsync(reference, "turn-2", secondExecution, token);
+        await fixture.Service.AppendProviderTurnAsync(reference, "turn-2", secondExecution, token);
+        var turns = await fixture.Service.ReadProviderTurnsAsync(reference, token);
+
+        Assert.Equal(
+            [new ProjectProviderTurn("turn-1", firstExecution), new ProjectProviderTurn("turn-2", secondExecution)],
+            turns
+        );
+    }
+
+    [Fact]
+    public async Task AppendProviderTurnAsync_ReusedIdForDifferentExecution_ThrowsConflict()
+    {
+        await using var fixture = await ProviderSessionTestFixture.CreateAsync();
+        var token = TestContext.Current.CancellationToken;
+        await fixture.SaveAsync("thread-a");
+        var reference = CreateReference(fixture);
+        await fixture.Service.AppendProviderTurnAsync(reference, "turn-1", Guid.CreateVersion7(), token);
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.AppendProviderTurnAsync(reference, "turn-1", Guid.CreateVersion7(), token)
+        );
+
+        Assert.Equal(ErrorCodes.ConversationSessionConflict.Code, error.Code);
+        Assert.Single(await fixture.Service.ReadProviderTurnsAsync(reference, token));
+    }
+
+    [Fact]
+    public async Task ApplyCheckpointRebindAsync_ForkedThread_ValidatesExpectedSessionAndRetainsPrefix()
+    {
+        await using var fixture = await ProviderSessionTestFixture.CreateAsync();
+        var token = TestContext.Current.CancellationToken;
+        const string nodePath = "root/codex";
+        await fixture.Service.UpsertAsync(
+            fixture.ProjectId,
+            ProviderSessionTestFixture.ContextId,
+            fixture.AgentId,
+            "codex",
+            "thread-a",
+            ProviderSessionTestFixture.Owner,
+            token,
+            agentflowNodeId: nodePath
+        );
+        var reference = CreateReference(fixture, nodePath);
+        var executionIds = new[] { Guid.CreateVersion7(), Guid.CreateVersion7() };
+        await fixture.Service.AppendProviderTurnAsync(reference, "turn-1", executionIds[0], token);
+        await fixture.Service.AppendProviderTurnAsync(reference, "turn-2", executionIds[1], token);
+        var appliedAt = ProviderSessionTestFixture.StartTime.AddHours(1);
+
+        await fixture.Service.ApplyCheckpointRebindAsync(
+            fixture.ConversationId,
+            new ProjectProviderSessionRebind
+            {
+                AgentId = fixture.AgentId,
+                AgentflowNodeId = nodePath,
+                ExpectedProviderSessionId = "thread-a",
+                ProviderSessionId = "thread-fork",
+                KeepTurnCount = 1,
+            },
+            appliedAt,
+            token
+        );
+        await fixture.Context.SaveChangesAsync(token);
+
+        var bindings = await fixture.ReadBindingsAsync();
+        var archived = Assert.Single(bindings, binding => !binding.IsActive);
+        var active = Assert.Single(bindings, binding => binding.IsActive);
+        var originalTurns = JsonSerializer.Deserialize<ProjectProviderTurn[]>(
+            archived.ProviderTurnsJson!,
+            ProviderTurnJsonOptions
+        );
+        var retainedTurns = JsonSerializer.Deserialize<ProjectProviderTurn[]>(
+            active.ProviderTurnsJson!,
+            ProviderTurnJsonOptions
+        );
+        Assert.Equal("thread-a", archived.ProviderSessionId);
+        Assert.Equal(appliedAt, archived.UpdateTime);
+        Assert.Equal(executionIds, originalTurns!.Select(turn => turn.ExecutionId));
+        Assert.Equal("thread-fork", active.ProviderSessionId);
+        Assert.Equal(new ProjectProviderTurn("turn-1", executionIds[0]), Assert.Single(retainedTurns!));
+
+        var stale = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.ApplyCheckpointRebindAsync(
+                fixture.ConversationId,
+                new ProjectProviderSessionRebind
+                {
+                    AgentId = fixture.AgentId,
+                    AgentflowNodeId = nodePath,
+                    ExpectedProviderSessionId = "thread-a",
+                    ProviderSessionId = "thread-stale",
+                    KeepTurnCount = 1,
+                },
+                appliedAt,
+                token
+            )
+        );
+
+        Assert.Equal(ErrorCodes.ConversationSessionConflict.Code, stale.Code);
+        var invalidPrefix = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.ApplyCheckpointRebindAsync(
+                fixture.ConversationId,
+                new ProjectProviderSessionRebind
+                {
+                    AgentId = fixture.AgentId,
+                    AgentflowNodeId = nodePath,
+                    ExpectedProviderSessionId = "thread-fork",
+                    ProviderSessionId = "thread-missing-prefix",
+                    KeepTurnCount = 2,
+                },
+                appliedAt,
+                token
+            )
+        );
+        Assert.Equal(ErrorCodes.ConversationSessionConflict.Code, invalidPrefix.Code);
+        Assert.Equal(
+            "thread-fork",
+            Assert.Single(await fixture.ReadBindingsAsync(), binding => binding.IsActive).ProviderSessionId
+        );
+    }
+
+    private static ProjectProviderSessionReference CreateReference(
+        ProviderSessionTestFixture fixture,
+        string agentflowNodeId = ""
+    ) =>
+        new(fixture.ProjectId, ProviderSessionTestFixture.ContextId, fixture.AgentId, "codex")
+        {
+            AgentflowNodeId = agentflowNodeId,
+        };
 
     [Fact]
     public async Task UpsertAsync_ArchivedSession_ReturnsConflictAndKeepsArchived()

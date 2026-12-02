@@ -369,7 +369,12 @@ test("an available checkpoint can resume its occurrence", async () => {
         type: "checkpoint",
         alignment: "left",
         width: "normal",
-        checkpoint: { occurrenceId: "occurrence-1", nodeId: "node-1", name: "After review" },
+        checkpoint: {
+          occurrenceId: "occurrence-1",
+          nodeId: "node-1",
+          nodePath: "node-1",
+          name: "After review",
+        },
         availability: {
           occurrenceId: "occurrence-1",
           agentflowId: "flow-1",

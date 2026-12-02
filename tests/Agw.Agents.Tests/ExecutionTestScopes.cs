@@ -97,7 +97,8 @@ internal static class ExecutionTestScopes
             ContextId = manifest.Task.ContextId,
             Generation = manifest.Task.Generation,
             WorkspaceSnapshot =
-                manifest.WorkspaceSnapshot ?? new ProjectWorkspaceSnapshot("/workspace", [], "fingerprint"),
+                manifest.WorkspaceSnapshot
+                ?? new ProjectWorkspaceSnapshot(Directory.GetCurrentDirectory(), [], "fingerprint"),
             TurnId = manifest.TurnId,
             TurnTargetId = manifest.AgentId,
             RuntimeType = manifest.AgentType,
@@ -141,17 +142,23 @@ internal static class ExecutionTestScopes
         IHumanInteractionChannel? channel,
         IInteractionRequestRegistry? requests = null,
         InteractionPermissionState? permissions = null,
-        IInteractionHandler? handler = null
+        IInteractionHandler? handler = null,
+        Guid? turnId = null
     )
     {
-        var scope = Scope(
-            Context(
-                userId: UserInfoUtil.UserId ?? "user-1",
-                permissionMode: permissions?.Current,
-                permissionVersion: permissions?.Snapshot.Version ?? 0
-            )
+        var context = Context(
+            userId: UserInfoUtil.UserId ?? "user-1",
+            permissionMode: permissions?.Current,
+            permissionVersion: permissions?.Snapshot.Version ?? 0
         );
+        var scope = Scope(turnId is { } id ? context with { TurnId = id } : context);
         scope.BindInteractions(handler, channel, requests);
+        if (channel is InProcessInteractionSession interactionSession)
+            interactionSession.RegisterPermissionState(
+                scope.ExecutionId,
+                scope.Permissions,
+                scope.ObserveInteractionWaitAsync
+            );
         return scope.Push();
     }
 
@@ -196,6 +203,7 @@ internal static class ExecutionTestScopes
             input,
             sink,
             executor,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
             cancellationToken
         );
     }

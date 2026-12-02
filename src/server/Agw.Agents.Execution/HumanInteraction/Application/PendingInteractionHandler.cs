@@ -11,7 +11,7 @@ internal sealed class PendingInteractionHandler : IInteractionHandler
 
     public PendingInteractionHandler(
         HumanInteractionPolicy policy,
-        InteractionRequestRegistry requests,
+        IInteractionRequestRegistry requests,
         bool allowInteraction = true
     )
     {
@@ -20,7 +20,7 @@ internal sealed class PendingInteractionHandler : IInteractionHandler
         _allowInteraction = allowInteraction;
     }
 
-    public InteractionRequestRegistry Registry { get; }
+    public IInteractionRequestRegistry Registry { get; }
 
     public IInteractionRequestRegistry Requests => Registry;
 

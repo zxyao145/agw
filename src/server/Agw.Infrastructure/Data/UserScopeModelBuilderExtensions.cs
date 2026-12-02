@@ -327,6 +327,21 @@ internal static partial class UserScopeModelBuilderExtensions
                     || context.UserScopeIsActive && credential.PluginInstallation!.CreateBy == context.CurrentUserId
             );
         modelBuilder
+            .Entity<AgentflowNodeModeRequest>()
+            .HasQueryFilter(
+                UserScopeQueryFilterNames.UserScope,
+                request =>
+                    context.UserScopeBypass
+                    || context.UserScopeIsActive
+                        && context
+                            .Set<ProjectConversation>()
+                            .Any(conversation =>
+                                conversation.Id == request.ProjectConversationId
+                                && conversation.CreateBy == context.CurrentUserId
+                                && conversation.Project!.CreateBy == context.CurrentUserId
+                            )
+            );
+        modelBuilder
             .Entity<ConnectionCredential>()
             .HasQueryFilter(
                 UserScopeQueryFilterNames.UserScope,
@@ -434,6 +449,30 @@ internal static partial class UserScopeModelBuilderExtensions
                         && context
                             .Set<DurableExecutionRecord>()
                             .Any(execution => execution.Id == steer.TurnId && execution.UserId == context.CurrentUserId)
+            );
+        modelBuilder
+            .Entity<DurableExecutionInstanceRecord>()
+            .HasQueryFilter(
+                UserScopeQueryFilterNames.UserScope,
+                instance =>
+                    context.UserScopeBypass
+                    || context.UserScopeIsActive
+                        && context
+                            .Set<DurableExecutionRecord>()
+                            .Any(execution =>
+                                execution.Id == instance.TurnId && execution.UserId == context.CurrentUserId
+                            )
+            );
+        modelBuilder
+            .Entity<DurableExecutionFlowModelCallRecord>()
+            .HasQueryFilter(
+                UserScopeQueryFilterNames.UserScope,
+                call =>
+                    context.UserScopeBypass
+                    || context.UserScopeIsActive
+                        && context
+                            .Set<DurableExecutionRecord>()
+                            .Any(execution => execution.Id == call.TurnId && execution.UserId == context.CurrentUserId)
             );
     }
 

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Definitions.Domain.Services;
 using Agw.Agents.Definitions.Facades;
 using Agw.Agents.Definitions.Persistence;
@@ -113,6 +114,74 @@ public sealed partial class TurnAcceptanceTests : IAsyncLifetime
         Assert.False(
             await context.DurableExecutions.IgnoreQueryFilters().AnyAsync(TestContext.Current.CancellationToken)
         );
+    }
+
+    [Fact]
+    public async Task ExecCommand_AgentflowNodeModeUnsupported_ReturnsInvalidParamWithNodeName()
+    {
+        var task = await _kit.SeedConversationAsync();
+        var codex = new Agent
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "codex",
+            Type = AgentType.External,
+            ExternalAgentKind = EngineKind.Codex,
+            CreateBy = UserId,
+        };
+        var flow = new Agentflow
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "root",
+            CreateBy = UserId,
+            LatestRevision = 1,
+            PublishedRevision = 1,
+        };
+        await using (var db = _kit.CreateContext())
+        {
+            db.Agents.Add(codex);
+            db.Agentflows.Add(flow);
+            db.AgentflowRevisions.Add(new AgentflowRevision { AgentflowId = flow.Id, Revision = 1 });
+            db.AgentflowNodes.Add(
+                new AgentflowNode
+                {
+                    AgentflowId = flow.Id,
+                    AgentflowRevision = 1,
+                    NodeId = "coding",
+                    Name = "Coding",
+                    Kind = AgentflowNodeKind.Agent,
+                    RelateId = codex.Id,
+                }
+            );
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+        var settings = TurnPersistenceTestKit
+            .CreateSettings(task.ProjectId, task.ProjectConversationId)
+            .WithNodePermissionModes([
+                new AgentflowNodePermissionMode(flow.Id, "coding", codex.Id, AgwPermissionMode.AlwaysAsk),
+            ]);
+
+        var exception = await Assert.ThrowsAsync<AgwException>(() =>
+            CreateResolvingAcceptance()
+                .AcceptAsync(
+                    new TurnAcceptanceRequest(
+                        UserId,
+                        null,
+                        new ExecutionTarget(flow.Id, AgentRuntimeType.Agentflow),
+                        task.ProjectConversationId,
+                        TurnPersistenceTestKit.CreateInput("hello"),
+                        settings,
+                        Stream: true
+                    )
+                    {
+                        Task = task,
+                    },
+                    TestContext.Current.CancellationToken
+                )
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+        Assert.Contains("Coding", exception.Message);
+        Assert.Contains("Codex SDK integration", exception.Message);
     }
 
     [Fact]
@@ -988,6 +1057,7 @@ public sealed partial class TurnAcceptanceTests : IAsyncLifetime
             permissions: new Agw.Agents.Definitions.Agents.ExecutionPermissionService(
                 dbContext,
                 new AgentflowRevisionSnapshotReader(dbContext),
+                new Agw.Agents.Definitions.Agents.AgentflowAgentNodeEnumerator(dbContext),
                 _kit.ResolveScoped<IOptions<ExecutionRuntimeOptions>>()
             )
         );

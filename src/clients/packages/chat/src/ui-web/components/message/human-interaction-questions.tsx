@@ -3,7 +3,16 @@
 import * as React from "react";
 import { Check, ChevronLeft, ChevronRight, MessageCircleQuestion, X } from "lucide-react";
 
-import { Badge, Button, Checkbox, RadioGroup, RadioGroupItem, Textarea, cn } from "@agw/components";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Input,
+  RadioGroup,
+  RadioGroupItem,
+  Textarea,
+  cn,
+} from "@agw/components";
 import type { PendingInteraction } from "@agw/chat-runtime";
 import type { HumanInteractionQuestion, HumanInteractionQuestionResponse } from "@agw/chat-core";
 import {
@@ -199,7 +208,18 @@ export function HumanInteractionQuestions({
             ) : null}
           </legend>
 
-          {question.multiSelect ? (
+          {question.options.length === 0 ? (
+            <Input
+              id={`${request.interactionId}-${questionIndex}-answer`}
+              aria-label={question.question}
+              type={question.secret ? "password" : "text"}
+              value={selection.otherText}
+              onChange={(event) => updateOtherText(question, event.target.value)}
+              className="w-full"
+              placeholder="Your answer"
+              autoComplete="off"
+            />
+          ) : question.multiSelect ? (
             <div className="grid gap-2">
               {question.options.map((option, optionIndex) => {
                 const checked = selection.selected.includes(option.label);
@@ -228,14 +248,19 @@ export function HumanInteractionQuestions({
                   </label>
                 );
               })}
-              <OtherOption
-                id={`${request.interactionId}-${questionIndex}-other`}
-                checked={selection.otherSelected}
-                multiSelect
-                value={selection.otherText}
-                onCheckedChange={(checked) => toggleMultiple(question, OTHER_OPTION_VALUE, checked)}
-                onValueChange={(value) => updateOtherText(question, value)}
-              />
+              {question.allowOther !== false ? (
+                <OtherOption
+                  id={`${request.interactionId}-${questionIndex}-other`}
+                  checked={selection.otherSelected}
+                  multiSelect
+                  secret={question.secret}
+                  value={selection.otherText}
+                  onCheckedChange={(checked) =>
+                    toggleMultiple(question, OTHER_OPTION_VALUE, checked)
+                  }
+                  onValueChange={(value) => updateOtherText(question, value)}
+                />
+              ) : null}
             </div>
           ) : (
             <RadioGroup
@@ -263,14 +288,17 @@ export function HumanInteractionQuestions({
                   </label>
                 );
               })}
-              <OtherOption
-                id={`${request.interactionId}-${questionIndex}-other`}
-                checked={selection.otherSelected}
-                multiSelect={false}
-                value={selection.otherText}
-                onCheckedChange={() => selectSingle(question, OTHER_OPTION_VALUE)}
-                onValueChange={(value) => updateOtherText(question, value)}
-              />
+              {question.allowOther !== false ? (
+                <OtherOption
+                  id={`${request.interactionId}-${questionIndex}-other`}
+                  checked={selection.otherSelected}
+                  multiSelect={false}
+                  secret={question.secret}
+                  value={selection.otherText}
+                  onCheckedChange={() => selectSingle(question, OTHER_OPTION_VALUE)}
+                  onValueChange={(value) => updateOtherText(question, value)}
+                />
+              ) : null}
             </RadioGroup>
           )}
 
@@ -345,6 +373,7 @@ type OtherOptionProps = {
   id: string;
   checked: boolean;
   multiSelect: boolean;
+  secret: boolean;
   value: string;
   onCheckedChange: (checked: boolean) => void;
   onValueChange: (value: string) => void;
@@ -354,6 +383,7 @@ function OtherOption({
   id,
   checked,
   multiSelect,
+  secret,
   value,
   onCheckedChange,
   onValueChange,
@@ -378,13 +408,26 @@ function OtherOption({
         <OptionCopy label="Other" description="Provide a different answer" />
       </label>
       {checked ? (
-        <Textarea
-          autoFocus
-          value={value}
-          onChange={(event) => onValueChange(event.target.value)}
-          className="mt-2 min-h-16 resize-none bg-background text-sm"
-          placeholder="Type your answer…"
-        />
+        secret ? (
+          <Input
+            autoFocus
+            autoComplete="off"
+            aria-label="Other answer"
+            type="password"
+            value={value}
+            onChange={(event) => onValueChange(event.target.value)}
+            className="mt-2 bg-background text-sm"
+            placeholder="Type your answer…"
+          />
+        ) : (
+          <Textarea
+            autoFocus
+            value={value}
+            onChange={(event) => onValueChange(event.target.value)}
+            className="mt-2 min-h-16 resize-none bg-background text-sm"
+            placeholder="Type your answer…"
+          />
+        )
       ) : null}
     </div>
   );

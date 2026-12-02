@@ -209,11 +209,7 @@ public sealed class AgentflowBehaviorValidateTests
             .Edges.Select(edge => edge.EdgeId == "agent-output" ? CreateEdge(edge.EdgeId, "agent", "concurrent") : edge)
             .Append(CreateEdge("concurrent-output", "concurrent", "output"))
             .ToArray();
-        var members = new[]
-        {
-            CreateMember("concurrent", "member", isManager: false),
-            CreateMember("concurrent", "member", isManager: false),
-        };
+        var members = new[] { CreateMember("concurrent", "member"), CreateMember("concurrent", "member") };
         definition = AgentflowDefinitionMapper.FromEntities(nodes, edges, members);
 
         var problem = Assert.Single(AgentflowBehavior.Validate("Review", definition));
@@ -414,15 +410,15 @@ public sealed class AgentflowBehaviorValidateTests
             case "block-manager-invalid":
             {
                 var magentic = CreateNode("magentic", AgentflowNodeKind.MagenticBlock);
+                magentic.ConfigJson = AgentflowDefinitionJson.WriteOptions(
+                    new MagenticBlockOptions(null, null, null, null)
+                );
                 nodes.Add(magentic);
                 edges.Single(edge => edge.EdgeId == "agent-output").TargetNodeId = "magentic";
                 edges.Add(CreateEdge("magentic-output", "magentic", "output"));
-                members.AddRange([
-                    CreateMember("magentic", "manager-1", isManager: true),
-                    CreateMember("magentic", "manager-2", isManager: true),
-                ]);
+                members.AddRange([CreateMember("magentic", "member-1"), CreateMember("magentic", "member-2")]);
                 nodeId = "magentic";
-                message = "magentic needs exactly one manager.";
+                message = "magentic needs a manager model.";
                 break;
             }
             case "cycle-exit-required":
@@ -531,7 +527,7 @@ public sealed class AgentflowBehaviorValidateTests
             ChoiceId = choiceId,
         };
 
-    private static AgentflowBlockMember CreateMember(string nodeId, string memberId, bool isManager) =>
+    private static AgentflowBlockMember CreateMember(string nodeId, string memberId) =>
         new()
         {
             NodeId = nodeId,
@@ -539,6 +535,5 @@ public sealed class AgentflowBehaviorValidateTests
             Kind = AgentflowNodeKind.Agent,
             RelateId = Guid.CreateVersion7(),
             Name = memberId,
-            IsManager = isManager,
         };
 }

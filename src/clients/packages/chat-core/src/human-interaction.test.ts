@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildQuestionResponse,
+  createQuestionSelections,
   getHumanInteractionQuestionResult,
+  getPendingInteraction,
   parseHumanInteractionModeChange,
+  parseHumanInteractionQuestions,
   parseHumanInteractionQuestionResult,
 } from "./human-interaction";
 
@@ -71,4 +75,124 @@ test("parseHumanInteractionQuestionResult rejects missing answers and invalid JS
     null,
   );
   assert.equal(parseHumanInteractionQuestionResult("not-json"), null);
+});
+
+test("question parsing preserves optional identity and defaults interaction flags", () => {
+  assert.deepEqual(
+    parseHumanInteractionQuestions({
+      questions: [
+        {
+          id: "choice-id",
+          question: "Which target?",
+          header: "Target",
+          options: [],
+          multiSelect: false,
+          allowOther: false,
+          secret: true,
+        },
+        {
+          question: "Which mode?",
+          header: "Mode",
+          options: [
+            { label: "Plan", description: "Plan the work" },
+            { label: "Execute", description: "Run the work" },
+          ],
+        },
+      ],
+    }),
+    [
+      {
+        id: "choice-id",
+        question: "Which target?",
+        header: "Target",
+        options: [],
+        multiSelect: false,
+        allowOther: false,
+        secret: true,
+      },
+      {
+        question: "Which mode?",
+        header: "Mode",
+        options: [
+          { label: "Plan", description: "Plan the work" },
+          { label: "Execute", description: "Run the work" },
+        ],
+        multiSelect: false,
+        allowOther: true,
+        secret: false,
+      },
+    ],
+  );
+});
+
+test("question responses accept free text and enforce allowOther", () => {
+  const [freeText, optionsQuestion] = parseHumanInteractionQuestions({
+    questions: [
+      { question: "Database?", header: "Database", options: [] },
+      {
+        question: "Continue?",
+        header: "Continue",
+        options: [
+          { label: "Yes", description: "Proceed" },
+          { label: "No", description: "Stop" },
+        ],
+        allowOther: false,
+      },
+    ],
+  })!;
+  const selections = createQuestionSelections([freeText, optionsQuestion]);
+  selections[freeText.question]!.otherText = "PostgreSQL";
+  selections[optionsQuestion.question]!.otherSelected = true;
+  selections[optionsQuestion.question]!.otherText = "Maybe";
+  assert.equal(buildQuestionResponse([freeText, optionsQuestion], selections), null);
+
+  selections[optionsQuestion.question]!.selected = ["Yes"];
+  assert.deepEqual(buildQuestionResponse([freeText, optionsQuestion], selections), {
+    answers: { "Database?": "PostgreSQL", "Continue?": "Yes" },
+  });
+});
+
+test("pending question parsing includes execution identity", () => {
+  const request = getPendingInteraction({
+    messageId: "interaction-request-1",
+    contents: [],
+    additionalProperties: {
+      type: "interaction-request",
+      interaction: {
+        kind: "user-input",
+        interactionId: "interaction-1",
+        inputKind: "questions",
+        prompt: "Answer the questions",
+        source: { executionId: "execution-1", callId: "call-1" },
+        payload: {
+          questions: [{ question: "Database?", header: "Database", options: [], secret: true }],
+        },
+      },
+    },
+  });
+
+  assert.equal(request?.source.executionId, "execution-1");
+  assert.equal(request?.questions?.[0]?.secret, true);
+});
+
+test("question result exposes its function call identity", () => {
+  const result = getHumanInteractionQuestionResult([
+    {
+      messageId: "result-1",
+      role: "tool",
+      contents: [
+        {
+          type: "FunctionResultContent",
+          content: {
+            questions: [{ question: "Database?" }],
+            answers: { "Database?": "PostgreSQL" },
+            cancelled: false,
+          },
+          additionalProperties: { callId: "call-1" },
+        },
+      ],
+    },
+  ]);
+
+  assert.equal(result?.callId, "call-1");
 });

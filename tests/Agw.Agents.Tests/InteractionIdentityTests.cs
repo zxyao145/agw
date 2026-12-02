@@ -8,9 +8,41 @@ namespace Agw.Agents.Tests;
 public class InteractionIdentityTests
 {
     [Fact]
+    public void InteractionIdentity_SameRequestIdDifferentExecutions_DoNotMatch()
+    {
+        var firstExecutionId = Guid.CreateVersion7();
+        var secondExecutionId = Guid.CreateVersion7();
+
+        Assert.NotEqual(
+            InteractionIdentity.ForBatch(firstExecutionId, "scope", ["request"]),
+            InteractionIdentity.ForBatch(secondExecutionId, "scope", ["request"])
+        );
+        Assert.NotEqual(
+            InteractionIdentity.ForProviderRequest(firstExecutionId, "scope", "request"),
+            InteractionIdentity.ForProviderRequest(secondExecutionId, "scope", "request")
+        );
+        Assert.Equal(
+            InteractionIdentity.ForProviderRequest(firstExecutionId, "scope", "request"),
+            InteractionIdentity.ForProviderRequest(firstExecutionId, "scope", "request")
+        );
+    }
+
+    [Fact]
+    public void InteractionIdentity_ForProviderRequest_IncludesExecutionId()
+    {
+        var turnId = Guid.CreateVersion7();
+
+        Assert.NotEqual(
+            InteractionIdentity.ForProviderRequest(turnId, "scope", "request"),
+            InteractionIdentity.ForProviderRequest(Guid.CreateVersion7(), "scope", "request")
+        );
+    }
+
+    [Fact]
     public void Registry_SameSdkCallInDifferentNodes_KeepsDistinctStableIdentities()
     {
         var registry = new InteractionRequestRegistry();
+        var executionId = Guid.CreateVersion7();
         var request = new UserInputRequest(
             "sample",
             "Input",
@@ -23,6 +55,7 @@ public class InteractionIdentityTests
                 ProviderScopeId = "port-a",
                 CallId = "same-call",
                 ToolName = "same-tool",
+                ExecutionId = executionId,
             },
         };
         var first = registry.Register("same-request", request);
@@ -35,9 +68,9 @@ public class InteractionIdentityTests
         );
         Assert.NotEqual(first.InteractionId, second.InteractionId);
         var restored = new InteractionRequestRegistry(registry.Snapshot());
-        Assert.Equal(first, restored.Find("same-request", "port-a"));
-        Assert.Equal(second, restored.Find("same-request", "port-b"));
-        Assert.Null(restored.Find("same-request", "missing-port"));
+        Assert.Equal(first, restored.Find(executionId, "port-a", "same-request"));
+        Assert.Equal(second, restored.Find(executionId, "port-b", "same-request"));
+        Assert.Null(restored.Find(executionId, "missing-port", "same-request"));
         Assert.Equal(first.InteractionId, restored.Register("same-request", request).InteractionId);
         Assert.Throws<AgwException>(() =>
             restored.Register(

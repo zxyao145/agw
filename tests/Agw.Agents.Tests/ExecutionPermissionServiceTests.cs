@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Definitions.Persistence;
 using Agw.Agents.Execution.Configuration;
 using Agw.Infrastructure.Data;
@@ -164,7 +165,12 @@ public sealed class ExecutionPermissionServiceTests
         await db.SaveChangesAsync(token);
         var snapshots = new AgentflowRevisionSnapshotReader(db);
         var snapshot = await snapshots.CreateRevisionSnapshotAsync(outer.Id, 0, token);
-        var service = new ExecutionPermissionService(db, snapshots, Options.Create(new ExecutionProviderOptions()));
+        var service = new ExecutionPermissionService(
+            db,
+            snapshots,
+            new AgentflowAgentNodeEnumerator(db),
+            Options.Create(new ExecutionProviderOptions())
+        );
         var capabilities = await service.GetAsync(AgentRuntimeType.Agentflow, outer.Id, token);
         Assert.Equal([AgwPermissionMode.FullAccess], capabilities.SupportedPermissionModes);
         Assert.False(capabilities.SupportsNoTools);
@@ -242,5 +248,187 @@ public sealed class ExecutionPermissionServiceTests
             Assert.Equal(Enum.GetValues<AgwPermissionMode>(), capabilities.SupportedPermissionModes);
             Assert.True(capabilities.SupportsNoTools);
         }
+    }
+
+    [Fact]
+    public async Task ExecutionPermissionService_Agentflow_ListsNodesAndValidatesPerNodeModes()
+    {
+        using var owner = UserInfoUtil.Push(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "owner")], "test"))
+        );
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var db = new AgwDbContext(
+            new DbContextOptionsBuilder<AgwDbContext>().UseSqlite(connection).Options
+        );
+        await db.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
+        var system = new Agent
+        {
+            Id = Guid.NewGuid(),
+            Name = "system",
+            Type = AgentType.System,
+            CreateBy = "owner",
+        };
+        var codex = new Agent
+        {
+            Id = Guid.NewGuid(),
+            Name = "codex",
+            Type = AgentType.External,
+            ExternalAgentKind = EngineKind.Codex,
+            CreateBy = "owner",
+        };
+        var nested = new Agentflow
+        {
+            Id = Guid.NewGuid(),
+            Name = "nested",
+            CreateBy = "owner",
+            LatestRevision = 1,
+            PublishedRevision = 1,
+        };
+        var flow = new Agentflow
+        {
+            Id = Guid.NewGuid(),
+            Name = "root",
+            CreateBy = "owner",
+            LatestRevision = 1,
+            PublishedRevision = 1,
+        };
+        db.Agents.AddRange(system, codex);
+        db.Agentflows.AddRange(flow, nested);
+        db.AgentflowRevisions.AddRange(
+            new AgentflowRevision { AgentflowId = flow.Id, Revision = 1 },
+            new AgentflowRevision { AgentflowId = nested.Id, Revision = 1 }
+        );
+        db.AgentflowNodes.AddRange(
+            new AgentflowNode
+            {
+                AgentflowId = flow.Id,
+                AgentflowRevision = 1,
+                NodeId = "review",
+                Name = "Review",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = system.Id,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = flow.Id,
+                AgentflowRevision = 1,
+                NodeId = "coding",
+                Name = "Coding",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = codex.Id,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = flow.Id,
+                AgentflowRevision = 1,
+                NodeId = "nested/root",
+                Name = "Nested workflow",
+                Kind = AgentflowNodeKind.WorkflowAsAgent,
+                RelateId = nested.Id,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = flow.Id,
+                AgentflowRevision = 1,
+                NodeId = "team",
+                Name = "Team",
+                Kind = AgentflowNodeKind.HandoffBlock,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = nested.Id,
+                AgentflowRevision = 1,
+                NodeId = "nested/review",
+                Name = "Nested review",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = system.Id,
+            }
+        );
+        db.AgentflowBlockMembers.AddRange(
+            new AgentflowBlockMember
+            {
+                AgentflowId = flow.Id,
+                AgentflowRevision = 1,
+                NodeId = "team",
+                MemberId = "coding/member",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = codex.Id,
+                Name = "Coding member",
+            },
+            new AgentflowBlockMember
+            {
+                AgentflowId = flow.Id,
+                AgentflowRevision = 1,
+                NodeId = "team",
+                MemberId = "nested/member",
+                Kind = AgentflowNodeKind.WorkflowAsAgent,
+                RelateId = nested.Id,
+                Name = "Nested member",
+            }
+        );
+        var token = TestContext.Current.CancellationToken;
+        await db.SaveChangesAsync(token);
+        var snapshots = new AgentflowRevisionSnapshotReader(db);
+        var snapshot = await snapshots.CreateRevisionSnapshotAsync(flow.Id, 0, token);
+        var service = new ExecutionPermissionService(
+            db,
+            snapshots,
+            new AgentflowAgentNodeEnumerator(db),
+            Options.Create(new ExecutionProviderOptions())
+        );
+
+        var capabilities = await service.GetAsync(AgentRuntimeType.Agentflow, flow.Id, token);
+        var byPath = capabilities.AgentNodes.ToDictionary(node => node.NodePath, StringComparer.Ordinal);
+
+        Assert.Equal([AgwPermissionMode.FullAccess], capabilities.SupportedPermissionModes);
+        Assert.Equal(
+            [AgwPermissionMode.FullAccess, AgwPermissionMode.AlwaysAsk, AgwPermissionMode.AllowSameArguments],
+            byPath["review"].SupportedPermissionModes
+        );
+        Assert.True(byPath["review"].SupportsNoTools);
+        Assert.Equal([AgwPermissionMode.FullAccess], byPath["coding"].SupportedPermissionModes);
+        Assert.False(byPath["coding"].SupportsNoTools);
+        Assert.Contains("Codex SDK integration", byPath["coding"].Reason);
+        Assert.Contains("nested%2Froot/nested%2Freview", byPath.Keys);
+        Assert.Contains("team.coding%2Fmember", byPath.Keys);
+        Assert.Contains("team.nested%2Fmember/nested%2Freview", byPath.Keys);
+
+        var unsupportedNode = await Assert.ThrowsAsync<AgwException>(() =>
+            service.ValidateAgentflowAsync(
+                flow.Id,
+                snapshot,
+                mode: null,
+                [new AgentflowNodePermissionMode(flow.Id, "coding", codex.Id, AgwPermissionMode.AlwaysAsk)],
+                token
+            )
+        );
+        var unsupportedTurn = await Assert.ThrowsAsync<AgwException>(() =>
+            service.ValidateAgentflowAsync(flow.Id, snapshot, AgwPermissionMode.AlwaysAsk, [], token)
+        );
+        Assert.Contains("Coding", unsupportedNode.Message);
+        Assert.Contains("Codex SDK integration", unsupportedNode.Message);
+        Assert.Contains("Coding", unsupportedTurn.Message);
+
+        await service.ValidateAgentflowAsync(
+            flow.Id,
+            snapshot,
+            AgwPermissionMode.FullAccess,
+            [
+                new AgentflowNodePermissionMode(flow.Id, "review", system.Id, AgwPermissionMode.AlwaysAsk),
+                new AgentflowNodePermissionMode(flow.Id, "coding", codex.Id, AgwPermissionMode.FullAccess),
+            ],
+            token
+        );
+        await service.ValidateAgentflowAsync(
+            flow.Id,
+            snapshot,
+            AgwPermissionMode.FullAccess,
+            [
+                new AgentflowNodePermissionMode(Guid.NewGuid(), "coding", codex.Id, AgwPermissionMode.AlwaysAsk),
+                new AgentflowNodePermissionMode(flow.Id, "coding", Guid.NewGuid(), AgwPermissionMode.AlwaysAsk),
+            ],
+            token
+        );
     }
 }

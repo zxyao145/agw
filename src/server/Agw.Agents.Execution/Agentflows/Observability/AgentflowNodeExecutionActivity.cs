@@ -99,6 +99,8 @@ internal sealed class AgentflowNodeExecutionActivityScope : IDisposable
 
     public void Cancel() => SetOutcome("cancelled", ActivityStatusCode.Unset);
 
+    public void WaitForHuman() => SetOutcome("waiting_for_human", ActivityStatusCode.Unset);
+
     public void Fail(Exception exception) => Fail($"{exception.GetType().FullName}: {exception.Message}");
 
     public void Fail(string error) => SetOutcome("failed", ActivityStatusCode.Error, error);

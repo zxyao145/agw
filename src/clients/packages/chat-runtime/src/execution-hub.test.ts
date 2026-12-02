@@ -191,24 +191,40 @@ test("Retry subscribes to the tracked conversation turn", async (t) => {
   }
 });
 
-test("human response dispatch binds the nested response to the requested or active execution", async () => {
+test("human response dispatch binds the nested response to the requested or active execution", async (t) => {
   const { ExecutionSession } = await import("./execution-session.ts");
-  const commands: unknown[] = [];
-  const session = Object.assign(Object.create(ExecutionSession.prototype), {
-    activeTurnId: "active-turn",
-    dispatch: async (command: unknown) => {
-      commands.push(command);
-    },
-  }) as InstanceType<typeof ExecutionSession>;
+  const hubs = replaceExecutionHub(t);
+  const session = new ExecutionSession(
+    { onMessage() {} },
+    { baseUrl: "https://agw.test", token: null },
+  );
   const response = { kind: "user-input" as const, interactionId: "input-1", cancelled: true };
+  try {
+    await session.configure({ projectId: "project", conversationId: "conversation" });
+    await session.execute({
+      conversationId: "conversation",
+      agentId: "agent",
+      agentType: 0,
+      turnId: "active-turn",
+      input: { messageId: "input", author: "$agw", contents: [] },
+    });
+    await session.submitHumanResponse({ response, turnId: undefined });
+    await session.submitHumanResponse({ response, turnId: "request-turn" });
 
-  await session.submitHumanResponse({ response, turnId: undefined });
-  await session.submitHumanResponse({ response, turnId: "request-turn" });
-
-  assert.deepEqual(commands, [
-    { type: "HumanResponseCommand", turnId: "active-turn", response },
-    { type: "HumanResponseCommand", turnId: "request-turn", response },
-  ]);
+    assert.deepEqual(
+      hubs[0]!.commands("HumanResponseCommand").map((command) => ({
+        type: command.type,
+        turnId: command.turnId,
+        response: command.response,
+      })),
+      [
+        { type: "HumanResponseCommand", turnId: "active-turn", response },
+        { type: "HumanResponseCommand", turnId: "request-turn", response },
+      ],
+    );
+  } finally {
+    await session.dispose();
+  }
 });
 
 test("buildSettingCommand keeps target data out of settings", async () => {
@@ -345,12 +361,14 @@ test("checkpoint commands preserve the exact occurrence identity", async () => {
         type: "agentflow-checkpoint",
         checkpointOccurrenceId: "occurrence-1",
         nodeId: "checkpoint-node",
+        nodePath: "nested/checkpoint-node",
         checkpointName: "Review saved",
       },
     }),
     {
       occurrenceId: "occurrence-1",
       nodeId: "checkpoint-node",
+      nodePath: "nested/checkpoint-node",
       name: "Review saved",
     },
   );
@@ -937,6 +955,8 @@ test("getPendingInteraction parses a structured question interaction", async () 
         question: "Which database?",
         header: "Database",
         multiSelect: false,
+        allowOther: true,
+        secret: false,
         options: [
           { label: "PostgreSQL", description: "Use the production database." },
           { label: "SQLite", description: "Use a local database." },
@@ -1315,7 +1335,10 @@ test("a Steer travels as a SteerCommand over the hub and a Hub rejection reaches
   const rejected: string[] = [];
   const handle = manager.attach(key, {
     onMessage: () => undefined,
-    onSteerRejected: (event) => rejected.push(`${event.submission.text}: ${event.error.message}`),
+    onSteerRejected: (event) =>
+      rejected.push(
+        "input" in event ? event.input.text : `${event.submission.text}: ${event.error.message}`,
+      ),
   });
   const settle = async () => {
     for (let i = 0; i < 20; i++) await Promise.resolve();

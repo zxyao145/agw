@@ -10,7 +10,7 @@ public class UserInputChannelTests
     {
         var sink = new InteractionTestSink();
         var session = new InProcessInteractionSession(sink);
-        var payload = JsonSerializer.SerializeToElement(new { questions = Array.Empty<object>() });
+        var payload = JsonSerializer.SerializeToElement(new { questions = new[] { new { question = "Database?" } } });
         var pending = session
             .RequestAsync(
                 new UserInputRequest("questions", "Input needed", payload)

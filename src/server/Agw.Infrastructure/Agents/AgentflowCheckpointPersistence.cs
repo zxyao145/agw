@@ -1,6 +1,7 @@
 using Agw.Agents.Application.Persistence;
 using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Projects;
+using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Data.Entities.Projects;
@@ -13,16 +14,22 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
     private readonly AgwDbContext _dbContext;
     private readonly IDurableExecutionScopeMaintenance _scopeMaintenance;
     private readonly IConversationTurnStore _turns;
+    private readonly IProjectProviderSessionFacade _providerSessions;
+    private readonly TimeProvider _timeProvider;
 
     public AgentflowCheckpointPersistence(
         AgwDbContext dbContext,
         IDurableExecutionScopeMaintenance scopeMaintenance,
-        IConversationTurnStore turns
+        IConversationTurnStore turns,
+        IProjectProviderSessionFacade providerSessions,
+        TimeProvider timeProvider
     )
     {
         _dbContext = dbContext;
         _scopeMaintenance = scopeMaintenance;
         _turns = turns;
+        _providerSessions = providerSessions;
+        _timeProvider = timeProvider;
     }
 
     public Task<bool> RepairAndCheckActiveExecutionsAsync(
@@ -57,7 +64,11 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
             _dbContext.Database.CurrentTransaction == null
                 ? await _dbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
                 : null;
-        var result = await operation(new Session(_dbContext, _turns), cancellationToken).ConfigureAwait(false);
+        var result = await operation(
+                new Session(_dbContext, _turns, _providerSessions, _timeProvider),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
         if (!result.Commit)
         {
             return result.Result;
@@ -98,15 +109,40 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
                 cancellationToken
             );
 
+    public Task<bool> HasHistoryAfterAsync(
+        Guid conversationId,
+        string historyScope,
+        long boundarySequence,
+        CancellationToken cancellationToken = default
+    ) =>
+        _dbContext
+            .ProjectConversationChatHistories.AsNoTracking()
+            .AnyAsync(
+                history =>
+                    history.ConversationId == conversationId
+                    && history.HistoryScope == historyScope
+                    && history.ConversationSequence > boundarySequence,
+                cancellationToken
+            );
+
     private sealed class Session : IAgentflowCheckpointPersistenceSession
     {
         private readonly AgwDbContext _dbContext;
         private readonly IConversationTurnStore _turns;
+        private readonly IProjectProviderSessionFacade _providerSessions;
+        private readonly TimeProvider _timeProvider;
 
-        public Session(AgwDbContext dbContext, IConversationTurnStore turns)
+        public Session(
+            AgwDbContext dbContext,
+            IConversationTurnStore turns,
+            IProjectProviderSessionFacade providerSessions,
+            TimeProvider timeProvider
+        )
         {
             _dbContext = dbContext;
             _turns = turns;
+            _providerSessions = providerSessions;
+            _timeProvider = timeProvider;
         }
 
         public IAgentsDbContext Agents => _dbContext;
@@ -146,14 +182,96 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
             Guid conversationId,
             long boundarySequence,
             CancellationToken cancellationToken = default
+        ) =>
+            await TrimAfterCheckpointAsync(conversationId, boundarySequence, EmptyMutation, cancellationToken)
+                .ConfigureAwait(false);
+
+        public async Task TrimAfterCheckpointAsync(
+            Guid conversationId,
+            long boundarySequence,
+            AgentflowCheckpointMutation mutation,
+            CancellationToken cancellationToken = default
         )
         {
+            ArgumentNullException.ThrowIfNull(mutation);
+            await TrimAfterCheckpointAsync(
+                    conversationId,
+                    boundarySequence,
+                    mutation.ScopedHistoryBoundaries,
+                    mutation.ProviderBindingSessionKeysToDelete,
+                    mutation.AgentSessionKeysToDelete,
+                    mutation.ProviderRebinds,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        public async Task TrimAfterCheckpointAsync(
+            Guid conversationId,
+            long boundarySequence,
+            IReadOnlyDictionary<string, long> scopedHistoryBoundaries,
+            IReadOnlyList<string> providerBindingSessionKeysToDelete,
+            IReadOnlyList<string> agentSessionKeysToDelete,
+            IReadOnlyList<AgentflowCheckpointProviderRebind> providerRebinds,
+            CancellationToken cancellationToken = default
+        )
+        {
+            foreach (var (historyScope, historyBoundary) in scopedHistoryBoundaries)
+            {
+                await _dbContext
+                    .ProjectConversationChatHistories.Where(history =>
+                        history.ConversationId == conversationId
+                        && history.HistoryScope == historyScope
+                        && history.ConversationSequence > historyBoundary
+                    )
+                    .ExecuteDeleteAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             await _dbContext
                 .ProjectConversationChatHistories.Where(history =>
                     history.ConversationId == conversationId && history.ConversationSequence > boundarySequence
                 )
                 .ExecuteDeleteAsync(cancellationToken)
                 .ConfigureAwait(false);
+            if (providerBindingSessionKeysToDelete.Count > 0)
+            {
+                await _dbContext
+                    .ProjectConversationBindings.Where(binding =>
+                        binding.ProjectConversationId == conversationId
+                        && providerBindingSessionKeysToDelete.Contains(binding.AgentflowNodeId)
+                    )
+                    .ExecuteDeleteAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            if (agentSessionKeysToDelete.Count > 0)
+            {
+                await _dbContext
+                    .AgentSessionStates.Where(entry =>
+                        entry.ProjectConversationId == conversationId
+                        && agentSessionKeysToDelete.Contains(entry.AgentflowNodeId)
+                    )
+                    .ExecuteDeleteAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            foreach (var rebind in providerRebinds)
+            {
+                await _providerSessions
+                    .ApplyCheckpointRebindAsync(
+                        conversationId,
+                        new ProjectProviderSessionRebind
+                        {
+                            AgentId = rebind.AgentId,
+                            AgentflowNodeId = rebind.SessionKey,
+                            ExpectedProviderSessionId = rebind.ExpectedThreadId,
+                            ProviderSessionId = rebind.ThreadId,
+                            KeepTurnCount = rebind.RetainCount,
+                        },
+                        _timeProvider.GetUtcNow(),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
             await _dbContext
                 .ProjectConversationTurns.Where(turn =>
                     turn.ProjectConversationId == conversationId && turn.FirstSequence > boundarySequence
@@ -182,6 +300,16 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
             AgentflowCheckpointRecord checkpoint,
             AgentflowRevisionSnapshot snapshot,
             CancellationToken cancellationToken = default
+        ) =>
+            await AcceptResumeTurnAsync(turnId, checkpoint, snapshot, EmptyMutation, cancellationToken)
+                .ConfigureAwait(false);
+
+        public async Task AcceptResumeTurnAsync(
+            Guid turnId,
+            AgentflowCheckpointRecord checkpoint,
+            AgentflowRevisionSnapshot snapshot,
+            AgentflowCheckpointMutation mutation,
+            CancellationToken cancellationToken = default
         )
         {
             var generation = await _dbContext
@@ -209,9 +337,17 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
                     },
                     cancellationToken,
                     token =>
-                        TrimAfterCheckpointAsync(checkpoint.ProjectConversationId, checkpoint.BoundarySequence, token)
+                        TrimAfterCheckpointAsync(
+                            checkpoint.ProjectConversationId,
+                            checkpoint.BoundarySequence,
+                            mutation,
+                            token
+                        )
                 )
                 .ConfigureAwait(false);
         }
+
+        private static AgentflowCheckpointMutation EmptyMutation { get; } =
+            new(new Dictionary<string, long>(StringComparer.Ordinal), [], [], []);
     }
 }

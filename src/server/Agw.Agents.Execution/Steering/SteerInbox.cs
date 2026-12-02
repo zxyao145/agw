@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Agw.Shared.Exceptions;
 
 namespace Agw.Agents.Execution.Steering;
@@ -6,7 +7,16 @@ namespace Agw.Agents.Execution.Steering;
 /// 一条等待送达的 Steer：客户端生成的标识与用户输入。
 /// One steering input waiting for delivery: the client-generated ID and the user input.
 /// </summary>
-internal sealed record SteerEntry(Guid SteerId, AgwUserInput Input);
+internal sealed record SteerEntry(Guid SteerId, AgwUserInput Input)
+{
+    public Guid? ExecutionId { get; init; }
+
+    public string? NodePath { get; init; }
+
+    public long? InProcessEnqueuedTimestamp { get; init; }
+
+    public TimeSpan? DurablePendingDuration { get; init; }
+}
 
 internal enum SteerOfferResult
 {
@@ -85,10 +95,16 @@ internal sealed class SteerInbox : ISteerInbox
             if (_pending.Count >= _maxPending)
                 return SteerOfferResult.LimitExceeded;
             _seen.Add(steerId);
-            _pending.Add(new SteerEntry(steerId, input));
+            _pending.Add(new SteerEntry(steerId, input) { InProcessEnqueuedTimestamp = Stopwatch.GetTimestamp() });
             SignalChanged();
             return SteerOfferResult.Accepted;
         }
+    }
+
+    public bool HasAccepted(Guid steerId)
+    {
+        lock (_sync)
+            return _seen.Contains(steerId);
     }
 
     public ValueTask<IReadOnlyList<SteerEntry>> TakePendingAsync(CancellationToken cancellationToken) =>

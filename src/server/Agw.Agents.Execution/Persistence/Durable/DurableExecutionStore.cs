@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
@@ -10,6 +11,7 @@ using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Agw.Agents.Execution.Persistence.Durable;
 
@@ -36,6 +38,8 @@ internal sealed record DurableExecutionSnapshot
     public DurableAgentflowCheckpoint? Checkpoint { get; init; }
 
     public IReadOnlyList<InteractionRequest> PendingInteractions { get; init; } = [];
+
+    public IReadOnlyList<DurablePendingInteraction> PendingInteractionDetails { get; init; } = [];
 
     public IReadOnlyList<InteractionResponse> Responses { get; init; } = [];
 
@@ -64,22 +68,39 @@ internal static class DurableExecutionSnapshotExtensions
     /// </summary>
     public static DurableExecutionSegmentInput CreateSegmentInput(this DurableExecutionSnapshot snapshot)
     {
+        var pendingDetails = DurableExecutionStore.ResolvePendingDetails(
+            snapshot.PendingInteractions,
+            snapshot.PendingInteractionDetails,
+            snapshot.Manifest.Settings.PermissionMode
+        );
         var responses = snapshot.Responses.ToDictionary(item => item.InteractionId, StringComparer.Ordinal);
         if (
             responses.Count != snapshot.Responses.Count
-            || responses.Count != snapshot.PendingInteractions.Count
-            || snapshot.PendingInteractions.Any(item => !responses.ContainsKey(item.InteractionId))
+            || responses.Keys.Any(id => !pendingDetails.Any(item => item.Request.InteractionId == id))
         )
         {
             throw new AgwException(
                 ErrorCodes.DurableExecutionConflict,
-                "A resumable execution requires one response for every pending interaction."
+                "A durable response does not match a pending interaction."
             );
         }
 
-        var resolved = snapshot
-            .PendingInteractions.Select(item => new DurableResolvedInteraction(item, responses[item.InteractionId]))
+        var resolved = pendingDetails
+            .GroupBy(item => item.ResumeUnitId, StringComparer.Ordinal)
+            .Where(group => group.All(item => responses.ContainsKey(item.Request.InteractionId)))
+            .SelectMany(group => group)
+            .Select(item => ToResolvedInteraction(item, responses[item.Request.InteractionId]))
             .ToArray();
+        if (
+            snapshot.Manifest.AgentType == AgentRuntimeType.Agent
+            && snapshot.SegmentIndex > 0
+            && pendingDetails.Count > 0
+            && resolved.Length == 0
+        )
+            throw new AgwException(
+                ErrorCodes.DurableExecutionConflict,
+                "A durable segment cannot resume before a complete interaction has an answer."
+            );
         return new DurableExecutionSegmentInput(
             snapshot.Manifest.TurnId,
             snapshot.SegmentIndex,
@@ -87,6 +108,8 @@ internal static class DurableExecutionSnapshotExtensions
             snapshot.Checkpoint
         )
         {
+            PendingInteractions = pendingDetails.Select(item => item.Request).ToArray(),
+            PendingInteractionDetails = pendingDetails,
             InputCatalog = snapshot.InputCatalog,
             ResolvedInputs = snapshot
                 .ResolvedInputs.Concat(resolved.Where(item => item.Request is UserInputInteraction))
@@ -94,6 +117,17 @@ internal static class DurableExecutionSnapshotExtensions
                 .ToArray(),
         };
     }
+
+    internal static DurableResolvedInteraction ToResolvedInteraction(
+        DurablePendingInteraction pending,
+        InteractionResponse response
+    ) =>
+        new(pending.Request, response)
+        {
+            ResumeUnitId = pending.ResumeUnitId,
+            PermissionMode = pending.PermissionMode,
+            ReplyMessageId = pending.ReplyMessageId,
+        };
 }
 
 /// <summary>
@@ -109,13 +143,15 @@ internal sealed class DurableExecutionStore
     private readonly TimeProvider _timeProvider;
     private readonly IApplicationLock _applicationLock;
     private readonly IDurableExecutionScopeMaintenance _scopeMaintenance;
+    private readonly ILogger<DurableExecutionStore> _logger;
 
     public DurableExecutionStore(
         IAgentsDbContext dbContext,
         IAgentConversationChangesWriter conversationChangesWriter,
         TimeProvider timeProvider,
         IApplicationLock applicationLock,
-        IDurableExecutionScopeMaintenance scopeMaintenance
+        IDurableExecutionScopeMaintenance scopeMaintenance,
+        ILogger<DurableExecutionStore> logger
     )
     {
         _dbContext = dbContext;
@@ -123,6 +159,7 @@ internal sealed class DurableExecutionStore
         _timeProvider = timeProvider;
         _applicationLock = applicationLock;
         _scopeMaintenance = scopeMaintenance;
+        _logger = logger;
     }
 
     /// <summary>
@@ -140,6 +177,7 @@ internal sealed class DurableExecutionStore
                 AgentflowRevision = request.Target.AgentflowRevision,
                 AgentflowDependencies = request.AgentflowSnapshot?.Dependencies,
                 Input = request.Input,
+                RequestedMode = request.RequestedMode,
                 Task = DurableExecutionMapper.FromProjection(request.Task),
                 Settings = DurableExecutionMapper.FromSettings(request.Settings),
                 ExtensionIds = request.ExtensionPins.Select(pin => pin.ExtensionId).Distinct().ToArray(),
@@ -308,18 +346,18 @@ internal sealed class DurableExecutionStore
                         or DurableExecutionStatus.Interrupted
             )
                 return snapshot;
+            var nextPermissionVersion = checked(
+                Math.Max(snapshot.Manifest.Settings.NextPermissionVersion, snapshot.Manifest.Settings.PermissionVersion)
+                + 1
+            );
             record.ManifestJson = DurableExecutionJson.Serialize(
                 snapshot.Manifest with
                 {
                     Settings = snapshot.Manifest.Settings with
                     {
                         NextPermissionMode = mode,
-                        NextPermissionVersion = checked(
-                            Math.Max(
-                                snapshot.Manifest.Settings.NextPermissionVersion,
-                                snapshot.Manifest.Settings.PermissionVersion
-                            ) + 1
-                        ),
+                        NextPermissionVersion = nextPermissionVersion,
+                        NextPermissionModeVersion = nextPermissionVersion,
                     },
                 }
             );
@@ -333,12 +371,106 @@ internal sealed class DurableExecutionStore
                     .ConfigureAwait(false);
                 return ToSnapshot(record);
             }
-            catch (DbUpdateConcurrencyException) when (attempt < 2) { }
+            catch (DbUpdateConcurrencyException exception) when (attempt < 2)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Retrying durable execution permission update after a concurrent state change for turn {TurnId}.",
+                    turnId
+                );
+                continue;
+            }
             catch (DbUpdateConcurrencyException)
             {
                 throw new AgwException(
                     ErrorCodes.DurableExecutionConflict,
                     "The permission mode changed concurrently. Retry the command."
+                );
+            }
+        }
+    }
+
+    internal async Task<DurableExecutionSnapshot> SetNodePermissionModeAsync(
+        Guid turnId,
+        string userId,
+        AgentflowNodePermissionMode selection,
+        CancellationToken cancellationToken
+    )
+    {
+        await using var permissionLock = await _applicationLock
+            .AcquireAsync($"agw:turn:permissions:{turnId:N}", cancellationToken)
+            .ConfigureAwait(false);
+        for (var attempt = 0; ; attempt++)
+        {
+            ClearTrackedDurableExecutions();
+            var record =
+                await FindAsync(turnId, userId, tracking: true, cancellationToken).ConfigureAwait(false)
+                ?? throw new AgwException(ErrorCodes.DurableExecutionNotFound);
+            var snapshot = ToSnapshot(record);
+            await EnsureSessionCurrentAsync(snapshot, cancellationToken).ConfigureAwait(false);
+            if (
+                record.Status
+                is DurableExecutionStatus.Completed
+                    or DurableExecutionStatus.Failed
+                    or DurableExecutionStatus.Interrupted
+            )
+            {
+                return snapshot;
+            }
+
+            var currentSettings = snapshot.Manifest.Settings.ToNextRuntimeSettings(
+                snapshot.Manifest.Task.ProjectId,
+                snapshot.Manifest.Task.ProjectConversationId
+            );
+            var nextSettings = currentSettings.WithNodePermissionMode(selection);
+            if (nextSettings.PermissionVersion == currentSettings.PermissionVersion)
+            {
+                return snapshot;
+            }
+
+            record.ManifestJson = DurableExecutionJson.Serialize(
+                snapshot.Manifest with
+                {
+                    Settings = snapshot.Manifest.Settings with
+                    {
+                        NextPermissionVersion = nextSettings.PermissionVersion,
+                        NextNodePermissionModes = nextSettings
+                            .NodePermissionModes.Select(entry => new DurableNodePermissionModeEntry(
+                                entry.AgentflowId,
+                                entry.NodePath,
+                                entry.AgentId,
+                                entry.PermissionMode,
+                                entry.PermissionVersion
+                            ))
+                            .ToArray(),
+                        NextPermissionModeVersion = nextSettings.PermissionModeVersion,
+                    },
+                }
+            );
+            try
+            {
+                await SaveStateAsync(
+                        record,
+                        cancellationToken,
+                        preserveExecutionVersion: snapshot.Status == DurableExecutionStatus.Running
+                    )
+                    .ConfigureAwait(false);
+                return ToSnapshot(record);
+            }
+            catch (DbUpdateConcurrencyException exception) when (attempt < 2)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Retrying durable execution node permission update after a concurrent state change for turn {TurnId}.",
+                    turnId
+                );
+                continue;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new AgwException(
+                    ErrorCodes.DurableExecutionConflict,
+                    "Node permission settings changed concurrently."
                 );
             }
         }
@@ -366,12 +498,12 @@ internal sealed class DurableExecutionStore
         var snapshot = ToSnapshot(record);
         await EnsureSessionCurrentAsync(snapshot, cancellationToken);
         var pending =
-            snapshot.PendingInteractions.SingleOrDefault(item => item.InteractionId == requestId)
+            snapshot.PendingInteractionDetails.SingleOrDefault(item => item.Request.InteractionId == requestId)
             ?? throw new AgwException(ErrorCodes.HumanInteractionNotFound);
         var response = InteractionRules.ValidateAndNormalize(
-            pending,
+            pending.Request,
             request.Response,
-            snapshot.Manifest.Settings.PermissionMode
+            pending.PermissionMode ?? snapshot.Manifest.Settings.PermissionMode
         );
         var existing = snapshot.Responses.SingleOrDefault(item =>
             string.Equals(item.InteractionId, requestId, StringComparison.Ordinal)
@@ -392,18 +524,29 @@ internal sealed class DurableExecutionStore
             throw new AgwException(ErrorCodes.DurableExecutionConflict);
         }
         if (
-            snapshot.Status != DurableExecutionStatus.WaitingForHuman
-            || !snapshot.PendingInteractions.Any(item =>
-                string.Equals(item.InteractionId, requestId, StringComparison.Ordinal)
+            snapshot.Status
+            is not (
+                DurableExecutionStatus.WaitingForHuman
+                or DurableExecutionStatus.Resuming
+                or DurableExecutionStatus.Running
             )
         )
-        {
             throw new AgwException(ErrorCodes.HumanInteractionNotFound);
-        }
 
         var responses = snapshot.Responses.Append(response).ToArray();
         record.ResponsesJson = DurableExecutionJson.Serialize(responses);
-        if (responses.Length == snapshot.PendingInteractions.Count)
+        if (
+            snapshot.Status == DurableExecutionStatus.WaitingForHuman
+            && snapshot
+                .PendingInteractionDetails.Where(item =>
+                    string.Equals(item.ResumeUnitId, pending.ResumeUnitId, StringComparison.Ordinal)
+                )
+                .All(item =>
+                    responses.Any(saved =>
+                        string.Equals(saved.InteractionId, item.Request.InteractionId, StringComparison.Ordinal)
+                    )
+                )
+        )
         {
             record.Status = DurableExecutionStatus.Resuming;
         }
@@ -424,6 +567,188 @@ internal sealed class DurableExecutionStore
 
             throw;
         }
+    }
+
+    internal async Task<IReadOnlyList<DurableAnsweredResumeUnit>> ReadAnsweredResumeUnitsAsync(
+        Guid turnId,
+        IReadOnlySet<string> alreadyContinued,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(alreadyContinued);
+        var snapshot = await GetAsync(turnId, cancellationToken).ConfigureAwait(false);
+        var responses = snapshot.Responses.ToDictionary(item => item.InteractionId, StringComparer.Ordinal);
+        return snapshot
+            .PendingInteractionDetails.GroupBy(item => item.ResumeUnitId, StringComparer.Ordinal)
+            .Where(group =>
+                !alreadyContinued.Contains(group.Key)
+                && group.All(item => responses.ContainsKey(item.Request.InteractionId))
+            )
+            .Select(group =>
+            {
+                var executionIds = group.Select(item => item.Request.Source.ExecutionId).Distinct().ToArray();
+                if (executionIds.Length > 1)
+                    throw new AgwException(
+                        ErrorCodes.DurableExecutionConflict,
+                        "A durable resume unit spans multiple execution instances."
+                    );
+                return new DurableAnsweredResumeUnit(
+                    group.Key,
+                    executionIds.SingleOrDefault(),
+                    group
+                        .Select(item =>
+                            DurableExecutionSnapshotExtensions.ToResolvedInteraction(
+                                item,
+                                responses[item.Request.InteractionId]
+                            )
+                        )
+                        .ToArray()
+                );
+            })
+            .ToArray();
+    }
+
+    internal async Task AddPendingAsync(
+        Guid turnId,
+        IReadOnlyList<DurablePendingInteraction> requests,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        if (requests.Count == 0)
+            return;
+
+        var record =
+            await FindAsync(turnId, userId: null, tracking: true, cancellationToken).ConfigureAwait(false)
+            ?? throw new AgwException(ErrorCodes.DurableExecutionNotFound);
+        if (record.Status is not (DurableExecutionStatus.Running or DurableExecutionStatus.Resuming))
+            throw new AgwException(
+                ErrorCodes.DurableExecutionConflict,
+                "Pending interactions require an active execution."
+            );
+
+        var snapshot = ToSnapshot(record);
+        var details = snapshot.PendingInteractionDetails.ToList();
+        var changed = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var request in requests)
+        {
+            if (
+                string.IsNullOrWhiteSpace(request.ResumeUnitId)
+                || string.IsNullOrWhiteSpace(request.Request.InteractionId)
+                || !seen.Add(request.Request.InteractionId)
+            )
+                throw new AgwException(
+                    ErrorCodes.DurableExecutionConflict,
+                    "A pending resume unit has an invalid identity."
+                );
+
+            var index = details.FindIndex(item => item.Request.InteractionId == request.Request.InteractionId);
+            if (index < 0)
+            {
+                details.Add(request);
+                changed = true;
+                continue;
+            }
+
+            var existing = details[index];
+            if (
+                existing.ResumeUnitId != request.ResumeUnitId
+                || existing.PermissionMode != request.PermissionMode
+                || !string.Equals(
+                    DurableExecutionJson.Serialize(existing.Request),
+                    DurableExecutionJson.Serialize(request.Request),
+                    StringComparison.Ordinal
+                )
+                || existing.ReplyMessageId is not null
+                    && request.ReplyMessageId is not null
+                    && !string.Equals(existing.ReplyMessageId, request.ReplyMessageId, StringComparison.Ordinal)
+            )
+                throw new AgwException(
+                    ErrorCodes.DurableExecutionConflict,
+                    "A pending interaction changed its identity."
+                );
+
+            if (existing.ReplyMessageId is null && request.ReplyMessageId is not null)
+            {
+                details[index] = existing with { ReplyMessageId = request.ReplyMessageId };
+                changed = true;
+            }
+        }
+
+        ValidatePendingDetails(details);
+        if (!changed)
+            return;
+        record.PendingInteractionsJson = DurableExecutionJson.Serialize(
+            new DurableInteractionState
+            {
+                Pending = details.Select(item => item.Request).ToArray(),
+                PendingDetails = details,
+                InputCatalog = snapshot.InputCatalog,
+                ResolvedInputs = snapshot.ResolvedInputs,
+            }
+        );
+        await SaveStateAsync(record, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task RemovePendingAsync(Guid turnId, string resumeUnitId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resumeUnitId);
+        var record =
+            await FindAsync(turnId, userId: null, tracking: true, cancellationToken).ConfigureAwait(false)
+            ?? throw new AgwException(ErrorCodes.DurableExecutionNotFound);
+        if (record.Status is not (DurableExecutionStatus.Running or DurableExecutionStatus.Resuming))
+            throw new AgwException(
+                ErrorCodes.DurableExecutionConflict,
+                "Pending interactions require an active execution."
+            );
+
+        var snapshot = ToSnapshot(record);
+        var removed = snapshot
+            .PendingInteractionDetails.Where(item =>
+                string.Equals(item.ResumeUnitId, resumeUnitId, StringComparison.Ordinal)
+            )
+            .ToArray();
+        if (removed.Length == 0)
+            throw new AgwException(ErrorCodes.DurableExecutionConflict, "The resume unit is no longer pending.");
+
+        var responses = snapshot.Responses.ToDictionary(item => item.InteractionId, StringComparer.Ordinal);
+        if (removed.Any(item => !responses.ContainsKey(item.Request.InteractionId)))
+            throw new AgwException(
+                ErrorCodes.DurableExecutionConflict,
+                "A resume unit cannot be removed before it is answered."
+            );
+
+        var removedIds = removed.Select(item => item.Request.InteractionId).ToHashSet(StringComparer.Ordinal);
+        var remaining = snapshot
+            .PendingInteractionDetails.Where(item => !removedIds.Contains(item.Request.InteractionId))
+            .ToArray();
+        var resolvedInputs = snapshot
+            .ResolvedInputs.Concat(
+                removed
+                    .Where(item => item.Request is UserInputInteraction)
+                    .Select(item =>
+                        DurableExecutionSnapshotExtensions.ToResolvedInteraction(
+                            item,
+                            responses[item.Request.InteractionId]
+                        )
+                    )
+            )
+            .DistinctBy(item => item.Request.InteractionId)
+            .ToArray();
+        record.PendingInteractionsJson = DurableExecutionJson.Serialize(
+            new DurableInteractionState
+            {
+                Pending = remaining.Select(item => item.Request).ToArray(),
+                PendingDetails = remaining,
+                InputCatalog = snapshot.InputCatalog,
+                ResolvedInputs = resolvedInputs,
+            }
+        );
+        var remainingResponses = snapshot.Responses.Where(item => !removedIds.Contains(item.InteractionId)).ToArray();
+        record.ResponsesJson =
+            remainingResponses.Length == 0 ? null : DurableExecutionJson.Serialize(remainingResponses);
+        await SaveStateAsync(record, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -546,40 +871,82 @@ internal sealed class DurableExecutionStore
         switch (result.Status)
         {
             case DurableExecutionSegmentStatus.WaitingForHuman:
-                ValidatePendingInteractions(result.PendingInteractions);
-                record.Status = DurableExecutionStatus.WaitingForHuman;
-                record.SegmentIndex = checked(result.SegmentIndex + 1);
-                record.WorkerId = null;
-                record.LeaseExpiresAt = null;
+                var previous = ToSnapshot(record);
+                var pendingDetails = ResolvePendingDetails(
+                    result.PendingInteractions,
+                    result.PendingInteractionDetails,
+                    previous.Manifest.Settings.PermissionMode
+                );
+                var pendingIds = pendingDetails
+                    .Select(item => item.Request.InteractionId)
+                    .ToHashSet(StringComparer.Ordinal);
+                ValidatePendingInteractions(pendingDetails.Select(item => item.Request).ToArray());
                 record.CheckpointJson =
                     result.Checkpoint == null ? null : DurableExecutionJson.Serialize(result.Checkpoint);
-                var previous = ToSnapshot(record);
                 var retainedInputs = previous
                     .ResolvedInputs.Concat(
                         previous
-                            .PendingInteractions.OfType<UserInputInteraction>()
-                            .Select(request => new
+                            .PendingInteractionDetails.Where(item => item.Request is UserInputInteraction)
+                            .Select(item => new
                             {
-                                Request = request,
+                                Pending = item,
                                 Response = previous
                                     .Responses.OfType<UserInputResponse>()
-                                    .SingleOrDefault(response => response.InteractionId == request.InteractionId),
+                                    .SingleOrDefault(response => response.InteractionId == item.Request.InteractionId),
                             })
                             .Where(item => item.Response is not null)
-                            .Select(item => new DurableResolvedInteraction(item.Request, item.Response!))
+                            .Select(item =>
+                                DurableExecutionSnapshotExtensions.ToResolvedInteraction(item.Pending, item.Response!)
+                            )
                     )
                     .DistinctBy(item => item.Request.InteractionId)
+                    .ToArray();
+                var savedInputs = previous
+                    .InputCatalog.Concat(result.InputCatalog)
+                    .DistinctBy(item =>
+                        (
+                            item.Source.ExecutionId,
+                            item.Source.ProviderScopeId ?? item.Source.NodeId,
+                            item.Source.ProviderRequestId
+                        )
+                    )
                     .ToArray();
                 record.PendingInteractionsJson = DurableExecutionJson.Serialize(
                     new DurableInteractionState
                     {
-                        Pending = result.PendingInteractions,
-                        InputCatalog = result.InputCatalog,
+                        Pending = pendingDetails.Select(item => item.Request).ToArray(),
+                        PendingDetails = pendingDetails,
+                        InputCatalog = savedInputs,
                         ResolvedInputs = retainedInputs,
                     }
                 );
-                record.ResponsesJson = null;
+                var retainedResponses = previous
+                    .Responses.Where(item => pendingIds.Contains(item.InteractionId))
+                    .ToArray();
+                var answeredIds = retainedResponses
+                    .Select(item => item.InteractionId)
+                    .ToHashSet(StringComparer.Ordinal);
+                record.ResponsesJson =
+                    retainedResponses.Length == 0 ? null : DurableExecutionJson.Serialize(retainedResponses);
                 record.ErrorMessage = null;
+                var ready = pendingDetails
+                    .GroupBy(item => item.ResumeUnitId, StringComparer.Ordinal)
+                    .Any(group => group.All(item => answeredIds.Contains(item.Request.InteractionId)));
+                if (ready && previous.Manifest.AgentType == AgentRuntimeType.Agentflow)
+                {
+                    if (result.Checkpoint == null)
+                    {
+                        throw new AgwException(
+                            ErrorCodes.DurableExecutionConflict,
+                            "An answered Agentflow wait requires a checkpoint."
+                        );
+                    }
+                    break;
+                }
+                record.Status = ready ? DurableExecutionStatus.Resuming : DurableExecutionStatus.WaitingForHuman;
+                record.SegmentIndex = checked(result.SegmentIndex + 1);
+                record.WorkerId = null;
+                record.LeaseExpiresAt = null;
                 break;
             case DurableExecutionSegmentStatus.Completed:
                 SetTerminal(record, DurableExecutionStatus.Completed, errorMessage: null);
@@ -612,6 +979,76 @@ internal sealed class DurableExecutionStore
                 ErrorCodes.DurableExecutionConflict,
                 "A waiting durable segment requires valid, unique pending interactions."
             );
+        }
+    }
+
+    internal static IReadOnlyList<DurablePendingInteraction> ResolvePendingDetails(
+        IReadOnlyList<InteractionRequest> pending,
+        IReadOnlyList<DurablePendingInteraction> details,
+        AgwPermissionMode? fallbackPermissionMode
+    )
+    {
+        var resolved =
+            details.Count > 0
+                ? details
+                : pending
+                    .Select(item => new DurablePendingInteraction(item, item.InteractionId, fallbackPermissionMode))
+                    .ToArray();
+        ValidatePendingDetails(resolved);
+        if (details.Count > 0 && pending.Count > 0)
+        {
+            var detailsById = resolved.ToDictionary(
+                item => item.Request.InteractionId,
+                item => item.Request,
+                StringComparer.Ordinal
+            );
+            if (
+                pending.Count != resolved.Count
+                || pending.Select(item => item.InteractionId).Distinct(StringComparer.Ordinal).Count() != pending.Count
+                || pending.Any(item =>
+                    !detailsById.TryGetValue(item.InteractionId, out var detail)
+                    || !string.Equals(
+                        DurableExecutionJson.Serialize(item),
+                        DurableExecutionJson.Serialize(detail),
+                        StringComparison.Ordinal
+                    )
+                )
+            )
+                throw new AgwException(
+                    ErrorCodes.DurableExecutionConflict,
+                    "Pending interactions do not match their details."
+                );
+        }
+
+        return resolved;
+    }
+
+    private static void ValidatePendingDetails(IReadOnlyList<DurablePendingInteraction> pending)
+    {
+        var requestIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in pending)
+        {
+            if (
+                string.IsNullOrWhiteSpace(item.ResumeUnitId)
+                || string.IsNullOrWhiteSpace(item.Request.InteractionId)
+                || !requestIds.Add(item.Request.InteractionId)
+            )
+                throw new AgwException(
+                    ErrorCodes.DurableExecutionConflict,
+                    "A pending resume unit has invalid identities."
+                );
+        }
+
+        foreach (var group in pending.GroupBy(item => item.ResumeUnitId, StringComparer.Ordinal))
+        {
+            if (
+                group.Select(item => item.Request.Source.ExecutionId).Distinct().Count() != 1
+                || group.Select(item => item.PermissionMode).Distinct().Count() != 1
+            )
+                throw new AgwException(
+                    ErrorCodes.DurableExecutionConflict,
+                    "A resume unit has inconsistent execution identity or permission mode."
+                );
         }
     }
 
@@ -674,6 +1111,15 @@ internal sealed class DurableExecutionStore
                 record.PendingInteractionsJson,
                 "durable interaction state"
             );
+        var pendingDetails = ResolvePendingDetails(
+            interactionState.Pending,
+            interactionState.PendingDetails,
+            manifest.Settings.PermissionMode
+        );
+        var pending = pendingDetails.Select(item => item.Request).ToArray();
+        if (pending.Length > 0)
+            ValidatePendingInteractions(pending);
+        ValidatePendingDetails(pendingDetails);
         return new DurableExecutionSnapshot
         {
             Manifest = manifest,
@@ -687,7 +1133,8 @@ internal sealed class DurableExecutionStore
                     record.CheckpointJson,
                     "durable execution checkpoint"
                 ),
-            PendingInteractions = interactionState.Pending,
+            PendingInteractions = pending,
+            PendingInteractionDetails = pendingDetails,
             InputCatalog = interactionState.InputCatalog,
             ResolvedInputs = interactionState.ResolvedInputs,
             Responses = string.IsNullOrWhiteSpace(record.ResponsesJson)

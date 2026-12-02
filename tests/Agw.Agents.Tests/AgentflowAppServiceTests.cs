@@ -93,8 +93,7 @@ public sealed partial class AgentflowAppServiceTests
                     member.RelateId,
                     member.Name,
                     member.Instructions,
-                    member.SortOrder,
-                    member.IsManager
+                    member.SortOrder
                 )
             )
             .ToArray();
@@ -158,8 +157,7 @@ public sealed partial class AgentflowAppServiceTests
                         member.RelateId,
                         member.Name,
                         member.Instructions,
-                        member.SortOrder,
-                        member.IsManager
+                        member.SortOrder
                     )
                 )
                 .ToArray()

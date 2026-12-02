@@ -114,7 +114,7 @@ test("a workflow-gate request without choices is ignored", () => {
   assert.equal(getPendingInteraction(message({ ...requests[1], choices: [null] })), null);
 });
 
-test("checkpoint messages read nodeId", () => {
+test("checkpoint messages read nodeId and nodePath", () => {
   assert.deepEqual(
     getAgentflowCheckpointMessage({
       messageId: "checkpoint",
@@ -124,10 +124,11 @@ test("checkpoint messages read nodeId", () => {
         type: "agentflow-checkpoint",
         checkpointOccurrenceId: "occurrence",
         nodeId: "review",
+        nodePath: "branch/review",
         checkpointName: "Review",
       },
     }),
-    { occurrenceId: "occurrence", nodeId: "review", name: "Review" },
+    { occurrenceId: "occurrence", nodeId: "review", nodePath: "branch/review", name: "Review" },
   );
 });
 
@@ -166,7 +167,7 @@ test("request controls stay hidden in history while pending cards use interactio
   assert.equal(isHiddenControlMessage(incoming), true);
   assert.deepEqual(prepareClaudeHistory([incoming]).messages, []);
   const items = buildConversationRenderModel([incoming], {
-    pendingInteraction: getPendingInteraction(incoming),
+    pendingInteractions: [getPendingInteraction(incoming)!],
   });
   assert.equal(items.length, 1);
   assert.equal(items[0]?.type, "human-interaction");

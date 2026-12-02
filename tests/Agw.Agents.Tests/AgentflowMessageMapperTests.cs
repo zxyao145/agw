@@ -283,13 +283,12 @@ public class AgentflowMessageMapperTests
     public void ControlMessageMapping_ExplicitIds_ProducesDeterministicPayloads()
     {
         var request = InteractionTestData.Gate("request", "node", "Node", prompt: "Approve?");
-        var node = new AgentflowHumanGateNode("node", "Node", new HumanGateOptions(null, [], AllowResponseText: false));
         var tool = new ToolApprovalRequestContent("tool-request", new FunctionCallContent("call", "tool"));
         AgwMessage[] Map() =>
             [
                 InteractionMessageMapper.Create(request, "fixed-id"),
                 AgentflowMessageMapper.CreateHumanGateRejectedMessage(request, "fixed-id"),
-                AgentflowMessageMapper.CreateHumanGateUnavailableMessage(node, "fixed-id"),
+                AgentflowMessageMapper.CreateHumanGateUnavailableMessage(request, "fixed-id"),
                 AgentflowMessageMapper.CreateToolApprovalUnavailableMessage(tool, "fixed-id"),
                 AgentflowMessageMapper.CreateWorkflowErrorMessage(null, "fixed-id"),
             ];

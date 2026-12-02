@@ -2,12 +2,13 @@ using System.Collections.Frozen;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using global::A2A;
+using Agw.Agents.Execution.Agents.Contracts;
 using Agw.Shared.Exceptions;
 using Microsoft.Agents.AI;
 
 namespace Agw.Agents.Execution.Agents.ExternalAgents.A2A;
 
-public sealed class A2ARemoteAgentSession : AgentSession
+public sealed class A2ARemoteAgentSession : AgentSession, IUserReplyAwaitingSession
 {
     private static readonly FrozenDictionary<string, TaskState> TaskStatesByName = Enum.GetValues<TaskState>()
         .ToFrozenDictionary(FormatTaskStateName, StringComparer.OrdinalIgnoreCase);
@@ -21,6 +22,26 @@ public sealed class A2ARemoteAgentSession : AgentSession
     public string? ContextId { get; private set; }
     public string? TaskId { get; private set; }
     public TaskState? TaskState { get; private set; }
+
+    public bool AwaitingUserReply => TaskState == global::A2A.TaskState.InputRequired;
+    public string? QuestionMessage { get; private set; }
+    public string? QuestionMessageId { get; private set; }
+    public DateTimeOffset? QuestionTime { get; private set; }
+    internal UserReplyRecord? ReplyRecord { get; set; }
+    internal AgentTask? ReconciledReply { get; set; }
+
+    UserReplyRecord? IUserReplyAwaitingSession.ReplyRecord
+    {
+        get => ReplyRecord;
+        set => ReplyRecord = value;
+    }
+
+    internal void RecordQuestion(string? message, string? messageId, DateTimeOffset? timestamp)
+    {
+        QuestionMessage = AwaitingUserReply ? message : null;
+        QuestionMessageId = AwaitingUserReply ? messageId : null;
+        QuestionTime = AwaitingUserReply ? timestamp : null;
+    }
 
     internal void BindEndpointRevision(Guid revision)
     {
@@ -57,6 +78,9 @@ public sealed class A2ARemoteAgentSession : AgentSession
     {
         TaskId = null;
         TaskState = null;
+        RecordQuestion(null, null, null);
+        ReplyRecord = null;
+        ReconciledReply = null;
     }
 
     internal void ClearRemoteState()
@@ -73,6 +97,10 @@ public sealed class A2ARemoteAgentSession : AgentSession
                 ContextId = ContextId,
                 TaskId = TaskId,
                 TaskState = FormatTaskState(TaskState),
+                QuestionMessage = QuestionMessage,
+                QuestionMessageId = QuestionMessageId,
+                QuestionTime = QuestionTime,
+                ReplyRecord = ReplyRecord,
                 StateBag = StateBag.Serialize(),
             },
             options
@@ -89,6 +117,10 @@ public sealed class A2ARemoteAgentSession : AgentSession
             ContextId = saved.ContextId,
             TaskId = saved.TaskId,
             TaskState = ReadTaskState(saved.TaskState),
+            QuestionMessage = saved.QuestionMessage,
+            QuestionMessageId = saved.QuestionMessageId,
+            QuestionTime = saved.QuestionTime,
+            ReplyRecord = saved.ReplyRecord,
         };
     }
 
@@ -108,6 +140,11 @@ public sealed class A2ARemoteAgentSession : AgentSession
 
     private sealed class State
     {
+        public string? QuestionMessage { get; init; }
+        public string? QuestionMessageId { get; init; }
+        public DateTimeOffset? QuestionTime { get; init; }
+        public UserReplyRecord? ReplyRecord { get; init; }
+
         [JsonPropertyName("interfaceRevision")]
         public Guid? InterfaceRevision { get; init; }
 

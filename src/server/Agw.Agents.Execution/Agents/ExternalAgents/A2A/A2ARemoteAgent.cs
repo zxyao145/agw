@@ -4,6 +4,7 @@ using System.Text.Json;
 using global::A2A;
 using Agw.Agents.Application.A2A;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Execution.Agents.Contracts;
 using Agw.Agents.ExternalAgents.A2A;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
@@ -15,7 +16,7 @@ using static Agw.Agents.ExternalAgents.A2A.A2ARequestErrors;
 
 namespace Agw.Agents.Execution.Agents.ExternalAgents.A2A;
 
-public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable
+public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable, IUserReplyAwaitingAgent
 {
     private static readonly TimeSpan CancelTaskTimeout = TimeSpan.FromSeconds(5);
     private const int ResubscribeBackoffMultiplier = 2;
@@ -100,6 +101,11 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable
     public override string Name { get; }
     public override string Description { get; }
 
+    public override object? GetService(Type serviceType, object? serviceKey = null) =>
+        serviceKey == null && serviceType == typeof(IUserReplyAwaitingAgent)
+            ? this
+            : base.GetService(serviceType, serviceKey);
+
     protected override ValueTask<AgentSession> CreateSessionCoreAsync(CancellationToken cancellationToken = default) =>
         ValueTask.FromResult<AgentSession>(new A2ARemoteAgentSession());
 
@@ -144,16 +150,25 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var request = CreateRequest(messages, remote);
             continuedTaskId = request.Message.TaskId;
-            var updates = _streaming
-                ? RunStreamingTurnAsync(request, turn, cancellationToken)
-                : RunPollingTurnAsync(request, turn, cancellationToken);
-            await using var enumerator = updates.GetAsyncEnumerator();
-            while (await ReadTurnUpdateAsync(enumerator, turn, turnActivity))
+            if (remote.ReconciledReply is { } reconciled)
             {
-                yield return enumerator.Current;
+                remote.ReconciledReply = null;
+                await foreach (var update in PollTaskAsync(reconciled, turn, recovered: true, cancellationToken))
+                    yield return update;
+            }
+            else
+            {
+                var updates = _streaming
+                    ? RunStreamingTurnAsync(request, turn, cancellationToken)
+                    : RunPollingTurnAsync(request, turn, cancellationToken);
+                await using var enumerator = updates.GetAsyncEnumerator();
+                while (await ReadTurnUpdateAsync(enumerator, turn, turnActivity))
+                    yield return enumerator.Current;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            if (remote.ReplyRecord?.ReplyMessageId != null)
+                remote.ReplyRecord = null;
             turn.Outcome = A2ARemoteTurn.IsAwaitingInput(remote.TaskState)
                 ? TurnOutcome.InputRequired
                 : TurnOutcome.Completed;
@@ -201,7 +216,7 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable
         {
             Message = new Message
             {
-                MessageId = Guid.NewGuid().ToString("N"),
+                MessageId = session.ReplyRecord?.ReplyMessageId ?? Guid.NewGuid().ToString("N"),
                 Role = Role.User,
                 Parts = parts,
                 ContextId = session.ContextId,
@@ -209,6 +224,54 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable
             },
             Configuration = _streaming ? null : new SendMessageConfiguration { ReturnImmediately = true },
         };
+    }
+
+    async Task<UserReplyReconciliation> IUserReplyAwaitingAgent.ReconcileUserReplyAsync(
+        AgentSession session,
+        CancellationToken cancellationToken
+    )
+    {
+        var remote = RequireSession(session);
+        if (remote.TaskId is not { } taskId || remote.ReplyRecord is not { ReplyMessageId: { } replyId } reply)
+            throw new AgwException(ErrorCodes.DurableExecutionConflict);
+        var task = await SendAsync(
+                token => _client.GetTaskAsync(new GetTaskRequest { Id = taskId, HistoryLength = int.MaxValue }, token),
+                remote,
+                taskId,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (
+            task.History?.Any(message => message.MessageId == replyId) == true
+            || task.Status.State != TaskState.InputRequired
+            || (
+                reply.StatusMessageId != null
+                && task.Status.Message?.MessageId is { } messageId
+                && messageId != reply.StatusMessageId
+            )
+            || (reply.StatusTime != null && task.Status.Timestamp is { } timestamp && timestamp != reply.StatusTime)
+        )
+        {
+            remote.ReconciledReply = task;
+            return UserReplyReconciliation.Received;
+        }
+        if (
+            (reply.StatusMessageId != null && task.Status.Message?.MessageId == reply.StatusMessageId)
+            || (reply.StatusTime != null && task.Status.Timestamp == reply.StatusTime)
+        )
+            return UserReplyReconciliation.NotReceived;
+        throw new AgwException(
+            ErrorCodes.A2ARemoteAgentRequestFailed,
+            "The remote A2A agent did not report whether it received the reply."
+        );
+    }
+
+    async Task IUserReplyAwaitingAgent.AbandonUserReplyAsync(AgentSession session)
+    {
+        var remote = RequireSession(session);
+        if (remote.TaskId is { } taskId && (remote.AwaitingUserReply || A2ARemoteTurn.IsActive(remote.TaskState)))
+            await CancelRemoteTaskAsync(new A2ARemoteTurn(remote), taskId).ConfigureAwait(false);
+        remote.ReplyRecord = null;
     }
 
     private async IAsyncEnumerable<AgentResponseUpdate> RunStreamingTurnAsync(
@@ -375,9 +438,26 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable
                 ErrorCodes.A2ARemoteAgentRequestFailed,
                 "The remote A2A agent returned an empty response."
             );
+        await foreach (var update in PollTaskAsync(task, turn, recovered: false, cancellationToken))
+            yield return update;
+    }
+
+    private async IAsyncEnumerable<AgentResponseUpdate> PollTaskAsync(
+        AgentTask task,
+        A2ARemoteTurn turn,
+        bool recovered,
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
         while (true)
         {
-            foreach (var update in turn.ProcessTask(task, includeArtifacts: !A2ARemoteTurn.IsActive(task.Status.State)))
+            foreach (
+                var update in turn.ProcessTask(
+                    task,
+                    recovered: recovered,
+                    includeArtifacts: !A2ARemoteTurn.IsActive(task.Status.State)
+                )
+            )
             {
                 yield return update;
             }
@@ -388,6 +468,7 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable
 
             await Task.Delay(_options.PollInterval, _timeProvider, cancellationToken);
             task = await GetTaskAsync(turn.Session, task.Id, cancellationToken);
+            recovered = false;
         }
     }
 

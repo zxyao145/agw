@@ -1,5 +1,8 @@
+using System.Text.Json;
+using Agw.Agents.Contracts.Messages;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Shared.Exceptions;
+using Agw.Shared.Utils;
 
 namespace Agw.Agents.Tests;
 
@@ -156,5 +159,198 @@ public class InteractionRulesTests
                 null
             )
         );
+    }
+
+    [Fact]
+    public void InteractionRules_QuestionsAnswerNotInOptions_RejectedAndPendingKept()
+    {
+        var request = QuestionsRequest(
+            "questions",
+            new
+            {
+                questions = new[]
+                {
+                    new
+                    {
+                        question = "Color?",
+                        options = new[] { new { label = "Red" }, new { label = "Blue" } },
+                        allowOther = false,
+                    },
+                },
+            }
+        );
+
+        var exception = Assert.Throws<AgwException>(() =>
+            InteractionRules.ValidateAndNormalize(
+                request,
+                QuestionsResponse("questions", new Dictionary<string, string> { ["Color?"] = "Green" }),
+                null
+            )
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+    }
+
+    [Fact]
+    public void InteractionRules_QuestionsWithoutOptions_RequiresText()
+    {
+        var request = QuestionsRequest(
+            "questions",
+            new { questions = new[] { new { question = "Details?", options = Array.Empty<object>() } } }
+        );
+
+        var empty = Assert.Throws<AgwException>(() =>
+            InteractionRules.ValidateAndNormalize(
+                request,
+                QuestionsResponse("questions", new Dictionary<string, string> { ["Details?"] = " " }),
+                null
+            )
+        );
+        var accepted = InteractionRules.ValidateAndNormalize(
+            request,
+            QuestionsResponse("questions", new Dictionary<string, string> { ["Details?"] = "Use the local option" }),
+            null
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, empty.Code);
+        Assert.IsType<UserInputResponse>(accepted);
+    }
+
+    [Fact]
+    public void InteractionRules_ReplyWithImage_Accepted()
+    {
+        var request = ReplyRequest("reply");
+        var response = new UserInputResponse
+        {
+            InteractionId = "reply",
+            Cancelled = false,
+            ResponseData = JsonElementFromObject(
+                new
+                {
+                    input = new AgwUserInput { Contents = [new AgwDataContent(new byte[] { 1, 2, 3 }, "image/png")] },
+                }
+            ),
+        };
+
+        var accepted = InteractionRules.ValidateAndNormalize(request, response, null);
+
+        Assert.Same(response, accepted);
+    }
+
+    [Fact]
+    public void InteractionRules_EmptyReply_Rejected()
+    {
+        var request = ReplyRequest("reply");
+        var response = ReplyResponse("reply", new AgwUserInput { Contents = [new AgwTextContent { Content = " " }] });
+
+        var exception = Assert.Throws<AgwException>(() =>
+            InteractionRules.ValidateAndNormalize(request, response, null)
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+    }
+
+    [Theory]
+    [InlineData(6, 1)]
+    [InlineData(1, 5 * 1024 * 1024 + 1)]
+    public void InteractionRules_ReplyImageOverLimit_Rejected(int imageCount, int bytesPerImage)
+    {
+        var request = ReplyRequest("reply");
+        var response = ReplyResponse(
+            "reply",
+            new AgwUserInput
+            {
+                Contents = Enumerable
+                    .Range(0, imageCount)
+                    .Select(_ => (AgwContent)new AgwDataContent(new byte[bytesPerImage], "image/png"))
+                    .ToList(),
+            }
+        );
+
+        var exception = Assert.Throws<AgwException>(() =>
+            InteractionRules.ValidateAndNormalize(request, response, null)
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+    }
+
+    [Fact]
+    public void InteractionRules_PlanReviewReviseWithoutText_Rejected()
+    {
+        var request = InteractionTestData.Gate(
+            "review",
+            choices: [new WorkflowGateChoice("approve", "Approve"), new WorkflowGateChoice("revise", "Request changes")]
+        ) with
+        {
+            Source = new InteractionSource { ToolName = "RequestPlanReview" },
+        };
+
+        var exception = Assert.Throws<AgwException>(() =>
+            InteractionRules.ValidateAndNormalize(
+                request,
+                new WorkflowGateDecision
+                {
+                    InteractionId = "review",
+                    Approved = true,
+                    ChoiceId = "revise",
+                },
+                null
+            )
+        );
+        var approved = InteractionRules.ValidateAndNormalize(
+            request,
+            new WorkflowGateDecision
+            {
+                InteractionId = "review",
+                Approved = true,
+                ChoiceId = "approve",
+            },
+            null
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+        Assert.IsType<WorkflowGateDecision>(approved);
+    }
+
+    private static UserInputInteraction QuestionsRequest(string interactionId, object payload) =>
+        new()
+        {
+            InteractionId = interactionId,
+            Prompt = "Answer the questions.",
+            Source = new InteractionSource { ToolName = "ask_user_question" },
+            InputKind = "questions",
+            Payload = JsonElementFromObject(payload),
+        };
+
+    private static UserInputResponse QuestionsResponse(string interactionId, Dictionary<string, string> answers) =>
+        new()
+        {
+            InteractionId = interactionId,
+            Cancelled = false,
+            ResponseData = JsonElementFromObject(new { answers }),
+        };
+
+    private static UserInputInteraction ReplyRequest(string interactionId) =>
+        new()
+        {
+            InteractionId = interactionId,
+            Prompt = "Reply to the agent.",
+            Source = new InteractionSource { ToolName = "agw_user_reply" },
+            InputKind = "reply",
+            Payload = JsonElementFromObject(new { message = "Waiting" }),
+        };
+
+    private static UserInputResponse ReplyResponse(string interactionId, AgwUserInput input) =>
+        new()
+        {
+            InteractionId = interactionId,
+            Cancelled = false,
+            ResponseData = JsonElementFromObject(new { input }),
+        };
+
+    private static JsonElement JsonElementFromObject(object value)
+    {
+        using var document = JsonDocument.Parse(JsonUtil.Serialize(value));
+        return document.RootElement.Clone();
     }
 }

@@ -1,5 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Agw.Shared.Data.Encryption;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
@@ -22,15 +24,11 @@ internal static class EncryptedEntityMetadata
             }
 
             var primaryKey = entityType.FindPrimaryKey();
-            if (
-                primaryKey == null
-                || primaryKey.Properties.Count != 1
-                || primaryKey.Properties[0].ClrType != typeof(Guid)
-            )
+            if (!HasEncryptionKey(primaryKey))
             {
                 throw new AgwException(
                     ErrorCodes.EncryptedModelInvalid,
-                    $"Entity '{entityType.DisplayName()}' must have a single Guid primary key to use {nameof(EncryptedAttribute)}."
+                    $"Entity '{entityType.DisplayName()}' must have a supported primary key to use {nameof(EncryptedAttribute)}."
                 );
             }
 
@@ -85,13 +83,7 @@ internal static class EncryptedEntityMetadata
     {
         var tableName = entityType.GetTableName();
         var primaryKey = entityType.FindPrimaryKey();
-        if (
-            string.IsNullOrWhiteSpace(tableName)
-            || primaryKey == null
-            || primaryKey.Properties.Count != 1
-            || primaryKey.Properties[0].PropertyInfo == null
-            || primaryKey.Properties[0].ClrType != typeof(Guid)
-        )
+        if (string.IsNullOrWhiteSpace(tableName) || !HasEncryptionKey(primaryKey))
         {
             throw new AgwException(
                 ErrorCodes.EncryptedModelInvalid,
@@ -99,8 +91,11 @@ internal static class EncryptedEntityMetadata
             );
         }
 
-        var keyProperty = primaryKey.Properties[0].PropertyInfo!;
-        var entityId = (Guid)(keyProperty.GetValue(entity) ?? Guid.Empty);
+        var key = primaryKey!.Properties;
+        var entityId =
+            key.Count == 1
+                ? (Guid)(key[0].PropertyInfo!.GetValue(entity) ?? Guid.Empty)
+                : GetCompositeIdentity(key, entity);
         if (entityId == Guid.Empty)
         {
             throw new AgwException(
@@ -110,5 +105,31 @@ internal static class EncryptedEntityMetadata
         }
 
         return (tableName, entityId);
+    }
+
+    private static bool HasEncryptionKey(IReadOnlyKey? key) =>
+        key?.Properties is { Count: > 0 } properties
+        && (
+            properties.Count == 1
+                ? properties[0].PropertyInfo != null && properties[0].ClrType == typeof(Guid)
+                : properties.All(property =>
+                    property.PropertyInfo != null
+                    && (
+                        property.ClrType == typeof(Guid)
+                        || property.ClrType == typeof(string)
+                        || property.ClrType == typeof(int)
+                    )
+                )
+        );
+
+    private static Guid GetCompositeIdentity(IReadOnlyList<IProperty> key, object entity)
+    {
+        var values = key.Select(property => property.PropertyInfo!.GetValue(entity)).ToArray();
+        if (values.Any(value => value is null || value is Guid guid && guid == Guid.Empty))
+            throw new AgwException(
+                ErrorCodes.EncryptedModelInvalid,
+                "An encrypted entity requires a complete primary key."
+            );
+        return new Guid(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(values)).AsSpan(0, 16));
     }
 }

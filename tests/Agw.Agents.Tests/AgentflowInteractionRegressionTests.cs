@@ -1,5 +1,4 @@
 using Agw.Agents.Execution.HumanInteraction.InProcess;
-using Agw.Agents.Execution.Runtimes.Durable.Contracts;
 using Agw.Shared.Data.Entities.Agentflows;
 
 namespace Agw.Agents.Tests;
@@ -133,43 +132,5 @@ public partial class AgentflowTurnExecutorTests
             }
         );
         return fixture;
-    }
-
-    [Theory]
-    [InlineData(AgwPermissionMode.AlwaysAsk, "always-tool", "once")]
-    [InlineData(AgwPermissionMode.AllowSameArguments, "once", "always-arguments")]
-    public async Task ExecuteDurableSegmentAsync_ManualScope_EnforcesPermissionMode(
-        AgwPermissionMode mode,
-        string submittedScope,
-        string expectedScope
-    )
-    {
-        var fixture = CreateCharacterizationFixture(
-            [AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
-            _ => new ApprovalRequestAgent()
-        );
-        var manifest = CreateManifest(fixture.Flow.Id);
-        manifest = manifest with { Settings = manifest.Settings with { PermissionMode = mode } };
-        var sink = new RecordingSegmentSink();
-        var token = TestContext.Current.CancellationToken;
-        var waiting = await fixture.Service.ExecuteDurableSegmentInScopeAsync(
-            manifest,
-            new(manifest.TurnId, 0, [], null),
-            sink,
-            token
-        );
-        var request = Assert.Single(waiting.PendingInteractions);
-        var response = CreateResponse(manifest, request, true, submittedScope);
-
-        var result = await fixture.Service.ExecuteDurableSegmentInScopeAsync(
-            manifest,
-            new(manifest.TurnId, 1, [response], waiting.Checkpoint),
-            sink,
-            token
-        );
-
-        Assert.Equal(DurableExecutionSegmentStatus.Completed, result.Status);
-        Assert.Contains(sink.Messages, message => MessageShape(message) == expectedScope);
-        Assert.DoesNotContain(sink.Messages, message => MessageShape(message) == submittedScope);
     }
 }

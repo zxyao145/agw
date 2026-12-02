@@ -15,16 +15,19 @@ public sealed class ExecutionPermissionService
 {
     private readonly IAgentsDbContext _db;
     private readonly IAgentflowRevisionSnapshotReader _snapshots;
+    private readonly AgentflowAgentNodeEnumerator _agentNodes;
     private readonly ExecutionProvider _provider;
 
     public ExecutionPermissionService(
         IAgentsDbContext db,
         IAgentflowRevisionSnapshotReader snapshots,
+        AgentflowAgentNodeEnumerator agentNodes,
         IOptions<ExecutionProviderOptions> executionOptions
     )
     {
         _db = db;
         _snapshots = snapshots;
+        _agentNodes = agentNodes;
         _provider = executionOptions.Value.Provider;
     }
 
@@ -131,71 +134,87 @@ public sealed class ExecutionPermissionService
         if (snapshot.RootRevision <= 0)
             throw new AgwException(ErrorCodes.AgentflowRevisionNotFound);
 
-        var agentIds = await GetAgentIdsAsync(agentflowId, snapshot, ct).ConfigureAwait(false);
+        var agentNodes = await _agentNodes.EnumerateAsync(agentflowId, snapshot, ct).ConfigureAwait(false);
+        var agentIds = agentNodes.Select(node => node.AgentId).Distinct().ToArray();
         var agents = await _db.Agents.AsNoTracking().Where(agent => agentIds.Contains(agent.Id)).ToListAsync(ct);
-        if (agents.Count != agentIds.Count)
+        if (agents.Count != agentIds.Length)
         {
             throw new AgwException(ErrorCodes.ResourceNotFound);
         }
 
-        return IntersectCapabilities(agents);
+        var agentsById = agents.ToDictionary(agent => agent.Id);
+        var nodeCapabilities = agentNodes
+            .Select(node => (Node: node, Capabilities: ForAgent(agentsById[node.AgentId], _provider)))
+            .ToArray();
+        return IntersectCapabilities(nodeCapabilities.Select(item => item.Capabilities).ToArray()) with
+        {
+            AgentNodes = nodeCapabilities
+                .Select(item => new AgentflowNodePermissionCapability(
+                    item.Node.NodePath,
+                    item.Node.NodeName,
+                    item.Node.AgentId,
+                    item.Capabilities.SupportedPermissionModes,
+                    item.Capabilities.SupportsNoTools,
+                    item.Capabilities.Reason
+                ))
+                .ToArray(),
+        };
     }
 
-    private async Task<HashSet<Guid>> GetAgentIdsAsync(
+    public async Task ValidateAgentflowAsync(
         Guid agentflowId,
         AgentflowRevisionSnapshot snapshot,
-        CancellationToken ct
+        AgwPermissionMode? mode,
+        IReadOnlyList<AgentflowNodePermissionMode> nodePermissionModes,
+        CancellationToken ct = default
     )
     {
-        var definitions = snapshot
-            .Dependencies.Select(dependency => (Id: dependency.TargetAgentflowId, Revision: dependency.TargetRevision))
-            .Prepend((agentflowId, snapshot.RootRevision))
-            .Distinct();
-        var agentIds = new HashSet<Guid>();
-        foreach (var (id, revision) in definitions)
+        if (snapshot.RootRevision <= 0)
         {
-            await AddDefinitionAgentIdsAsync(agentIds, id, revision, ct).ConfigureAwait(false);
+            throw new AgwException(ErrorCodes.AgentflowRevisionNotFound);
         }
 
-        return agentIds;
+        var agentNodes = await _agentNodes.EnumerateAsync(agentflowId, snapshot, ct).ConfigureAwait(false);
+        var agentIds = agentNodes.Select(node => node.AgentId).Distinct().ToArray();
+        var agents = await _db.Agents.AsNoTracking().Where(agent => agentIds.Contains(agent.Id)).ToListAsync(ct);
+        if (agents.Count != agentIds.Length)
+        {
+            throw new AgwException(ErrorCodes.ResourceNotFound);
+        }
+
+        var agentsById = agents.ToDictionary(agent => agent.Id);
+        foreach (var node in agentNodes)
+        {
+            var nodeMode = AgentflowNodePermissionMode.Resolve(
+                nodePermissionModes,
+                agentflowId,
+                node.NodePath,
+                node.AgentId,
+                mode
+            );
+            try
+            {
+                Validate(agentsById[node.AgentId], _provider, nodeMode);
+            }
+            catch (AgwException exception) when (exception.Code == ErrorCodes.InvalidParam.Code)
+            {
+                throw new AgwException(ErrorCodes.InvalidParam, $"{node.NodeName}: {exception.Message}");
+            }
+        }
     }
 
-    private async Task AddDefinitionAgentIdsAsync(
-        HashSet<Guid> agentIds,
-        Guid agentflowId,
-        int revision,
-        CancellationToken ct
+    private static ExecutionPermissionCapabilities IntersectCapabilities(
+        IReadOnlyList<ExecutionPermissionCapabilities> agentCapabilities
     )
-    {
-        var nodes = _db
-            .AgentflowNodes.Where(node =>
-                node.AgentflowId == agentflowId
-                && node.AgentflowRevision == revision
-                && node.Kind == AgentflowNodeKind.Agent
-                && node.RelateId.HasValue
-            )
-            .Select(node => node.RelateId!.Value);
-        var members = _db
-            .AgentflowBlockMembers.Where(member =>
-                member.AgentflowId == agentflowId
-                && member.AgentflowRevision == revision
-                && member.Kind == AgentflowNodeKind.Agent
-            )
-            .Select(member => member.RelateId);
-        agentIds.UnionWith(await nodes.Union(members).ToListAsync(ct).ConfigureAwait(false));
-    }
-
-    private ExecutionPermissionCapabilities IntersectCapabilities(IReadOnlyList<Agent> agents)
     {
         var supported = new HashSet<AgwPermissionMode>(Enum.GetValues<AgwPermissionMode>());
         var supportsNoTools = true;
         string? reason = null;
-        foreach (var agent in agents)
+        foreach (var capability in agentCapabilities)
         {
-            var child = ForAgent(agent, _provider);
-            supported.IntersectWith(child.SupportedPermissionModes);
-            supportsNoTools &= child.SupportsNoTools;
-            reason ??= child.Reason;
+            supported.IntersectWith(capability.SupportedPermissionModes);
+            supportsNoTools &= capability.SupportsNoTools;
+            reason ??= capability.Reason;
         }
         return new(supported.Order().ToArray(), supportsNoTools, reason);
     }

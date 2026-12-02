@@ -29,6 +29,7 @@ internal static class MafApprovalAdapter
     /// The scope is the standalone node or the workflow SDK request port.
     /// </summary>
     public static InteractionRequest CreateRequest(
+        Guid executionId,
         ToolApprovalRequestContent request,
         string scopeId,
         string? nodeName = null,
@@ -42,7 +43,12 @@ internal static class MafApprovalAdapter
                 ErrorCodes.DurableExecutionConflict,
                 "The input was delivered through a different SDK request scope."
             );
-        if (registry?.Find(request.RequestId, scopeId) is { } saved)
+        if (description?.Source.ExecutionId is { } declaredExecutionId && declaredExecutionId != executionId)
+            throw new AgwException(
+                ErrorCodes.DurableExecutionConflict,
+                "The input was delivered through a different execution instance."
+            );
+        if (registry?.Find(executionId, scopeId, request.RequestId) is { } saved)
         {
             if (saved.Source.CallId != request.ToolCall?.CallId || saved.Source.ToolName != GetToolName(request))
                 throw new AgwException(
@@ -58,13 +64,14 @@ internal static class MafApprovalAdapter
             ToolName = GetToolName(request),
             CallId = request.ToolCall?.CallId,
             ProviderRequestId = request.RequestId,
+            ExecutionId = executionId,
         };
         if (description is not null && registry is not null)
             return registry.Register(request.RequestId, description with { Source = source });
         return description is not null
             ? new UserInputInteraction
             {
-                InteractionId = InteractionIdentity.ForProviderRequest(source.NodeId!, request.RequestId),
+                InteractionId = InteractionIdentity.ForProviderRequest(executionId, scopeId, request.RequestId),
                 Source = source,
                 Prompt = description.Prompt,
                 InputKind = description.InputKind,
@@ -73,7 +80,7 @@ internal static class MafApprovalAdapter
             }
             : new ToolApprovalInteraction
             {
-                InteractionId = InteractionIdentity.ForProviderRequest(source.NodeId!, request.RequestId),
+                InteractionId = InteractionIdentity.ForProviderRequest(executionId, scopeId, request.RequestId),
                 Source = source,
                 Prompt = $"Allow tool '{source.ToolName}' to run?",
                 Arguments = GetArguments(request),

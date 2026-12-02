@@ -12,6 +12,8 @@ const questions: HumanInteractionQuestion[] = [
     question: "Which database?",
     header: "Database",
     multiSelect: false,
+    allowOther: true,
+    secret: false,
     options: [
       {
         label: "PostgreSQL",
@@ -25,6 +27,8 @@ const questions: HumanInteractionQuestion[] = [
     question: "Which checks?",
     header: "Checks",
     multiSelect: true,
+    allowOther: true,
+    secret: false,
     options: [
       { label: "Lint", description: "Run lint checks." },
       { label: "Tests", description: "Run automated tests." },

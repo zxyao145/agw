@@ -32,7 +32,8 @@ public sealed class ExternalProviderSessionBindings
         Agent agent,
         AgentExecutionTask task,
         string contextId,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string agentflowNodeId = ""
     )
     {
         if (!UsesProviderSessionBinding(agent))
@@ -46,7 +47,10 @@ public sealed class ExternalProviderSessionBindings
             agent.Id,
             agent.Name,
             task.Generation
-        );
+        )
+        {
+            AgentflowNodeId = agentflowNodeId,
+        };
         return new ExternalProviderSessionState(
             reference,
             await _providerSessions.GetProviderSessionIdAsync(reference, cancellationToken)
@@ -152,6 +156,39 @@ public sealed class ExternalProviderSessionBindings
                 _logger.LogError(
                     ex,
                     "Failed to save the provider session binding for project {ProjectId}, context {ContextId}, external Agent {AgentName}/{AgentId}.",
+                    state.Reference.ProjectId,
+                    state.Reference.ContextId,
+                    state.Reference.ExternalAgentName,
+                    state.Reference.AgentId
+                );
+                throw;
+            }
+        };
+    }
+
+    public Func<string, Guid, CancellationToken, ValueTask>? CreateExternalTurnStartedCallback(
+        ExternalProviderSessionState? state
+    )
+    {
+        if (state == null)
+            return null;
+
+        return async (providerTurnId, executionId, callbackCancellationToken) =>
+        {
+            state.ThrowIfFailed();
+            try
+            {
+                await _providerSessions
+                    .AppendProviderTurnAsync(state.Reference, providerTurnId, executionId, callbackCancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                state.MarkFailed(exception);
+                _logger.LogError(
+                    exception,
+                    "Failed to save provider turn {ProviderTurnId} for project {ProjectId}, context {ContextId}, external Agent {AgentName}/{AgentId}.",
+                    providerTurnId,
                     state.Reference.ProjectId,
                     state.Reference.ContextId,
                     state.Reference.ExternalAgentName,

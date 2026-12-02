@@ -10,6 +10,7 @@ public class ProjectConversationBindingConfiguration : IEntityTypeConfiguration<
         builder.HasKey(e => e.Id);
         builder.Property(e => e.ExternalAgentName).IsRequired().HasMaxLength(200);
         builder.Property(e => e.ProviderSessionId).IsRequired().HasMaxLength(200);
+        builder.Property(e => e.AgentflowNodeId).HasMaxLength(512).HasDefaultValue(string.Empty).ValueGeneratedNever();
         // 默认值只用于升级已有记录；EF 写入时总是发送实体上的值。列名固定，供生效记录索引的过滤条件引用。
         // The default only fills existing rows during upgrade; EF always sends the entity value on insert. The column name is fixed so the active-record index filter can reference it.
         builder
@@ -26,6 +27,7 @@ public class ProjectConversationBindingConfiguration : IEntityTypeConfiguration<
                 e.AgentId,
                 e.ExternalAgentName,
                 e.ProviderSessionId,
+                e.AgentflowNodeId,
             })
             .IsUnique()
             .HasDatabaseName("ux_project_conversation_binding_session");
@@ -35,6 +37,7 @@ public class ProjectConversationBindingConfiguration : IEntityTypeConfiguration<
                 e.ProjectConversationId,
                 e.AgentId,
                 e.ExternalAgentName,
+                e.AgentflowNodeId,
             })
             .IsUnique()
             .HasFilter("is_active = TRUE")

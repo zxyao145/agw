@@ -9,7 +9,7 @@ import {
   Textarea,
   type SearchableSelectOption,
 } from "@agw/components";
-import { ArrowDown, ArrowUp, Bot, Crown, GripVertical, Plus, Trash2, Workflow } from "lucide-react";
+import { ArrowDown, ArrowUp, Bot, GripVertical, Plus, Trash2, Workflow } from "lucide-react";
 
 import type {
   AgentDto,
@@ -212,34 +212,13 @@ function MemberReference({
 }
 
 function MemberActions({ block, member }: Pick<MemberInspectorProps, "block" | "member">) {
-  const { updateDocument, updateNode, selectMember, selectNode } = useInspectorChanges();
-  const makeManager = () =>
-    updateNode(block.nodeId, (node) =>
-      node.kind === "magenticBlock"
-        ? {
-            ...node,
-            members: node.members.map((item) => ({
-              ...item,
-              isManager: item.memberId === member.memberId,
-            })),
-          }
-        : node,
-    );
+  const { updateDocument, selectMember, selectNode } = useInspectorChanges();
   const remove = () => {
     updateDocument((current) => removeMember(current, block.nodeId, member.memberId));
     selectMember(null);
   };
   return (
     <>
-      {block.kind === "magenticBlock" ? (
-        <Button
-          type="button"
-          variant={member.isManager ? "secondary" : "outline"}
-          onClick={makeManager}
-        >
-          <Crown className="mr-2 h-4 w-4" /> {member.isManager ? "Manager" : "Make manager"}
-        </Button>
-      ) : null}
       <Button type="button" variant="outline" onClick={remove}>
         <Trash2 className="mr-2 h-4 w-4" /> Remove from block
       </Button>
@@ -966,14 +945,16 @@ function OutputFields({
 function SummaryModelField({
   value,
   models,
+  label = "Summary model",
   onChange,
 }: {
   value: string | null;
   models: ModelProviderDto[];
+  label?: string;
   onChange(value: string | null): void;
 }) {
   return (
-    <Field label="Summary model">
+    <Field label={label}>
       <select
         className="h-9 rounded-md border border-input bg-background px-2"
         value={value ?? ""}
@@ -1102,6 +1083,7 @@ type MagenticNode = Extract<AgentflowNode, { kind: "magenticBlock" }>;
 
 function MagenticFields({
   node,
+  modelProviders,
   onChange,
   commitHistoryGroup,
 }: NodeFieldsProps & { node: MagenticNode }) {
@@ -1112,6 +1094,22 @@ function MagenticFields({
     );
   return (
     <>
+      <SummaryModelField
+        label="Manager model"
+        value={node.managerModelProviderId ?? null}
+        models={modelProviders}
+        onChange={(managerModelProviderId) =>
+          patch({ managerModelProviderId }, `manager-model-${node.nodeId}`)
+        }
+      />
+      <HandoffPrompt
+        label="Manager instructions"
+        value={node.managerInstructions}
+        onBlur={commitHistoryGroup}
+        onChange={(managerInstructions) =>
+          patch({ managerInstructions }, `manager-instructions-${node.nodeId}`)
+        }
+      />
       <OptionalNumberField
         label="Max stalls"
         value={node.maxStalls}
@@ -1215,7 +1213,6 @@ function BlockMemberRow({
       >
         <Icon className="h-3.5 w-3.5" />
         <span className="flex-1 truncate">{member.name}</span>
-        {member.isManager ? <Crown className="h-3.5 w-3.5" /> : null}
       </button>
       <Button
         type="button"

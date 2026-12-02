@@ -1,6 +1,8 @@
 using System.Runtime.ExceptionServices;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Configuration;
+using Agw.Agents.Execution.HumanInteraction.Application;
+using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.Messaging.Durable;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Turns;
@@ -108,6 +110,73 @@ internal sealed class DurableEventSink : IExecutionMessageSink, IAsyncDisposable
         {
             _failure?.Throw();
             await FlushCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    internal async Task CommitInteractionsAsync(
+        IReadOnlyList<DurablePendingInteraction> requests,
+        AgwMessage? status,
+        Func<IServiceProvider, CancellationToken, Task>? updateCheckpoint,
+        CancellationToken cancellationToken
+    )
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _failure?.Throw();
+            await FlushCoreAsync(cancellationToken).ConfigureAwait(false);
+            var committed = await _writeGuard
+                .RunAsync(
+                    async (services, token) =>
+                    {
+                        if (updateCheckpoint != null)
+                            await updateCheckpoint(services, token).ConfigureAwait(false);
+                        var store = services.GetRequiredService<DurableExecutionStore>();
+                        var snapshot = await store.GetAsync(_lease.TurnId, token).ConfigureAwait(false);
+                        var existing = snapshot
+                            .PendingInteractionDetails.Select(item => item.Request.InteractionId)
+                            .ToHashSet(StringComparer.Ordinal);
+                        await store.AddPendingAsync(_lease.TurnId, requests, token).ConfigureAwait(false);
+                        var messages = requests
+                            .Where(item => !existing.Contains(item.Request.InteractionId))
+                            .Select(item =>
+                                InteractionMessageMapper.Create(
+                                    item.Request,
+                                    Guid.CreateVersion7().ToString("N"),
+                                    _lease.TurnId,
+                                    snapshot.Manifest.StreamingScopeId ?? _lease.TurnId.ToString("D")
+                                )
+                            )
+                            .ToList();
+                        if (messages.Count == 0)
+                            return [];
+                        if (status != null)
+                            messages.Insert(0, status);
+                        return await DurableExecutionEvents
+                            .AppendAsync(
+                                services.GetRequiredService<IAgentsDbContext>(),
+                                services.GetRequiredService<IDurableExecutionEventSequence>(),
+                                _lease.TurnId,
+                                _lease.Epoch,
+                                _segmentIndex,
+                                messages.Select(PendingExecutionEvent.Create).ToArray(),
+                                lookupCommitted: false,
+                                token
+                            )
+                            .ConfigureAwait(false);
+                    },
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (committed.Count > 0)
+            {
+                _broadcast.PublishCommitted(committed);
+                await _eventLog.PublishAsync(_lease.TurnId, committed, CancellationToken.None).ConfigureAwait(false);
+            }
         }
         finally
         {

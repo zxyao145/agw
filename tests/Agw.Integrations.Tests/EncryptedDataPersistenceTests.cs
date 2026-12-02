@@ -305,6 +305,10 @@ public class EncryptedDataPersistenceTests
                 $"{typeof(DurableExecutionRecord).FullName}.{nameof(DurableExecutionRecord.ResponsesJson)}",
                 $"{typeof(DurableExecutionRecord).FullName}.{nameof(DurableExecutionRecord.TurnCheckpointJson)}",
                 $"{typeof(DurableExecutionEventRecord).FullName}.{nameof(DurableExecutionEventRecord.PayloadJson)}",
+                $"{typeof(DurableExecutionFlowModelCallRecord).FullName}.{nameof(DurableExecutionFlowModelCallRecord.ResponseJson)}",
+                $"{typeof(DurableExecutionInstanceRecord).FullName}.{nameof(DurableExecutionInstanceRecord.InputJson)}",
+                $"{typeof(DurableExecutionInstanceRecord).FullName}.{nameof(DurableExecutionInstanceRecord.CheckpointJson)}",
+                $"{typeof(DurableExecutionInstanceRecord).FullName}.{nameof(DurableExecutionInstanceRecord.ResultJson)}",
                 $"{typeof(DurableExecutionSteerRecord).FullName}.{nameof(DurableExecutionSteerRecord.InputJson)}",
                 $"{typeof(ConnectionCredential).FullName}.{nameof(ConnectionCredential.Value)}",
                 $"{typeof(PluginInstallationCredential).FullName}.{nameof(PluginInstallationCredential.Value)}",
@@ -345,16 +349,67 @@ public class EncryptedDataPersistenceTests
     }
 
     [Fact]
-    public void Model_EncryptedEntityWithoutSingleGuidKey_Throws()
+    public void Model_EncryptedEntityWithUnsupportedCompositeKey_Throws()
     {
         using var context = new ValidationDbContext<CompositeKeyEncryptedEntity>(configure: builder =>
-            builder.HasKey(entity => new { entity.Id, entity.Sequence })
+            builder.HasKey(entity => new { entity.Id, entity.Date })
         );
 
         var exception = Assert.Throws<AgwException>(() => _ = context.Model);
 
         Assert.Equal(ErrorCodes.EncryptedModelInvalid.Code, exception.Code);
-        Assert.Contains("single Guid primary key", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("supported primary key", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveChanges_FlowModelResponseWithCompositeKey_StoresCiphertextAndReloadsEachResponse()
+    {
+        await using var connection = await OpenConnectionAsync();
+        var options = CreateOptions(connection);
+        var protector = CreateProtector();
+        var token = TestContext.Current.CancellationToken;
+        var turnId = Guid.CreateVersion7();
+        await using (var context = new AgwDbContext(options, protector))
+        {
+            await context.Database.EnsureCreatedAsync(token);
+            context.AddRange(
+                new DurableExecutionFlowModelCallRecord
+                {
+                    TurnId = turnId,
+                    AgentflowNodeId = "flow-node",
+                    CallIndex = 0,
+                    ResponseJson = "first response",
+                },
+                new DurableExecutionFlowModelCallRecord
+                {
+                    TurnId = turnId,
+                    AgentflowNodeId = "flow-node",
+                    CallIndex = 1,
+                    ResponseJson = "second response",
+                }
+            );
+            await context.SaveChangesAsync(token);
+        }
+
+        var first = await ReadScalarAsync(
+            connection,
+            "SELECT response_json FROM execution_flow_model_call WHERE call_index = 0"
+        );
+        var second = await ReadScalarAsync(
+            connection,
+            "SELECT response_json FROM execution_flow_model_call WHERE call_index = 1"
+        );
+        AssertCiphertext(first, "first response");
+        AssertCiphertext(second, "second response");
+
+        await using var verifyContext = new AgwDbContext(options, protector);
+        var responses = await verifyContext
+            .Set<DurableExecutionFlowModelCallRecord>()
+            .IgnoreUserScope()
+            .AsNoTracking()
+            .OrderBy(record => record.CallIndex)
+            .ToListAsync(token);
+        Assert.Equal(["first response", "second response"], responses.Select(record => record.ResponseJson));
     }
 
     [Fact]
@@ -482,7 +537,7 @@ public class EncryptedDataPersistenceTests
     private sealed class CompositeKeyEncryptedEntity
     {
         public Guid Id { get; set; }
-        public int Sequence { get; set; }
+        public DateOnly Date { get; set; }
 
         [Encrypted]
         public string Secret { get; set; } = string.Empty;

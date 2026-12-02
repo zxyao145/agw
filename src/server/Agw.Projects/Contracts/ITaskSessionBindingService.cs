@@ -1,3 +1,4 @@
+using Agw.Projects.Contracts.Execution;
 using Agw.Shared.Data.Entities.Projects;
 
 namespace Agw.Projects.Application;
@@ -14,7 +15,8 @@ public interface ITaskSessionBindingService
         Guid agentId,
         string externalAgentName,
         CancellationToken cancellationToken = default,
-        int expectedGeneration = 0
+        int expectedGeneration = 0,
+        string agentflowNodeId = ""
     );
 
     /// <summary>
@@ -29,7 +31,39 @@ public interface ITaskSessionBindingService
         string providerSessionId,
         string user,
         CancellationToken cancellationToken = default,
-        int expectedGeneration = 0
+        int expectedGeneration = 0,
+        string agentflowNodeId = ""
+    );
+
+    /// <summary>
+    /// <para>按 provider 返回的顺序追加 turn 记录。</para>
+    /// <para>Appends a turn in provider order.</para>
+    /// </summary>
+    Task AppendProviderTurnAsync(
+        ProjectProviderSessionReference reference,
+        string providerTurnId,
+        Guid executionId,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// <para>读取当前生效 provider session 的 turn 记录。</para>
+    /// <para>Reads the turn records of the currently active provider session.</para>
+    /// </summary>
+    Task<IReadOnlyList<ProjectProviderTurn>> ReadProviderTurnsAsync(
+        ProjectProviderSessionReference reference,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// <para>在调用方当前持久化上下文中按预期 session 应用 checkpoint 分支。</para>
+    /// <para>Applies a checkpoint branch against the expected session in the caller's persistence context.</para>
+    /// </summary>
+    Task ApplyCheckpointRebindAsync(
+        Guid conversationId,
+        ProjectProviderSessionRebind rebind,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default
     );
 
     /// <summary>

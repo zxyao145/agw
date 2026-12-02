@@ -9,6 +9,7 @@ import {
 } from "@agw/chat-core";
 import { Badge, cn, Skeleton } from "@agw/components";
 import { useQuery } from "@agw/components/query";
+import { PERMISSION_LABELS as permissionLabels, type PermissionMode } from "@agw/execution-core";
 import { useAgentflowsQuery } from "../../use-agentflows-query";
 
 type AgentflowNode = components["schemas"]["AgentflowNodeDto"];
@@ -129,7 +130,16 @@ function ChatAgentflowNodeList({
   agentflows,
 }: ChatAgentflowNodeListProps) {
   const nodes = useMemo(() => (definition ? orderAgentflowNodes(definition) : []), [definition]);
-  const rows = nodes.map((node) => ({ node, status: getAgentflowNodeStatus(run, node.nodeId) }));
+  const rows = nodes.map((node) => {
+    const status = getAgentflowNodeStatus(run, node.nodeId);
+    const execution = Object.values(run.agentExecutionById)
+      .filter(
+        (item) =>
+          item.nodeId === node.nodeId && (item.status === "running" || item.status === "waiting"),
+      )
+      .sort((left, right) => right.executionId.localeCompare(left.executionId))[0];
+    return { node, status, permissionMode: execution?.permissionMode };
+  });
   const highlightKey = JSON.stringify(
     rows
       .filter(({ status }) => status === "running" || status === "waiting")
@@ -143,11 +153,12 @@ function ChatAgentflowNodeList({
   return (
     <div className="max-h-[min(50vh,28rem)] overflow-y-auto">
       <ol ref={list}>
-        {rows.map(({ node, status }) => (
+        {rows.map(({ node, status, permissionMode }) => (
           <ChatAgentflowNodeRow
             key={node.nodeId}
             node={node}
             status={status}
+            permissionMode={permissionMode}
             title={getNodeTitle(node, agents, agentflows)}
             round={node.kind === "groupChatBlock" ? run.roundByNodeId[node.nodeId] : undefined}
             activeMemberId={
@@ -163,6 +174,7 @@ function ChatAgentflowNodeList({
 type ChatAgentflowNodeRowProps = {
   node: AgentflowNode;
   status: NodeStatus;
+  permissionMode?: PermissionMode | null;
   title: string;
   round?: number;
   activeMemberId?: string;
@@ -171,6 +183,7 @@ type ChatAgentflowNodeRowProps = {
 function ChatAgentflowNodeRow({
   node,
   status,
+  permissionMode,
   title,
   round,
   activeMemberId,
@@ -202,6 +215,11 @@ function ChatAgentflowNodeRow({
             {title}
           </div>
           {title !== label && <div className="truncate text-xs text-muted-foreground">{label}</div>}
+          {permissionMode ? (
+            <div className="truncate text-xs text-muted-foreground">
+              {permissionLabels[permissionMode]}
+            </div>
+          ) : null}
         </div>
         {highlighted && typeof round === "number" && (
           <span className="ml-auto shrink-0 self-center whitespace-nowrap text-xs text-muted-foreground tabular-nums">

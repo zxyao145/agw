@@ -22,6 +22,8 @@ export function HumanInteractionPanel({
   onSubmit,
   onCancel,
 }: HumanInteractionPanelProps) {
+  if (request.inputKind === "reply") return null;
+
   if (request.modeChange) {
     return (
       <HumanInteractionModeChange

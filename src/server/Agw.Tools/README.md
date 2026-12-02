@@ -560,6 +560,54 @@ permission command instead. The shared `@agw/execution-core` helpers are
 `buildSettingCommand`, `buildSetPermissionModeCommand`, and
 `buildHumanResponseCommand`.
 
+#### Agentflow node permission modes
+
+An Agentflow node can have its own permission mode, selected by the tuple
+`agentflowId`, `nodePath`, and `agentId`. The node uses that selection when its
+next execution instance starts. A node without a saved selection inherits the
+turn's permission mode. The current instance and its pending requests keep
+their starting permission snapshot.
+
+Set initial selections in `SettingCommand.nodePermissionModes`:
+
+```json
+{
+  "type": "SettingCommand",
+  "projectId": "11111111-1111-4111-8111-111111111111",
+  "conversationId": "22222222-2222-4222-8222-222222222222",
+  "permissionMode": "fullAccess",
+  "nodePermissionModes": [
+    {
+      "agentflowId": "33333333-3333-4333-8333-333333333333",
+      "nodePath": "review",
+      "agentId": "44444444-4444-4444-8444-444444444444",
+      "permissionMode": "alwaysAsk"
+    }
+  ]
+}
+```
+
+Update one node while the connection is active with `SetPermissionModeCommand`.
+Supply all three node identity fields together; `permissionMode: null` removes
+the node selection and restores inheritance from the turn mode:
+
+```json
+{
+  "type": "SetPermissionModeCommand",
+  "agentflowId": "33333333-3333-4333-8333-333333333333",
+  "nodePath": "review",
+  "agentId": "44444444-4444-4444-8444-444444444444",
+  "permissionMode": "alwaysAsk"
+}
+```
+
+`GET /api/agents/permission-capabilities?type=1&id={agentflowId}&agentflowRevision={revision}`
+includes `agentNodes`. Each entry lists its `nodePath`, `nodeName`, `agentId`,
+`supportedPermissionModes`, `supportsNoTools`, and `reason`. Use this result to
+offer modes supported by that node's Agent. The `permission-status` message
+reports `activeNodePermissionModes` and `nextNodePermissionModes` alongside the
+turn-level fields.
+
 Approval cards arrive in an `AgwMessage` with
 `additionalProperties.type = "interaction-request"` and the typed request in
 `additionalProperties.interaction`. For a `kind: "tool-approval"` request,

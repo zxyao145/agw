@@ -1,4 +1,5 @@
 import type { ExecutionMessage } from "./message";
+import type { AgentflowNodePermissionMode } from "./permissions";
 
 export type PermissionMode = "fullAccess" | "alwaysAsk" | "allowSameArguments";
 export type AgentMode = "plan" | "execute";
@@ -17,6 +18,7 @@ export type ExecutionSettingCommandInput = {
   conversationId: string;
   environmentVariables?: Record<string, string> | null;
   permissionMode?: PermissionMode | null;
+  nodePermissionModes?: AgentflowNodePermissionMode[] | null;
   /** 仅接收 result 消息，并拒绝本轮的人机交互。Receives only result messages and rejects this turn's human interactions. */
   resultOnly?: boolean | null;
   /**
@@ -42,6 +44,7 @@ export type SteerCommandInput<TInput = ExecutionUserInput> = {
   turnId: string;
   /** 客户端生成；服务端按它只受理一次，也是送达后用户消息的 messageId。Client generated; the server accepts it once, and it is the delivered user message's messageId. */
   steerId: string;
+  executionId?: string;
   input: TInput;
 };
 
@@ -80,6 +83,7 @@ export type TurnIdentity = {
 export type ApprovalScope = "Once" | "AlwaysTool" | "AlwaysArguments";
 export type WorkflowGateChoice = { choiceId: string; label: string };
 export type InteractionSource = {
+  executionId?: string;
   nodeId?: string;
   nodePath?: string;
   nodeName?: string;

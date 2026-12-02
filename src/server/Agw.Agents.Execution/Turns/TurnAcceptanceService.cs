@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Agents.Execution.Diagnostics;
@@ -236,6 +237,7 @@ internal sealed class TurnAcceptanceService
             RequestedAgentflowRevision = request.RequestedAgentflowRevision,
             PinnedSnapshot = request.ResumeCheckpoint?.RevisionSnapshot,
             InProcessCheckpointOccurrenceId = request.ResumeCheckpoint?.OccurrenceId,
+            CheckpointMutation = request.ResumeCheckpoint?.Mutation,
             Turn = new AcceptConversationTurnRequest
             {
                 TurnId = turnId,
@@ -376,8 +378,29 @@ internal sealed class TurnAcceptanceService
             return;
         }
 
+        if (snapshot is not null)
+        {
+            await _permissions
+                .ValidateAgentflowAsync(
+                    request.Target.AgentId,
+                    snapshot,
+                    request.Settings.PermissionMode,
+                    request
+                        .Settings.NodePermissionModes.Select(entry => new AgentflowNodePermissionMode(
+                            entry.AgentflowId,
+                            entry.NodePath,
+                            entry.AgentId,
+                            entry.PermissionMode
+                        ))
+                        .ToArray(),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            return;
+        }
+
         var capabilities = await _permissions
-            .GetForTargetAsync(request.Target.AgentType, request.Target.AgentId, snapshot, cancellationToken)
+            .GetForTargetAsync(request.Target.AgentType, request.Target.AgentId, snapshot: null, cancellationToken)
             .ConfigureAwait(false);
         ExecutionPermissionService.Validate(capabilities, request.Settings.PermissionMode);
     }

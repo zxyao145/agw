@@ -108,6 +108,13 @@ public partial class AgwDbContext
     public DbSet<DurableExecutionEventRecord> DurableExecutionEvents => Set<DurableExecutionEventRecord>();
     public DbSet<DurableExecutionSteerRecord> DurableExecutionSteers => Set<DurableExecutionSteerRecord>();
 
+    public DbSet<DurableExecutionInstanceRecord> DurableExecutionInstances => Set<DurableExecutionInstanceRecord>();
+
+    public DbSet<DurableExecutionFlowModelCallRecord> DurableExecutionFlowModelCalls =>
+        Set<DurableExecutionFlowModelCallRecord>();
+
+    public DbSet<AgentflowNodeModeRequest> AgentflowNodeModeRequests => Set<AgentflowNodeModeRequest>();
+
     public DbSet<Skill> Skills => Set<Skill>();
     public DbSet<RemoteSkillCache> RemoteSkillCaches => Set<RemoteSkillCache>();
     public DbSet<AgentSkillRelation> AgentSkillRelations => Set<AgentSkillRelation>();

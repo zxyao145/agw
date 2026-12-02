@@ -13,24 +13,54 @@ import {
 } from "lucide-react";
 
 import { QuickTextDialog, type LineComment } from "@agw/projects";
-import { Button } from "@agw/components";
+import {
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@agw/components";
 import { Separator } from "@agw/components";
-import { resolveInputSuggestions, type CommandSource } from "@agw/chat-core";
+import {
+  decodeNodePathSegments,
+  createUserMessage,
+  getActiveReplyRequest,
+  getReplyMessage,
+  getSuggestionTrigger,
+  isReplyRequest,
+  resolveInputSuggestions,
+  searchCommand,
+  toExecutionUserInput,
+  type CommandSource,
+  type SuggestionItem,
+} from "@agw/chat-core";
 import { searchFile } from "../../../lib/chat/search-file";
 import type { ChatImageAttachment } from "../../../lib/chat/image-attachments";
 import type {
   AgentMode,
   ExecutionQueueSnapshot,
+  PendingInteraction,
   PermissionMode,
   SubmissionMode,
 } from "@agw/chat-runtime";
 import { ChatInputQueue } from "./chat-input-queue";
 import type { SteerAvailability } from "./composer-submit";
-import { ChatInputToolbar } from "./chat-input-toolbar";
+import {
+  ChatInputToolbar,
+  type AgentNodeCapability,
+  type AgentSuggestionGroup,
+  type NodeModeState,
+} from "./chat-input-toolbar";
 import type { ExtensionMenuItem } from "./chat-extension-types";
 import type { ConversationImageSource } from "./conversation-image";
+import type {
+  AgentExecutionStatusEvent,
+  AgentflowNodePermissionMode,
+  InteractionResponse,
+} from "@agw/execution-core";
 import { ConversationImagePreview } from "./conversation-image-preview";
-import { UserInput, type UserInputRef } from "./user-input";
+import { UserInput, type UserInputRef, type UserInputSuggestion } from "./user-input";
 
 interface ChatInputProps {
   /** 当前对话有执行在运行；输入仍可编辑，提交进入队列。A turn of this conversation is running; the input stays editable and submissions join the queue. */
@@ -95,6 +125,25 @@ interface ChatInputProps {
   topLeft?: React.ReactNode;
   /** "+" 菜单 Extensions 分组的菜单项。Items of the Extensions group in the "+" menu. */
   composerActions?: readonly ExtensionMenuItem<Record<string, never>>[];
+  pendingInteractions?: readonly PendingInteraction[];
+  replyAgentName?: string;
+  onHumanReply?: (response: InteractionResponse) => Promise<boolean>;
+  undeliveredSteer?: { nodeName: string; nodePath: string } | null;
+  steerTargets?: readonly AgentExecutionStatusEvent[];
+  selectedSteerExecutionId?: string | null;
+  onSteerTargetChange?: (executionId: string) => void;
+  suggestionGroups?: readonly AgentSuggestionGroup[];
+  agentflowId?: string | null;
+  agentNodes?: readonly AgentNodeCapability[];
+  nodeModes?: readonly NodeModeState[];
+  nodePermissionModes?: readonly AgentflowNodePermissionMode[];
+  onNodeModeChange?: (nodePath: string, agentId: string, mode: AgentMode) => void;
+  onNodePermissionModeChange?: (
+    agentflowId: string,
+    nodePath: string,
+    agentId: string,
+    permissionMode: PermissionMode | null,
+  ) => void;
 }
 
 export function ChatInput({
@@ -146,11 +195,114 @@ export function ChatInput({
   onInputDraftChange,
   topLeft,
   composerActions,
+  pendingInteractions = [],
+  replyAgentName,
+  onHumanReply,
+  undeliveredSteer,
+  steerTargets = [],
+  selectedSteerExecutionId,
+  onSteerTargetChange,
+  suggestionGroups,
+  agentflowId,
+  agentNodes,
+  nodeModes,
+  nodePermissionModes,
+  onNodeModeChange,
+  onNodePermissionModeChange,
 }: ChatInputProps) {
   const internalUserInputRef = React.useRef<UserInputRef | null>(null);
   const userInputRef = externalUserInputRef ?? internalUserInputRef;
   const isBusy = isExecuting || isTransitioning;
   const contextEntries = Object.entries(context ?? {});
+  const replyRequests = pendingInteractions.filter(isReplyRequest);
+  const [selectedReplyInteractionId, setSelectedReplyInteractionId] = React.useState<string | null>(
+    null,
+  );
+  const activeReplyRequest = getActiveReplyRequest(replyRequests, selectedReplyInteractionId);
+  React.useEffect(() => {
+    if (
+      selectedReplyInteractionId &&
+      !replyRequests.some((interaction) => interaction.interactionId === selectedReplyInteractionId)
+    ) {
+      setSelectedReplyInteractionId(null);
+    }
+  }, [replyRequests, selectedReplyInteractionId]);
+  const replyTargetName = activeReplyRequest?.source.nodeName ?? replyAgentName ?? "Agent";
+  const replyMessage = getReplyMessage(activeReplyRequest);
+  const replyMode =
+    isExecuting && activeReplyRequest && onHumanReply
+      ? {
+          label: `Reply ${replyTargetName}`,
+          onSubmit: async (value: string) => {
+            const input = toExecutionUserInput(createUserMessage(value, imageAttachments));
+            const accepted = await onHumanReply({
+              kind: "user-input",
+              interactionId: activeReplyRequest.interactionId,
+              cancelled: false,
+              responseData: { input },
+            });
+            if (accepted) imageAttachments.forEach((attachment) => onRemoveImage(attachment.id));
+            return accepted;
+          },
+        }
+      : undefined;
+  const replyTargetControl =
+    replyRequests.length > 1 && activeReplyRequest ? (
+      <Select
+        value={activeReplyRequest.interactionId}
+        onValueChange={setSelectedReplyInteractionId}
+      >
+        <SelectTrigger
+          size="sm"
+          className="h-7 w-auto max-w-48 cursor-pointer gap-1 rounded-full border-0 bg-transparent px-2 shadow-none hover:bg-muted"
+          aria-label="Reply target"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper" align="end">
+          {replyRequests.map((interaction) => (
+            <SelectItem
+              key={interaction.interactionId}
+              value={interaction.interactionId}
+              className="cursor-pointer"
+            >
+              {interaction.source.nodeName ?? replyAgentName ?? "Agent"}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    ) : null;
+  const selectedSteerTarget =
+    steerTargets.find((target) => target.executionId === selectedSteerExecutionId) ??
+    steerTargets[0] ??
+    null;
+  const steerTargetControl =
+    steerTargets.length > 1 && selectedSteerTarget ? (
+      <Select value={selectedSteerTarget.executionId} onValueChange={onSteerTargetChange}>
+        <SelectTrigger
+          size="sm"
+          className="h-7 w-auto max-w-52 cursor-pointer gap-1 rounded-full border-0 bg-transparent px-2 shadow-none hover:bg-muted"
+          aria-label="Steer target"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper" align="end">
+          {steerTargets.map((steerTarget) => (
+            <SelectItem
+              key={steerTarget.executionId}
+              value={steerTarget.executionId}
+              className="cursor-pointer"
+            >
+              {steerTarget.nodeName} · {decodeNodePathSegments(steerTarget.nodePath).join(" / ")}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    ) : steerTargets.length === 1 && !replyMode && selectedSteerTarget ? (
+      <span className="max-w-40 truncate px-2 text-xs text-muted-foreground">
+        → {selectedSteerTarget.nodeName}
+      </span>
+    ) : null;
 
   const handleQuickCommand = (text: string) => {
     userInputRef.current?.insertText(text);
@@ -182,11 +334,27 @@ export function ChatInput({
   );
 
   const handleSuggestion = React.useCallback(
-    (input: string, caretIndex: number) =>
-      resolveInputSuggestions(input, caretIndex, commandSource, (keyword) =>
-        searchFile(projectId, keyword, directoryIds),
-      ),
-    [commandSource, projectId, directoryIds],
+    (input: string, caretIndex: number): UserInputSuggestion[] | Promise<UserInputSuggestion[]> => {
+      const receiverGroups = suggestionGroups?.length
+        ? suggestionGroups
+        : [{ nodeName: undefined, commandSource }];
+      const trigger = getSuggestionTrigger(input, caretIndex);
+      if (trigger?.type === "command" && receiverGroups.length > 1) {
+        return receiverGroups.flatMap((group) => {
+          return searchCommand(trigger.query, group.commandSource).map((suggestion) => ({
+            ...suggestion,
+            ...(group.nodeName ? { groupLabel: group.nodeName } : {}),
+          }));
+        });
+      }
+      return resolveInputSuggestions(
+        input,
+        caretIndex,
+        receiverGroups[0]?.commandSource ?? commandSource,
+        (keyword) => searchFile(projectId, keyword, directoryIds),
+      );
+    },
+    [commandSource, directoryIds, projectId, suggestionGroups],
   );
 
   return (
@@ -195,7 +363,7 @@ export function ChatInput({
       expandOverlay={hasMessages}
       isExecuting={isExecuting}
       isDisabled={isTransitioning}
-      isSubmitDisabled={isImageDraftBusy || Boolean(permissionUnavailable)}
+      isSubmitDisabled={isImageDraftBusy || (!replyMode && Boolean(permissionUnavailable))}
       canSubmitWithoutText={imageAttachments.length > 0 || pendingFileCommentCount > 0}
       onExecute={handleExecute}
       onStop={onInterrupt}
@@ -207,6 +375,7 @@ export function ChatInput({
       onValueChange={onInputDraftChange}
       onSuggestion={handleSuggestion}
       placeholder={placeholder}
+      replyMode={replyMode}
     >
       <UserInput.Queue>
         <ChatInputQueue
@@ -219,9 +388,26 @@ export function ChatInput({
           onResume={onQueueResume}
         />
       </UserInput.Queue>
-      {pendingFileCommentCount > 0 || imageAttachments.length > 0 || contextEntries.length > 0 ? (
+      {pendingFileCommentCount > 0 ||
+      imageAttachments.length > 0 ||
+      contextEntries.length > 0 ||
+      (replyMode && replyMessage) ||
+      undeliveredSteer ? (
         <UserInput.Context>
           <div className="space-y-2">
+            {undeliveredSteer ? (
+              <div role="status" className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs">
+                Not delivered {undeliveredSteer.nodeName} (finished)
+              </div>
+            ) : null}
+            {replyMode && replyMessage ? (
+              <div
+                aria-label="Message awaiting your reply"
+                className="whitespace-pre-wrap rounded-lg bg-muted px-3 py-2 text-sm"
+              >
+                {replyMessage}
+              </div>
+            ) : null}
             {contextEntries.length > 0 ? (
               <details className="rounded-lg bg-muted px-3 py-2">
                 <summary className="cursor-pointer text-sm font-medium">Message context</summary>
@@ -311,9 +497,24 @@ export function ChatInput({
           onCommandSelect={handleQuickCommand}
           onPermissionModeChange={onPermissionModeChange}
           onAgentModeChange={onAgentModeChange}
+          suggestionGroups={suggestionGroups}
+          agentflowId={agentflowId}
+          agentNodes={agentNodes}
+          nodeModes={nodeModes}
+          nodePermissionModes={nodePermissionModes}
+          onNodeModeChange={onNodeModeChange}
+          onNodePermissionModeChange={onNodePermissionModeChange}
           composerActions={composerActions}
         />
       </UserInput.BottomLeft>
+      {replyTargetControl || steerTargetControl ? (
+        <UserInput.SubmitControl>
+          <div className="flex min-w-0 items-center gap-1">
+            {replyTargetControl}
+            {steerTargetControl}
+          </div>
+        </UserInput.SubmitControl>
+      ) : null}
       <UserInput.TopRight>
         {showResume ? (
           <>

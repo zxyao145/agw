@@ -13,6 +13,8 @@ namespace Agw.Agents.Execution.Agents.ExternalAgents.Codex;
 
 internal static class CodexAgentRuntimeOptionsMapper
 {
+    internal const string RequestUserInputFeatureKey = "features.default_mode_request_user_input";
+
     public static CodexAgentRuntimeOptions? Build(
         string extra,
         Project project,
@@ -20,7 +22,8 @@ internal static class CodexAgentRuntimeOptionsMapper
         bool isResume,
         IReadOnlyDictionary<string, string>? environmentVariables,
         Func<string, CancellationToken, ValueTask>? onThreadStartedAsync,
-        AgwPermissionMode? permissionMode
+        AgwPermissionMode? permissionMode,
+        bool isBackground = false
     )
     {
         var settings = CodexAgentSettings.Deserialize(extra);
@@ -68,6 +71,7 @@ internal static class CodexAgentRuntimeOptionsMapper
         );
 
         var config = ReadConfig(clientSettings.Config);
+        config.TryAdd(RequestUserInputFeatureKey, JsonSerializer.SerializeToElement(!isBackground));
         var writableRoots = MergeWritableRoots(config, additionalDirectories);
         if (writableRoots.Count > 0)
         {
@@ -172,7 +176,11 @@ internal static class CodexAgentRuntimeOptionsMapper
             selectedProviderSessionId,
             selectedResume,
             onThreadStartedAsync
-        );
+        )
+        {
+            RequestUserInputEnabled =
+                !isBackground && config[RequestUserInputFeatureKey].ValueKind == JsonValueKind.True,
+        };
     }
 
     internal static ThreadResumeParams ConfigureThreadResume(

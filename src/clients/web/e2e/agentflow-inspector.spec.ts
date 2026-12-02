@@ -6,6 +6,7 @@ import {
   createFlow,
   graphEdge,
   openEditor,
+  readFlow,
   sequentialDefinition,
 } from "./agentflow-editor-fixture";
 import { readApiResult } from "./standalone-host";
@@ -284,5 +285,122 @@ agentflowTest(
     await expect(connection.getByPlaceholder("else", { exact: true })).toBeVisible();
     await expect(connection.getByText("Else runs when no other branch matches.")).toBeVisible();
     await expect(connection.getByRole("button", { name: "Add condition" })).toHaveCount(0);
+  },
+);
+
+agentflowTest(
+  "AgentflowInspector_ConfiguresMagenticManagerModel",
+  async ({ page, standaloneHost, requestToken, agentIds }) => {
+    const headers = { "X-CSRF-TOKEN": requestToken };
+    const { id: providerId } = await readApiResult<{ id: string }>(
+      await page.request.post(`${standaloneHost.origin}/api/providers`, {
+        headers,
+        data: {
+          name: "Magentic manager provider",
+          providerType: "OllamaNative",
+          endpoint: "http://127.0.0.1:11434",
+          authConfigs: [],
+        },
+      }),
+    );
+    const createModelProvider = async (modelName: string) => {
+      const { id: modelId } = await readApiResult<{ id: string }>(
+        await page.request.post(`${standaloneHost.origin}/api/models`, {
+          headers,
+          data: { name: modelName, maxContextWindowTokens: 8192, maxOutputTokens: 512 },
+        }),
+      );
+      const { id: modelProviderId } = await readApiResult<{ id: string }>(
+        await page.request.post(`${standaloneHost.origin}/api/model-providers`, {
+          headers,
+          data: {
+            providerId,
+            modelId,
+            inputPrice: 0,
+            outputPrice: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            rpsLimit: 0,
+          },
+        }),
+      );
+      return modelProviderId;
+    };
+    const initialModelProviderId = await createModelProvider("magentic-manager-initial");
+    const selectedModelProviderId = await createModelProvider("magentic-manager-selected");
+
+    const definition = sequentialDefinition(agentIds[0]);
+    definition.nodes[1] = {
+      nodeId: "manager-team",
+      kind: "magenticBlock",
+      name: "Manager team",
+      routingStrategy: "direct",
+      position: { x: 400, y: 80 },
+      instructions: "Coordinate the team.",
+      members: [
+        {
+          memberId: "writer",
+          kind: "agent",
+          relateId: agentIds[0],
+          name: agentNames[0],
+          instructions: null,
+        },
+        {
+          memberId: "reviewer",
+          kind: "agent",
+          relateId: agentIds[1],
+          name: agentNames[1],
+          instructions: null,
+        },
+      ],
+      maxRounds: null,
+      maxStalls: null,
+      maxResets: null,
+      requirePlanSignoff: null,
+      managerModelProviderId: initialModelProviderId,
+      managerInstructions: "Initial manager instructions.",
+    };
+    definition.edges = [
+      graphEdge("to-manager-team", "input", "manager-team"),
+      graphEdge("manager-team-to-output", "manager-team", "output"),
+    ];
+
+    const flow = await createFlow(
+      page,
+      standaloneHost.origin,
+      requestToken,
+      "Magentic manager model",
+      definition,
+    );
+    const dialog = await openEditor(page, "Magentic manager model");
+    await canvasNode(dialog, "Manager team").getByText("Manager team", { exact: true }).click();
+    const managerModel = dialog.getByRole("combobox", { name: "Manager model", exact: true });
+    await expect(managerModel).toHaveValue(initialModelProviderId);
+    await managerModel.selectOption(selectedModelProviderId);
+    await dialog
+      .getByRole("textbox", { name: "Manager instructions", exact: true })
+      .fill("Select the next step and coordinate the reviewers.");
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    await expect(save).toBeEnabled();
+
+    const savedResponsePromise = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return response.request().method() === "POST" && url.pathname === "/api/agentflows/revisions";
+    });
+    await save.click();
+    const savedResponse = await savedResponsePromise;
+    const savedAgentflow = await readApiResult<{ latestRevision: number }>(savedResponse);
+    const saved = await readFlow(
+      page,
+      standaloneHost.origin,
+      flow.id,
+      savedAgentflow.latestRevision,
+    );
+    const manager = saved.definition.nodes.find((node) => node.nodeId === "manager-team");
+
+    expect(manager).toMatchObject({
+      managerModelProviderId: selectedModelProviderId,
+      managerInstructions: "Select the next step and coordinate the reviewers.",
+    });
   },
 );

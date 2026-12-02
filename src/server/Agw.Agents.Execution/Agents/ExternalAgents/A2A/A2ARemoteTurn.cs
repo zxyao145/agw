@@ -132,6 +132,7 @@ internal sealed class A2ARemoteTurn
         Session.RecordContext(contextId);
         RecordTask(taskId, status.State);
         var message = status.Message;
+        Session.RecordQuestion(message == null ? null : GetText(message.Parts), message?.MessageId, status.Timestamp);
         switch (status.State)
         {
             case var state when IsActive(state):

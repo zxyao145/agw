@@ -20,16 +20,27 @@ public sealed class HumanInteractionContextAccessor : IHumanInteractionContextAc
 
     public IInteractionRequestRegistry? Requests => ExecutionScope.Current?.InteractionRequests;
 
-    public InteractionSource Source =>
-        _executionContext.Current?.Node is { } node
-            ? new InteractionSource
-            {
-                NodeId = node.NodeId,
-                NodePath = node.NodePath ?? node.NodeId,
-                NodeName = node.NodeName,
-                ProviderScopeId = node.ProviderScopeId,
-            }
-            : new InteractionSource { NodeId = InteractionIdentity.StandaloneNodeId };
+    public InteractionSource Source
+    {
+        get
+        {
+            var context = _executionContext.Current ?? ExecutionScope.Current?.Context;
+            return context?.Node is { } node
+                ? new InteractionSource
+                {
+                    NodeId = node.NodeId,
+                    NodePath = node.NodePath ?? node.NodeId,
+                    NodeName = node.NodeName,
+                    ProviderScopeId = node.ProviderScopeId,
+                    ExecutionId = node.ExecutionId == Guid.Empty ? null : node.ExecutionId,
+                }
+                : new InteractionSource
+                {
+                    NodeId = InteractionIdentity.StandaloneNodeId,
+                    ExecutionId = context?.TurnId,
+                };
+        }
+    }
 
     internal InteractionPermissionState? PermissionState => ExecutionScope.Current?.Permissions;
 }

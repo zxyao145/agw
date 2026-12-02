@@ -246,8 +246,20 @@ public sealed class AgentflowDefinitionDomainService
                 && definition.NodeOptions.GetValueOrDefault(node.NodeId) is OutputOptions { EnableSummary: true }
             )
             .ToArray();
+        var magenticBlocks = definition.Nodes.Where(node => node.Kind == AgentflowNodeKind.MagenticBlock).ToArray();
+        var managerModels = magenticBlocks
+            .Select(node =>
+                (
+                    Node: node,
+                    ModelProviderId: (
+                        definition.NodeOptions.GetValueOrDefault(node.NodeId) as MagenticBlockOptions
+                    )?.ManagerModelProviderId
+                )
+            )
+            .ToArray();
         var modelProviderIds = summaryOutputs
             .Select(output => output.SummaryModelProviderId)
+            .Concat(managerModels.Select(manager => manager.ModelProviderId))
             .Where(id => id.HasValue && id.Value != Guid.Empty)
             .Select(id => id!.Value)
             .Distinct()
@@ -269,6 +281,25 @@ public sealed class AgentflowDefinitionDomainService
                         "summary-model-missing",
                         $"{AgentflowBehavior.NodeName(output)} needs a summary model.",
                         output.NodeId,
+                        null
+                    )
+                );
+            }
+        }
+
+        foreach (var manager in managerModels)
+        {
+            if (
+                manager.ModelProviderId is { } modelProviderId
+                && modelProviderId != Guid.Empty
+                && !visibleModelProviderIds.Contains(modelProviderId)
+            )
+            {
+                problems.Add(
+                    new AgentflowProblem(
+                        "block-manager-invalid",
+                        $"{AgentflowBehavior.NodeName(manager.Node)} needs a manager model.",
+                        manager.Node.NodeId,
                         null
                     )
                 );

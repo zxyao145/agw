@@ -1,4 +1,5 @@
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
 using Agw.Agents.Execution.Agentflows.Workflows;
 using Agw.Shared.Exceptions;
@@ -82,7 +83,9 @@ public sealed class AgentflowCheckpointSupport
         DurableAgentflowCheckpointStore runCheckpointStore,
         CheckpointInfo? frameworkCheckpoint,
         IReadOnlyDictionary<string, string> checkpointMarkers,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string> markerNodeIds,
+        IReadOnlyList<AgentExecutionRecoveryPoint> recoveryPoints
     )
     {
         if (
@@ -95,12 +98,11 @@ public sealed class AgentflowCheckpointSupport
             return null;
         }
 
-        var checkpoint = runCheckpointStore.Latest;
-        if (
-            checkpoint == null
-            || !string.Equals(checkpoint.SessionId, frameworkCheckpoint.SessionId, StringComparison.Ordinal)
-            || !string.Equals(checkpoint.CheckpointId, frameworkCheckpoint.CheckpointId, StringComparison.Ordinal)
-        )
+        var checkpoint = runCheckpointStore.FindCheckpoint(
+            frameworkCheckpoint.SessionId,
+            frameworkCheckpoint.CheckpointId
+        );
+        if (checkpoint == null)
         {
             _logger.LogWarning("Agentflow checkpoint markers were emitted without a persisted framework checkpoint.");
             return null;
@@ -118,9 +120,13 @@ public sealed class AgentflowCheckpointSupport
                 revisionSnapshot,
                 userId,
                 isDurable,
-                checkpoint,
+                checkpoint with
+                {
+                    RecoveryPoints = recoveryPoints,
+                },
                 checkpointMarkers,
-                cancellationToken
+                cancellationToken,
+                markerNodeIds
             )
             .ConfigureAwait(false);
     }
@@ -151,7 +157,7 @@ public sealed class AgentflowCheckpointSupport
         IEnumerable<PendingCheckpointRequest> requests
     ) =>
         requests
-            .GroupBy(item => item.NodeId, StringComparer.Ordinal)
+            .GroupBy(item => item.NodePath, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First().CheckpointName, StringComparer.Ordinal);
 
     internal static async Task ContinueCheckpointRequestsAsync(
@@ -162,7 +168,11 @@ public sealed class AgentflowCheckpointSupport
     {
         foreach (var request in requests)
         {
-            await run.SendResponseAsync(request.Request.CreateResponse(request.Messages)).ConfigureAwait(false);
+            var response =
+                request.CallId == null
+                    ? request.Request.CreateResponse(request.Messages)
+                    : request.Request.CreateResponse(new FunctionResultContent(request.CallId, request.Messages));
+            await run.SendResponseAsync(response).ConfigureAwait(false);
         }
     }
 
@@ -171,7 +181,11 @@ public sealed class AgentflowCheckpointSupport
         string NodeId,
         string CheckpointName,
         List<ChatMessage> Messages
-    );
+    )
+    {
+        public string NodePath { get; init; } = AgentflowNodePathRules.EncodeSegment(NodeId);
+        public string? CallId { get; init; }
+    }
 
     internal void LogCheckpoint(
         SuperStepCompletedEvent completed,

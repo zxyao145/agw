@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExecutionMessage } from "@agw/execution-types";
-import { getExecutionStatus, parseAgentflowNodeSnapshot } from "./execution-status";
+import {
+  getExecutionStatus,
+  parseAgentExecutionStatus,
+  parseAgentflowNodeSnapshot,
+} from "./execution-status";
 
 const message: ExecutionMessage = { messageId: "message", contents: [] };
 
@@ -37,6 +41,64 @@ test("parseAgentflowNodeSnapshot accepts a snapshot", () => {
       },
     ],
   });
+});
+
+test("parseAgentExecutionStatus reads an execution instance event", () => {
+  const event = {
+    type: "agent-execution-status",
+    executionId: "execution-1",
+    nodeId: "review-block",
+    nodePath: "review-block/review-block.coding",
+    nodeName: "coding",
+    activationIndex: 0,
+    agentId: "agent-1",
+    status: "waiting",
+    steerable: true,
+    permissionMode: "alwaysAsk",
+    interactionIds: ["interaction-1", "interaction-2"],
+  } as const;
+  const executionMessage: ExecutionMessage = {
+    ...message,
+    additionalProperties: event,
+  };
+
+  assert.deepEqual(parseAgentExecutionStatus(executionMessage), event);
+  assert.deepEqual(getExecutionStatus(executionMessage), event);
+  assert.deepEqual(
+    parseAgentExecutionStatus({
+      ...executionMessage,
+      additionalProperties: { ...event, permissionMode: null },
+    }),
+    { ...event, permissionMode: null },
+  );
+  assert.throws(
+    () =>
+      parseAgentExecutionStatus({
+        ...executionMessage,
+        additionalProperties: { ...event, executionId: undefined },
+      }),
+    /Invalid agent-execution-status message/,
+  );
+});
+
+test("parseAgentflowNodeSnapshot reads execution instances without message types", () => {
+  const execution = {
+    executionId: "execution-1",
+    nodeId: "coding",
+    nodePath: "coding",
+    nodeName: "coding",
+    activationIndex: 0,
+    agentId: "agent-1",
+    status: "running",
+    steerable: true,
+    permissionMode: "fullAccess",
+    interactionIds: [],
+  };
+
+  assert.deepEqual(
+    parseAgentflowNodeSnapshot({ ...snapshot, executions: [execution] }).executions,
+    [{ type: "agent-execution-status", ...execution }],
+  );
 });
 
 test("parseAgentflowNodeSnapshot rejects malformed snapshots", () => {
@@ -135,6 +197,25 @@ test("getExecutionStatus reads mode and permission changes", () => {
       additionalProperties: { type: "mode-change-failed", agentId: "agent", mode: "plan" },
     }),
     { type: "mode-change-failed", agentId: "agent", mode: "plan", message: "Mode change failed." },
+  );
+  assert.deepEqual(
+    getExecutionStatus({
+      ...message,
+      additionalProperties: {
+        type: "mode-status",
+        agentId: "agent-1",
+        mode: "plan",
+        nodePath: "review/coding",
+        pending: true,
+      },
+    }),
+    {
+      type: "mode-status",
+      agentId: "agent-1",
+      mode: "plan",
+      nodePath: "review/coding",
+      pending: true,
+    },
   );
 });
 

@@ -9,4 +9,9 @@ internal sealed record CodexAgentRuntimeOptions(
     Guid? ProviderSessionId,
     bool IsResume,
     Func<string, CancellationToken, ValueTask>? OnThreadStartedAsync
-);
+)
+{
+    public bool RequestUserInputEnabled { get; init; }
+
+    public Func<string, Guid, CancellationToken, ValueTask>? OnTurnStartedAsync { get; init; }
+}

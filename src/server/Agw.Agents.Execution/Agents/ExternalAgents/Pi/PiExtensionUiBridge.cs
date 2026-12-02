@@ -21,6 +21,7 @@ internal sealed class PiExtensionUiBridge
     private readonly HumanInteractionContextAccessor? _contextAccessor;
     private readonly bool _allowInteraction;
     private IHumanInteractionChannel? _activeChannel;
+    private InteractionSource _source = new();
     private int _isBound;
 
     /// <summary>
@@ -173,7 +174,7 @@ internal sealed class PiExtensionUiBridge
         var prompt = request.Title ?? request.Message ?? "Pi requires user input to continue.";
         var interaction = new UserInputRequest(request.Method, prompt, payload)
         {
-            Source = new InteractionSource { ToolName = "PiExtensionUI", CallId = request.Id },
+            Source = _source with { ToolName = "PiExtensionUI", CallId = request.Id },
         };
 
         try
@@ -248,6 +249,7 @@ internal sealed class PiExtensionUiBridge
             );
         }
 
+        _source = _contextAccessor?.Source ?? new InteractionSource();
         Volatile.Write(ref _activeChannel, _allowInteraction ? _contextAccessor?.Current : null);
         return new Binding(this);
     }

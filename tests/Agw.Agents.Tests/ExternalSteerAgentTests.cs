@@ -28,6 +28,7 @@ public class ExternalSteerAgentTests
         var scope = ExecutionTestScopes.Scope(output: sink, context: ExternalContext());
         var inbox = new SteerInbox(8);
         scope.BindSteers(inbox);
+        using var metrics = new SteerMetricTestListener();
         var engine = new ScriptedEngine();
         var target = new ScriptedTarget(ExternalSteerResult.Delivered) { OnSteer = engine.Release };
         var runtime = await CreateRuntimeAsync(engine, target);
@@ -46,6 +47,13 @@ public class ExternalSteerAgentTests
         Assert.True(beforeIndex < userIndex && userIndex < deliveredIndex);
         Assert.Equal(steerId, Assert.Single(target.Steered).SteerId);
         Assert.Empty(inbox.TakePending());
+        Assert.Contains(
+            metrics.Totals,
+            measurement =>
+                measurement.Tags["engine"] == "codex"
+                && measurement.Tags["outcome"] == "delivered"
+                && measurement.Tags["runtime_type"] == "agent"
+        );
     }
 
     [Fact]

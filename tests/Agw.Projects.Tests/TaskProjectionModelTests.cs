@@ -81,15 +81,22 @@ public class TaskProjectionModelTests
         var contextIdProperty = entityType.FindProperty(nameof(ProjectConversationBinding.ProjectConversationId));
         var agentIdProperty = entityType.FindProperty(nameof(ProjectConversationBinding.AgentId));
         var externalAgentNameProperty = entityType.FindProperty(nameof(ProjectConversationBinding.ExternalAgentName));
+        var nodeIdProperty = entityType.FindProperty(nameof(ProjectConversationBinding.AgentflowNodeId));
         Assert.NotNull(contextIdProperty);
         Assert.NotNull(agentIdProperty);
         Assert.NotNull(externalAgentNameProperty);
+        Assert.NotNull(nodeIdProperty);
         Assert.Equal("project_conversation_id", contextIdProperty.GetColumnName());
 
         var bindingIndex = entityType
             .GetIndexes()
             .Single(index =>
-                index.Properties.SequenceEqual([contextIdProperty, agentIdProperty, externalAgentNameProperty])
+                index.Properties.SequenceEqual([
+                    contextIdProperty,
+                    agentIdProperty,
+                    externalAgentNameProperty,
+                    nodeIdProperty,
+                ])
             );
 
         Assert.True(bindingIndex.IsUnique);

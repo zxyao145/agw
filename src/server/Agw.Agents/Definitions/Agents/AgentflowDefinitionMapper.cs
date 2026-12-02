@@ -35,7 +35,6 @@ public static class AgentflowDefinitionMapper
                                 Name = member.Name,
                                 Instructions = member.Instructions,
                                 SortOrder = index,
-                                IsManager = member.IsManager,
                             }
                     )
             )
@@ -119,8 +118,7 @@ public static class AgentflowDefinitionMapper
                                 ToBlockMemberKind(member.Kind),
                                 member.RelateId == Guid.Empty ? null : member.RelateId,
                                 member.Name,
-                                member.Instructions,
-                                member.IsManager
+                                member.Instructions
                             ))
                             .ToArray()
             );
@@ -274,7 +272,14 @@ public static class AgentflowDefinitionMapper
             block,
             AgentflowNodeKind.MagenticBlock,
             AgentflowDefinitionJson.WriteOptions(
-                new MagenticBlockOptions(block.MaxRounds, block.MaxStalls, block.MaxResets, block.RequirePlanSignoff)
+                new MagenticBlockOptions(
+                    block.MaxRounds,
+                    block.MaxStalls,
+                    block.MaxResets,
+                    block.RequirePlanSignoff,
+                    block.ManagerModelProviderId,
+                    block.ManagerInstructions
+                )
             ),
             instructions: block.Instructions
         );
@@ -528,7 +533,9 @@ public static class AgentflowDefinitionMapper
             options?.MaxRounds,
             options?.MaxStalls,
             options?.MaxResets,
-            options?.RequirePlanSignoff
+            options?.RequirePlanSignoff,
+            options?.ManagerModelProviderId,
+            options?.ManagerInstructions
         );
     }
 }

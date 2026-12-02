@@ -24,6 +24,4 @@ public sealed class AgentflowBlockMember : BaseEntity
     public string? Instructions { get; set; }
 
     public int SortOrder { get; set; }
-
-    public bool IsManager { get; set; }
 }

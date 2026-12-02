@@ -44,6 +44,18 @@ function createWorkspace(overrides: Record<string, unknown> = {}) {
     readyConversationId: "conversation-1",
     commandSource: { mode: "system" as const, suggestions: agentSuggestions },
     agentSuggestions,
+    agentSuggestionGroups: [
+      {
+        suggestions: agentSuggestions,
+        commandSource: { mode: "system" as const, suggestions: agentSuggestions },
+      },
+    ],
+    agentNodes: [],
+    nodeModes: [],
+    nodePermissionModes: [],
+    pendingInteractions: [],
+    activeReplyInteractionId: null,
+    secretQuestionsByCallId: {},
     supportsAgentMode: false,
     isSuggestionsLoading: false,
     suggestionsError: null,
@@ -56,6 +68,9 @@ function createWorkspace(overrides: Record<string, unknown> = {}) {
     selectTarget: jest.fn(),
     setPermissionMode: jest.fn(),
     setAgentMode: jest.fn(),
+    setNodeMode: jest.fn(),
+    setNodePermissionMode: jest.fn(),
+    setActiveReplyInteractionId: jest.fn(),
     ...overrides,
   };
 }
@@ -273,4 +288,49 @@ test("clears suggestions after submit and when the ready conversation changes", 
   await view.rerender(<Composer safeBottom={0} />);
 
   await waitFor(() => expect(view.queryByLabelText("Suggestions")).toBeNull());
+});
+
+test("groups slash suggestions and Add actions by receiving node", async () => {
+  const writerSuggestion = {
+    text: "/draft",
+    description: "Write a draft",
+    kind: "skill" as const,
+  };
+  const reviewerSuggestion = {
+    text: "/review",
+    description: "Review a draft",
+    kind: "tool" as const,
+  };
+  workspaceState = createWorkspace({
+    selectedTarget: { id: "flow-1", label: "Flow", type: "agentflow" },
+    selectedTargetValue: "agentflow:flow-1",
+    agentSuggestionGroups: [
+      {
+        nodeName: "Writer",
+        suggestions: [writerSuggestion],
+        commandSource: { mode: "system", suggestions: [writerSuggestion] },
+      },
+      {
+        nodeName: "Reviewer",
+        suggestions: [reviewerSuggestion],
+        commandSource: { mode: "system", suggestions: [reviewerSuggestion] },
+      },
+    ],
+  });
+  const view = await render(<Composer safeBottom={0} />);
+  const input = view.getByLabelText("Message");
+
+  await fireEvent.changeText(input, "/");
+  await fireEvent(input, "selectionChange", {
+    nativeEvent: { selection: { start: 1, end: 1 } },
+  });
+
+  expect(view.getByText("Writer")).toBeTruthy();
+  expect(view.getByText("Reviewer")).toBeTruthy();
+  expect(view.getByLabelText("Use suggestion /draft")).toBeTruthy();
+  expect(view.getByLabelText("Use suggestion /review")).toBeTruthy();
+
+  await fireEvent.press(view.getByLabelText("Add"));
+  expect(view.getAllByText("Writer").length).toBeGreaterThan(1);
+  expect(view.getAllByText("Reviewer").length).toBeGreaterThan(1);
 });

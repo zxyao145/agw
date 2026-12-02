@@ -12,6 +12,7 @@ public sealed record InteractionSource
     public string? CallId { get; init; }
     public string? ProviderRequestId { get; init; }
     public string? ProviderScopeId { get; init; }
+    public Guid? ExecutionId { get; init; }
 }
 
 /// <summary>A tool describes its input; the execution owns the interaction ID.</summary>
@@ -110,5 +111,5 @@ public interface IHumanInteractionContextAccessor
 public interface IInteractionRequestRegistry
 {
     UserInputInteraction Register(string providerRequestId, UserInputRequest request);
-    UserInputInteraction? Find(string providerRequestId, string scopeId);
+    UserInputInteraction? Find(Guid executionId, string scopeId, string providerRequestId);
 }

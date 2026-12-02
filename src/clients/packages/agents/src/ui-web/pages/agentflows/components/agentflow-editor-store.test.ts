@@ -49,7 +49,6 @@ test("selecting a node clears edge and member selection", () => {
         relateId: "agent-1",
         name: "Member",
         instructions: null,
-        isManager: true,
       },
     ],
   };

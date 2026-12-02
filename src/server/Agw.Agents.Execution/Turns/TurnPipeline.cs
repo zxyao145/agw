@@ -1,4 +1,5 @@
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Steering;
 
@@ -86,6 +87,8 @@ internal static class TurnPipeline
         }
         finally
         {
+            if (scope.Interactions is InMemoryPendingInteractionSet interactions)
+                interactions.CancelAll();
             var stepCount = scope.Outcome?.StepCount ?? 0;
             var errorCode = TurnMessageFactory.GetErrorCode(status, scope.Failure);
             try
@@ -119,7 +122,8 @@ internal static class TurnPipeline
     internal static bool IsForwardedImmediately(AgwMessage message) => AgwMessageClassifier.IsControl(message);
 
     private static bool IsFatalError(AgwMessage message) =>
-        message
+        AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.WorkflowError
+        || message
             .Contents.OfType<AgwErrorContent>()
             .Any(content =>
                 content.AdditionalProperties?.TryGetValue("isFatalError", out var value) == true && value is true

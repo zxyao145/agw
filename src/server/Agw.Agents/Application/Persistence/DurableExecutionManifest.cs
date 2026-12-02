@@ -48,6 +48,9 @@ public sealed record DurableExecutionManifest
     /// </summary>
     public required AgwUserInput Input { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RequestedMode { get; init; }
+
     /// <summary>
     /// 获取重建运行时所需的最小任务上下文。
     /// </summary>
@@ -85,7 +88,8 @@ public sealed record DurableExecutionManifest
     /// <summary>
     /// 获取恢复分支首次启动时需要自动应答的 Checkpoint RequestPort 节点。
     /// </summary>
-    public IReadOnlyList<string> ResumeCheckpointNodeIds { get; init; } = [];
+    [System.Text.Json.Serialization.JsonPropertyName("resumeCheckpointNodeIds")]
+    public IReadOnlyList<string> ResumeCheckpointNodePaths { get; init; } = [];
 }
 
 /// <summary>
@@ -117,6 +121,30 @@ public sealed record DurableProjectTaskSnapshot
     public required string ContextId { get; init; }
 }
 
+public sealed record DurableNodePermissionModeEntry
+{
+    public DurableNodePermissionModeEntry(
+        Guid agentflowId,
+        string nodePath,
+        Guid agentId,
+        AgwPermissionMode? permissionMode,
+        long permissionVersion
+    )
+    {
+        AgentflowId = agentflowId;
+        NodePath = nodePath;
+        AgentId = agentId;
+        PermissionMode = permissionMode;
+        PermissionVersion = permissionVersion;
+    }
+
+    public Guid AgentflowId { get; init; }
+    public string NodePath { get; init; }
+    public Guid AgentId { get; init; }
+    public AgwPermissionMode? PermissionMode { get; init; }
+    public long PermissionVersion { get; init; }
+}
+
 /// <summary>
 /// 从连接设置提取的不可变 durable runtime 设置。
 /// </summary>
@@ -134,9 +162,17 @@ public sealed record DurableExecutionSettings
 
     public long PermissionVersion { get; init; }
 
+    public IReadOnlyList<DurableNodePermissionModeEntry> NodePermissionModes { get; init; } = [];
+
+    public long PermissionModeVersion { get; init; }
+
     public AgwPermissionMode? NextPermissionMode { get; init; }
 
     public long NextPermissionVersion { get; init; }
+
+    public IReadOnlyList<DurableNodePermissionModeEntry>? NextNodePermissionModes { get; init; }
+
+    public long? NextPermissionModeVersion { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public HumanInteractionPolicy HumanInteractionPolicy { get; init; } = HumanInteractionPolicy.Allow;

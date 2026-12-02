@@ -55,7 +55,9 @@ async function renderQueue(withComposer = false) {
       listAgentflowCheckpoints: async () => [],
       resumeCheckpoint: async () => "turn-resumed",
       setMode: async () => undefined,
+      setNodeMode: async () => undefined,
       setPermissionMode: async () => undefined,
+      setNodePermissionMode: async () => undefined,
       interrupt: async () => undefined,
       interruptAndWait: async () => undefined,
       submitHumanResponse: async () => undefined,
@@ -250,7 +252,11 @@ test("a Steer waits in a Steering section above the queue without edit or remove
     handle.submit(submission("running"));
   });
   await act(async () => {
-    handle.submit(submission("use the other file", 1, 2), "steer");
+    handle.submit(submission("use the other file", 1, 2), "steer", {
+      executionId: "execution-1",
+      nodeName: "Writer",
+      nodePath: "writer",
+    });
     handle.submit(submission("queued after"));
   });
 
@@ -258,6 +264,7 @@ test("a Steer waits in a Steering section above the queue without edit or remove
   const steerRows = Array.from(steering.querySelectorAll("li"));
   assert.equal(steerRows.length, 1);
   assert.match(steerRows[0]!.textContent ?? "", /use the other file/);
+  assert.match(steerRows[0]!.textContent ?? "", /→ Writer/);
   assert.match(steerRows[0]!.textContent ?? "", /2 images/);
   assert.match(steerRows[0]!.textContent ?? "", /1 code comment/);
   assert.match(steerRows[0]!.textContent ?? "", /Waiting for delivery/);

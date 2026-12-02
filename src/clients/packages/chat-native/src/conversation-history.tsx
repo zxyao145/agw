@@ -1,4 +1,9 @@
-import { parseSimpleUserInput, type SimpleUserInput } from "@agw/chat-core";
+import {
+  getQuestionAnswerText,
+  isReplyRequest,
+  parseSimpleUserInput,
+  type SimpleUserInput,
+} from "@agw/chat-core";
 import * as React from "react";
 import { useWorkSummary } from "@agw/chat-runtime/react";
 import { Image as ExpoImage } from "expo-image";
@@ -73,6 +78,7 @@ export type NativeConversationHistoryProps = {
   checkpointResumeDisabled?: boolean;
   onCheckpointResume?: (occurrenceId: string) => void;
   onHumanResponse?: (response: NativeHumanResponse) => void;
+  secretQuestionsByCallId?: Readonly<Record<string, readonly string[]>>;
   theme?: NativeChatTheme;
 };
 
@@ -81,7 +87,7 @@ export type NativeConversationHistoryHostProps = Omit<NativeConversationHistoryP
   messages: import("@agw/api").AiMessage[];
   activeAgentId?: string | null;
   agentResultFormats?: readonly import("@agw/chat-core").AgentResultFormat[];
-  pendingInteraction?: PendingInteraction | null;
+  pendingInteractions?: PendingInteraction[];
   checkpointAvailability?: AgentflowCheckpointAvailability[];
 };
 
@@ -91,11 +97,12 @@ export const NativeConversationHistoryHost = React.forwardRef<
 >(function NativeConversationHistoryHost(
   {
     messages,
-    pendingInteraction,
+    pendingInteractions,
     checkpointAvailability,
     activeAgentId,
     agentResultFormats,
     isCurrentTurnActive = false,
+    secretQuestionsByCallId,
     ...props
   },
   ref,
@@ -107,7 +114,7 @@ export const NativeConversationHistoryHost = React.forwardRef<
         isCurrentTurnActive: active,
         activeAgentId,
         agentResultFormats,
-        pendingInteraction,
+        pendingInteractions,
         checkpointAvailability,
         collapseToolRuns: false,
       }),
@@ -115,12 +122,19 @@ export const NativeConversationHistoryHost = React.forwardRef<
       active,
       checkpointAvailability,
       messages,
-      pendingInteraction,
+      pendingInteractions,
       activeAgentId,
       agentResultFormats,
     ],
   );
-  return <NativeConversationHistory ref={ref} items={items} {...props} />;
+  return (
+    <NativeConversationHistory
+      ref={ref}
+      items={items}
+      secretQuestionsByCallId={secretQuestionsByCallId}
+      {...props}
+    />
+  );
 });
 
 export const NativeConversationHistory = React.forwardRef<
@@ -138,6 +152,7 @@ export const NativeConversationHistory = React.forwardRef<
     checkpointResumeDisabled = false,
     onCheckpointResume,
     onHumanResponse,
+    secretQuestionsByCallId,
     theme = defaultNativeChatTheme,
   },
   ref,
@@ -239,6 +254,7 @@ export const NativeConversationHistory = React.forwardRef<
                 checkpointResumeDisabled={checkpointResumeDisabled}
                 onCheckpointResume={onCheckpointResume}
                 onHumanResponse={onHumanResponse}
+                secretQuestionsByCallId={secretQuestionsByCallId}
                 styles={styles}
                 theme={theme}
               />
@@ -268,6 +284,7 @@ function NativeRenderItem({
   checkpointResumeDisabled,
   onCheckpointResume,
   onHumanResponse,
+  secretQuestionsByCallId,
   styles,
   theme,
 }: {
@@ -279,6 +296,7 @@ function NativeRenderItem({
   checkpointResumeDisabled: boolean;
   onCheckpointResume?: (occurrenceId: string) => void;
   onHumanResponse?: (response: NativeHumanResponse) => void;
+  secretQuestionsByCallId?: Readonly<Record<string, readonly string[]>>;
   styles: ReturnType<typeof createStyles>;
   theme: NativeChatTheme;
 }) {
@@ -329,7 +347,16 @@ function NativeRenderItem({
     );
   }
   if (item.type === "human-interaction-result") {
-    return <NativeQuestionResult result={item.result} styles={styles} theme={theme} />;
+    return (
+      <NativeQuestionResult
+        result={item.result}
+        secretQuestions={
+          item.result.callId ? secretQuestionsByCallId?.[item.result.callId] : undefined
+        }
+        styles={styles}
+        theme={theme}
+      />
+    );
   }
   if (item.type === "human-interaction") {
     return (
@@ -690,10 +717,12 @@ function NativeToolAccordion({
 
 function NativeQuestionResult({
   result,
+  secretQuestions,
   styles,
   theme,
 }: {
   result: Extract<ConversationRenderItem, { type: "human-interaction-result" }>["result"];
+  secretQuestions?: readonly string[];
   styles: ReturnType<typeof createStyles>;
   theme: NativeChatTheme;
 }) {
@@ -716,7 +745,7 @@ function NativeQuestionResult({
             <View key={item.question} style={styles.answerRow}>
               <Text style={styles.answerQuestion}>{item.question}</Text>
               <Text style={styles.answerText}>
-                {result.cancelled ? "No answer — request cancelled" : item.answer}
+                {getQuestionAnswerText(item, result.cancelled, secretQuestions ?? [])}
               </Text>
             </View>
           ))
@@ -739,6 +768,7 @@ function NativeHumanInteraction({
   theme: NativeChatTheme;
 }) {
   const [responseText, setResponseText] = React.useState("");
+  if (isReplyRequest(request)) return null;
   if (request.kind === "user-input" && request.questions) {
     return (
       <NativeQuestions
@@ -1032,36 +1062,10 @@ function NativeQuestions({
       <Text style={styles.interactionPrompt}>{request.prompt}</Text>
       <Text style={styles.questionHeader}>{question.header}</Text>
       <Text style={styles.questionText}>{question.question}</Text>
-      {question.options.map((option) => {
-        const selected = selection.selected.includes(option.label);
-        return (
-          <Pressable
-            key={option.label}
-            onPress={() => select(option.label)}
-            style={[styles.option, selected && styles.optionSelected]}
-          >
-            <View style={[styles.optionDot, selected && styles.optionDotSelected]} />
-            <View style={styles.specialCopy}>
-              <Text style={styles.optionTitle}>{option.label}</Text>
-              <Text style={styles.optionDescription}>{option.description}</Text>
-            </View>
-          </Pressable>
-        );
-      })}
-      <Pressable
-        onPress={() =>
-          setSelections((current) => ({
-            ...current,
-            [question.question]: { ...selection, selected: [], otherSelected: true },
-          }))
-        }
-        style={[styles.option, selection.otherSelected && styles.optionSelected]}
-      >
-        <View style={[styles.optionDot, selection.otherSelected && styles.optionDotSelected]} />
-        <Text style={styles.optionTitle}>Other</Text>
-      </Pressable>
-      {selection.otherSelected ? (
+      {question.options.length === 0 ? (
         <TextInput
+          accessibilityLabel={question.question}
+          secureTextEntry={question.secret}
           value={selection.otherText}
           onChangeText={(value) =>
             setSelections((current) => ({
@@ -1069,9 +1073,59 @@ function NativeQuestions({
               [question.question]: { ...selection, otherText: value },
             }))
           }
-          placeholder="Type your answer…"
+          placeholder="Your answer"
           style={styles.responseInput}
         />
+      ) : (
+        question.options.map((option) => {
+          const selected = selection.selected.includes(option.label);
+          return (
+            <Pressable
+              key={option.label}
+              onPress={() => select(option.label)}
+              style={[styles.option, selected && styles.optionSelected]}
+            >
+              <View style={[styles.optionDot, selected && styles.optionDotSelected]} />
+              <View style={styles.specialCopy}>
+                <Text style={styles.optionTitle}>{option.label}</Text>
+                <Text style={styles.optionDescription}>{option.description}</Text>
+              </View>
+            </Pressable>
+          );
+        })
+      )}
+      {question.options.length > 0 && question.allowOther ? (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: selection.otherSelected }}
+            onPress={() =>
+              setSelections((current) => ({
+                ...current,
+                [question.question]: { ...selection, selected: [], otherSelected: true },
+              }))
+            }
+            style={[styles.option, selection.otherSelected && styles.optionSelected]}
+          >
+            <View style={[styles.optionDot, selection.otherSelected && styles.optionDotSelected]} />
+            <Text style={styles.optionTitle}>Other</Text>
+          </Pressable>
+          {selection.otherSelected ? (
+            <TextInput
+              accessibilityLabel={`${question.question} other answer`}
+              secureTextEntry={question.secret}
+              value={selection.otherText}
+              onChangeText={(value) =>
+                setSelections((current) => ({
+                  ...current,
+                  [question.question]: { ...selection, otherText: value },
+                }))
+              }
+              placeholder="Type your answer…"
+              style={styles.responseInput}
+            />
+          ) : null}
+        </>
       ) : null}
       <View style={styles.questionNavigation}>
         <Text style={styles.questionCount}>

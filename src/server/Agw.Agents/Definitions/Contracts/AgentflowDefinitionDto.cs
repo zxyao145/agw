@@ -304,7 +304,9 @@ public sealed record AgentflowMagenticBlockNodeDto : AgentflowNodeDto
         int? maxRounds,
         int? maxStalls,
         int? maxResets,
-        bool? requirePlanSignoff
+        bool? requirePlanSignoff,
+        Guid? managerModelProviderId = null,
+        string? managerInstructions = null
     )
         : base(nodeId, name, position, routingStrategy)
     {
@@ -314,6 +316,8 @@ public sealed record AgentflowMagenticBlockNodeDto : AgentflowNodeDto
         MaxStalls = maxStalls;
         MaxResets = maxResets;
         RequirePlanSignoff = requirePlanSignoff;
+        ManagerModelProviderId = managerModelProviderId;
+        ManagerInstructions = managerInstructions;
     }
 
     public string? Instructions { get; init; }
@@ -327,6 +331,10 @@ public sealed record AgentflowMagenticBlockNodeDto : AgentflowNodeDto
     public int? MaxResets { get; init; }
 
     public bool? RequirePlanSignoff { get; init; }
+
+    public Guid? ManagerModelProviderId { get; init; }
+
+    public string? ManagerInstructions { get; init; }
 }
 
 public enum AgentflowBlockMemberKind
@@ -343,8 +351,7 @@ public sealed record AgentflowBlockMemberDto
         AgentflowBlockMemberKind kind,
         Guid? relateId,
         string name,
-        string? instructions,
-        bool isManager
+        string? instructions
     )
     {
         MemberId = memberId;
@@ -352,7 +359,6 @@ public sealed record AgentflowBlockMemberDto
         RelateId = relateId;
         Name = name;
         Instructions = instructions;
-        IsManager = isManager;
     }
 
     public string MemberId { get; init; }
@@ -366,8 +372,6 @@ public sealed record AgentflowBlockMemberDto
     public string Name { get; init; }
 
     public string? Instructions { get; init; }
-
-    public bool IsManager { get; init; }
 }
 
 public sealed record AgentflowGateChoiceDto(string ChoiceId, string Label);
