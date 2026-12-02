@@ -24,7 +24,13 @@ import {
   Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { CloneDialog, FeatureDialog, SwitchBranchDialog, isoDate } from "./dialogs";
+import {
+  CloneDialog,
+  FeatureDialog,
+  SwitchBranchDialog,
+  confirmDeleteFeature,
+  isoDate,
+} from "./dialogs";
 import { MergeDialog } from "./operation-dialogs";
 import { readProxyUrl } from "./proxy-settings";
 import { ProxySettingsForm } from "./proxy-settings-form";
@@ -221,16 +227,7 @@ export function ProjectWorkspace({
   const deleting = pending.has(DELETE_FEATURE);
 
   async function deleteFeature(item: WorkspaceFeature) {
-    const decision = await api.dialog.showMessageBox({
-      type: "warning",
-      message: `Delete ${item.name}?`,
-      detail:
-        "Deletes all worktrees in this feature and removes its directory. Git branches are kept. Commit or stash local changes first.",
-      buttons: ["Cancel", "Delete feature"],
-      defaultId: 0,
-      cancelId: 0,
-    });
-    if (decision !== 1 || !active.current) return;
+    if (!(await confirmDeleteFeature(api, item.name)) || !active.current) return;
     const value = await run(
       DELETE_FEATURE,
       () => api.repositories.deleteFeature({ projectId: project.id, feature: item.name }),

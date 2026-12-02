@@ -10,6 +10,7 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 
 - **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. The Changes tab lists the uncommitted changes, refreshed every few seconds while the sidebar is visible.
 - **Other branches** are read-only. The Files tab shows the committed tree, and selecting a file opens its committed content in the read-only **Repository File** view. Binary files and files over 2 MiB are not shown.
+- **Detached HEAD worktrees** are listed with their location and cannot be selected. The menu of a feature worktree offers **Delete feature**, which works like the management view's **Delete feature** and is unavailable while the feature's worktrees have local changes.
 
 **Fetch** refreshes remote-tracking branches. The **New** menu offers **New branch**, **New feature**, and **Clone repository**. **Manage repositories** and **Proxy settings** are in the **More** menu.
 

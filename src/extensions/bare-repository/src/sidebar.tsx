@@ -28,11 +28,18 @@ import {
   RefreshCw,
   RotateCcw,
   Settings2,
+  Trash2,
   Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { repositoryFileTabOptions } from "./file-tab-options";
-import { CloneDialog, FeatureDialog, SwitchBranchDialog, isoDate } from "./dialogs";
+import {
+  CloneDialog,
+  FeatureDialog,
+  SwitchBranchDialog,
+  confirmDeleteFeature,
+  isoDate,
+} from "./dialogs";
 import { readProxyUrl } from "./proxy-settings";
 import { copyText } from "./git/copy";
 import {
@@ -244,7 +251,7 @@ function BranchRow({
   const label = row.kind === "remote" ? remoteBranchName(branch.name) : branch.name;
   return (
     <ContextMenu.Root>
-      <ContextMenu.Trigger asChild>
+      <ContextMenu.Trigger asChild disabled={actions.length === 0}>
         <div className="branch-row-wrap">
           <Menu.Root>
             <div className="branch-row-container">
@@ -297,7 +304,7 @@ function BranchRow({
                   aria-label={`Actions for ${branch.name}`}
                   tooltip="Branch actions"
                   className="branch-row-menu-trigger"
-                  disabled={row.detached}
+                  disabled={actions.length === 0}
                 >
                   <MoreHorizontal size={14} />
                 </IconButton>
@@ -377,6 +384,9 @@ function RepositorySidebar({
   const [dialog, setDialog] = useState<SidebarDialog | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const generation = useRef(0);
+  // 分支列表只随仓库变化，单独计数，选择分支时不丢弃分支列表的结果。
+  // The branch list depends only on the repository, so selecting a branch keeps its results.
+  const branchesGeneration = useRef(0);
   const active = useRef(true);
 
   const loadState = useCallback(async () => {
@@ -399,6 +409,7 @@ function RepositorySidebar({
     return () => {
       active.current = false;
       generation.current += 1;
+      branchesGeneration.current += 1;
     };
   }, [loadState, request]);
 
@@ -418,13 +429,13 @@ function RepositorySidebar({
   const loadBranches = useCallback(
     async (repository = repo?.name) => {
       if (!repository) return null;
-      const gen = generation.current;
+      const gen = branchesGeneration.current;
       try {
         const value = await api.repositories.branches({ projectId: project.id, repository });
-        if (gen === generation.current) setBranchList(value);
+        if (gen === branchesGeneration.current) setBranchList(value);
         return value;
       } catch (caught) {
-        if (gen === generation.current) setError(errorMessage(caught));
+        if (gen === branchesGeneration.current) setError(errorMessage(caught));
         return null;
       }
     },
@@ -495,9 +506,15 @@ function RepositorySidebar({
   }, [expanded, loadBranches, loadChanges, loadDirectory, loadState]);
 
   useEffect(() => {
+    if (!repo) return;
+    branchesGeneration.current += 1;
+    setBranchList(null);
+    void loadBranches(repo.name);
+  }, [repo?.name, loadBranches]);
+
+  useEffect(() => {
     if (!repo || !branch) return;
     const gen = ++generation.current;
-    setBranchList(null);
     setTree(new Map());
     setExpanded(new Set());
     setCheckout(null);
@@ -505,10 +522,9 @@ function RepositorySidebar({
     setTreeError("");
     setChangesError("");
     setSelectedPath("");
-    void loadBranches(repo.name);
     void loadDirectory("", gen);
     void loadChanges();
-  }, [repo?.name, branch, loadBranches, loadDirectory, loadChanges]);
+  }, [repo?.name, branch, loadDirectory, loadChanges]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -599,10 +615,10 @@ function RepositorySidebar({
     if (!repo) return;
     setBusy(true);
     setError("");
-    const gen = generation.current;
+    const gen = branchesGeneration.current;
     try {
       const value = await fetchRepositoryRefs(api, project.id, repo.name);
-      if (gen === generation.current) setBranchList(value);
+      if (gen === branchesGeneration.current) setBranchList(value);
       api.ui.notify({ type: "success", message: `Fetched ${repo.name}.` });
     } catch (caught) {
       setError(errorMessage(caught));
@@ -665,9 +681,36 @@ function RepositorySidebar({
     );
   }
 
+  async function deleteFeature(feature: string, repositories: readonly string[]) {
+    if (!(await confirmDeleteFeature(api, feature))) return;
+    await runWorkspace(
+      () => api.repositories.deleteFeature({ projectId: project.id, feature }),
+      `Feature ${feature} deleted.`,
+      repositories,
+    );
+  }
+
   function actionsFor(row: BranchRowData): BranchAction[] {
     if (!repo || !branchList) return [];
-    if (row.detached) return [];
+    if (row.detached) {
+      if (!row.feature) return [];
+      const feature = row.feature;
+      const worktrees = state!.features.find((item) => item.name === feature)!.repositories;
+      const dirty = worktrees.some((item) => item.dirty);
+      return [
+        {
+          label: "Delete feature…",
+          icon: <Trash2 size={14} />,
+          disabled: dirty,
+          disabledReason: dirty ? "Commit or stash the feature's local changes first." : undefined,
+          run: () =>
+            void deleteFeature(
+              feature,
+              worktrees.map((item) => item.name),
+            ),
+        },
+      ];
+    }
     const isMainCheckout = row.kind === "worktree" && !row.feature && row.location === repo.path;
     const sourceCheckout = row.kind === "worktree" ? row.feature : undefined;
     const actions: BranchAction[] = [

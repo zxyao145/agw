@@ -17,6 +17,9 @@ import { readApiResult, startStandaloneHost } from "../../../web/e2e/standalone-
 type Host = Awaited<ReturnType<typeof startStandaloneHost>>;
 type RepositoryRequest = { method: string; input: Record<string, unknown> };
 
+/** `sidebar-detached` 场景中 detached HEAD worktree 所属的 feature。The feature whose worktree has a detached HEAD in `sidebar-detached`. */
+export const DETACHED_FEATURE = "261201-detached";
+
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd,
@@ -60,6 +63,14 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
     const checkout = resolve(workspace, ".worktrees", feature, "project");
     git(repository, "worktree", "add", "-b", feature, checkout);
   }
+  if (view === "sidebar-detached")
+    git(
+      repository,
+      "worktree",
+      "add",
+      "--detach",
+      resolve(workspace, ".worktrees", DETACHED_FEATURE, "project"),
+    );
   if (view === "sync-diverged") {
     await writeFile(resolve(repository, "local.txt"), "Local main\n");
     git(repository, "add", "local.txt");
@@ -119,10 +130,16 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
     );
     const rpcRequests: RepositoryRequest[] = [];
     let beforeRequest: ((request: RepositoryRequest) => Promise<void> | void) | undefined;
+    let messageBoxResponse: number | undefined;
     await page.exposeFunction(
       "requestRepositoryFixture",
       async (method: string, input: Record<string, unknown>) => {
         if (method === "ui.notify") return null;
+        if (method === "dialog.showMessageBox") {
+          rpcRequests.push({ method, input });
+          assert.ok(messageBoxResponse !== undefined, "The test did not answer the message box.");
+          return messageBoxResponse;
+        }
         if (method === "workspace.openFile" || method === "workspace.openMainView") {
           const request = { method, input };
           rpcRequests.push(request);
@@ -174,10 +191,14 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
       proxyUrl,
       older,
       newer,
+      workspace,
       rpcRequests,
       requests,
       beforeRequest(handler: typeof beforeRequest) {
         beforeRequest = handler;
+      },
+      answerMessageBoxes(response: number) {
+        messageBoxResponse = response;
       },
       git: (...args: string[]) => git(repository, ...args),
       close: () =>

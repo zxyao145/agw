@@ -1,4 +1,4 @@
-import type { WorkspaceRepository } from "@agw/extension-sdk";
+import type { ExtensionApi, WorkspaceRepository } from "@agw/extension-sdk";
 import { useEffect, useRef, useState } from "react";
 import {
   Checkbox,
@@ -21,6 +21,20 @@ export function datePrefix(date = new Date()): string {
 /** 当地日期的 `YYYY-MM-DD`。The local date as `YYYY-MM-DD`. */
 export function isoDate(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/** 确认删除 feature 的全部 worktrees。Confirms deleting every worktree of a feature. */
+export async function confirmDeleteFeature(api: ExtensionApi, feature: string): Promise<boolean> {
+  const decision = await api.dialog.showMessageBox({
+    type: "warning",
+    message: `Delete ${feature}?`,
+    detail:
+      "Deletes all worktrees in this feature and removes its directory. Git branches are kept. Commit or stash local changes first.",
+    buttons: ["Cancel", "Delete feature"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return decision === 1;
 }
 
 /** 与 Server 的推导规则一致：最后一段路径去掉 `.git`。Mirrors the Server: the last path segment without `.git`. */

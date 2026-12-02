@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
@@ -7,7 +8,7 @@ import {
   startBrowserFixture,
 } from "../../packages/test-harness/src/browser-fixture";
 import { startStandaloneHost } from "../../web/e2e/standalone-host";
-import { openLiveRepository } from "./bare-repository-workspace/live-repository";
+import { DETACHED_FEATURE, openLiveRepository } from "./bare-repository-workspace/live-repository";
 
 let fixture: BrowserFixture;
 let host: Awaited<ReturnType<typeof startStandaloneHost>>;
@@ -576,6 +577,39 @@ test("Sidebar_FileOpenedDuringPoll_OpensTheSelectedFile", { timeout: 20_000 }, a
   assert.deepEqual(errors, []);
 });
 
+test("Sidebar_SelectBranch_KeepsTheBranchListWithoutLoadingIt", { timeout: 20_000 }, async (t) => {
+  const { page, rpcRequests, beforeRequest, errors } = await openRepository(t, "sidebar");
+  const row = page.locator('[data-branch="A"]');
+  await row.waitFor();
+  // 挂起轮询的 repositories.get，轮询就不会再加载分支列表。
+  // Holding the poll's repositories.get keeps polling from loading the branch list.
+  const polled = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const changesLoaded = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  beforeRequest(({ method, input }) => {
+    if (method === "repositories.get") {
+      polled.resolve();
+      return release.promise;
+    }
+    if (method === "repositories.changes" && input.branch === "A") changesLoaded.resolve();
+  });
+  await polled.promise;
+  const element = (await row.elementHandle())!;
+  const start = rpcRequests.length;
+
+  await row.click();
+  await changesLoaded.promise;
+  await page.locator('[data-branch="A"][aria-current="true"]').waitFor();
+
+  assert.equal(await element.evaluate((node) => node.isConnected), true);
+  assert.deepEqual(
+    rpcRequests.slice(start).filter(({ method }) => method === "repositories.branches"),
+    [],
+  );
+  assert.deepEqual(errors, []);
+});
+
 test("MergeDialog_LocalSource_SubmitsTargetSourceModeAndMessage", async (t) => {
   const { page, errors, rpcRequests, projectId, git } = await openRepository(t, "merge");
   await page.getByLabel("Message", { exact: true }).fill("Merge B into A after review");
@@ -617,6 +651,55 @@ test("Sidebar_BranchActionsInNarrowView_StaysInsideTheView", async (t) => {
   const { page, errors, branch } = await openNarrowSidebarWithLongBranch(t);
   await page.getByRole("button", { name: `Actions for ${branch}` }).click();
   await assertMenuInsideViewport(page);
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_DetachedFeatureWorktree_DeletesTheFeatureAfterConfirmation", async (t) => {
+  const { page, errors, rpcRequests, projectId, git, answerMessageBoxes } = await openRepository(
+    t,
+    "sidebar-detached",
+  );
+  const row = page.locator('[data-branch="detached HEAD"]');
+  await row.click({ button: "right", force: true });
+  answerMessageBoxes(1);
+  await page.getByRole("menuitem", { name: "Delete feature…" }).click();
+  await row.waitFor({ state: "detached" });
+  assert.deepEqual(
+    rpcRequests
+      .filter(({ method }) => method === "repositories.delete-feature")
+      .map(({ input }) => input),
+    [{ projectId, feature: DETACHED_FEATURE }],
+  );
+  assert.doesNotMatch(git("worktree", "list", "--porcelain"), new RegExp(DETACHED_FEATURE, "u"));
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_DetachedFeatureWorktreeWithChanges_DisablesDelete", async (t) => {
+  const { page, errors, workspace } = await openRepository(t, "sidebar-detached");
+  await writeFile(resolve(workspace, ".worktrees", DETACHED_FEATURE, "project", "draft.txt"), "");
+  await page.reload();
+  await page.getByRole("button", { name: "Actions for detached HEAD" }).click();
+  const remove = page.getByRole("menuitem", { name: "Delete feature…" });
+  assert.equal(await remove.isDisabled(), true);
+  assert.equal(
+    await remove.getAttribute("title"),
+    "Commit or stash the feature's local changes first.",
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_DetachedMainCheckout_OpensNoMenu", async (t) => {
+  const { page, errors, git } = await openRepository(t, "sidebar");
+  // 与克隆的仓库一致，detached HEAD 时由 origin/HEAD 确定默认分支。
+  // As in a cloned repository, origin/HEAD names the default branch while HEAD is detached.
+  git("update-ref", "refs/remotes/origin/main", "main");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  git("switch", "--detach");
+  await page.reload();
+  await page.locator('[data-branch="detached HEAD"]').click({ button: "right", force: true });
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await page.getByRole("menu").count(), 0);
+  assert.equal(await page.locator('[aria-label="Actions for detached HEAD"]').isDisabled(), true);
   assert.deepEqual(errors, []);
 });
 
