@@ -9,10 +9,10 @@ import { expect, test, type APIResponse, type Response, type Route } from "@play
 type StandaloneHost = { root: string; origin: string; close(): Promise<void> };
 
 const serverAssembly = resolve(
-  import.meta.dirname,
+  __dirname,
   "../../../server/Agw.Standalone.Host/bin/Debug/net10.0/agw-server.dll",
 );
-const scratch = resolve(import.meta.dirname, "../../../../.scratch/standalone-host");
+const scratch = resolve(__dirname, "../../../../.scratch/standalone-host");
 
 export async function readApiResult<T>(response: APIResponse | Response): Promise<T> {
   const result = (await response.json()) as { code: number; data: T };

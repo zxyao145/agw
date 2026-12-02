@@ -40,8 +40,10 @@ test("a replayed turn keeps its input when history arrives after its live messag
   const reply = message("assistant", "answer", "part two");
   const next = message("user", "second-input", "next question", "second");
   const history = [earlier, input, recorded];
-  assert.deepEqual(
-    mergeRecoveredHistory(history, [reply, next], new Set(["first", "second"])),
-    [earlier, input, reply, next],
-  );
+  assert.deepEqual(mergeRecoveredHistory(history, [reply, next], new Set(["first", "second"])), [
+    earlier,
+    input,
+    reply,
+    next,
+  ]);
 });
