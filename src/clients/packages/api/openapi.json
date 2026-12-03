@@ -17874,7 +17874,8 @@
       "DeleteFeatureRequest": {
         "required": [
           "projectId",
-          "feature"
+          "feature",
+          "discardChanges"
         ],
         "type": "object",
         "properties": {
@@ -17884,6 +17885,10 @@
           },
           "feature": {
             "type": "string"
+          },
+          "discardChanges": {
+            "type": "boolean",
+            "description": "丢弃 worktrees 中未提交的改动。Discards uncommitted changes in the worktrees."
           }
         }
       },

@@ -36,6 +36,9 @@ public sealed record DeleteFeatureRequest
 {
     public Guid ProjectId { get; init; }
     public string Feature { get; init; } = "";
+
+    /// <summary>丢弃 worktrees 中未提交的改动。Discards uncommitted changes in the worktrees.</summary>
+    public bool DiscardChanges { get; init; }
 }
 
 public sealed record SwitchWorktreeBranchRequest

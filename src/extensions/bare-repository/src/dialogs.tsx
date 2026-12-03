@@ -1,4 +1,4 @@
-import type { ExtensionApi, WorkspaceRepository } from "@agw/extension-sdk";
+import type { ExtensionApi, WorkspaceFeature, WorkspaceRepository } from "@agw/extension-sdk";
 import { useEffect, useRef, useState } from "react";
 import {
   Checkbox,
@@ -23,18 +23,27 @@ export function isoDate(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-/** 确认删除 feature 的全部 worktrees。Confirms deleting every worktree of a feature. */
-export async function confirmDeleteFeature(api: ExtensionApi, feature: string): Promise<boolean> {
+/**
+ * 确认删除 feature 的全部 worktrees；有未提交的改动时说明这些改动会被丢弃。Confirms deleting every worktree of a feature
+ * and names the worktrees whose uncommitted changes will be discarded.
+ */
+export async function confirmDeleteFeature(
+  api: ExtensionApi,
+  feature: WorkspaceFeature,
+): Promise<{ discardChanges: boolean } | null> {
+  const dirty = feature.repositories.filter((item) => item.dirty).map((item) => item.name);
+  const discardChanges = dirty.length > 0;
   const decision = await api.dialog.showMessageBox({
     type: "warning",
-    message: `Delete ${feature}?`,
+    message: `Delete ${feature.name}?`,
     detail:
-      "Deletes all worktrees in this feature and removes its directory. Git branches are kept. Commit or stash local changes first.",
-    buttons: ["Cancel", "Delete feature"],
+      "Deletes all worktrees in this feature and removes its directory. Git branches are kept." +
+      (discardChanges ? ` Uncommitted changes in ${dirty.join(", ")} will be discarded.` : ""),
+    buttons: ["Cancel", discardChanges ? "Discard changes and delete" : "Delete feature"],
     defaultId: 0,
     cancelId: 0,
   });
-  return decision === 1;
+  return decision === 1 ? { discardChanges } : null;
 }
 
 /** 与 Server 的推导规则一致：最后一段路径去掉 `.git`。Mirrors the Server: the last path segment without `.git`. */

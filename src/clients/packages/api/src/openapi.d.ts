@@ -10434,6 +10434,8 @@ export interface components {
       /** Format: uuid */
       projectId: string;
       feature: string;
+      /** @description 丢弃 worktrees 中未提交的改动。Discards uncommitted changes in the worktrees. */
+      discardChanges: boolean;
     };
     DesktopExchangeRequest: {
       code: string;

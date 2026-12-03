@@ -55,8 +55,12 @@ public sealed class RepositoryWorkspaceAppService
         return RunAsync(projectId, root => _workspace.CreateFeatureAsync(root, branch, repositories, existing, ct), ct);
     }
 
-    public Task<RepositoryWorkspaceState> DeleteFeatureAsync(Guid projectId, string feature, CancellationToken ct) =>
-        RunAsync(projectId, root => _workspace.DeleteFeatureAsync(root, feature, ct), ct);
+    public Task<RepositoryWorkspaceState> DeleteFeatureAsync(
+        Guid projectId,
+        string feature,
+        bool discardChanges,
+        CancellationToken ct
+    ) => RunAsync(projectId, root => _workspace.DeleteFeatureAsync(root, feature, ct, discardChanges), ct);
 
     public Task<RepositoryWorkspaceState> SwitchBranchAsync(
         Guid projectId,

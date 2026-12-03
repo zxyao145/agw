@@ -103,8 +103,12 @@ public interface IRepositoryWorkspace
         CancellationToken ct
     );
 
-    /// <summary>删除 feature 的 worktrees 及其 Git 登记信息，保留分支。Removes the feature's worktrees and Git registrations, preserving branches.</summary>
-    Task DeleteFeatureAsync(string root, string feature, CancellationToken ct);
+    /// <summary>
+    /// 删除 feature 的 worktrees 及其 Git 登记信息，保留分支。<paramref name="discardChanges"/> 为 true 时丢弃未提交的改动。
+    /// Removes the feature's worktrees and Git registrations, preserving branches. Uncommitted changes are discarded when
+    /// <paramref name="discardChanges"/> is true.
+    /// </summary>
+    Task DeleteFeatureAsync(string root, string feature, CancellationToken ct, bool discardChanges = false);
 
     Task SwitchBranchAsync(
         string root,

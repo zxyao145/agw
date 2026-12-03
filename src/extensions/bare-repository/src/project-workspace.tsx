@@ -227,10 +227,12 @@ export function ProjectWorkspace({
   const deleting = pending.has(DELETE_FEATURE);
 
   async function deleteFeature(item: WorkspaceFeature) {
-    if (!(await confirmDeleteFeature(api, item.name)) || !active.current) return;
+    const confirmed = await confirmDeleteFeature(api, item);
+    if (!confirmed || !active.current) return;
     const value = await run(
       DELETE_FEATURE,
-      () => api.repositories.deleteFeature({ projectId: project.id, feature: item.name }),
+      () =>
+        api.repositories.deleteFeature({ projectId: project.id, feature: item.name, ...confirmed }),
       `Feature ${item.name} deleted.`,
       item.repositories.map((repo) => repo.name),
     );

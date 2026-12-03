@@ -664,27 +664,37 @@ test("Sidebar_DetachedFeatureWorktree_DeletesTheFeatureAfterConfirmation", async
   answerMessageBoxes(1);
   await page.getByRole("menuitem", { name: "Delete feature…" }).click();
   await row.waitFor({ state: "detached" });
+  const box = rpcRequests.find(({ method }) => method === "dialog.showMessageBox")!.input;
+  assert.deepEqual(box.buttons, ["Cancel", "Delete feature"]);
   assert.deepEqual(
     rpcRequests
       .filter(({ method }) => method === "repositories.delete-feature")
       .map(({ input }) => input),
-    [{ projectId, feature: DETACHED_FEATURE }],
+    [{ projectId, feature: DETACHED_FEATURE, discardChanges: false }],
   );
   assert.doesNotMatch(git("worktree", "list", "--porcelain"), new RegExp(DETACHED_FEATURE, "u"));
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_DetachedFeatureWorktreeWithChanges_DisablesDelete", async (t) => {
-  const { page, errors, workspace } = await openRepository(t, "sidebar-detached");
+test("Sidebar_DetachedFeatureWorktreeWithChanges_DiscardsChangesAfterConfirmation", async (t) => {
+  const { page, errors, rpcRequests, projectId, git, workspace, answerMessageBoxes } =
+    await openRepository(t, "sidebar-detached");
   await writeFile(resolve(workspace, ".worktrees", DETACHED_FEATURE, "project", "draft.txt"), "");
   await page.reload();
   await page.getByRole("button", { name: "Actions for detached HEAD" }).click();
-  const remove = page.getByRole("menuitem", { name: "Delete feature…" });
-  assert.equal(await remove.isDisabled(), true);
-  assert.equal(
-    await remove.getAttribute("title"),
-    "Commit or stash the feature's local changes first.",
+  answerMessageBoxes(1);
+  await page.getByRole("menuitem", { name: "Delete feature…" }).click();
+  await page.locator('[data-branch="detached HEAD"]').waitFor({ state: "detached" });
+  const box = rpcRequests.find(({ method }) => method === "dialog.showMessageBox")!.input;
+  assert.match(String(box.detail), /Uncommitted changes in project will be discarded\./u);
+  assert.deepEqual(box.buttons, ["Cancel", "Discard changes and delete"]);
+  assert.deepEqual(
+    rpcRequests
+      .filter(({ method }) => method === "repositories.delete-feature")
+      .map(({ input }) => input),
+    [{ projectId, feature: DETACHED_FEATURE, discardChanges: true }],
   );
+  assert.doesNotMatch(git("worktree", "list", "--porcelain"), new RegExp(DETACHED_FEATURE, "u"));
   assert.deepEqual(errors, []);
 });
 

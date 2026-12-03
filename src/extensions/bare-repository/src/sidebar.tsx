@@ -7,6 +7,7 @@ import type {
   RepositoryChange,
   RepositoryTreeEntry,
   RepositoryWorkspaceState,
+  WorkspaceFeature,
   WorkspaceRepository,
 } from "@agw/extension-sdk";
 import {
@@ -681,12 +682,18 @@ function RepositorySidebar({
     );
   }
 
-  async function deleteFeature(feature: string, repositories: readonly string[]) {
-    if (!(await confirmDeleteFeature(api, feature))) return;
+  async function deleteFeature(feature: WorkspaceFeature) {
+    const confirmed = await confirmDeleteFeature(api, feature);
+    if (!confirmed) return;
     await runWorkspace(
-      () => api.repositories.deleteFeature({ projectId: project.id, feature }),
-      `Feature ${feature} deleted.`,
-      repositories,
+      () =>
+        api.repositories.deleteFeature({
+          projectId: project.id,
+          feature: feature.name,
+          ...confirmed,
+        }),
+      `Feature ${feature.name} deleted.`,
+      feature.repositories.map((item) => item.name),
     );
   }
 
@@ -694,20 +701,12 @@ function RepositorySidebar({
     if (!repo || !branchList) return [];
     if (row.detached) {
       if (!row.feature) return [];
-      const feature = row.feature;
-      const worktrees = state!.features.find((item) => item.name === feature)!.repositories;
-      const dirty = worktrees.some((item) => item.dirty);
+      const feature = state!.features.find((item) => item.name === row.feature)!;
       return [
         {
           label: "Delete feature…",
           icon: <Trash2 size={14} />,
-          disabled: dirty,
-          disabledReason: dirty ? "Commit or stash the feature's local changes first." : undefined,
-          run: () =>
-            void deleteFeature(
-              feature,
-              worktrees.map((item) => item.name),
-            ),
+          run: () => void deleteFeature(feature),
         },
       ];
     }

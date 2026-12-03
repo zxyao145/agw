@@ -193,7 +193,12 @@ export interface RepositoryWorkspaceApi {
     repositories: string[];
   }): Promise<RepositoryWorkspaceState>;
   /** 删除 feature 的 worktrees 及其 Git 登记信息，保留分支。Removes a feature's worktrees and Git registrations, preserving branches. */
-  deleteFeature(input: { projectId: string; feature: string }): Promise<RepositoryWorkspaceState>;
+  deleteFeature(input: {
+    projectId: string;
+    feature: string;
+    /** 丢弃 worktrees 中未提交的改动。Discard uncommitted changes in the worktrees. */
+    discardChanges?: boolean;
+  }): Promise<RepositoryWorkspaceState>;
   switchBranch(input: {
     projectId: string;
     feature: string;

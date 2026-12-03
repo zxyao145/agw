@@ -10,7 +10,7 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 
 - **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. The Changes tab lists the uncommitted changes, refreshed every few seconds while the sidebar is visible.
 - **Other branches** are read-only. The Files tab shows the committed tree, and selecting a file opens its committed content in the read-only **Repository File** view. Binary files and files over 2 MiB are not shown.
-- **Detached HEAD worktrees** are listed with their location and cannot be selected. The menu of a feature worktree offers **Delete feature**, which works like the management view's **Delete feature** and is unavailable while the feature's worktrees have local changes.
+- **Detached HEAD worktrees** are listed with their location and cannot be selected. The menu of a feature worktree offers **Delete feature**, which works like the management view's **Delete feature**.
 
 **Fetch** refreshes remote-tracking branches. The **New** menu offers **New branch**, **New feature**, and **Clone repository**. **Manage repositories** and **Proxy settings** are in the **More** menu.
 
@@ -39,7 +39,7 @@ Workflow:
 3. Develop and commit in the worktrees with your usual tools. **Switch** moves a worktree to another branch, or creates one from its current HEAD.
 4. **Merge** opens a dialog prefilled with the feature branch as the source and the default branch as the target. The default mode creates a merge commit. Configure Git `user.name` and `user.email` on the Server first.
 5. **Sync** fetches `origin` and fast-forwards the default branch; **Sync all** does this for every main checkout.
-6. **Delete feature** removes every worktree in the selected feature, its Git registration and the feature directory after confirmation. Git branches are kept. All worktrees are checked before deletion; commit or stash local changes, unlock locked worktrees and deinitialize submodules before deleting a feature.
+6. **Delete feature** removes every worktree in the selected feature, its Git registration and the feature directory after confirmation. Git branches are kept. When worktrees have uncommitted changes, the confirmation names them and **Discard changes and delete** discards those changes. All worktrees are checked before deletion; unlock locked worktrees and deinitialize submodules before deleting a feature.
 
 A main checkout on a different branch offers **Restore** to switch back to the default branch when the checkout is clean.
 

@@ -90,7 +90,8 @@ public sealed class RepositoryWorkspaceController : ControllerBase
     public async Task<IActionResult> DeleteFeatureAsync(
         [FromBody] DeleteFeatureRequest request,
         CancellationToken ct
-    ) => ApiResult.Ok(await _service.DeleteFeatureAsync(request.ProjectId, request.Feature, ct));
+    ) =>
+        ApiResult.Ok(await _service.DeleteFeatureAsync(request.ProjectId, request.Feature, request.DiscardChanges, ct));
 
     [HttpPost("switch")]
     [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]

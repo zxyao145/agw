@@ -216,20 +216,23 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         }
     }
 
-    public async Task DeleteFeatureAsync(string root, string feature, CancellationToken ct)
+    public async Task DeleteFeatureAsync(string root, string feature, CancellationToken ct, bool discardChanges = false)
     {
         RepositoryLayout.ValidateName(feature);
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var directory = RepositoryLayout.SafePath(root, $"{RepositoryLayout.WorktreesDirectory}/{feature}");
         if (!Directory.Exists(directory))
             throw new AgwException(ErrorCodes.ResourceNotFound, $"Feature {feature} was not found.");
+        // --force 让 Git 删除有未提交改动的 worktree。--force lets Git remove a worktree with uncommitted changes.
+        string[] Remove(string worktree) =>
+            discardChanges ? ["worktree", "remove", "--force", "--", worktree] : ["worktree", "remove", "--", worktree];
         if (RepositoryLayout.HasRootRepository(root))
         {
             var name = RepositoryLayout.RootRepositoryName(root);
             var main = await RepositoryLayout.MainPathAsync(_git, root, name, ct);
             var worktree = await RepositoryLayout.WorktreePathAsync(_git, root, feature, name, ct);
-            await RequireRemovableWorktreeAsync(worktree, ct);
-            await _git.RunCheckedAsync(main, ["worktree", "remove", "--", worktree], ct);
+            await RequireRemovableWorktreeAsync(worktree, discardChanges, ct);
+            await _git.RunCheckedAsync(main, Remove(worktree), ct);
             return;
         }
         var targets = new List<(string Main, string Worktree)>();
@@ -242,24 +245,33 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 throw Conflict($"Move files outside the worktrees before deleting feature {feature}: {name}.");
             var main = await RepositoryLayout.MainPathAsync(_git, root, name, ct);
             var worktree = await RepositoryLayout.WorktreePathAsync(_git, root, feature, name, ct);
-            await RequireRemovableWorktreeAsync(worktree, ct);
+            await RequireRemovableWorktreeAsync(worktree, discardChanges, ct);
             targets.Add((main, worktree));
         }
         foreach (var (main, worktree) in targets)
-            await _git.RunCheckedAsync(main, ["worktree", "remove", "--", worktree], ct);
+            await _git.RunCheckedAsync(main, Remove(worktree), ct);
         Directory.Delete(directory);
     }
 
-    private async Task RequireRemovableWorktreeAsync(string worktree, CancellationToken ct)
+    private async Task RequireRemovableWorktreeAsync(string worktree, bool discardChanges, CancellationToken ct)
     {
-        await RequireCleanAsync(worktree, ct);
-        var changes = await _git.RunCheckedAsync(
-            worktree,
-            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"],
-            ct
-        );
-        if (changes.Length > 0)
-            throw Conflict($"Commit or stash local changes before deleting this worktree: {worktree}.");
+        if (!discardChanges)
+        {
+            await RequireCleanAsync(worktree, ct);
+            var changes = await _git.RunCheckedAsync(
+                worktree,
+                [
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain=v1",
+                    "--untracked-files=all",
+                    "--ignore-submodules=none",
+                ],
+                ct
+            );
+            if (changes.Length > 0)
+                throw Conflict($"Commit or stash local changes before deleting this worktree: {worktree}.");
+        }
         if (await RepositoryLayout.HasGitPathAsync(_git, worktree, "locked", ct))
             throw Conflict($"Unlock this worktree before deleting its feature: {worktree}.");
         var submodules = (

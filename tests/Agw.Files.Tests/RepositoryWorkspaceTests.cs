@@ -271,6 +271,32 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     }
 
     [Fact]
+    public async Task DeleteFeatureAsync_ProjectRootDetachedWorktreeWithDiscardChanges_RemovesWorktreeAndKeepsBranch()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneRootAsync();
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["project"], false, Token);
+        var worktree = Path.Combine(fixture.Root, ".worktrees", Feature);
+        await WorkspaceFixture.GitAsync(worktree, "switch", "--detach");
+        await File.WriteAllTextAsync(Path.Combine(worktree, "README.md"), "uncommitted update", Token);
+        await File.WriteAllTextAsync(Path.Combine(worktree, "untracked.txt"), "untracked content", Token);
+        var before = Assert.Single(Assert.Single((await fixture.ReadAsync()).Features).Repositories);
+        Assert.Equal("", before.Branch);
+        Assert.True(before.Dirty);
+
+        await fixture.Service.DeleteFeatureAsync(fixture.Root, Feature, Token, discardChanges: true);
+
+        Assert.False(Directory.Exists(worktree));
+        Assert.Empty((await fixture.ReadAsync()).Features);
+        Assert.DoesNotContain(
+            $".worktrees/{Feature}",
+            await WorkspaceFixture.GitAsync(fixture.Root, "worktree", "list", "--porcelain")
+        );
+        var branches = await fixture.History.ListBranchesAsync(fixture.Root, "project", Token);
+        Assert.Contains(branches.Local, branch => branch.Name == Feature);
+    }
+
+    [Fact]
     public async Task CreateFeatureAsync_LinkedProjectRootWithSpaces_ValidatesCommonDirectory()
     {
         using var fixture = await CreateFixtureAsync();
@@ -568,6 +594,53 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
         await WorkspaceFixture.GitAsync(main, "worktree", "unlock", "--", worktree);
         await fixture.Service.DeleteFeatureAsync(fixture.Root, Feature, Token);
         Assert.Empty((await fixture.ReadAsync()).Features);
+    }
+
+    [Theory]
+    [InlineData("README.md")]
+    [InlineData("untracked.txt")]
+    public async Task DeleteFeatureAsync_DiscardChanges_RemovesEveryWorktreeIncludingDirtyOnes(string fileName)
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
+        var worktree = fixture.Worktree(Feature, "beta");
+        await File.WriteAllTextAsync(Path.Combine(worktree, fileName), "uncommitted content", Token);
+
+        await fixture.Service.DeleteFeatureAsync(fixture.Root, Feature, Token, discardChanges: true);
+
+        Assert.False(Directory.Exists(Path.Combine(fixture.Root, ".worktrees", Feature)));
+        Assert.Empty((await fixture.ReadAsync()).Features);
+    }
+
+    [Fact]
+    public async Task DeleteFeatureAsync_DiscardChangesWithLockedWorktree_RejectsBeforeRemovingAnyWorktree()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
+        var worktree = fixture.Worktree(Feature, "beta");
+        await WorkspaceFixture.GitAsync(
+            Path.Combine(fixture.Root, "beta"),
+            "worktree",
+            "lock",
+            "--reason",
+            "Keep worktree",
+            "--",
+            worktree
+        );
+        var file = Path.Combine(worktree, "untracked.txt");
+        await File.WriteAllTextAsync(file, "uncommitted content", Token);
+
+        var failure = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.DeleteFeatureAsync(fixture.Root, Feature, Token, discardChanges: true)
+        );
+
+        Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, failure.Code);
+        Assert.True(Directory.Exists(fixture.Worktree(Feature, "alpha")));
+        Assert.Equal("uncommitted content", await File.ReadAllTextAsync(file, Token));
     }
 
     [Fact]
