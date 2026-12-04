@@ -55,7 +55,9 @@ export function createSessionTracker(api) {
       outcomeOf("createSession", () =>
         api.execution.createSession({ projectId: lastProjectId ?? api.context.get().project?.id }),
       ),
-      outcomeOf("watch", () => api.fs.watch(api.context.get().extension.storageUri, {}, () => undefined)),
+      outcomeOf("watch", () =>
+        api.fs.watch(api.context.get().extension.storageUri, {}, () => undefined),
+      ),
     ]);
 
   async function open(projectId) {

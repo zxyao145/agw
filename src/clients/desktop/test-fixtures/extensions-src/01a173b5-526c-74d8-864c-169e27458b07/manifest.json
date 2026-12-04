@@ -7,8 +7,15 @@
   "permissions": ["execution"],
   "contributes": {
     "ribbon": [
-      { "id": "open", "title": "No Background", "icon": "Puzzle", "action": { "type": "openMainView", "view": "app" } }
+      {
+        "id": "open",
+        "title": "No Background",
+        "icon": "Puzzle",
+        "action": { "type": "openMainView", "view": "app" }
+      }
     ],
-    "mainViews": [{ "id": "app", "title": "No Background", "icon": "Puzzle", "entry": "index.html" }]
+    "mainViews": [
+      { "id": "app", "title": "No Background", "icon": "Puzzle", "entry": "index.html" }
+    ]
   }
 }

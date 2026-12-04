@@ -7,7 +7,12 @@
   "background": "background.js",
   "contributes": {
     "ribbon": [
-      { "id": "open", "title": "Bad View", "icon": "Puzzle", "action": { "type": "openMainView", "view": "app" } }
+      {
+        "id": "open",
+        "title": "Bad View",
+        "icon": "Puzzle",
+        "action": { "type": "openMainView", "view": "app" }
+      }
     ],
     "mainViews": [{ "id": "app", "title": "Bad View", "icon": "Puzzle", "entry": "index.html" }]
   }

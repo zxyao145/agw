@@ -149,7 +149,6 @@ Opening About checks GitHub's latest stable Release and offers the artifact matc
 
 Closing the window minimizes to the tray by default; users can change it to quit Desktop. The Server daemon continues in either case. In-app uninstall preparation unregisters the daemon and asks whether to retain or delete the system-specific Server data directory. Direct operating-system uninstall preserves Server data by default.
 
-
 ## Third-party Server login
 
 In Servers, each saved Server profile loads the providers enabled by that Server. Choose a provider to complete sign-in in the system browser. The main process keeps the pending state and Desktop PKCE verifier, validates the fixed `agw-desktop://auth/complete` callback, and receives the Agw Token directly over HTTPS. The IdP client secret and upstream Tokens stay on Server.

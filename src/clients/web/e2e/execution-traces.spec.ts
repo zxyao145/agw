@@ -15,6 +15,7 @@ const stepSpanId = "0000000000000002";
 const toolSpanId = "0000000000000003";
 const segmentSpanId = "0000000000000005";
 const startedAt = "2026-11-28T10:20:08.000Z";
+const partialTraceTitle = "Trace data is partial.";
 
 const test = standaloneHostTest.extend({
   standaloneServerArgs: [
@@ -87,13 +88,7 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
   );
   const traceId = randomUUID().replaceAll("-", "");
   seedTurnPage(root, userId, traceId);
-  const tempo = executionTraceServices.tempo;
-  const exportResult = await fetch(`${tempo.http}/v1/traces`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(tempoTrace(traceId)),
-  });
-  expect(exportResult.ok, await exportResult.text()).toBe(true);
+  await exportTempoTrace(traceId);
   await expect
     .poll(async () => {
       const detail = await readApiResult<{ traceDataState: string }>(
@@ -118,6 +113,7 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
   const traceLink = page.getByRole("link", { name: `Open execution trace ${traceId}` });
   await traceLink.press("Enter");
   await expect(page.getByText(`Trace ID: ${traceId}`)).toBeVisible();
+  await expect(page.getByText(partialTraceTitle, { exact: true })).toBeHidden();
 
   const expand = page.getByRole("button", { name: "Expand Step 1" });
   const collapse = page.getByRole("button", { name: "Collapse Step 1" });
@@ -157,6 +153,86 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
   expect(new URL(page.url()).searchParams.get("fromUtc")).toBe(startedAt);
 });
 
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`partial trace in the ${colorScheme} theme`, () => {
+    test.use({ colorScheme });
+
+    test("keeps the status title and reason readable", async ({ page, standaloneHost }) => {
+      const { root, origin } = standaloneHost;
+      const { userId } = await readApiResult<{ userId: string }>(
+        await page.request.get(`${origin}/api/auth/session`),
+      );
+      const traceId = randomUUID().replaceAll("-", "");
+      seedTurnPage(root, userId, traceId);
+      await exportTempoTrace(traceId, false);
+      await expect
+        .poll(async () =>
+          readApiResult<{ traceDataState: string; reason: string }>(
+            await page.request.get(`${origin}/api/execution-traces/detail?turnId=${turnId}`),
+          ),
+        )
+        .toMatchObject({ traceDataState: "partial", reason: "incompleteSpans" });
+
+      const [response] = await Promise.all([
+        page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            url.pathname === "/api/execution-traces/detail" &&
+            url.searchParams.get("turnId") === turnId
+          );
+        }),
+        page.goto(`/traces/detail/?turnId=${turnId}`),
+      ]);
+      const detail = await readApiResult<{ traceDataState: string; reason: string }>(response);
+      expect(detail).toMatchObject({ traceDataState: "partial", reason: "incompleteSpans" });
+      await expect(page.locator("html")).toHaveClass(new RegExp(`\\b${colorScheme}\\b`));
+
+      const status = page.getByRole("status").filter({ hasText: partialTraceTitle });
+      for (const text of [partialTraceTitle, "Some spans are missing or disconnected."]) {
+        const message = status.getByText(text, { exact: true });
+        await expect(message).toBeVisible();
+        expect(await message.evaluate(textContrast), text).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  });
+}
+
+function textContrast(element: HTMLElement) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true });
+  if (!context) throw new Error("Could not create a canvas for measuring text contrast.");
+
+  const backgrounds: string[] = [];
+  for (let current: HTMLElement | null = element; current; current = current.parentElement) {
+    backgrounds.push(getComputedStyle(current).backgroundColor);
+  }
+  // 在 sRGB canvas 上合成背景。Composite the background layers on an sRGB canvas.
+  for (const background of backgrounds.reverse()) {
+    context.fillStyle = background;
+    context.fillRect(0, 0, 1, 1);
+  }
+
+  const background = context.getImageData(0, 0, 1, 1).data;
+  if (background[3] !== 255) throw new Error("Expected an opaque page background.");
+  context.fillStyle = getComputedStyle(element).color;
+  context.fillRect(0, 0, 1, 1);
+  const foreground = context.getImageData(0, 0, 1, 1).data;
+
+  const luminance = (color: Uint8ClampedArray) =>
+    [0.2126, 0.7152, 0.0722].reduce((total, weight, index) => {
+      const channel = color[index]! / 255;
+      const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      return total + weight * linear;
+    }, 0);
+  const textLuminance = luminance(foreground);
+  const backgroundLuminance = luminance(background);
+  return (
+    (Math.max(textLuminance, backgroundLuminance) + 0.05) /
+    (Math.min(textLuminance, backgroundLuminance) + 0.05)
+  );
+}
+
 function seedTurnPage(root: string, owner: string, traceId = randomUUID().replaceAll("-", "")) {
   const database = new DatabaseSync(resolve(root, "agw.db"));
   try {
@@ -193,7 +269,16 @@ function seedTurnPage(root: string, owner: string, traceId = randomUUID().replac
   }
 }
 
-function tempoTrace(traceId: string) {
+async function exportTempoTrace(traceId: string, includeFinishSpan = true) {
+  const result = await fetch(`${executionTraceServices.tempo.http}/v1/traces`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(tempoTrace(traceId, includeFinishSpan)),
+  });
+  expect(result.ok, await result.text()).toBe(true);
+}
+
+function tempoTrace(traceId: string, includeFinishSpan: boolean) {
   const endTime = Date.now();
   const span = {
     traceId,
@@ -233,12 +318,16 @@ function tempoTrace(traceId: string) {
                 name: "execute_tool inspect_order",
                 attributes: [attribute("gen_ai.tool.call.result", '{"ok":true}')],
               },
-              {
-                ...span,
-                spanId: "0000000000000004",
-                parentSpanId: rootSpanId,
-                name: "turn.finish",
-              },
+              ...(includeFinishSpan
+                ? [
+                    {
+                      ...span,
+                      spanId: "0000000000000004",
+                      parentSpanId: rootSpanId,
+                      name: "turn.finish",
+                    },
+                  ]
+                : []),
             ],
           },
         ],

@@ -266,7 +266,7 @@ function ExecutionTraceDetailContent() {
 
       {traceDataStateMessage ? (
         <div
-          className={`rounded-lg border p-3 text-sm ${detail.traceDataState === "partial" ? "border-amber-400/40 bg-amber-400/10 text-amber-100" : "border-stone bg-card text-dust"}`}
+          className={`rounded-lg border p-3 text-sm ${detail.traceDataState === "partial" ? "border-amber-400/40 bg-amber-400/10 text-amber-900 dark:text-amber-100" : "border-stone bg-card text-dust"}`}
           role="status"
         >
           <span className="font-medium">{traceDataStateMessage.title}</span>
