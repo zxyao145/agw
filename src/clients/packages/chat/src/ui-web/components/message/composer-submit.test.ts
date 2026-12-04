@@ -34,6 +34,7 @@ test("an idle composer has only the plain send", () => {
     for (const hasContent of [false, true]) {
       const state = resolve({ isExecuting: false, hasContent, preferredMode });
       assert.equal(state.action, "send");
+      assert.equal(state.primaryMode, "queue");
       assert.equal(state.alternateMode, null);
       assert.equal(state.alternateBlockedReason, null);
     }
