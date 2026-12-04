@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Inbound.Connections;
+using Agw.Projects.Contracts.History;
 using Agw.Shared.Diagnostics;
 
 namespace Agw.Agents.Execution.Diagnostics;
@@ -73,12 +74,25 @@ internal static class ExecutionActivities
         if (activity == null)
             return null;
         var context = scope.Context;
+        if (parent is { } turnParent && activity.TraceId == turnParent.TraceId)
+        {
+            new ExecutionTraceActivityIdentity
+            {
+                ProjectId = context.ProjectId,
+                ConversationId = context.ProjectConversationId,
+                TurnId = context.TurnId,
+                Generation = context.Generation,
+                OwnerUserId = context.UserId,
+            }.AttachTo(activity);
+        }
         activity.SetTag(AgwTelemetry.Attributes.OperationName, operationName);
         activity.SetTag(AgwTelemetry.Attributes.AgentId, (context.AgentId ?? context.TurnTargetId).ToString());
         if (targetName != null)
             SetTargetName(activity, operationName, targetName);
         activity.SetTag(AgwTelemetry.Attributes.ConversationId, context.ProjectConversationId.ToString());
         activity.SetTag(AgwTelemetry.Attributes.TurnId, context.TurnId.ToString());
+        activity.SetTag(AgwTelemetry.Attributes.ProjectId, context.ProjectId.ToString());
+        activity.SetTag(AgwTelemetry.Attributes.Generation, context.Generation);
         activity.SetTag(AgwTelemetry.Attributes.SegmentIndex, segmentIndex);
         activity.SetTag(AgwTelemetry.Attributes.ExecutionProvider, FormatProvider(context.Provider));
         if (context.EngineKind is { } engineKind)
@@ -102,7 +116,7 @@ internal static class ExecutionActivities
     /// </summary>
     public static Activity? StartBackgroundAgent(ExecutionScope scope, string? agentName)
     {
-        var activity = StartDetached("invoke_agent", Activity.Current?.Context ?? default);
+        var activity = StartDetached("invoke_agent", Activity.Current);
         if (activity == null)
             return null;
         var context = scope.Context;
@@ -124,7 +138,7 @@ internal static class ExecutionActivities
     /// </summary>
     public static Activity? StartStep(Activity invocation, int stepIndex, bool resumed)
     {
-        var activity = StartDetached("step", invocation.Context);
+        var activity = StartDetached("step", invocation);
         if (activity == null)
             return null;
         activity.DisplayName = $"step {stepIndex}";
@@ -148,7 +162,7 @@ internal static class ExecutionActivities
     {
         if (parent == null)
             return null;
-        var activity = StartDetached("execute_tool", parent.Context);
+        var activity = StartDetached("execute_tool", parent);
         if (activity == null)
             return null;
         activity.DisplayName = $"execute_tool {toolName}";
@@ -170,7 +184,7 @@ internal static class ExecutionActivities
     /// </summary>
     public static Activity? StartSuperstep(Activity segment, int index)
     {
-        var activity = StartDetached("superstep", segment.Context);
+        var activity = StartDetached("superstep", segment);
         if (activity == null)
             return null;
         activity.DisplayName = $"superstep {index}";
@@ -182,17 +196,40 @@ internal static class ExecutionActivities
     /// 启动 steer.returned span，父 span 是调用 span；调用方的 Activity.Current 不变。
     /// Starts the steer.returned span under the invocation span; the caller's Activity.Current is unchanged.
     /// </summary>
-    public static Activity? StartSteerReturned(Activity invocation) =>
-        StartDetached("steer.returned", invocation.Context);
+    public static Activity? StartSteerReturned(Activity invocation) => StartDetached("steer.returned", invocation);
 
-    private static Activity? StartDetached(string operationName, ActivityContext parent)
+    private static Activity? StartDetached(string operationName, Activity? parent)
     {
         var previous = Activity.Current;
-        var activity = Source.StartActivity(operationName, ActivityKind.Internal, parent);
+        var activity = Source.StartActivity(operationName, ActivityKind.Internal, parent?.Context ?? default);
         Activity.Current = previous;
+        if (activity != null && parent?.TraceId == activity.TraceId)
+            ExecutionTraceActivityIdentity.From(parent)?.AttachTo(activity);
         return activity;
     }
 
     public static string FormatProvider(ExecutionProvider provider) =>
         provider == ExecutionProvider.Distributed ? "distributed" : "in_process";
+
+    public static void RecordFinished(ConversationTurnFinishTrace? turn)
+    {
+        if (turn == null || AgwTelemetry.ParseTraceParent(turn.TraceParent) is not { } parent)
+            return;
+        using var activity = Source.StartActivity(AgwTelemetry.TurnFinishSpanName, ActivityKind.Internal, parent);
+        if (activity == null)
+            return;
+        var identity = turn.Identity;
+        identity.AttachTo(activity);
+        activity.SetTag(AgwTelemetry.Attributes.TurnId, identity.TurnId.ToString());
+        activity.SetTag(AgwTelemetry.Attributes.ProjectId, identity.ProjectId.ToString());
+        activity.SetTag(AgwTelemetry.Attributes.ConversationId, identity.ConversationId.ToString());
+        activity.SetTag(AgwTelemetry.Attributes.Generation, identity.Generation);
+        activity.SetTag(AgwTelemetry.Attributes.TurnStatus, turn.Status.ToString().ToLowerInvariant());
+        activity.SetTag(AgwTelemetry.Attributes.TurnStepCount, turn.StepCount);
+        if (turn.Status == ConversationTurnStatus.Failed)
+        {
+            activity.SetStatus(ActivityStatusCode.Error);
+            activity.SetTag(AgwTelemetry.Attributes.ErrorType, turn.ErrorCode);
+        }
+    }
 }

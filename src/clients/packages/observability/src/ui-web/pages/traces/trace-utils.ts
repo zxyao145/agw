@@ -200,6 +200,12 @@ export function buildTraceTree(nodes: ExecutionTraceTreeNode[]): TraceTreeItem[]
     else parent.children.push(item);
   }
 
+  const segments = roots.filter((item) => item.node.kind === "segment");
+  if (segments.length === 1) {
+    const [segment] = segments;
+    return roots.flatMap((item) => (item === segment ? segment.children : [item]));
+  }
+
   return roots;
 }
 

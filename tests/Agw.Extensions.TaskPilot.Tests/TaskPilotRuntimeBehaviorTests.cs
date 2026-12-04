@@ -1960,8 +1960,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                     configuration,
                     new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                         AddExecutionTransport: false,
-                        AddDistributedWorker: false,
-                        AddTraceCollector: false
+                        AddDistributedWorker: false
                     )
                 );
                 services.AddFiles(configuration);

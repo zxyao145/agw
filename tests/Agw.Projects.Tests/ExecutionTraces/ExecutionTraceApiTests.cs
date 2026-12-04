@@ -115,7 +115,7 @@ public sealed class ExecutionTraceApiTests
         services.AddScoped<IAgentTargetNamesFacade, AgentCatalogFacade>();
         services.AddScoped<IExecutionTraceTurnStore, ExecutionTraceTurnStore>();
         services.AddScoped<ExecutionTraceQueryService>();
-        services.AddExecutionTraceReader(builder.Configuration);
+        services.AddTempoExecutionTraceReader(builder.Configuration);
         services
             .AddHttpClient(TempoExecutionTraceReader.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(tempo.CreateHandler);

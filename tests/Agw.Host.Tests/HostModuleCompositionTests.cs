@@ -59,7 +59,6 @@ public sealed class HostModuleCompositionTests
             new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                 AddExecutionTransport: false,
                 AddDistributedWorker: false,
-                AddTraceCollector: false,
                 AddRuntime: false
             )
         );
@@ -114,17 +113,14 @@ public sealed class HostModuleCompositionTests
             configuration,
             new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                 AddExecutionTransport: false,
-                AddDistributedWorker: false,
-                AddTraceCollector: false
+                AddDistributedWorker: false
             )
         );
 
         Assert.DoesNotContain(
             services.Where(descriptor => descriptor.ServiceType == typeof(IHostedService)),
             descriptor =>
-                descriptor.ImplementationType?.Name
-                    is "DistributedExecutionWorker"
-                        or "AgentflowNodeExecutionTraceCollector"
+                descriptor.ImplementationType?.Name is "DistributedExecutionWorker" or "ExecutionTraceActivityCollector"
         );
         Assert.DoesNotContain(services, descriptor => descriptor.ServiceType.Name == "ExecutionConnectionRegistry");
     }

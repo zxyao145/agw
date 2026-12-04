@@ -20,7 +20,14 @@ public static class DependencyInjection
         services.AddSingleton<FileAppService>();
         services.AddScoped<FileLinkAppService>();
         services.AddSingleton<RepositoryWorkspaceAppService>();
+        services.AddSingleton<RepositoryRootResolver>();
+        services.AddSingleton<RepositoryHistoryAppService>();
+        services.AddSingleton<RepositoryBranchOperationsAppService>();
+        services.AddSingleton<GitCli>();
+        services.AddSingleton<GitRefs>();
         services.AddSingleton<IRepositoryWorkspace, RepositoryWorkspace>();
+        services.AddSingleton<IRepositoryHistory, RepositoryHistory>();
+        services.AddSingleton<IRepositoryBranchOperations, RepositoryBranchOperations>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<FilePathLocks>();
         services.AddSingleton<ProjectScopedFileSystemResolver>();

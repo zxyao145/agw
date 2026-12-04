@@ -68,23 +68,24 @@ function render(element: unknown) {
   return environment.render(element as Parameters<DomEnvironment["render"]>[0]);
 }
 
-test("the title bar names the view and its extension and reloads the view", () => {
-  let reloads = 0;
+test("an extension view holds only its slot, with no host title bar", () => {
   const result = render(
-    environment.React.createElement(views.ExtensionViewHeader, {
+    environment.React.createElement(views.ExtensionView, {
+      host,
+      layout,
+      instanceKey: "tab:one",
+      snapshot: snapshot(),
       view,
-      onReload: () => (reloads += 1),
+      openRequest: undefined,
+      active: false,
     }),
   );
-  const header = result.container.querySelector(".agw-extension-view-header")!;
-  assert.match(header.textContent ?? "", /Greeting app/u);
-  assert.match(header.textContent ?? "", /Sample/u);
-  assert.equal(
-    header.querySelector("img")?.getAttribute("src"),
-    view.icon.kind === "image" ? view.icon.src : null,
+  const container = result.container.querySelector('[data-extension-view="sample:app"]')!;
+  assert.deepEqual(
+    [...container.children].map((child) => child.className),
+    ["agw-extension-view-slot"],
   );
-  environment.fireEvent.click(environment.screen.getByRole("button", { name: "Reload view" }));
-  assert.equal(reloads, 1);
+  assert.equal(environment.screen.queryByRole("button"), null);
 });
 
 test("the file viewer info for the More menu names the viewer and its extension", () => {

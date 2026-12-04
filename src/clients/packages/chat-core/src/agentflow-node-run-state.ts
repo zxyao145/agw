@@ -9,14 +9,17 @@ import {
   type ExecutionStatusEvent,
 } from "@agw/execution-core";
 
+type ActiveMember = { memberId: string; source: "status" | "output" };
+
 export type AgentflowNodeRunState = {
   turnId: string | null;
   agentflowId: string | null;
   agentflowRevision: number | null;
   turnActive: boolean;
   statusByNodeId: Readonly<Record<string, "running" | "completed" | "failed">>;
+  roundByNodeId: Readonly<Record<string, number>>;
   pendingInteractionIdsByNodeId: Readonly<Record<string, readonly string[]>>;
-  activeMemberIdByNodeId: Readonly<Record<string, string>>;
+  activeMemberByNodeId: Readonly<Record<string, ActiveMember>>;
 };
 
 export const EMPTY_AGENTFLOW_NODE_RUN_STATE: AgentflowNodeRunState = {
@@ -25,8 +28,9 @@ export const EMPTY_AGENTFLOW_NODE_RUN_STATE: AgentflowNodeRunState = {
   agentflowRevision: null,
   turnActive: false,
   statusByNodeId: {},
+  roundByNodeId: {},
   pendingInteractionIdsByNodeId: {},
-  activeMemberIdByNodeId: {},
+  activeMemberByNodeId: {},
 };
 
 function getPendingInteractions(state: AgentflowNodeRunState, nodeId: string): readonly string[] {
@@ -37,7 +41,7 @@ function getPendingInteractions(state: AgentflowNodeRunState, nodeId: string): r
 
 function applyNodeStatus(
   state: AgentflowNodeRunState,
-  { nodeId, status, interactionId }: AgentflowNodeStatusEvent,
+  { nodeId, status, interactionId, round, activeMemberId }: AgentflowNodeStatusEvent,
 ): AgentflowNodeRunState {
   const pending = getPendingInteractions(state, nodeId);
   if (status === "waiting") {
@@ -64,13 +68,43 @@ function applyNodeStatus(
     state.statusByNodeId[nodeId] === status
       ? state.statusByNodeId
       : { ...state.statusByNodeId, [nodeId]: status };
+  let roundByNodeId = state.roundByNodeId;
+  if (round !== undefined && roundByNodeId[nodeId] !== round) {
+    roundByNodeId = { ...roundByNodeId, [nodeId]: round };
+  } else if (status !== "running" && Object.hasOwn(roundByNodeId, nodeId)) {
+    const remainingRounds = { ...roundByNodeId };
+    delete remainingRounds[nodeId];
+    roundByNodeId = remainingRounds;
+  }
+  let activeMemberByNodeId = state.activeMemberByNodeId;
+  const member = activeMemberByNodeId[nodeId];
+  if (activeMemberId !== undefined) {
+    if (member?.memberId !== activeMemberId || member.source !== "status") {
+      activeMemberByNodeId = {
+        ...activeMemberByNodeId,
+        [nodeId]: { memberId: activeMemberId, source: "status" },
+      };
+    }
+  } else if (status !== "running" && member?.source === "status") {
+    const remainingMembers = { ...activeMemberByNodeId };
+    delete remainingMembers[nodeId];
+    activeMemberByNodeId = remainingMembers;
+  }
   if (
     statusByNodeId === state.statusByNodeId &&
+    roundByNodeId === state.roundByNodeId &&
+    activeMemberByNodeId === state.activeMemberByNodeId &&
     pendingInteractionIdsByNodeId === state.pendingInteractionIdsByNodeId
   ) {
     return state;
   }
-  return { ...state, statusByNodeId, pendingInteractionIdsByNodeId };
+  return {
+    ...state,
+    statusByNodeId,
+    roundByNodeId,
+    activeMemberByNodeId,
+    pendingInteractionIdsByNodeId,
+  };
 }
 
 function recordsEqual<T>(
@@ -111,6 +145,12 @@ export function applyAgentflowNodeStatus(
     current === state &&
     state.turnActive &&
     recordsEqual(state.statusByNodeId, next.statusByNodeId, (left, right) => left === right) &&
+    recordsEqual(state.roundByNodeId, next.roundByNodeId, (left, right) => left === right) &&
+    recordsEqual(
+      state.activeMemberByNodeId,
+      next.activeMemberByNodeId,
+      (left, right) => left.memberId === right.memberId && left.source === right.source,
+    ) &&
     recordsEqual(
       state.pendingInteractionIdsByNodeId,
       next.pendingInteractionIdsByNodeId,
@@ -149,14 +189,20 @@ export function applyAgentflowNodeMessage(
 
   const { nodeId, nodePath } = message.additionalProperties ?? {};
   if (typeof nodeId !== "string" || typeof nodePath !== "string") return state;
+  const member = state.activeMemberByNodeId[nodeId];
+  const status = state.statusByNodeId[nodeId];
+  if (member?.source === "status" || status === "completed" || status === "failed") return state;
   const pathNodeId = nodePath.split("/").at(-1);
   const memberPrefix = `${nodeId}.`;
   if (!pathNodeId?.startsWith(memberPrefix)) return state;
   const memberId = pathNodeId.slice(memberPrefix.length).replace(/\.manager$/, "");
-  if (!memberId || state.activeMemberIdByNodeId[nodeId] === memberId) return state;
+  if (!memberId || member?.memberId === memberId) return state;
   return {
     ...state,
-    activeMemberIdByNodeId: { ...state.activeMemberIdByNodeId, [nodeId]: memberId },
+    activeMemberByNodeId: {
+      ...state.activeMemberByNodeId,
+      [nodeId]: { memberId, source: "output" },
+    },
   };
 }
 
@@ -169,8 +215,9 @@ export function finishAgentflowNodeRun(state: AgentflowNodeRunState): AgentflowN
     statusByNodeId: Object.fromEntries(
       Object.entries(state.statusByNodeId).filter(([, status]) => status !== "running"),
     ),
+    roundByNodeId: {},
     pendingInteractionIdsByNodeId: {},
-    activeMemberIdByNodeId: {},
+    activeMemberByNodeId: {},
   };
 }
 

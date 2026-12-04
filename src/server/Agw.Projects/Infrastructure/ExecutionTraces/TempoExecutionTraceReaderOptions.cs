@@ -2,7 +2,7 @@ namespace Agw.Projects.Infrastructure.ExecutionTraces;
 
 public sealed class TempoExecutionTraceReaderOptions
 {
-    public const string SectionName = "ExecutionTraces:Tempo";
+    public const string SectionName = "Traces:Tempo";
 
     public string? Endpoint { get; set; }
 
@@ -18,13 +18,6 @@ public sealed class TempoExecutionTraceReaderOptions
 
     public static bool IsValid(TempoExecutionTraceReaderOptions options)
     {
-        var endpointValid =
-            string.IsNullOrWhiteSpace(options.Endpoint)
-            || Uri.TryCreate(options.Endpoint.Trim(), UriKind.Absolute, out var endpoint)
-                && (endpoint.Scheme == Uri.UriSchemeHttp || endpoint.Scheme == Uri.UriSchemeHttps)
-                && string.IsNullOrEmpty(endpoint.Query)
-                && string.IsNullOrEmpty(endpoint.Fragment)
-                && string.IsNullOrEmpty(endpoint.UserInfo);
         var hasUsername = !string.IsNullOrEmpty(options.Username);
         var hasPassword = !string.IsNullOrEmpty(options.Password);
         var credentialsValid =
@@ -33,7 +26,7 @@ public sealed class TempoExecutionTraceReaderOptions
             && !ContainsLineBreak(options.Username)
             && !ContainsLineBreak(options.Password);
 
-        return endpointValid
+        return ExecutionTraceQueryValidation.IsValidOptionalEndpoint(options.Endpoint)
             && credentialsValid
             && !ContainsLineBreak(options.TenantId)
             && options.TimeoutSeconds is >= 1 and <= 120

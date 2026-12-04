@@ -60,8 +60,8 @@ internal sealed class ExecutionTelemetry
     public AgentflowSuperstepTracker? Supersteps => _supersteps ?? _parent?.Supersteps;
 
     /// <summary>
-    /// 绑定本作用域的调用 span；每个作用域只绑定一次。span 为空表示没有导出配置。
-    /// Binds this scope's invocation span once; a null span means no exporter is configured.
+    /// 绑定本作用域的调用 span；每个作用域只绑定一次。没有追踪监听器时 span 为空。
+    /// Binds this scope's invocation span once. The span is null without a tracing listener.
     /// </summary>
     public void BeginInvocation(Activity? span, bool captureMessageContent) =>
         BeginInvocation(span, captureMessageContent, supersteps: null);

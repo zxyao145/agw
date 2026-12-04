@@ -6,10 +6,13 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { expect, test, type APIResponse, type Response, type Route } from "@playwright/test";
 
-type StandaloneHost = { root: string; origin: string };
+type StandaloneHost = { root: string; origin: string; close(): Promise<void> };
 
-const serverAssembly = resolve("../../server/Agw.Standalone.Host/bin/Debug/net10.0/agw-server.dll");
-const scratch = resolve(".scratch/standalone-host");
+const serverAssembly = resolve(
+  __dirname,
+  "../../../server/Agw.Standalone.Host/bin/Debug/net10.0/agw-server.dll",
+);
+const scratch = resolve(__dirname, "../../../../.scratch/standalone-host");
 
 export async function readApiResult<T>(response: APIResponse | Response): Promise<T> {
   const result = (await response.json()) as { code: number; data: T };
@@ -24,38 +27,51 @@ export const standaloneHostTest = test.extend<{
 }>({
   standaloneServerArgs: [[], { option: true }],
   standaloneHost: async ({ page, standaloneServerArgs }, use) => {
-    await access(serverAssembly);
-    await mkdir(scratch, { recursive: true });
-    const root = await mkdtemp(resolve(scratch, "run-"));
+    const host = await startStandaloneHost(standaloneServerArgs);
     try {
-      const origin = await reserveOrigin();
-      const server = startServer(root, origin, standaloneServerArgs);
-      try {
-        await waitForServer(server, origin);
-        // 转发实际的 Server 响应，Web 页面使用同源 API 地址。
-        // Forward real Server responses while the Web page uses same-origin API URLs.
-        await page.context().route("**/api/**", async (route) => {
-          const requestUrl = new URL(route.request().url());
-          if (requestUrl.pathname === "/api/notifications/stream") {
-            return route.continue({ url: standaloneRequestUrl(requestUrl, origin) });
-          }
-          await route.fulfill({ response: await fetchFromStandaloneHost(route, origin) });
-        });
-        await use({ root, origin });
-      } finally {
-        try {
-          // 关闭页面会终止通知流，然后 Host 可以结束运行。
-          // Closing the page ends the notification stream before the Host shuts down.
-          await page.close();
-        } finally {
-          await stopServer(server);
+      // 转发实际的 Server 响应，Web 页面使用同源 API 地址。
+      // Forward real Server responses while the Web page uses same-origin API URLs.
+      await page.context().route("**/api/**", async (route) => {
+        const requestUrl = new URL(route.request().url());
+        if (requestUrl.pathname === "/api/notifications/stream") {
+          return route.continue({ url: standaloneRequestUrl(requestUrl, host.origin) });
         }
-      }
+        await route.fulfill({ response: await fetchFromStandaloneHost(route, host.origin) });
+      });
+      await use(host);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      try {
+        // 关闭页面会终止通知流。Closing the page ends the notification stream.
+        await page.close();
+      } finally {
+        await host.close();
+      }
     }
   },
 });
+
+export async function startStandaloneHost(extraArgs: string[] = []): Promise<StandaloneHost> {
+  await access(serverAssembly);
+  await mkdir(scratch, { recursive: true });
+  const root = await mkdtemp(resolve(scratch, "run-"));
+  let server: ChildProcess | undefined;
+  async function close() {
+    try {
+      if (server) await stopServer(server);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+  try {
+    const origin = await reserveOrigin();
+    server = startServer(root, origin, extraArgs);
+    await waitForServer(server, origin);
+    return { root, origin, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
 
 async function reserveOrigin() {
   const reservation = createServer().listen(0, "127.0.0.1");

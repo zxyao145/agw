@@ -1,5 +1,9 @@
 {
   "extends": "../../../tsconfig.json",
   "compilerOptions": { "jsx": "react-jsx", "types": ["node", "vite/client"] },
-  "include": ["main.tsx", "../bare-repository-workspace.test.mts"]
+  "include": [
+    "main.tsx",
+    "../bare-repository-workspace.test.mts",
+    "../../../desktop/src/types/*.d.ts"
+  ]
 }

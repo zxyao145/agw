@@ -5,7 +5,8 @@ import type { AgentflowNodeRunState } from "@agw/chat-core";
 
 const { React, window, render, screen, within, waitFor } = await setupDomEnvironment();
 const { configureApiRuntime, resetApiRuntime } = await import("@agw/api");
-const { EMPTY_AGENTFLOW_NODE_RUN_STATE } = await import("@agw/chat-core");
+const { applyAgentflowNodeStatus, EMPTY_AGENTFLOW_NODE_RUN_STATE } = await import("@agw/chat-core");
+const { getExecutionStatus, parseAgentflowNodeSnapshot } = await import("@agw/execution-core");
 const { QueryClient, QueryClientProvider } = await import("@agw/components/query");
 const { ChatAgentflowNodes } = await import("./chat-agentflow-nodes.tsx");
 const waitOptions = { timeout: 5_000 };
@@ -31,6 +32,19 @@ const nodes = [
     ...node("block", "concurrentBlock"),
     instructions: null,
     members: ["Writer member", "Reviewer member"].map((name, index) => ({
+      memberId: String(index),
+      kind: "agent",
+      relateId: null,
+      name,
+      instructions: null,
+      isManager: false,
+    })),
+  },
+  {
+    ...node("group", "groupChatBlock"),
+    instructions: null,
+    maxRounds: 10,
+    members: ["coding", "code review"].map((name, index) => ({
       memberId: String(index),
       kind: "agent",
       relateId: null,
@@ -135,8 +149,8 @@ test("completed and failed nodes show their icons", async (t) => {
 });
 
 test("block members are listed and the active member is marked while the block runs", async (t) => {
-  const activeMemberIdByNodeId = { block: "1" };
-  const update = showNodes(t, { statusByNodeId: { block: "running" }, activeMemberIdByNodeId });
+  const activeMemberByNodeId = { block: { memberId: "1", source: "output" as const } };
+  const update = showNodes(t, { statusByNodeId: { block: "running" }, activeMemberByNodeId });
   const reviewer = await screen.findByText("Reviewer member", undefined, waitOptions);
   const members = within(nodeRow("Concurrent Block")).getAllByRole("listitem");
   assert.deepEqual(
@@ -144,8 +158,60 @@ test("block members are listed and the active member is marked while the block r
     ["Writer member", "Reviewer member"],
   );
   assert.equal(reviewer.getAttribute("aria-current"), "true");
-  update({ statusByNodeId: { block: "completed" }, activeMemberIdByNodeId });
+  update({ statusByNodeId: { block: "completed" }, activeMemberByNodeId });
   assert.equal(reviewer.getAttribute("aria-current"), null);
+});
+
+test("the GroupChat Room restores its active member and follows round status messages", async (t) => {
+  const restored = applyAgentflowNodeStatus(
+    EMPTY_AGENTFLOW_NODE_RUN_STATE,
+    parseAgentflowNodeSnapshot({
+      turnId: "turn",
+      agentflowId: "flow",
+      agentflowRevision: 3,
+      statuses: [{ nodeId: "group", status: "running", round: 1, activeMemberId: "0" }],
+    }),
+  );
+  const update = showNodes(t, {
+    ...restored,
+    statusByNodeId: { ...restored.statusByNodeId, block: "running" },
+    roundByNodeId: { ...restored.roundByNodeId, block: 1 },
+  });
+  await findTitle("GroupChat Room");
+  const room = within(nodeRow("GroupChat Room"));
+  assert.ok(room.getByText("Round 1"));
+  assert.equal(within(nodeRow("Concurrent Block")).queryByText("Round 1"), null);
+  assert.equal(room.getByText("coding").getAttribute("aria-current"), "true");
+  assert.equal(room.getByText("code review").getAttribute("aria-current"), null);
+
+  const nextRound = getExecutionStatus({
+    messageId: "next",
+    contents: [],
+    additionalProperties: {
+      type: "agentflow-node-status",
+      nodeId: "group",
+      status: "running",
+      round: 2,
+      activeMemberId: "1",
+    },
+  });
+  assert.ok(nextRound);
+  const running = applyAgentflowNodeStatus(restored, nextRound);
+  update(running);
+  assert.ok(room.getByText("Round 2"));
+  assert.equal(room.queryByText("Round 1"), null);
+  assert.equal(room.getByText("coding").getAttribute("aria-current"), null);
+  assert.equal(room.getByText("code review").getAttribute("aria-current"), "true");
+
+  update(
+    applyAgentflowNodeStatus(running, {
+      type: "agentflow-node-status",
+      nodeId: "group",
+      status: "completed",
+    }),
+  );
+  assert.equal(room.queryByText("Round 2"), null);
+  assert.equal(room.getByText("code review").getAttribute("aria-current"), null);
 });
 
 test("titles fall back to the referenced agent, agentflow, checkpoint name, then kind label", async (t) => {

@@ -1,10 +1,10 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agentflows.Messaging;
-using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agentflows.Workflows;
@@ -20,12 +20,14 @@ using Agw.Projects.Contracts.Runtime;
 using Agw.Shared;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Repositories;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Tools.Impl.ToolBlocks.Todo;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
 namespace Agw.Agents.Tests;
@@ -762,7 +764,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteStreamingAsync_HumanGateApproved_PersistsWaitDurationAndInput()
+    public async Task ExecuteStreamingAsync_HumanGateApproved_EmitsHumanGateActivity()
     {
         var agentflow = new Agentflow
         {
@@ -815,12 +817,6 @@ public partial class AgentflowTurnExecutorTests : IDisposable
                 TargetNodeId = "output",
             },
         };
-        var traceStore = new CollectingTraceStore();
-        using var collector = new AgentflowNodeExecutionTraceCollector(
-            traceStore,
-            NullLogger<AgentflowNodeExecutionTraceCollector>.Instance
-        );
-        await collector.StartAsync(TestContext.Current.CancellationToken);
         var service = CreateTestHost(
             NullLogger<AgentflowCheckpointSupport>.Instance,
             new TestRepository<Agentflow>([agentflow], item => item.Id),
@@ -830,6 +826,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             new StubProviderSessionState(),
             new RecordingSummaryService()
         );
+        using var activities = new AgentflowActivityCapture();
         var projectId = Guid.CreateVersion7();
         var taskId = Guid.CreateVersion7();
 
@@ -845,22 +842,20 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             )
         ) { }
 
-        var trace = await traceStore.WaitForAsync(
-            item => item.NodeKind == AgentflowNodeKind.HumanGate,
-            TestContext.Current.CancellationToken
+        var activity = Assert.Single(
+            activities.ForAgentflow(agentflow.Id),
+            item => Equals(item.GetTagItem(AgwTelemetry.Attributes.NodeId), "human")
         );
-        Assert.Equal("human", trace.NodeId);
-        Assert.Equal("Approval", trace.NodeName);
-        Assert.Equal(projectId, trace.ProjectId);
-        Assert.Equal("context-approval", trace.ContextId);
-        Assert.Equal(taskId, trace.TaskId);
-        Assert.Null(trace.AgentId);
-        Assert.Null(trace.AgentName);
-        Assert.Contains("review this", trace.Input, StringComparison.Ordinal);
-        Assert.Equal(AgentflowNodeExecutionStatus.Succeeded, trace.Status);
-        Assert.True(trace.DurationMilliseconds >= 10);
-
-        await collector.StopAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("Approval", activity.GetTagItem(AgwTelemetry.Attributes.NodeName));
+        Assert.Equal("HumanGate", activity.GetTagItem(AgwTelemetry.Attributes.NodeKind));
+        Assert.Equal("succeeded", activity.GetTagItem(AgwTelemetry.Attributes.NodeStatus));
+        Assert.Equal(ActivityStatusCode.Ok, activity.Status);
+        Assert.Contains(
+            "review this",
+            Assert.IsType<string>(activity.GetTagItem(AgwTelemetry.Attributes.InputMessages)),
+            StringComparison.Ordinal
+        );
+        Assert.True(activity.Duration >= TimeSpan.FromMilliseconds(10));
     }
 
     [Fact]
@@ -1178,7 +1173,8 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         IProjectRuntimeFacade? projectRuntimeFacade = null,
         IProjectDefaultResolver? projectDefaults = null,
         IRepository<AgentflowBlockMember>? memberRepository = null,
-        IConversationHistoryStore? historyStore = null
+        IConversationHistoryStore? historyStore = null,
+        bool captureMessageContent = true
     )
     {
         foreach (var node in nodeRepository.Queryable.Where(node => node.AgentflowRevision == 0))
@@ -1201,7 +1197,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         var executor = new AgentflowTurnExecutor(
             runtimeFactory,
             new AgentflowCheckpointSupport(logger, checkpointStore),
-            ExecutionTestScopes.TelemetryOptions,
+            Options.Create(new AgwTelemetryOptions { CaptureMessageContent = captureMessageContent }),
             NullLogger<AgentflowTurnExecutor>.Instance,
             historyStore
         );
@@ -1339,46 +1335,6 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         }
     }
 
-    private sealed class CollectingTraceStore : IAgentflowNodeExecutionTraceStore
-    {
-        private readonly object _lock = new();
-        private readonly List<AgentflowTrace> _traces = [];
-        private readonly TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task SaveAsync(AgentflowTrace trace, CancellationToken cancellationToken)
-        {
-            lock (_lock)
-            {
-                _traces.Add(trace);
-            }
-
-            _changed.TrySetResult();
-            return Task.CompletedTask;
-        }
-
-        public async Task<AgentflowTrace> WaitForAsync(
-            Func<AgentflowTrace, bool> predicate,
-            CancellationToken cancellationToken
-        )
-        {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(2));
-            while (true)
-            {
-                lock (_lock)
-                {
-                    var trace = _traces.FirstOrDefault(predicate);
-                    if (trace != null)
-                    {
-                        return trace;
-                    }
-                }
-
-                await _changed.Task.WaitAsync(timeout.Token);
-            }
-        }
-    }
-
     private sealed class TestRepository<TEntity> : IRepository<TEntity>
         where TEntity : class
     {
@@ -1460,9 +1416,10 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             _summaryModelProviderId = summaryModelProviderId;
         }
 
-        public StubAgentRuntimeFactory(Func<Guid, AIAgent?> agentFactory)
+        public StubAgentRuntimeFactory(Func<Guid, AIAgent?> agentFactory, Guid? summaryModelProviderId = null)
         {
             _agentFactory = agentFactory;
+            _summaryModelProviderId = summaryModelProviderId;
         }
 
         public Agw.Agents.Contracts.Execution.AgwPermissionMode? LastPermissionMode { get; private set; }
@@ -1514,10 +1471,10 @@ public partial class AgentflowTurnExecutorTests : IDisposable
     {
         private readonly AgwTodoProvider? _todoProvider;
 
-        public TrackingAIAgent(bool enableTodo = false)
+        public TrackingAIAgent(bool enableTodo = false, IChatClient? chatClient = null)
             : base(
                 new ChatClientAgent(
-                    new StubChatClient(),
+                    chatClient ?? new StubChatClient(),
                     new ChatClientAgentOptions { Id = "tracking", Name = "tracking" }
                 )
             )

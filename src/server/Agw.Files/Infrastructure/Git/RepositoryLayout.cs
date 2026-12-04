@@ -1,0 +1,204 @@
+using System.Text.RegularExpressions;
+using Agw.Files.Infrastructure.Storage;
+using Agw.Shared.Exceptions;
+
+namespace Agw.Files.Infrastructure.Git;
+
+public static partial class RepositoryLayout
+{
+    public const string WorktreesDirectory = ".worktrees";
+
+    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase
+        : StringComparison.Ordinal;
+
+    public static string SafePath(string root, string relative)
+    {
+        var path = Path.GetFullPath(root);
+        if (relative.Length == 0)
+            return path;
+        foreach (var part in relative.Split('/'))
+        {
+            if (part is "" or "." or ".." || part.Contains('\\') || Path.IsPathRooted(part))
+                throw new AgwException(ErrorCodes.InvalidParam, "Invalid workspace path.");
+            path = Path.Combine(path, part);
+            if (IsReparsePoint(path))
+                throw new AgwException(
+                    ErrorCodes.InvalidParam,
+                    "Repository workspace paths must not contain symbolic links."
+                );
+        }
+        return path;
+    }
+
+    public static bool HasRootRepository(string root) =>
+        Directory.Exists(Path.Combine(root, ".git")) || File.Exists(Path.Combine(root, ".git"));
+
+    public static string RootRepositoryName(string root) => new DirectoryInfo(root).Name;
+
+    public static string MainRelativePath(string root, string name)
+    {
+        if (HasRootRepository(root))
+        {
+            if (name != RootRepositoryName(root))
+                throw new AgwException(ErrorCodes.ResourceNotFound, $"No root checkout named {name}.");
+            return "";
+        }
+        ValidateName(name);
+        return name;
+    }
+
+    public static string WorktreeRelativePath(string root, string feature, string name)
+    {
+        ValidateName(feature);
+        return MainRelativePath(root, name).Length == 0
+            ? $"{WorktreesDirectory}/{feature}"
+            : $"{WorktreesDirectory}/{feature}/{name}";
+    }
+
+    public static async Task<string> MainPathAsync(GitCli git, string root, string name, CancellationToken ct)
+    {
+        var relative = MainRelativePath(root, name);
+        var path = SafePath(root, relative);
+        var gitDirectory = SafePath(path, ".git");
+        if (!IsDirectory(gitDirectory) && !(relative.Length == 0 && File.Exists(gitDirectory)))
+            throw new AgwException(ErrorCodes.ResourceNotFound, $"No root checkout named {name}.");
+        await RequireWorktreeRootAsync(git, path, ct);
+        return path;
+    }
+
+    public static async Task<string> WorktreePathAsync(
+        GitCli git,
+        string root,
+        string feature,
+        string name,
+        CancellationToken ct
+    )
+    {
+        var main = await MainPathAsync(git, root, name, ct);
+        var path = SafePath(root, WorktreeRelativePath(root, feature, name));
+        if (!File.Exists(SafePath(path, ".git")))
+            throw new AgwException(ErrorCodes.ResourceNotFound, $"No worktree for {name} in feature {feature}.");
+        await RequireSameRepositoryAsync(git, main, path, ct);
+        return path;
+    }
+
+    public static async Task RequireSameRepositoryAsync(GitCli git, string main, string worktree, CancellationToken ct)
+    {
+        await RequireWorktreeRootAsync(git, worktree, ct);
+        if (main.Equals(worktree, PathComparison))
+            return;
+        var common = await RunGitAsync(git, worktree, ["rev-parse", "--path-format=absolute", "--git-common-dir"], ct);
+        var mainCommon = await RunGitAsync(git, main, ["rev-parse", "--path-format=absolute", "--git-common-dir"], ct);
+        var commonPath = PhysicalPaths.ResolveContent(Path.GetFullPath(common));
+        if (!commonPath.Equals(PhysicalPaths.ResolveContent(Path.GetFullPath(mainCommon)), PathComparison))
+            throw new AgwException(
+                ErrorCodes.RepositoryStateConflict,
+                $"The worktree at {worktree} does not belong to the root checkout at {main}."
+            );
+    }
+
+    public static async Task RequireWorktreeRootAsync(GitCli git, string path, CancellationToken ct)
+    {
+        var topLevel = await RunGitAsync(git, path, ["rev-parse", "--show-toplevel"], ct);
+        if (!Path.GetFullPath(topLevel).Equals(PhysicalPaths.ResolveContent(Path.GetFullPath(path)), PathComparison))
+            throw new AgwException(
+                ErrorCodes.RepositoryStateConflict,
+                "Repository root does not match its managed path."
+            );
+    }
+
+    public static string RequireCheckoutPath(string root, string relative)
+    {
+        var path = SafePath(root, relative);
+        if (!Directory.Exists(path))
+            throw new AgwException(ErrorCodes.RepositoryStateConflict, $"The checkout directory is missing: {path}.");
+        return path;
+    }
+
+    public static Task<FilePathLease> AcquireWorktreesLockAsync(
+        FilePathLocks locks,
+        string root,
+        CancellationToken ct
+    ) => locks.AcquireEntryAsync(SafePath(root, WorktreesDirectory), ct);
+
+    public static bool IsDirectory(string path) =>
+        Directory.Exists(path) && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+
+    public static string[] ListDirectories(string path) =>
+        !Directory.Exists(path)
+            ? []
+            : new DirectoryInfo(path)
+                .EnumerateDirectories()
+                .Where(item => !item.Attributes.HasFlag(FileAttributes.ReparsePoint) && !item.Name.StartsWith('.'))
+                .Select(item => item.Name)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+
+    public static void ValidateName(string name)
+    {
+        if (!ValidName().IsMatch(name) || name.EndsWith('.') || name.Contains(".."))
+            throw new AgwException(
+                ErrorCodes.InvalidParam,
+                "Use a name of 1–100 letters, digits, dots, underscores or hyphens, starting with a letter or digit."
+            );
+    }
+
+    public static string? ProjectRelative(string root, string absolutePath)
+    {
+        var projectRoot = PhysicalPaths.ResolveEntry(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)));
+        var path = Path.GetFullPath(absolutePath);
+        var relative = Path.GetRelativePath(projectRoot, path);
+        var separator = Path.DirectorySeparatorChar;
+        if (
+            Path.IsPathRooted(relative)
+            || relative.Equals("..", PathComparison)
+            || relative.StartsWith($"..{separator}", PathComparison)
+            || relative.StartsWith($"..{Path.AltDirectorySeparatorChar}", PathComparison)
+        )
+            return null;
+
+        if (!Path.GetFullPath(relative, projectRoot).Equals(path, PathComparison))
+            return null;
+        if (relative == ".")
+            relative = "";
+        var current = projectRoot;
+        if (IsReparsePoint(current))
+            return null;
+
+        foreach (
+            var part in relative.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries
+            )
+        )
+        {
+            current = Path.Combine(current, part);
+            if (IsReparsePoint(current))
+                return null;
+        }
+        return relative.Replace(Path.DirectorySeparatorChar, '/').Replace(Path.AltDirectorySeparatorChar, '/');
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        var attributes = new DirectoryInfo(path).Attributes;
+        return attributes != (FileAttributes)(-1) && attributes.HasFlag(FileAttributes.ReparsePoint);
+    }
+
+    public static async Task<bool> HasGitPathAsync(GitCli git, string path, string name, CancellationToken ct)
+    {
+        var fullPath = Path.GetFullPath(await RunGitAsync(git, path, ["rev-parse", "--git-path", name], ct), path);
+        return File.Exists(fullPath) || Directory.Exists(fullPath);
+    }
+
+    private static async Task<string> RunGitAsync(
+        GitCli git,
+        string directory,
+        IReadOnlyList<string> arguments,
+        CancellationToken ct
+    ) => (await git.RunCheckedAsync(directory, arguments, ct)).TrimEnd('\r', '\n');
+
+    [GeneratedRegex(@"^[\p{L}\p{N}][\p{L}\p{N}._-]{0,99}$")]
+    private static partial Regex ValidName();
+}

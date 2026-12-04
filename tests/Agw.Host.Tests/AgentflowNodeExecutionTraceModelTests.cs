@@ -13,12 +13,14 @@ public class AgentflowNodeExecutionTraceModelTests
         var options = new DbContextOptionsBuilder<AgwDbContext>().UseSqlite("Data Source=:memory:").Options;
         using var dbContext = new AgwDbContext(options);
 
-        var entityType = dbContext.Model.FindEntityType(typeof(AgentflowTrace));
+        var entityType = dbContext.Model.FindEntityType(typeof(ExecutionTrace));
         Assert.NotNull(entityType);
-        var property = entityType.FindProperty(nameof(AgentflowTrace.NodeKind));
+        Assert.Equal("trace", entityType.GetTableName());
+        var property = entityType.FindProperty(nameof(ExecutionTrace.NodeKind));
         Assert.NotNull(property);
 
         Assert.Equal(typeof(string), property.GetProviderClrType());
         Assert.Equal(32, property.GetMaxLength());
+        Assert.True(property.IsNullable);
     }
 }

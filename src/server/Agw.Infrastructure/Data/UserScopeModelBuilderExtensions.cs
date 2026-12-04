@@ -252,7 +252,7 @@ internal static partial class UserScopeModelBuilderExtensions
                             )
             );
         modelBuilder
-            .Entity<AgentflowTrace>()
+            .Entity<ExecutionTrace>()
             .HasQueryFilter(
                 UserScopeQueryFilterNames.UserScope,
                 trace =>

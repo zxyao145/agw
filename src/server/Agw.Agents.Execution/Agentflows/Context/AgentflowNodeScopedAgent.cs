@@ -542,7 +542,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         UpdatePendingFunctionCallIds(input.SelectMany(message => message.Contents), pendingFunctionCallIds);
         SavePendingFunctionCallIds(scopedSession, pendingFunctionCallIds);
         var activity = StartExecutionActivity(input, nodeScope);
-        BeginNodeInvocation(nodeScope, activity?.Activity, input);
+        BeginNodeInvocation(nodeScope, activity?.Activity);
         return new NodeTurn(
             nodeScope,
             scopedOptions,
@@ -560,11 +560,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     /// 以节点 span 作为节点作用域的调用 span：节点中 Agent 的 Step span 是它的子 span，内容记录开关继承 Turn。
     /// Uses the node span as the node scope's invocation span: the node Agent's step spans are its children and content capture follows the turn.
     /// </summary>
-    private static void BeginNodeInvocation(
-        ExecutionScope nodeScope,
-        System.Diagnostics.Activity? span,
-        IReadOnlyList<ChatMessage> input
-    )
+    private static void BeginNodeInvocation(ExecutionScope nodeScope, System.Diagnostics.Activity? span)
     {
         nodeScope.Telemetry.BeginInvocation(span, nodeScope.Telemetry.CaptureMessageContent);
         if (span == null)
@@ -585,7 +581,6 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
                     $"agentflow:{node.AgentflowId:N}:node:{node.NodeId}"
                 );
         }
-        nodeScope.Telemetry.RecordInvocationInput(input);
     }
 
     /// <summary>
@@ -624,7 +619,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
 
     private async ValueTask<string?> StartTodoRunAsync(NodeTurn turn, CancellationToken cancellationToken)
     {
-        if (_isWorkflow || _sessionScope?.TodoObserver is not { } observer)
+        if (_isWorkflow || _sessionScope?.StatusObserver is not { } observer)
             return null;
 
         var runId = Guid.CreateVersion7().ToString("N");
@@ -641,7 +636,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         CancellationToken cancellationToken
     )
     {
-        if (runId is null || _sessionScope?.TodoObserver is not { } observer)
+        if (runId is null || _sessionScope?.StatusObserver is not { } observer)
             return;
 
         if (AgentflowTodoMessages.CreateUpdatedFromToolSnapshot(snapshot, runId, GetTodoSource(turn)) is { } update)
@@ -650,7 +645,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
 
     private async ValueTask EndTodoRunAsync(NodeTurn turn, string? runId, CancellationToken cancellationToken)
     {
-        if (runId is null || _sessionScope?.TodoObserver is not { } observer)
+        if (runId is null || _sessionScope?.StatusObserver is not { } observer)
             return;
 
         await observer(
@@ -731,9 +726,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     {
         var parent = ExecutionScope.Required;
         var parentNode = parent.Context.Node;
-        var parentNodePath = parentNode?.NodePath;
-        var nodePath =
-            _nodePath ?? (string.IsNullOrWhiteSpace(parentNodePath) ? _nodeId : $"{parentNodePath}/{_nodeId}");
+        var nodePath = _nodePath ?? ResolveNodePath(_nodeId, parentNode?.NodePath);
         var nodeId = _topLevelNodeId ?? parentNode?.NodeId ?? _nodeId;
         return parent.CreateNodeScope(
             new AgentflowNodeExecution(
@@ -750,6 +743,9 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
             _engineKind
         );
     }
+
+    internal static string ResolveNodePath(string nodeId, string? parentNodePath) =>
+        string.IsNullOrWhiteSpace(parentNodePath) ? nodeId : $"{parentNodePath}/{nodeId}";
 
     /// <summary>
     /// <para>尝试完成工具消息持久化并保存会话；没有原始执行异常时才传播收尾错误。</para>
@@ -824,6 +820,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     /// <para>仅在跟踪上下文和节点标识完整时创建节点执行活动。</para>
     /// <para>Creates a node execution activity only when tracing context and node identifiers are available.</para>
     /// </summary>
+    /// <param name="nodeScope">节点的执行作用域。The node's execution scope.</param>
     /// <param name="input">
     /// <para>当前节点准备处理的输入消息。</para>
     /// <para>Input messages being prepared for the current node.</para>
@@ -846,17 +843,16 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
         // A top-level node is parented to the current superstep span; nodes inside a Workflow as Agent or Block use the outer node span.
         var parent =
             nodeScope.Parent?.Context.Node == null
-                ? nodeScope.Telemetry.Supersteps?.EnsureSpan()?.Context
-                : System.Diagnostics.Activity.Current?.Context;
+                ? nodeScope.Telemetry.Supersteps?.EnsureSpan()
+                : System.Diagnostics.Activity.Current;
         return AgentflowNodeExecutionActivity.StartAgent(
-            _executionTraceContext,
             _agentflowId.Value,
             _agentflowRevision,
             _traceNodeId,
             _name,
             _agentId,
             InnerAgent.Name,
-            input,
+            nodeScope.Telemetry.CaptureMessageContent ? input : null,
             parent
         );
     }

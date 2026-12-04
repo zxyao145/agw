@@ -2,6 +2,7 @@ import type {
   ContextProject,
   ExtensionApi,
   FeatureRepository,
+  RepositoryBranchList,
   RepositoryWorkspaceState,
   WorkspaceFeature,
   WorkspaceRepository,
@@ -23,35 +24,56 @@ import {
   Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { CloneDialog, FeatureDialog, SwitchBranchDialog, isoDate } from "./dialogs";
+import {
+  CloneDialog,
+  FeatureDialog,
+  SwitchBranchDialog,
+  confirmDeleteFeature,
+  isoDate,
+} from "./dialogs";
+import { MergeDialog } from "./operation-dialogs";
 import { readProxyUrl } from "./proxy-settings";
 import { ProxySettingsForm } from "./proxy-settings-form";
-import type { OpenRequest } from "./view";
+import { errorMessage, type OpenRequest } from "./view";
+import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
+import { fetchRepositoryRefs } from "./repository-refs";
+import { openHistory } from "./repository-views";
+import { Badge as UiBadge, Button, IconButton, InlineAlert, Spinner } from "./ui";
 
 /**
  * 侧边栏打开管理视图时的参数：打开弹窗或选中 feature。Params when the sidebar opens the management view: open a dialog
  * or select a feature.
  */
-export type ManageParams = { action?: "clone" | "feature"; feature?: string };
+export type ManageParams = { action?: "clone" | "feature"; feature?: string; section?: "proxy" };
 
 type Selection = { kind: "main" } | { kind: "proxy" } | { kind: "feature"; name: string };
 
 type Dialog =
   | { kind: "clone" }
   | { kind: "feature"; feature?: string }
-  | { kind: "switch"; feature: string; repo: FeatureRepository };
+  | { kind: "switch"; feature: string; repo: FeatureRepository; branches: string[] }
+  | {
+      kind: "merge";
+      repo: string;
+      source: string;
+      target: string;
+      branches: RepositoryBranchList;
+      sourceDirty: boolean;
+    };
 
 const DIALOG = "dialog";
 const DELETE_FEATURE = "delete-feature";
-
-function message(caught: unknown): string {
-  return caught instanceof Error ? caught.message : String(caught);
-}
 
 function without(errors: Readonly<Record<string, string>>, key: string) {
   const next = { ...errors };
   delete next[key];
   return next;
+}
+
+function isRepositoryWorkspaceState(value: unknown): value is RepositoryWorkspaceState {
+  return (
+    typeof value === "object" && value !== null && "repositories" in value && "features" in value
+  );
 }
 
 function offDefault(repo: WorkspaceRepository): boolean {
@@ -72,6 +94,9 @@ export function ProjectWorkspace({
   request: OpenRequest;
 }) {
   const [state, setState] = useState<RepositoryWorkspaceState | null>(null);
+  const [branchLists, setBranchLists] = useState<Readonly<Record<string, RepositoryBranchList>>>(
+    {},
+  );
   const [loadError, setLoadError] = useState("");
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
@@ -87,8 +112,20 @@ export function ProjectWorkspace({
     try {
       const value = await api.repositories.get(project.id);
       if (active.current) setState(value);
+      const lists = await Promise.all(
+        value.repositories
+          .filter((repo) => !repo.error)
+          .map(
+            async (repo) =>
+              [
+                repo.name,
+                await api.repositories.branches({ projectId: project.id, repository: repo.name }),
+              ] as const,
+          ),
+      );
+      if (active.current) setBranchLists(Object.fromEntries(lists));
     } catch (caught) {
-      if (active.current) setLoadError(message(caught));
+      if (active.current) setLoadError(errorMessage(caught));
     }
   }, [api, project.id]);
 
@@ -100,21 +137,28 @@ export function ProjectWorkspace({
     };
   }, [refresh]);
 
+  useEffect(
+    () => listenForRefsChanged(api, project.id, () => void refresh()),
+    [api, project.id, refresh],
+  );
+
   useEffect(() => {
     if (!state || handledRequest.current === request) return;
     handledRequest.current = request;
     const params = (request.params ?? {}) as ManageParams;
     if (params.feature) setSelection({ kind: "feature", name: params.feature });
+    if (params.section === "proxy") setSelection({ kind: "proxy" });
     if (params.action === "clone" && !singleRoot) setDialog({ kind: "clone" });
     if (params.action === "feature") setDialog({ kind: "feature", feature: params.feature });
   }, [request, state, singleRoot]);
 
-  async function run(
+  async function run<T>(
     key: string,
-    operation: () => Promise<RepositoryWorkspaceState>,
+    operation: () => Promise<T>,
     done = "",
+    changedRepositories: readonly string[] = [],
     signal?: AbortSignal,
-  ): Promise<RepositoryWorkspaceState | null> {
+  ): Promise<T | null> {
     setPending((previous) => new Set(previous).add(key));
     setErrors((previous) => without(previous, key));
     setNotice("");
@@ -122,13 +166,24 @@ export function ProjectWorkspace({
       const value = await operation();
       if (signal?.aborted) return null;
       if (active.current) {
-        setState(value);
+        if (isRepositoryWorkspaceState(value)) {
+          setState(value);
+          void refresh();
+        } else void refresh();
         setNotice(done);
+        if (done) api.ui.notify({ type: "success", message: done });
+        const repositoriesToRefresh = changedRepositories.length
+          ? changedRepositories
+          : isRepositoryWorkspaceState(value)
+            ? value.repositories.map((repo) => repo.name)
+            : [];
+        for (const repository of new Set(repositoriesToRefresh))
+          broadcastRefsChanged(api, project.id, repository);
       }
       return value;
     } catch (caught) {
       if (active.current && !signal?.aborted)
-        setErrors((previous) => ({ ...previous, [key]: message(caught) }));
+        setErrors((previous) => ({ ...previous, [key]: errorMessage(caught) }));
       return null;
     } finally {
       if (active.current)
@@ -149,14 +204,15 @@ export function ProjectWorkspace({
     return (
       <main aria-busy={!loadError} className="centered">
         {loadError ? (
-          <div className="empty">
-            <AlertTriangle size={28} />
-            <h1>Cannot read the repositories</h1>
-            <p className="error">{loadError}</p>
-            <button onClick={() => void refresh()}>Try again</button>
-          </div>
+          <InlineAlert
+            tone="error"
+            title="Cannot read the repositories"
+            onRetry={() => void refresh()}
+          >
+            {loadError}
+          </InlineAlert>
         ) : (
-          <p>Loading repositories…</p>
+          <Spinner label="Loading repositories" />
         )}
       </main>
     );
@@ -171,20 +227,14 @@ export function ProjectWorkspace({
   const deleting = pending.has(DELETE_FEATURE);
 
   async function deleteFeature(item: WorkspaceFeature) {
-    const decision = await api.dialog.showMessageBox({
-      type: "warning",
-      message: `Delete ${item.name}?`,
-      detail:
-        "Deletes all worktrees in this feature and removes its directory. Git branches are kept. Commit or stash local changes first.",
-      buttons: ["Cancel", "Delete feature"],
-      defaultId: 0,
-      cancelId: 0,
-    });
-    if (decision !== 1 || !active.current) return;
+    const confirmed = await confirmDeleteFeature(api, item);
+    if (!confirmed || !active.current) return;
     const value = await run(
       DELETE_FEATURE,
-      () => api.repositories.deleteFeature({ projectId: project.id, feature: item.name }),
+      () =>
+        api.repositories.deleteFeature({ projectId: project.id, feature: item.name, ...confirmed }),
       `Feature ${item.name} deleted.`,
+      item.repositories.map((repo) => repo.name),
     );
     if (!active.current) return;
     if (!value) {
@@ -198,40 +248,96 @@ export function ProjectWorkspace({
 
   async function merge(item: WorkspaceFeature, repo: FeatureRepository) {
     const main = mainDefaults.get(repo.name);
-    const decision = await api.dialog.showMessageBox({
-      type: "warning",
-      message: `Merge ${repo.branch} into ${repo.name}/${main?.defaultBranch}?`,
-      detail:
-        "Creates a merge commit in the root checkout. If the merge conflicts it is aborted and nothing changes.",
-      buttons: ["Cancel", "Merge"],
-      defaultId: 0,
-      cancelId: 0,
-    });
-    if (decision === 1)
-      await run(
-        `${item.name}/${repo.name}`,
-        () =>
-          api.repositories.merge({
-            projectId: project.id,
-            feature: item.name,
-            repository: repo.name,
-          }),
-        `Merged ${repo.branch} into ${repo.name}/${main?.defaultBranch}.`,
-      );
+    if (!main || main.error || !repo.branch) return;
+    setPending((previous) => new Set(previous).add(DIALOG));
+    setErrors((previous) => without(previous, DIALOG));
+    try {
+      const branches = await api.repositories.branches({
+        projectId: project.id,
+        repository: repo.name,
+      });
+      setDialog({
+        kind: "merge",
+        repo: repo.name,
+        source: repo.branch,
+        target: main.defaultBranch,
+        branches,
+        sourceDirty: repo.dirty,
+      });
+    } catch (caught) {
+      setErrors((previous) => ({ ...previous, [DIALOG]: errorMessage(caught) }));
+    } finally {
+      setPending((previous) => {
+        const next = new Set(previous);
+        next.delete(DIALOG);
+        return next;
+      });
+    }
   }
 
   async function syncAll() {
-    for (const repo of repositories.filter((item) => !item.error && !offDefault(item)))
-      if (!(await run(`main/${repo.name}`, () => sync(repo.name)))) return;
-    if (active.current) setNotice("Default branches synced.");
+    for (const repo of repositories.filter((item) => !item.error))
+      if (
+        !(await run(
+          `main/${repo.name}`,
+          () => sync(repo.name),
+          `${repo.name} synced with origin/${repo.defaultBranch}.`,
+          [repo.name],
+        ))
+      )
+        return;
+    if (active.current) {
+      setNotice("Default branches synced.");
+      api.ui.notify({ type: "success", message: "Default branches synced." });
+    }
   }
 
   async function sync(repository: string) {
-    return api.repositories.sync({
+    const repo = mainDefaults.get(repository);
+    if (!repo) throw new Error(`Repository ${repository} is unavailable.`);
+    const branches = await fetchRepositoryRefs(api, project.id, repository);
+    const remote = branches.remote.find((branch) => branch.name === `origin/${repo.defaultBranch}`);
+    if (!remote) throw new Error(`origin/${repo.defaultBranch} does not exist.`);
+    return api.repositories.merge({
       projectId: project.id,
       repository,
-      proxyUrl: await readProxyUrl(api),
+      target: repo.defaultBranch,
+      source: remote.name,
+      fastForward: "only",
     });
+  }
+
+  async function showHistory(repository: string, ref: string) {
+    try {
+      await openHistory(api, { repository, ref }, false);
+    } catch (caught) {
+      setErrors((previous) => ({ ...previous, [repository]: errorMessage(caught) }));
+    }
+  }
+
+  async function switchBranch(featureName: string, repo: FeatureRepository) {
+    setPending((previous) => new Set(previous).add(DIALOG));
+    setErrors((previous) => without(previous, DIALOG));
+    try {
+      const branches = await api.repositories.branches({
+        projectId: project.id,
+        repository: repo.name,
+      });
+      setDialog({
+        kind: "switch",
+        feature: featureName,
+        repo,
+        branches: branches.local.map((branch) => branch.name),
+      });
+    } catch (caught) {
+      setErrors((previous) => ({ ...previous, [DIALOG]: errorMessage(caught) }));
+    } finally {
+      setPending((previous) => {
+        const next = new Set(previous);
+        next.delete(DIALOG);
+        return next;
+      });
+    }
   }
 
   const content =
@@ -253,16 +359,17 @@ export function ProjectWorkspace({
               (repo) =>
                 !repo.error && !feature.repositories.some((entry) => entry.name === repo.name),
             ) && (
-              <button
+              <Button
+                size="sm"
                 disabled={deleting}
                 onClick={() => setDialog({ kind: "feature", feature: feature.name })}
               >
                 <Plus size={16} /> Add repositories
-              </button>
+              </Button>
             )}
-            <button disabled={busy} onClick={() => void deleteFeature(feature)}>
+            <Button size="sm" disabled={busy} onClick={() => void deleteFeature(feature)}>
               <Trash2 size={16} /> {deleting ? "Deleting…" : "Delete feature"}
-            </button>
+            </Button>
           </div>
         </div>
         {feature.repositories.length === 0 && (
@@ -272,17 +379,14 @@ export function ProjectWorkspace({
           {feature.repositories.map((repo) => {
             const key = `${feature.name}/${repo.name}`;
             const main = mainDefaults.get(repo.name);
-            const mergeBlock = repo.dirty
-              ? "Commit the worktree changes first."
-              : !main || main.error
+            const mergeBlock =
+              !main || main.error
                 ? "The root checkout cannot be read."
-                : offDefault(main)
-                  ? `Restore ${repo.name} to ${main.defaultBranch} first.`
-                  : main.dirty
-                    ? `The root checkout of ${repo.name} has local changes.`
-                    : repo.ahead === 0
-                      ? `No commits ahead of ${main.defaultBranch}.`
-                      : "";
+                : !repo.branch
+                  ? "This worktree has a detached HEAD."
+                  : repo.ahead === 0
+                    ? `No commits ahead of ${main.defaultBranch}.`
+                    : "";
             return (
               <Row
                 key={key}
@@ -293,36 +397,43 @@ export function ProjectWorkspace({
                 status={
                   repo.error ? null : (
                     <>
-                      <Badge icon={<GitBranch size={13} />}>{repo.branch || "detached HEAD"}</Badge>
+                      <UiBadge tone="primary">
+                        <GitBranch size={13} /> {repo.branch || "detached HEAD"}
+                      </UiBadge>
                       {main && !main.error && (
-                        <Badge title={`Compared with ${main.defaultBranch}`}>
+                        <UiBadge title={`Compared with ${main.defaultBranch}`}>
                           <ArrowUp size={12} />
                           {repo.ahead} <ArrowDown size={12} />
                           {repo.behind} vs {main.defaultBranch}
-                        </Badge>
+                        </UiBadge>
                       )}
-                      {repo.dirty && <Badge tone="warning">Uncommitted changes</Badge>}
+                      {repo.dirty && <UiBadge tone="warning">Uncommitted changes</UiBadge>}
                     </>
                   )
                 }
                 actions={
                   repo.error ? null : (
                     <>
-                      <button
+                      <Button
+                        size="sm"
                         disabled={repo.dirty || deleting}
                         title={repo.dirty ? "Commit the worktree changes first." : undefined}
-                        onClick={() => setDialog({ kind: "switch", feature: feature.name, repo })}
+                        onClick={() => void switchBranch(feature.name, repo)}
                       >
                         <GitBranch size={15} /> Switch
-                      </button>
-                      <button
-                        className="primary"
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
                         disabled={Boolean(mergeBlock) || deleting}
                         title={mergeBlock || `Merge into ${main?.defaultBranch}`}
                         onClick={() => void merge(feature, repo)}
                       >
                         <GitMerge size={15} /> Merge
-                      </button>
+                      </Button>
+                      <Button size="sm" onClick={() => void showHistory(repo.name, repo.branch)}>
+                        <GitBranch size={15} /> History
+                      </Button>
                     </>
                   )
                 }
@@ -342,12 +453,16 @@ export function ProjectWorkspace({
             </p>
           </div>
           <div className="actions">
-            <button disabled={singleRoot} onClick={() => setDialog({ kind: "clone" })}>
+            <Button size="sm" disabled={singleRoot} onClick={() => setDialog({ kind: "clone" })}>
               <Download size={16} /> Clone
-            </button>
-            <button disabled={busy || repositories.length === 0} onClick={() => void syncAll()}>
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || repositories.length === 0}
+              onClick={() => void syncAll()}
+            >
               <RefreshCw size={16} /> Sync all
-            </button>
+            </Button>
           </div>
         </div>
         {repositories.length === 0 && <p className="hint">No repositories at the Project root.</p>}
@@ -355,6 +470,10 @@ export function ProjectWorkspace({
           {repositories.map((repo) => {
             const key = `main/${repo.name}`;
             const off = offDefault(repo);
+            const hasDefaultRemote =
+              branchLists[repo.name]?.remote.some(
+                (branch) => branch.name === `origin/${repo.defaultBranch}`,
+              ) ?? false;
             return (
               <Row
                 key={key}
@@ -365,61 +484,77 @@ export function ProjectWorkspace({
                 status={
                   repo.error ? null : (
                     <>
-                      <Badge icon={<GitBranch size={13} />} tone={off ? "warning" : undefined}>
+                      <UiBadge tone={off ? "warning" : "primary"}>
+                        <GitBranch size={13} />
                         {off
                           ? `${repo.branch || "detached HEAD"} (default: ${repo.defaultBranch})`
                           : repo.defaultBranch}
-                      </Badge>
+                      </UiBadge>
                       {repo.ahead === null ? (
-                        <Badge tone="muted">No upstream</Badge>
+                        <UiBadge tone="outline">No upstream</UiBadge>
                       ) : (
                         (repo.ahead > 0 || repo.behind! > 0) && (
-                          <Badge title="Compared with the upstream">
+                          <UiBadge title="Compared with the upstream">
                             <ArrowUp size={12} />
                             {repo.ahead} <ArrowDown size={12} />
                             {repo.behind}
-                          </Badge>
+                          </UiBadge>
                         )
                       )}
-                      {repo.dirty && <Badge tone="warning">Uncommitted changes</Badge>}
+                      {repo.dirty && <UiBadge tone="warning">Uncommitted changes</UiBadge>}
                     </>
                   )
                 }
                 actions={
-                  repo.error ? null : off ? (
-                    <button
-                      disabled={repo.dirty}
-                      title={repo.dirty ? "Commit or stash the changes first." : undefined}
-                      onClick={() =>
-                        void run(
-                          key,
-                          () =>
-                            api.repositories.restoreDefaultBranch({
-                              projectId: project.id,
-                              repository: repo.name,
-                            }),
-                          `${repo.name} is back on ${repo.defaultBranch}.`,
-                        )
-                      }
-                    >
-                      <Undo2 size={15} /> Restore {repo.defaultBranch}
-                    </button>
-                  ) : (
-                    <button
-                      disabled={repo.ahead === null}
-                      title={
-                        repo.ahead === null ? "The default branch has no upstream." : undefined
-                      }
-                      onClick={() =>
-                        void run(
-                          key,
-                          () => sync(repo.name),
-                          `${repo.name} synced with origin/${repo.defaultBranch}.`,
-                        )
-                      }
-                    >
-                      <RefreshCw size={15} /> Sync
-                    </button>
+                  repo.error ? null : (
+                    <>
+                      {off && (
+                        <Button
+                          size="sm"
+                          disabled={repo.dirty}
+                          title={repo.dirty ? "Commit or stash the changes first." : undefined}
+                          onClick={() =>
+                            void run(
+                              key,
+                              () =>
+                                api.repositories.restoreDefaultBranch({
+                                  projectId: project.id,
+                                  repository: repo.name,
+                                }),
+                              `${repo.name} is back on ${repo.defaultBranch}.`,
+                              [repo.name],
+                            )
+                          }
+                        >
+                          <Undo2 size={15} /> Restore {repo.defaultBranch}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={!hasDefaultRemote}
+                        title={
+                          hasDefaultRemote
+                            ? undefined
+                            : `origin/${repo.defaultBranch} does not exist.`
+                        }
+                        onClick={() =>
+                          void run(
+                            key,
+                            () => sync(repo.name),
+                            `${repo.name} synced with origin/${repo.defaultBranch}.`,
+                            [repo.name],
+                          )
+                        }
+                      >
+                        <RefreshCw size={15} /> Sync
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => void showHistory(repo.name, repo.defaultBranch)}
+                      >
+                        <GitBranch size={15} /> History
+                      </Button>
+                    </>
                   )
                 }
               />
@@ -440,29 +575,25 @@ export function ProjectWorkspace({
           <span role="status" className="notice">
             {notice}
           </span>
-          <button
-            className="icon"
-            aria-label="Refresh"
-            title="Refresh"
-            onClick={() => void refresh()}
-          >
+          <IconButton aria-label="Refresh" tooltip="Refresh" onClick={() => void refresh()}>
             <RotateCcw size={16} />
-          </button>
+          </IconButton>
         </div>
       </header>
       {loadError && (
-        <p className="error banner" role="alert">
+        <InlineAlert tone="error" className="banner">
           {loadError}
-        </p>
+        </InlineAlert>
       )}
       {errors[DELETE_FEATURE] && (
-        <p className="error banner" role="alert">
+        <InlineAlert tone="error" className="banner">
           {errors[DELETE_FEATURE]}
-        </p>
+        </InlineAlert>
       )}
       <div className="layout">
         <nav aria-label="Workspace">
-          <button
+          <Button
+            variant="ghost"
             className="nav-item"
             aria-current={!feature && selection.kind !== "proxy" ? "page" : undefined}
             onClick={() => setSelection({ kind: "main" })}
@@ -471,30 +602,31 @@ export function ProjectWorkspace({
             <span>Main checkouts</span>
             {repositories.some(needsAttention) && <AlertTriangle size={14} className="warn" />}
             <small>{repositories.length}</small>
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="ghost"
             className="nav-item"
             aria-current={selection.kind === "proxy" ? "page" : undefined}
             onClick={() => setSelection({ kind: "proxy" })}
           >
             <Network size={16} />
             <span>Proxy</span>
-          </button>
+          </Button>
           <div className="nav-head">
             <span>Features</span>
-            <button
-              className="icon"
+            <IconButton
               aria-label="New feature"
-              title="New feature"
+              tooltip="New feature"
               disabled={repositories.length === 0}
               onClick={() => setDialog({ kind: "feature" })}
             >
               <Plus size={15} />
-            </button>
+            </IconButton>
           </div>
           {state.features.length === 0 && <p className="hint">No features yet.</p>}
           {state.features.map((item) => (
-            <button
+            <Button
+              variant="ghost"
               key={item.name}
               className="nav-item"
               data-feature={item.name}
@@ -510,7 +642,7 @@ export function ProjectWorkspace({
                 <i className="dot" title="Uncommitted changes" />
               )}
               <small>{item.repositories.length}</small>
-            </button>
+            </Button>
           ))}
         </nav>
         {content}
@@ -530,6 +662,7 @@ export function ProjectWorkspace({
                     { signal },
                   ),
                 "Repository cloned.",
+                [],
                 signal,
               )
             )
@@ -562,6 +695,7 @@ export function ProjectWorkspace({
                   ...input,
                 }),
               "Feature worktrees created.",
+              input.repositories,
             );
             if (!value) return;
             const created =
@@ -575,7 +709,7 @@ export function ProjectWorkspace({
         <SwitchBranchDialog
           repository={dialog.repo.name}
           current={dialog.repo.branch}
-          branches={mainDefaults.get(dialog.repo.name)?.branches ?? []}
+          branches={dialog.branches}
           busy={pending.has(DIALOG)}
           error={errors[DIALOG]}
           onClose={closeDialog}
@@ -591,10 +725,25 @@ export function ProjectWorkspace({
                     ...input,
                   }),
                 `${dialog.repo.name} switched to ${input.branch}.`,
+                [dialog.repo.name],
               )
             )
               closeDialog();
           }}
+        />
+      )}
+      {dialog?.kind === "merge" && (
+        <MergeDialog
+          api={api}
+          projectId={project.id}
+          repository={dialog.repo}
+          branches={dialog.branches}
+          open
+          initialTarget={dialog.target}
+          initialSource={dialog.source}
+          sourceDirty={dialog.sourceDirty}
+          onClose={closeDialog}
+          onSuccess={() => void refresh()}
         />
       )}
     </main>
@@ -615,9 +764,9 @@ function Welcome({ onClone }: { onClone: () => void }) {
         A Project-root repository uses <code>.worktrees/&lt;feature&gt;</code>. Repositories in
         subdirectories use <code>.worktrees/&lt;feature&gt;/&lt;repo&gt;</code>.
       </p>
-      <button className="primary" onClick={onClone}>
+      <Button variant="primary" onClick={onClone}>
         <Download size={16} /> Clone a repository
-      </button>
+      </Button>
     </section>
   );
 }
@@ -654,28 +803,7 @@ function Row({
           </p>
         )}
       </div>
-      <div className="actions">
-        {busy ? <span className="spinner" aria-label="Working" /> : actions}
-      </div>
+      <div className="actions">{busy ? <Spinner label="Working" /> : actions}</div>
     </li>
-  );
-}
-
-function Badge({
-  icon,
-  tone,
-  title,
-  children,
-}: {
-  icon?: ReactNode;
-  tone?: "warning" | "muted";
-  title?: string;
-  children: ReactNode;
-}) {
-  return (
-    <span className={`badge${tone ? ` ${tone}` : ""}`} title={title}>
-      {icon}
-      {children}
-    </span>
   );
 }

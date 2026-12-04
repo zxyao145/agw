@@ -305,8 +305,7 @@ public sealed partial class ExecutionWorkspaceProvisioningTests : IDisposable
                     configuration,
                     new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                         AddExecutionTransport: false,
-                        AddDistributedWorker: false,
-                        AddTraceCollector: false
+                        AddDistributedWorker: false
                     )
                 )
                 .AddFiles(configuration)

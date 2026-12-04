@@ -1,0 +1,1511 @@
+import type {
+  ContextProject,
+  ExtensionApi,
+  RepositoryBlob,
+  RepositoryBranchList,
+  RepositoryCommit,
+  RepositoryCommitDetail,
+  RepositoryCommitFile,
+  RepositoryFileDiff,
+  RepositoryTreeEntry,
+} from "@agw/extension-sdk";
+import {
+  ChevronDown,
+  ChevronRight,
+  CloudDownload,
+  Copy,
+  GitCompareArrows,
+  FileCode2,
+  Folder,
+  RotateCcw,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
+import {
+  Avatar,
+  Badge,
+  Button,
+  ContextMenu,
+  EmptyState,
+  IconButton,
+  InlineAlert,
+  RefChip,
+  RefPicker,
+  SplitPane,
+  Spinner,
+  Tabs,
+  Tooltip,
+  VirtualList,
+} from "./ui";
+import { CodeLines, renderHighlightedLine } from "./git/code-lines";
+import { copyText } from "./git/copy";
+import {
+  splitDiffRows,
+  unifiedDiffRows,
+  type DiffHunkRow,
+  type DiffLine,
+  type SplitDiffRow,
+  type UnifiedDiffRow,
+} from "./git/diff-rows";
+import { graphCommits, type GraphState } from "./git/graph";
+import { GraphView, graphColumnWidth } from "./git/graph-view";
+import { highlightLines } from "./git/highlight";
+import { formatCommitDate, formatCommitDateTooltip } from "./git/time";
+import {
+  DEFAULT_HISTORY_COLUMN_WIDTHS,
+  MIN_DESCRIPTION_WIDTH,
+  MIN_HISTORY_COLUMN_WIDTHS,
+  readHistoryColumnWidths,
+  saveHistoryColumnWidths,
+  type HistoryColumn,
+  type HistoryColumnWidths,
+} from "./history-columns";
+import { CherryPickDialog, NewBranchDialog } from "./operation-dialogs";
+import { listenForRefsChanged } from "./refs-events";
+import { openCompare, openHistory, type HistoryParams } from "./repository-views";
+import {
+  branchRefGroups,
+  REPOSITORY_POLL_MS,
+  useFetchAndRefresh,
+  useRepositoryBranches,
+} from "./repository-refs";
+import { repositoryFileTabOptions } from "./file-tab-options";
+import { errorMessage, startView, type OpenRequest } from "./view";
+import "./history.css";
+import "./ui/styles.css";
+
+type DiffMode = "unified" | "split";
+type DetailTab = "changes" | "tree";
+
+const PAGE_SIZE = 200;
+const EMPTY_GRAPH: GraphState = { lanes: [], colors: [], nextColor: 0 };
+const FILE_STATUS: Record<RepositoryCommitFile["status"], string> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+  renamed: "R",
+  copied: "C",
+  typeChanged: "T",
+};
+
+function isHistoryParams(value: unknown): value is HistoryParams {
+  const params = value as Partial<HistoryParams> | null;
+  return Boolean(params?.repository && params.ref);
+}
+
+function historyKey(params: HistoryParams | null): string {
+  return params ? `${params.repository}\u0000${params.ref}\u0000${params.commit ?? ""}` : "";
+}
+
+function CommitRefs({
+  commit,
+  branches,
+}: {
+  commit: RepositoryCommit;
+  branches: RepositoryBranchList | null;
+}) {
+  const visible = commit.refs.slice(0, 3);
+  const hidden = commit.refs.slice(3);
+  return (
+    <span className="commit-ref-list">
+      {visible.map((ref) => (
+        <RefChip
+          key={`${ref.kind}:${ref.name}`}
+          kind={ref.kind}
+          checkedOut={
+            ref.kind === "local" &&
+            Boolean(
+              branches?.local.some(
+                (branch) => branch.name === ref.name && branch.checkout !== null,
+              ),
+            )
+          }
+          title={ref.name}
+        >
+          {ref.name}
+        </RefChip>
+      ))}
+      {hidden.length > 0 && (
+        <Tooltip
+          content={
+            <span className="commit-ref-tooltip">
+              {commit.refs.map((ref) => ref.name).join("\n")}
+            </span>
+          }
+        >
+          <span className="commit-ref-more">+{hidden.length}</span>
+        </Tooltip>
+      )}
+    </span>
+  );
+}
+
+/**
+ * 列边界上的拖动条：拖动或用方向键调整一列的宽度，双击恢复默认宽度。`end` 位于列的右边界，`start` 位于左边界。
+ * A handle on a column boundary: drag it or use the arrow keys to resize one column, and double-click to restore the
+ * default width. `end` sits on the column's right boundary and `start` on its left boundary.
+ */
+function ColumnResizeHandle({
+  column,
+  label,
+  edge,
+  width,
+  room,
+  onResize,
+}: {
+  column: HistoryColumn;
+  label: string;
+  edge: "start" | "end";
+  width: number;
+  /** 这一列当前还能增加的宽度。How much wider the column can currently get. */
+  room(): number;
+  onResize(column: HistoryColumn, width: number | null): void;
+}) {
+  const drag = useRef<{ x: number; width: number; max: number } | null>(null);
+  const direction = edge === "end" ? 1 : -1;
+  const min = MIN_HISTORY_COLUMN_WIDTHS[column];
+  const resize = (value: number, max: number) =>
+    onResize(column, Math.round(Math.min(max, Math.max(min, value))));
+  const end = () => {
+    drag.current = null;
+  };
+  return (
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuenow={width}
+      tabIndex={0}
+      className={`history-column-resizer history-column-resizer-${edge}`}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { x: event.clientX, width, max: width + room() };
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (start) resize(start.width + direction * (event.clientX - start.x), start.max);
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => onResize(column, DEFAULT_HISTORY_COLUMN_WIDTHS[column])}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        resize(width + direction * (event.key === "ArrowRight" ? 8 : -8), width + room());
+      }}
+    />
+  );
+}
+
+function HunkHeading({ row }: { row: DiffHunkRow }) {
+  return (
+    <div className="diff-hunk" role="presentation">
+      <code>{row.header}</code>
+      {row.context && <span>{row.context}</span>}
+    </div>
+  );
+}
+
+function renderDiffContent(
+  line: DiffLine | null,
+  side: "old" | "new",
+  oldHighlighted: ReturnType<typeof highlightLines>,
+  newHighlighted: ReturnType<typeof highlightLines>,
+) {
+  if (!line) return null;
+  const lineNumber = side === "old" ? line.oldLine : line.newLine;
+  const highlighted = side === "old" ? oldHighlighted : newHighlighted;
+  return lineNumber !== null && highlighted
+    ? renderHighlightedLine(highlighted[lineNumber - 1] ?? [])
+    : line.content || " ";
+}
+
+function DiffRow({
+  row,
+  oldHighlighted,
+  newHighlighted,
+}: {
+  row: UnifiedDiffRow | SplitDiffRow;
+  oldHighlighted: ReturnType<typeof highlightLines>;
+  newHighlighted: ReturnType<typeof highlightLines>;
+}) {
+  if (row.type === "hunk") return <HunkHeading row={row} />;
+  if (row.type === "line") {
+    const side = row.line.type === "deletion" ? "old" : "new";
+    return (
+      <div className={`diff-line diff-line-${row.line.type}`}>
+        <span className="diff-number">{row.line.oldLine ?? ""}</span>
+        <span className="diff-number">{row.line.newLine ?? ""}</span>
+        <code className="diff-code">
+          {renderDiffContent(row.line, side, oldHighlighted, newHighlighted)}
+          {row.line.noNewline && (
+            <span className="diff-no-newline"> No newline at end of file</span>
+          )}
+        </code>
+      </div>
+    );
+  }
+
+  return (
+    <div className="diff-split-row">
+      {[row.old, row.new].map((line, index) => {
+        const side = index === 0 ? "old" : "new";
+        return (
+          <div
+            key={side}
+            className={`diff-cell ${line ? `diff-line-${line.type}` : "diff-cell-empty"}`}
+          >
+            <span className="diff-number">
+              {line ? ((side === "old" ? line.oldLine : line.newLine) ?? "") : ""}
+            </span>
+            <code className="diff-code">
+              {renderDiffContent(line, side, oldHighlighted, newHighlighted)}
+              {line?.noNewline && (
+                <span className="diff-no-newline"> No newline at end of file</span>
+              )}
+            </code>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TreeLevel({
+  path,
+  depth,
+  tree,
+  expanded,
+  selectedPath,
+  onToggle,
+  onSelect,
+}: {
+  path: string;
+  depth: number;
+  tree: ReadonlyMap<string, RepositoryTreeEntry[]>;
+  expanded: ReadonlySet<string>;
+  selectedPath: string;
+  onToggle(path: string): void;
+  onSelect(path: string): void;
+}) {
+  const entries = tree.get(path);
+  if (!entries)
+    return (
+      <p className="history-tree-hint" style={{ paddingLeft: 8 + depth * 14 }}>
+        Loading…
+      </p>
+    );
+  if (entries.length === 0 && depth === 0) return <p className="history-tree-hint">Empty tree.</p>;
+  return (
+    <>
+      {entries.map((entry) => {
+        const open = expanded.has(entry.path);
+        return (
+          <div
+            key={entry.path}
+            role="treeitem"
+            aria-expanded={entry.isDirectory ? open : undefined}
+          >
+            <button
+              className={`history-tree-item${selectedPath === entry.path ? " selected" : ""}`}
+              style={{ paddingLeft: 8 + depth * 14 }}
+              data-testid={entry.isDirectory ? "history-tree-directory" : "history-tree-file"}
+              data-path={entry.path}
+              title={entry.path}
+              onClick={() => (entry.isDirectory ? onToggle(entry.path) : onSelect(entry.path))}
+            >
+              {entry.isDirectory ? (
+                open ? (
+                  <ChevronDown size={14} />
+                ) : (
+                  <ChevronRight size={14} />
+                )
+              ) : (
+                <span className="history-tree-spacer" />
+              )}
+              {entry.isDirectory ? <Folder size={14} /> : <FileCode2 size={14} />}
+              <span>{entry.name}</span>
+            </button>
+            {entry.isDirectory && open && (
+              <TreeLevel
+                path={entry.path}
+                depth={depth + 1}
+                tree={tree}
+                expanded={expanded}
+                selectedPath={selectedPath}
+                onToggle={onToggle}
+                onSelect={onSelect}
+              />
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function HistoryPage({
+  api,
+  project,
+  request,
+}: {
+  api: ExtensionApi;
+  project: ContextProject;
+  request: OpenRequest;
+}) {
+  const [params, setParams] = useState<HistoryParams | null>(() =>
+    isHistoryParams(request.params) ? request.params : null,
+  );
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+  const loadedHistoryKey = useRef(historyKey(params));
+  const historyGeneration = useRef(0);
+  const treeGeneration = useRef(0);
+  const treeBlobGeneration = useRef(0);
+  const [commits, setCommits] = useState<RepositoryCommit[]>([]);
+  const [graphRows, setGraphRows] = useState<ReturnType<typeof graphCommits>["rows"]>([]);
+  const [graphState, setGraphState] = useState<GraphState>(EMPTY_GRAPH);
+  const [head, setHead] = useState("");
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState("");
+  const { branches, loadBranches } = useRepositoryBranches(
+    api,
+    project.id,
+    params?.repository,
+    setError,
+  );
+  const branch =
+    branches && [...branches.local, ...branches.remote].find((item) => item.name === params?.ref);
+  const moved = Boolean(branch && head && branch.head !== head);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [activeCommitId, setActiveCommitId] = useState("");
+  const selectionAnchor = useRef("");
+  const [detail, setDetail] = useState<RepositoryCommitDetail | null>(null);
+  const [detailError, setDetailError] = useState("");
+  const [detailTab, setDetailTab] = useState<DetailTab>("changes");
+  const [messageExpanded, setMessageExpanded] = useState(false);
+  const [fileFilter, setFileFilter] = useState("");
+  const [selectedFilePath, setSelectedFilePath] = useState("");
+  const [diff, setDiff] = useState<RepositoryFileDiff | null>(null);
+  const [diffError, setDiffError] = useState("");
+  const [oldBlob, setOldBlob] = useState<RepositoryBlob | null>(null);
+  const [newBlob, setNewBlob] = useState<RepositoryBlob | null>(null);
+  const blobCache = useRef(new Map<string, Promise<RepositoryBlob>>());
+  const [diffMode, setDiffMode] = useState<DiffMode>(() =>
+    localStorage.getItem(`bare-repository:history:diff:${params?.repository ?? ""}`) === "split"
+      ? "split"
+      : "unified",
+  );
+  const [columnWidths, setColumnWidths] = useState<HistoryColumnWidths>(readHistoryColumnWidths);
+  const descriptionHead = useRef<HTMLSpanElement>(null);
+  const [newBranchOpen, setNewBranchOpen] = useState(false);
+  const [newBranchStart, setNewBranchStart] = useState("");
+  const [cherryPickOpen, setCherryPickOpen] = useState(false);
+  const [tree, setTree] = useState<ReadonlyMap<string, RepositoryTreeEntry[]>>(new Map());
+  const [expandedDirectories, setExpandedDirectories] = useState<ReadonlySet<string>>(new Set());
+  const [treePath, setTreePath] = useState("");
+  const [treeBlob, setTreeBlob] = useState<RepositoryBlob | null>(null);
+  const [treeError, setTreeError] = useState("");
+
+  useEffect(() => {
+    if (!isHistoryParams(request.params)) return;
+    setParams(request.params);
+    setActiveCommitId(request.params.commit ?? "");
+    setSelectedIds(request.params.commit ? new Set([request.params.commit]) : new Set());
+    selectionAnchor.current = request.params.commit ?? "";
+  }, [request.sequence]);
+
+  const loadHistory = useCallback(async () => {
+    if (!params) return;
+    const generation = ++historyGeneration.current;
+    const requestKey = historyKey(params);
+    if (historyKey(paramsRef.current) !== requestKey) return;
+    if (loadedHistoryKey.current !== requestKey) {
+      loadedHistoryKey.current = requestKey;
+      setCommits([]);
+      setGraphRows([]);
+      setGraphState(EMPTY_GRAPH);
+      setHead("");
+      setHasMore(false);
+      setSelectedIds(params.commit ? new Set([params.commit]) : new Set());
+      setActiveCommitId(params.commit ?? "");
+      selectionAnchor.current = params.commit ?? "";
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const page = await api.repositories.log({
+        projectId: project.id,
+        repository: params.repository,
+        ref: params.ref,
+        limit: PAGE_SIZE,
+      });
+      if (generation !== historyGeneration.current || historyKey(paramsRef.current) !== requestKey)
+        return;
+      const graph = graphCommits(page.commits);
+      setCommits(page.commits);
+      setGraphRows(graph.rows);
+      setGraphState(graph.state);
+      setHead(page.head);
+      setHasMore(page.hasMore);
+      const requested = params.commit ?? "";
+      setSelectedIds((current) => {
+        if (requested) return new Set([requested]);
+        return new Set(
+          [...current].filter((id) => page.commits.some((commit) => commit.id === id)),
+        );
+      });
+      setActiveCommitId(
+        (current) =>
+          requested || (page.commits.some((commit) => commit.id === current) ? current : ""),
+      );
+      if (requested) selectionAnchor.current = requested;
+    } catch (caught) {
+      if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
+        setError(errorMessage(caught));
+    } finally {
+      if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
+        setLoading(false);
+    }
+  }, [api, params, project.id]);
+
+  useEffect(() => {
+    if (!params) return;
+    void loadHistory();
+    void loadBranches();
+  }, [loadBranches, loadHistory, params]);
+
+  useEffect(() => {
+    if (!params?.repository) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void loadBranches();
+    }, REPOSITORY_POLL_MS);
+    return () => clearInterval(timer);
+  }, [loadBranches, params?.repository]);
+
+  useEffect(() => {
+    return listenForRefsChanged(api, project.id, (repository) => {
+      if (repository === params?.repository) void loadBranches();
+    });
+  }, [api, loadBranches, params?.repository, project.id]);
+
+  const loadMore = useCallback(async () => {
+    if (!params || !head || !hasMore || loadingMore) return;
+    const generation = historyGeneration.current;
+    const requestKey = historyKey(params);
+    setLoadingMore(true);
+    try {
+      const page = await api.repositories.log({
+        projectId: project.id,
+        repository: params.repository,
+        ref: head,
+        skip: commits.length,
+        limit: PAGE_SIZE,
+      });
+      if (generation !== historyGeneration.current || historyKey(paramsRef.current) !== requestKey)
+        return;
+      const graph = graphCommits(page.commits, graphState);
+      setCommits((current) => [...current, ...page.commits]);
+      setGraphRows((current) => [...current, ...graph.rows]);
+      setGraphState(graph.state);
+      setHasMore(page.hasMore);
+    } catch (caught) {
+      if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
+        setError(errorMessage(caught));
+    } finally {
+      if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
+        setLoadingMore(false);
+    }
+  }, [api, commits.length, graphState, hasMore, head, loadingMore, params, project.id]);
+
+  const refresh = useCallback(async () => {
+    await Promise.all([loadHistory(), loadBranches()]);
+  }, [loadBranches, loadHistory]);
+
+  useEffect(() => {
+    if (params) localStorage.setItem(`bare-repository:history:diff:${params.repository}`, diffMode);
+  }, [diffMode, params]);
+
+  useEffect(() => saveHistoryColumnWidths(columnWidths), [columnWidths]);
+
+  const activeCommit = useMemo(
+    () =>
+      commits.find((commit) => commit.id === activeCommitId) ??
+      (detail?.commit.id === activeCommitId ? detail.commit : null),
+    [activeCommitId, commits, detail],
+  );
+  const selectedCommits = useMemo(
+    () => commits.filter((commit) => selectedIds.has(commit.id)),
+    [commits, selectedIds],
+  );
+
+  useEffect(() => {
+    if (!params || !activeCommitId) {
+      setDetail(null);
+      setDetailError("");
+      return;
+    }
+    let active = true;
+    setDetail(null);
+    setDetailError("");
+    setMessageExpanded(false);
+    setSelectedFilePath("");
+    void api.repositories
+      .commit({ projectId: project.id, repository: params.repository, commit: activeCommitId })
+      .then((value) => {
+        if (active) setDetail(value);
+      })
+      .catch((caught: unknown) => {
+        if (active) setDetailError(errorMessage(caught));
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeCommitId, api, params, project.id]);
+
+  useEffect(() => {
+    if (!detail) return;
+    setSelectedFilePath((current) =>
+      detail.files.some((file) => file.path === current) ? current : (detail.files[0]?.path ?? ""),
+    );
+  }, [detail]);
+
+  const selectedFile = useMemo(
+    () => detail?.files.find((file) => file.path === selectedFilePath) ?? null,
+    [detail, selectedFilePath],
+  );
+
+  const getBlob = useCallback(
+    (ref: string, path: string): Promise<RepositoryBlob> => {
+      if (!params) throw new Error("A repository is required to read a commit file.");
+      const key = JSON.stringify([project.id, params.repository, ref, path]);
+      const cached = blobCache.current.get(key);
+      if (cached) return cached;
+      const pending = api.repositories
+        .blob({ projectId: project.id, repository: params.repository, ref, path })
+        .catch((error: unknown) => {
+          blobCache.current.delete(key);
+          throw error;
+        });
+      blobCache.current.set(key, pending);
+      return pending;
+    },
+    [api, params, project.id],
+  );
+
+  useEffect(() => {
+    if (!params || !detail || !selectedFile) {
+      setDiff(null);
+      setOldBlob(null);
+      setNewBlob(null);
+      setDiffError("");
+      return;
+    }
+    let active = true;
+    setDiff(null);
+    setOldBlob(null);
+    setNewBlob(null);
+    setDiffError("");
+    void api.repositories
+      .commitDiff({
+        projectId: project.id,
+        repository: params.repository,
+        commit: detail.commit.id,
+        path: selectedFile.path,
+        ...(selectedFile.oldPath ? { oldPath: selectedFile.oldPath } : {}),
+      })
+      .then(async (value) => {
+        if (!active) return;
+        setDiff(value);
+        if (value.isBinary || value.tooLarge || !value.patch) return;
+        const oldPath = selectedFile.oldPath ?? selectedFile.path;
+        const old =
+          value.base && selectedFile.status !== "added"
+            ? getBlob(value.base, oldPath)
+            : Promise.resolve(null);
+        const current =
+          selectedFile.status !== "deleted"
+            ? getBlob(detail.commit.id, selectedFile.path)
+            : Promise.resolve(null);
+        const [before, after] = await Promise.allSettled([old, current]);
+        if (active) {
+          setOldBlob(before.status === "fulfilled" ? before.value : null);
+          setNewBlob(after.status === "fulfilled" ? after.value : null);
+        }
+      })
+      .catch((caught: unknown) => {
+        if (active) setDiffError(errorMessage(caught));
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, detail, getBlob, params, project.id, selectedFile]);
+
+  const oldHighlighted = useMemo(
+    () =>
+      oldBlob?.content === null || !oldBlob
+        ? null
+        : highlightLines(oldBlob.content, selectedFile?.oldPath ?? selectedFile?.path ?? ""),
+    [oldBlob, selectedFile],
+  );
+  const newHighlighted = useMemo(
+    () =>
+      newBlob?.content === null || !newBlob
+        ? null
+        : highlightLines(newBlob.content, selectedFile?.path ?? ""),
+    [newBlob, selectedFile],
+  );
+  const filteredFiles = useMemo(
+    () =>
+      detail?.files.filter((file) =>
+        file.path.toLocaleLowerCase().includes(fileFilter.toLocaleLowerCase()),
+      ) ?? [],
+    [detail, fileFilter],
+  );
+  const diffRows = useMemo<Array<UnifiedDiffRow | SplitDiffRow>>(() => {
+    if (!diff?.patch) return [];
+    return diffMode === "split" ? splitDiffRows(diff.patch) : unifiedDiffRows(diff.patch);
+  }, [diff, diffMode]);
+
+  const [treeLoading, setTreeLoading] = useState(false);
+  const loadTreeDirectory = useCallback(
+    async (path: string, generation = treeGeneration.current) => {
+      if (!params || !activeCommitId) return;
+      setTreeLoading(true);
+      try {
+        const result = await api.repositories.tree({
+          projectId: project.id,
+          repository: params.repository,
+          ref: activeCommitId,
+          path,
+        });
+        if (generation !== treeGeneration.current) return;
+        setTree((current) => new Map(current).set(path, result.entries));
+        setTreeError("");
+      } catch (caught) {
+        if (generation === treeGeneration.current) setTreeError(errorMessage(caught));
+      } finally {
+        if (generation === treeGeneration.current) setTreeLoading(false);
+      }
+    },
+    [activeCommitId, api, params, project.id],
+  );
+
+  useEffect(() => {
+    const generation = ++treeGeneration.current;
+    treeBlobGeneration.current++;
+    setTree(new Map());
+    setExpandedDirectories(new Set());
+    setTreePath("");
+    setTreeBlob(null);
+    setTreeError("");
+    if (activeCommitId) void loadTreeDirectory("", generation);
+    return () => {
+      if (treeGeneration.current === generation) treeGeneration.current++;
+    };
+  }, [activeCommitId, loadTreeDirectory]);
+
+  const toggleDirectory = useCallback(
+    (path: string) => {
+      setExpandedDirectories((current) => {
+        const next = new Set(current);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        return next;
+      });
+      if (!tree.has(path)) void loadTreeDirectory(path);
+    },
+    [loadTreeDirectory, tree],
+  );
+
+  const selectTreeFile = useCallback(
+    async (path: string) => {
+      if (!params || !activeCommitId) return;
+      const generation = ++treeBlobGeneration.current;
+      setTreePath(path);
+      setTreeBlob(null);
+      setTreeError("");
+      try {
+        const value = await getBlob(activeCommitId, path);
+        if (generation === treeBlobGeneration.current) setTreeBlob(value);
+      } catch (caught) {
+        if (generation === treeBlobGeneration.current) setTreeError(errorMessage(caught));
+      }
+    },
+    [activeCommitId, getBlob, params],
+  );
+
+  const openTreeFile = useCallback(async () => {
+    if (!params || !activeCommitId || !treePath) return;
+    const file = { repository: params.repository, ref: activeCommitId, path: treePath };
+    await api.workspace.openMainView("file", file, await repositoryFileTabOptions(file, false));
+  }, [activeCommitId, api, params, treePath]);
+
+  function selectCommit(
+    commit: RepositoryCommit,
+    index: number,
+    event: MouseEvent<HTMLDivElement>,
+  ) {
+    setActiveCommitId(commit.id);
+    if (event.shiftKey && selectionAnchor.current) {
+      const anchorIndex = commits.findIndex((item) => item.id === selectionAnchor.current);
+      const start = Math.min(anchorIndex < 0 ? index : anchorIndex, index);
+      const end = Math.max(anchorIndex < 0 ? index : anchorIndex, index);
+      setSelectedIds(new Set(commits.slice(start, end + 1).map((item) => item.id)));
+    } else if (event.metaKey || event.ctrlKey) {
+      setSelectedIds((current) => {
+        const next = new Set(current);
+        if (next.has(commit.id)) next.delete(commit.id);
+        else next.add(commit.id);
+        return next;
+      });
+      selectionAnchor.current = commit.id;
+    } else {
+      setSelectedIds(new Set([commit.id]));
+      selectionAnchor.current = commit.id;
+    }
+  }
+
+  function selectOnlyCommit(commitId: string) {
+    setActiveCommitId(commitId);
+    setSelectedIds(new Set([commitId]));
+    selectionAnchor.current = commitId;
+  }
+
+  function handleListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      setSelectedIds(new Set());
+      setActiveCommitId("");
+      selectionAnchor.current = "";
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const currentIndex = commits.findIndex((commit) => commit.id === activeCommitId);
+    const nextIndex = Math.max(
+      0,
+      Math.min(commits.length - 1, currentIndex + (event.key === "ArrowDown" ? 1 : -1)),
+    );
+    const next = commits[nextIndex];
+    if (!next) return;
+    event.preventDefault();
+    selectOnlyCommit(next.id);
+  }
+
+  const { fetching, fetchAndRefresh } = useFetchAndRefresh(
+    api,
+    project.id,
+    params?.repository,
+    refresh,
+    setError,
+  );
+
+  function copyCommitMessage(commitId: string) {
+    const load =
+      detail?.commit.id === commitId
+        ? Promise.resolve(detail)
+        : api.repositories.commit({
+            projectId: project.id,
+            repository: params!.repository,
+            commit: commitId,
+          });
+    void load
+      .then((value) => copyText(api, value.message, "Commit message copied."))
+      .catch((caught: unknown) => setDetailError(errorMessage(caught)));
+  }
+
+  const graphColumns = graphRows.reduce(
+    (count, row) =>
+      row.segments.reduce(
+        (columns, segment) => Math.max(columns, segment.from + 1, segment.to + 1),
+        Math.max(count, row.lane + 1),
+      ),
+    2,
+  );
+  const graphWidth = columnWidths.graph ?? graphColumnWidth(graphColumns);
+  const columnStyle = {
+    "--history-graph-width": `${graphWidth}px`,
+    "--history-author-width": `${columnWidths.author}px`,
+    "--history-date-width": `${columnWidths.date}px`,
+    "--history-commit-width": `${columnWidths.commit}px`,
+  } as CSSProperties;
+  const descriptionRoom = () =>
+    Math.max(0, descriptionHead.current!.getBoundingClientRect().width - MIN_DESCRIPTION_WIDTH);
+  const resizeColumn = (column: HistoryColumn, width: number | null) =>
+    setColumnWidths((current) => ({ ...current, [column]: width }));
+  const resizeHandle = (column: HistoryColumn, title: string, edge: "start" | "end") => (
+    <ColumnResizeHandle
+      column={column}
+      label={`Resize ${title} column`}
+      edge={edge}
+      width={column === "graph" ? graphWidth : columnWidths[column]}
+      room={descriptionRoom}
+      onResize={resizeColumn}
+    />
+  );
+  const pickerGroups = useMemo(() => branchRefGroups(branches), [branches]);
+  const mergeSelected = selectedCommits.some((commit) => commit.parents.length > 1);
+  const cherryPickCommits = [...selectedCommits].reverse();
+
+  if (!params)
+    return (
+      <main className="history-page">
+        <EmptyState
+          title="Select a repository reference"
+          description="Open History from a repository or branch."
+        />
+      </main>
+    );
+
+  const commitList = (
+    <section
+      className="history-commit-list"
+      aria-label="Commit history"
+      style={columnStyle}
+      onKeyDown={handleListKeyDown}
+    >
+      <div className="history-list-head">
+        <span className="history-column">
+          <span className="history-column-title">Graph</span>
+          {resizeHandle("graph", "Graph", "end")}
+        </span>
+        <span className="history-column" ref={descriptionHead}>
+          <span className="history-column-title">Description</span>
+        </span>
+        <span className="history-column">
+          {resizeHandle("author", "Author", "start")}
+          <span className="history-column-title">Author</span>
+        </span>
+        <span className="history-column">
+          {resizeHandle("date", "Date", "start")}
+          <span className="history-column-title">Date</span>
+        </span>
+        <span className="history-column">
+          {resizeHandle("commit", "Commit", "start")}
+          <span className="history-column-title">Commit</span>
+        </span>
+      </div>
+      {loading && commits.length === 0 ? (
+        <div className="history-loading">
+          <Spinner label="Loading history" /> Loading commits…
+        </div>
+      ) : null}
+      <VirtualList
+        items={commits}
+        getItemKey={(commit) => commit.id}
+        estimateSize={30}
+        label="Commit history"
+        endReachedThreshold={30}
+        onEndReached={loadMore}
+        className="history-commit-virtual-list"
+        renderItem={(commit, index) => {
+          const graph = graphRows[index];
+          if (!graph) return null;
+          return (
+            <ContextMenu.Root key={commit.id}>
+              <ContextMenu.Trigger asChild>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={selectedIds.has(commit.id)}
+                  className={`history-commit-row${selectedIds.has(commit.id) ? " selected" : ""}`}
+                  data-testid="history-commit"
+                  data-commit-id={commit.id}
+                  onClick={(event) => selectCommit(commit, index, event)}
+                  onContextMenu={() => {
+                    if (!selectedIds.has(commit.id)) selectOnlyCommit(commit.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.target === event.currentTarget &&
+                      (event.key === "Enter" || event.key === " ")
+                    ) {
+                      event.preventDefault();
+                      selectOnlyCommit(commit.id);
+                    }
+                  }}
+                >
+                  <GraphView row={graph} columns={graphColumns} visibleWidth={graphWidth} />
+                  <span className="history-commit-description">
+                    <CommitRefs commit={commit} branches={branches} />
+                    <span className="history-commit-subject" title={commit.subject}>
+                      {commit.subject}
+                    </span>
+                  </span>
+                  <span className="history-commit-author">
+                    <Avatar name={commit.authorName} email={commit.authorEmail} />
+                    <span className="history-commit-author-name">{commit.authorName}</span>
+                  </span>
+                  <Tooltip content={formatCommitDateTooltip(commit.committedAt)}>
+                    <time dateTime={commit.committedAt}>
+                      {formatCommitDate(commit.committedAt)}
+                    </time>
+                  </Tooltip>
+                  <span className="history-commit-hash">
+                    <code>{commit.id.slice(0, 7)}</code>
+                    <IconButton
+                      aria-label="Copy commit hash"
+                      tooltip="Copy commit hash"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        copyText(api, commit.id, "Commit hash copied.");
+                      }}
+                    >
+                      <Copy size={13} />
+                    </IconButton>
+                  </span>
+                </div>
+              </ContextMenu.Trigger>
+              <ContextMenu.Content>
+                <ContextMenu.Item
+                  disabled={
+                    !branches ||
+                    (selectedIds.has(commit.id) ? mergeSelected : commit.parents.length > 1)
+                  }
+                  disabledReason={
+                    !branches
+                      ? "Branch information is unavailable."
+                      : (selectedIds.has(commit.id) ? mergeSelected : commit.parents.length > 1)
+                        ? "Merge commits cannot be cherry-picked."
+                        : undefined
+                  }
+                  onSelect={() => setCherryPickOpen(true)}
+                >
+                  Cherry-pick to…
+                </ContextMenu.Item>
+                <ContextMenu.Item
+                  onSelect={() => {
+                    setNewBranchStart(commit.id);
+                    setNewBranchOpen(true);
+                  }}
+                >
+                  New branch from this commit…
+                </ContextMenu.Item>
+                <ContextMenu.Separator />
+                <ContextMenu.Item onSelect={() => copyText(api, commit.id, "Commit hash copied.")}>
+                  Copy commit hash
+                </ContextMenu.Item>
+                <ContextMenu.Item onSelect={() => copyCommitMessage(commit.id)}>
+                  Copy message
+                </ContextMenu.Item>
+              </ContextMenu.Content>
+            </ContextMenu.Root>
+          );
+        }}
+      />
+      <div className="history-list-end" role="status">
+        {loadingMore ? (
+          <>
+            <Spinner label="Loading more commits" /> Loading…
+          </>
+        ) : hasMore ? null : commits.length ? (
+          "End of history"
+        ) : (
+          "No commits found."
+        )}
+      </div>
+    </section>
+  );
+
+  const selectedIndex = detail?.files.findIndex((file) => file.path === selectedFilePath) ?? -1;
+  const detailPane =
+    selectedIds.size > 1 ? (
+      <section className="history-multi-selection">
+        <div>
+          <strong>{selectedIds.size} commits selected</strong>
+          <span>Select an action for the selected commits.</span>
+        </div>
+        <div className="actions">
+          <Button
+            disabled={!branches || mergeSelected}
+            disabledReason={
+              !branches
+                ? "Branch information is unavailable."
+                : "Merge commits cannot be cherry-picked."
+            }
+            onClick={() => setCherryPickOpen(true)}
+          >
+            Cherry-pick to…
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() =>
+              copyText(
+                api,
+                selectedCommits.map((commit) => commit.id).join("\n"),
+                "Commit hashes copied.",
+              )
+            }
+          >
+            Copy hashes
+          </Button>
+        </div>
+      </section>
+    ) : !activeCommitId ? (
+      <EmptyState title="Select a commit to see its changes" />
+    ) : !activeCommit ? (
+      detailError ? (
+        <InlineAlert tone="error">{detailError}</InlineAlert>
+      ) : (
+        <div className="history-loading">
+          <Spinner label="Loading commit details" /> Loading commit…
+        </div>
+      )
+    ) : (
+      <section className="history-detail">
+        <header className="history-detail-header">
+          <div className="history-detail-title">
+            <h2>{detail?.commit.subject ?? activeCommit.subject}</h2>
+            <CommitRefs commit={detail?.commit ?? activeCommit} branches={branches} />
+          </div>
+          {detail && (
+            <div className="history-detail-meta">
+              <p>
+                {detail.message
+                  .split(/\r?\n/u)
+                  .slice(0, messageExpanded ? undefined : 6)
+                  .join("\n")}
+              </p>
+              {detail.message.split(/\r?\n/u).length > 6 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setMessageExpanded((value) => !value)}
+                >
+                  {messageExpanded ? "Show less" : "Show more"}
+                </Button>
+              )}
+              <div className="history-detail-authors">
+                <span>
+                  <Avatar name={detail.commit.authorName} email={detail.commit.authorEmail} />
+                  {detail.commit.authorName}
+                  <time title={formatCommitDateTooltip(detail.commit.authoredAt)}>
+                    {formatCommitDate(detail.commit.authoredAt)}
+                  </time>
+                </span>
+                {(detail.commit.committerName !== detail.commit.authorName ||
+                  detail.commit.committedAt !== detail.commit.authoredAt) && (
+                  <span>
+                    <Avatar
+                      name={detail.commit.committerName}
+                      email={detail.commit.committerEmail}
+                    />
+                    {detail.commit.committerName}
+                    <time title={formatCommitDateTooltip(detail.commit.committedAt)}>
+                      {formatCommitDate(detail.commit.committedAt)}
+                    </time>
+                  </span>
+                )}
+              </div>
+              <span className="history-full-hash">
+                <code>{detail.commit.id}</code>
+                <IconButton
+                  aria-label="Copy commit hash"
+                  tooltip="Copy commit hash"
+                  onClick={() => copyText(api, detail.commit.id, "Commit hash copied.")}
+                >
+                  <Copy size={14} />
+                </IconButton>
+              </span>
+              {detail.commit.parents.length > 0 && (
+                <div className="history-parents">
+                  <span>Parents</span>
+                  {detail.commit.parents.map((parent) => (
+                    <Button
+                      key={parent}
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        if (commits.some((commit) => commit.id === parent)) {
+                          selectOnlyCommit(parent);
+                          return;
+                        }
+                        void openHistory(
+                          api,
+                          { repository: params.repository, ref: parent, commit: parent },
+                          false,
+                        );
+                      }}
+                    >
+                      <code>{parent.slice(0, 7)}</code>
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </header>
+        {detailError && <InlineAlert tone="error">{detailError}</InlineAlert>}
+        {!detail && !detailError ? (
+          <div className="history-loading">
+            <Spinner label="Loading commit details" /> Loading commit…
+          </div>
+        ) : null}
+        {detail && (
+          <>
+            <Tabs
+              items={[
+                { value: "changes", label: "Changes", count: detail.files.length },
+                { value: "tree", label: "File tree" },
+              ]}
+              value={detailTab}
+              onValueChange={(value) => setDetailTab(value as DetailTab)}
+              label="Commit details"
+            />
+            {detailTab === "changes" ? (
+              <div className="history-changes-body" role="tabpanel" aria-label="Commit changes">
+                {detail.filesTruncated && (
+                  <InlineAlert tone="warning">The file list is limited by the Server.</InlineAlert>
+                )}
+                <SplitPane
+                  id={`history-files:${params.repository}`}
+                  orientation="horizontal"
+                  firstDefaultSize={30}
+                  firstMinSize={18}
+                  secondMinSize={25}
+                  className="history-file-split"
+                  first={
+                    <aside className="history-file-list">
+                      <input
+                        aria-label="Filter changed files"
+                        placeholder="Filter files"
+                        value={fileFilter}
+                        onChange={(event) => setFileFilter(event.target.value)}
+                      />
+                      <VirtualList
+                        items={filteredFiles}
+                        getItemKey={(file) => file.path}
+                        estimateSize={34}
+                        label="Changed files"
+                        renderItem={(file) => (
+                          <button
+                            className={`history-file-item${file.path === selectedFilePath ? " selected" : ""}`}
+                            data-testid="history-file"
+                            data-path={file.path}
+                            onClick={() => setSelectedFilePath(file.path)}
+                          >
+                            <span className={`status status-${file.status}`}>
+                              {FILE_STATUS[file.status]}
+                            </span>
+                            <span className="history-file-name" title={file.path.split("/").at(-1)}>
+                              {file.path.split("/").at(-1)}
+                            </span>
+                            <span className="history-file-directory">
+                              {file.path.split("/").slice(0, -1).join("/")}
+                            </span>
+                            <span className="history-file-count">
+                              +{file.additions ?? "—"} −{file.deletions ?? "—"}
+                            </span>
+                          </button>
+                        )}
+                      />
+                    </aside>
+                  }
+                  second={
+                    <section className="history-diff-panel">
+                      <header className="history-diff-header">
+                        <div className="history-diff-path">
+                          <strong>
+                            {selectedFile?.oldPath
+                              ? `${selectedFile.oldPath} → ${selectedFile.path}`
+                              : (selectedFile?.path ?? "Select a file")}
+                          </strong>
+                          {selectedFile && (
+                            <>
+                              <Badge>{selectedFile.status}</Badge>
+                              <span>
+                                +{selectedFile.additions ?? "—"} −{selectedFile.deletions ?? "—"}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <div className="actions">
+                          <Button
+                            size="sm"
+                            variant={diffMode === "unified" ? "default" : "ghost"}
+                            aria-pressed={diffMode === "unified"}
+                            onClick={() => setDiffMode("unified")}
+                          >
+                            Unified
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={diffMode === "split" ? "default" : "ghost"}
+                            aria-pressed={diffMode === "split"}
+                            onClick={() => setDiffMode("split")}
+                          >
+                            Split
+                          </Button>
+                          <IconButton
+                            aria-label="Previous file"
+                            tooltip="Previous file"
+                            disabled={selectedIndex <= 0}
+                            onClick={() => {
+                              const file = detail.files[selectedIndex - 1];
+                              if (file) setSelectedFilePath(file.path);
+                            }}
+                          >
+                            <ChevronDown className="rotate-180" size={14} />
+                          </IconButton>
+                          <IconButton
+                            aria-label="Next file"
+                            tooltip="Next file"
+                            disabled={selectedIndex < 0 || selectedIndex >= detail.files.length - 1}
+                            onClick={() => {
+                              const file = detail.files[selectedIndex + 1];
+                              if (file) setSelectedFilePath(file.path);
+                            }}
+                          >
+                            <ChevronDown size={14} />
+                          </IconButton>
+                          <Button
+                            size="sm"
+                            disabled={!selectedFile || selectedFile.status === "deleted"}
+                            onClick={async () => {
+                              if (!selectedFile) return;
+                              const file = {
+                                repository: params.repository,
+                                ref: detail.commit.id,
+                                path: selectedFile.path,
+                              };
+                              await api.workspace.openMainView(
+                                "file",
+                                file,
+                                await repositoryFileTabOptions(file, false),
+                              );
+                            }}
+                          >
+                            Open file
+                          </Button>
+                        </div>
+                      </header>
+                      {detail.commit.parents.length > 1 && (
+                        <div className="history-diff-base">
+                          Compared with first parent {detail.commit.parents[0]?.slice(0, 7)}
+                        </div>
+                      )}
+                      {diffError ? (
+                        <InlineAlert tone="error">{diffError}</InlineAlert>
+                      ) : !selectedFile ? (
+                        <EmptyState title="Select a changed file" />
+                      ) : !diff ? (
+                        <div className="history-loading">
+                          <Spinner label="Loading diff" /> Loading diff…
+                        </div>
+                      ) : diff.isBinary ? (
+                        <p className="history-diff-message">Binary file changes are not shown.</p>
+                      ) : diff.tooLarge ? (
+                        <p className="history-diff-message">This diff is too large to display.</p>
+                      ) : diffRows.length === 0 ? (
+                        <p className="history-diff-message">This file has no text changes.</p>
+                      ) : (
+                        <VirtualList
+                          items={diffRows}
+                          getItemKey={(_, index) => index}
+                          estimateSize={(index) => (diffRows[index]?.type === "hunk" ? 31 : 22)}
+                          label={`Diff for ${selectedFile.path}`}
+                          className={`history-diff-rows history-diff-${diffMode}`}
+                          renderItem={(row) => (
+                            <DiffRow
+                              row={row}
+                              oldHighlighted={oldHighlighted}
+                              newHighlighted={newHighlighted}
+                            />
+                          )}
+                        />
+                      )}
+                    </section>
+                  }
+                />
+              </div>
+            ) : (
+              <div className="history-tree-body" role="tabpanel" aria-label="Committed file tree">
+                <SplitPane
+                  id={`history-tree:${params.repository}`}
+                  orientation="horizontal"
+                  firstDefaultSize={28}
+                  firstMinSize={18}
+                  secondMinSize={25}
+                  className="history-file-split"
+                  first={
+                    <div className="history-tree" role="tree" aria-label="Files at this commit">
+                      {treeError && <InlineAlert tone="error">{treeError}</InlineAlert>}
+                      {treeLoading && !tree.has("") ? (
+                        <p className="history-tree-hint">Loading files…</p>
+                      ) : null}
+                      {tree.has("") && (
+                        <TreeLevel
+                          path=""
+                          depth={0}
+                          tree={tree}
+                          expanded={expandedDirectories}
+                          selectedPath={treePath}
+                          onToggle={toggleDirectory}
+                          onSelect={(path) => void selectTreeFile(path)}
+                        />
+                      )}
+                    </div>
+                  }
+                  second={
+                    <section className="history-tree-content">
+                      <header className="history-tree-content-head">
+                        <strong>{treePath || "Select a file"}</strong>
+                        <Button
+                          size="sm"
+                          disabled={!treePath || !treeBlob}
+                          onClick={() => void openTreeFile()}
+                        >
+                          Open in tab
+                        </Button>
+                      </header>
+                      {!treePath ? (
+                        <EmptyState title="Select a file to view its contents" />
+                      ) : treeError ? (
+                        <InlineAlert tone="error">{treeError}</InlineAlert>
+                      ) : !treeBlob ? (
+                        <div className="history-loading">
+                          <Spinner label="Loading file" /> Loading file…
+                        </div>
+                      ) : treeBlob.isBinary ? (
+                        <p className="history-diff-message">
+                          Binary file ({treeBlob.size} bytes); its contents are not shown.
+                        </p>
+                      ) : treeBlob.tooLarge ? (
+                        <p className="history-diff-message">
+                          This file is too large to show ({treeBlob.size} bytes).
+                        </p>
+                      ) : treeBlob.content === null ? (
+                        <p className="history-diff-message">No text content is available.</p>
+                      ) : (
+                        <CodeLines
+                          content={treeBlob.content}
+                          path={treePath}
+                          label={`${treePath} at ${detail.commit.id}`}
+                          className="file-lines"
+                        />
+                      )}
+                    </section>
+                  }
+                />
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    );
+
+  return (
+    <main className="history-page" aria-busy={loading || fetching}>
+      <header className="history-toolbar">
+        <div className="history-toolbar-main">
+          <RefPicker
+            aria-label="History reference"
+            groups={pickerGroups}
+            value={params.ref}
+            onValueChange={(ref) =>
+              setParams((current) => (current ? { repository: current.repository, ref } : current))
+            }
+            allowCommit
+          />
+          <span className="history-count">{commits.length} commits loaded</span>
+        </div>
+        <div className="actions">
+          <Button
+            size="sm"
+            onClick={() => {
+              const right = branches?.defaultBranch;
+              if (right)
+                void openCompare(
+                  api,
+                  { repository: params.repository, left: params.ref, right },
+                  false,
+                );
+            }}
+            disabled={!branches}
+          >
+            <GitCompareArrows size={15} /> Compare
+          </Button>
+          <IconButton
+            aria-label="Fetch"
+            tooltip={fetching ? "Fetching origin" : "Fetch origin"}
+            disabled={fetching}
+            onClick={() => void fetchAndRefresh()}
+          >
+            {fetching ? <Spinner label="Fetching" /> : <CloudDownload size={15} />}
+          </IconButton>
+          <IconButton
+            aria-label="Refresh history"
+            tooltip="Refresh history"
+            disabled={loading}
+            onClick={() => void refresh()}
+          >
+            {loading ? <Spinner label="Refreshing history" /> : <RotateCcw size={15} />}
+          </IconButton>
+        </div>
+      </header>
+      {error && (
+        <InlineAlert tone="error" onRetry={() => void refresh()}>
+          {error}
+        </InlineAlert>
+      )}
+      {moved && (
+        <InlineAlert tone="warning" title={`${params.ref} has moved.`}>
+          <Button size="sm" onClick={() => void refresh()}>
+            Reload
+          </Button>
+        </InlineAlert>
+      )}
+      <SplitPane
+        id={`history:${params.repository}`}
+        orientation="vertical"
+        firstDefaultSize={42}
+        firstMinSize={20}
+        secondMinSize={25}
+        className="history-main-split"
+        first={commitList}
+        second={detailPane}
+      />
+      {branches && newBranchOpen && (
+        <NewBranchDialog
+          api={api}
+          projectId={project.id}
+          repository={params.repository}
+          branches={branches}
+          open
+          initialStartPoint={newBranchStart || undefined}
+          fixedStartPoint={Boolean(newBranchStart)}
+          onClose={() => setNewBranchOpen(false)}
+          onSuccess={() => void refresh()}
+        />
+      )}
+      {branches && cherryPickOpen && (
+        <CherryPickDialog
+          api={api}
+          projectId={project.id}
+          repository={params.repository}
+          branches={branches}
+          commits={cherryPickCommits}
+          open
+          onClose={() => setCherryPickOpen(false)}
+          onSuccess={() => void refresh()}
+        />
+      )}
+    </main>
+  );
+}
+
+startView(({ api, project, request }) => (
+  <HistoryPage api={api} project={project} request={request} />
+));

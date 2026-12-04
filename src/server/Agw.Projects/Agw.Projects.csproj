@@ -4,6 +4,12 @@
     <PackageReference Include="Microsoft.Agents.AI" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.ClientFactory" />
+    <PackageReference Include="Grpc.Tools">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
     <ProjectReference Include="..\Agw.Agents.Contracts\Agw.Agents.Contracts.csproj" />
     <ProjectReference Include="..\Agw.Auth\Agw.Auth.csproj" />
     <ProjectReference Include="..\Agw.Data\Agw.Data.csproj" />
@@ -12,5 +18,14 @@
     <ProjectReference Include="..\Agw.Projects.Contracts\Agw.Projects.Contracts.csproj" />
     <ProjectReference Include="..\Agw.Skills.Contracts\Agw.Skills.Contracts.csproj" />
     <ProjectReference Include="..\Agw.Shared\Agw.Shared.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf
+      Include="Infrastructure/ExecutionTraces/Protos/**/*.proto"
+      ProtoRoot="Infrastructure/ExecutionTraces/Protos"
+      GrpcServices="None"
+    />
+    <Protobuf Update="Infrastructure/ExecutionTraces/Protos/jaeger/api_v3/query_service.proto" GrpcServices="Client" />
   </ItemGroup>
 </Project>

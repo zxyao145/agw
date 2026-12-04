@@ -24,6 +24,8 @@ public static class AgwMessageClassifier
     public const string HumanAuthorName = "human";
     public const string NodeIdKey = "nodeId";
     public const string NodePathKey = "nodePath";
+    public const string RoundKey = "round";
+    public const string ActiveMemberIdKey = "activeMemberId";
     public const string ChoiceIdKey = "choiceId";
     public const string ResultType = AgwMessageTypes.Result;
     public const string ResultFormatKey = "resultFormat";

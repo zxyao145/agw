@@ -2,7 +2,7 @@
 
 import { useQuery } from "@agw/components/query";
 import { apiGet, getApiErrorMessage } from "@agw/api";
-import { Badge, Button, DateTimePicker, Input, Label } from "@agw/components";
+import { Badge, Button, DateTimePicker, Input, Label, SearchableSelect } from "@agw/components";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agw/components";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@agw/components";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@agw/components";
@@ -74,6 +74,23 @@ function ExecutionTraceListContent({ variant = "page" }: ExecutionTraceListProps
   const [draftFilters, setDraftFilters] = useState(listState.filters);
   const focusRestoreAttempted = useRef(false);
   const query = useMemo(() => buildExecutionTraceQuery(listState), [listState]);
+
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: ({ signal }) => apiGet("/api/projects", { signal }),
+    enabled: !isDashboard,
+  });
+  const projectSelection = draftFilters.projectId || "all";
+  const projectOptions = useMemo(() => {
+    const options = [
+      { value: "all", title: "All projects" },
+      ...(projectsQuery.data ?? []).map((project) => ({ value: project.id, title: project.name })),
+    ];
+    if (!options.some((option) => option.value === projectSelection)) {
+      options.push({ value: projectSelection, title: projectSelection });
+    }
+    return options;
+  }, [projectSelection, projectsQuery.data]);
 
   const tracesQuery = useQuery({
     queryKey: ["execution-traces", query],
@@ -191,17 +208,23 @@ function ExecutionTraceListContent({ variant = "page" }: ExecutionTraceListProps
       {!isDashboard ? (
         <form className="space-y-4 border-b border-stone p-4 sm:p-5" onSubmit={submitFilters}>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="execution-trace-project-id">Project ID</Label>
-              <Input
-                id="execution-trace-project-id"
-                value={draftFilters.projectId}
-                onChange={(event) =>
-                  setDraftFilters((current) => ({ ...current, projectId: event.target.value }))
-                }
-                placeholder="Project UUID"
-              />
-            </div>
+            <SearchableSelect
+              id="execution-trace-project-id"
+              label="Project"
+              value={projectSelection}
+              options={projectOptions}
+              placeholder="All projects"
+              searchPlaceholder="Search projects"
+              clearable={false}
+              isLoading={projectsQuery.isPending}
+              errorMessage={projectsQuery.isError ? "Failed to load projects" : null}
+              onValueChange={(projectId) =>
+                setDraftFilters((current) => ({
+                  ...current,
+                  projectId: projectId === "all" ? "" : projectId,
+                }))
+              }
+            />
             <div className="space-y-1.5">
               <Label htmlFor="execution-trace-conversation-id">Conversation ID</Label>
               <Input

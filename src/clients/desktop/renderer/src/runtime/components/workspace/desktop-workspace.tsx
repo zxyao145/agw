@@ -35,7 +35,7 @@ import type { ExtensionHost } from "../../extensions/extension-host";
 import { useExtensionRuntime } from "../../extensions/extension-host-provider";
 import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-sampler";
 import type { HostOverlayTracker } from "../../extensions/host-overlay-tracker";
-import { BUILT_IN_VIEWS } from "../../extensions/workspace-ids";
+import { BUILT_IN_VIEWS, sidebarInstanceKey } from "../../extensions/workspace-ids";
 import type {
   WorkspaceEntry,
   WorkspaceRegistrySnapshot,
@@ -53,6 +53,7 @@ import {
 } from "../../extensions/workspace-tabs-store";
 import type { ChatSelection, DesktopChatActions } from "./chat-tab-panel";
 import { DesktopFloatingChat } from "./desktop-floating-chat";
+import { reloadExtensionView } from "./extension-view";
 import { LeftSidebar } from "./left-sidebar";
 import { MainWorkspace, type MainWorkspaceProps } from "./main-workspace";
 import { Ribbon } from "./ribbon";
@@ -593,6 +594,10 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
         activeMainViewId={activeMainViewId}
         unreadNotificationCount={unreadNotificationCount}
         onSelect={(entry) => runWorkspaceAction(props.host, entry, {})}
+        onReloadSidebarView={(viewId) => {
+          const view = registry.views.get(viewId);
+          if (view) void reloadExtensionView(props.host, view, sidebarInstanceKey(viewId));
+        }}
       />
       <ColResizeSplit>
         {sidebarVisible ? (

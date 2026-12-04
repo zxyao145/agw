@@ -881,7 +881,7 @@ public sealed partial class BackendArchitectureTests
         ["AgentflowBlockMember"] = "Agw.Agents",
         ["AgentflowEdge"] = "Agw.Agents",
         ["AgentflowNode"] = "Agw.Agents",
-        ["AgentflowTrace"] = "Agw.Agents",
+        ["ExecutionTrace"] = "Agw.Agents",
         ["AgentflowCheckpointRecord"] = "Agw.Agents",
         ["DurableExecutionEventRecord"] = "Agw.Agents",
         ["DurableExecutionSteerRecord"] = "Agw.Agents",

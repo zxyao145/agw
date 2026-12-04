@@ -325,8 +325,8 @@ public sealed class AgentflowTurnExecutor
                         yield return inputEvent.Message;
                         break;
 
-                    case AgentflowTodoEvent todoEvent:
-                        yield return todoEvent.Message;
+                    case AgentflowStatusEvent statusEvent:
+                        yield return statusEvent.Message;
                         break;
 
                     case ExecutorInvokedEvent invoke:
@@ -471,7 +471,7 @@ public sealed class AgentflowTurnExecutor
                                 externalRequest,
                                 request,
                                 handler,
-                                resources.TraceContext,
+                                _captureMessageContent,
                                 agentflowId,
                                 resources.Snapshot.RootRevision,
                                 scope.Telemetry.Supersteps,
@@ -655,7 +655,7 @@ public sealed class AgentflowTurnExecutor
         ExternalRequest externalRequest,
         InteractionRequest request,
         IInteractionHandler handler,
-        AgentflowExecutionTraceContext trace,
+        bool captureMessageContent,
         Guid agentflowId,
         int agentflowRevision,
         AgentflowSuperstepTracker? supersteps,
@@ -673,13 +673,12 @@ public sealed class AgentflowTurnExecutor
 
         using var activity = request is WorkflowGateInteraction gate
             ? AgentflowNodeExecutionActivity.StartHumanGate(
-                trace,
                 agentflowId,
                 agentflowRevision,
                 gate.Source.NodeId!,
                 gate.Source.NodeName,
-                GetHumanGateMessages(externalRequest),
-                supersteps?.EnsureSpan()?.Context
+                captureMessageContent ? GetHumanGateMessages(externalRequest) : null,
+                supersteps?.EnsureSpan()
             )
             : null;
         try

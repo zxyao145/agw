@@ -130,5 +130,5 @@ test("member output marks the active member", () => {
     message("member-2", { nodeId: "b", nodePath: "b/b.m1.manager" }, "two"),
   );
 
-  assert.equal(state.activeMemberIdByNodeId.b, "m1");
+  assert.equal(state.activeMemberByNodeId.b?.memberId, "m1");
 });

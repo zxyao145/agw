@@ -1,0 +1,38 @@
+// Copyright (c) 2021 The Jaeger Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package jaeger.api_v3;
+
+import "google/protobuf/timestamp.proto";
+import "opentelemetry/proto/trace/v1/trace.proto";
+
+option csharp_namespace = "Agw.Projects.Infrastructure.ExecutionTraces.JaegerQueryService";
+
+// Source: jaegertracing/jaeger-idl@4f6fc86c5b9e20e15f82a8f9c0033563c20ec445/proto/api_v3/query_service.proto.
+// 此定义沿用 Jaeger v2.23.0 IDL 中 GetTrace 的请求字段和 RPC 格式。
+option go_package = "api_v3";
+option java_package = "io.jaegertracing.api_v3";
+
+message GetTraceRequest {
+  string trace_id = 1;
+  google.protobuf.Timestamp start_time = 2;
+  google.protobuf.Timestamp end_time = 3;
+  bool raw_traces = 4;
+}
+
+service QueryService {
+  rpc GetTrace(GetTraceRequest) returns (stream opentelemetry.proto.trace.v1.TracesData);
+}

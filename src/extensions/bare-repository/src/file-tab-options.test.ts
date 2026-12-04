@@ -4,7 +4,7 @@ import { workspaceOpenOptions } from "@agw/extension-sdk/workspace-params";
 import { repositoryFileTabOptions } from "./file-tab-options";
 
 test("RepositoryFileTabOptions_OrdinaryFile_UsesBaseNameAndRequestedPreview", async () => {
-  const file = { repository: "example", branch: "feature/topic", path: "docs/guide.md" };
+  const file = { repository: "example", ref: "feature/topic", path: "docs/guide.md" };
   const preview = await repositoryFileTabOptions(file, true);
   const pinned = await repositoryFileTabOptions(file, false);
 
@@ -18,7 +18,7 @@ test("RepositoryFileTabOptions_LongPaths_ReturnsDistinctBoundedKeysAndReadableTi
   const namePrefix = "guide-" + "a".repeat(92);
   const first = {
     repository: "example",
-    branch: "feature/topic",
+    ref: "feature/topic",
     path: `${folder}/${folder}/${namePrefix}👩‍🔬-first.md`,
   };
   const second = { ...first, path: first.path.replace("-first.md", "-second.md") };
@@ -35,8 +35,8 @@ test("RepositoryFileTabOptions_LongPaths_ReturnsDistinctBoundedKeysAndReadableTi
 });
 
 test("RepositoryFileTabOptions_SlashesInBranchesAndPaths_PreservesPartBoundaries", async () => {
-  const first = { repository: "example", branch: "feature", path: "topic/guide.md" };
-  const second = { repository: "example", branch: "feature/topic", path: "guide.md" };
+  const first = { repository: "example", ref: "feature", path: "topic/guide.md" };
+  const second = { repository: "example", ref: "feature/topic", path: "guide.md" };
 
   assert.notEqual(
     (await repositoryFileTabOptions(first, false)).key,

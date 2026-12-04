@@ -51,6 +51,24 @@ jobs:
       - name: Test Server images
         if: matrix.suite == 'components'
         run: pnpm --filter @agw/chat test:server-images
+      - name: Start services for execution trace tests
+        if: matrix.suite == 'other-e2e'
+        working-directory: .
+        run: |
+          docker run --rm -d --name agw-web-tempo \
+            -p 127.0.0.1:3200:3200 -p 127.0.0.1:4327:4317 -p 127.0.0.1:4328:4318 \
+            --tmpfs /var/tempo:mode=1777 \
+            -v "$PWD/.github/workflows/e2e/tempo.yaml:/etc/tempo.yaml:ro" \
+            grafana/tempo:3.1.1 -target=all -config.file=/etc/tempo.yaml
+          curl --fail --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:3200/ready
+          docker run --rm -d --name agw-web-jaeger --network host \
+            cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+          docker run --rm -d --name agw-web-ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.4
+          curl --fail --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:16686/
+          curl --fail --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:11434/api/tags
+          docker exec agw-web-ollama ollama pull qwen3:0.6b
+          mkdir -p src/clients/web/.scratch
+          cp .github/workflows/e2e/execution-trace-services.json src/clients/web/.scratch/
       - name: Test Web end to end
         id: web-e2e
         if: matrix.suite != 'components'

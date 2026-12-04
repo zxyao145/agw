@@ -13,6 +13,7 @@ using Agw.Host.Data;
 using Agw.Host.Runtime;
 using Agw.Infrastructure;
 using Agw.Infrastructure.Data;
+using Agw.Infrastructure.ExecutionTraces;
 using Agw.Integrations.Extensions;
 using Agw.Jobs;
 using Agw.Notifications;
@@ -141,8 +142,7 @@ internal sealed class ModuleCompositionTestHost : IAsyncDisposable
                 configuration,
                 new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                     AddExecutionTransport: addExecutionTransport,
-                    AddDistributedWorker: false,
-                    AddTraceCollector: false
+                    AddDistributedWorker: false
                 )
             )
             .AddFiles(configuration)
@@ -156,6 +156,7 @@ internal sealed class ModuleCompositionTestHost : IAsyncDisposable
             .AddProviders(configuration)
             .AddSkills(configuration)
             .AddProjects(configuration)
+            .AddDatabaseExecutionTraceReader()
             .AddAuth()
             .AddSettings()
             .AddSetup(configuration)

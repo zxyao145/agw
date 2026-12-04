@@ -92,6 +92,37 @@ public class AgentflowTraceAppServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ListAsync_WhenLegacyRowsAndExecutionSpansExist_ReturnsOnlyLegacyRows()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var dbContext = await BuildDbContextAsync(cancellationToken);
+        await SeedTracesAsync(
+            dbContext,
+            [
+                new ExecutionTrace
+                {
+                    Id = Guid.CreateVersion7(),
+                    ProjectId = Guid.CreateVersion7(),
+                    TraceId = "00112233445566778899aabbccddeeff",
+                    SpanId = "0011223344556677",
+                    Name = "Turn",
+                    StartTimeUtc = new DateTimeOffset(2026, 7, 13, 0, 0, 0, TimeSpan.Zero),
+                },
+            ],
+            cancellationToken
+        );
+
+        var service = new AgentflowTraceAppService(dbContext);
+        var result = await service.ListAsync(
+            new AgentflowTraceQuery { PageIndex = 1, PageSize = 10 },
+            cancellationToken
+        );
+
+        Assert.Empty(result.Items);
+        Assert.Equal(0, result.Total);
+    }
+
+    [Fact]
     public async Task ListAsync_ByAgentflowId_ReturnsOnlyMatchingTraces()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -261,7 +292,7 @@ public class AgentflowTraceAppServiceTests : IDisposable
             durationMilliseconds: 1234L,
             status: AgentflowNodeExecutionStatus.Succeeded,
             error: null,
-            extra: new AgentflowTraceExtra { AgentflowRevision = 3 },
+            extra: new ExecutionTraceExtraData { AgentflowRevision = 3, LegacyTaskId = Guid.CreateVersion7() },
             startTimeUtc: new DateTimeOffset(2026, 7, 13, 0, 0, 0, TimeSpan.Zero)
         );
         await using var dbContext = await BuildDbContextAsync(cancellationToken);
@@ -277,19 +308,19 @@ public class AgentflowTraceAppServiceTests : IDisposable
         Assert.Equal(trace.Id, dto.Id);
         Assert.Equal(trace.StartTimeUtc, dto.StartTimeUtc);
         Assert.Equal(trace.ProjectId, dto.ProjectId);
-        Assert.Equal(trace.ContextId, dto.ContextId);
-        Assert.Equal(trace.TaskId, dto.TaskId);
-        Assert.Equal(trace.AgentflowId, dto.AgentflowId);
+        Assert.Equal(trace.LegacyContextId, dto.ContextId);
+        Assert.Equal(trace.Extra.LegacyTaskId!.Value, dto.TaskId);
+        Assert.Equal(trace.AgentflowId!.Value, dto.AgentflowId);
         Assert.Equal(trace.NodeId, dto.NodeId);
         Assert.Equal(trace.NodeName, dto.NodeName);
-        Assert.Equal(trace.NodeKind, dto.NodeKind);
+        Assert.Equal(trace.NodeKind!.Value, dto.NodeKind);
         Assert.Equal(trace.AgentId, dto.AgentId);
         Assert.Equal(trace.AgentName, dto.AgentName);
-        Assert.Equal(trace.Input, dto.Input);
-        Assert.Equal(trace.DurationMilliseconds, dto.DurationMilliseconds);
-        Assert.Equal(trace.Status, dto.Status);
+        Assert.Equal(trace.Input!, dto.Input);
+        Assert.Equal(trace.DurationMilliseconds!.Value, dto.DurationMilliseconds);
+        Assert.Equal(trace.Status!.Value, dto.Status);
         Assert.Equal(trace.Error, dto.Error);
-        Assert.Equal(trace.Extra, dto.Extra);
+        Assert.Equal(trace.Extra.AgentflowRevision, dto.Extra.AgentflowRevision);
     }
 
     [Theory]
@@ -347,7 +378,7 @@ public class AgentflowTraceAppServiceTests : IDisposable
 
     private static Task SeedTracesAsync(
         AgwDbContext dbContext,
-        IReadOnlyCollection<AgentflowTrace> traces,
+        IReadOnlyCollection<ExecutionTrace> traces,
         CancellationToken cancellationToken
     )
     {
@@ -363,11 +394,11 @@ public class AgentflowTraceAppServiceTests : IDisposable
                     CreateTime = TimeProvider.System.GetUtcNow(),
                 })
         );
-        dbContext.AgentflowNodeExecutionTraces.AddRange(traces);
+        dbContext.Traces.AddRange(traces);
         return dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    private static AgentflowTrace BuildTrace(
+    private static ExecutionTrace BuildTrace(
         Guid projectId,
         string contextId = "ctx-default",
         Guid? agentflowId = null,
@@ -380,17 +411,16 @@ public class AgentflowTraceAppServiceTests : IDisposable
         long durationMilliseconds = 100L,
         AgentflowNodeExecutionStatus status = AgentflowNodeExecutionStatus.Succeeded,
         string? error = null,
-        AgentflowTraceExtra? extra = null,
+        ExecutionTraceExtraData? extra = null,
         DateTimeOffset? startTimeUtc = null
     )
     {
-        return new AgentflowTrace
+        return new ExecutionTrace
         {
             Id = Guid.CreateVersion7(),
             StartTimeUtc = startTimeUtc ?? TimeProvider.System.GetUtcNow(),
             ProjectId = projectId,
-            ContextId = contextId,
-            TaskId = Guid.CreateVersion7(),
+            LegacyContextId = contextId,
             AgentflowId = agentflowId ?? Guid.CreateVersion7(),
             NodeId = nodeId,
             NodeName = nodeName,
@@ -401,7 +431,7 @@ public class AgentflowTraceAppServiceTests : IDisposable
             DurationMilliseconds = durationMilliseconds,
             Status = status,
             Error = error,
-            Extra = extra ?? new AgentflowTraceExtra(),
+            Extra = extra ?? new ExecutionTraceExtraData { LegacyTaskId = Guid.CreateVersion7() },
         };
     }
 }

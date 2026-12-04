@@ -1,5 +1,12 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Infrastructure.Data;
+using Agw.Projects.Application.Persistence;
+using Agw.Projects.Tests;
 using Agw.Shared.Configuration;
+using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Tests;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -296,6 +303,242 @@ public sealed class InitialMigrationTests
         }
     }
 
+    [Fact]
+    public async Task MigrateAsync_Sqlite_TraceMigrationPreservesLegacyRows()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(token);
+        var options = new DbContextOptionsBuilder<AgwDbContext>()
+            .UseSqlite(
+                connection,
+                migrations => migrations.MigrationsAssembly(AgwDbContextOptionsConfigurator.SqliteMigrationsAssembly)
+            )
+            .UseSnakeCaseNamingConvention()
+            .Options;
+        await using var dbContext = new AgwDbContext(options);
+
+        await VerifyTraceMigrationPreservesLegacyRowsAsync(dbContext, token);
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    public async Task MigrateAsync_Postgres_TraceMigrationPreservesLegacyRows()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var admin = new NpgsqlConnectionStringBuilder(IsolatedTestConnections.Postgres) { Pooling = false };
+        var database = $"agw_trace_migration_{Guid.NewGuid():N}";
+        await using var connection = new NpgsqlConnection(admin.ConnectionString);
+        await connection.OpenAsync(token);
+        await using var create = new NpgsqlCommand($"CREATE DATABASE \"{database}\"", connection);
+        await create.ExecuteNonQueryAsync(token);
+        try
+        {
+            var target = new NpgsqlConnectionStringBuilder(admin.ConnectionString) { Database = database };
+            var options = new DbContextOptionsBuilder<AgwDbContext>();
+            AgwDbContextOptionsConfigurator.Configure(options, DatabaseProvider.Postgres, target.ConnectionString);
+            await using var dbContext = new AgwDbContext(options.Options);
+
+            await VerifyTraceMigrationPreservesLegacyRowsAsync(dbContext, token);
+        }
+        finally
+        {
+            await using var drop = new NpgsqlCommand($"DROP DATABASE \"{database}\" WITH (FORCE)", connection);
+            await drop.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
+    private static async Task VerifyTraceMigrationPreservesLegacyRowsAsync(
+        AgwDbContext dbContext,
+        CancellationToken token
+    )
+    {
+        var previous = dbContext
+            .Database.GetMigrations()
+            .Single(name => name.EndsWith("_AddProjectConversationTurnTraceParent", StringComparison.Ordinal));
+        await dbContext.GetService<IMigrator>().MigrateAsync(previous, token);
+
+        var projectId = Guid.CreateVersion7();
+        var conversationId = Guid.CreateVersion7();
+        var matchedTraceId = Guid.CreateVersion7();
+        var unmatchedTraceId = Guid.CreateVersion7();
+        var matchedTaskId = Guid.CreateVersion7();
+        var unmatchedTaskId = Guid.CreateVersion7();
+        var agentflowId = Guid.CreateVersion7();
+        var timestamp = new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero);
+        const string ownerUserId = "owner";
+        using var user = UserInfoUtil.Push(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, ownerUserId)], "test"))
+        );
+        dbContext.Projects.Add(
+            new()
+            {
+                Id = projectId,
+                Name = "Trace migration project",
+                CreateBy = ownerUserId,
+            }
+        );
+        await dbContext.SaveChangesAsync(token);
+
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $$"""
+            INSERT INTO project_conversation (id, project_id, context_id, create_by, create_time)
+            VALUES ({{conversationId}}, {{projectId}}, 'matched-context', 'owner', {{timestamp}});
+            """,
+            token
+        );
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $$"""
+            INSERT INTO agentflow_trace (id, start_time_utc, project_id, context_id, task_id, agentflow_id, extra,
+                node_id, node_name, node_kind, input, duration_milliseconds, status)
+            VALUES ({{matchedTraceId}}, {{timestamp}}, {{projectId}}, 'matched-context', {{matchedTaskId}}, {{agentflowId}},
+                '{"agentflowRevision":3,"retained":"value"}', 'node-matched', 'Matched node', 'Agent', 'input', 123, 1);
+            """,
+            token
+        );
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $$"""
+            INSERT INTO agentflow_trace (id, start_time_utc, project_id, context_id, task_id, agentflow_id, extra,
+                node_id, node_name, node_kind, input, duration_milliseconds, status)
+            VALUES ({{unmatchedTraceId}}, {{timestamp}}, {{projectId}}, 'unmatched-context', {{unmatchedTaskId}}, {{agentflowId}},
+                '{"agentflowRevision":4}', 'node-unmatched', 'Unmatched node', 'Input', 'input', 456, 0);
+            """,
+            token
+        );
+
+        await dbContext.Database.MigrateAsync(token);
+
+        var traces = await dbContext.Traces.IgnoreQueryFilters().OrderBy(trace => trace.Id).ToListAsync(token);
+        Assert.Equal(2, traces.Count);
+        var matched = Assert.Single(traces, trace => trace.Id == matchedTraceId);
+        var unmatched = Assert.Single(traces, trace => trace.Id == unmatchedTraceId);
+        Assert.Equal(conversationId, matched.ConversationId);
+        Assert.Null(unmatched.ConversationId);
+        Assert.Null(matched.TurnId);
+        Assert.Null(matched.TraceId);
+        Assert.Null(matched.SpanId);
+        Assert.Equal("matched-context", matched.LegacyContextId);
+        Assert.Equal("unmatched-context", unmatched.LegacyContextId);
+        Assert.Equal(matchedTaskId, matched.Extra.LegacyTaskId!.Value);
+        Assert.Equal(unmatchedTaskId, unmatched.Extra.LegacyTaskId!.Value);
+        Assert.Equal(3, matched.Extra.AgentflowRevision);
+        Assert.Equal(AgentflowNodeKind.Agent, matched.NodeKind!.Value);
+        Assert.Equal(123L, matched.DurationMilliseconds!.Value);
+        Assert.Equal(AgentflowNodeExecutionStatus.Failed, matched.Status!.Value);
+
+        var extra = await dbContext
+            .Database.SqlQuery<string>($"SELECT extra AS \"Value\" FROM trace WHERE id = {matchedTraceId}")
+            .SingleAsync(token);
+        using var extraDocument = JsonDocument.Parse(extra);
+        Assert.Equal("value", extraDocument.RootElement.GetProperty("retained").GetString());
+
+        if (dbContext.Database.IsSqlite())
+        {
+            var sqliteConnection = Assert.IsType<SqliteConnection>(dbContext.Database.GetDbConnection());
+            Assert.True(await TableExistsAsync(sqliteConnection, "trace", token));
+            Assert.False(await TableExistsAsync(sqliteConnection, "agentflow_trace", token));
+            Assert.False(await ColumnExistsAsync(sqliteConnection, "trace", "task_id", token));
+            Assert.False(await ColumnExistsAsync(sqliteConnection, "trace", "context_id", token));
+            await using var foreignKeys = sqliteConnection.CreateCommand();
+            foreignKeys.CommandText = "SELECT COUNT(*) FROM pragma_foreign_key_list('trace');";
+            Assert.Equal(0, Convert.ToInt32(await foreignKeys.ExecuteScalarAsync(token)));
+            Assert.True(
+                await IndexHasColumnsAsync(
+                    sqliteConnection,
+                    "trace",
+                    "ix_trace_trace_id_span_id",
+                    ["trace_id", "span_id"],
+                    token
+                )
+            );
+            Assert.True(
+                await IndexHasColumnsAsync(
+                    sqliteConnection,
+                    "trace",
+                    "ix_trace_project_id_conversation_id",
+                    ["project_id", "conversation_id"],
+                    token,
+                    unique: false
+                )
+            );
+        }
+        else
+        {
+            Assert.Equal(
+                1,
+                await dbContext
+                    .Database.SqlQuery<int>(
+                        $"SELECT COUNT(*) AS \"Value\" FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'trace'"
+                    )
+                    .SingleAsync(token)
+            );
+            Assert.Equal(
+                0,
+                await dbContext
+                    .Database.SqlQuery<int>(
+                        $"SELECT COUNT(*) AS \"Value\" FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'agentflow_trace'"
+                    )
+                    .SingleAsync(token)
+            );
+            Assert.Equal(
+                0,
+                await dbContext
+                    .Database.SqlQuery<int>(
+                        $"SELECT COUNT(*) AS \"Value\" FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'trace' AND column_name IN ('task_id', 'context_id')"
+                    )
+                    .SingleAsync(token)
+            );
+            Assert.Equal(
+                0,
+                await dbContext
+                    .Database.SqlQuery<int>(
+                        $"SELECT COUNT(*) AS \"Value\" FROM information_schema.table_constraints WHERE table_schema = current_schema() AND table_name = 'trace' AND constraint_type = 'FOREIGN KEY'"
+                    )
+                    .SingleAsync(token)
+            );
+            var indexes = await dbContext
+                .Database.SqlQuery<string>(
+                    $"""
+                    SELECT indexdef AS "Value" FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'trace'
+                    """
+                )
+                .ToListAsync(token);
+            Assert.Contains(
+                indexes,
+                index =>
+                    index.StartsWith("CREATE UNIQUE INDEX ix_trace_trace_id_span_id ", StringComparison.Ordinal)
+                    && index.EndsWith("(trace_id, span_id)", StringComparison.Ordinal)
+            );
+            Assert.Contains(
+                indexes,
+                index =>
+                    index.StartsWith("CREATE INDEX ix_trace_project_id_conversation_id ", StringComparison.Ordinal)
+                    && index.EndsWith("(project_id, conversation_id)", StringComparison.Ordinal)
+            );
+        }
+
+        var legacyTraces = new AgentflowTraceAppService(dbContext);
+        var query = new AgentflowTraceQuery { ProjectId = projectId };
+        var allNodes = await legacyTraces.ListAsync(query, token);
+        Assert.Equal(2, allNodes.Total);
+        Assert.Contains(
+            allNodes.Items,
+            node => node.Id == matchedTraceId && node.TaskId == matchedTaskId && node.ContextId == "matched-context"
+        );
+        Assert.Contains(
+            allNodes.Items,
+            node =>
+                node.Id == unmatchedTraceId && node.TaskId == unmatchedTaskId && node.ContextId == "unmatched-context"
+        );
+
+        var cleanup = TestProjectPersistence.CreateDeletionCoordinator(dbContext);
+        var target = new ProjectConversationDeletionTarget(projectId, conversationId, "matched-context", ownerUserId);
+        Assert.True(await cleanup.ClearConversationRecordsAsync(target, token));
+        var remaining = await legacyTraces.ListAsync(query, token);
+        Assert.Equal(unmatchedTraceId, Assert.Single(remaining.Items).Id);
+        Assert.True(await cleanup.DeleteProjectAsync(new ProjectDeletionTarget(projectId, ownerUserId), token));
+        Assert.False(await dbContext.Traces.IgnoreQueryFilters().AnyAsync(token));
+    }
+
     private static async Task VerifyAgentflowRevisionUpgradeAsync(AgwDbContext dbContext, CancellationToken token)
     {
         var previous = dbContext
@@ -339,7 +582,7 @@ public sealed class InitialMigrationTests
         Assert.False(await dbContext.AgentflowNodes.IgnoreQueryFilters().AnyAsync(token));
         Assert.False(await dbContext.AgentflowEdges.IgnoreQueryFilters().AnyAsync(token));
         Assert.False(await dbContext.AgentflowCheckpoints.IgnoreQueryFilters().AnyAsync(token));
-        Assert.False(await dbContext.AgentflowNodeExecutionTraces.IgnoreQueryFilters().AnyAsync(token));
+        Assert.False(await dbContext.Traces.IgnoreQueryFilters().AnyAsync(token));
         var extra = await dbContext
             .Database.SqlQuery<string>($"SELECT extra AS \"Value\" FROM project_conversation_turn WHERE id = {turn}")
             .SingleAsync(token);
@@ -417,7 +660,8 @@ public sealed class InitialMigrationTests
         string tableName,
         string indexName,
         IReadOnlyList<string> expectedColumns,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool unique = true
     )
     {
         await using var command = connection.CreateCommand();
@@ -431,7 +675,7 @@ public sealed class InitialMigrationTests
         }
 
         return actualColumns.SequenceEqual(expectedColumns, StringComparer.Ordinal)
-            && await IndexIsUniqueAsync(connection, tableName, indexName, cancellationToken);
+            && await IndexIsUniqueAsync(connection, tableName, indexName, cancellationToken) == unique;
     }
 
     private static async Task<bool> ColumnIsNotNullAsync(

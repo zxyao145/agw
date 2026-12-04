@@ -68,7 +68,6 @@ export function DesktopExtensionSettingsPage() {
               priority: "default",
             }}
             openRequest={undefined}
-            showHeader={false}
           />
         </div>
       )}

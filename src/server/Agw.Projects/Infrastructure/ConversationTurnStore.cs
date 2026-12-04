@@ -7,6 +7,7 @@ using Agw.Projects.Application.Persistence;
 using Agw.Projects.Contracts.History;
 using Agw.Projects.Domain.Behaviors;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
@@ -245,7 +246,7 @@ public sealed class ConversationTurnStore : IConversationTurnStore
         await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task FinishAsync(
+    public async Task<ConversationTurnFinishTrace?> FinishAsync(
         Guid turnId,
         ConversationTurnStatus status,
         int stepCount,
@@ -254,7 +255,7 @@ public sealed class ConversationTurnStore : IConversationTurnStore
         CancellationToken cancellationToken
     )
     {
-        var turn = await LoadAsync(turnId, cancellationToken).ConfigureAwait(false);
+        var turn = await LoadAsync(turnId, cancellationToken, includeConversation: true).ConfigureAwait(false);
         var lastSequence = await _dbContext
             .ProjectConversationChatHistories.Where(history => history.TurnId == turnId)
             .MaxAsync(history => history.ConversationSequence, cancellationToken)
@@ -268,9 +269,25 @@ public sealed class ConversationTurnStore : IConversationTurnStore
             lastSequence
         );
         if (!finished)
-            return;
+            return null;
         await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        ConversationTurnActivities.RecordFinished(turn);
+        return turn.TraceParent is { } parent && turn.ProjectConversation is { CreateBy: { } ownerUserId } conversation
+            ? new ConversationTurnFinishTrace
+            {
+                Identity = new ExecutionTraceActivityIdentity
+                {
+                    ProjectId = conversation.ProjectId,
+                    ConversationId = conversation.Id,
+                    TurnId = turn.Id,
+                    Generation = conversation.Generation,
+                    OwnerUserId = ownerUserId,
+                },
+                TraceParent = parent,
+                Status = (ConversationTurnStatus)turn.Status,
+                StepCount = turn.StepCount,
+                ErrorCode = turn.ErrorCode,
+            }
+            : null;
     }
 
     public async Task SettleUsageAsync(Guid turnId, CancellationToken cancellationToken)
@@ -327,11 +344,18 @@ public sealed class ConversationTurnStore : IConversationTurnStore
         );
     }
 
-    private async Task<ProjectConversationTurn> LoadAsync(Guid turnId, CancellationToken cancellationToken) =>
-        await _dbContext
-            .ProjectConversationTurns.SingleOrDefaultAsync(turn => turn.Id == turnId, cancellationToken)
-            .ConfigureAwait(false)
-        ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+    private async Task<ProjectConversationTurn> LoadAsync(
+        Guid turnId,
+        CancellationToken cancellationToken,
+        bool includeConversation = false
+    )
+    {
+        IQueryable<ProjectConversationTurn> query = _dbContext.ProjectConversationTurns;
+        if (includeConversation)
+            query = query.Include(turn => turn.ProjectConversation);
+        return await query.SingleOrDefaultAsync(turn => turn.Id == turnId, cancellationToken).ConfigureAwait(false)
+            ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+    }
 
     private static Expression<Func<ProjectConversationTurn, bool>> CreateSincePredicate(
         IReadOnlyCollection<ConversationTurnMark> marks,

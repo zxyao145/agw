@@ -149,8 +149,9 @@ function ChatAgentflowNodeList({
             node={node}
             status={status}
             title={getNodeTitle(node, agents, agentflows)}
+            round={node.kind === "groupChatBlock" ? run.roundByNodeId[node.nodeId] : undefined}
             activeMemberId={
-              status === "running" ? run.activeMemberIdByNodeId[node.nodeId] : undefined
+              status === "running" ? run.activeMemberByNodeId[node.nodeId]?.memberId : undefined
             }
           />
         ))}
@@ -163,10 +164,17 @@ type ChatAgentflowNodeRowProps = {
   node: AgentflowNode;
   status: NodeStatus;
   title: string;
+  round?: number;
   activeMemberId?: string;
 };
 
-function ChatAgentflowNodeRow({ node, status, title, activeMemberId }: ChatAgentflowNodeRowProps) {
+function ChatAgentflowNodeRow({
+  node,
+  status,
+  title,
+  round,
+  activeMemberId,
+}: ChatAgentflowNodeRowProps) {
   const label = AGENTFLOW_NODE_LABELS[node.kind];
   const { Icon, label: statusLabel, color } = statusDisplay[status ?? "notStarted"];
   const highlighted = status === "running" || status === "waiting";
@@ -195,6 +203,11 @@ function ChatAgentflowNodeRow({ node, status, title, activeMemberId }: ChatAgent
           </div>
           {title !== label && <div className="truncate text-xs text-muted-foreground">{label}</div>}
         </div>
+        {highlighted && typeof round === "number" && (
+          <span className="ml-auto shrink-0 self-center whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+            Round {round}
+          </span>
+        )}
       </div>
       <ChatAgentflowNodeMembers node={node} activeMemberId={activeMemberId} />
     </li>

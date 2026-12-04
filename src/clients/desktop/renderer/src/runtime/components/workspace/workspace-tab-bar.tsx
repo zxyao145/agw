@@ -35,6 +35,8 @@ export type WorkspaceTabView = {
   icon: WorkspaceIcon;
   status: ExecutionStatus | null;
   unsaved: boolean;
+  /** 已注册的 extension 视图可以重新加载。A registered extension view can be reloaded. */
+  reloadable: boolean;
 };
 
 export type TabDescribeContext = {
@@ -77,7 +79,7 @@ function groupFilesByName(tabs: readonly WorkspaceTab[]): Map<string, FileTab[]>
 }
 
 type TabLabel = Pick<WorkspaceTabView, "title" | "tooltip" | "icon"> &
-  Partial<Pick<WorkspaceTabView, "description" | "status">>;
+  Partial<Pick<WorkspaceTabView, "description" | "status" | "reloadable">>;
 
 function describeChat(tab: ChatTab, context: TabDescribeContext): TabLabel {
   const title = tab.conversationId === null ? "New conversation" : (tab.title ?? "Conversation");
@@ -129,6 +131,7 @@ function describeTab(
         title,
         tooltip: registration?.extensionName ? `${title} · ${registration.extensionName}` : title,
         icon: registration?.icon ?? { kind: "lucide", name: "Puzzle" },
+        reloadable: registration !== undefined,
       };
     }
   }
@@ -141,6 +144,7 @@ export function describeTabs(group: TabGroup, context: TabDescribeContext): Work
     tab,
     description: null,
     status: null,
+    reloadable: false,
     unsaved: context.unsavedTabIds.has(tab.id),
     ...describeTab(tab, context, filesByName),
   }));
@@ -154,6 +158,8 @@ type WorkspaceTabBarProps = {
   onClose(tabIds: readonly string[]): void;
   onMove(tabId: string, index: number): void;
   onNewConversation(): void;
+  /** extension 标签页菜单中的 "Reload view"。"Reload view" in an extension tab's menu. */
+  onReloadView(tabId: string): void;
 };
 
 function useTabFocus({ tabs, activeTabId, onActivate, onClose }: WorkspaceTabBarProps) {
@@ -300,6 +306,12 @@ function WorkspaceTabMenu({ bar, view, index }: Pick<TabItemProps, "bar" | "view
       {tab.preview ? (
         <>
           <ContextMenuItem onSelect={() => bar.onPin(tab.id)}>Keep Open</ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      ) : null}
+      {view.reloadable ? (
+        <>
+          <ContextMenuItem onSelect={() => bar.onReloadView(tab.id)}>Reload view</ContextMenuItem>
           <ContextMenuSeparator />
         </>
       ) : null}

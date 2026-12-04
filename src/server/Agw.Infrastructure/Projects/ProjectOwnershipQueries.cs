@@ -21,14 +21,21 @@ internal static class ProjectOwnershipQueries
                 )
             );
 
-    public static async Task<bool> LockOwnedProjectAsync(
+    public static Task<bool> LockOwnedProjectAsync(
         this AgwDbContext dbContext,
         Guid projectId,
         string ownerUserId,
         CancellationToken cancellationToken
+    ) => dbContext.Projects.LockOwnedProjectAsync(projectId, ownerUserId, cancellationToken);
+
+    public static async Task<bool> LockOwnedProjectAsync(
+        this IQueryable<Project> projects,
+        Guid projectId,
+        string ownerUserId,
+        CancellationToken cancellationToken
     ) =>
-        await dbContext
-            .Projects.Where(project => project.Id == projectId && project.CreateBy == ownerUserId)
+        await projects
+            .Where(project => project.Id == projectId && project.CreateBy == ownerUserId)
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(project => project.UpdateTime, project => project.UpdateTime),
                 cancellationToken

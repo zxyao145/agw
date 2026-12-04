@@ -6,12 +6,12 @@ namespace Agw.Files.Application.Files;
 
 public sealed class RepositoryWorkspaceAppService
 {
-    private readonly IAgwFileSystemResolver _resolver;
+    private readonly RepositoryRootResolver _resolver;
     private readonly IRepositoryWorkspace _workspace;
     private readonly TimeProvider _time;
 
     public RepositoryWorkspaceAppService(
-        IAgwFileSystemResolver resolver,
+        RepositoryRootResolver resolver,
         IRepositoryWorkspace workspace,
         TimeProvider time
     )
@@ -22,7 +22,7 @@ public sealed class RepositoryWorkspaceAppService
     }
 
     public async Task<RepositoryWorkspaceState> ReadAsync(Guid projectId, CancellationToken ct) =>
-        await _workspace.ReadAsync(await ResolveRootAsync(projectId, ct), ct);
+        await _workspace.ReadAsync(await _resolver.ResolveAsync(projectId, ct), ct);
 
     public Task<RepositoryWorkspaceState> CloneAsync(
         Guid projectId,
@@ -55,8 +55,12 @@ public sealed class RepositoryWorkspaceAppService
         return RunAsync(projectId, root => _workspace.CreateFeatureAsync(root, branch, repositories, existing, ct), ct);
     }
 
-    public Task<RepositoryWorkspaceState> DeleteFeatureAsync(Guid projectId, string feature, CancellationToken ct) =>
-        RunAsync(projectId, root => _workspace.DeleteFeatureAsync(root, feature, ct), ct);
+    public Task<RepositoryWorkspaceState> DeleteFeatureAsync(
+        Guid projectId,
+        string feature,
+        bool discardChanges,
+        CancellationToken ct
+    ) => RunAsync(projectId, root => _workspace.DeleteFeatureAsync(root, feature, ct, discardChanges), ct);
 
     public Task<RepositoryWorkspaceState> SwitchBranchAsync(
         Guid projectId,
@@ -72,20 +76,6 @@ public sealed class RepositoryWorkspaceAppService
             ct
         );
 
-    public Task<RepositoryWorkspaceState> MergeAsync(
-        Guid projectId,
-        string feature,
-        string repository,
-        CancellationToken ct
-    ) => RunAsync(projectId, root => _workspace.MergeAsync(root, feature, repository, ct), ct);
-
-    public Task<RepositoryWorkspaceState> SyncAsync(
-        Guid projectId,
-        string repository,
-        CancellationToken ct,
-        string? proxyUrl = null
-    ) => RunAsync(projectId, root => _workspace.SyncAsync(root, repository, ct, proxyUrl), ct);
-
     public Task<RepositoryWorkspaceState> RestoreDefaultBranchAsync(
         Guid projectId,
         string repository,
@@ -95,25 +85,32 @@ public sealed class RepositoryWorkspaceAppService
     public async Task<RepositoryTree> ListTreeAsync(
         Guid projectId,
         string repository,
-        string branch,
+        string reference,
         string? path,
         CancellationToken ct
-    ) => await _workspace.ListTreeAsync(await ResolveRootAsync(projectId, ct), repository, branch, path ?? "", ct);
+    ) =>
+        await _workspace.ListTreeAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            reference,
+            path ?? "",
+            ct
+        );
 
     public async Task<RepositoryChange[]> ListChangesAsync(
         Guid projectId,
         string repository,
         string branch,
         CancellationToken ct
-    ) => await _workspace.ListChangesAsync(await ResolveRootAsync(projectId, ct), repository, branch, ct);
+    ) => await _workspace.ListChangesAsync(await _resolver.ResolveAsync(projectId, ct), repository, branch, ct);
 
     public async Task<RepositoryBlob> ReadBlobAsync(
         Guid projectId,
         string repository,
-        string branch,
+        string reference,
         string path,
         CancellationToken ct
-    ) => await _workspace.ReadBlobAsync(await ResolveRootAsync(projectId, ct), repository, branch, path, ct);
+    ) => await _workspace.ReadBlobAsync(await _resolver.ResolveAsync(projectId, ct), repository, reference, path, ct);
 
     private async Task<RepositoryWorkspaceState> RunAsync(
         Guid projectId,
@@ -121,21 +118,8 @@ public sealed class RepositoryWorkspaceAppService
         CancellationToken ct
     )
     {
-        var root = await ResolveRootAsync(projectId, ct);
+        var root = await _resolver.ResolveAsync(projectId, ct);
         await operation(root);
         return await _workspace.ReadAsync(root, ct);
-    }
-
-    private async Task<string> ResolveRootAsync(Guid projectId, CancellationToken ct)
-    {
-        var fileSystem = await _resolver.ResolveAsync(projectId, ct);
-        if (fileSystem == null)
-            throw new AgwException(ErrorCodes.ResourceNotFound);
-        if (fileSystem is not ILocalFileSystem local)
-            throw new AgwException(
-                ErrorCodes.InvalidParam,
-                "Repository workspaces require a local project file system."
-            );
-        return local.ResolvePhysicalPath("");
     }
 }

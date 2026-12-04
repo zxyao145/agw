@@ -77,6 +77,7 @@ public static class AgwTelemetry
         public const string NodeId = "agw.agentflow.node.id";
         public const string NodeName = "agw.agentflow.node.name";
         public const string NodeKind = "agw.agentflow.node.kind";
+        public const string NodeStatus = "agw.agentflow.node.status";
         public const string NodeActivationIndex = "agw.agentflow.node.activation_index";
         public const string NodePath = "agw.agentflow.node.path";
         public const string ToolOutcome = "agw.tool.outcome";

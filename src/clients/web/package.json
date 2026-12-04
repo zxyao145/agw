@@ -39,6 +39,7 @@
     "sonner": "catalog:"
   },
   "devDependencies": {
+    "@microsoft/signalr": "catalog:",
     "@playwright/test": "1.63.0",
     "@tailwindcss/postcss": "catalog:",
     "baseline-browser-mapping": "2.11.25",

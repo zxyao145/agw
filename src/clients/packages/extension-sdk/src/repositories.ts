@@ -11,9 +11,6 @@ export interface WorkspaceRepository {
   /** 相对上游的提交数；没有上游时为 null。Commits relative to the upstream; null without one. */
   ahead: number | null;
   behind: number | null;
-  branches: string[];
-  /** 远程跟踪分支，例如 `origin/main`。Remote-tracking branches such as `origin/main`. */
-  remoteBranches: string[];
   /** 读取失败的原因；非空时其他字段不可信。Why reading failed; other fields are unreliable when set. */
   error: string | null;
 }
@@ -79,6 +76,104 @@ export interface RepositoryBlob {
   tooLarge: boolean;
 }
 
+export interface RepositoryBranch {
+  name: string;
+  head: string;
+  subject: string;
+  committedAt: string;
+  upstream: string | null;
+  ahead: number | null;
+  behind: number | null;
+  upstreamGone: boolean;
+  checkout: string | null;
+  checkedOutOutsideProject: boolean;
+}
+
+export interface RepositoryBranchList {
+  defaultBranch: string;
+  local: RepositoryBranch[];
+  remote: RepositoryBranch[];
+}
+
+export interface RepositoryRef {
+  name: string;
+  kind: "local" | "remote" | "tag";
+}
+
+export interface RepositoryCommit {
+  id: string;
+  parents: string[];
+  authorName: string;
+  authorEmail: string;
+  authoredAt: string;
+  committerName: string;
+  committerEmail: string;
+  committedAt: string;
+  subject: string;
+  refs: RepositoryRef[];
+}
+
+export interface RepositoryLog {
+  head: string;
+  commits: RepositoryCommit[];
+  hasMore: boolean;
+}
+
+export interface RepositoryCommitFile {
+  path: string;
+  oldPath: string | null;
+  status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged";
+  additions: number | null;
+  deletions: number | null;
+}
+
+export interface RepositoryCommitDetail {
+  commit: RepositoryCommit;
+  message: string;
+  base: string | null;
+  files: RepositoryCommitFile[];
+  filesTruncated: boolean;
+}
+
+export interface RepositoryFileDiff {
+  base: string | null;
+  isBinary: boolean;
+  tooLarge: boolean;
+  patch: string | null;
+}
+
+export interface RepositoryCompareCommit extends RepositoryCommit {
+  equivalent: boolean;
+}
+
+export interface RepositoryCompareSide {
+  ref: string;
+  head: string;
+  count: number;
+  commits: RepositoryCompareCommit[];
+  truncated: boolean;
+}
+
+export interface RepositoryCompare {
+  left: RepositoryCompareSide;
+  right: RepositoryCompareSide;
+  mergeBase: Pick<RepositoryCommit, "id" | "subject" | "committedAt"> | null;
+}
+
+export type RepositoryFastForward = "allow" | "never" | "only";
+
+export interface RepositoryBranchUpdate {
+  branch: string;
+  before: string;
+  after: string;
+  created: string[];
+}
+
+interface RepositoryInput {
+  projectId: string;
+  repository: string;
+}
+
 export interface RepositoryWorkspaceApi {
   /** 这些方法需要 project.repositories；项目所有权由 Server 校验。Requires project.repositories; the Server checks project ownership. */
   get(projectId: string): Promise<RepositoryWorkspaceState>;
@@ -98,7 +193,12 @@ export interface RepositoryWorkspaceApi {
     repositories: string[];
   }): Promise<RepositoryWorkspaceState>;
   /** 删除 feature 的 worktrees 及其 Git 登记信息，保留分支。Removes a feature's worktrees and Git registrations, preserving branches. */
-  deleteFeature(input: { projectId: string; feature: string }): Promise<RepositoryWorkspaceState>;
+  deleteFeature(input: {
+    projectId: string;
+    feature: string;
+    /** 丢弃 worktrees 中未提交的改动。Discard uncommitted changes in the worktrees. */
+    discardChanges?: boolean;
+  }): Promise<RepositoryWorkspaceState>;
   switchBranch(input: {
     projectId: string;
     feature: string;
@@ -106,40 +206,48 @@ export interface RepositoryWorkspaceApi {
     branch: string;
     createBranch?: boolean;
   }): Promise<RepositoryWorkspaceState>;
-  /** 使用 --no-ff 合并 worktree 的 HEAD；冲突时中止并报错。Merges the worktree HEAD with --no-ff; aborts and fails on conflicts. */
-  merge(input: {
-    projectId: string;
-    feature: string;
-    repository: string;
-  }): Promise<RepositoryWorkspaceState>;
-  /** fetch origin 并快进默认分支。Fetches origin and fast-forwards the default branch. */
-  sync(input: {
-    projectId: string;
-    repository: string;
-    proxyUrl?: string;
-  }): Promise<RepositoryWorkspaceState>;
+  fetch(
+    input: RepositoryInput & { proxyUrl?: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<RepositoryBranchList>;
+  createBranch(
+    input: RepositoryInput & { name: string; startPoint: string },
+  ): Promise<RepositoryBranchList>;
+  merge(
+    input: RepositoryInput & {
+      target: string;
+      source: string;
+      fastForward: RepositoryFastForward;
+      message?: string;
+    },
+  ): Promise<RepositoryBranchUpdate>;
+  rebase(
+    input: RepositoryInput & { target: string; upstream: string },
+  ): Promise<RepositoryBranchUpdate>;
+  cherryPick(
+    input: RepositoryInput & { target: string; commits: string[] },
+  ): Promise<RepositoryBranchUpdate>;
   /** 把主工作副本切回默认分支。Switches the root checkout back to its default branch. */
   restoreDefaultBranch(input: {
     projectId: string;
     repository: string;
   }): Promise<RepositoryWorkspaceState>;
-  /** 本地或远程跟踪分支中一层目录；`path` 为空时为根目录。One directory level of a local or remote-tracking branch. */
-  tree(input: {
-    projectId: string;
-    repository: string;
-    branch: string;
-    path?: string;
-  }): Promise<RepositoryTree>;
+  branches(input: RepositoryInput): Promise<RepositoryBranchList>;
+  log(
+    input: RepositoryInput & { ref: string; skip?: number; limit?: number },
+  ): Promise<RepositoryLog>;
+  commit(input: RepositoryInput & { commit: string }): Promise<RepositoryCommitDetail>;
+  commitDiff(
+    input: RepositoryInput & { commit: string; path: string; oldPath?: string },
+  ): Promise<RepositoryFileDiff>;
+  compare(input: RepositoryInput & { left: string; right: string }): Promise<RepositoryCompare>;
+  /** 读取引用中的一层目录；省略 `path` 时读取根目录。Reads one directory level at a ref, defaulting to the root. */
+  tree(input: RepositoryInput & { ref: string; path?: string }): Promise<RepositoryTree>;
   /** 检出该分支的目录中的未提交改动；未检出时为空。Uncommitted changes where the branch is checked out; empty otherwise. */
   changes(input: {
     projectId: string;
     repository: string;
     branch: string;
   }): Promise<RepositoryChange[]>;
-  blob(input: {
-    projectId: string;
-    repository: string;
-    branch: string;
-    path: string;
-  }): Promise<RepositoryBlob>;
+  blob(input: RepositoryInput & { ref: string; path: string }): Promise<RepositoryBlob>;
 }

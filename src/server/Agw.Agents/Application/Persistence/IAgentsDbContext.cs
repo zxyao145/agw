@@ -34,7 +34,7 @@ public interface IAgentsDbContext : IModuleDbContext
 
     DbSet<AgentflowEdge> AgentflowEdges { get; }
 
-    DbSet<AgentflowTrace> AgentflowNodeExecutionTraces { get; }
+    DbSet<ExecutionTrace> Traces { get; }
 
     DbSet<DurableExecutionRecord> DurableExecutions { get; }
 

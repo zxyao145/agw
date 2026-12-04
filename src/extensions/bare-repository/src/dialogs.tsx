@@ -1,6 +1,15 @@
-import type { WorkspaceRepository } from "@agw/extension-sdk";
-import { X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { ExtensionApi, WorkspaceFeature, WorkspaceRepository } from "@agw/extension-sdk";
+import { useEffect, useRef, useState } from "react";
+import {
+  Checkbox,
+  Dialog,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  TextField,
+} from "./ui";
 
 /** 当地日期的 `yyMMdd`。The local date as `yyMMdd`. */
 export function datePrefix(date = new Date()): string {
@@ -14,79 +23,33 @@ export function isoDate(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+/**
+ * 确认删除 feature 的全部 worktrees；有未提交的改动时说明这些改动会被丢弃。Confirms deleting every worktree of a feature
+ * and names the worktrees whose uncommitted changes will be discarded.
+ */
+export async function confirmDeleteFeature(
+  api: ExtensionApi,
+  feature: WorkspaceFeature,
+): Promise<{ discardChanges: boolean } | null> {
+  const dirty = feature.repositories.filter((item) => item.dirty).map((item) => item.name);
+  const discardChanges = dirty.length > 0;
+  const decision = await api.dialog.showMessageBox({
+    type: "warning",
+    message: `Delete ${feature.name}?`,
+    detail:
+      "Deletes all worktrees in this feature and removes its directory. Git branches are kept." +
+      (discardChanges ? ` Uncommitted changes in ${dirty.join(", ")} will be discarded.` : ""),
+    buttons: ["Cancel", discardChanges ? "Discard changes and delete" : "Delete feature"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return decision === 1 ? { discardChanges } : null;
+}
+
 /** 与 Server 的推导规则一致：最后一段路径去掉 `.git`。Mirrors the Server: the last path segment without `.git`. */
 function nameFromUrl(url: string): string {
   const last = url.trim().replace(/\/+$/u, "").split(/[/:]/u).at(-1) ?? "";
   return last.replace(/\.git$/iu, "");
-}
-
-function Modal({
-  title,
-  busy,
-  cancellable = false,
-  error,
-  submitLabel,
-  submitDisabled,
-  onSubmit,
-  onClose,
-  children,
-}: {
-  title: string;
-  busy: boolean;
-  cancellable?: boolean;
-  error: string | undefined;
-  submitLabel: string;
-  submitDisabled?: boolean;
-  onSubmit: () => void;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!busy) onSubmit();
-  }
-  return (
-    <dialog
-      ref={ref}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy || cancellable) onClose();
-      }}
-    >
-      <form onSubmit={submit} aria-busy={busy}>
-        <header>
-          <h2>{title}</h2>
-          <button
-            type="button"
-            className="icon"
-            aria-label="Close"
-            disabled={busy && !cancellable}
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
-        </header>
-        <fieldset disabled={busy}>{children}</fieldset>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <footer>
-          <button type="button" disabled={busy && !cancellable} onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={busy || submitDisabled}>
-            {busy ? "Working…" : submitLabel}
-          </button>
-        </footer>
-      </form>
-    </dialog>
-  );
 }
 
 export function CloneDialog({
@@ -110,13 +73,17 @@ export function CloneDialog({
     onClose();
   }
   return (
-    <Modal
+    <Dialog
+      open
       title="Clone repository"
       busy={busy}
       cancellable
       error={error}
       submitLabel="Clone"
-      submitDisabled={!url.trim()}
+      submitDisabledReason={!url.trim() ? "Enter a repository URL." : undefined}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
       onSubmit={() => {
         const controller = new AbortController();
         operation.current = controller;
@@ -127,11 +94,10 @@ export function CloneDialog({
           controller.signal,
         );
       }}
-      onClose={close}
     >
       <label>
         Repository URL
-        <input
+        <TextField
           name="url"
           required
           autoFocus
@@ -142,17 +108,22 @@ export function CloneDialog({
       </label>
       <label>
         Destination
-        <select value={destination} onChange={(event) => setDestination(event.target.value)}>
-          <option value="subdirectory">Project subdirectory</option>
-          <option value="root">Project root</option>
-        </select>
+        <Select value={destination} onValueChange={setDestination} disabled={busy}>
+          <SelectTrigger aria-label="Destination">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="subdirectory">Project subdirectory</SelectItem>
+            <SelectItem value="root">Project root</SelectItem>
+          </SelectContent>
+        </Select>
       </label>
       {destination === "root" ? (
         <small>Clones into the empty Project directory, using its directory name.</small>
       ) : (
         <label>
           Directory name
-          <input
+          <TextField
             name="name"
             pattern="[\p{L}\p{N}][\p{L}\p{N}._\-]*"
             value={name}
@@ -162,7 +133,7 @@ export function CloneDialog({
           <small>Clones the remote default branch into this directory of the Project.</small>
         </label>
       )}
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -197,21 +168,30 @@ export function FeatureDialog({
     });
   }
   return (
-    <Modal
+    <Dialog
+      open
       title={feature ? `Add repositories to ${feature}` : "New feature"}
       busy={busy}
       error={error}
       submitLabel={feature ? "Add worktrees" : "Create worktrees"}
-      submitDisabled={selected.size === 0 || (!feature && !name.trim())}
+      submitDisabledReason={
+        !feature && !name.trim()
+          ? "Enter a feature name."
+          : selected.size === 0
+            ? "Choose at least one repository."
+            : undefined
+      }
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
       onSubmit={() =>
         onSubmit({ name: feature ? undefined : name.trim(), repositories: [...selected] })
       }
-      onClose={onClose}
     >
       {!feature && (
         <label>
           Feature name
-          <input
+          <TextField
             name="name"
             required
             autoFocus
@@ -229,34 +209,32 @@ export function FeatureDialog({
           {singleRoot ? "" : "/<repo>"}
         </code>
       </p>
-      <div className="choices" role="group" aria-label="Repositories">
-        <label className="choice all">
-          <input
-            type="checkbox"
+      <div className="ui-choice-list" role="group" aria-label="Repositories">
+        <div className="choice all">
+          <Checkbox
+            ariaLabel="Select all"
+            label="Select all"
             checked={allSelected}
             disabled={repositories.length === 0}
-            onChange={() =>
+            onCheckedChange={() =>
               setSelected(allSelected ? new Set() : new Set(repositories.map((repo) => repo.name)))
             }
           />
-          Select all
-        </label>
+        </div>
         {repositories.map((repo) => (
-          <label className="choice" key={repo.name}>
-            <input
-              type="checkbox"
-              name="repositories"
-              value={repo.name}
+          <div className="choice" key={repo.name}>
+            <Checkbox
+              ariaLabel={`${repo.name} ${repo.defaultBranch}`}
+              label={repo.name}
+              description={repo.defaultBranch}
               checked={selected.has(repo.name)}
-              onChange={() => toggle(repo.name)}
+              onCheckedChange={() => toggle(repo.name)}
             />
-            <span>{repo.name}</span>
-            <code>{repo.defaultBranch}</code>
-          </label>
+          </div>
         ))}
         {repositories.length === 0 && <p>Every repository already has a worktree here.</p>}
       </div>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -280,18 +258,27 @@ export function SwitchBranchDialog({
   const [branch, setBranch] = useState("");
   const create = branch.trim() !== "" && !branches.includes(branch.trim());
   return (
-    <Modal
+    <Dialog
+      open
       title={`Switch branch in ${repository}`}
       busy={busy}
       error={error}
       submitLabel={create ? "Create and switch" : "Switch"}
-      submitDisabled={!branch.trim() || branch.trim() === current}
+      submitDisabledReason={
+        !branch.trim()
+          ? "Choose a branch."
+          : branch.trim() === current
+            ? "Choose a different branch."
+            : undefined
+      }
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
       onSubmit={() => onSubmit({ branch: branch.trim(), createBranch: create })}
-      onClose={onClose}
     >
       <label>
         Branch
-        <input
+        <TextField
           name="branch"
           required
           autoFocus
@@ -313,6 +300,6 @@ export function SwitchBranchDialog({
             : "Pick an existing branch or type a new name."}
         </small>
       </label>
-    </Modal>
+    </Dialog>
   );
 }

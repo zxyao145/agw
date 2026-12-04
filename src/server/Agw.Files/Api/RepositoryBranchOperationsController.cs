@@ -1,0 +1,71 @@
+using Agw.Files.Abstracts;
+using Agw.Files.Api.Dtos;
+using Agw.Files.Application.Files;
+using Bens.Results;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Agw.Files.Api;
+
+[ApiController]
+[Route("api/files/repositories")]
+[ProducesResponseType(typeof(ApiResult), StatusCodes.Status400BadRequest)]
+[ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
+[ProducesResponseType(typeof(ApiResult), StatusCodes.Status409Conflict)]
+public sealed class RepositoryBranchOperationsController : ControllerBase
+{
+    private readonly RepositoryBranchOperationsAppService _service;
+
+    public RepositoryBranchOperationsController(RepositoryBranchOperationsAppService service) => _service = service;
+
+    [HttpPost("fetch")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryBranchList>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> FetchAsync([FromBody] FetchRepositoryRequest request, CancellationToken ct) =>
+        ApiResult.Ok(await _service.FetchAsync(request.ProjectId, request.Repository, request.ProxyUrl, ct));
+
+    [HttpPost("create-branch")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryBranchList>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CreateBranchAsync([FromBody] CreateBranchRequest request, CancellationToken ct) =>
+        ApiResult.Ok(
+            await _service.CreateBranchAsync(
+                request.ProjectId,
+                request.Repository,
+                request.Name,
+                request.StartPoint,
+                ct
+            )
+        );
+
+    [HttpPost("merge")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryBranchUpdate>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status501NotImplemented)]
+    public async Task<IActionResult> MergeAsync([FromBody] MergeBranchRequest request, CancellationToken ct) =>
+        ApiResult.Ok(
+            await _service.MergeAsync(
+                request.ProjectId,
+                request.Repository,
+                request.Target,
+                request.Source,
+                request.FastForward,
+                request.Message,
+                ct
+            )
+        );
+
+    [HttpPost("rebase")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryBranchUpdate>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status501NotImplemented)]
+    public async Task<IActionResult> RebaseAsync([FromBody] RebaseBranchRequest request, CancellationToken ct) =>
+        ApiResult.Ok(
+            await _service.RebaseAsync(request.ProjectId, request.Repository, request.Target, request.Upstream, ct)
+        );
+
+    [HttpPost("cherry-pick")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryBranchUpdate>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status501NotImplemented)]
+    public async Task<IActionResult> CherryPickAsync([FromBody] CherryPickRequest request, CancellationToken ct) =>
+        ApiResult.Ok(
+            await _service.CherryPickAsync(request.ProjectId, request.Repository, request.Target, request.Commits, ct)
+        );
+}

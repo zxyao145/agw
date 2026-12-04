@@ -35,7 +35,7 @@
     "date-fns": "4.4.0",
     "radix-ui": "catalog:",
     "react-day-picker": "10.0.1",
-    "react-resizable-panels": "4.13.1",
+    "react-resizable-panels": "catalog:",
     "tailwind-merge": "3.7.0",
     "vaul": "1.1.2"
   },
