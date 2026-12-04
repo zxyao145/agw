@@ -545,6 +545,7 @@ public static class AgwHostApplication
         {
             options.AddSchemaTransformer<AgwOpenApiSchemaTransformer>();
             options.AddSchemaTransformer<A2ACredentialsSchemaTransformer>();
+            options.AddSchemaTransformer<AgentReasoningEffortSchemaTransformer>();
             options.AddDocumentTransformer<ExtensionOpenApiDocumentTransformer>();
         });
     }

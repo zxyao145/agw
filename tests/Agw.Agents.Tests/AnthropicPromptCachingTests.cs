@@ -91,11 +91,17 @@ public sealed class AnthropicPromptCachingTests
         );
         Assert.Equal(useRawRepresentationFactory ? 12288 : 16384, body.GetProperty("max_tokens").GetInt32());
         Assert.Equal(0.2, body.GetProperty("temperature").GetDouble(), 0.00001);
-        Assert.Equal("enabled", body.GetProperty("thinking").GetProperty("type").GetString());
-        Assert.Equal(
-            useRawRepresentationFactory ? 2048 : 1024,
-            body.GetProperty("thinking").GetProperty("budget_tokens").GetInt32()
-        );
+        if (useRawRepresentationFactory)
+        {
+            Assert.Equal("enabled", body.GetProperty("thinking").GetProperty("type").GetString());
+            Assert.Equal(2048, body.GetProperty("thinking").GetProperty("budget_tokens").GetInt32());
+            Assert.False(body.TryGetProperty("output_config", out _));
+        }
+        else
+        {
+            Assert.Equal("adaptive", body.GetProperty("thinking").GetProperty("type").GetString());
+            Assert.Equal("low", body.GetProperty("output_config").GetProperty("effort").GetString());
+        }
         Assert.Equal("get_utc_now", body.GetProperty("tools")[0].GetProperty("name").GetString());
     }
 

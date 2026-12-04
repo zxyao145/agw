@@ -21,6 +21,7 @@ export interface AgentDto extends BaseDto {
   modelProviderId: string | null;
   summaryModelProviderId: string | null;
   enableSummary: boolean;
+  reasoningEffort?: Schemas["AgentReasoningEffort"] | null;
 
   description: string;
   tools: ToolValueObject[];

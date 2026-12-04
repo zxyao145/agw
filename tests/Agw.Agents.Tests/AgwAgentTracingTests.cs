@@ -1,10 +1,14 @@
 using System.Diagnostics;
+using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Tools;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
+using Agw.Providers.Contracts;
+using Agw.Providers.Contracts.References;
 using Agw.Shared.Diagnostics;
 using Agw.Testing;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agw.Agents.Tests;
@@ -87,6 +91,75 @@ public sealed class AgwAgentTracingTests
             capture.Spans,
             span => Assert.All(ContentAttributes, attribute => Assert.Null(span.GetTagItem(attribute)))
         );
+    }
+
+    [Fact]
+    public async Task RunStreamingAsync_ReasoningEffortSet_ChatSpanHasReasoningEffortAttribute()
+    {
+        using var owner = HistoryTestFixture.EnterUser();
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        await using var server = await OllamaChatClientFactoryTests.LocalOllamaServer.StartAsync(Ct);
+        await using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        var history = fixture.CreateProvider();
+        using var client = CreateOllamaClient(services.GetRequiredService<IHttpClientFactory>(), server.Address);
+        var agent = HistoryTestFixture.Record(
+            client.AsAgwAgent(
+                AgwAgentTestHost.Definition(history, reasoningEffort: ReasoningEffort.ExtraHigh),
+                AgwAgentTestHost.Capabilities(),
+                NullLoggerFactory.Instance,
+                fixture.Services
+            ),
+            history
+        );
+        var session = await fixture.CreateSessionAsync(agent);
+        await using var turn = fixture.BeginTurn();
+        turn.Scope.Telemetry.BeginInvocation(root, captureMessageContent: true);
+
+        await foreach (
+            var _ in agent.RunStreamingAsync([new ChatMessage(ChatRole.User, "7")], session, cancellationToken: Ct)
+        ) { }
+
+        var chat = Assert.Single(capture.Spans, span => span.Source.Name == AgwTelemetry.GenAISourceName);
+        Assert.Equal("extraHigh", chat.GetTagItem(AgwTelemetry.Attributes.RequestReasoningEffort));
+        var request = Assert.Single(server.Requests);
+        Assert.Equal("high", request.Body.RootElement.GetProperty("think").GetString());
+    }
+
+    [Fact]
+    public async Task RunStreamingAsync_WithoutReasoningEffort_ChatSpanHasNoReasoningEffortAttribute()
+    {
+        using var owner = HistoryTestFixture.EnterUser();
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        await using var server = await OllamaChatClientFactoryTests.LocalOllamaServer.StartAsync(Ct);
+        await using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        var history = fixture.CreateProvider();
+        using var client = CreateOllamaClient(services.GetRequiredService<IHttpClientFactory>(), server.Address);
+        var agent = HistoryTestFixture.Record(
+            client.AsAgwAgent(
+                AgwAgentTestHost.Definition(history, captureMessageContent: true),
+                AgwAgentTestHost.Capabilities(),
+                NullLoggerFactory.Instance,
+                fixture.Services
+            ),
+            history
+        );
+        var session = await fixture.CreateSessionAsync(agent);
+        await using var turn = fixture.BeginTurn();
+        turn.Scope.Telemetry.BeginInvocation(root, captureMessageContent: true);
+        await foreach (
+            var _ in agent.RunStreamingAsync([new ChatMessage(ChatRole.User, "7")], session, cancellationToken: Ct)
+        ) { }
+
+        var chats = capture.Spans.Where(span => span.Source.Name == AgwTelemetry.GenAISourceName).ToArray();
+        Assert.NotEmpty(chats);
+        Assert.All(chats, chat => Assert.Null(chat.GetTagItem(AgwTelemetry.Attributes.RequestReasoningEffort)));
+        Assert.Null(root.GetTagItem(AgwTelemetry.Attributes.RequestReasoningEffort));
+        var request = Assert.Single(server.Requests);
+        Assert.False(request.Body.RootElement.TryGetProperty("think", out _));
     }
 
     [Fact]
@@ -238,6 +311,12 @@ public sealed class AgwAgentTracingTests
         new((index, _) => index == 0 ? [new FunctionCallContent("call-0", "lookup")] : [new TextContent("done")]);
 
     private static AIFunction Lookup() => AIFunctionFactory.Create(() => "found", "lookup", "Looks up a record.");
+
+    private static IChatClient CreateOllamaClient(IHttpClientFactory httpClientFactory, string endpoint) =>
+        new OllamaChatClientFactory(httpClientFactory).CreateClient(
+            new ModelProviderModelSnapshot(Guid.CreateVersion7(), "qwen3:4b", 8192, 2048),
+            new ModelProviderProviderSnapshot(Guid.CreateVersion7(), "ollama", ProviderType.OllamaNative, endpoint, [])
+        );
 
     private static Activity[] StepSpans(SpanCapture capture) =>
         capture.Spans.Where(span => span.OperationName == "step").OrderBy(span => span.StartTimeUtc).ToArray();

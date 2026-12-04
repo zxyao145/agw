@@ -18,6 +18,7 @@ public class AgentConfiguration : IEntityTypeConfiguration<Agent>
         builder.Property(e => e.Enable).HasDefaultValue(true);
         builder.Property(e => e.SystemPrompt).HasMaxLength(4000);
         builder.Property(e => e.ExternalAgentKind).HasDefaultValue(EngineKind.Maf);
+        builder.Property(e => e.ReasoningEffort).HasConversion<string>().HasMaxLength(16);
         var tools = builder
             .Property(e => e.Tools)
             .HasConversion(

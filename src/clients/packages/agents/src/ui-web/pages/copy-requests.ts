@@ -45,6 +45,7 @@ export function createAgentCopyRequest(agent: AgentDto): AgentCreateRequest {
     name: createAgentCopyName(agent.name),
     description: agent.description,
     systemPrompt: isExternalAgent ? "" : agent.systemPrompt,
+    reasoningEffort: isExternalAgent ? null : (agent.reasoningEffort ?? null),
     summaryModelProviderId: isExternalAgent ? null : agent.summaryModelProviderId,
     enableSummary: isExternalAgent ? false : agent.enableSummary,
     tools: isExternalAgent ? [] : [...agent.tools],

@@ -377,7 +377,7 @@ public sealed class OpenAiReasoningChatClientTests
         public RecordingHandler Handler { get; } = new();
         public IChatClient Client { get; }
 
-        public ClientFixture(string endpoint, string? stableInstructions = null)
+        public ClientFixture(string endpoint, string? stableInstructions = null, string modelId = "thinking-model")
         {
             var services = new ServiceCollection();
             services.AddHttpClient("reasoning-test").ConfigurePrimaryHttpMessageHandler(() => Handler);
@@ -392,12 +392,12 @@ public sealed class OpenAiReasoningChatClientTests
                         _services.GetRequiredService<IHttpClientFactory>().CreateClient("reasoning-test")
                     ),
                 }
-            ).GetChatClient("thinking-model");
+            ).GetChatClient(modelId);
             var reasoningClient = OpenAiReasoningChatClient.Create(nativeClient, uri);
             Client = OpenAiChatCompletionsPromptCachingChatClient.Create(
                 reasoningClient,
                 uri,
-                "thinking-model",
+                modelId,
                 stableInstructions
             );
         }

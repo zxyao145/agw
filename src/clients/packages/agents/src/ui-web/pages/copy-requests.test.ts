@@ -61,6 +61,7 @@ test("createAgentCopyRequest copies all System Agent configuration with a new id
     name: "research-agent-copy",
     description: "Researches a topic",
     systemPrompt: "Find reliable sources.",
+    reasoningEffort: null,
     modelProviderId: "model-provider-1",
     summaryModelProviderId: "summary-provider-1",
     enableSummary: true,
@@ -104,6 +105,19 @@ test("createAgentCopyRequest preserves External Agent kind and Extra Settings", 
   assert.equal(request.mcpToolServerIds, null);
   assert.equal(request.skillIds, null);
   assert.equal(request.connectionIds, null);
+});
+
+test("createAgentCopyRequest copies the System Agent thinking level and clears External Agent level", () => {
+  const systemCopy = createAgentCopyRequest({ ...sourceAgent, reasoningEffort: "high" });
+  const externalCopy = createAgentCopyRequest({
+    ...sourceAgent,
+    type: 1,
+    externalAgentKind: 1,
+    reasoningEffort: "extraHigh",
+  });
+
+  assert.equal(systemCopy.reasoningEffort, "high");
+  assert.equal(externalCopy.reasoningEffort, null);
 });
 
 test("createAgentCopyRequest preserves the Response Schema for System and External agents", () => {

@@ -39,6 +39,8 @@ function renderForm(overrides: Partial<FormProps>): string {
       setModelProviderId: ignoreChange,
       summaryModelProviderId: "legacy-summary-provider",
       setSummaryModelProviderId: ignoreChange,
+      reasoningEffort: null,
+      setReasoningEffort: ignoreChange,
       enableSummary: true,
       setEnableSummary: ignoreChange,
       agentType: AgentType.System,

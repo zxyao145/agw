@@ -27,6 +27,8 @@ public sealed class ResolvedAgentDefinition
 
     public int? MaxOutputTokens { get; init; }
 
+    public ReasoningEffort? ReasoningEffort { get; init; }
+
     /// <summary>Structured-output format parsed once from the agent's response schema, when configured.</summary>
     public ChatResponseFormat? ResponseFormat { get; init; }
 }

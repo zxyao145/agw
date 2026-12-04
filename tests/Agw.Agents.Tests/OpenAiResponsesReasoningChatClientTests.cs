@@ -106,7 +106,7 @@ public sealed class OpenAiResponsesReasoningChatClientTests
         public RecordingHandler Handler { get; } = new();
         public IChatClient Client { get; }
 
-        public ClientFixture(string endpoint)
+        public ClientFixture(string endpoint, string modelId = "thinking-model")
         {
             var services = new ServiceCollection();
             services.AddHttpClient("responses-test").ConfigurePrimaryHttpMessageHandler(() => Handler);
@@ -121,10 +121,7 @@ public sealed class OpenAiResponsesReasoningChatClientTests
                     ),
                 }
             ).GetResponsesClient();
-            Client = OpenAiResponsesReasoningChatClient.Create(
-                native.AsIChatClient("thinking-model"),
-                new Uri(endpoint)
-            );
+            Client = OpenAiResponsesReasoningChatClient.Create(native.AsIChatClient(modelId), new Uri(endpoint));
         }
 
         public async ValueTask DisposeAsync()
@@ -137,6 +134,7 @@ public sealed class OpenAiResponsesReasoningChatClientTests
     internal sealed class RecordingHandler : HttpMessageHandler
     {
         public List<JsonElement> Requests { get; } = [];
+        public bool CompleteAfterTools { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -151,8 +149,19 @@ public sealed class OpenAiResponsesReasoningChatClientTests
                 """{"type":"reasoning","id":"reason-1","summary":[],"content":[{"type":"reasoning_text","text":"original reasoning"}]}""";
             const string function =
                 """{"type":"function_call","id":"fc-1","call_id":"call-1","name":"lookup","arguments":"{}","status":"completed"}""";
+            const string answer =
+                """{"type":"message","id":"msg-2","role":"assistant","status":"completed","content":[{"type":"output_text","text":"finished","annotations":[]}]}""";
+            var hasToolResult =
+                CompleteAfterTools
+                && payload
+                    .GetProperty("input")
+                    .EnumerateArray()
+                    .Any(item =>
+                        item.TryGetProperty("type", out var type) && type.GetString() == "function_call_output"
+                    );
+            var output = hasToolResult ? answer : function;
             var response =
-                $$$"""{"id":"resp-{{{Requests.Count}}}","object":"response","created_at":1,"status":"completed","model":"thinking-model","store":false,"output":[{{{reasoning}}},{{{function}}}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}""";
+                $$$"""{"id":"resp-{{{Requests.Count}}}","object":"response","created_at":1,"status":"completed","model":"thinking-model","store":false,"output":[{{{reasoning}}},{{{output}}}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}""";
             var streaming = payload.TryGetProperty("stream", out var stream) && stream.GetBoolean();
             if (streaming)
             {
@@ -185,11 +194,11 @@ public sealed class OpenAiResponsesReasoningChatClientTests
                 );
                 Add(
                     "response.output_item.added",
-                    new { output_index = 1, item = JsonSerializer.Deserialize<JsonElement>(function) }
+                    new { output_index = 1, item = JsonSerializer.Deserialize<JsonElement>(output) }
                 );
                 Add(
                     "response.output_item.done",
-                    new { output_index = 1, item = JsonSerializer.Deserialize<JsonElement>(function) }
+                    new { output_index = 1, item = JsonSerializer.Deserialize<JsonElement>(output) }
                 );
                 Add("response.completed", new { response = JsonSerializer.Deserialize<JsonElement>(response) });
                 response = events.ToString();

@@ -87,6 +87,7 @@ public static class AgwAgentExtensions
             Instructions = AgentRuntimeFactoryUtil.BuildInstructions(definition.SystemPrompt),
             Tools = capabilities.Tools.Count == 0 ? null : capabilities.Tools.ToList(),
             MaxOutputTokens = definition.MaxOutputTokens,
+            Reasoning = definition.ReasoningEffort is { } effort ? new ReasoningOptions { Effort = effort } : null,
             // 配置了 Response Schema 时启用结构化输出；未配置时保持现有行为。
             ResponseFormat = definition.ResponseFormat,
         };
@@ -170,6 +171,7 @@ public static class AgwAgentExtensions
             sourceName: AgwTelemetry.GenAISourceName,
             configure: options => options.EnableSensitiveData = definition.CaptureMessageContent
         );
+        chatClientBuilder.Use(static innerClient => new ReasoningEffortActivityChatClient(innerClient));
 
         return chatClientBuilder.Build(services);
     }

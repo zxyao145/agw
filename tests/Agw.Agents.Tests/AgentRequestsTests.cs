@@ -8,6 +8,8 @@ namespace Agw.Agents.Tests;
 
 public class AgentRequestsTests
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     [Theory]
     [InlineData(EngineKind.Maf, false)]
     [InlineData(EngineKind.Maf, true)]
@@ -201,5 +203,75 @@ public class AgentRequestsTests
         Assert.Null(command.ModelProviderId);
         Assert.Null(command.Extra);
         Assert.Null(command.EnvironmentVariables);
+    }
+
+    [Fact]
+    public void AgentUpdateRequest_ReasoningEffortJson_TracksSpecifiedFieldAndValue()
+    {
+        var specified = JsonSerializer
+            .Deserialize<AgentUpdateRequest>("""{"reasoningEffort":"extraHigh"}""", JsonOptions)
+            ?.ToCommand();
+        var cleared = JsonSerializer
+            .Deserialize<AgentUpdateRequest>("""{"reasoningEffort":null}""", JsonOptions)
+            ?.ToCommand();
+        var omitted = JsonSerializer.Deserialize<AgentUpdateRequest>("{}", JsonOptions)?.ToCommand();
+
+        Assert.NotNull(specified);
+        Assert.True(specified.IsSpecified(AgentUpdateField.ReasoningEffort));
+        Assert.Equal(AgentReasoningEffort.ExtraHigh, specified.ReasoningEffort);
+        Assert.NotNull(cleared);
+        Assert.True(cleared.IsSpecified(AgentUpdateField.ReasoningEffort));
+        Assert.Null(cleared.ReasoningEffort);
+        Assert.NotNull(omitted);
+        Assert.False(omitted.IsSpecified(AgentUpdateField.ReasoningEffort));
+    }
+
+    [Theory]
+    [InlineData("none", AgentReasoningEffort.None)]
+    [InlineData("low", AgentReasoningEffort.Low)]
+    [InlineData("medium", AgentReasoningEffort.Medium)]
+    [InlineData("high", AgentReasoningEffort.High)]
+    [InlineData("extraHigh", AgentReasoningEffort.ExtraHigh)]
+    public void AgentCreateRequest_ReasoningEffortJson_RoundTripsThroughResponse(
+        string jsonValue,
+        AgentReasoningEffort expected
+    )
+    {
+        var request = JsonSerializer.Deserialize<AgentCreateRequest>(
+            $$"""
+            {
+              "displayName": "Agent",
+              "name": "agent",
+              "description": "",
+              "systemPrompt": "Prompt",
+              "modelProviderId": null,
+              "reasoningEffort": "{{jsonValue}}"
+            }
+            """,
+            JsonOptions
+        );
+        Assert.NotNull(request);
+        var response = AgentResponse.FromDomain(new Agent { ReasoningEffort = request.ReasoningEffort });
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(response, JsonOptions));
+
+        Assert.Equal(expected, request.ReasoningEffort);
+        Assert.Equal(jsonValue, document.RootElement.GetProperty("reasoningEffort").GetString());
+    }
+
+    [Fact]
+    public void AgentCreateRequest_UnknownReasoningEffort_FailsDeserialization()
+    {
+        const string json = """
+            {
+              "displayName": "Agent",
+              "name": "agent",
+              "description": "",
+              "systemPrompt": "Prompt",
+              "modelProviderId": null,
+              "reasoningEffort": "ultra"
+            }
+            """;
+
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<AgentCreateRequest>(json, JsonOptions));
     }
 }

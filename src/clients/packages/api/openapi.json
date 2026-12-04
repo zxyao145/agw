@@ -11184,6 +11184,17 @@
             ],
             "description": "Raw user-configured JSON Schema text enforcing the agent's final response structure.\n`null` means structured output is disabled."
           },
+          "reasoningEffort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "System Agent 的思考级别；为空时请求不携带思考参数。External Agent 始终为空。\nThinking level of a System agent; null sends no reasoning parameters. Always null for External agents.",
+                "$ref": "#/components/schemas/AgentReasoningEffort"
+              }
+            ]
+          },
           "tools": {
             "type": "array",
             "items": {
@@ -11418,6 +11429,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "reasoningEffort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentReasoningEffort"
+              }
             ]
           },
           "a2aEndpoint": {
@@ -12822,6 +12843,15 @@
           }
         }
       },
+      "AgentReasoningEffort": {
+        "enum": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "extraHigh"
+        ]
+      },
       "AgentResponse": {
         "required": [
           "id",
@@ -12957,6 +12987,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "reasoningEffort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentReasoningEffort"
+              }
             ]
           },
           "a2aEndpoint": {
@@ -13172,6 +13212,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "reasoningEffort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentReasoningEffort"
+              }
             ]
           },
           "a2aEndpoint": {

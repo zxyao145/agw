@@ -47,6 +47,12 @@ public class Agent : BaseEntity, IAggregateRoot
     /// </summary>
     public string? ResponseSchema { get; set; }
 
+    /// <summary>
+    /// <para>System Agent 的思考级别；为空时请求不携带思考参数。External Agent 始终为空。</para>
+    /// <para>Thinking level of a System agent; null sends no reasoning parameters. Always null for External agents.</para>
+    /// </summary>
+    public AgentReasoningEffort? ReasoningEffort { get; set; }
+
     public List<ToolValueObject> Tools { get; set; } = [];
 
     public Dictionary<string, string> EnvironmentVariables { get; set; } = new();

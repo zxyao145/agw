@@ -16,7 +16,10 @@ internal sealed class AnthropicPromptCachingChatClient : DelegatingChatClient
     }
 
     public static IChatClient Create(IAnthropicClient client, string modelId) =>
-        new AnthropicPromptCachingChatClient(client.AsIChatClient(modelId, DefaultMaxTokens), modelId);
+        new AnthropicPromptCachingChatClient(
+            new AnthropicThinkingChatClient(client.AsIChatClient(modelId, DefaultMaxTokens)),
+            modelId
+        );
 
     public override Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,

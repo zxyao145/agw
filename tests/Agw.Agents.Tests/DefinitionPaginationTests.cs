@@ -322,6 +322,7 @@ public class DefinitionPaginationTests
                 null,
                 null,
                 null,
+                reasoningEffort: null,
                 [AgentUpdateField.DisplayName, AgentUpdateField.Extra, AgentUpdateField.EnvironmentVariables]
             );
 
@@ -474,6 +475,7 @@ public class DefinitionPaginationTests
                 false,
                 null,
                 null,
+                reasoningEffort: null,
                 [
                     AgentUpdateField.DisplayName,
                     AgentUpdateField.Description,

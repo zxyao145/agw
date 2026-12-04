@@ -35,6 +35,7 @@ import { AgentType, type ExternalAgentKind } from "./types";
 import type {
   ExternalAgentOptionDto,
   AgentCreateRequest,
+  AgentReasoningEffort,
   McpToolServerDto,
   ModelProviderDto,
   SkillDto,
@@ -57,6 +58,8 @@ interface CreateAgentDialogProps {
   setModelProviderId: (value: string) => void;
   summaryModelProviderId: string;
   setSummaryModelProviderId: (value: string) => void;
+  reasoningEffort: AgentReasoningEffort | null;
+  setReasoningEffort: (value: AgentReasoningEffort | null) => void;
   enableSummary: boolean;
   setEnableSummary: (value: boolean) => void;
   agentType: AgentType;
@@ -105,6 +108,8 @@ export function CreateAgentDialog({
   setModelProviderId,
   summaryModelProviderId,
   setSummaryModelProviderId,
+  reasoningEffort,
+  setReasoningEffort,
   enableSummary,
   setEnableSummary,
   agentType,
@@ -174,6 +179,7 @@ export function CreateAgentDialog({
       description,
       type: agentType,
       externalAgentKind,
+      reasoningEffort: isExternalAgent ? null : reasoningEffort,
       ...settings,
     };
     const body: AgentCreateRequest = isExternalAgent
@@ -277,6 +283,8 @@ export function CreateAgentDialog({
             setModelProviderId={setModelProviderId}
             summaryModelProviderId={summaryModelProviderId}
             setSummaryModelProviderId={setSummaryModelProviderId}
+            reasoningEffort={reasoningEffort}
+            setReasoningEffort={setReasoningEffort}
             enableSummary={enableSummary}
             setEnableSummary={setEnableSummary}
             agentType={agentType}

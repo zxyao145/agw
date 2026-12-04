@@ -541,6 +541,11 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("name");
 
+                    b.Property<string>("ReasoningEffort")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("reasoning_effort");
+
                     b.Property<string>("ResponseSchema")
                         .HasColumnType("TEXT")
                         .HasColumnName("response_schema");
