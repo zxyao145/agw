@@ -33,6 +33,7 @@ import { AgentType } from "./types";
 import type {
   A2AEndpointDto,
   AgentDto,
+  AgentReasoningEffort,
   AgentUpdateRequest,
   ExternalAgentOptionDto,
   McpToolServerDto,
@@ -61,6 +62,8 @@ interface EditAgentDialogProps {
   setModelProviderId: (value: string) => void;
   summaryModelProviderId: string;
   setSummaryModelProviderId: (value: string) => void;
+  reasoningEffort: AgentReasoningEffort | null;
+  setReasoningEffort: (value: AgentReasoningEffort | null) => void;
   enableSummary: boolean;
   setEnableSummary: (value: boolean) => void;
   extra: string;
@@ -111,6 +114,8 @@ export function EditAgentDialog({
   setModelProviderId,
   summaryModelProviderId,
   setSummaryModelProviderId,
+  reasoningEffort,
+  setReasoningEffort,
   enableSummary,
   setEnableSummary,
   extra,
@@ -191,6 +196,7 @@ export function EditAgentDialog({
             systemPrompt,
             modelProviderId,
             summaryModelProviderId: summaryModelProviderId || null,
+            reasoningEffort,
             enableSummary,
             tools,
             skillIds: selectedSkillIds.length > 0 ? selectedSkillIds : null,
@@ -282,6 +288,8 @@ export function EditAgentDialog({
             setModelProviderId={setModelProviderId}
             summaryModelProviderId={summaryModelProviderId}
             setSummaryModelProviderId={setSummaryModelProviderId}
+            reasoningEffort={reasoningEffort}
+            setReasoningEffort={setReasoningEffort}
             enableSummary={enableSummary}
             setEnableSummary={setEnableSummary}
             agentType={editingAgent?.type ?? 0}

@@ -35,9 +35,11 @@ import {
   ExternalAgentKind,
   type AgentType as AgentTypeValue,
   type ExternalAgentKind as ExternalAgentKindValue,
+  type AgentReasoningEffort,
   type ExternalAgentOptionDto,
   type ModelProviderDto,
 } from "./types";
+import { AGENT_REASONING_EFFORT_OPTIONS, toAgentReasoningEffort } from "./agent-reasoning-effort";
 
 type AgentFormMode = "create" | "edit";
 
@@ -55,6 +57,8 @@ interface AgentFormFieldsProps {
   setModelProviderId: (value: string) => void;
   summaryModelProviderId: string;
   setSummaryModelProviderId: (value: string) => void;
+  reasoningEffort: AgentReasoningEffort | null;
+  setReasoningEffort: (value: AgentReasoningEffort | null) => void;
   enableSummary: boolean;
   setEnableSummary: (value: boolean) => void;
   agentType: AgentTypeValue;
@@ -108,6 +112,8 @@ export function AgentFormFields({
   setModelProviderId,
   summaryModelProviderId,
   setSummaryModelProviderId,
+  reasoningEffort,
+  setReasoningEffort,
   enableSummary,
   setEnableSummary,
   agentType,
@@ -355,6 +361,25 @@ export function AgentFormFields({
 
           {!isExternalAgent ? (
             <>
+              <div className="grid gap-2">
+                <Label htmlFor={`${idPrefix}reasoningEffort`} className="cursor-pointer">
+                  Thinking Level
+                </Label>
+                <SearchableSelect
+                  id={`${idPrefix}reasoningEffort`}
+                  ariaLabel="Thinking Level"
+                  value={reasoningEffort ?? ""}
+                  onValueChange={(value) => setReasoningEffort(toAgentReasoningEffort(value))}
+                  options={AGENT_REASONING_EFFORT_OPTIONS}
+                  placeholder="Model default"
+                  searchPlaceholder="Search thinking levels..."
+                />
+                <p className="text-xs text-muted-foreground">
+                  Leave empty to use the model&apos;s default. The model rejects levels it does not
+                  support.
+                </p>
+              </div>
+
               <div className="flex items-start justify-between gap-4 rounded-lg border bg-background px-4 py-3">
                 <div className="space-y-1">
                   <Label htmlFor={`${idPrefix}enableSummary`} className="cursor-pointer">

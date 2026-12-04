@@ -83,7 +83,8 @@ internal static class AgwAgentTestHost
         ChatHistoryProvider history,
         AIContextProvider? compactionProvider = null,
         string? systemPrompt = null,
-        bool captureMessageContent = true
+        bool captureMessageContent = true,
+        ReasoningEffort? reasoningEffort = null
     ) =>
         new()
         {
@@ -94,6 +95,7 @@ internal static class AgwAgentTestHost
             CaptureMessageContent = captureMessageContent,
             ChatHistoryProvider = history,
             CompactionProvider = compactionProvider,
+            ReasoningEffort = reasoningEffort,
         };
 
     public static AgentCapabilityComposition Capabilities(

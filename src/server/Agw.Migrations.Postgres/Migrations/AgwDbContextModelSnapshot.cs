@@ -546,6 +546,11 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
 
+                    b.Property<string>("ReasoningEffort")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("reasoning_effort");
+
                     b.Property<string>("ResponseSchema")
                         .HasColumnType("text")
                         .HasColumnName("response_schema");

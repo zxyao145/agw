@@ -25,6 +25,7 @@ const agent = {
   environmentVariables: {},
   modelProviderId: "provider-1",
   summaryModelProviderId: null,
+  reasoningEffort: null,
   enableSummary: false,
   responseSchema: null,
   extra: null as string | null,
@@ -38,7 +39,8 @@ const modelProvider = {
   providerType: "Anthropic",
 };
 
-let listedAgent = agent;
+let listedAgent: Omit<typeof agent, "reasoningEffort"> & { reasoningEffort: "extraHigh" | null } =
+  agent;
 const api = await startApiServer({
   "GET /api/agents/paged": () => ({ items: [listedAgent], total: 1, pageIndex: 1, pageSize: 20 }),
   "GET /api/model-providers": [modelProvider],
@@ -124,7 +126,7 @@ test("the page lists the agents the server returns", async () => {
   assert.deepEqual(writes("GET", "/api/agents/paged")[0].query.get("pageSize"), "20");
 });
 
-test("creating an agent sends the metadata the operator filled in", async () => {
+test("creating an agent sends its metadata and selected thinking level", async () => {
   await renderPage();
   await openDialog("Create");
 
@@ -139,6 +141,12 @@ test("creating an agent sends the metadata the operator filled in", async () => 
     fireEvent.click(provider);
   });
   await act(async () => {
+    fireEvent.click(screen.getByRole("combobox", { name: "Thinking Level" }));
+  });
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("option", { name: "High" }));
+  });
+  await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
   });
 
@@ -146,6 +154,7 @@ test("creating an agent sends the metadata the operator filled in", async () => 
   const body = writes("POST", "/api/agents")[0].body as Record<string, unknown>;
   assert.equal(body.displayName, "Summarizer");
   assert.equal(body.modelProviderId, "provider-1");
+  assert.equal(body.reasoningEffort, "high");
 });
 
 test("an agent without a model provider cannot be created", async () => {
@@ -157,6 +166,36 @@ test("an agent without a model provider cannot be created", async () => {
   });
 
   assert.equal(screen.getByRole("button", { name: "Create" }).hasAttribute("disabled"), true);
+});
+
+test("creating an external agent sends no thinking level", async () => {
+  await renderPage();
+  await openDialog("Create");
+  fireEvent.change(screen.getByLabelText(/Display Name/), {
+    target: { value: "External reviewer" },
+  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Thinking Level" }));
+  fireEvent.click(await screen.findByRole("option", { name: "High" }));
+  assert.equal(screen.getByRole("combobox", { name: "Thinking Level" }).textContent, "High");
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Agent Type" }));
+  fireEvent.click(await screen.findByRole("option", { name: "External" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "External Agent" }));
+  fireEvent.click(await screen.findByRole("option", { name: "ACP" }));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Extra Settings" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  const picker = screen.getByRole("combobox", { name: "ACP Registry" });
+  await waitFor(() => assert.equal(picker.hasAttribute("disabled"), false));
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("option", { name: /Goose/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+  await waitFor(() => assert.equal(writes("POST", "/api/agents").length, 1));
+  const body = writes("POST", "/api/agents")[0].body as Record<string, unknown>;
+  assert.equal(body.type, 1);
+  assert.equal(body.reasoningEffort, null);
 });
 
 test("switching to ACP clears the selected model provider and shows a notification", async () => {
@@ -219,6 +258,7 @@ test("creating an ACP agent requires settings and sends the selected registry en
 });
 
 test("editing an agent starts from its stored values and sends an update", async () => {
+  listedAgent = { ...agent, reasoningEffort: "extraHigh" };
   await renderPage();
   const editAction = document.querySelectorAll("tbody button")[2];
   await act(async () => {
@@ -227,6 +267,7 @@ test("editing an agent starts from its stored values and sends an update", async
   await screen.findByRole("dialog");
 
   assert.equal((screen.getByLabelText(/Display Name/) as HTMLInputElement).value, "Reviewer");
+  assert.equal(screen.getByRole("combobox", { name: "Thinking Level" }).textContent, "Extra High");
   await act(async () => {
     fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: "Reviewer 2" } });
   });
@@ -237,6 +278,7 @@ test("editing an agent starts from its stored values and sends an update", async
   await waitFor(() => assert.equal(writes("PUT", `/api/agents/${agent.id}`).length, 1));
   const body = writes("PUT", `/api/agents/${agent.id}`)[0].body as Record<string, unknown>;
   assert.equal(body.displayName, "Reviewer 2");
+  assert.equal(body.reasoningEffort, "extraHigh");
 });
 
 test("editing an ACP agent validates Extra Settings and preserves its environment variables", async () => {

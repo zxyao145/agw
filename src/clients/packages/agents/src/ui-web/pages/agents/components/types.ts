@@ -22,6 +22,7 @@ export type ExternalAgentKind = (typeof ExternalAgentKind)[keyof typeof External
 
 export type A2AOriginCredentialsRequest = components["schemas"]["A2AOriginCredentialsRequest"];
 export type A2AEndpointRequest = components["schemas"]["A2AEndpointRequest"];
+export type AgentReasoningEffort = components["schemas"]["AgentReasoningEffort"];
 
 export interface ExternalAgentOptionDto {
   kind: ExternalAgentKind;
@@ -47,6 +48,7 @@ export interface AgentCreateRequest {
   externalAgentKind: ExternalAgentKind;
   extra: string | null;
   responseSchema: string | null;
+  reasoningEffort: AgentReasoningEffort | null;
   a2aEndpoint?: A2AEndpointRequest;
 }
 
@@ -64,6 +66,7 @@ export interface SystemAgentUpdateRequest {
   extra: string | null;
   environmentVariables: Record<string, string>;
   responseSchema?: string | null;
+  reasoningEffort: AgentReasoningEffort | null;
 }
 
 export interface ExternalAgentUpdateRequest {

@@ -171,6 +171,9 @@ public partial class AgentRuntimeFactory
                         loggerFactory: _loggerFactory
                     ),
                     MaxOutputTokens = model.MaxOutputTokens,
+                    ReasoningEffort = AgentReasoningEffortMapping.ToChatReasoningEffort(
+                        agentDefinition.ReasoningEffort
+                    ),
                     ResponseFormat = responseFormat,
                 },
                 capabilities,

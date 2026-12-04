@@ -8814,6 +8814,7 @@ export interface components {
        *     `null` means structured output is disabled.
        */
       responseSchema?: null | string;
+      reasoningEffort?: null | components["schemas"]["AgentReasoningEffort"];
       tools?: components["schemas"]["ToolValueObject"][];
       environmentVariables?: {
         [key: string]: string;
@@ -8868,6 +8869,7 @@ export interface components {
       externalAgentKind?: null | components["schemas"]["EngineKind"];
       extra?: null | string;
       responseSchema?: null | string;
+      reasoningEffort?: null | components["schemas"]["AgentReasoningEffort"];
       a2aEndpoint?: null | components["schemas"]["A2AEndpointRequest"];
     };
     AgentEnabledUpdateRequest: {
@@ -9226,6 +9228,8 @@ export interface components {
       /** Format: uuid */
       mcpToolServerId: string;
     };
+    /** @enum {unknown} */
+    AgentReasoningEffort: "none" | "low" | "medium" | "high" | "extraHigh";
     AgentResponse: {
       /** Format: uuid */
       id: string;
@@ -9257,6 +9261,7 @@ export interface components {
       updateBy: null | string;
       resultFormat: components["schemas"]["ResultFormat"];
       responseSchema?: null | string;
+      reasoningEffort?: null | components["schemas"]["AgentReasoningEffort"];
       a2aEndpoint?: null | components["schemas"]["A2AEndpointDto"];
     };
     /** @description Agent Runtime Type */
@@ -9313,6 +9318,7 @@ export interface components {
       /** Format: uuid */
       summaryModelProviderId?: null | string;
       responseSchema?: null | string;
+      reasoningEffort?: null | components["schemas"]["AgentReasoningEffort"];
       a2aEndpoint?: null | components["schemas"]["A2AEndpointRequest"];
     };
     AgwAiModel: {

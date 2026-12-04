@@ -16,6 +16,7 @@ import {
   type ExternalAgentKind as ExternalAgentKindValue,
   type AgentDto,
   type AgentCreateRequest,
+  type AgentReasoningEffort,
   type AgentUpdateRequest,
   type ExternalAgentOptionDto,
   type ToolLiteInfo,
@@ -123,6 +124,7 @@ export default function AgentsPage() {
   const [systemPrompt, setSystemPrompt] = React.useState("");
   const [modelProviderId, setModelProviderId] = React.useState("");
   const [summaryModelProviderId, setSummaryModelProviderId] = React.useState("");
+  const [reasoningEffort, setReasoningEffort] = React.useState<AgentReasoningEffort | null>(null);
   const [enableSummary, setEnableSummary] = React.useState(false);
   const [agentType, setAgentType] = React.useState<AgentTypeValue>(AgentType.System);
   const [externalAgentKind, setExternalAgentKind] = React.useState<ExternalAgentKindValue>(
@@ -150,6 +152,9 @@ export default function AgentsPage() {
   const [editSystemPrompt, setEditSystemPrompt] = React.useState("");
   const [editModelProviderId, setEditModelProviderId] = React.useState("");
   const [editSummaryModelProviderId, setEditSummaryModelProviderId] = React.useState("");
+  const [editReasoningEffort, setEditReasoningEffort] = React.useState<AgentReasoningEffort | null>(
+    null,
+  );
   const [editEnableSummary, setEditEnableSummary] = React.useState(false);
   const [editSelectedSkillIds, setEditSelectedSkillIds] = React.useState<string[]>([]);
   const [editSelectedConnectionIds, setEditSelectedConnectionIds] = React.useState<string[]>([]);
@@ -179,6 +184,7 @@ export default function AgentsPage() {
     setSystemPrompt("");
     setModelProviderId("");
     setSummaryModelProviderId("");
+    setReasoningEffort(null);
     setEnableSummary(false);
     setAgentType(AgentType.System);
     setExternalAgentKind(ExternalAgentKind.None);
@@ -235,6 +241,7 @@ export default function AgentsPage() {
       setEditingAgent(null);
       setEditA2AEndpoint(null);
       setEditSummaryModelProviderId("");
+      setEditReasoningEffort(null);
       setEditEnableSummary(false);
       setEditSelectedSkillIds([]);
       setEditSelectedConnectionIds([]);
@@ -296,6 +303,7 @@ export default function AgentsPage() {
     setEditSystemPrompt(agent.systemPrompt);
     setEditModelProviderId(agent.modelProviderId ?? "");
     setEditSummaryModelProviderId(agent.summaryModelProviderId ?? "");
+    setEditReasoningEffort(agent.reasoningEffort ?? null);
     setEditEnableSummary(agent.enableSummary);
     setEditExtra(agent.extra || "");
     setEditResponseSchema(
@@ -495,6 +503,8 @@ export default function AgentsPage() {
             setModelProviderId={setModelProviderId}
             summaryModelProviderId={summaryModelProviderId}
             setSummaryModelProviderId={setSummaryModelProviderId}
+            reasoningEffort={reasoningEffort}
+            setReasoningEffort={setReasoningEffort}
             enableSummary={enableSummary}
             setEnableSummary={setEnableSummary}
             agentType={agentType}
@@ -587,6 +597,8 @@ export default function AgentsPage() {
         setModelProviderId={setEditModelProviderId}
         summaryModelProviderId={editSummaryModelProviderId}
         setSummaryModelProviderId={setEditSummaryModelProviderId}
+        reasoningEffort={editReasoningEffort}
+        setReasoningEffort={setEditReasoningEffort}
         enableSummary={editEnableSummary}
         setEnableSummary={setEditEnableSummary}
         externalAgentOptionsQuery={externalAgentOptionsQuery}

@@ -10,6 +10,7 @@ using Agw.Shared.Data.Entities.Providers;
 using Agw.Shared.Data.Entities.Skills;
 using Agw.Shared.Data.Repositories;
 using Agw.Shared.Exceptions;
+using Bens.Results;
 using Microsoft.EntityFrameworkCore;
 
 namespace Agw.Agents.Tests;
@@ -272,6 +273,35 @@ public class AgentAppServiceResponseSchemaTests : IDisposable
         // filter hides the row; bypass it to verify the persisted schema.
         var persisted = Assert.Single(_database.Context.Agents.IgnoreQueryFilters());
         Assert.Equal(Schema, persisted.ResponseSchema);
+    }
+
+    [Fact]
+    public async Task CreateAsync_SystemAgentWithReasoningEffort_ReturnsAndPersistsEffort()
+    {
+        var modelProviderId = Guid.CreateVersion7();
+        var controller = new AgentsController(CreateService(modelProviderIds: [modelProviderId]), null!, null!);
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        var result = await controller.CreateAsync(
+            new AgentCreateRequest(
+                "System Agent",
+                "system-agent",
+                "",
+                "prompt",
+                modelProviderId,
+                ReasoningEffort: AgentReasoningEffort.High
+            ),
+            cancellationToken
+        );
+
+        var response = Assert.IsType<ApiResult<AgentResponse>>(result).Data;
+        Assert.NotNull(response);
+        Assert.Equal(AgentReasoningEffort.High, response.ReasoningEffort);
+        var persisted = await _database
+            .Context.Agents.IgnoreQueryFilters()
+            .AsNoTracking()
+            .SingleAsync(agent => agent.Id == response.Id, cancellationToken);
+        Assert.Equal(AgentReasoningEffort.High, persisted.ReasoningEffort);
     }
 
     private static Agent CreateSystemAgent(Guid modelProviderId) =>

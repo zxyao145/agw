@@ -21,6 +21,7 @@ public sealed class AgentBehavior
         (AgentUpdateField.ConnectionIds, "connectionIds"),
         (AgentUpdateField.EnableSummary, "enableSummary"),
         (AgentUpdateField.SummaryModelProviderId, "summaryModelProviderId"),
+        (AgentUpdateField.ReasoningEffort, "reasoningEffort"),
     ];
 
     private readonly Agent _agent;
@@ -41,6 +42,7 @@ public sealed class AgentBehavior
         EnsureToolsAreValid(agent.Tools);
         EnsureResponseSchemaSupported(agent.ExternalAgentKind, agent.ResponseSchema);
         EnsureAgentKindIsValid(agent);
+        EnsureReasoningEffortSupported(agent.Type, agent.ReasoningEffort);
         EnsureA2AEndpointInput(a2aEndpoint);
         if (UsesA2AEndpoint)
         {
@@ -81,6 +83,10 @@ public sealed class AgentBehavior
         }
         else
         {
+            if (update.SpecifiedFields.Contains(AgentUpdateField.ReasoningEffort))
+            {
+                EnsureReasoningEffortIsDefined(update.ReasoningEffort);
+            }
             EnsureSystemUpdateAllowed(update);
             EnsureToolsAreValid(update.Tools);
         }
@@ -315,6 +321,7 @@ public sealed class AgentBehavior
         agent.Tools = update.Tools ?? [];
         agent.EnvironmentVariables = update.EnvironmentVariables ?? new Dictionary<string, string>();
         ApplyResponseSchemaUpdate(agent, update);
+        ApplyReasoningEffortUpdate(agent, update);
     }
 
     // 缺省字段保留当前值；已指定的取值由 Application 归一化后写入，空白归一化为 null 表示关闭结构化输出。
@@ -324,6 +331,31 @@ public sealed class AgentBehavior
         if (update.SpecifiedFields.Contains(AgentUpdateField.ResponseSchema))
         {
             agent.ResponseSchema = update.ResponseSchema;
+        }
+    }
+
+    private static void ApplyReasoningEffortUpdate(Agent agent, AgentUpdate update)
+    {
+        if (update.SpecifiedFields.Contains(AgentUpdateField.ReasoningEffort))
+        {
+            agent.ReasoningEffort = update.ReasoningEffort;
+        }
+    }
+
+    private static void EnsureReasoningEffortSupported(AgentType type, AgentReasoningEffort? effort)
+    {
+        EnsureReasoningEffortIsDefined(effort);
+        if (type == AgentType.External && effort is not null)
+        {
+            throw new AgwException(ErrorCodes.InvalidParam, "External agents do not support reasoningEffort.");
+        }
+    }
+
+    private static void EnsureReasoningEffortIsDefined(AgentReasoningEffort? effort)
+    {
+        if (effort is { } value && !Enum.IsDefined(value))
+        {
+            throw new AgwException(ErrorCodes.InvalidParam, "reasoningEffort is not supported.");
         }
     }
 

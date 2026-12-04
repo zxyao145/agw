@@ -160,6 +160,57 @@ public class OllamaChatClientFactoryTests
         Assert.Equal("7", request.Body.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
     }
 
+    [Theory]
+    [InlineData(ReasoningEffort.None, "false", true)]
+    [InlineData(ReasoningEffort.Low, "low", false)]
+    [InlineData(ReasoningEffort.Medium, "medium", false)]
+    [InlineData(ReasoningEffort.High, "high", false)]
+    [InlineData(ReasoningEffort.ExtraHigh, "high", false)]
+    public async Task CreateClient_ReasoningEffort_SendsThink(
+        ReasoningEffort effort,
+        string expectedThink,
+        bool expectedBoolean
+    )
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var server = await LocalOllamaServer.StartAsync(cancellationToken);
+        await using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        var factory = new OllamaChatClientFactory(services.GetRequiredService<IHttpClientFactory>());
+        using var client = factory.CreateClient(CreateModel(), CreateProvider(server.Address, []));
+
+        await client.GetResponseAsync(
+            [new(ChatRole.User, "7")],
+            new ChatOptions { Reasoning = new ReasoningOptions { Effort = effort } },
+            cancellationToken
+        );
+
+        var request = Assert.Single(server.Requests);
+        var think = request.Body.RootElement.GetProperty("think");
+        if (expectedBoolean)
+        {
+            Assert.Equal(bool.Parse(expectedThink), think.GetBoolean());
+        }
+        else
+        {
+            Assert.Equal(expectedThink, think.GetString());
+        }
+    }
+
+    [Fact]
+    public async Task CreateClient_WithoutReasoningEffort_OmitsThink()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var server = await LocalOllamaServer.StartAsync(cancellationToken);
+        await using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        var factory = new OllamaChatClientFactory(services.GetRequiredService<IHttpClientFactory>());
+        using var client = factory.CreateClient(CreateModel(), CreateProvider(server.Address, []));
+
+        await client.GetResponseAsync([new(ChatRole.User, "7")], cancellationToken: cancellationToken);
+
+        var request = Assert.Single(server.Requests);
+        Assert.False(request.Body.RootElement.TryGetProperty("think", out _));
+    }
+
     [Fact]
     public async Task CreateClient_ResponseWithoutCachedInputTokens_LeavesCachedUsageUnset()
     {
@@ -259,7 +310,12 @@ public class OllamaChatClientFactoryTests
                         cancellationToken: context.RequestAborted
                     );
                     requests.Enqueue(new RecordedRequest(context.Request.Path.Value!, request));
-                    var userMessage = request.RootElement.GetProperty("messages")[0].GetProperty("content").GetString();
+                    var userMessage = request
+                        .RootElement.GetProperty("messages")
+                        .EnumerateArray()
+                        .First(message => message.GetProperty("role").GetString() == "user")
+                        .GetProperty("content")
+                        .GetString();
                     var cachedInputTokens = int.Parse(userMessage!, CultureInfo.InvariantCulture);
                     var streaming = request.RootElement.GetProperty("stream").GetBoolean();
                     context.Response.ContentType = streaming ? "application/x-ndjson" : "application/json";

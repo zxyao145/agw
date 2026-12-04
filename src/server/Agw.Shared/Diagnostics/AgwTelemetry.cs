@@ -55,6 +55,7 @@ public static class AgwTelemetry
         public const string ToolCallResult = "gen_ai.tool.call.result";
         public const string ErrorType = "error.type";
 
+        public const string RequestReasoningEffort = "agw.request.reasoning_effort";
         public const string ProjectId = "agw.project.id";
         public const string ContextId = "agw.conversation.context_id";
         public const string Generation = "agw.conversation.generation";

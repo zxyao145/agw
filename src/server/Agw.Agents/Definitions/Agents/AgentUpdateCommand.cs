@@ -1,5 +1,6 @@
 using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Definitions.Domain.ValueObjects;
+using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Tooling;
 
 namespace Agw.Agents.Definitions.Agents;
@@ -22,6 +23,7 @@ public sealed class AgentUpdateCommand
         bool? enableSummary,
         Guid? summaryModelProviderId,
         string? responseSchema,
+        AgentReasoningEffort? reasoningEffort,
         IEnumerable<AgentUpdateField> specifiedFields
     )
     {
@@ -38,6 +40,7 @@ public sealed class AgentUpdateCommand
         EnableSummary = enableSummary;
         SummaryModelProviderId = summaryModelProviderId;
         ResponseSchema = responseSchema;
+        ReasoningEffort = reasoningEffort;
         _specifiedFields = [.. specifiedFields];
     }
 
@@ -54,6 +57,7 @@ public sealed class AgentUpdateCommand
     public bool? EnableSummary { get; }
     public Guid? SummaryModelProviderId { get; }
     public string? ResponseSchema { get; }
+    public AgentReasoningEffort? ReasoningEffort { get; }
     public A2AEndpointInput? A2AEndpoint { get; init; }
 
     public IReadOnlySet<AgentUpdateField> SpecifiedFields => _specifiedFields;

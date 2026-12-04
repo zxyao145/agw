@@ -106,6 +106,24 @@ public sealed class RuntimeDefinitionRefreshTests
         Assert.Single(fixture.Service.CreatedAgents);
     }
 
+    [Fact]
+    public async Task StartAsync_ReasoningEffortChanges_RebuildsRuntime()
+    {
+        await using var fixture = new Fixture();
+        fixture.Definition.Type = AgentType.System;
+        await fixture.InitializeAsync();
+        var first = await fixture.RunTurnAsync();
+
+        fixture.Definition.ReasoningEffort = AgentReasoningEffort.High;
+        await fixture.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var second = await fixture.RunTurnAsync();
+
+        Assert.NotSame(first, second);
+        Assert.True(first.IsDisposed);
+        Assert.NotNull(second.ConfigurationVersion);
+    }
+
     [Theory]
     [InlineData("endpoint")]
     [InlineData("credential")]

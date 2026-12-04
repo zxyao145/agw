@@ -90,6 +90,39 @@ public sealed class OpenApiSchemaTransformerTests : IClassFixture<OpenApiDocumen
     }
 
     [Fact]
+    public void AgentReasoningEffort_Schema_ListsAllThinkingLevels()
+    {
+        var values = _fixture.Schemas.GetProperty("AgentReasoningEffort").GetProperty("enum").EnumerateArray();
+
+        Assert.Equal(["none", "low", "medium", "high", "extraHigh"], values.Select(value => value.GetString()));
+    }
+
+    [Theory]
+    [InlineData("AgentCreateRequest")]
+    [InlineData("AgentUpdateRequest")]
+    [InlineData("AgentResponse")]
+    public void AgentReasoningEffort_ManagementSchema_AllowsNullAndOmission(string schemaName)
+    {
+        var schema = _fixture.Schemas.GetProperty(schemaName);
+        var alternatives = schema.GetProperty("properties").GetProperty("reasoningEffort").GetProperty("oneOf");
+
+        Assert.Contains(
+            alternatives.EnumerateArray(),
+            value => value.TryGetProperty("type", out var type) && type.GetString() == "null"
+        );
+        Assert.Contains(
+            alternatives.EnumerateArray(),
+            value =>
+                value.TryGetProperty("$ref", out var reference)
+                && reference.GetString() == "#/components/schemas/AgentReasoningEffort"
+        );
+        if (schema.TryGetProperty("required", out var required))
+        {
+            Assert.DoesNotContain(required.EnumerateArray(), value => value.GetString() == "reasoningEffort");
+        }
+    }
+
+    [Fact]
     public void AgentflowNodeDto_PolymorphicVariants_RequireTheirKind()
     {
         var schemas = _fixture.Schemas;
@@ -177,6 +210,7 @@ public sealed class OpenApiDocumentFixture : IAsyncLifetime
         {
             options.AddSchemaTransformer<AgwOpenApiSchemaTransformer>();
             options.AddSchemaTransformer<A2ACredentialsSchemaTransformer>();
+            options.AddSchemaTransformer<AgentReasoningEffortSchemaTransformer>();
         });
         await using var app = builder.Build();
         app.MapControllers();
