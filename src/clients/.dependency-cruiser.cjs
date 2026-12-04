@@ -102,7 +102,8 @@ module.exports = {
     },
     {
       name: "code-view-importers",
-      comment: "Only @agw/projects, Web and Desktop use @agw/code-view, so Mobile never reaches Monaco.",
+      comment:
+        "Only @agw/projects, Web and Desktop use @agw/code-view, so Mobile never reaches Monaco.",
       severity: "error",
       from: { pathNot: "^(packages/(code-view|projects)|web|desktop)/" },
       to: { path: "^packages/code-view/" },

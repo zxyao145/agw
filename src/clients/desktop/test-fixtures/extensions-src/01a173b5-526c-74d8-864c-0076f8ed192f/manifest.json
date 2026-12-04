@@ -7,11 +7,23 @@
   "background": "background.js",
   "contributes": {
     "commands": [{ "id": "spin", "title": "Spin forever" }],
-    "ribbon": [{ "id": "open", "title": "Busy", "icon": "Puzzle", "action": { "type": "openMainView", "view": "app" } }],
+    "ribbon": [
+      {
+        "id": "open",
+        "title": "Busy",
+        "icon": "Puzzle",
+        "action": { "type": "openMainView", "view": "app" }
+      }
+    ],
     "mainViews": [{ "id": "app", "title": "Busy", "icon": "Puzzle", "entry": "index.html" }],
     "chat": {
       "composerActions": [
-        { "id": "spin", "title": "Spin forever", "icon": "Loader", "action": { "type": "command", "command": "spin" } }
+        {
+          "id": "spin",
+          "title": "Spin forever",
+          "icon": "Loader",
+          "action": { "type": "command", "command": "spin" }
+        }
       ]
     }
   }
