@@ -142,7 +142,7 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
         return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
     }
 
-    private static ServiceProvider BuildServices(string root, IConfiguration configuration)
+    internal static ServiceProvider BuildServices(string root, IConfiguration configuration)
     {
         var services = new ServiceCollection();
         services.AddLogging();
