@@ -116,6 +116,68 @@ agentflowTest(
   },
 );
 
+agentflowTest(
+  "Chat shows the right sidebar after the first Agentflow message",
+  async ({ page, standaloneHost, requestToken, agentIds }, testInfo) => {
+    agentflowTest.skip(
+      testInfo.project.name === "mobile-chromium",
+      "The sidebar needs a wide chat area.",
+    );
+    await page.setViewportSize({ width: 1728, height: 900 });
+    const { origin, root } = standaloneHost;
+    const project = await readApiResult<{ id: string }>(
+      await page.request.post(`${origin}/api/projects`, {
+        headers: { "X-CSRF-TOKEN": requestToken },
+        data: { name: "Sidebar project", workspace: root },
+      }),
+    );
+    const definition = sequentialDefinition(agentIds[0]!);
+    const humanPrompt = "Continue to the agent?";
+    definition.nodes.splice(1, 0, {
+      nodeId: "approval",
+      kind: "humanGate",
+      name: "Approval",
+      routingStrategy: "choice",
+      position: { x: 240, y: 80 },
+      humanPrompt,
+      choices: [{ choiceId: "continue", label: "Continue" }],
+      allowResponseText: false,
+    });
+    definition.edges.splice(0, 1, graphEdge("to-approval", "input", "approval"), {
+      ...graphEdge("to-draft", "approval", "draft"),
+      choiceId: "continue",
+    });
+    const flow = await createFlow(page, origin, requestToken, "Sidebar flow", definition);
+    await publishFlow(page, origin, requestToken, flow.id, flow.latestRevision);
+    await proxyExecutionHub(page, origin);
+
+    const agentflowsResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/agentflows" && response.ok(),
+    );
+    await page.goto(`/chat/?projectId=${project.id}`);
+    await agentflowsResponse;
+    const target = page.getByRole("combobox", { name: "Select target" });
+    await expect(target).not.toHaveAttribute("data-list-empty", "");
+    await target.click();
+    const flowOption = page.getByRole("option", { name: flow.name, exact: true });
+    await expect(flowOption).toBeVisible();
+    await flowOption.click();
+    await expect(target).toContainText(flow.name);
+    const sidebar = page.getByLabel("Current conversation details");
+    await expect(sidebar).toHaveCount(0);
+
+    const prompt = "Show the conversation sidebar";
+    await page.locator('textarea[role="combobox"]').fill(prompt);
+    await expect(sidebar).toHaveCount(0);
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText(prompt, { exact: true })).toBeVisible();
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.getByText("Token usage", { exact: true })).toBeVisible();
+    await expect(sidebar.getByLabel("Agentflow nodes")).toBeVisible();
+    await expect(page.getByText(humanPrompt, { exact: true })).toBeVisible();
+  },
+);
+
 test("Agentflow replies to a live A2A question through the chat composer", async ({
   page,
   standaloneHost,

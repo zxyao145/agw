@@ -2624,7 +2624,7 @@ export function Chat({
           </div>
 
           {/* usage 等 panel */}
-          {renderItems.length > 0 || currentTurnTodos.length > 0 || asideAgentflow ? (
+          {renderItems.length > 0 ? (
             <ChatAside
               usage={conversationUsage}
               todos={currentTurnTodos}
