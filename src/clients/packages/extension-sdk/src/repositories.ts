@@ -213,6 +213,7 @@ export interface RepositoryWorkspaceApi {
   createBranch(
     input: RepositoryInput & { name: string; startPoint: string },
   ): Promise<RepositoryBranchList>;
+  deleteBranch(input: RepositoryInput & { name: string }): Promise<RepositoryBranchList>;
   merge(
     input: RepositoryInput & {
       target: string;

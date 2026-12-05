@@ -79,6 +79,17 @@ public sealed record CreateBranchRequest
     public required string StartPoint { get; init; }
 }
 
+public sealed record DeleteBranchRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Name { get; init; }
+}
+
 public sealed record MergeBranchRequest
 {
     public required Guid ProjectId { get; init; }
