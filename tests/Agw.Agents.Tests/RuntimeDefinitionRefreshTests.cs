@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Sessions;
@@ -473,6 +474,7 @@ public sealed class RuntimeDefinitionRefreshTests
                 _persistence.Broadcasts,
                 _persistence.InProcessTurns,
                 _persistence.Services.GetRequiredService<IServiceScopeFactory>(),
+                NullLogger<AgentExecutionRegistry>.Instance,
                 TestContext.Current.CancellationToken
             );
         }
@@ -582,7 +584,8 @@ public sealed class RuntimeDefinitionRefreshTests
             Guid agentId,
             AgentExecutionTask task,
             ExecutionSettings settings,
-            CancellationToken cancellationToken = default
+            CancellationToken cancellationToken = default,
+            AgentflowNodeSessionKey? nodeSessionKey = null
         )
         {
             if (FailCreation)
@@ -612,17 +615,10 @@ public sealed class RuntimeDefinitionRefreshTests
             };
         }
 
-        public Task<AgentflowNodeAgent?> CreateAgentflowNodeAgentAsync(
-            Guid agentId,
-            Guid? projectId,
-            Guid conversationId,
-            IReadOnlyDictionary<string, string>? environmentVariables,
-            bool deferHumanInteractions,
-            CancellationToken cancellationToken = default,
-            AgwPermissionMode? permissionMode = null,
-            IReadOnlyList<Agw.Extensions.Contracts.ExtensionExecutionPin>? extensionPins = null,
-            Agw.Agents.Execution.Agents.Composition.ExtensionCapabilitySnapshot? acceptedExtensionCapabilities = null,
-            IReadOnlyList<Guid>? extensionIds = null
+        public Task<Microsoft.Agents.AI.AIAgent?> CreateMagenticManagerAgentAsync(
+            Guid modelProviderId,
+            string? instructions,
+            CancellationToken cancellationToken = default
         ) => throw new NotSupportedException();
 
         public Task SetModeAsync(AgentRuntime runtime, string mode, CancellationToken cancellationToken = default) =>

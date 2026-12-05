@@ -1,3 +1,6 @@
+using System.Text.Json;
+using Agw.Agents.Execution.Agents.Runtime;
+using Agw.Agents.Execution.Runtimes;
 using Agw.Projects.Contracts.Execution;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Agents;
@@ -39,8 +42,16 @@ public sealed class ProviderSessionExecutionTests : IDisposable
         var firstTurnId = await harness.StartTurnAsync("Reply with one word: FIRST", stream: true);
         Assert.NotNull(await harness.WaitForAssistantTextAsync(firstTurnId));
         var firstBinding = Assert.Single(await harness.ReadBindingsAsync());
+        var firstProviderTurn = Assert.Single(
+            JsonSerializer.Deserialize<ProjectProviderTurn[]>(
+                firstBinding.ProviderTurnsJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            )!
+        );
         Assert.True(firstBinding.IsActive);
         Assert.Equal(firstBinding.ProviderSessionId, harness.Runtime.ProviderSession!.PersistedProviderSessionId);
+        Assert.False(string.IsNullOrWhiteSpace(firstProviderTurn.ProviderTurnId));
+        Assert.Equal(firstTurnId, firstProviderTurn.ExecutionId);
         await harness.WaitIdleAsync();
         Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(firstTurnId)).Status);
         var firstRuntime = harness.Runtime;
@@ -212,20 +223,19 @@ public sealed class ProviderSessionExecutionTests : IDisposable
     }
 
     [Fact(SkipUnless = nameof(CanRunFakeCli), Skip = "The command-line stand-ins are Node scripts with a shebang.")]
-    public async Task CreateAgentflowNodeAgentAsync_PiExternal_InvocationSpanHasProviderSessionId()
+    public async Task CreateRuntimeAsync_PiNode_InvocationSpanHasProviderSessionId()
     {
         await using var harness = await ProviderSessionExecutionHarness.CreateAsync(EngineKind.Pi);
-        var node = await harness.RuntimeFactory.CreateAgentflowNodeAgentAsync(
+        var token = TestContext.Current.CancellationToken;
+        var nodeKey = new AgentflowNodeSessionKey(Guid.CreateVersion7(), "pi", "Pi");
+        var runtime = await harness.RuntimeFactory.CreateRuntimeAsync(
             harness.AgentId,
-            harness.ProjectId,
-            harness.ConversationId,
-            environmentVariables: null,
-            deferHumanInteractions: true,
-            TestContext.Current.CancellationToken
+            harness.ExecutionTask,
+            new ExecutionSettings(harness.ProjectId, harness.ConversationId),
+            token,
+            nodeKey
         );
-        Assert.NotNull(node);
-        await using var nodeResource = node.Agent as IAsyncDisposable;
-        var session = await node.Agent.CreateSessionAsync(TestContext.Current.CancellationToken);
+        await using var node = Assert.IsType<AgentRuntime>(runtime);
         using var root = SpanCapture.StartTestRoot();
         var scope = ExecutionTestScopes.Scope(
             ExecutionTestScopes.Context(
@@ -241,8 +251,8 @@ public sealed class ProviderSessionExecutionTests : IDisposable
             await foreach (
                 var _ in node.Agent.RunStreamingAsync(
                     [new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, "hello")],
-                    session,
-                    cancellationToken: TestContext.Current.CancellationToken
+                    node.Session,
+                    cancellationToken: token
                 )
             ) { }
         }
@@ -251,7 +261,9 @@ public sealed class ProviderSessionExecutionTests : IDisposable
             Assert.Single(harness.Cli.PiInvocations).SessionId,
             root.GetTagItem("agw.session.provider_session_id")
         );
-        Assert.Empty(await harness.ReadBindingsAsync());
+        var binding = Assert.Single(await harness.ReadBindingsAsync());
+        Assert.Equal(nodeKey.SessionKey, binding.AgentflowNodeId);
+        Assert.Equal(Assert.Single(harness.Cli.PiInvocations).SessionId, binding.ProviderSessionId);
     }
 
     [Fact(SkipUnless = nameof(CanRunFakeCli), Skip = "The command-line stand-ins are Node scripts with a shebang.")]
@@ -297,23 +309,31 @@ public sealed class ProviderSessionExecutionTests : IDisposable
     }
 
     [Fact(SkipUnless = nameof(CanRunCodexLive), Skip = "Set RunProviderSessionTests in test-data/codex-live.json.")]
-    public async Task CreateAgentflowNodeAgentAsync_CodexExternal_DoesNotSaveProviderSession()
+    public async Task CreateRuntimeAsync_CodexNode_PersistsNodeProviderSession()
     {
         await using var harness = await ProviderSessionExecutionHarness.CreateAsync(
             EngineKind.Codex,
             codexOptions: CodexLiveTestOptions.Current
         );
-        var node = await harness.RuntimeFactory.CreateAgentflowNodeAgentAsync(
+        var token = TestContext.Current.CancellationToken;
+        var nodeKey = new AgentflowNodeSessionKey(Guid.CreateVersion7(), "codex", "Codex");
+        var runtime = await harness.RuntimeFactory.CreateRuntimeAsync(
             harness.AgentId,
-            harness.ProjectId,
-            harness.ConversationId,
-            environmentVariables: null,
-            deferHumanInteractions: true,
-            TestContext.Current.CancellationToken
+            harness.ExecutionTask,
+            new ExecutionSettings(harness.ProjectId, harness.ConversationId),
+            token,
+            nodeKey
         );
-        Assert.NotNull(node);
-        await using var nodeResource = Assert.IsAssignableFrom<IAsyncDisposable>(node.Agent);
-        var session = await node.Agent.CreateSessionAsync(TestContext.Current.CancellationToken);
+        await using var node = Assert.IsType<AgentRuntime>(runtime);
+        using var scope = ExecutionTestScopes
+            .Scope(
+                ExecutionTestScopes.Context(
+                    projectId: harness.ProjectId,
+                    userId: ProviderSessionExecutionHarness.UserId,
+                    conversationId: harness.ConversationId
+                )
+            )
+            .Push();
 
         await foreach (
             var _ in node.Agent.RunStreamingAsync(
@@ -323,13 +343,14 @@ public sealed class ProviderSessionExecutionTests : IDisposable
                         "Reply with one word: NODE"
                     ),
                 ],
-                session,
-                cancellationToken: TestContext.Current.CancellationToken
+                node.Session,
+                cancellationToken: token
             )
         ) { }
 
-        Assert.Empty(await harness.ReadBindingsAsync());
-        Assert.Empty(harness.Commands.BindingLoads);
+        var binding = Assert.Single(await harness.ReadBindingsAsync());
+        Assert.Equal(nodeKey.SessionKey, binding.AgentflowNodeId);
+        Assert.False(string.IsNullOrWhiteSpace(binding.ProviderSessionId));
     }
 
     [Fact]

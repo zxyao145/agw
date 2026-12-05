@@ -108,6 +108,44 @@ function usageMessage(turnId: string, turnSequence: number, ...totals: number[])
   };
 }
 
+function interactionRequestWithUsage(
+  turnId: string,
+  turnSequence: number,
+  interactionId: string,
+  total: number,
+): AiMessage {
+  return {
+    messageId: `interaction-${interactionId}`,
+    role: "system",
+    author: "$agw",
+    contents: [
+      {
+        type: "UsageContent",
+        content: {
+          inputTokenCount: total,
+          outputTokenCount: 0,
+          totalTokenCount: total,
+          cachedInputTokenCount: 0,
+          reasoningTokenCount: 0,
+        },
+      },
+    ],
+    additionalProperties: {
+      type: "interaction-request",
+      turnId,
+      turnSequence,
+      interaction: {
+        kind: "user-input",
+        interactionId,
+        inputKind: "reply",
+        prompt: "Reply to the Agent",
+        payload: { message: "Reply?" },
+        source: { callId: `call-${interactionId}`, executionId: "execution-1" },
+      },
+    },
+  };
+}
+
 function turnFinished(turnId: string, turnSequence: number): AiMessage {
   return {
     messageId: `${turnId}-finished`,
@@ -763,6 +801,19 @@ test("a new conversation without a baseline counts every turn's pushed usage", a
   h.hubs[0]!.receive(usageMessage("turn-2", 2, 4));
 
   assert.equal(h.total(), 7);
+});
+
+test("replayed interaction requests do not count the same Turn usage twice", async (t) => {
+  const h = await createHarness(t);
+  const session = await h.openSession();
+  await execute(session, "turn-1");
+  const request = interactionRequestWithUsage("turn-1", 2, "interaction-1", 5);
+
+  h.hubs[0]!.receive(turnStart("turn-1"));
+  h.hubs[0]!.receive(request);
+  h.hubs[0]!.receive(request);
+
+  assert.equal(h.total(), 5);
 });
 
 test("conversations and servers keep separate usage, and history usage is not counted", async (t) => {

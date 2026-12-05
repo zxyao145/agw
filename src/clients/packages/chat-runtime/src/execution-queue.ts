@@ -49,6 +49,9 @@ export type SteerRecord = {
   /** 提交时进行中的 Turn。The turn running at submission. */
   turnId: string;
   submission: ExecutionSubmission;
+  executionId?: string;
+  nodeName?: string;
+  nodePath?: string;
   /** sending：命令已发出，尚未得到回应；accepted：服务端已受理，等待送达。sending: the command was sent and not answered; accepted: the server took it and delivery is pending. */
   status: "sending" | "accepted";
 };

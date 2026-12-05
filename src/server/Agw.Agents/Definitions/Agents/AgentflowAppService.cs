@@ -522,7 +522,6 @@ public class AgentflowAppService
                 Name = member.Name,
                 Instructions = member.Instructions,
                 SortOrder = member.SortOrder,
-                IsManager = member.IsManager,
                 CreateBy = ownerUserId,
                 CreateTime = now,
             })

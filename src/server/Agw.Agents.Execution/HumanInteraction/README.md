@@ -94,7 +94,15 @@ flowchart TB
 
 Durable 的等待由持久状态承载，暂停期间不保留原调用 Task。恢复可能进入下一个人工边界；同一批工具在后续分段仍可能需要前面已接受的答案，因此输入目录和回答随恢复状态一起保留。
 
-交互 ID 只在逻辑交互建立时生成一次；业务节点、SDK 调用和 SDK 请求端口分别保存，不按工具名或“只剩一条回答”推测关联。外部 Agent 的桥接仍只使用 InProcess channel。
+交互 ID 只在逻辑交互建立时生成一次；业务节点、SDK 调用、SDK 请求端口和执行实例分别保存，不按工具名推测关联。`InteractionIdentity` 与 `InteractionRequestRegistry` 使用 `(executionId, scopeId, providerRequestId)` 关联 SDK 请求；相同请求 ID 出现在不同节点执行实例时各自保留。审批轮数按 `executionId` 计数，每个实例使用启动时的权限快照。
+
+## Agentflow 节点实例、Codex 与 A2A 回复
+
+Agentflow 的 Agent 节点每次激活都会运行一个独立的 `AgentExecution`，并共用普通 Agent 的 `AgentExecutionRunner`、工具审批批次和用户输入 channel。请求来源带有 `executionId`、`nodePath` 与 `nodeName`，客户端回答仍经同一套 `HumanResponseCommand` 校验。节点自己的权限模式用于该实例；没有节点选择时继承 Turn 权限模式。
+
+Codex app-server 的 `request_user_input` 由 `CodexRequestUserInputBridge` 转成 `UserInputInteraction`，`inputKind` 为 `questions`。问题会带上 Codex 的题目 ID、选项、`allowOther` 与 `secret` 标记，答案和备注按 Codex 的返回结构送回请求处理器。交互运行默认启用 `features.default_mode_request_user_input`；`Agent.Extra` 中的显式配置可以关闭此功能。`secret` 问题的答案与备注在函数结果历史中以 `******` 保存，Hub 仍收到用户提交的原值。后台运行没有交互 channel，Codex 提问会得到明确错误。
+
+A2A Task 进入 `input-required` 后，普通 Agent 与 Agentflow 节点都会创建 `inputKind = "reply"` 的用户输入请求。`responseData.input` 使用常规 `AgwUserInput` 载荷，因此回复可以包含文字和媒体。节点实例保存其 A2A Task、问题状态标识和回复 `MessageId`，并在发送回复之前写入持久状态；Distributed 恢复时先读取远端 Task，按历史中的回复 ID 或状态变化核对接收结果，再继续发送或恢复 Task。远端状态无法确认回复是否到达时，执行会以 `The remote A2A agent did not report whether it received the reply.` 结束。
 
 ## 新增需要人工输入的工具
 

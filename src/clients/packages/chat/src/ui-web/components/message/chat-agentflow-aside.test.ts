@@ -8,6 +8,7 @@ import {
   type TestHubOptions,
 } from "@agw/test-harness";
 import type { AiMessage } from "@agw/api";
+import { createUserTextMessage } from "@agw/chat-core";
 import type { ChatProps } from "./chat";
 
 const environment = await setupDomEnvironment();
@@ -27,20 +28,16 @@ async function fixture(
   t: TestContext,
   {
     target = flow,
-    saved = true,
     onInvoke,
     onExecutionStatus,
   }: {
     target?: ChatProps["target"];
-    saved?: boolean;
     onInvoke?: TestHubOptions["onInvoke"];
     onExecutionStatus?: ChatProps["onExecutionStatus"];
   } = {},
 ) {
-  const conversationId = saved ? crypto.randomUUID() : null;
-  const sessionKey = conversationId
-    ? { serverId: "browser", projectId: "project-1", conversationId }
-    : null;
+  const conversationId = crypto.randomUUID();
+  const sessionKey = { serverId: "browser", projectId: "project-1", conversationId };
   const hubs = replaceExecutionHub(t, { onInvoke });
   const server = await startApiServer({
     "GET /api/agents": [],
@@ -65,7 +62,7 @@ async function fixture(
   const sessionSeed = {
     revision: 1,
     conversationId,
-    messages: [],
+    messages: [createUserTextMessage("Saved question")],
     historyTurns: [],
     olderMessagesCursor: null,
     hasOlderMessages: false,
@@ -87,7 +84,7 @@ async function fixture(
   const view = render(chat(target));
   t.after(async () => {
     view.unmount();
-    if (sessionKey) await executionSessionManager.discard(sessionKey);
+    await executionSessionManager.discard(sessionKey);
     client.clear();
     await server.close();
   });
@@ -137,7 +134,7 @@ const completed = { type: "agentflow-node-status", nodeId: "input", status: "com
 const running = { type: "agentflow-node-status", nodeId: "writer", status: "running" };
 
 test("an Agentflow target shows its nodes and an Agent target does not", async (t) => {
-  const { select } = await fixture(t, { target: agent, saved: false });
+  const { select } = await fixture(t, { target: agent });
   assert.equal(screen.queryByRole("region", { name: "Agentflow nodes" }), null);
   select(flow);
   assert.ok(await screen.findByTitle("Writer", undefined, waitOptions));
@@ -197,7 +194,6 @@ test("a recovered node snapshot updates only the sidebar", async (t) => {
     },
     onExecutionStatus: ({ type }) => reported.push(type),
   });
-  assert.ok(sessionKey);
   await receive(turnStart);
   act(() => hubs[0]!.reconnect());
   await waitFor(() => {

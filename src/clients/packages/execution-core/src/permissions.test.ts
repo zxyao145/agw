@@ -12,12 +12,30 @@ test("permission status separates the active turn from the next selection", () =
         activePermissionMode: "alwaysAsk",
         nextPermissionMode: "fullAccess",
         permissionChangePending: true,
+        activeNodePermissionModes: [
+          {
+            agentflowId: "flow-1",
+            nodePath: "review/coding",
+            agentId: "agent-1",
+            permissionMode: "alwaysAsk",
+          },
+        ],
+        nextNodePermissionModes: [],
       },
     }),
     {
       activePermissionMode: "alwaysAsk",
       nextPermissionMode: "fullAccess",
       permissionChangePending: true,
+      activeNodePermissionModes: [
+        {
+          agentflowId: "flow-1",
+          nodePath: "review/coding",
+          agentId: "agent-1",
+          permissionMode: "alwaysAsk",
+        },
+      ],
+      nextNodePermissionModes: [],
     },
   );
   assert.equal(getPermissionStatus({ messageId: "other", contents: [] }), null);

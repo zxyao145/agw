@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Turns;
@@ -7,6 +8,7 @@ using Agw.Agents.Execution.Turns;
 using Agw.Files.Abstracts;
 using Agw.Projects.Contracts.Execution;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Agw.Agents.Execution.Runtimes.InProcess;
@@ -26,6 +28,7 @@ internal sealed class InProcessExecutionCoordinatorFactory
     private readonly TurnBroadcastRegistry _broadcasts;
     private readonly InProcessTurnRegistry _turns;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<AgentExecutionRegistry> _executionRegistryLogger;
     private readonly IConversationExecutionGate? _conversationGate;
     private readonly int _steerMaxPending;
 
@@ -39,6 +42,7 @@ internal sealed class InProcessExecutionCoordinatorFactory
         TurnBroadcastRegistry broadcasts,
         InProcessTurnRegistry turns,
         IServiceScopeFactory scopeFactory,
+        ILogger<AgentExecutionRegistry> executionRegistryLogger,
         IConversationExecutionGate? conversationGate = null,
         IOptions<ExecutionRuntimeOptions>? options = null
     )
@@ -53,6 +57,7 @@ internal sealed class InProcessExecutionCoordinatorFactory
         _broadcasts = broadcasts;
         _turns = turns;
         _scopeFactory = scopeFactory;
+        _executionRegistryLogger = executionRegistryLogger;
         _conversationGate = conversationGate;
     }
 
@@ -68,6 +73,7 @@ internal sealed class InProcessExecutionCoordinatorFactory
             _broadcasts,
             _turns,
             _scopeFactory,
+            _executionRegistryLogger,
             hostToken,
             _steerMaxPending
         );

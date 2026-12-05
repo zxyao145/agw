@@ -4,14 +4,16 @@ import * as React from "react";
 import { ChevronDown, ChevronUp, CircleHelp } from "lucide-react";
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@agw/components";
-import type { HumanInteractionQuestionResult } from "@agw/chat-core";
+import { getQuestionAnswerText, type HumanInteractionQuestionResult } from "@agw/chat-core";
 
 type HumanInteractionQuestionResultProps = {
   result: HumanInteractionQuestionResult;
+  secretQuestions?: readonly string[];
 };
 
 export function HumanInteractionQuestionResultView({
   result,
+  secretQuestions = [],
 }: HumanInteractionQuestionResultProps) {
   const questionCount = result.items.length;
   const [expanded, setExpanded] = React.useState(true);
@@ -40,7 +42,7 @@ export function HumanInteractionQuestionResultView({
             <div key={item.question} className="min-w-0">
               <p className="text-15 leading-relaxed text-foreground/75">{item.question}</p>
               <p className="mt-1 text-15 leading-relaxed text-muted-foreground/65">
-                {result.cancelled ? "No answer — request cancelled" : item.answer}
+                {getQuestionAnswerText(item, result.cancelled, secretQuestions)}
               </p>
             </div>
           ))}

@@ -56,6 +56,7 @@ public sealed class UserScopeFilterTests
         var expectedDirectProjectScopedTypes = new[]
         {
             typeof(AgentSessionStateEntry),
+            typeof(AgentflowNodeModeRequest),
             typeof(AgentUsage), // Intentional retention: usage is user-scoped analytics.
             // 保留后台执行标识用于幂等检查。Retain background execution identities for idempotency.
             typeof(BackgroundExecution),
@@ -75,6 +76,8 @@ public sealed class UserScopeFilterTests
         var expectedIndirectProjectScopedTypes = new[]
         {
             typeof(DurableExecutionEventRecord), // Deleted through matching durable execution IDs.
+            typeof(DurableExecutionInstanceRecord),
+            typeof(DurableExecutionFlowModelCallRecord),
             typeof(ProjectConversationChatHistory), // Deleted through project Conversation IDs.
         };
 

@@ -169,6 +169,52 @@ public sealed class AgentflowDefinitionDomainServiceTests
     }
 
     [Fact]
+    public async Task ValidateAsync_MagenticManagerModelInvisible_ReportsProblem()
+    {
+        using var database = new TestAgentDatabase();
+        var userInfo = new TestUserInfoService();
+        var participant = await SeedAgentAsync(database.Context, "Participant", structured: false);
+        var block = new AgentflowNode
+        {
+            NodeId = "team",
+            Kind = AgentflowNodeKind.MagenticBlock,
+            Name = "Team",
+            ConfigJson = AgentflowDefinitionJson.WriteOptions(
+                new MagenticBlockOptions(2, null, null, null, Guid.CreateVersion7(), "Manager instructions")
+            ),
+        };
+        var definition = CreateDefinition(block);
+        definition = AgentflowDefinitionMapper.FromEntities(
+            definition.Nodes,
+            definition.Edges,
+            [
+                new AgentflowBlockMember
+                {
+                    NodeId = "team",
+                    MemberId = "first",
+                    Kind = AgentflowNodeKind.Agent,
+                    RelateId = participant.Id,
+                    Name = "First participant",
+                },
+                new AgentflowBlockMember
+                {
+                    NodeId = "team",
+                    MemberId = "second",
+                    Kind = AgentflowNodeKind.Agent,
+                    RelateId = participant.Id,
+                    Name = "Second participant",
+                    SortOrder = 1,
+                },
+            ]
+        );
+
+        var problems = await CreateService(database.Context, userInfo)
+            .ValidateAsync(null, "flow", definition, TestContext.Current.CancellationToken);
+
+        Assert.Contains(problems, problem => problem.Code == "block-manager-invalid" && problem.NodeId == "team");
+    }
+
+    [Fact]
     public async Task ValidateAsync_ResultConditionOnUnstructuredAgent_ReportsProblem()
     {
         using var database = new TestAgentDatabase();

@@ -1,8 +1,11 @@
 using System.Runtime.CompilerServices;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Contracts.Messages;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agentflows.Workflows;
+using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
@@ -11,6 +14,7 @@ using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.Execution.Runtimes.Durable.Contracts;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Runtime;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agw.Agents.Tests;
 
@@ -52,14 +56,20 @@ internal sealed class AgentflowTurnTestHost
         IInteractionHandler? interactionHandler = null,
         IReadOnlyDictionary<string, string>? environmentVariables = null,
         Guid? conversationId = null,
-        AgentflowRevisionSnapshot? snapshot = null
+        AgentflowRevisionSnapshot? snapshot = null,
+        bool resultOnly = false
     )
     {
         var task = CreateTask(projectId, contextId, taskId, conversationId);
         await using var runtime = AgentflowRuntimeFactory.CreateRuntime(
             agentflowId,
             task,
-            new ExecutionSettings(task.ProjectId, task.ProjectConversationId, environmentVariables),
+            new ExecutionSettings(
+                task.ProjectId,
+                task.ProjectConversationId,
+                environmentVariables,
+                resultOnly: resultOnly
+            ),
             deferHumanInteractions: false
         );
         await foreach (
@@ -92,10 +102,16 @@ internal sealed class AgentflowTurnTestHost
     )
     {
         var task = CreateTask(projectId, contextId, taskId, conversationId: null);
+        var parent = ExecutionScope.Current;
+        var settings = new ExecutionSettings(
+            task.ProjectId,
+            task.ProjectConversationId,
+            humanInteractionPolicy: HumanInteractionPolicy.Reject
+        ).WithPermissionSnapshot(parent?.Context.PermissionMode, parent?.Context.PermissionVersion ?? 0);
         await using var runtime = AgentflowRuntimeFactory.CreateRuntime(
             agentflowId,
             task,
-            new ExecutionSettings(task.ProjectId, task.ProjectConversationId),
+            settings,
             deferHumanInteractions: true
         );
         var messages = new List<AgwMessage>();
@@ -121,29 +137,31 @@ internal sealed class AgentflowTurnTestHost
         Guid? turnId = null
     )
     {
-        var parent = ExecutionScope.Current;
-        var context = new AgentExecutionContext
+        var scope = CreateExecutionScope(runtime, turnId);
+        if (interactionHandler != null && scope.Output is InteractionTestSink sink)
         {
-            UserId = UserInfoUtil.RequiredUserId,
-            ProjectId = runtime.Task.ProjectId,
-            ProjectConversationId = runtime.Task.ProjectConversationId,
-            ContextId = runtime.Task.ContextId,
-            Generation = runtime.Task.Generation,
-            WorkspaceSnapshot =
-                parent?.WorkspaceSnapshot ?? new ProjectWorkspaceSnapshot("/workspace", [], "fingerprint"),
-            TurnId = turnId ?? Guid.CreateVersion7(),
-            TurnTargetId = runtime.AgentflowId,
-            RuntimeType = AgentRuntimeType.Agentflow,
-            PermissionMode = parent?.Context.PermissionMode,
-            PermissionVersion = parent?.Context.PermissionVersion ?? 0,
-            Provider = ExecutionProvider.InProcess,
-        };
-        var scope = ExecutionScope.Create(
-            context,
-            runtime.Task.TaskId,
-            new InteractionTestSink(),
-            new InMemoryPendingInteractionSet(context.PermissionMode)
-        );
+            sink.OnWrite = async (message, token) =>
+            {
+                if (
+                    message.AdditionalProperties?.GetValueOrDefault("type") is not string type
+                    || type != AgwMessageTypes.InteractionRequest
+                )
+                    return;
+
+                var request = InteractionTestData.Read(message);
+                var resolution = await interactionHandler.ResolveAsync(request, token).ConfigureAwait(false);
+                if (resolution is InteractionResolution.Resolved resolved)
+                {
+                    var result = await scope
+                        .Interactions.TryResolveAsync(resolved.Response, token)
+                        .ConfigureAwait(false);
+                    if (result == null)
+                        throw new InvalidOperationException(
+                            $"The interaction '{request.InteractionId}' was not pending."
+                        );
+                }
+            };
+        }
         scope.BindInteractions(
             interactionHandler,
             interactionHandler as IHumanInteractionChannel,
@@ -167,7 +185,70 @@ internal sealed class AgentflowTurnTestHost
         Guid agentflowId,
         AgentflowRevisionSnapshot snapshot,
         CancellationToken cancellationToken = default
-    ) => Factory.CreateAiWorkflow(agentflowId, snapshot.RootRevision, snapshot, cancellationToken);
+    ) => CreateAiWorkflowAsync(agentflowId, snapshot, cancellationToken);
+
+    private async Task<AgentflowWorkflowLease?> CreateAiWorkflowAsync(
+        Guid agentflowId,
+        AgentflowRevisionSnapshot snapshot,
+        CancellationToken cancellationToken
+    )
+    {
+        var task = CreateTask(null, null, null, null);
+        await using var runtime = AgentflowRuntimeFactory.CreateRuntime(
+            agentflowId,
+            task,
+            new ExecutionSettings(task.ProjectId, task.ProjectConversationId),
+            deferHumanInteractions: false
+        );
+        var scope = CreateExecutionScope(runtime);
+        using var pushed = scope.Push();
+        var resources = await Factory
+            .PrepareTurnAsync(runtime, scope, snapshot, cancellationToken)
+            .ConfigureAwait(false);
+        return await Factory
+            .CreateAiWorkflow(
+                resources.Agentflow,
+                snapshot.RootRevision,
+                snapshot,
+                cancellationToken,
+                resources.SessionScope,
+                resources.TraceContext,
+                runtime.Settings.EnvironmentVariables,
+                runtime.DeferHumanInteractions,
+                extensionPins: runtime.Settings.ExtensionPins,
+                acceptedExtensionCapabilities: runtime.Settings.ExtensionCapabilityLease,
+                extensionIds: runtime.Settings.ExtensionIds
+            )
+            .ConfigureAwait(false);
+    }
+
+    private static ExecutionScope CreateExecutionScope(AgentflowRuntime runtime, Guid? turnId = null)
+    {
+        var parent = ExecutionScope.Current;
+        var context = new AgentExecutionContext
+        {
+            UserId = UserInfoUtil.RequiredUserId,
+            ProjectId = runtime.Task.ProjectId,
+            ProjectConversationId = runtime.Task.ProjectConversationId,
+            ContextId = runtime.Task.ContextId,
+            Generation = runtime.Task.Generation,
+            WorkspaceSnapshot = new ProjectWorkspaceSnapshot(Directory.GetCurrentDirectory(), [], "fingerprint"),
+            TurnId = turnId ?? Guid.CreateVersion7(),
+            TurnTargetId = runtime.AgentflowId,
+            RuntimeType = AgentRuntimeType.Agentflow,
+            PermissionMode = parent?.Context.PermissionMode,
+            PermissionVersion = parent?.Context.PermissionVersion ?? 0,
+            Provider = ExecutionProvider.InProcess,
+        };
+        var output = new InteractionTestSink();
+        var interactions = new InMemoryPendingInteractionSet(context.PermissionMode, requestOutput: output);
+        var scope = ExecutionScope.Create(context, runtime.Task.TaskId, output, interactions);
+        scope.Executions = new AgentExecutionRegistry(NullLogger<AgentExecutionRegistry>.Instance)
+        {
+            MaxPending = SteerExecutionOptions.DefaultMaxPendingPerTurn,
+        };
+        return scope;
+    }
 
     private static AgentExecutionTask CreateTask(
         Guid? projectId,

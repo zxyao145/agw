@@ -22,7 +22,7 @@ public sealed class PendingInteractionSetTests
         Assert.Equal(first, second);
         Assert.Equal(32, first.InteractionId.Length);
         Assert.NotEqual(first.InteractionId, otherNode.InteractionId);
-        Assert.Equal(InteractionIdentity.ForProviderRequest("node", "request-1"), first.InteractionId);
+        Assert.Equal(InteractionIdentity.ForProviderRequest(TurnId, "node", "request-1"), first.InteractionId);
     }
 
     [Fact]
@@ -92,6 +92,86 @@ public sealed class PendingInteractionSetTests
 
         Assert.Equal(ErrorCodes.AgentExecutionFailed.Code, exception.Code);
         Assert.Equal(PendingInteractionSet.MaxToolApprovalRounds, set.Snapshot().ApprovalRounds);
+    }
+
+    [Fact]
+    public async Task RegisterBatchAsync_DifferentExecutions_CountsRoundsSeparately()
+    {
+        var set = new InMemoryPendingInteractionSet(null);
+        var firstExecutionId = Guid.CreateVersion7();
+        var secondExecutionId = Guid.CreateVersion7();
+        var token = TestContext.Current.CancellationToken;
+        for (var round = 0; round < 17; round++)
+        {
+            await set.RegisterBatchAsync(
+                Batch(firstExecutionId, $"first-{round}", ($"first-request-{round}", $"first-call-{round}")),
+                AgwPermissionMode.AlwaysAsk,
+                token
+            );
+            await set.RegisterBatchAsync(
+                Batch(secondExecutionId, $"second-{round}", ($"second-request-{round}", $"second-call-{round}")),
+                AgwPermissionMode.AlwaysAsk,
+                token
+            );
+        }
+        for (var round = 17; round < PendingInteractionSet.MaxToolApprovalRounds; round++)
+            await set.RegisterBatchAsync(
+                Batch(firstExecutionId, $"first-{round}", ($"first-request-{round}", $"first-call-{round}")),
+                AgwPermissionMode.AlwaysAsk,
+                token
+            );
+
+        var exception = await Assert.ThrowsAsync<AgwException>(async () =>
+            await set.RegisterBatchAsync(
+                Batch(firstExecutionId, "first-extra", ("first-request-extra", "first-call-extra")),
+                AgwPermissionMode.AlwaysAsk,
+                token
+            )
+        );
+
+        Assert.Equal(ErrorCodes.AgentExecutionFailed.Code, exception.Code);
+        Assert.Equal(32, set.GetApprovalRounds(firstExecutionId));
+        Assert.Equal(17, set.GetApprovalRounds(secondExecutionId));
+    }
+
+    [Fact]
+    public async Task TryResolveAsync_WithInstancePermissionMode_NormalizesAnswer()
+    {
+        var set = new InMemoryPendingInteractionSet(null);
+        var firstExecutionId = Guid.CreateVersion7();
+        var secondExecutionId = Guid.CreateVersion7();
+        var firstBatch = Batch(firstExecutionId, "first", ("first-request", "first-call"));
+        var secondBatch = Batch(secondExecutionId, "second", ("second-request", "second-call"));
+        await set.RegisterBatchAsync(
+            firstBatch,
+            AgwPermissionMode.AllowSameArguments,
+            TestContext.Current.CancellationToken
+        );
+        await set.RegisterBatchAsync(secondBatch, AgwPermissionMode.AlwaysAsk, TestContext.Current.CancellationToken);
+
+        await set.TryResolveAsync(
+            Approve(firstBatch.Items[0].Identity.InteractionId),
+            TestContext.Current.CancellationToken
+        );
+        await set.TryResolveAsync(
+            Approve(secondBatch.Items[0].Identity.InteractionId),
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(
+            ApprovalScope.AlwaysArguments,
+            Assert
+                .IsType<ToolApprovalDecision>(set.Snapshot().Entries.Single(entry => entry.BatchId == "first").Response)
+                .Scope
+        );
+        Assert.Equal(
+            ApprovalScope.Once,
+            Assert
+                .IsType<ToolApprovalDecision>(
+                    set.Snapshot().Entries.Single(entry => entry.BatchId == "second").Response
+                )
+                .Scope
+        );
     }
 
     [Fact]
@@ -246,7 +326,9 @@ public sealed class PendingInteractionSetTests
         {
             InteractionId = identity.InteractionId,
             Cancelled = false,
-            ResponseData = JsonSerializer.SerializeToElement(new { answer = "yes" }),
+            ResponseData = JsonSerializer.SerializeToElement(
+                new { answers = new Dictionary<string, string> { ["Continue?"] = "Yes" } }
+            ),
         };
         var result = await set.TryResolveAsync(answer, TestContext.Current.CancellationToken);
         return (set, request, Assert.IsType<UserInputResponse>(result?.Entry.Response));
@@ -255,7 +337,15 @@ public sealed class PendingInteractionSetTests
     private static (InteractionIdentity Identity, UserInputInteraction Input, UserInputRequest Request) Input()
     {
         var identity = InteractionIdentity.Create(TurnId, "writer", 0, 1, "request-1", "call-1");
-        var payload = JsonSerializer.SerializeToElement(new { question = "Continue?" });
+        var payload = JsonSerializer.SerializeToElement(
+            new
+            {
+                questions = new[]
+                {
+                    new { question = "Continue?", options = new[] { new { label = "Yes" }, new { label = "No" } } },
+                },
+            }
+        );
         var source = new InteractionSource
         {
             NodeId = "writer",
@@ -355,6 +445,13 @@ public sealed class PendingInteractionSetTests
     }
 
     private static InteractionBatch Batch(string batchId, params (string RequestId, string CallId)[] requests) =>
+        Batch(TurnId, batchId, requests);
+
+    private static InteractionBatch Batch(
+        Guid executionId,
+        string batchId,
+        params (string RequestId, string CallId)[] requests
+    ) =>
         new(
             batchId,
             requests
@@ -362,6 +459,7 @@ public sealed class PendingInteractionSetTests
                 {
                     var identity = InteractionIdentity.Create(
                         TurnId,
+                        executionId,
                         "standalone",
                         0,
                         1,

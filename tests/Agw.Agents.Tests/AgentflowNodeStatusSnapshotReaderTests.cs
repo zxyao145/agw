@@ -60,6 +60,59 @@ public sealed class AgentflowNodeStatusSnapshotReaderTests
     }
 
     [Fact]
+    public void Read_OneOfTwoPendingRequestsIsAnswered_PreservesRemainingRequest()
+    {
+        var envelope = CreateEnvelope(AgentRuntimeType.Agentflow);
+        var executionId = Guid.CreateVersion7();
+
+        var snapshot = AgentflowNodeStatusSnapshotReader.Read([
+            TurnMessageFactory.CreateStarted(envelope),
+            CreateExecutionStatus(executionId, "waiting", ["first"], activationIndex: 0),
+            CreateExecutionStatus(executionId, "waiting", ["second"], activationIndex: 0),
+            CreateExecutionStatus(executionId, "running", ["first"], activationIndex: 0),
+        ]);
+
+        var execution = Assert.Single(Assert.IsType<AgentflowNodeStatusSnapshot>(snapshot).Executions);
+        Assert.Equal("waiting", execution.Status);
+        Assert.Equal(["second"], execution.InteractionIds);
+    }
+
+    [Fact]
+    public void Read_RepeatedNodeActivations_PreservesExecutionIdentityAndPendingRequests()
+    {
+        var envelope = CreateEnvelope(AgentRuntimeType.Agentflow);
+        var firstExecutionId = Guid.CreateVersion7();
+        var secondExecutionId = Guid.CreateVersion7();
+        var snapshot = AgentflowNodeStatusSnapshotReader.Read([
+            TurnMessageFactory.CreateStarted(envelope),
+            CreateExecutionStatus(firstExecutionId, "waiting", ["request-first"], activationIndex: 0),
+            CreateExecutionStatus(firstExecutionId, "running", ["request-first"], activationIndex: 0),
+            CreateExecutionStatus(secondExecutionId, "waiting", ["request-second"], activationIndex: 1),
+        ]);
+
+        Assert.NotNull(snapshot);
+        Assert.Collection(
+            snapshot.Executions,
+            first =>
+            {
+                Assert.Equal(firstExecutionId, first.ExecutionId);
+                Assert.Equal("coder", first.NodeId);
+                Assert.Equal(0, first.ActivationIndex);
+                Assert.Equal("running", first.Status);
+                Assert.Empty(first.InteractionIds);
+            },
+            second =>
+            {
+                Assert.Equal(secondExecutionId, second.ExecutionId);
+                Assert.Equal("coder", second.NodeId);
+                Assert.Equal(1, second.ActivationIndex);
+                Assert.Equal("waiting", second.Status);
+                Assert.Equal(["request-second"], second.InteractionIds);
+            }
+        );
+    }
+
+    [Fact]
     public void Read_ParallelAgentRuns_ProjectsActiveRunsInStartOrderFromBroadcastAndEventLog()
     {
         var envelope = CreateEnvelope(AgentRuntimeType.Agentflow);
@@ -193,5 +246,32 @@ public sealed class AgentflowNodeStatusSnapshotReaderTests
             status,
             interactionId,
             Guid.CreateVersion7().ToString("D")
+        );
+
+    private static AgwMessage CreateExecutionStatus(
+        Guid executionId,
+        string status,
+        IReadOnlyList<string> interactionIds,
+        int activationIndex
+    ) =>
+        new(
+            Guid.CreateVersion7().ToString("N"),
+            "system",
+            AiRole.System,
+            [],
+            new Dictionary<string, object?>
+            {
+                ["type"] = AgwMessageTypes.AgentExecutionStatus,
+                ["executionId"] = executionId.ToString("D"),
+                ["nodeId"] = "coder",
+                ["nodePath"] = "subflow/coder",
+                ["nodeName"] = "Coder",
+                ["activationIndex"] = activationIndex,
+                ["agentId"] = Guid.CreateVersion7().ToString("D"),
+                ["status"] = status,
+                ["steerable"] = true,
+                ["permissionMode"] = "alwaysAsk",
+                ["interactionIds"] = interactionIds,
+            }
         );
 }

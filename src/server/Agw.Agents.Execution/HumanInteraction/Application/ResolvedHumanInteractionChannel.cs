@@ -12,6 +12,8 @@ internal sealed class ResolvedHumanInteractionChannel : IHumanInteractionChannel
     private readonly PendingInteractionSet _interactions;
     private readonly bool _allowInteraction;
 
+    internal bool AllowsInteraction => _allowInteraction;
+
     public ResolvedHumanInteractionChannel(PendingInteractionSet interactions, bool allowInteraction = true)
     {
         _interactions = interactions;
@@ -39,6 +41,7 @@ internal sealed class ResolvedHumanInteractionChannel : IHumanInteractionChannel
                 && entry.Request is UserInputInteraction input
                 && input.Source.CallId == request.Source.CallId
                 && input.Source.NodeId == request.Source.NodeId
+                && input.Source.ExecutionId == request.Source.ExecutionId
                 && input.Source.ToolName == request.Source.ToolName
                 && input.InputKind == request.InputKind
             )

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
@@ -63,6 +64,193 @@ public class InProcessInteractionSessionTests
             item => Assert.Equal([request.InteractionId], EventTag(item, AgwTelemetry.Attributes.InteractionIds))
         );
         Assert.Equal(["workflow-gate"], EventTag(root.Events.First(), AgwTelemetry.Attributes.InteractionKinds));
+    }
+
+    [Fact]
+    public async Task InProcessInteractionSession_AnswerUsesSourceExecutionPermissionState()
+    {
+        var firstExecutionId = Guid.CreateVersion7();
+        var secondExecutionId = Guid.CreateVersion7();
+        var session = new InProcessInteractionSession(new InteractionTestSink());
+        session.RegisterPermissionState(firstExecutionId, new InteractionPermissionState(AgwPermissionMode.AlwaysAsk));
+        session.RegisterPermissionState(
+            secondExecutionId,
+            new InteractionPermissionState(AgwPermissionMode.AllowSameArguments)
+        );
+        var firstRequest = InteractionTestData.Tool("first") with
+        {
+            Source = InteractionTestData.Tool("first").Source with { ExecutionId = firstExecutionId },
+        };
+        var secondRequest = InteractionTestData.Tool("second") with
+        {
+            Source = InteractionTestData.Tool("second").Source with { ExecutionId = secondExecutionId },
+        };
+        var firstTask = session.ResolveAsync(firstRequest, TestContext.Current.CancellationToken).AsTask();
+        var secondTask = session.ResolveAsync(secondRequest, TestContext.Current.CancellationToken).AsTask();
+
+        Assert.True(
+            await session.TrySubmitAsync(
+                new ToolApprovalDecision
+                {
+                    InteractionId = firstRequest.InteractionId,
+                    Approved = true,
+                    Scope = ApprovalScope.AlwaysTool,
+                },
+                TestContext.Current.CancellationToken
+            )
+        );
+        Assert.True(
+            await session.TrySubmitAsync(
+                new ToolApprovalDecision
+                {
+                    InteractionId = secondRequest.InteractionId,
+                    Approved = true,
+                    Scope = ApprovalScope.AlwaysTool,
+                },
+                TestContext.Current.CancellationToken
+            )
+        );
+
+        var first = Assert.IsType<ToolApprovalDecision>(
+            Assert.IsType<InteractionResolution.Resolved>(await firstTask).Response
+        );
+        var second = Assert.IsType<ToolApprovalDecision>(
+            Assert.IsType<InteractionResolution.Resolved>(await secondTask).Response
+        );
+        Assert.Equal(ApprovalScope.Once, first.Scope);
+        Assert.Equal(ApprovalScope.AlwaysArguments, second.Scope);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_OtherRequestIsPending_PublishesOnlyThisExecutionInteractionId()
+    {
+        var executionId = Guid.CreateVersion7();
+        var statusChanges = new List<(bool Waiting, IReadOnlyList<string> InteractionIds)>();
+        var waitStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new InProcessInteractionSession(new InteractionTestSink());
+        session.RegisterPermissionState(
+            executionId,
+            new InteractionPermissionState(AgwPermissionMode.AlwaysAsk),
+            (waiting, interactions, _) =>
+            {
+                statusChanges.Add((waiting, interactions));
+                if (waiting)
+                    waitStarted.TrySetResult();
+                return ValueTask.CompletedTask;
+            }
+        );
+        var request = InteractionTestData.Tool("direct") with
+        {
+            Source = InteractionTestData.Tool("direct").Source with { ExecutionId = executionId },
+        };
+        var other = InteractionTestData.Tool("other");
+        var otherPending = session.ResolveAsync(other, TestContext.Current.CancellationToken).AsTask();
+        var pending = session.ResolveAsync(request, TestContext.Current.CancellationToken).AsTask();
+        await waitStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(
+            await session.TrySubmitAsync(
+                new ToolApprovalDecision { InteractionId = request.InteractionId, Approved = true },
+                TestContext.Current.CancellationToken
+            )
+        );
+        await pending;
+        Assert.False(otherPending.IsCompleted);
+        Assert.True(
+            await session.TrySubmitAsync(
+                new ToolApprovalDecision { InteractionId = other.InteractionId, Approved = true },
+                TestContext.Current.CancellationToken
+            )
+        );
+        await otherPending;
+
+        Assert.Collection(
+            statusChanges,
+            change =>
+            {
+                Assert.True(change.Waiting);
+                Assert.Equal([request.InteractionId], change.InteractionIds);
+            },
+            change =>
+            {
+                Assert.False(change.Waiting);
+                Assert.Equal([request.InteractionId], change.InteractionIds);
+            }
+        );
+    }
+
+    [Fact]
+    public async Task InProcessInteractionSession_InvalidQuestionAnswer_PendingRequestCanBeAnsweredAgain()
+    {
+        var sink = new InteractionTestSink();
+        var session = new InProcessInteractionSession(sink);
+        var published = new TaskCompletionSource<UserInputInteraction>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        sink.OnWrite = (message, _) =>
+        {
+            published.TrySetResult(Assert.IsType<UserInputInteraction>(InteractionTestData.Read(message)));
+            return ValueTask.CompletedTask;
+        };
+        var request = new UserInputRequest(
+            "questions",
+            "Choose a color.",
+            JsonSerializer.SerializeToElement(
+                new
+                {
+                    questions = new[]
+                    {
+                        new
+                        {
+                            question = "Color?",
+                            options = new[] { new { label = "Red" }, new { label = "Blue" } },
+                            allowOther = false,
+                        },
+                    },
+                }
+            )
+        )
+        {
+            Source = new InteractionSource
+            {
+                NodeId = "node",
+                ToolName = "ask_user_question",
+                CallId = "call",
+            },
+        };
+        var pending = session.RequestAsync(request, TestContext.Current.CancellationToken).AsTask();
+        var interaction = await published.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<AgwException>(async () =>
+            await session.TrySubmitAsync(
+                new UserInputResponse
+                {
+                    InteractionId = interaction.InteractionId,
+                    Cancelled = false,
+                    ResponseData = JsonSerializer.SerializeToElement(
+                        new { answers = new Dictionary<string, string> { ["Color?"] = "Green" } }
+                    ),
+                },
+                TestContext.Current.CancellationToken
+            )
+        );
+        Assert.Equal([interaction.InteractionId], session.GetPendingInteractionIds());
+
+        Assert.True(
+            await session.TrySubmitAsync(
+                new UserInputResponse
+                {
+                    InteractionId = interaction.InteractionId,
+                    Cancelled = false,
+                    ResponseData = JsonSerializer.SerializeToElement(
+                        new { answers = new Dictionary<string, string> { ["Color?"] = "Red" } }
+                    ),
+                },
+                TestContext.Current.CancellationToken
+            )
+        );
+        await pending;
+        Assert.Empty(session.GetPendingInteractionIds());
     }
 
     [Fact]

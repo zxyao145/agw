@@ -329,7 +329,7 @@ internal class AskUserQuestionTool : IAgwTool
         }
     }
 
-    internal static Dictionary<string, string> ValidateAnswers(
+    public static Dictionary<string, string> ValidateAnswers(
         IReadOnlyList<AskUserQuestionQuestion> questions,
         Dictionary<string, string>? answers,
         Dictionary<string, AskUserQuestionAnnotation>? annotations

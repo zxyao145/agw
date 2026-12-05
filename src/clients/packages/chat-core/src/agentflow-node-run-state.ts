@@ -4,6 +4,7 @@ import {
   getTurnIdentity,
   getTurnTarget,
   isSupersededTurnMessage,
+  type AgentExecutionStatusEvent,
   type AgentflowNodeStatus,
   type AgentflowNodeStatusEvent,
   type ExecutionStatusEvent,
@@ -20,6 +21,7 @@ export type AgentflowNodeRunState = {
   roundByNodeId: Readonly<Record<string, number>>;
   pendingInteractionIdsByNodeId: Readonly<Record<string, readonly string[]>>;
   activeMemberByNodeId: Readonly<Record<string, ActiveMember>>;
+  agentExecutionById: Readonly<Record<string, AgentExecutionStatusEvent>>;
 };
 
 export const EMPTY_AGENTFLOW_NODE_RUN_STATE: AgentflowNodeRunState = {
@@ -31,6 +33,7 @@ export const EMPTY_AGENTFLOW_NODE_RUN_STATE: AgentflowNodeRunState = {
   roundByNodeId: {},
   pendingInteractionIdsByNodeId: {},
   activeMemberByNodeId: {},
+  agentExecutionById: {},
 };
 
 function getPendingInteractions(state: AgentflowNodeRunState, nodeId: string): readonly string[] {
@@ -120,12 +123,61 @@ function recordsEqual<T>(
   );
 }
 
+function sameAgentExecution(
+  left: AgentExecutionStatusEvent,
+  right: AgentExecutionStatusEvent,
+): boolean {
+  return (
+    left.executionId === right.executionId &&
+    left.nodeId === right.nodeId &&
+    left.nodePath === right.nodePath &&
+    left.nodeName === right.nodeName &&
+    left.activationIndex === right.activationIndex &&
+    left.agentId === right.agentId &&
+    left.status === right.status &&
+    left.steerable === right.steerable &&
+    left.permissionMode === right.permissionMode &&
+    left.interactionIds.length === right.interactionIds.length &&
+    left.interactionIds.every(
+      (interactionId, index) => interactionId === right.interactionIds[index],
+    )
+  );
+}
+
+function applyAgentExecutionStatus(
+  state: AgentflowNodeRunState,
+  event: AgentExecutionStatusEvent,
+): AgentflowNodeRunState {
+  const current = state.agentExecutionById[event.executionId];
+  const interactionIds = new Set(current?.interactionIds ?? []);
+  if (event.status === "waiting") {
+    for (const interactionId of event.interactionIds) interactionIds.add(interactionId);
+  } else if (event.status === "running") {
+    for (const interactionId of event.interactionIds) interactionIds.delete(interactionId);
+  } else {
+    interactionIds.clear();
+  }
+  const next: AgentExecutionStatusEvent = { ...event, interactionIds: [...interactionIds] };
+  if (current && sameAgentExecution(current, next)) return state;
+  return {
+    ...state,
+    agentExecutionById: { ...state.agentExecutionById, [event.executionId]: next },
+  };
+}
+
+export function decodeNodePathSegments(nodePath: string): string[] {
+  return nodePath
+    .split("/")
+    .map((segment) => segment.replace(/%2F/giu, "/").replace(/%25/giu, "%"));
+}
+
 /** 状态相同时返回原对象。Returns the original object when the state is unchanged. */
 export function applyAgentflowNodeStatus(
   state: AgentflowNodeRunState,
   status: ExecutionStatusEvent,
 ): AgentflowNodeRunState {
   if (status.type === "agentflow-node-status") return applyNodeStatus(state, status);
+  if (status.type === "agent-execution-status") return applyAgentExecutionStatus(state, status);
   if (status.type !== "agentflow-node-snapshot") return state;
 
   const current =
@@ -137,10 +189,11 @@ export function applyAgentflowNodeStatus(
           agentflowId: status.agentflowId,
           agentflowRevision: status.agentflowRevision,
         };
-  const next = status.statuses.reduce(
+  const withNodeStatuses = status.statuses.reduce(
     applyNodeStatus,
     current.turnActive ? current : { ...current, turnActive: true },
   );
+  const next = (status.executions ?? []).reduce(applyAgentExecutionStatus, withNodeStatuses);
   if (
     current === state &&
     state.turnActive &&
@@ -155,7 +208,8 @@ export function applyAgentflowNodeStatus(
       state.pendingInteractionIdsByNodeId,
       next.pendingInteractionIdsByNodeId,
       (left, right) => left.length === right.length && left.every((id) => right.includes(id)),
-    )
+    ) &&
+    recordsEqual(state.agentExecutionById, next.agentExecutionById, sameAgentExecution)
   )
     return state;
   return next;
@@ -192,7 +246,7 @@ export function applyAgentflowNodeMessage(
   const member = state.activeMemberByNodeId[nodeId];
   const status = state.statusByNodeId[nodeId];
   if (member?.source === "status" || status === "completed" || status === "failed") return state;
-  const pathNodeId = nodePath.split("/").at(-1);
+  const pathNodeId = decodeNodePathSegments(nodePath).at(-1);
   const memberPrefix = `${nodeId}.`;
   if (!pathNodeId?.startsWith(memberPrefix)) return state;
   const memberId = pathNodeId.slice(memberPrefix.length).replace(/\.manager$/, "");
@@ -218,6 +272,13 @@ export function finishAgentflowNodeRun(state: AgentflowNodeRunState): AgentflowN
     roundByNodeId: {},
     pendingInteractionIdsByNodeId: {},
     activeMemberByNodeId: {},
+    agentExecutionById: Object.fromEntries(
+      Object.entries(state.agentExecutionById)
+        .filter(
+          ([, execution]) => execution.status === "completed" || execution.status === "failed",
+        )
+        .map(([executionId, execution]) => [executionId, { ...execution, interactionIds: [] }]),
+    ),
   };
 }
 
@@ -226,5 +287,12 @@ export function getAgentflowNodeStatus(
   nodeId: string,
 ): AgentflowNodeStatus | null {
   if (getPendingInteractions(state, nodeId).length > 0) return "waiting";
+  if (
+    Object.values(state.agentExecutionById).some(
+      (execution) => execution.nodeId === nodeId && execution.interactionIds.length > 0,
+    )
+  ) {
+    return "waiting";
+  }
   return Object.hasOwn(state.statusByNodeId, nodeId) ? state.statusByNodeId[nodeId] : null;
 }

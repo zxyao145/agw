@@ -9,6 +9,7 @@ import {
   FileText,
   Maximize2,
   Minimize2,
+  Square,
   Target,
   Wrench,
 } from "lucide-react";
@@ -48,13 +49,14 @@ import {
 } from "./composer-submit";
 
 export type { SuggestionItem } from "@agw/chat-core";
+export type UserInputSuggestion = SuggestionItem & { groupLabel?: string };
 
 // Main UserInput component
 export interface UserInputProps {
   onSuggestion?: (
     value: string,
     caretIndex: number,
-  ) => SuggestionItem[] | Promise<SuggestionItem[]>;
+  ) => UserInputSuggestion[] | Promise<UserInputSuggestion[]>;
   // Execution state
   /** 执行进行中：输入框仍可编辑，没有可提交内容时按钮变为终止。A turn is running: the input stays editable, and the button stops it when nothing can be submitted. */
   isExecuting?: boolean;
@@ -77,6 +79,10 @@ export interface UserInputProps {
   onPreferredSubmitModeChange?: (mode: SubmissionMode) => void;
   /** 备用快捷键选中了不可用的方式时报告原因，这时不发送。Reports the reason when the alternate shortcut picks an unavailable mode; nothing is sent. */
   onSubmitBlocked?: (reason: string) => void;
+  replyMode?: {
+    label: string;
+    onSubmit(value: string): boolean | Promise<boolean>;
+  };
   onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   /**
    * 用户编辑输入（含发送后清空）时通知新值；ref 的 setInput 不触发。
@@ -103,6 +109,7 @@ interface UserInputSlots {
   help: ReactNode[];
   sender: ReactNode[];
   queue: ReactNode[];
+  submitControl: ReactNode[];
 }
 
 interface UserInputRootProps {
@@ -125,12 +132,13 @@ interface UserInputRootProps {
   onInputChange: (value: string, caretIndex: number) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
-  onSend: (mode?: SubmissionMode) => void;
+  onSend: (mode?: SubmissionMode | "reply") => void;
   onStop?: () => void;
   /** 执行期间的提交状态；没有提供 Steer 支持信息时为 null，保持普通发送。The submit state of a running turn; null without Steer support information, which keeps the plain send. */
   submitState: ComposerSubmitState | null;
   preferredSubmitMode: SubmissionMode;
   onPreferredSubmitModeChange?: (mode: SubmissionMode) => void;
+  replyMode?: UserInputProps["replyMode"];
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -159,13 +167,14 @@ function UserInputRoot({
   submitState,
   preferredSubmitMode,
   onPreferredSubmitModeChange,
+  replyMode,
   textareaRef,
 }: UserInputRootProps) {
-  const { context, topLeft, topRight, bottomLeft, help, sender, queue } = slots;
+  const { context, topLeft, topRight, bottomLeft, help, sender, queue, submitControl } = slots;
   const hasSubmittableContent = hasSubmittableInput(input, canSubmitWithoutText);
   // 执行期间有可提交内容时按钮用于排队发送，否则用于终止执行。
   // While a turn runs the button queues submittable content, otherwise it stops the execution.
-  const isStopAction = isExecuting && !hasSubmittableContent;
+  const isStopAction = isExecuting && !replyMode && !hasSubmittableContent;
   const isSendDisabled =
     isDisabled || (isStopAction ? !onStop : isSubmitDisabled || !hasSubmittableContent);
   const handleClick = () => {
@@ -173,12 +182,15 @@ function UserInputRoot({
       onStop?.();
       return;
     }
-    onSend();
+    onSend(replyMode ? "reply" : undefined);
   };
   // 输入框为空时才显示占位文字，这时按钮是停止，所以占位文字跟随执行中的主方式而不是按钮状态。
   // The placeholder shows only while the input is empty, when the button is Stop, so it follows the running turn's primary mode and not the button state.
-  const effectivePlaceholder =
-    submitState && isExecuting ? getComposerPlaceholder(submitState.primaryMode) : placeholder;
+  const effectivePlaceholder = replyMode
+    ? "Type your reply..."
+    : submitState && isExecuting
+      ? getComposerPlaceholder(submitState.primaryMode)
+      : placeholder;
   const expandButton = (
     <Button
       type="button"
@@ -262,6 +274,20 @@ function UserInputRoot({
           <div className="absolute left-2 right-2 bottom-2 h-7 flex justify-between">
             <div className="flex min-w-0 items-center">{bottomLeft}</div>
             <div className="flex shrink-0 items-center gap-1">
+              {submitControl}
+              {isExecuting && replyMode && onStop ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 rounded-full"
+                  onClick={onStop}
+                  aria-label="Stop execution"
+                  title="Stop execution"
+                >
+                  <Square className="size-4" />
+                </Button>
+              ) : null}
               {expandButton}
               {submitState && submitState.action === "split" ? (
                 <SplitSendButton
@@ -269,19 +295,30 @@ function UserInputRoot({
                   preferredMode={preferredSubmitMode}
                   disabled={isSendDisabled}
                   onSend={onSend}
+                  replyLabel={replyMode?.label}
                   onPreferredModeChange={onPreferredSubmitModeChange}
                   onMenuClosed={() => textareaRef?.current?.focus()}
                 />
               ) : (
                 <Button
-                  size="icon-sm"
-                  className="rounded-full size-7"
+                  size={replyMode && !isStopAction ? "sm" : "icon-sm"}
+                  className={
+                    replyMode && !isStopAction ? "h-7 rounded-full px-3" : "rounded-full size-7"
+                  }
                   onClick={handleClick}
                   disabled={isSendDisabled}
-                  aria-label={isStopAction ? "Stop execution" : "Send message"}
+                  aria-label={
+                    isStopAction ? "Stop execution" : (replyMode?.label ?? "Send message")
+                  }
+                  title={replyMode && !isStopAction ? replyMode.label : undefined}
                 >
                   {isStopAction && sender.length > 0 ? (
                     <>{sender}</>
+                  ) : replyMode ? (
+                    <>
+                      <ArrowUp className="size-4" />
+                      <span>{replyMode.label}</span>
+                    </>
                   ) : (
                     <ArrowUp className="size-4" />
                   )}
@@ -331,13 +368,15 @@ function SplitSendButton({
   disabled,
   onSend,
   onPreferredModeChange,
+  replyLabel,
   onMenuClosed,
 }: {
   state: ComposerSubmitState;
   preferredMode: SubmissionMode;
   disabled: boolean;
-  onSend: (mode: SubmissionMode) => void;
+  onSend: (mode: SubmissionMode | "reply") => void;
   onPreferredModeChange?: (mode: SubmissionMode) => void;
+  replyLabel?: string;
   /** 菜单关闭后把焦点交还输入框。Hands focus back to the input after the menu closes. */
   onMenuClosed: () => void;
 }) {
@@ -353,13 +392,20 @@ function SplitSendButton({
     >
       <Button
         type="button"
-        className="h-7 w-9 rounded-none px-0"
-        onClick={() => onSend(primaryMode)}
+        className={replyLabel ? "h-7 rounded-none px-3" : "h-7 w-9 rounded-none px-0"}
+        onClick={() => onSend(replyLabel ? "reply" : primaryMode)}
         disabled={disabled}
-        aria-label={label}
-        title={`${label} (${PRIMARY_SUBMIT_SHORTCUT})`}
+        aria-label={replyLabel ?? label}
+        title={`${replyLabel ?? label} (${PRIMARY_SUBMIT_SHORTCUT})`}
       >
-        <SubmitModeIcon mode={primaryMode} className="size-4" />
+        {replyLabel ? (
+          <>
+            <ArrowUp className="size-4" />
+            <span>{replyLabel}</span>
+          </>
+        ) : (
+          <SubmitModeIcon mode={primaryMode} className="size-4" />
+        )}
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -448,6 +494,7 @@ function getUserInputSlots(children?: ReactNode): UserInputSlots {
     help: [],
     sender: [],
     queue: [],
+    submitControl: [],
   };
 
   if (!children) {
@@ -483,6 +530,9 @@ function getUserInputSlots(children?: ReactNode): UserInputSlots {
       case "UserInput.Queue":
         slots.queue.push(child);
         break;
+      case "UserInput.SubmitControl":
+        slots.submitControl.push(child);
+        break;
       default:
         break;
     }
@@ -492,10 +542,10 @@ function getUserInputSlots(children?: ReactNode): UserInputSlots {
 }
 
 interface UserInputSuggestionsProps {
-  suggestions: SuggestionItem[];
+  suggestions: UserInputSuggestion[];
   activeIndex: number;
   id: string;
-  onSelect: (suggestion: SuggestionItem) => void;
+  onSelect: (suggestion: UserInputSuggestion) => void;
   onActiveIndexChange: (index: number) => void;
 }
 
@@ -522,50 +572,67 @@ function UserInputSuggestions({
           const name = fileParts?.name ?? suggestion.text;
           const description = fileParts ? fileParts.directory : suggestion.description;
 
+          const groupLabel =
+            suggestion.groupLabel && suggestions[index - 1]?.groupLabel !== suggestion.groupLabel
+              ? suggestion.groupLabel
+              : null;
+
           return (
-            <Item
-              key={`${suggestion.text}-${index}`}
-              id={`${id}-option-${index}`}
-              role="option"
-              aria-selected={activeIndex === index}
-              onClick={() => onSelect(suggestion)}
-              onMouseEnter={() => onActiveIndexChange(index)}
-              variant="outline"
-              size="sm"
-              className={`p-2 cursor-pointer rounded-sm text-sm text-foreground transition hover:border-border hover:bg-accent/50 ${activeIndex === index ? "border-border bg-accent/50" : "border-transparent bg-transparent"}`}
-            >
-              <ItemContent className="min-w-0 flex-row items-center gap-1 overflow-hidden whitespace-nowrap">
-                {fileParts ? (
-                  <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                ) : (
-                  <Badge
-                    data-kind={suggestion.kind}
-                    className="px-1.5 h-fit shrink-0 gap-1 text-xs leading-none border-0 data-[kind=skill]:bg-orange-100 data-[kind=skill]:text-orange-900 dark:data-[kind=skill]:bg-orange-950 dark:data-[kind=skill]:text-orange-200 data-[kind=tool]:bg-blue-100 data-[kind=tool]:text-blue-900 dark:data-[kind=tool]:bg-blue-950 dark:data-[kind=tool]:text-blue-200"
-                  >
-                    {suggestion.kind === "skill" ? (
-                      <Blocks aria-hidden="true" />
-                    ) : suggestion.kind === "tool" ? (
-                      <Wrench aria-hidden="true" />
-                    ) : null}
-                    {suggestion.kind ?? "command"}
-                  </Badge>
-                )}
-                <span
-                  className="max-w-[55%] shrink-0 truncate font-medium text-foreground"
-                  title={name}
+            <React.Fragment key={`${suggestion.text}-${index}`}>
+              {groupLabel ? (
+                <div
+                  role="presentation"
+                  className="px-2 pb-1 pt-2 text-11 font-semibold uppercase tracking-wide text-muted-foreground"
                 >
-                  {name}
-                </span>
-                {description ? (
+                  {groupLabel}
+                </div>
+              ) : null}
+              <Item
+                id={`${id}-option-${index}`}
+                role="option"
+                aria-selected={activeIndex === index}
+                onClick={() => onSelect(suggestion)}
+                onMouseEnter={() => onActiveIndexChange(index)}
+                variant="outline"
+                size="sm"
+                className={`p-2 cursor-pointer rounded-sm text-sm text-foreground transition hover:border-border hover:bg-accent/50 ${activeIndex === index ? "border-border bg-accent/50" : "border-transparent bg-transparent"}`}
+              >
+                <ItemContent className="min-w-0 flex-row items-center gap-1 overflow-hidden whitespace-nowrap">
+                  {fileParts ? (
+                    <FileText
+                      className="size-4 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Badge
+                      data-kind={suggestion.kind}
+                      className="px-1.5 h-fit shrink-0 gap-1 text-xs leading-none border-0 data-[kind=skill]:bg-orange-100 data-[kind=skill]:text-orange-900 dark:data-[kind=skill]:bg-orange-950 dark:data-[kind=skill]:text-orange-200 data-[kind=tool]:bg-blue-100 data-[kind=tool]:text-blue-900 dark:data-[kind=tool]:bg-blue-950 dark:data-[kind=tool]:text-blue-200"
+                    >
+                      {suggestion.kind === "skill" ? (
+                        <Blocks aria-hidden="true" />
+                      ) : suggestion.kind === "tool" ? (
+                        <Wrench aria-hidden="true" />
+                      ) : null}
+                      {suggestion.kind ?? "command"}
+                    </Badge>
+                  )}
                   <span
-                    className="min-w-0 truncate text-11 text-muted-foreground"
-                    title={description}
+                    className="max-w-[55%] shrink-0 truncate font-medium text-foreground"
+                    title={name}
                   >
-                    {description}
+                    {name}
                   </span>
-                ) : null}
-              </ItemContent>
-            </Item>
+                  {description ? (
+                    <span
+                      className="min-w-0 truncate text-11 text-muted-foreground"
+                      title={description}
+                    >
+                      {description}
+                    </span>
+                  ) : null}
+                </ItemContent>
+              </Item>
+            </React.Fragment>
           );
         })}
       </ItemGroup>
@@ -620,12 +687,13 @@ function UserInputContainer({
   preferredSubmitMode = "queue",
   onPreferredSubmitModeChange,
   onSubmitBlocked,
+  replyMode,
   inputRef,
 }: UserInputProps & { inputRef: React.Ref<UserInputRef> }) {
   const [input, setInput] = React.useState("");
   const [isExpanded, setIsExpanded] = React.useState(false);
   const [collapsedHeight, setCollapsedHeight] = React.useState(0);
-  const [suggestions, setSuggestions] = React.useState<SuggestionItem[]>([]);
+  const [suggestions, setSuggestions] = React.useState<UserInputSuggestion[]>([]);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = React.useState(0);
   const slots = getUserInputSlots(children);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -746,13 +814,7 @@ function UserInputContainer({
 
   // 发送按钮与键盘快捷键共用这个入口；被拒绝时保留草稿。
   // The send button and keyboard shortcuts share this entry; a rejected submission keeps the draft.
-  const handleSend = (mode: SubmissionMode = submitState?.primaryMode ?? "queue") => {
-    if (isDisabled || isSubmitDisabled || !hasSubmittableInput(input, canSubmitWithoutText)) {
-      return;
-    }
-    if (!onExecute?.(input, mode)) {
-      return;
-    }
+  const clearInput = () => {
     suggestionRequestRef.current += 1;
     setInput("");
     setIsExpanded(false);
@@ -760,6 +822,23 @@ function UserInputContainer({
     setSuggestions([]);
     setActiveSuggestionIndex(0);
     textareaRef.current?.focus();
+  };
+
+  const handleSend = (mode?: SubmissionMode | "reply") => {
+    if (isDisabled || isSubmitDisabled || !hasSubmittableInput(input, canSubmitWithoutText)) {
+      return;
+    }
+    if (replyMode && (mode === undefined || mode === "reply")) {
+      void Promise.resolve(replyMode.onSubmit(input)).then((accepted) => {
+        if (accepted) clearInput();
+      });
+      return;
+    }
+    const submitMode = mode && mode !== "reply" ? mode : (submitState?.primaryMode ?? "queue");
+    if (!onExecute?.(input, submitMode)) {
+      return;
+    }
+    clearInput();
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -876,6 +955,7 @@ function UserInputContainer({
         submitState={submitState}
         preferredSubmitMode={preferredSubmitMode}
         onPreferredSubmitModeChange={onPreferredSubmitModeChange}
+        replyMode={replyMode}
         textareaRef={textareaRef}
       />
     </div>
@@ -950,6 +1030,11 @@ function Queue({ children }: QueueProps) {
 }
 Queue.displayName = "UserInput.Queue";
 
+function SubmitControl({ children }: ContextProps) {
+  return <>{children}</>;
+}
+SubmitControl.displayName = "UserInput.SubmitControl";
+
 // Export compound component
 const UserInputWithRef = forwardRef<UserInputRef, UserInputProps>((props, ref) => (
   <UserInputContainer {...props} inputRef={ref} />
@@ -965,4 +1050,5 @@ export const UserInput = Object.assign(UserInputWithRef, {
   Help: Help,
   Sender: Sender,
   Queue: Queue,
+  SubmitControl: SubmitControl,
 });

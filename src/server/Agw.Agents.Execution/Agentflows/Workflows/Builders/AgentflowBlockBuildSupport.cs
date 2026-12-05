@@ -54,6 +54,12 @@ internal static class AgentflowBlockBuildSupport
             return null;
         }
 
+        if (member.Kind == AgentflowNodeKind.Agent)
+            return participantAgent;
+
+        if (participantAgent is AgentExecutionNodeAgent)
+            return participantAgent;
+
         var shouldTrace = member.Kind == AgentflowNodeKind.Agent;
         return new AgentflowNodeScopedAgent(
             participantAgent,
@@ -68,9 +74,8 @@ internal static class AgentflowBlockBuildSupport
             agentId: shouldTrace ? member.RelateId : null,
             historyNodeId: runtimeNodeId,
             isWorkflow: member.Kind == AgentflowNodeKind.WorkflowAsAgent,
-            engineKind: context.NodeEngineKinds.TryGetValue(memberKey, out var engineKind) ? engineKind : null,
-            resultOptions: context.NodeResultOptions.GetValueOrDefault(memberKey),
-            summaryContext: context.SummaryContext
+            summaryContext: context.SummaryContext,
+            blockMember: true
         );
     }
 

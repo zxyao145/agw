@@ -23,6 +23,8 @@ public sealed class CreateAiAgentRequest
 
     public Func<string, CancellationToken, ValueTask>? OnExternalSessionStartedAsync { get; init; }
 
+    public Func<string, Guid, CancellationToken, ValueTask>? OnExternalTurnStartedAsync { get; init; }
+
     public bool IsResume { get; init; }
 
     public string DefaultMode { get; init; } = "execute";
@@ -39,4 +41,6 @@ public sealed class CreateAiAgentRequest
     public IReadOnlyList<Guid>? ExtensionIds { get; init; }
 
     internal ExtensionCapabilitySnapshot? AcceptedExtensionCapabilities { get; init; }
+
+    internal Action<bool>? ReportQuestionCapability { get; init; }
 }

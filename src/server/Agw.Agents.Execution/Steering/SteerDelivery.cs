@@ -1,4 +1,5 @@
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.Messaging;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -38,6 +39,7 @@ internal static class SteerDelivery
                     cancellationToken
                 );
                 scope.Telemetry.RecordSteerDelivered(entry.SteerId, scope.StepIndex);
+                SteerMetrics.RecordInProcessTerminal(scope, entry, SteerTerminalOutcome.Delivered);
                 messages.Add(message);
                 delivered++;
             }
@@ -66,6 +68,7 @@ internal static class SteerDelivery
                 SteerMessages.CreateReturned(scope, entry, SteerMessages.ToReturnReason(turnStatus)),
                 CancellationToken.None
             );
+            SteerMetrics.RecordInProcessTerminal(scope, entry, SteerTerminalOutcome.Returned);
         }
         scope.Telemetry.RecordSteerReturned(entries.Select(entry => entry.SteerId).ToList(), turnStatus);
     }

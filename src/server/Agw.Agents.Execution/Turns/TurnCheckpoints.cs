@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Agw.Agents.Execution.HumanInteraction.Application;
+using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 
 namespace Agw.Agents.Execution.Turns;
 
@@ -36,7 +37,10 @@ internal sealed record AgentTurnCheckpoint(
     string SerializedSession,
     long HistoryThroughSequence,
     IReadOnlyList<InteractionIdentity> PendingInteractions
-);
+)
+{
+    public IReadOnlyList<DurablePendingInteraction> PendingRequests { get; init; } = [];
+}
 
 internal interface ITurnCheckpointStore
 {

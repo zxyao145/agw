@@ -9,7 +9,7 @@ namespace Agw.Agents.Tests;
 public partial class AgentflowTurnExecutorTests
 {
     [Fact]
-    public async Task CreateAiWorkflow_IndirectCycle_RejectsAndDisposesCreatedAgents()
+    public async Task CreateAiWorkflow_IndirectCycle_RejectsWithoutCreatingAgentRuntimes()
     {
         var first = new Agentflow
         {
@@ -105,7 +105,6 @@ public partial class AgentflowTurnExecutorTests
 
         Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
         Assert.Contains(first.Id.ToString(), error.Message);
-        Assert.NotEmpty(agents.CreatedAgents);
-        Assert.All(agents.CreatedAgents, agent => Assert.True(agent.Disposed));
+        Assert.Empty(agents.CreatedAgents);
     }
 }

@@ -1,6 +1,8 @@
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Persistence;
+using Agw.Agents.Execution.Commands.Exec;
+using Agw.Agents.Execution.Commands.Permission;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Persistence.Durable;
@@ -19,6 +21,124 @@ public sealed class DurableExecutionPermissionTests
 {
     public static bool PostgresEnabled => !string.IsNullOrWhiteSpace(DurableTestConnections.PostgresConnectionString);
 
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task SetPermissionModeAsync_PartialNodeFields_ReturnsInvalidParam(
+        bool includeFlow,
+        bool includePath,
+        bool includeAgent
+    )
+    {
+        using var owner = TurnPersistenceTestKit.EnterUser();
+        await using var persistence = await TurnPersistenceTestKit.CreateAsync(
+            executionOptions: new ExecutionRuntimeOptions { Provider = ExecutionProvider.Distributed }
+        );
+        var token = TestContext.Current.CancellationToken;
+        var task = await persistence.SeedConversationAsync();
+        var settings = TurnPersistenceTestKit.CreateSettings(task.ProjectId, task.ProjectConversationId);
+        var projectTasks = persistence.CreateProjectTasks();
+        var sink = persistence.Broadcasts.GetOrCreate(Guid.CreateVersion7(), TurnPersistenceTestKit.UserId);
+        await using var connection = new ExecutionConnectionContext(
+            TurnPersistenceTestKit.UserId,
+            sink,
+            CancellationToken.None,
+            persistence.CreateAcceptance(projectTasks, persistence.CreateProjectRuntime(), persistence.Coordinator),
+            projectTasks,
+            persistence.CreateConversationAccess(),
+            inProcessCoordinators: null,
+            durableCoordinator: persistence.Coordinator
+        );
+        await connection.ApplySettingsAsync(settings, token);
+        var originalSettings = connection.Settings;
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            connection.SetPermissionModeAsync(
+                new SetPermissionModeCommand
+                {
+                    AgentflowId = includeFlow ? Guid.CreateVersion7() : null,
+                    NodePath = includePath ? "review" : null,
+                    AgentId = includeAgent ? Guid.CreateVersion7() : null,
+                    PermissionMode = AgwPermissionMode.AlwaysAsk,
+                },
+                token
+            )
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
+        Assert.Same(originalSettings, connection.Settings);
+    }
+
+    [Fact]
+    public async Task StartTurnAsync_WithPendingMode_SavesModeForOnlyTheNextTurn()
+    {
+        using var owner = TurnPersistenceTestKit.EnterUser();
+        await using var persistence = await TurnPersistenceTestKit.CreateAsync(
+            executionOptions: new ExecutionRuntimeOptions { Provider = ExecutionProvider.Distributed }
+        );
+        var token = TestContext.Current.CancellationToken;
+        var task = await persistence.SeedConversationAsync();
+        var agentId = Guid.CreateVersion7();
+        await persistence.SeedAgentAsync(agentId);
+        var projectTasks = persistence.CreateProjectTasks();
+        var acceptance = persistence.CreateAcceptance(
+            projectTasks,
+            persistence.CreateProjectRuntime(),
+            persistence.Coordinator
+        );
+        var sink = persistence.Broadcasts.GetOrCreate(Guid.CreateVersion7(), TurnPersistenceTestKit.UserId);
+        var transport = new ConversationTestTransport(
+            persistence.Services,
+            new DurableTurnOutputSource(persistence.Coordinator)
+        );
+        await using var connection = new ExecutionConnectionContext(
+            TurnPersistenceTestKit.UserId,
+            sink,
+            CancellationToken.None,
+            acceptance,
+            projectTasks,
+            persistence.CreateConversationAccess(),
+            inProcessCoordinators: null,
+            durableCoordinator: persistence.Coordinator,
+            connectionId: transport.Register(sink),
+            conversations: transport.Conversations
+        );
+        await connection.ApplySettingsAsync(
+            TurnPersistenceTestKit.CreateSettings(task.ProjectId, task.ProjectConversationId),
+            token
+        );
+        await connection.SetModeAsync(agentId, "plan", token);
+        var first = new ExecCommand(AgentRuntimeType.Agent, TurnPersistenceTestKit.CreateInput("first"))
+        {
+            AgentId = agentId,
+            ConversationId = task.ProjectConversationId,
+        };
+        var second = new ExecCommand(AgentRuntimeType.Agent, TurnPersistenceTestKit.CreateInput("second"))
+        {
+            AgentId = agentId,
+            ConversationId = task.ProjectConversationId,
+        };
+
+        await connection.StartTurnAsync(first, token);
+        Assert.True(
+            await persistence.Coordinator.InterruptAsync(
+                first.TurnId!.Value,
+                TurnPersistenceTestKit.UserId,
+                null,
+                token
+            )
+        );
+        await connection.StartTurnAsync(second, token);
+
+        var store = persistence.ResolveScoped<DurableExecutionStore>();
+        Assert.Equal("plan", (await store.GetAsync(first.TurnId.Value, token)).Manifest.RequestedMode);
+        Assert.Null((await store.GetAsync(second.TurnId!.Value, token)).Manifest.RequestedMode);
+    }
+
     [Fact]
     public async Task SetPermissionModeAsync_DurableReconnect_UsesAcceptedUnpublishedRevisionSnapshot()
     {
@@ -27,7 +147,11 @@ public sealed class DurableExecutionPermissionTests
         await using var persistence = await TurnPersistenceTestKit.CreateAsync(
             clock: clock,
             executionOptions: new ExecutionRuntimeOptions { Provider = ExecutionProvider.Distributed },
-            configure: services => services.AddScoped<ExecutionPermissionService>()
+            configure: services =>
+            {
+                services.AddScoped<AgentflowAgentNodeEnumerator>();
+                services.AddScoped<ExecutionPermissionService>();
+            }
         );
         var token = TestContext.Current.CancellationToken;
         var task = await persistence.SeedConversationAsync();
@@ -101,6 +225,17 @@ public sealed class DurableExecutionPermissionTests
         Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
         Assert.Same(originalSettings, connection.Settings);
 
+        await connection.SetPermissionModeAsync(
+            new SetPermissionModeCommand
+            {
+                AgentflowId = dependencyId,
+                NodePath = "system-agent",
+                AgentId = systemId,
+                PermissionMode = AgwPermissionMode.AlwaysAsk,
+            },
+            token
+        );
+
         var leaseDuration = TimeSpan.FromSeconds(30);
         var firstLease = Assert.IsType<DurableLease>(
             await persistence.Leases.TryClaimAsync(accepted.Request.TurnId, "worker-a", leaseDuration, token)
@@ -124,6 +259,10 @@ public sealed class DurableExecutionPermissionTests
         Assert.Equal(firstClaim.Manifest.AgentflowDependencies, reclaimed.Manifest.AgentflowDependencies);
         Assert.Equal(2, reclaimed.Manifest.AgentflowRevision);
         Assert.Equal(1, Assert.Single(reclaimed.Manifest.AgentflowDependencies!).TargetRevision);
+        Assert.Empty(reclaimed.Manifest.Settings.NodePermissionModes);
+        var selection = Assert.Single(reclaimed.Manifest.Settings.NextNodePermissionModes!);
+        Assert.Equal(dependencyId, selection.AgentflowId);
+        Assert.Equal(systemId, selection.AgentId);
 
         await using var definitionContext = persistence.CreateContext();
         var dependency = Assert.Single(reclaimed.Manifest.AgentflowDependencies!);

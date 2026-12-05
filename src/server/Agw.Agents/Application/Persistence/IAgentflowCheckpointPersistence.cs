@@ -34,6 +34,13 @@ public interface IAgentflowCheckpointPersistence
         string ownerUserId,
         CancellationToken cancellationToken = default
     );
+
+    Task<bool> HasHistoryAfterAsync(
+        Guid conversationId,
+        string historyScope,
+        long boundarySequence,
+        CancellationToken cancellationToken = default
+    );
 }
 
 public sealed record AgentflowCheckpointPersistenceResult<TResult>(TResult Result, bool Commit);
@@ -56,6 +63,23 @@ public interface IAgentflowCheckpointPersistenceSession
         CancellationToken cancellationToken = default
     );
 
+    Task TrimAfterCheckpointAsync(
+        Guid conversationId,
+        long boundarySequence,
+        AgentflowCheckpointMutation mutation,
+        CancellationToken cancellationToken = default
+    );
+
+    Task TrimAfterCheckpointAsync(
+        Guid conversationId,
+        long boundarySequence,
+        IReadOnlyDictionary<string, long> scopedHistoryBoundaries,
+        IReadOnlyList<string> providerBindingSessionKeysToDelete,
+        IReadOnlyList<string> agentSessionKeysToDelete,
+        IReadOnlyList<AgentflowCheckpointProviderRebind> providerRebinds,
+        CancellationToken cancellationToken = default
+    );
+
     /// <summary>
     /// 为 Durable 恢复分支写入 Turn 行，目标是存档所属的 Agentflow。
     /// Writes the turn row of a durable resume branch whose target is the checkpoint's Agentflow.
@@ -64,6 +88,14 @@ public interface IAgentflowCheckpointPersistenceSession
         Guid turnId,
         AgentflowCheckpointRecord checkpoint,
         AgentflowRevisionSnapshot snapshot,
+        CancellationToken cancellationToken = default
+    );
+
+    Task AcceptResumeTurnAsync(
+        Guid turnId,
+        AgentflowCheckpointRecord checkpoint,
+        AgentflowRevisionSnapshot snapshot,
+        AgentflowCheckpointMutation mutation,
         CancellationToken cancellationToken = default
     );
 }
@@ -84,3 +116,34 @@ public sealed record AgentflowCheckpointHistoryWrite(
     /// </summary>
     public Guid? TurnId { get; init; }
 }
+
+public sealed record AgentflowCheckpointProviderRebind
+{
+    public AgentflowCheckpointProviderRebind(
+        Guid agentId,
+        string sessionKey,
+        string expectedThreadId,
+        string threadId,
+        int retainCount
+    )
+    {
+        AgentId = agentId;
+        SessionKey = sessionKey;
+        ExpectedThreadId = expectedThreadId;
+        ThreadId = threadId;
+        RetainCount = retainCount;
+    }
+
+    public Guid AgentId { get; init; }
+    public string SessionKey { get; init; }
+    public string ExpectedThreadId { get; init; }
+    public string ThreadId { get; init; }
+    public int RetainCount { get; init; }
+}
+
+public sealed record AgentflowCheckpointMutation(
+    IReadOnlyDictionary<string, long> ScopedHistoryBoundaries,
+    IReadOnlyList<string> ProviderBindingSessionKeysToDelete,
+    IReadOnlyList<string> AgentSessionKeysToDelete,
+    IReadOnlyList<AgentflowCheckpointProviderRebind> ProviderRebinds
+);

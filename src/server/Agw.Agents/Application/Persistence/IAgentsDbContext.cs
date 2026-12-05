@@ -42,5 +42,11 @@ public interface IAgentsDbContext : IModuleDbContext
 
     DbSet<DurableExecutionSteerRecord> DurableExecutionSteers { get; }
 
+    DbSet<DurableExecutionInstanceRecord> DurableExecutionInstances { get; }
+
+    DbSet<DurableExecutionFlowModelCallRecord> DurableExecutionFlowModelCalls { get; }
+
+    DbSet<AgentflowNodeModeRequest> AgentflowNodeModeRequests { get; }
+
     DbSet<AgentflowCheckpointRecord> AgentflowCheckpoints { get; }
 }

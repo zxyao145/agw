@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Claims;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Sessions;
@@ -479,6 +480,7 @@ internal sealed class ProviderSessionExecutionHarness : IAsyncDisposable
             services.GetRequiredService<TurnBroadcastRegistry>(),
             services.GetRequiredService<InProcessTurnRegistry>(),
             services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<AgentExecutionRegistry>.Instance,
             wrapGate is null ? gate : wrapGate(gate)
         ).Create(_host.Token);
     }

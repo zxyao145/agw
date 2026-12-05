@@ -1,13 +1,47 @@
 import * as React from "react";
 
 import type { ChatTargetOption, components } from "@agw/api";
-import type { ChatImageAttachment, CommandSource } from "@agw/chat-core";
-import type { AgentMode, PermissionMode } from "@agw/execution-core";
+import {
+  createUserMessage,
+  isReplyRequest,
+  toExecutionUserInput,
+  type ChatImageAttachment,
+  type CommandSource,
+  type PendingInteraction,
+} from "@agw/chat-core";
+import type {
+  AgentflowNodePermissionMode,
+  AgentMode,
+  InteractionResponse,
+  PermissionMode,
+} from "@agw/execution-core";
 import type { ConversationSummary, ProjectFilesService } from "@agw/projects-core";
+import type { ExecutionInputCapabilities } from "@agw/chat-runtime/chat-http-client";
 
 import { pickChatImages } from "./image-picker";
 
 export type NativeAgentSuggestion = components["schemas"]["AgentSuggestionResponse"];
+export type NativeAgentSuggestionGroup = {
+  nodeName?: string;
+  suggestions: NativeAgentSuggestion[];
+  commandSource: CommandSource;
+};
+export type NativeAgentNodeCapability = NonNullable<
+  ExecutionInputCapabilities["agentNodes"]
+>[number] & {
+  supportedPermissionModes?: readonly PermissionMode[];
+  supportsNoTools?: boolean;
+  reason?: string | null;
+};
+export type NativeNodeMode = {
+  agentflowId: string;
+  conversationId: string;
+  nodePath: string;
+  nodeName: string;
+  agentId: string;
+  mode: AgentMode;
+  pending: boolean;
+};
 export type NativeChatBindings = {
   projects: Array<{ id: string; name: string }>;
   conversations: ConversationSummary[];
@@ -33,6 +67,13 @@ export type NativeChatBindings = {
   agentMode: AgentMode;
   commandSource: CommandSource;
   agentSuggestions: NativeAgentSuggestion[];
+  agentSuggestionGroups: NativeAgentSuggestionGroup[];
+  agentNodes: NativeAgentNodeCapability[];
+  nodeModes: NativeNodeMode[];
+  nodePermissionModes: AgentflowNodePermissionMode[];
+  pendingInteractions: PendingInteraction[];
+  activeReplyInteractionId: string | null;
+  secretQuestionsByCallId: Readonly<Record<string, readonly string[]>>;
   supportsAgentMode: boolean;
   isSuggestionsLoading: boolean;
   suggestionsError: string | null;
@@ -49,8 +90,16 @@ export type NativeChatBindings = {
   selectConversation(conversationId: string): void;
   setPermissionMode(mode: PermissionMode): void;
   setAgentMode(mode: AgentMode): void;
+  setNodeMode(nodePath: string, agentId: string, mode: AgentMode): void;
+  setNodePermissionMode(
+    nodePath: string,
+    agentId: string,
+    permissionMode: PermissionMode | null,
+  ): void;
   sendMessage(text: string, attachments: readonly ChatImageAttachment[]): Promise<void>;
   stopExecution(): void;
+  submitHumanResponse(response: InteractionResponse): Promise<boolean>;
+  setActiveReplyInteractionId(interactionId: string | null): void;
   renameConversation(conversationId: string, title: string): Promise<void>;
   deleteConversation(conversationId: string): Promise<void>;
   refreshConversations(): Promise<void>;
@@ -65,7 +114,7 @@ export type NativeComposerState = {
   setText(value: string): void;
   pickImages(): Promise<void>;
   removeAttachment(id: string): void;
-  submit(): Promise<void>;
+  submit(interactionId?: string): Promise<void>;
   openQuickText(): void;
   closeQuickText(): void;
   selectQuickText(value: string): void;
@@ -105,14 +154,33 @@ export function NativeChatProvider({
       },
       removeAttachment: (id) =>
         setAttachments((current) => current.filter((attachment) => attachment.id !== id)),
-      submit: async () => {
-        if (
-          (!text.trim() && attachments.length === 0) ||
-          bindings.isExecuting ||
-          (bindings.selectedConversationId &&
-            bindings.readyConversationId !== bindings.selectedConversationId)
-        )
+      submit: async (interactionId) => {
+        if (!text.trim() && attachments.length === 0) return;
+        if (bindings.isExecuting) {
+          const request = bindings.pendingInteractions.find(
+            (item) => item.interactionId === interactionId && isReplyRequest(item),
+          );
+          if (!request) return;
+          const accepted = await bindings.submitHumanResponse({
+            kind: "user-input",
+            interactionId: request.interactionId,
+            cancelled: false,
+            responseData: {
+              input: toExecutionUserInput(createUserMessage(text, attachments)),
+            },
+          });
+          if (!accepted) return;
+          setText("");
+          setAttachments([]);
+          setError(null);
           return;
+        }
+        if (
+          bindings.selectedConversationId &&
+          bindings.readyConversationId !== bindings.selectedConversationId
+        ) {
+          return;
+        }
         const submittedText = text;
         const submittedAttachments = attachments;
         setText("");

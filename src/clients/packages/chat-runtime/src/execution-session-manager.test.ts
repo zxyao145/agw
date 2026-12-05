@@ -31,10 +31,14 @@ const sessionKey = {
 
 function createSubmission(
   text: string,
-  options: { attachments?: ExecutionSubmission["attachments"]; fileCommentCount?: number } = {},
+  options: {
+    attachments?: ExecutionSubmission["attachments"];
+    fileCommentCount?: number;
+    target?: ExecutionSubmission["target"];
+  } = {},
 ): ExecutionSubmission {
   return {
-    target: { agentId: "agent-1", agentType: 0 },
+    target: options.target ?? { agentId: "agent-1", agentType: 0 },
     text,
     attachments: options.attachments ?? [],
     fileCommentCount: options.fileCommentCount ?? 0,
@@ -56,6 +60,7 @@ function createExecutionClient() {
     resumeCheckpoint: async () => "turn-resumed",
     setMode: async () => undefined,
     setPermissionMode: async () => undefined,
+    setNodePermissionMode: async () => undefined,
     interrupt: async () => undefined,
     interruptAndWait: async () => undefined,
     submitHumanResponse: async () => undefined,
@@ -1924,6 +1929,7 @@ function createSteerControl(
   turnId: string,
   steerId: string,
   text = "",
+  target?: { executionId: string; nodePath: string },
 ): AiMessage {
   return {
     messageId: `${type}-${steerId}`,
@@ -1936,6 +1942,7 @@ function createSteerControl(
       steerId,
       conversationId: "conversation-1",
       streamingScopeId: turnId,
+      ...(target ?? {}),
       ...(type === "steer-returned" ? { reason: "turn-completed" } : { stepIndex: 1 }),
     },
   };
@@ -1944,11 +1951,26 @@ function createSteerControl(
 /** 一个正在运行的 Turn，Steer 的命令记录在 harness.steered。A running turn; Steer commands are recorded in harness.steered. */
 async function startRunningTurn(options: Parameters<typeof createQueueHarness>[0] = {}) {
   const harness = createQueueHarness(options);
-  const rejected: Array<{ text: string; message: string }> = [];
+  const rejected: Array<{
+    text: string;
+    message: string;
+    nodePath?: string;
+    nodeName?: string;
+  }> = [];
   const handle = harness.manager.attach(sessionKey, {
     onMessage: () => undefined,
-    onSteerRejected: (event) =>
-      rejected.push({ text: event.submission.text, message: event.error.message }),
+    onSteerRejected: (event) => {
+      rejected.push(
+        "input" in event
+          ? {
+              text: event.input.text,
+              message: "",
+              nodePath: event.nodePath,
+              nodeName: event.nodeName,
+            }
+          : { text: event.submission.text, message: event.error.message },
+      );
+    },
   });
   await handle.configure({ projectId: "project-1", conversationId: "conversation-1" });
   assert.equal(handle.submit(createSubmission("running")), "started");
@@ -2029,7 +2051,7 @@ test("a delivered message arriving before the command returns still removes the 
   assert.deepEqual(handle.getQueue().steers, []);
 });
 
-test("a returned Steer becomes the queue head with a new turnId and does not pause the queue", async () => {
+test("a returned Agent Steer becomes the queue head with a new turnId and does not pause the queue", async () => {
   // Arrange
   const { harness, handle, turnId } = await startRunningTurn();
   handle.submit(createSubmission("later"));
@@ -2076,6 +2098,33 @@ test("a returned Steer followed by a failed turn pauses the queue with the Steer
   assert.equal(harness.executed.length, 1);
 });
 
+test("a returned Agentflow Steer restores its input with the original node target", async () => {
+  const { harness, handle, rejected, turnId } = await startRunningTurn();
+  const target = { executionId: "execution-1", nodeName: "coding", nodePath: "review/coding" };
+  handle.submit(
+    createSubmission("use the other file", { target: { agentId: "flow-1", agentType: 1 } }),
+    "steer",
+    target,
+  );
+  await settle();
+  const steer = harness.steered[0]!;
+
+  harness.handlers.onMessage(
+    createSteerControl("steer-returned", turnId, steer.steerId, "use the other file", target),
+  );
+
+  assert.deepEqual(rejected, [
+    {
+      text: "use the other file",
+      message: "",
+      nodePath: "review/coding",
+      nodeName: "coding",
+    },
+  ]);
+  assert.deepEqual(handle.getQueue().steers, []);
+  assert.deepEqual(handle.getQueue().items, []);
+});
+
 test("4090036 means the turn just ended, so the input is queued as a plain submission", async () => {
   const { harness, handle, rejected } = await startRunningTurn({
     steer: async () => {
@@ -2097,6 +2146,33 @@ test("4090036 means the turn just ended, so the input is queued as a plain submi
   harness.finish(harness.executed[0]!);
   await settle();
   assert.deepEqual(harness.executed.map(harness.text), ["running", "queued behind the turn"]);
+});
+
+test("SteerNoActiveTurn returns an Agentflow input with its original node target", async () => {
+  const target = { executionId: "execution-1", nodeName: "coding", nodePath: "review/coding" };
+  const { harness, handle, rejected } = await startRunningTurn({
+    steer: async () => {
+      throw new Error("Invocation failed. HubException: 4090036: rejected");
+    },
+  });
+  handle.submit(
+    createSubmission("use the other file", { target: { agentId: "flow-1", agentType: 1 } }),
+    "steer",
+    target,
+  );
+  await settle();
+
+  assert.deepEqual(rejected, [
+    {
+      text: "use the other file",
+      message: "",
+      nodePath: "review/coding",
+      nodeName: "coding",
+    },
+  ]);
+  assert.deepEqual(handle.getQueue().steers, []);
+  assert.deepEqual(handle.getQueue().items, []);
+  assert.equal(harness.executed.length, 1);
 });
 
 for (const code of ["4000079", "4090037", "4000001", "4030008"]) {
@@ -2128,7 +2204,11 @@ test("a lost connection keeps the Steer and a reconnect with the turn still runn
       if (attempts === 1) throw new Error("Connection disconnected.");
     },
   });
-  handle.submit(createSubmission("use the other file"), "steer");
+  handle.submit(
+    createSubmission("use the other file", { target: { agentId: "flow-1", agentType: 1 } }),
+    "steer",
+    { executionId: "execution-1", nodeName: "coding", nodePath: "review/coding" },
+  );
   await settle();
   assert.equal(handle.getQueue().steers[0]?.status, "sending");
 
@@ -2139,6 +2219,9 @@ test("a lost connection keeps the Steer and a reconnect with the turn still runn
   // Assert
   assert.equal(harness.steered.length, 2);
   assert.equal(harness.steered[1]!.steerId, harness.steered[0]!.steerId);
+  assert.equal(harness.steered[0]!.executionId, "execution-1");
+  assert.equal(harness.steered[1]!.executionId, "execution-1");
+  assert.equal(handle.getQueue().steers[0]?.nodePath, "review/coding");
   assert.equal(handle.getQueue().steers[0]?.status, "accepted");
   assert.equal(handle.getQueue().paused, false);
   assert.deepEqual(rejected, []);

@@ -1,3 +1,4 @@
+using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Shared.Data.Entities.Executions;
@@ -28,6 +29,10 @@ internal sealed record DurableExecutionSegmentInput(
     DurableAgentflowCheckpoint? Checkpoint
 )
 {
+    public IReadOnlyList<InteractionRequest> PendingInteractions { get; init; } = [];
+
+    public IReadOnlyList<DurablePendingInteraction> PendingInteractionDetails { get; init; } = [];
+
     public IReadOnlyList<UserInputInteraction> InputCatalog { get; init; } = [];
     public IReadOnlyList<DurableResolvedInteraction> ResolvedInputs { get; init; } = [];
 }
@@ -56,6 +61,8 @@ internal sealed record DurableExecutionSegmentResult
     /// 获取本分段捕获的待处理人工交互。
     /// </summary>
     public IReadOnlyList<InteractionRequest> PendingInteractions { get; init; } = [];
+
+    public IReadOnlyList<DurablePendingInteraction> PendingInteractionDetails { get; init; } = [];
 
     public IReadOnlyList<UserInputInteraction> InputCatalog { get; init; } = [];
 
@@ -107,4 +114,12 @@ internal sealed record DurableExecutionStatusResponse(
 )
 {
     public IReadOnlyList<InteractionRequest> PendingInteractions { get; init; } = [];
+
+    public IReadOnlyList<DurableNodePermissionModeEntry> ActiveNodePermissionModes { get; init; } = [];
+
+    public IReadOnlyList<DurableNodePermissionModeEntry> NextNodePermissionModes { get; init; } = [];
+
+    public long ActivePermissionModeVersion { get; init; }
+
+    public long NextPermissionModeVersion { get; init; }
 }

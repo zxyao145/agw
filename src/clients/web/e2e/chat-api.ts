@@ -113,6 +113,7 @@ export async function mockChatApi(page: Page, { withAgentflow = false } = {}) {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path.startsWith("/api/hubs/")) return route.abort();
+    if (path === "/api/agents/agentflow-node-modes") return route.fallback();
     if (request.method() !== "GET")
       throw new Error(`Unexpected mutation: ${request.method()} ${path}`);
     const shellResponse = fulfillShellRead(route, path);

@@ -1,10 +1,14 @@
 using System.Security.Claims;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Agents.Sessions;
 using Agw.Agents.Execution.Commands.Checkpoint;
 using Agw.Agents.Execution.Commands.Exec;
 using Agw.Agents.Execution.Commands.Hitl;
+using Agw.Agents.Execution.Commands.Mode;
+using Agw.Agents.Execution.Commands.Permission;
 using Agw.Agents.Execution.Commands.Steer;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Persistence.Durable;
@@ -47,6 +51,8 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     private PendingModeChange? _pendingModeChange;
     private Guid? _lastResumeTurnId;
     private readonly ExecutionPermissionService? _permissions;
+    private readonly AgentflowNodeModeService? _nodeModes;
+    private readonly IAgentflowNodeModeRequestStore? _nodeModeRequests;
     private ExecutionSettings? _turnSettings;
     private Guid? _subscribedConversationId;
 
@@ -67,10 +73,14 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         IProjectDefaultResolver? projectDefaults = null,
         ExecutionPermissionService? permissions = null,
         string? connectionId = null,
-        ConversationBroadcastRegistry? conversations = null
+        ConversationBroadcastRegistry? conversations = null,
+        AgentflowNodeModeService? nodeModes = null,
+        IAgentflowNodeModeRequestStore? nodeModeRequests = null
     )
     {
         _permissions = permissions;
+        _nodeModes = nodeModes;
+        _nodeModeRequests = nodeModeRequests;
         _userId = string.IsNullOrWhiteSpace(userId)
             ? throw new AgwException(ErrorCodes.AuthenticationRequired)
             : userId.Trim();
@@ -168,12 +178,7 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         if (Settings?.ProjectId != settings.ProjectId || Settings?.ConversationId != settings.ConversationId)
             await UnsubscribeConversationAsync();
         await ReleaseRuntimeAsync();
-        Settings = settings.WithPermissionSnapshot(
-            settings.PermissionMode,
-            Settings == null
-                ? 0
-                : Settings.PermissionVersion + (Settings.PermissionMode == settings.PermissionMode ? 0 : 1)
-        );
+        Settings = Settings?.WithSettingsFrom(settings) ?? settings;
         _resolvedTask = null;
         _workspace = null;
         _target = null;
@@ -216,11 +221,11 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         if (command.ResumeCheckpoint != null && command.ResumeGeneration != _resolvedTask?.Generation)
             throw new AgwException(ErrorCodes.ConversationSessionConflict);
         var target = new ExecutionTarget(agentId, command.AgentType);
-        var requestedMode =
+        var modeChange =
             command.AgentType == AgentRuntimeType.Agent
             && _pendingModeChange is { } pendingModeChange
             && pendingModeChange.AgentId == agentId
-                ? pendingModeChange.Mode
+                ? pendingModeChange
                 : null;
         var accepted = await _acceptance.AcceptAsync(
             new TurnAcceptanceRequest(
@@ -234,7 +239,7 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             )
             {
                 Task = _resolvedTask,
-                RequestedMode = requestedMode,
+                RequestedMode = modeChange?.Mode,
                 RequestedAgentflowRevision = command.AgentflowRevision,
                 ResumeCheckpoint = command.ResumeCheckpoint,
             },
@@ -274,10 +279,11 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
 
         _target = request.Target;
         _targetAgentflowSnapshot = request.AgentflowSnapshot;
-        if (requestedMode != null && Host != null)
+        if (modeChange is not null && ReferenceEquals(_pendingModeChange, modeChange))
         {
             _pendingModeChange = null;
-            await SendModeStatusAsync(agentId, requestedMode);
+            if (Host != null)
+                await SendModeStatusAsync(agentId, modeChange.Mode);
         }
     }
 
@@ -293,10 +299,66 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             await SubscribeConversationAsync(new ConversationResume(accepted.Request.TurnId, null), cancellationToken);
     }
 
-    public async Task SetModeAsync(Guid agentId, string mode, CancellationToken cancellationToken)
+    public Task SetModeAsync(Guid agentId, string mode, CancellationToken cancellationToken) =>
+        SetModeAsync(new SetModeCommand { AgentId = agentId, Mode = mode }, cancellationToken);
+
+    public async Task SetModeAsync(SetModeCommand command, CancellationToken cancellationToken)
     {
         using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
         await EnsureWritableAsync(Settings?.ExtensionId, cancellationToken);
+        var hasAgentflowId = command.AgentflowId.HasValue;
+        var hasNodePath = command.NodePath is not null;
+        var hasAgentflowRevision = command.AgentflowRevision.HasValue;
+        var hasAnyNodeField = hasAgentflowId || hasNodePath || hasAgentflowRevision;
+        if (hasAnyNodeField && (!hasAgentflowId || !hasNodePath))
+        {
+            throw new AgwException(ErrorCodes.InvalidParam);
+        }
+        if (
+            command.AgentId == Guid.Empty
+            || (hasAgentflowId && command.AgentflowId == Guid.Empty)
+            || (hasNodePath && string.IsNullOrWhiteSpace(command.NodePath))
+            || command.AgentflowRevision is <= 0
+        )
+        {
+            throw new AgwException(ErrorCodes.InvalidParam);
+        }
+
+        var mode = command.Mode;
+        if (hasAnyNodeField)
+        {
+            var agentflowId = command.AgentflowId!.Value;
+            await (_nodeModes ?? throw new AgwException(ErrorCodes.AgentExecutionFailed))
+                .ValidateAsync(
+                    agentflowId,
+                    command.AgentflowRevision,
+                    command.NodePath!,
+                    command.AgentId,
+                    ProjectId,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            var conversationId = ConversationId ?? _resolvedTask?.ProjectConversationId;
+            if (!conversationId.HasValue || conversationId.Value == Guid.Empty)
+            {
+                throw new AgwException(ErrorCodes.InvalidParam);
+            }
+
+            await (_nodeModeRequests ?? throw new AgwException(ErrorCodes.AgentExecutionFailed))
+                .SaveAsync(
+                    conversationId.Value,
+                    agentflowId,
+                    command.NodePath!,
+                    command.AgentId,
+                    mode,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            await SendAgentflowModeStatusAsync(command.AgentId, agentflowId, command.NodePath!, mode, pending: true);
+            return;
+        }
+
+        var agentId = command.AgentId;
         var change = new PendingModeChange(agentId, mode);
         _pendingModeChange = change;
         if (
@@ -322,24 +384,103 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         await SendModeStatusAsync(agentId, mode);
     }
 
-    public async Task SetPermissionModeAsync(AgwPermissionMode permissionMode, CancellationToken cancellationToken)
+    public Task SetPermissionModeAsync(AgwPermissionMode permissionMode, CancellationToken cancellationToken) =>
+        SetPermissionModeAsync(new SetPermissionModeCommand { PermissionMode = permissionMode }, cancellationToken);
+
+    public async Task SetPermissionModeAsync(SetPermissionModeCommand command, CancellationToken cancellationToken)
     {
         using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
         await EnsureWritableAsync(Settings?.ExtensionId, cancellationToken);
-        if (_attachment == null && _permissions != null && HasActiveTurn && _target is { } target)
+
+        var hasAgentflowId = command.AgentflowId.HasValue;
+        var hasNodePath = command.NodePath is not null;
+        var hasAgentId = command.AgentId.HasValue;
+        var hasAnyNodeField = hasAgentflowId || hasNodePath || hasAgentId;
+        var hasAllNodeFields = hasAgentflowId && hasNodePath && hasAgentId;
+        if (hasAnyNodeField != hasAllNodeFields)
         {
-            var snapshot =
-                target.AgentType == AgentRuntimeType.Agentflow
-                    ? _targetAgentflowSnapshot ?? throw new AgwException(ErrorCodes.DurableExecutionConflict)
-                    : null;
-            var capabilities = await _permissions
-                .GetForTargetAsync(target.AgentType, target.AgentId, snapshot, cancellationToken)
-                .ConfigureAwait(false);
-            ExecutionPermissionService.Validate(capabilities, permissionMode);
+            throw new AgwException(ErrorCodes.InvalidParam);
+        }
+
+        if (
+            hasAllNodeFields
+                ? command.AgentflowId == Guid.Empty
+                    || string.IsNullOrWhiteSpace(command.NodePath)
+                    || command.AgentId == Guid.Empty
+                : !command.PermissionMode.HasValue
+        )
+        {
+            throw new AgwException(ErrorCodes.InvalidParam);
+        }
+        if (command.PermissionMode.HasValue && !Enum.IsDefined(command.PermissionMode.Value))
+        {
+            throw new AgwException(ErrorCodes.InvalidParam);
+        }
+
+        var settings = Settings ?? ExecutionSettings.CreateDefault();
+        if (hasAllNodeFields)
+        {
+            var selection = new AgentflowNodePermissionMode(
+                command.AgentflowId!.Value,
+                command.NodePath!,
+                command.AgentId!.Value,
+                command.PermissionMode
+            );
+            var nextSettings = settings.WithNodePermissionMode(selection);
+            if (
+                _attachment is null
+                && _permissions is not null
+                && HasActiveTurn
+                && _target is { AgentType: AgentRuntimeType.Agentflow } target
+                && target.AgentId == command.AgentflowId
+            )
+            {
+                var snapshot = _targetAgentflowSnapshot ?? throw new AgwException(ErrorCodes.DurableExecutionConflict);
+                await _permissions.ValidateAgentflowAsync(
+                    target.AgentId,
+                    snapshot,
+                    nextSettings.PermissionMode,
+                    GetNodePermissionSelections(nextSettings.NodePermissionModes),
+                    cancellationToken
+                );
+            }
+
+            if (_attachment is not null)
+                await _attachment.SetNodePermissionModeAsync(selection, cancellationToken);
+
+            Settings = nextSettings;
+            await SendPermissionStatusAsync();
+            return;
+        }
+
+        var permissionMode = command.PermissionMode!.Value;
+        if (_attachment == null && _permissions != null && HasActiveTurn && _target is { } activeTarget)
+        {
+            if (activeTarget.AgentType == AgentRuntimeType.Agentflow)
+            {
+                var snapshot = _targetAgentflowSnapshot ?? throw new AgwException(ErrorCodes.DurableExecutionConflict);
+                await _permissions.ValidateAgentflowAsync(
+                    activeTarget.AgentId,
+                    snapshot,
+                    permissionMode,
+                    GetNodePermissionSelections(settings.NodePermissionModes),
+                    cancellationToken
+                );
+            }
+            else
+            {
+                var capabilities = await _permissions
+                    .GetForTargetAsync(activeTarget.AgentType, activeTarget.AgentId, snapshot: null, cancellationToken)
+                    .ConfigureAwait(false);
+                ExecutionPermissionService.Validate(capabilities, permissionMode);
+            }
         }
         if (_attachment != null)
+        {
             await _attachment.SetPermissionModeAsync(permissionMode, cancellationToken);
-        Settings = (Settings ?? ExecutionSettings.CreateDefault()).WithPermissionMode(permissionMode);
+        }
+
+        Settings = settings.WithPermissionMode(permissionMode);
         await SendPermissionStatusAsync();
     }
 
@@ -389,22 +530,36 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
 
         if (_attachment != null)
         {
-            SteerDelivery.Validate(command.Input);
             await _attachment.SteerAsync(
                 command.TurnId,
                 command.SteerId,
                 command.Input,
                 ConversationId,
-                cancellationToken
+                cancellationToken,
+                command.ExecutionId
             );
             return;
         }
 
         var target = FindInProcessTurn(command.TurnId);
-        if (target is not { Broadcast.IsFinished: false, ActiveTurn: { IsCompleted: false } turn })
-        {
+        var turn = target?.ActiveTurn ?? Host?.FindSteerTurn(command.TurnId);
+        if (turn == null)
             throw new AgwException(ErrorCodes.SteerNoActiveTurn);
+        if ((turn.Executions != null) != command.ExecutionId.HasValue)
+            throw new AgwException(ErrorCodes.InvalidParam, "A node execution ID is required for Agentflow steering.");
+        if (command.ExecutionId is { } executionId)
+        {
+            if (turn.Executions!.WasAccepted(command.SteerId, executionId))
+                return;
+            if (turn.IsCompleted || target?.Broadcast.IsFinished == true)
+                throw new AgwException(ErrorCodes.SteerNoActiveTurn);
+            turn.Executions.Offer(executionId, command.SteerId, command.Input);
+            return;
         }
+        if (turn.Steers?.HasAccepted(command.SteerId) == true)
+            return;
+        if (turn.IsCompleted || target?.Broadcast.IsFinished == true)
+            throw new AgwException(ErrorCodes.SteerNoActiveTurn);
 
         if (turn.Steers is not { } steers)
         {
@@ -570,10 +725,13 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
                 return;
             }
 
-            var capabilities = await _permissions
-                .GetForTargetAsync(AgentRuntimeType.Agentflow, command.AgentflowId, snapshot, token)
-                .ConfigureAwait(false);
-            ExecutionPermissionService.Validate(capabilities, settings.PermissionMode);
+            await _permissions.ValidateAgentflowAsync(
+                command.AgentflowId,
+                snapshot,
+                settings.PermissionMode,
+                GetNodePermissionSelections(settings.NodePermissionModes),
+                token
+            );
         }
 
         if (_attachment != null)
@@ -639,7 +797,8 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
                 command.AgentflowId,
                 _userId,
                 cancellationToken,
-                ValidateSnapshotAsync
+                ValidateSnapshotAsync,
+                generation: resolvedTask.Generation
             )
             .ConfigureAwait(false);
         await StartTurnAsync(
@@ -708,9 +867,32 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         {
             _turnSettings = settings.WithPermissionSnapshot(
                 status.ActivePermissionMode,
-                status.ActivePermissionVersion
+                status.ActivePermissionVersion,
+                status
+                    .ActiveNodePermissionModes.Select(entry => new NodePermissionModeEntry(
+                        entry.AgentflowId,
+                        entry.NodePath,
+                        entry.AgentId,
+                        entry.PermissionMode,
+                        entry.PermissionVersion
+                    ))
+                    .ToArray(),
+                status.ActivePermissionModeVersion
             );
-            Settings = settings.WithPermissionSnapshot(status.NextPermissionMode, status.NextPermissionVersion);
+            Settings = settings.WithPermissionSnapshot(
+                status.NextPermissionMode,
+                status.NextPermissionVersion,
+                status
+                    .NextNodePermissionModes.Select(entry => new NodePermissionModeEntry(
+                        entry.AgentflowId,
+                        entry.NodePath,
+                        entry.AgentId,
+                        entry.PermissionMode,
+                        entry.PermissionVersion
+                    ))
+                    .ToArray(),
+                status.NextPermissionModeVersion
+            );
             await SendPermissionStatusAsync();
         }
         return subscription;
@@ -892,11 +1074,41 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
                             !starting
                             && HasActiveTurn
                             && _turnSettings?.PermissionVersion != Settings?.PermissionVersion,
+                        ["activeNodePermissionModes"] = GetVisibleNodePermissionModes(
+                            (starting || HasActiveTurn ? _turnSettings : Settings)?.NodePermissionModes
+                        ),
+                        ["nextNodePermissionModes"] = GetVisibleNodePermissionModes(Settings?.NodePermissionModes),
                     }
                 ),
                 CancellationToken.None
             )
             .AsTask();
+
+    private static IReadOnlyList<AgentflowNodePermissionMode> GetVisibleNodePermissionModes(
+        IReadOnlyList<NodePermissionModeEntry>? modes
+    ) =>
+        modes
+            ?.Where(mode => mode.PermissionMode.HasValue)
+            .Select(mode => new AgentflowNodePermissionMode(
+                mode.AgentflowId,
+                mode.NodePath,
+                mode.AgentId,
+                mode.PermissionMode
+            ))
+            .ToArray()
+        ?? [];
+
+    private static IReadOnlyList<AgentflowNodePermissionMode> GetNodePermissionSelections(
+        IReadOnlyList<NodePermissionModeEntry> modes
+    ) =>
+        modes
+            .Select(mode => new AgentflowNodePermissionMode(
+                mode.AgentflowId,
+                mode.NodePath,
+                mode.AgentId,
+                mode.PermissionMode
+            ))
+            .ToArray();
 
     private Task SendModeStatusAsync(Guid agentId, string mode) =>
         _messageSink
@@ -908,6 +1120,34 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
                         ["type"] = AgwMessageTypes.ModeStatus,
                         ["agentId"] = agentId,
                         ["mode"] = mode,
+                    }
+                ),
+                CancellationToken.None
+            )
+            .AsTask();
+
+    private Task SendAgentflowModeStatusAsync(
+        Guid agentId,
+        Guid agentflowId,
+        string nodePath,
+        string mode,
+        bool pending
+    ) =>
+        _messageSink
+            .WriteAsync(
+                CreateMessage(
+                    new AgwTextContent
+                    {
+                        Content = pending ? "Agent mode change is pending." : $"Agent mode changed to '{mode}'.",
+                    },
+                    new AdditionalPropertiesDictionary
+                    {
+                        ["type"] = AgwMessageTypes.ModeStatus,
+                        ["agentId"] = agentId,
+                        ["agentflowId"] = agentflowId,
+                        ["nodePath"] = nodePath,
+                        ["mode"] = mode,
+                        ["pending"] = pending,
                     }
                 ),
                 CancellationToken.None

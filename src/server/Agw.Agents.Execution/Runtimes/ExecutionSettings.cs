@@ -1,8 +1,36 @@
 using System.Collections.ObjectModel;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Extensions.Contracts;
+using Agw.Shared.Exceptions;
 
 namespace Agw.Agents.Execution.Runtimes;
+
+public sealed record NodePermissionModeEntry
+{
+    public NodePermissionModeEntry(
+        Guid agentflowId,
+        string nodePath,
+        Guid agentId,
+        AgwPermissionMode? permissionMode,
+        long permissionVersion
+    )
+    {
+        AgentflowId = agentflowId;
+        NodePath = nodePath;
+        AgentId = agentId;
+        PermissionMode = permissionMode;
+        PermissionVersion = permissionVersion;
+    }
+
+    public Guid AgentflowId { get; init; }
+    public string NodePath { get; init; }
+    public Guid AgentId { get; init; }
+    public AgwPermissionMode? PermissionMode { get; init; }
+    public long PermissionVersion { get; init; }
+}
+
+public readonly record struct NodePermission(AgwPermissionMode? Mode, long Version);
 
 public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
 {
@@ -19,7 +47,9 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
         long permissionVersion = 0,
         bool resultOnly = false,
         string? extensionId = null,
-        BackgroundToolPolicy toolPolicy = BackgroundToolPolicy.Default
+        BackgroundToolPolicy toolPolicy = BackgroundToolPolicy.Default,
+        IReadOnlyList<NodePermissionModeEntry>? nodePermissionModes = null,
+        long permissionModeVersion = 0
     )
     {
         ProjectId = projectId;
@@ -29,6 +59,13 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
         );
         PermissionMode = permissionMode;
         PermissionVersion = permissionVersion;
+        PermissionModeVersion = permissionModeVersion;
+        NodePermissionModes = Array.AsReadOnly(
+            (nodePermissionModes ?? [])
+                .OrderBy(entry => entry.AgentflowId)
+                .ThenBy(entry => entry.NodePath, StringComparer.Ordinal)
+                .ToArray()
+        );
         Resume = resume;
         HumanInteractionPolicy = humanInteractionPolicy;
         ResultOnly = resultOnly;
@@ -49,6 +86,10 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
     public AgwPermissionMode? PermissionMode { get; }
 
     public long PermissionVersion { get; }
+
+    public long PermissionModeVersion { get; }
+
+    public IReadOnlyList<NodePermissionModeEntry> NodePermissionModes { get; }
 
     public bool Resume { get; }
 
@@ -95,7 +136,9 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             PermissionMode == permissionMode ? PermissionVersion : checked(PermissionVersion + 1),
             ResultOnly,
             ExtensionId,
-            ToolPolicy
+            ToolPolicy,
+            NodePermissionModes,
+            PermissionMode == permissionMode ? PermissionModeVersion : checked(PermissionVersion + 1)
         )
         {
             ExtensionPins = ExtensionPins,
@@ -103,7 +146,12 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             ExtensionCapabilityLease = ExtensionCapabilityLease,
         };
 
-    internal ExecutionSettings WithPermissionSnapshot(AgwPermissionMode? mode, long version) =>
+    internal ExecutionSettings WithPermissionSnapshot(
+        AgwPermissionMode? mode,
+        long version,
+        IReadOnlyList<NodePermissionModeEntry>? nodePermissionModes = null,
+        long? permissionModeVersion = null
+    ) =>
         new(
             ProjectId,
             ConversationId,
@@ -114,7 +162,9 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             version,
             ResultOnly,
             ExtensionId,
-            ToolPolicy
+            ToolPolicy,
+            nodePermissionModes ?? NodePermissionModes,
+            permissionModeVersion ?? PermissionModeVersion
         )
         {
             ExtensionPins = ExtensionPins,
@@ -133,7 +183,9 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             PermissionVersion,
             ResultOnly,
             ExtensionId,
-            ToolPolicy
+            ToolPolicy,
+            NodePermissionModes,
+            PermissionModeVersion
         )
         {
             ExtensionPins = ExtensionPins,
@@ -152,7 +204,9 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             PermissionVersion,
             resultOnly,
             ExtensionId,
-            ToolPolicy
+            ToolPolicy,
+            NodePermissionModes,
+            PermissionModeVersion
         )
         {
             ExtensionPins = ExtensionPins,
@@ -171,7 +225,9 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             PermissionVersion,
             ResultOnly,
             ExtensionId,
-            ToolPolicy
+            ToolPolicy,
+            NodePermissionModes,
+            PermissionModeVersion
         )
         {
             ExtensionPins = ExtensionPins,
@@ -193,7 +249,9 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             PermissionVersion,
             ResultOnly,
             ExtensionId,
-            ToolPolicy
+            ToolPolicy,
+            NodePermissionModes,
+            PermissionModeVersion
         )
         {
             ExtensionPins = extensionPins.ToArray(),
@@ -212,7 +270,9 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             PermissionVersion,
             ResultOnly,
             ExtensionId,
-            ToolPolicy
+            ToolPolicy,
+            NodePermissionModes,
+            PermissionModeVersion
         )
         {
             ExtensionPins = null,
@@ -231,13 +291,183 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             PermissionVersion,
             ResultOnly,
             ExtensionId,
-            toolPolicy
+            toolPolicy,
+            NodePermissionModes,
+            PermissionModeVersion
         )
         {
             ExtensionPins = ExtensionPins,
             ExtensionIds = ExtensionIds,
             ExtensionCapabilityLease = ExtensionCapabilityLease,
         };
+
+    public ExecutionSettings WithNodePermissionModes(IReadOnlyList<AgentflowNodePermissionMode> selections)
+    {
+        if (
+            selections.Select(selection => (selection.AgentflowId, selection.NodePath)).Distinct().Count()
+            != selections.Count
+        )
+        {
+            throw new AgwException(ErrorCodes.InvalidParam, "Node permission selections must have unique node paths.");
+        }
+
+        var entries = NodePermissionModes.ToDictionary(entry => (entry.AgentflowId, entry.NodePath));
+        var requested = selections.ToDictionary(selection => (selection.AgentflowId, selection.NodePath));
+        var permissionVersion = PermissionVersion;
+
+        foreach (var (key, current) in entries.ToArray())
+        {
+            requested.TryGetValue(key, out var selection);
+            if (
+                (selection?.AgentId ?? current.AgentId) == current.AgentId
+                && selection?.PermissionMode == current.PermissionMode
+            )
+            {
+                requested.Remove(key);
+                continue;
+            }
+
+            permissionVersion = checked(permissionVersion + 1);
+            entries[key] = new NodePermissionModeEntry(
+                key.AgentflowId,
+                key.NodePath,
+                selection?.AgentId ?? current.AgentId,
+                selection?.PermissionMode,
+                permissionVersion
+            );
+            requested.Remove(key);
+        }
+
+        foreach (var (key, selection) in requested)
+        {
+            if (selection.PermissionMode is null)
+            {
+                continue;
+            }
+
+            permissionVersion = checked(permissionVersion + 1);
+            entries[key] = new NodePermissionModeEntry(
+                selection.AgentflowId,
+                selection.NodePath,
+                selection.AgentId,
+                selection.PermissionMode,
+                permissionVersion
+            );
+        }
+
+        if (permissionVersion == PermissionVersion)
+        {
+            return this;
+        }
+
+        return new ExecutionSettings(
+            ProjectId,
+            ConversationId,
+            _environmentVariables,
+            PermissionMode,
+            Resume,
+            HumanInteractionPolicy,
+            permissionVersion,
+            ResultOnly,
+            ExtensionId,
+            ToolPolicy,
+            entries.Values.ToArray(),
+            PermissionModeVersion
+        )
+        {
+            ExtensionPins = ExtensionPins,
+            ExtensionIds = ExtensionIds,
+            ExtensionCapabilityLease = ExtensionCapabilityLease,
+        };
+    }
+
+    public ExecutionSettings WithNodePermissionMode(AgentflowNodePermissionMode selection)
+    {
+        var selections = NodePermissionModes
+            .Where(entry => entry.PermissionMode.HasValue)
+            .Where(entry =>
+                entry.AgentflowId != selection.AgentflowId
+                || !string.Equals(entry.NodePath, selection.NodePath, StringComparison.Ordinal)
+            )
+            .Select(entry => new AgentflowNodePermissionMode(
+                entry.AgentflowId,
+                entry.NodePath,
+                entry.AgentId,
+                entry.PermissionMode
+            ))
+            .Append(selection)
+            .ToArray();
+        return WithNodePermissionModes(selections);
+    }
+
+    public NodePermission ResolveNodePermission(Guid agentflowId, string nodePath, Guid agentId)
+    {
+        var entry = NodePermissionModes.FirstOrDefault(candidate =>
+            candidate.AgentflowId == agentflowId
+            && string.Equals(candidate.NodePath, nodePath, StringComparison.Ordinal)
+        );
+        var mode = AgentflowNodePermissionMode.Resolve(
+            NodePermissionModes
+                .Where(candidate => candidate.PermissionMode.HasValue)
+                .Select(candidate => new AgentflowNodePermissionMode(
+                    candidate.AgentflowId,
+                    candidate.NodePath,
+                    candidate.AgentId,
+                    candidate.PermissionMode
+                ))
+                .ToArray(),
+            agentflowId,
+            nodePath,
+            agentId,
+            PermissionMode
+        );
+        var version =
+            entry?.AgentId == agentId && entry.PermissionMode.HasValue ? entry.PermissionVersion
+            : entry?.AgentId == agentId ? Math.Max(entry.PermissionVersion, PermissionModeVersion)
+            : PermissionModeVersion;
+        return new NodePermission(mode, version);
+    }
+
+    internal ExecutionSettings WithSettingsFrom(ExecutionSettings requested)
+    {
+        var permissionVersion = PermissionVersion;
+        var permissionModeVersion = PermissionModeVersion;
+        if (PermissionMode != requested.PermissionMode)
+        {
+            permissionVersion = checked(permissionVersion + 1);
+            permissionModeVersion = permissionVersion;
+        }
+
+        var settings = new ExecutionSettings(
+            requested.ProjectId,
+            requested.ConversationId,
+            requested._environmentVariables,
+            requested.PermissionMode,
+            requested.Resume,
+            requested.HumanInteractionPolicy,
+            permissionVersion,
+            requested.ResultOnly,
+            requested.ExtensionId,
+            requested.ToolPolicy,
+            NodePermissionModes,
+            permissionModeVersion
+        )
+        {
+            ExtensionPins = requested.ExtensionPins,
+            ExtensionIds = requested.ExtensionIds,
+            ExtensionCapabilityLease = requested.ExtensionCapabilityLease,
+        };
+        return settings.WithNodePermissionModes(
+            requested
+                .NodePermissionModes.Select(entry => new AgentflowNodePermissionMode(
+                    entry.AgentflowId,
+                    entry.NodePath,
+                    entry.AgentId,
+                    entry.PermissionMode
+                ))
+                .ToArray()
+        );
+    }
 
     internal async ValueTask DisposeExtensionCapabilityLeaseAsync()
     {
@@ -265,6 +495,7 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
             && Resume == other.Resume
             && HumanInteractionPolicy == other.HumanInteractionPolicy
             && ToolPolicy == other.ToolPolicy
+            && NodePermissionModesEqual(NodePermissionModes, other.NodePermissionModes)
             && string.Equals(ExtensionId, other.ExtensionId, StringComparison.Ordinal)
             && ExtensionPinsEqual(ExtensionPins, other.ExtensionPins)
             && ExtensionIdsEqual(ExtensionIds, other.ExtensionIds)
@@ -282,6 +513,13 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
         hash.Add(Resume);
         hash.Add(HumanInteractionPolicy);
         hash.Add(ToolPolicy);
+        foreach (var entry in NodePermissionModes.Where(entry => entry.PermissionMode.HasValue))
+        {
+            hash.Add(entry.AgentflowId);
+            hash.Add(entry.NodePath, StringComparer.Ordinal);
+            hash.Add(entry.AgentId);
+            hash.Add(entry.PermissionMode);
+        }
         hash.Add(ExtensionId, StringComparer.Ordinal);
         if (ExtensionPins != null)
         {
@@ -328,6 +566,24 @@ public sealed class ExecutionSettings : IEquatable<ExecutionSettings>
         }
 
         return true;
+    }
+
+    private static bool NodePermissionModesEqual(
+        IReadOnlyList<NodePermissionModeEntry> left,
+        IReadOnlyList<NodePermissionModeEntry> right
+    )
+    {
+        var leftSelections = left.Where(entry => entry.PermissionMode.HasValue).ToArray();
+        var rightSelections = right.Where(entry => entry.PermissionMode.HasValue).ToArray();
+        return leftSelections.Length == rightSelections.Length
+            && leftSelections
+                .Zip(rightSelections)
+                .All(pair =>
+                    pair.First.AgentflowId == pair.Second.AgentflowId
+                    && string.Equals(pair.First.NodePath, pair.Second.NodePath, StringComparison.Ordinal)
+                    && pair.First.AgentId == pair.Second.AgentId
+                    && pair.First.PermissionMode == pair.Second.PermissionMode
+                );
     }
 
     private static bool ExtensionPinsEqual(

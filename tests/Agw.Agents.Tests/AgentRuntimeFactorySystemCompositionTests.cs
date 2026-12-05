@@ -625,7 +625,7 @@ public class AgentRuntimeFactorySystemCompositionTests
     }
 
     [Fact]
-    public async Task CreateAgentflowNodeAgentAsync_AgentWithReasoningEffort_RequestCarriesEffort()
+    public async Task CreateRuntimeAsync_AgentflowNodeWithReasoningEffort_RequestCarriesEffort()
     {
         var definition = CreateSystemAgent("node", AgentReasoningEffort.Medium);
 
@@ -633,17 +633,21 @@ public class AgentRuntimeFactorySystemCompositionTests
             [definition],
             async (runtime, project, history, cancellationToken) =>
             {
-                var nodeAgent = await runtime.CreateAgentflowNodeAgentAsync(
-                    definition.Id,
-                    project.Id,
-                    Guid.CreateVersion7(),
-                    new Dictionary<string, string>(),
-                    deferHumanInteractions: false,
-                    cancellationToken
+                await using var node = Assert.IsType<AgentRuntime>(
+                    await runtime.CreateRuntimeAsync(
+                        definition.Id,
+                        new AgentExecutionTask
+                        {
+                            ProjectId = project.Id,
+                            ProjectConversationId = history.ConversationId,
+                            ContextId = HistoryTestFixture.ContextId,
+                        },
+                        new ExecutionSettings(project.Id, history.ConversationId),
+                        cancellationToken,
+                        new AgentflowNodeSessionKey(Guid.CreateVersion7(), "node", definition.DisplayName)
+                    )
                 );
-                Assert.NotNull(nodeAgent);
-                await using var lifetime = Assert.IsAssignableFrom<IAsyncDisposable>(nodeAgent.Agent);
-                await RunAgentAsync(history, nodeAgent.Agent, cancellationToken);
+                await RunAgentAsync(history, node.Agent, node.Session, cancellationToken);
             }
         );
 
@@ -667,51 +671,55 @@ public class AgentRuntimeFactorySystemCompositionTests
             "ollama-tests",
             Guid.CreateVersion7().ToString("N")
         );
-        await using var connection = new SqliteConnection("Data Source=:memory:");
-        await connection.OpenAsync(cancellationToken);
-        var dbOptions = new DbContextOptionsBuilder<AgwDbContext>()
-            .UseSqlite(connection)
-            .UseSnakeCaseNamingConvention()
-            .Options;
-        await using var dbContext = new AgwDbContext(dbOptions);
-        await dbContext.Database.EnsureCreatedAsync(cancellationToken);
-        var modelProviderId = await SeedOllamaModelProviderAsync(
-            dbContext,
-            withApiKey: false,
-            cancellationToken,
-            server.Address
-        );
-        var project = new Project { Id = history.ProjectId, Workspace = Path.Combine(root, "workspace") };
-        foreach (var definition in definitions)
-        {
-            definition.ModelProviderId = modelProviderId;
-        }
-        dbContext.Agents.AddRange(definitions);
-        await dbContext.SaveChangesAsync(cancellationToken);
-
         Directory.CreateDirectory(root);
         try
         {
-            using var httpClientFactory = new RecordingHttpClientFactory();
-            var paths = AgwDataPaths.Resolve(root, root);
-            await using var runtimeServices = CreateSkillServices(dbContext, paths);
-            var runtime = CreateRuntimeFactory(
-                dbContext,
-                CreateAgentAppService(dbContext),
-                new TestProjectRuntimeFacade(project),
-                CreateToolRegistry(runtimeServices),
-                paths,
-                new TestConnectionCapabilityResolver(CreateResolution([], new TrackingResource())),
-                new TestMcpToolMaterializer(),
-                httpClientFactory: httpClientFactory,
-                runtimeServices: runtimeServices,
-                historyStore: history.Store,
-                historySessionState: history.SessionState,
-                usageRecorder: new AgentUsageRecorder(
-                    history.Services.GetRequiredService<IServiceScopeFactory>(),
-                    history.Clock
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(
+                    new Dictionary<string, string?>
+                    {
+                        ["Database:Provider"] = "sqlite",
+                        ["Database:ConnectionString"] = $"Data Source={Path.Combine(root, "agw.db")};Pooling=False",
+                        ["Execution:Provider"] = "InProcess",
+                        ["Extensions:Directory"] = Path.Combine(root, "extensions"),
+                    }
                 )
+                .Build();
+            await using var services = ExternalAgentHarness.BuildServices(root, configuration);
+            await using var scope = services.CreateAsyncScope();
+            var dbContext = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+            await dbContext.Database.EnsureCreatedAsync(cancellationToken);
+            var modelProviderId = await SeedOllamaModelProviderAsync(
+                dbContext,
+                withApiKey: false,
+                cancellationToken,
+                server.Address
             );
+            var project = new Project
+            {
+                Id = history.ProjectId,
+                Name = "Ollama",
+                Type = ProjectType.UserDefined,
+                Workspace = Path.Combine(root, "workspace"),
+            };
+            dbContext.Projects.Add(project);
+            dbContext.ProjectConversations.Add(
+                new ProjectConversation
+                {
+                    Id = history.ConversationId,
+                    ProjectId = project.Id,
+                    ContextId = HistoryTestFixture.ContextId,
+                    Title = "Ollama",
+                }
+            );
+            foreach (var definition in definitions)
+            {
+                definition.ModelProviderId = modelProviderId;
+            }
+            dbContext.Agents.AddRange(definitions);
+            await dbContext.SaveChangesAsync(cancellationToken);
+
+            var runtime = scope.ServiceProvider.GetRequiredService<AgentRuntimeFactory>();
             await runAgentsAsync(runtime, project, history, cancellationToken);
 
             var requests = server.Requests;
@@ -864,9 +872,15 @@ public class AgentRuntimeFactorySystemCompositionTests
         HistoryTestFixture history,
         AIAgent agent,
         CancellationToken cancellationToken
+    ) => await RunAgentAsync(history, agent, await history.CreateSessionAsync(agent), cancellationToken);
+
+    private static async Task RunAgentAsync(
+        HistoryTestFixture history,
+        AIAgent agent,
+        AgentSession session,
+        CancellationToken cancellationToken
     )
     {
-        var session = await history.CreateSessionAsync(agent);
         using var root = SpanCapture.StartTestRoot();
         using var capture = SpanCapture.ForTrace(root.TraceId);
         await using var turn = history.BeginTurn();

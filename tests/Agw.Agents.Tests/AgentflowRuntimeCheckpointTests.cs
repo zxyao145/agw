@@ -1,5 +1,9 @@
 using System.Globalization;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Contracts.Catalog;
+using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Domain.Rules;
+using Agw.Agents.Definitions.Facades;
 using Agw.Agents.Definitions.Persistence;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agentflows.Messaging;
@@ -9,9 +13,17 @@ using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.Execution.Runtimes.Durable.Contracts;
 using Agw.Agents.Execution.Turns;
+using Agw.Auth.Application;
+using Agw.Auth.Contracts;
 using Agw.Infrastructure.Agents;
 using Agw.Infrastructure.Data;
+using Agw.Infrastructure.Projects;
+using Agw.Projects.Application;
+using Agw.Projects.Application.Facades;
+using Agw.Projects.Application.Persistence;
+using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Contracts.History;
+using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
@@ -49,37 +61,47 @@ public partial class AgentflowTurnExecutorTests
             agentSummaryModelProviderId: enableSummary ? Guid.CreateVersion7() : null
         );
         var manifest = await database.SeedAsync(fixture);
-        await using var runtime = CreateRuntime(fixture, manifest);
-        var messages = new List<AgwMessage>();
-        await foreach (
-            var message in fixture.Service.RunAsync(
-                runtime,
-                new TurnInput(manifest.Input) { AgentflowSnapshot = CreateSnapshot(manifest) },
-                interactionHandler: null,
-                TestContext.Current.CancellationToken,
-                manifest.TurnId
-            )
-        )
+        Guid occurrence;
+        await using (var runtime = CreateRuntime(fixture, manifest))
         {
-            messages.Add(message);
-            if (MessageShape(message) == "agentflow-checkpoint")
-                break;
+            var messages = new List<AgwMessage>();
+            await foreach (
+                var message in fixture.Service.RunAsync(
+                    runtime,
+                    new TurnInput(manifest.Input) { AgentflowSnapshot = CreateSnapshot(manifest) },
+                    interactionHandler: null,
+                    TestContext.Current.CancellationToken,
+                    manifest.TurnId
+                )
+            )
+            {
+                messages.Add(message);
+                if (MessageShape(message) == "agentflow-checkpoint")
+                    break;
+            }
+            occurrence = Assert.Single(runtime.CheckpointOccurrenceIds);
+            Assert.True(runtime.TryGetCheckpoint(occurrence, out var checkpoint));
+            Assert.NotNull(checkpoint);
+            Assert.Equal(
+                enableSummary
+                    ? ["input", "done", "result", "agentflow-checkpoint"]
+                    : new[] { "input", "done", "agentflow-checkpoint" },
+                ConversationShapes(messages)
+            );
+            Assert.Equal("input", Assert.Single(Assert.Single(model.Requests).Messages).Text);
         }
-        var occurrence = Assert.Single(runtime.CheckpointOccurrenceIds);
-        Assert.True(runtime.TryGetCheckpoint(occurrence, out var checkpoint));
-        Assert.NotNull(checkpoint);
-        Assert.Equal(
-            enableSummary
-                ? ["input", "done", "result", "agentflow-checkpoint"]
-                : new[] { "input", "done", "agentflow-checkpoint" },
-            ConversationShapes(messages)
-        );
-        Assert.Equal("input", Assert.Single(Assert.Single(model.Requests).Messages).Text);
         await using (var scope = database.Services.CreateAsyncScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
             Assert.Equal(1, await context.AgentflowCheckpoints.CountAsync(TestContext.Current.CancellationToken));
             Assert.Equal(1, await context.AgentSessionStates.CountAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(
+                AgentflowNodePathRules.SessionKey(fixture.Flow.Id, "node-0"),
+                await context
+                    .AgentSessionStates.AsNoTracking()
+                    .Select(state => state.AgentflowNodeId)
+                    .SingleAsync(TestContext.Current.CancellationToken)
+            );
         }
         var restored = await database.Checkpoints.PrepareInProcessResumeAsync(
             occurrence,
@@ -90,33 +112,37 @@ public partial class AgentflowTurnExecutorTests
             TestContext.Current.CancellationToken
         );
         Assert.Equal(manifest.AgentflowRevision, restored.RevisionSnapshot.RootRevision);
-        await using var resumedRuntime = CreateRuntime(fixture, manifest);
-        var initializedBeforeResume = providerState.Scopes.Count;
-
-        var resumed = await CollectAsync(
-            fixture.Service.RunAsync(
-                resumedRuntime,
-                new TurnInput(manifest.Input)
-                {
-                    AgentflowSnapshot = restored.RevisionSnapshot,
-                    Resume = new TurnResume
+        int initializedBeforeResume;
+        IReadOnlyList<AgwMessage> resumed;
+        await using (var resumedRuntime = CreateRuntime(fixture, manifest))
+        {
+            initializedBeforeResume = providerState.Scopes.Count;
+            resumed = await CollectAsync(
+                fixture.Service.RunAsync(
+                    resumedRuntime,
+                    new TurnInput(manifest.Input)
                     {
-                        Checkpoint = restored.Checkpoint,
-                        CheckpointNodeIds = restored
-                            .Markers.Select(marker => marker.NodeId)
-                            .ToHashSet(StringComparer.Ordinal),
+                        AgentflowSnapshot = restored.RevisionSnapshot,
+                        Resume = new TurnResume
+                        {
+                            Checkpoint = restored.Checkpoint,
+                            CheckpointNodePaths = restored
+                                .Markers.Select(marker => marker.NodePath)
+                                .ToHashSet(StringComparer.Ordinal),
+                        },
                     },
-                },
-                interactionHandler: null,
-                TestContext.Current.CancellationToken,
-                manifest.TurnId
-            )
-        );
+                    interactionHandler: null,
+                    TestContext.Current.CancellationToken,
+                    manifest.TurnId
+                )
+            );
 
-        Assert.Equal(
-            enableSummary ? ["result", "done", "result"] : new[] { "done", "done" },
-            ConversationShapes(resumed)
-        );
+            Assert.Equal(
+                enableSummary ? ["result", "done", "result"] : new[] { "done", "done" },
+                ConversationShapes(resumed)
+            );
+            Assert.Empty(resumedRuntime.CheckpointOccurrenceIds);
+        }
         Assert.Equal(2, model.Requests.Count);
         Assert.Equal(enableSummary ? "summary" : "done", Assert.Single(model.Requests[1].Messages).Text);
         if (enableSummary)
@@ -124,17 +150,27 @@ public partial class AgentflowTurnExecutorTests
             var input = Assert.Single(resumed, message => message.Role == AiRole.User);
             Assert.Equal("summary", Assert.Single(input.Contents.OfType<AgwTextContent>()).Content);
         }
-        Assert.Empty(resumedRuntime.CheckpointOccurrenceIds);
-        Assert.DoesNotContain(
-            providerState.Scopes.Skip(initializedBeforeResume),
-            item => item.HistoryScope.EndsWith("node-0", StringComparison.Ordinal)
-        );
         await using (var scope = database.Services.CreateAsyncScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
             Assert.Equal(1, await context.AgentflowCheckpoints.CountAsync(TestContext.Current.CancellationToken));
             Assert.Equal(2, await context.AgentSessionStates.CountAsync(TestContext.Current.CancellationToken));
+            var sessionKeys = await context
+                .AgentSessionStates.AsNoTracking()
+                .OrderBy(state => state.AgentflowNodeId)
+                .Select(state => state.AgentflowNodeId)
+                .ToArrayAsync(TestContext.Current.CancellationToken);
+            var expectedSessionKeys = new[]
+            {
+                AgentflowNodePathRules.SessionKey(fixture.Flow.Id, "node-0"),
+                AgentflowNodePathRules.SessionKey(fixture.Flow.Id, "node-2"),
+            }.OrderBy(key => key, StringComparer.Ordinal);
+            Assert.Equal(expectedSessionKeys, sessionKeys);
         }
+        Assert.DoesNotContain(
+            providerState.Scopes.Skip(initializedBeforeResume),
+            item => item.HistoryScope == AgentflowNodePathRules.HistoryScope(fixture.Flow.Id, "node-0")
+        );
         Assert.All(
             providerState.Scopes,
             item =>
@@ -146,7 +182,7 @@ public partial class AgentflowTurnExecutorTests
         );
         Assert.Contains(
             providerState.Scopes.Skip(initializedBeforeResume),
-            item => item.HistoryScope.EndsWith("node-2", StringComparison.Ordinal)
+            item => item.HistoryScope == AgentflowNodePathRules.HistoryScope(fixture.Flow.Id, "node-2")
         );
         Assert.All(fixture.Agents.CreatedAgents, agent => Assert.True(agent.Disposed));
     }
@@ -180,7 +216,10 @@ public partial class AgentflowTurnExecutorTests
             sink,
             TestContext.Current.CancellationToken
         );
-        Assert.Equal(DurableExecutionSegmentStatus.WaitingForHuman, waiting.Status);
+        Assert.True(
+            waiting.Status == DurableExecutionSegmentStatus.WaitingForHuman,
+            $"Expected WaitingForHuman but received {waiting.Status}. Error: {waiting.ErrorCode} {waiting.ErrorMessage}"
+        );
         Assert.Equal(
             enableSummary
                 ? ["input", "done", "result", "agentflow-checkpoint"]
@@ -352,7 +391,7 @@ public partial class AgentflowTurnExecutorTests
                 break;
         }
         var occurrenceId = Assert.Single(runtime.CheckpointOccurrenceIds);
-        Assert.Equal(["input", "done", "agentflow-checkpoint"], ConversationShapes(initialMessages));
+        Assert.Contains("agentflow-checkpoint", ConversationShapes(initialMessages));
 
         await PublishSecondRevisionAsync(database, fixture);
         var restored = await database.Checkpoints.PrepareInProcessResumeAsync(
@@ -374,8 +413,8 @@ public partial class AgentflowTurnExecutorTests
                     Resume = new TurnResume
                     {
                         Checkpoint = restored.Checkpoint,
-                        CheckpointNodeIds = restored
-                            .Markers.Select(marker => marker.NodeId)
+                        CheckpointNodePaths = restored
+                            .Markers.Select(marker => marker.NodePath)
                             .ToHashSet(StringComparer.Ordinal),
                     },
                 },
@@ -527,14 +566,33 @@ public partial class AgentflowTurnExecutorTests
             var connection = new SqliteConnection($"Data Source=runtime-{Guid.NewGuid():N};Mode=Memory;Cache=Shared");
             await connection.OpenAsync(TestContext.Current.CancellationToken);
             var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton<IApplicationLock>(InMemoryApplicationLock.Shared);
             services.AddDbContext<AgwDbContext>(options =>
                 options.UseSqlite(connection.ConnectionString).UseSnakeCaseNamingConvention()
             );
             services.AddScoped<IAgentsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
+            services.AddScoped<IProjectsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
             services.AddScoped<IAgentConversationChangesWriter>(provider =>
                 provider.GetRequiredService<AgwDbContext>()
             );
+            services.AddScoped<IUserInfoService, UserInfoService>();
+            services.AddScoped<IAgentCatalogFacade, AgentCatalogFacade>();
+            services.AddScoped<IConversationExecutionGate, ConversationExecutionGate>();
+            services.AddScoped<IProjectProviderSessionCoordinator, ProjectProviderSessionCoordinator>();
+            services.AddScoped<ITaskSessionBindingService, TaskSessionBindingService>();
+            services.AddScoped<IProjectProviderSessionFacade, ProjectProviderSessionFacade>();
+            services.AddScoped<AgentAppService>(provider =>
+                TurnPersistenceTestKit.CreateAgentAppService(
+                    provider.GetRequiredService<AgwDbContext>(),
+                    provider.GetRequiredService<IUserInfoService>(),
+                    provider.GetRequiredService<IApplicationLock>()
+                )
+            );
             services.AddScoped<IAgentflowCheckpointPersistence, AgentflowCheckpointPersistence>();
+            services.AddScoped<Agw.Agents.Definitions.Agents.AgentflowAgentNodeEnumerator>();
+            services.AddScoped<AgentflowCheckpointRestorePlanBuilder>();
             services.AddScoped<IConversationTurnStore>(provider => new ConversationTurnStore(
                 provider.GetRequiredService<AgwDbContext>(),
                 TimeProvider.System

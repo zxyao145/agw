@@ -1,20 +1,25 @@
 using System.Text.Json;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Definitions.Domain.Topology;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Observability;
+using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Workflows.Builders;
 using Agw.Agents.Execution.Agents.Sessions;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
+using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Summaries;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Shared.Exceptions;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.Logging;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
+using MafAgentResponse = Microsoft.Agents.AI.AgentResponse;
 
 namespace Agw.Agents.Execution.Agentflows.Workflows;
 
@@ -28,7 +33,9 @@ internal sealed class AgentflowAgentSessionScope
         AgentSessionStateStore? sessionStateStore = null,
         IConversationHistoryWriter? conversationHistoryWriter = null,
         Guid conversationId = default,
-        MafPermissionState? permissionState = null
+        MafPermissionState? permissionState = null,
+        Guid? rootAgentflowId = null,
+        IReadOnlyList<Agw.Agents.Definitions.Contracts.AgentflowNodePermissionMode>? nodePermissionModes = null
     )
     {
         ProviderSessionState = providerSessionState;
@@ -39,6 +46,8 @@ internal sealed class AgentflowAgentSessionScope
         SessionStateStore = sessionStateStore;
         ConversationHistoryWriter = conversationHistoryWriter;
         PermissionState = permissionState ?? new MafPermissionState(permissionMode: null);
+        RootAgentflowId = rootAgentflowId;
+        NodePermissionModes = nodePermissionModes ?? [];
     }
 
     public IProviderSessionState ProviderSessionState { get; }
@@ -53,9 +62,15 @@ internal sealed class AgentflowAgentSessionScope
 
     public MafPermissionState PermissionState { get; }
 
+    public Guid? RootAgentflowId { get; }
+
+    public IReadOnlyList<Agw.Agents.Definitions.Contracts.AgentflowNodePermissionMode> NodePermissionModes { get; }
+
     public Func<ChatMessage, CancellationToken, ValueTask>? InputObserver { get; set; }
 
     public Func<AgwMessage, CancellationToken, ValueTask>? StatusObserver { get; set; }
+
+    internal AgentflowRuntime? FlowRuntime { get; set; }
 
     private AgentSessionStateStore? SessionStateStore { get; }
 
@@ -175,6 +190,15 @@ public sealed class AgentflowWorkflowCompiler
 
     private static readonly ExecutorOptions ChatExecutorOptions = ExecutorOptions.Default;
 
+    private static readonly AIAgentHostOptions InstanceHostOptions = new()
+    {
+        EmitAgentResponseEvents = false,
+        EmitAgentUpdateEvents = false,
+        InterceptUserInputRequests = false,
+        ForwardIncomingMessages = false,
+        ReassignOtherAgentsAsUsers = true,
+    };
+
     internal AgentflowWorkflowCompiler(ILogger<AgentflowWorkflowCompiler> logger)
     {
         ArgumentNullException.ThrowIfNull(logger);
@@ -214,16 +238,15 @@ public sealed class AgentflowWorkflowCompiler
         AgentflowAgentSessionScope? sessionScope,
         AgentflowExecutionTraceContext? executionTraceContext = null,
         AgentflowSummaryContext? summaryContext = null,
-        IReadOnlyDictionary<string, EngineKind>? nodeEngineKinds = null,
-        IReadOnlyDictionary<string, AgentflowNodeResultOptions>? nodeResultOptions = null
+        IReadOnlyDictionary<string, AIAgent>? magenticManagerAgents = null,
+        string? workflowPath = null
     )
     {
         if (orderedNodes.Count == 0)
         {
             return null;
         }
-        nodeEngineKinds ??= new Dictionary<string, EngineKind>();
-        nodeResultOptions ??= new Dictionary<string, AgentflowNodeResultOptions>();
+        magenticManagerAgents ??= new Dictionary<string, AIAgent>();
 
         var nodeMap = orderedNodes.ToDictionary(node => node.NodeId, StringComparer.Ordinal);
         var membersByNodeId = members
@@ -236,20 +259,20 @@ public sealed class AgentflowWorkflowCompiler
         var bindings = new Dictionary<string, ExecutorBinding>(StringComparer.Ordinal);
         var requestPortBindings = new Dictionary<string, ExecutorBinding>(StringComparer.Ordinal);
         var sourceOutputBindings = new Dictionary<string, ExecutorBinding>(StringComparer.Ordinal);
-
+        var inboxes = new Dictionary<string, ExecutorBinding>(StringComparer.Ordinal);
         foreach (var node in orderedNodes)
         {
             var binding = CreateBinding(
+                _logger,
                 agentflow.Id,
                 agentflowRevision,
                 node,
                 membersByNodeId.GetValueOrDefault(node.NodeId) ?? [],
                 nodeIdToAgent,
-                nodeEngineKinds,
-                nodeResultOptions,
                 sessionScope,
                 executionTraceContext,
-                summaryContext
+                summaryContext,
+                magenticManagerAgents
             );
             if (binding != null)
             {
@@ -275,9 +298,14 @@ public sealed class AgentflowWorkflowCompiler
                 else if (UsesAgentCompletedOutput(node.Kind))
                 {
                     // Agent 等待外部 Tool 时也会发送部分消息；收到 TurnToken 后才交给下游路由和 Output。
-                    sourceOutputBindings[node.NodeId] = BindChatProtocolTransform(
+                    inboxes[node.NodeId] = new AgentNodeInboxExecutor(
+                        node.NodeId,
+                        AgentflowNodePathRules.Append(workflowPath, node.NodeId),
+                        _logger
+                    );
+                    sourceOutputBindings[node.NodeId] = new AgentNodeOutputExecutor(
                         $"{node.NodeId}.{AgentOutputSuffix}",
-                        messages => messages
+                        node.NodeId
                     );
                 }
             }
@@ -291,9 +319,14 @@ public sealed class AgentflowWorkflowCompiler
         var runtimeEdges = edges
             .Where(edge => bindings.ContainsKey(edge.SourceNodeId) && bindings.ContainsKey(edge.TargetNodeId))
             .ToList();
+        var inputBindings = bindings.ToDictionary(
+            entry => entry.Key,
+            entry => inboxes.GetValueOrDefault(entry.Key) ?? entry.Value,
+            StringComparer.Ordinal
+        );
         var roots = bindings
             .Keys.Where(nodeId => runtimeEdges.All(edge => edge.TargetNodeId != nodeId))
-            .Select(nodeId => bindings[nodeId])
+            .Select(nodeId => inputBindings[nodeId])
             .ToList();
         if (roots.Count == 0)
         {
@@ -311,6 +344,17 @@ public sealed class AgentflowWorkflowCompiler
         }
 
         AddRequestPortOutputEdges(builder, nodeMap, bindings, requestPortBindings, sourceOutputBindings);
+        foreach (var (nodeId, inbox) in inboxes)
+        {
+            builder.AddEdge(inbox, bindings[nodeId], "agent-input", idempotent: true);
+            builder.AddEdge<AgentNodeCompleted>(
+                sourceOutputBindings[nodeId],
+                inbox,
+                completed => completed != null,
+                "agent-input-ready",
+                idempotent: true
+            );
+        }
         foreach (var (nodeId, outputBinding) in sourceOutputBindings)
         {
             if (!requestPortBindings.ContainsKey(nodeId))
@@ -322,7 +366,7 @@ public sealed class AgentflowWorkflowCompiler
             orderedNodes.Select(node => node.NodeId).ToList(),
             runtimeEdges
         );
-        AddTypedRuntimeEdges(builder, runtimeEdges, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
+        AddTypedRuntimeEdges(builder, runtimeEdges, nodeMap, inputBindings, sourceOutputBindings, cyclicComponents);
         AddWorkflowOutputs(builder, orderedNodes, runtimeEdges, bindings, sourceOutputBindings);
 
         var workflow = builder.Build(validateOrphans: false);
@@ -338,16 +382,16 @@ public sealed class AgentflowWorkflowCompiler
     /// 根据节点类型创建对应的 Agent、适配器、人工门、Block 或输出执行器绑定。
     /// </summary>
     private static ExecutorBinding? CreateBinding(
+        ILogger logger,
         Guid agentflowId,
         int agentflowRevision,
         AgentflowNode node,
         IReadOnlyList<AgentflowBlockMember> members,
         IReadOnlyDictionary<string, AIAgent> nodeIdToAgent,
-        IReadOnlyDictionary<string, EngineKind> nodeEngineKinds,
-        IReadOnlyDictionary<string, AgentflowNodeResultOptions> nodeResultOptions,
         AgentflowAgentSessionScope? sessionScope,
         AgentflowExecutionTraceContext? executionTraceContext,
-        AgentflowSummaryContext? summaryContext
+        AgentflowSummaryContext? summaryContext,
+        IReadOnlyDictionary<string, AIAgent> magenticManagerAgents
     )
     {
         var blockBuildContext = IsBlockNode(node.Kind)
@@ -357,8 +401,7 @@ public sealed class AgentflowWorkflowCompiler
                 node,
                 members,
                 nodeIdToAgent,
-                nodeEngineKinds,
-                nodeResultOptions,
+                magenticManagerAgents,
                 sessionScope,
                 executionTraceContext,
                 summaryContext,
@@ -368,23 +411,12 @@ public sealed class AgentflowWorkflowCompiler
 
         return node.Kind switch
         {
+            AgentflowNodeKind.Agent
+                when nodeIdToAgent.GetValueOrDefault(node.NodeId) is AgentExecutionNodeAgent execution =>
+                execution.BindAsExecutor(InstanceHostOptions),
             AgentflowNodeKind.Agent => nodeIdToAgent.TryGetValue(node.NodeId, out var agent)
-                ? new AgentflowNodeScopedAgent(
-                    agent,
-                    node.NodeId,
-                    node.Name,
-                    node.Instructions,
-                    sessionScope,
-                    executionTraceContext,
-                    agentflowId: agentflowId,
-                    agentflowRevision: agentflowRevision,
-                    traceNodeId: node.NodeId,
-                    agentId: node.RelateId,
-                    engineKind: nodeEngineKinds.TryGetValue(node.NodeId, out var engineKind) ? engineKind : null,
-                    resultOptions: nodeResultOptions.GetValueOrDefault(node.NodeId),
-                    summaryContext: summaryContext
-                ).BindAsExecutor(AgentHostOptions)
-                : null,
+                ? agent.BindAsExecutor(AgentHostOptions)
+                : throw new AgwException(ErrorCodes.ExecutionContextMissing),
             AgentflowNodeKind.WorkflowAsAgent => nodeIdToAgent.TryGetValue(node.NodeId, out var workflowAgent)
                 ? new AgentflowNodeScopedAgent(
                     workflowAgent,
@@ -413,12 +445,16 @@ public sealed class AgentflowWorkflowCompiler
             AgentflowNodeKind.GroupChatBlock => GroupChatBlockBuilder.Build(blockBuildContext!),
             AgentflowNodeKind.HandoffBlock => HandoffBlockBuilder.Build(blockBuildContext!),
             AgentflowNodeKind.MagenticBlock => MagenticBlockBuilder.Build(blockBuildContext!),
-            AgentflowNodeKind.Output => CreateOutputBinding(node, summaryContext),
+            AgentflowNodeKind.Output => CreateOutputBinding(node, summaryContext, logger),
             _ => null,
         };
     }
 
-    private static ExecutorBinding CreateOutputBinding(AgentflowNode node, AgentflowSummaryContext? summaryContext)
+    private static ExecutorBinding CreateOutputBinding(
+        AgentflowNode node,
+        AgentflowSummaryContext? summaryContext,
+        ILogger logger
+    )
     {
         if (
             summaryContext == null
@@ -434,16 +470,33 @@ public sealed class AgentflowWorkflowCompiler
             cancellationToken
         ) =>
         {
-            var result = await summaryContext
-                .SummaryService.CreateResultAsync(
-                    modelProviderId,
-                    messages,
-                    summaryContext.ProjectId,
-                    summaryContext.ContextId,
-                    node.Instructions,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+            var call = RecordedFlowModelCall.Begin(ExecutionScope.Current, node.NodeId);
+            var result =
+                call == null ? null : await call.ReadAsync<ChatMessage>(cancellationToken).ConfigureAwait(false);
+            if (result != null && call != null)
+            {
+                logger.LogInformation(
+                    "Reused saved Output summary for node {NodePath} in segment {SegmentIndex} at call {CallIndex}.",
+                    AgentflowNodePathRules.Append(ExecutionScope.Current?.Context.Node?.NodePath, node.NodeId),
+                    call.SegmentIndex,
+                    call.CallIndex
+                );
+            }
+            if (result == null)
+            {
+                result = await summaryContext
+                    .SummaryService.CreateResultAsync(
+                        modelProviderId,
+                        messages,
+                        summaryContext.ProjectId,
+                        summaryContext.ContextId,
+                        node.Instructions,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                if (call != null)
+                    await call.RecordAsync(result, cancellationToken).ConfigureAwait(false);
+            }
             var output = messages.ToList();
             output.Add(result);
             return output;
@@ -880,6 +933,11 @@ public sealed class AgentflowWorkflowCompiler
 
     internal static string GetCheckpointRequestPortId(string nodeId) => $"{nodeId}.{CheckpointRequestSuffix}";
 
+    internal static string GetFlowRequestNodeId(string portId) =>
+        portId.EndsWith($".{CheckpointRequestSuffix}", StringComparison.Ordinal)
+            ? portId[..^(CheckpointRequestSuffix.Length + 1)]
+            : portId;
+
     private static ExecutorBinding GetSourceBinding(
         string nodeId,
         IReadOnlyDictionary<string, ExecutorBinding> bindings,
@@ -1234,7 +1292,7 @@ public sealed class AgentflowWorkflowCompiler
             return ValueTask.FromResult<AgentSession>(new InputPassthroughSession());
         }
 
-        protected override Task<AgentResponse> RunCoreAsync(
+        protected override Task<MafAgentResponse> RunCoreAsync(
             IEnumerable<ChatMessage> messages,
             AgentSession? session = null,
             AgentRunOptions? options = null,
@@ -1242,7 +1300,7 @@ public sealed class AgentflowWorkflowCompiler
         )
         {
             return Task.FromResult(
-                new AgentResponse { Messages = messages.ToList(), ResponseId = Guid.CreateVersion7().ToString("D") }
+                new MafAgentResponse { Messages = messages.ToList(), ResponseId = Guid.CreateVersion7().ToString("D") }
             );
         }
 

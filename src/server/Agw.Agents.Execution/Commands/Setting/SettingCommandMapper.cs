@@ -1,3 +1,4 @@
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Runtimes;
 using Agw.Shared.Exceptions;
 
@@ -15,7 +16,16 @@ public static class SettingCommandMapper
             command.PermissionMode,
             command.Resume,
             resultOnly: command.ResultOnly,
-            extensionId: ValidateExtensionId(command.ExtensionId)
+            extensionId: ValidateExtensionId(command.ExtensionId),
+            nodePermissionModes: command
+                .NodePermissionModes.Select(mode => new NodePermissionModeEntry(
+                    mode.AgentflowId,
+                    mode.NodePath,
+                    mode.AgentId,
+                    mode.PermissionMode,
+                    permissionVersion: 0
+                ))
+                .ToArray()
         );
 
     // extension 的 id 是小写的 GUID v7（RFC 9562 variant）；没有值时连接代表宿主。ToString("D") 输出小写，与原值相等即为小写的规范形式。

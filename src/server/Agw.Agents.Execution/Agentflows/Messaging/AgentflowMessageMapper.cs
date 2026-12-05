@@ -40,6 +40,7 @@ internal static class AgentflowMessageMapper
     /// 将 Agentflow external request 映射为可持久化的 Tool approval 或 HumanGate 请求。
     /// </summary>
     internal static InteractionRequest? CreateInteractionRequest(
+        Guid executionId,
         ExternalRequest externalRequest,
         IReadOnlyDictionary<string, AgentflowHumanGateNode> humanGateNodes,
         IReadOnlyDictionary<string, string> nodeIdsByRequestPortId,
@@ -49,6 +50,7 @@ internal static class AgentflowMessageMapper
         if (externalRequest.TryGetDataAs(out Microsoft.Extensions.AI.ToolApprovalRequestContent? toolApprovalRequest))
         {
             var interaction = MafApprovalAdapter.CreateRequest(
+                executionId,
                 toolApprovalRequest,
                 externalRequest.PortInfo.PortId,
                 registry: registry
@@ -61,7 +63,6 @@ internal static class AgentflowMessageMapper
             {
                 return interaction with
                 {
-                    InteractionId = InteractionIdentity.ForProviderRequest(nodeId, toolApprovalRequest.RequestId),
                     Source = interaction.Source with
                     {
                         NodeId = nodeId,
@@ -92,19 +93,28 @@ internal static class AgentflowMessageMapper
                 ? requestedMessages
                 : [];
 
+        return CreateWorkflowGateInteraction(node, externalRequest.RequestId, messages);
+    }
+
+    private static WorkflowGateInteraction CreateWorkflowGateInteraction(
+        AgentflowHumanGateNode node,
+        string requestId,
+        IReadOnlyList<ChatMessage> messages
+    )
+    {
         var prompt = string.IsNullOrWhiteSpace(node.Options.HumanPrompt)
             ? DefaultHumanGatePrompt
             : node.Options.HumanPrompt.Trim();
 
         return new WorkflowGateInteraction
         {
-            InteractionId = InteractionIdentity.ForProviderRequest(node.NodeId, externalRequest.RequestId),
+            InteractionId = InteractionIdentity.ForProviderRequest(node.NodePath ?? node.NodeId, requestId),
             Source = new InteractionSource
             {
                 NodeId = node.NodeId,
                 NodePath = node.NodePath ?? node.NodeId,
                 NodeName = node.Name,
-                ProviderRequestId = externalRequest.RequestId,
+                ProviderRequestId = requestId,
             },
             Prompt = prompt,
             Choices = node
@@ -112,6 +122,43 @@ internal static class AgentflowMessageMapper
                 .ToArray(),
             AllowResponseText = node.Options.AllowResponseText,
             InputPreview = messages.LastOrDefault()?.Text,
+        };
+    }
+
+    internal static WorkflowGateInteraction? CreateNestedWorkflowInteraction(
+        AgentflowFlowRequestNode node,
+        AgentflowRequestOrigin origin,
+        FunctionCallContent call
+    )
+    {
+        if (node.GateOptions is { } options)
+            return CreateWorkflowGateInteraction(
+                new AgentflowHumanGateNode(node.NodeId, node.Name, options) { NodePath = origin.NodePath },
+                call.CallId,
+                AgentflowRequestOrigin.GetPayload<List<ChatMessage>>(call)
+            );
+        if (node.PortId != AgentflowRequestOrigin.PlanReviewPort)
+            return null;
+
+        var plan = AgentflowRequestOrigin.GetPayload<MagenticPlanReviewRequest>(call);
+        var name = node.Name ?? node.NodeId;
+        return new WorkflowGateInteraction
+        {
+            InteractionId = InteractionIdentity.ForProviderRequest(origin.NodePath, call.CallId),
+            Source = new InteractionSource
+            {
+                NodeId = node.NodeId,
+                NodePath = origin.NodePath,
+                NodeName = name,
+                ToolName = AgentflowRequestOrigin.PlanReviewPort,
+                ProviderRequestId = call.CallId,
+            },
+            Prompt = plan.IsStalled
+                ? $"{name} stalled and made a new plan. Review it."
+                : $"Review the plan for {name}.",
+            Choices = [new("approve", "Approve"), new("revise", "Revise")],
+            AllowResponseText = true,
+            InputPreview = plan.Plan.Text,
         };
     }
 
@@ -167,7 +214,10 @@ internal static class AgentflowMessageMapper
     }
 
     internal static IReadOnlyList<ChatMessage> GetHumanGateMessages(ExternalRequest request) =>
-        request.TryGetDataAs<List<ChatMessage>>(out var messages) && messages is not null ? messages : [];
+        request.TryGetDataAs<List<ChatMessage>>(out var messages) && messages is not null ? messages
+        : request.TryGetDataAs<FunctionCallContent>(out var call) && call.Name != AgentflowRequestOrigin.PlanReviewPort
+            ? AgentflowRequestOrigin.GetPayload<List<ChatMessage>>(call)
+        : [];
 
     internal static AgwMessage CreateHumanGateRejectedMessage(WorkflowGateInteraction request, string messageId)
     {
@@ -176,6 +226,7 @@ internal static class AgentflowMessageMapper
             { AgwMessageClassifier.TypeKey, AgwMessageTypes.HumanGateRejected },
             { "requestId", request.InteractionId },
             { AgwMessageClassifier.NodeIdKey, request.Source.NodeId },
+            { AgwMessageClassifier.NodePathKey, request.Source.NodePath },
         };
 
         return new AgwMessage(
@@ -187,19 +238,28 @@ internal static class AgentflowMessageMapper
         );
     }
 
-    internal static AgwMessage CreateHumanGateUnavailableMessage(AgentflowHumanGateNode node, string messageId)
+    internal static AgwMessage CreateHumanGateUnavailableMessage(WorkflowGateInteraction gate, string messageId)
     {
         var additionalProperties = new AdditionalPropertiesDictionary
         {
             { AgwMessageClassifier.TypeKey, AgwMessageTypes.HumanGateUnavailable },
-            { AgwMessageClassifier.NodeIdKey, node.NodeId },
+            { AgwMessageClassifier.NodeIdKey, gate.Source.NodeId },
+            { AgwMessageClassifier.NodePathKey, gate.Source.NodePath },
         };
 
         return new AgwMessage(
             messageId,
             Constants.DefaultAgentAuthor,
             AiRole.System,
-            [new AgwErrorContent { Content = "HumanGate requires an active approval channel." }],
+            [
+                new AgwErrorContent
+                {
+                    Content =
+                        gate.Source.ToolName == AgentflowRequestOrigin.PlanReviewPort
+                            ? "Plan review requires an active approval channel."
+                            : "HumanGate requires an active approval channel.",
+                },
+            ],
             additionalProperties
         );
     }

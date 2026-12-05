@@ -6,32 +6,62 @@ import {
   toCommandSource,
 } from "../../../../lib/chat/agent-suggestions.ts";
 
-test("suggestions query is enabled for a single agent with or without a project", () => {
+test("suggestions query targets a single Agent with or without a project", () => {
   assert.deepEqual(
-    getAgentSuggestionQueryParams("project-1", {
-      id: "agent-1",
-      label: "Agent",
-      type: "agent",
-    }),
-    { projectId: "project-1", agentId: "agent-1" },
+    getAgentSuggestionQueryParams(
+      { id: "agent-1", type: "agent", projectId: "project-1" },
+      { kind: "agent" },
+    ),
+    [{ projectId: "project-1", agentId: "agent-1" }],
   );
   assert.deepEqual(
-    getAgentSuggestionQueryParams(null, {
-      id: "agent-1",
-      label: "Agent",
-      type: "agent",
-    }),
-    { agentId: "agent-1" },
+    getAgentSuggestionQueryParams(
+      { id: "agent-1", type: "agent", projectId: null },
+      { kind: "agent" },
+    ),
+    [{ agentId: "agent-1" }],
   );
   assert.equal(
-    getAgentSuggestionQueryParams("project-1", {
-      id: "flow-1",
-      label: "Flow",
-      type: "agentflow",
-    }),
-    null,
+    getAgentSuggestionQueryParams(
+      { id: "flow-1", type: "agentflow", projectId: "project-1" },
+      { kind: "turn-input", agentNodes: [] },
+    ).length,
+    0,
   );
-  assert.equal(getAgentSuggestionQueryParams(null, null), null);
+  assert.deepEqual(getAgentSuggestionQueryParams(null, { kind: "agent" }), []);
+});
+
+test("Agentflow turn input returns one query per receiving node", () => {
+  assert.deepEqual(
+    getAgentSuggestionQueryParams(
+      { id: "flow-1", type: "agentflow", projectId: "project-1" },
+      {
+        kind: "turn-input",
+        agentNodes: [
+          {
+            agentId: "agent-a",
+            nodeName: "Writer",
+            nodePath: "writer",
+            receivesTurnInput: true,
+          },
+          {
+            agentId: "agent-b",
+            nodeName: "Reviewer",
+            nodePath: "reviewer",
+            receivesTurnInput: false,
+          },
+        ],
+      },
+    ),
+    [
+      {
+        projectId: "project-1",
+        agentId: "agent-a",
+        nodeName: "Writer",
+        nodePath: "writer",
+      },
+    ],
+  );
 });
 
 test("API mode is converted to the discriminated command source", () => {

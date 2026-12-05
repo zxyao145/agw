@@ -112,10 +112,6 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("instructions");
 
-                    b.Property<bool>("IsManager")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("is_manager");
-
                     b.Property<int>("Kind")
                         .HasColumnType("INTEGER")
                         .HasColumnName("kind");
@@ -737,6 +733,58 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasDatabaseName("ix_agent_skill_relation_skill_id");
 
                     b.ToTable("agent_skill_relation", (string)null);
+                });
+
+            modelBuilder.Entity("Agw.Shared.Data.Entities.Agents.AgentflowNodeModeRequest", b =>
+                {
+                    b.Property<Guid>("ProjectConversationId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("project_conversation_id");
+
+                    b.Property<string>("AgentflowNodeId")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("agentflow_node_id");
+
+                    b.Property<Guid>("AgentId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("agent_id");
+
+                    b.Property<Guid>("AgentflowId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("agentflow_id");
+
+                    b.Property<string>("CreateBy")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("create_by");
+
+                    b.Property<DateTimeOffset>("CreateTime")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("create_time");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("mode");
+
+                    b.Property<string>("NodePath")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("node_path");
+
+                    b.Property<string>("UpdateBy")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("update_by");
+
+                    b.Property<DateTimeOffset?>("UpdateTime")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("update_time");
+
+                    b.HasKey("ProjectConversationId", "AgentflowNodeId")
+                        .HasName("pk_agentflow_node_mode_request");
+
+                    b.ToTable("agentflow_node_mode_request", (string)null);
                 });
 
             modelBuilder.Entity("Agw.Shared.Data.Entities.Agents.BackgroundExecution", b =>
@@ -2116,6 +2164,139 @@ namespace Agw.Migrations.Sqlite.Migrations
                     b.ToTable("execution_stream_entry", (string)null);
                 });
 
+            modelBuilder.Entity("Agw.Shared.Data.Entities.Executions.DurableExecutionFlowModelCallRecord", b =>
+                {
+                    b.Property<Guid>("TurnId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("turn_id");
+
+                    b.Property<string>("AgentflowNodeId")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("agentflow_node_id");
+
+                    b.Property<int>("SegmentIndex")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("segment_index");
+
+                    b.Property<int>("CallIndex")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("call_index");
+
+                    b.Property<string>("CreateBy")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("create_by");
+
+                    b.Property<DateTimeOffset>("CreateTime")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("create_time");
+
+                    b.Property<string>("ResponseJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("response_json");
+
+                    b.Property<string>("UpdateBy")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("update_by");
+
+                    b.Property<DateTimeOffset?>("UpdateTime")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("update_time");
+
+                    b.HasKey("TurnId", "AgentflowNodeId", "SegmentIndex", "CallIndex")
+                        .HasName("pk_execution_flow_model_call");
+
+                    b.ToTable("execution_flow_model_call", (string)null);
+                });
+
+            modelBuilder.Entity("Agw.Shared.Data.Entities.Executions.DurableExecutionInstanceRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ActivationIndex")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("activation_index");
+
+                    b.Property<string>("AgentflowNodeId")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("agentflow_node_id");
+
+                    b.Property<string>("CheckpointJson")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("checkpoint_json");
+
+                    b.Property<string>("CreateBy")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("create_by");
+
+                    b.Property<DateTimeOffset>("CreateTime")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("create_time");
+
+                    b.Property<string>("InputJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("input_json");
+
+                    b.Property<string>("NodePath")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("node_path");
+
+                    b.Property<string>("RequestedMode")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("requested_mode");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("result_json");
+
+                    b.Property<int>("SegmentIndex")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("segment_index");
+
+                    b.Property<short>("Status")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("status");
+
+                    b.Property<bool>("Steerable")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("steerable");
+
+                    b.Property<Guid>("TurnId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("turn_id");
+
+                    b.Property<string>("UpdateBy")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("update_by");
+
+                    b.Property<DateTimeOffset?>("UpdateTime")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("update_time");
+
+                    b.HasKey("Id")
+                        .HasName("pk_execution_instance");
+
+                    b.HasIndex("TurnId", "AgentflowNodeId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_execution_instance_turn_id_agentflow_node_id")
+                        .HasFilter("status = 0");
+
+                    b.HasIndex("TurnId", "AgentflowNodeId", "ActivationIndex")
+                        .IsUnique()
+                        .HasDatabaseName("ix_execution_instance_turn_id_agentflow_node_id_activation_index");
+
+                    b.ToTable("execution_instance", (string)null);
+                });
+
             modelBuilder.Entity("Agw.Shared.Data.Entities.Executions.DurableExecutionRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2257,6 +2438,10 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasColumnName("create_time");
 
+                    b.Property<Guid?>("ExecutionId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("execution_id");
+
                     b.Property<string>("InputJson")
                         .IsRequired()
                         .HasColumnType("TEXT")
@@ -2266,6 +2451,10 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("TEXT")
                         .HasColumnName("return_reason");
+
+                    b.Property<int?>("SegmentIndex")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("segment_index");
 
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER")
@@ -2290,8 +2479,8 @@ namespace Agw.Migrations.Sqlite.Migrations
                     b.HasKey("Id")
                         .HasName("pk_execution_steer");
 
-                    b.HasIndex("TurnId", "Status")
-                        .HasDatabaseName("ix_execution_steer_turn_id_status");
+                    b.HasIndex("TurnId", "Status", "ExecutionId")
+                        .HasDatabaseName("ix_execution_steer_turn_id_status_execution_id");
 
                     b.ToTable("execution_steer", (string)null);
                 });
@@ -3172,6 +3361,13 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("agent_id");
 
+                    b.Property<string>("AgentflowNodeId")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("")
+                        .HasColumnName("agentflow_node_id");
+
                     b.Property<string>("CreateBy")
                         .HasColumnType("TEXT")
                         .HasColumnName("create_by");
@@ -3201,6 +3397,10 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("provider_session_id");
 
+                    b.Property<string>("ProviderTurnsJson")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("provider_turns_json");
+
                     b.Property<long?>("SeenThroughSequence")
                         .HasColumnType("INTEGER")
                         .HasColumnName("seen_through_sequence");
@@ -3219,12 +3419,12 @@ namespace Agw.Migrations.Sqlite.Migrations
                     b.HasIndex("ExternalAgentName", "ProviderSessionId")
                         .HasDatabaseName("ix_project_conversation_binding_external_agent_name_provider_session_id");
 
-                    b.HasIndex("ProjectConversationId", "AgentId", "ExternalAgentName")
+                    b.HasIndex("ProjectConversationId", "AgentId", "ExternalAgentName", "AgentflowNodeId")
                         .IsUnique()
                         .HasDatabaseName("ux_project_conversation_binding_active")
                         .HasFilter("is_active = TRUE");
 
-                    b.HasIndex("ProjectConversationId", "AgentId", "ExternalAgentName", "ProviderSessionId")
+                    b.HasIndex("ProjectConversationId", "AgentId", "ExternalAgentName", "ProviderSessionId", "AgentflowNodeId")
                         .IsUnique()
                         .HasDatabaseName("ux_project_conversation_binding_session");
 

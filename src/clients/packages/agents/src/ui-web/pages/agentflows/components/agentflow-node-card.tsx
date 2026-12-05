@@ -1,17 +1,7 @@
 "use client";
 
 import * as React from "react";
-import {
-  Bot,
-  Check,
-  CircleAlert,
-  CircleX,
-  Crown,
-  Hand,
-  LoaderCircle,
-  Plus,
-  Trash2,
-} from "lucide-react";
+import { Bot, Check, CircleAlert, CircleX, Hand, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { Handle, NodeToolbar, Position, type NodeProps } from "reactflow";
 import { Button } from "@agw/components";
 import type { AgentflowNodeStatus } from "@agw/execution-core";
@@ -135,9 +125,6 @@ export function AgentflowNodeCard({ id, data, selected }: NodeProps<AgentflowNod
               >
                 <MemberIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate">{member.name}</span>
-                {member.isManager ? (
-                  <Crown aria-label="Manager" className="h-3.5 w-3.5 text-muted-foreground" />
-                ) : null}
                 {data.activeMemberId === member.memberId ? (
                   <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
                 ) : null}

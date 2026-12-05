@@ -2,6 +2,8 @@ using System.Data.Common;
 using System.Security.Claims;
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Contracts.Catalog;
+using Agw.Agents.Definitions.Facades;
 using Agw.Agents.Definitions.Persistence;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
@@ -10,11 +12,17 @@ using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Auth.Application;
 using Agw.Infrastructure.Agents;
 using Agw.Infrastructure.Data;
+using Agw.Infrastructure.Projects;
 using Agw.Infrastructure.Settings;
+using Agw.Projects.Application;
+using Agw.Projects.Application.Facades;
+using Agw.Projects.Application.Persistence;
+using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Contracts.History;
 using Agw.Settings;
 using Agw.Settings.Application.Persistence;
 using Agw.Shared.Contracts;
+using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Executions;
@@ -985,7 +993,19 @@ public sealed class AgentflowCheckpointStoreTests : IDisposable
             services.AddScoped(_ => new AgwDbContext(options));
             services.AddScoped<DbContext>(serviceProvider => serviceProvider.GetRequiredService<AgwDbContext>());
             services.AddScoped<IAgentsDbContext>(serviceProvider => serviceProvider.GetRequiredService<AgwDbContext>());
+            services.AddScoped<IProjectsDbContext>(serviceProvider =>
+                serviceProvider.GetRequiredService<AgwDbContext>()
+            );
             services.AddScoped<IAgentflowCheckpointPersistence, AgentflowCheckpointPersistence>();
+            services.AddScoped<IAgentCatalogFacade, AgentCatalogFacade>();
+            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton<IApplicationLock>(InMemoryApplicationLock.Shared);
+            services.AddScoped<IConversationExecutionGate, ConversationExecutionGate>();
+            services.AddScoped<IProjectProviderSessionCoordinator, ProjectProviderSessionCoordinator>();
+            services.AddScoped<ITaskSessionBindingService, TaskSessionBindingService>();
+            services.AddScoped<IProjectProviderSessionFacade, ProjectProviderSessionFacade>();
+            services.AddScoped<Agw.Agents.Definitions.Agents.AgentflowAgentNodeEnumerator>();
+            services.AddScoped<AgentflowCheckpointRestorePlanBuilder>();
             services.AddScoped<IConversationTurnStore>(provider => new ConversationTurnStore(
                 provider.GetRequiredService<AgwDbContext>(),
                 TimeProvider.System

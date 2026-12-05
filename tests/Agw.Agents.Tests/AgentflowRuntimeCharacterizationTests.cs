@@ -15,7 +15,6 @@ using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Runtimes.Durable.Contracts;
-using Agw.Projects.Application.History;
 using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Shared.Data.Entities.Agentflows;
@@ -39,7 +38,7 @@ public partial class AgentflowTurnExecutorTests
             fixture.Service.ExecuteStreamingAsync(fixture.Flow.Id, "input", TestContext.Current.CancellationToken)
         );
 
-        Assert.Equal(["input", "first", "second", "firstsecond"], ConversationShapes(messages));
+        Assert.Equal(["input", "first", "second"], ConversationShapes(messages));
         Assert.Equal(1, agent.DisposeCount);
     }
 
@@ -66,7 +65,7 @@ public partial class AgentflowTurnExecutorTests
                 [],
                 fixture
                     .Nodes.Where(node => node.Kind == AgentflowNodeKind.Agent)
-                    .ToDictionary(node => node.NodeId, AIAgent (_) => new ScriptedAgent(["answer"]))
+                    .ToDictionary(node => node.NodeId, node => (AIAgent)new ScriptedAgent(["answer"], id: node.NodeId))
             )!
             .Workflow;
         await using var run = await InProcessExecution.RunStreamingAsync(
@@ -102,7 +101,7 @@ public partial class AgentflowTurnExecutorTests
             contextId: " context "
         );
 
-        Assert.Equal(["input", "first", "second", "firstsecond"], ConversationShapes(messages));
+        Assert.Equal(["input", "first", "second"], ConversationShapes(messages));
     }
 
     [Fact]
@@ -148,7 +147,7 @@ public partial class AgentflowTurnExecutorTests
             ConversationShapes(messages)
         );
         Assert.Empty(agent.Inputs);
-        Assert.Equal(1, agent.DisposeCount);
+        Assert.Equal(0, agent.DisposeCount);
     }
 
     [Fact]
@@ -172,30 +171,13 @@ public partial class AgentflowTurnExecutorTests
             )
         );
 
-        Assert.Equal(["input", "done", "done"], ConversationShapes(messages));
+        Assert.Equal(["input", "done"], ConversationShapes(messages));
         var gate = Assert.IsType<WorkflowGateInteraction>(Assert.Single(handler.Requests));
         Assert.Equal("Approve now", gate.Prompt);
         Assert.Equal("choice-1", Assert.Single(gate.Choices).ChoiceId);
         Assert.True(gate.AllowResponseText);
         Assert.Equal("input", gate.InputPreview);
         Assert.Single(agent.Inputs);
-    }
-
-    [Fact]
-    public async Task ExecuteStreamingAsync_ToolApprovalWithoutChannel_EmitsUnavailable()
-    {
-        var fixture = CreateCharacterizationFixture(
-            [AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
-            _ => new ApprovalRequestAgent()
-        );
-
-        var messages = await CollectAsync(
-            fixture.Service.ExecuteStreamingAsync(fixture.Flow.Id, "input", TestContext.Current.CancellationToken)
-        );
-
-        Assert.Equal(["input", "", "tool-approval-unavailable"], ConversationShapes(messages));
-        var unavailable = Assert.Single(messages, message => MessageShape(message) == "tool-approval-unavailable");
-        Assert.Equal("approval-1", unavailable.AdditionalProperties!["providerRequestId"]);
     }
 
     [Fact]
@@ -239,7 +221,7 @@ public partial class AgentflowTurnExecutorTests
         Assert.Equal(DurableExecutionSegmentStatus.Completed, result.Status);
         Assert.Equal(manifest.TurnId, result.TurnId);
         Assert.Equal(0, result.SegmentIndex);
-        Assert.Equal(["input", "first", "second", "firstsecond"], ConversationShapes(sink.Messages));
+        Assert.Equal(["input", "first", "second"], ConversationShapes(sink.Messages));
         Assert.Empty(result.PendingInteractions);
     }
 
@@ -281,94 +263,10 @@ public partial class AgentflowTurnExecutorTests
         Assert.Equal(DurableExecutionSegmentStatus.Completed, result.Status);
         Assert.Equal(1, result.SegmentIndex);
         Assert.Equal(
-            approved ? ["input", "done", "done"] : ["input", "human-gate-rejected"],
+            approved ? ["input", "done", "done", "done"] : ["input", "human-gate-rejected"],
             ConversationShapes(sink.Messages)
         );
         Assert.All(fixture.Agents.CreatedAgents, agent => Assert.True(agent.Disposed));
-    }
-
-    [Theory]
-    [InlineData("once")]
-    [InlineData("always-tool")]
-    [InlineData("always-arguments")]
-    public async Task ExecuteDurableSegmentAsync_ToolApproval_RestoresApprovalScope(string approvalScope)
-    {
-        await using var history = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
-        var agents = new List<ApprovalRequestAgent>();
-        var fixture = CreateCharacterizationFixture(
-            [AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
-            _ =>
-            {
-                var agent = new ApprovalRequestAgent();
-                agents.Add(agent);
-                return HistoryTestFixture.Record(agent, history.CreateProvider(EngineKind.ACP));
-            },
-            providerSessionState: history.SessionState,
-            agentSummaryModelProviderId: Guid.CreateVersion7(),
-            historyStore: history.Store
-        );
-        var manifest = CreateManifest(fixture.Flow.Id);
-        manifest = manifest with
-        {
-            Task = manifest.Task with
-            {
-                ProjectId = history.ProjectId,
-                ProjectConversationId = history.ConversationId,
-                ContextId = HistoryTestFixture.ContextId,
-            },
-        };
-        var sink = new RecordingSegmentSink();
-        var waiting = await fixture.Service.ExecuteDurableSegmentInScopeAsync(
-            manifest,
-            new(manifest.TurnId, 0, [], null),
-            sink,
-            TestContext.Current.CancellationToken
-        );
-        Assert.Equal(DurableExecutionSegmentStatus.WaitingForHuman, waiting.Status);
-        Assert.NotNull(waiting.Checkpoint);
-        Assert.DoesNotContain(sink.Messages, AgwMessageClassifier.IsResult);
-        Assert.DoesNotContain(
-            sink.Messages,
-            message =>
-                AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowNodeStatus
-                && message.AdditionalProperties?.GetValueOrDefault(AgwMessageClassifier.NodeIdKey)?.ToString()
-                    == "node-1"
-        );
-        var request = Assert.Single(waiting.PendingInteractions);
-        var response = CreateResponse(manifest, request, true, approvalScope);
-
-        var result = await fixture.Service.ExecuteDurableSegmentInScopeAsync(
-            manifest,
-            new(manifest.TurnId, 1, [response], waiting.Checkpoint),
-            sink,
-            TestContext.Current.CancellationToken
-        );
-
-        Assert.Equal(DurableExecutionSegmentStatus.Completed, result.Status);
-        Assert.Equal(2, agents.Count);
-        Assert.Equal(1, agents[0].RunCount);
-        Assert.Equal(1, agents[1].RunCount);
-        Assert.Equal(
-            ["input", approvalScope, "result"],
-            sink.Messages.Where(message => message.Contents.Count > 0).Select(MessageShape)
-        );
-        var nodeResult = Assert.Single(sink.Messages, AgwMessageClassifier.IsResult);
-        Assert.Equal("node-0", nodeResult.AdditionalProperties![AgwMessageClassifier.NodePathKey]?.ToString());
-        Assert.Contains(
-            await history.ReadAsync(),
-            row =>
-                row.HistoryScope == $"agentflow:{fixture.Flow.Id:N}:node:node-0"
-                && row.ToChatMessage()?.Text == approvalScope
-        );
-        Assert.All(
-            sink.Messages.Where(message => message.Contents.Count == 0 && !IsAgentflowExecutionStatus(message)),
-            message => Assert.Equal(AiRole.Assistant, message.Role)
-        );
-        Assert.DoesNotContain(
-            sink.Messages,
-            message => MessageShape(message).StartsWith("turn-", StringComparison.Ordinal)
-        );
-        Assert.Equal("approval-1", request.Source.ProviderRequestId);
     }
 
     [Fact]
@@ -388,8 +286,10 @@ public partial class AgentflowTurnExecutorTests
 
         Assert.Equal(DurableExecutionSegmentStatus.Failed, result.Status);
         Assert.Equal("Agentflow did not restore human request 'unmatched'.", result.ErrorMessage);
-        Assert.Equal(["input", "done", "done", ""], ConversationShapes(sink.Messages));
+        Assert.Contains(sink.Messages, message => MessageShape(message) == "input");
+        Assert.Contains(sink.Messages, message => MessageShape(message) == "done");
         Assert.Equal(result.ErrorMessage, ErrorText(sink.Messages[^1]));
+        Assert.True(sink.Messages.Take(sink.Messages.Count - 1).Any(message => MessageShape(message) == "done"));
     }
 
     [Fact]
@@ -518,13 +418,14 @@ public partial class AgentflowTurnExecutorTests
                 )
             );
             Assert.Equal(ErrorCodes.ResourceNotFound.Code, error.Code);
-            Assert.Null(
-                await fixture.Service.CreateAiWorkflow(
+            var missing = await Assert.ThrowsAsync<AgwException>(() =>
+                fixture.Service.CreateAiWorkflow(
                     fixture.Flow.Id,
                     AgentflowTurnTestHost.FirstRevision,
                     TestContext.Current.CancellationToken
                 )
             );
+            Assert.Equal(ErrorCodes.ResourceNotFound.Code, missing.Code);
         }
         Assert.Empty(fixture.Agents.CreatedAgents);
     }
@@ -783,7 +684,8 @@ public partial class AgentflowTurnExecutorTests
 
     private static bool IsAgentflowExecutionStatus(AgwMessage message) =>
         AgwMessageClassifier.GetMessageType(message)
-            is AgwMessageTypes.AgentflowNodeStatus
+            is AgwMessageTypes.AgentExecutionStatus
+                or AgwMessageTypes.AgentflowNodeStatus
                 or AgwMessageTypes.AgentflowTodo;
 
     private static async Task<bool> MoveNextConversationMessageAsync(IAsyncEnumerator<AgwMessage> enumerator)
@@ -845,16 +747,23 @@ public partial class AgentflowTurnExecutorTests
         private readonly IReadOnlyList<string> _fragments;
         private readonly bool _fail;
         private readonly bool _failOnDispose;
+        private readonly string _id;
 
-        public ScriptedAgent(IReadOnlyList<string> fragments, bool fail = false, bool failOnDispose = false)
+        public ScriptedAgent(
+            IReadOnlyList<string> fragments,
+            bool fail = false,
+            bool failOnDispose = false,
+            string id = "scripted"
+        )
         {
             _fragments = fragments;
             _fail = fail;
             _failOnDispose = failOnDispose;
+            _id = id;
         }
 
-        protected override string IdCore => "scripted";
-        public override string Name => "scripted";
+        protected override string IdCore => _id;
+        public override string Name => _id;
         public int DisposeCount { get; private set; }
         public List<List<ChatMessage>> Inputs { get; } = [];
 

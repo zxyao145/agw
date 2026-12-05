@@ -31,6 +31,8 @@ public sealed class DurableExecutionSteerRecord : BaseEntity
 
     public Guid TurnId { get; set; }
 
+    public Guid? ExecutionId { get; set; }
+
     public DurableExecutionSteerStatus Status { get; set; }
 
     /// <summary>
@@ -45,6 +47,8 @@ public sealed class DurableExecutionSteerRecord : BaseEntity
     /// The Step index at delivery.
     /// </summary>
     public int? StepIndex { get; set; }
+
+    public int? SegmentIndex { get; set; }
 
     /// <summary>
     /// 交还的原因，例如 turn-completed。

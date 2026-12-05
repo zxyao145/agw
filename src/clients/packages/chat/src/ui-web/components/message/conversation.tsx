@@ -74,6 +74,7 @@ export interface ChatSessionProps {
   checkpointResumeDisabled?: boolean;
   onCheckpointResume?: (occurrenceId: string) => void;
   onHumanResponse?: (response: HumanResponseInput) => void;
+  secretQuestionsByCallId?: Readonly<Record<string, readonly string[]>>;
   /** 消息操作菜单的扩展菜单项。Extension items of the message action menu. */
   messageActions?: readonly ExtensionMenuItem<ChatMessageActionArgs>[];
 }
@@ -101,6 +102,7 @@ export function Conversation({
   checkpointResumeDisabled = false,
   onCheckpointResume,
   onHumanResponse,
+  secretQuestionsByCallId,
   messageActions,
 }: ChatSessionProps) {
   const [imagePreview, setImagePreview] = React.useState<{
@@ -317,6 +319,7 @@ export function Conversation({
                     checkpointResumeDisabled={checkpointResumeDisabled}
                     onCheckpointResume={onCheckpointResume}
                     onHumanResponse={onHumanResponse}
+                    secretQuestionsByCallId={secretQuestionsByCallId}
                     messageActions={messageActions}
                   />
                 ) : null}
@@ -347,6 +350,7 @@ function ConversationItem({
   checkpointResumeDisabled,
   onCheckpointResume,
   onHumanResponse,
+  secretQuestionsByCallId,
   messageActions,
 }: {
   item: ConversationRenderItem;
@@ -358,6 +362,7 @@ function ConversationItem({
   checkpointResumeDisabled: boolean;
   onCheckpointResume?: (occurrenceId: string) => void;
   onHumanResponse?: (response: HumanResponseInput) => void;
+  secretQuestionsByCallId?: Readonly<Record<string, readonly string[]>>;
   messageActions?: readonly ExtensionMenuItem<ChatMessageActionArgs>[];
 }) {
   if (item.type === "work-summary") {
@@ -399,7 +404,12 @@ function ConversationItem({
   if (item.type === "human-interaction-result") {
     return (
       <div className="mx-4 max-w-full">
-        <HumanInteractionQuestionResultView result={item.result} />
+        <HumanInteractionQuestionResultView
+          result={item.result}
+          secretQuestions={
+            item.result.callId ? secretQuestionsByCallId?.[item.result.callId] : undefined
+          }
+        />
       </div>
     );
   }

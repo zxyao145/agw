@@ -33,6 +33,16 @@ internal static class DurableExecutionMapper
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
             PermissionMode = settings.PermissionMode,
             PermissionVersion = settings.PermissionVersion,
+            NodePermissionModes = settings
+                .NodePermissionModes.Select(entry => new DurableNodePermissionModeEntry(
+                    entry.AgentflowId,
+                    entry.NodePath,
+                    entry.AgentId,
+                    entry.PermissionMode,
+                    entry.PermissionVersion
+                ))
+                .ToArray(),
+            PermissionModeVersion = settings.PermissionModeVersion,
             HumanInteractionPolicy = settings.HumanInteractionPolicy,
             ResultOnly = settings.ResultOnly,
             ToolPolicy = settings.ToolPolicy,
@@ -53,6 +63,31 @@ internal static class DurableExecutionMapper
             settings.HumanInteractionPolicy,
             settings.PermissionVersion,
             settings.ResultOnly,
-            toolPolicy: settings.ToolPolicy
+            toolPolicy: settings.ToolPolicy,
+            nodePermissionModes: settings
+                .NodePermissionModes.Select(entry => new NodePermissionModeEntry(
+                    entry.AgentflowId,
+                    entry.NodePath,
+                    entry.AgentId,
+                    entry.PermissionMode,
+                    entry.PermissionVersion
+                ))
+                .ToArray(),
+            permissionModeVersion: settings.PermissionModeVersion
         );
+
+    public static ExecutionSettings ToNextRuntimeSettings(
+        this DurableExecutionSettings settings,
+        Guid projectId,
+        Guid conversationId
+    ) =>
+        (
+            settings with
+            {
+                PermissionMode = settings.NextPermissionMode ?? settings.PermissionMode,
+                PermissionVersion = Math.Max(settings.NextPermissionVersion, settings.PermissionVersion),
+                NodePermissionModes = settings.NextNodePermissionModes ?? settings.NodePermissionModes,
+                PermissionModeVersion = settings.NextPermissionModeVersion ?? settings.PermissionModeVersion,
+            }
+        ).ToRuntimeSettings(projectId, conversationId);
 }

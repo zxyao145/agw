@@ -102,3 +102,30 @@ test("matchesHumanInteractionCall preserves matching when node attribution is un
     true,
   );
 });
+
+test("matchesHumanInteractionCall separates repeated node calls by execution ID", () => {
+  const call = functionCallMessage("reused-call", "turn-1");
+  const firstExecution = {
+    ...call,
+    additionalProperties: { nodePath: "loop/coding", executionId: "execution-1" },
+  };
+  const secondExecution = {
+    ...call,
+    messageId: "second-call",
+    additionalProperties: { nodePath: "loop/coding", executionId: "execution-2" },
+  };
+  const secondRequest = {
+    source: { callId: "reused-call", nodePath: "loop/coding", executionId: "execution-2" },
+    streamingScopeId: "turn-1",
+  };
+
+  assert.equal(matchesHumanInteractionCall(firstExecution, secondRequest), false);
+  assert.equal(matchesHumanInteractionCall(secondExecution, secondRequest), true);
+  assert.equal(
+    matchesHumanInteractionCall(secondExecution, {
+      source: { callId: "reused-call", nodePath: "loop/coding" },
+      streamingScopeId: "turn-1",
+    }),
+    true,
+  );
+});

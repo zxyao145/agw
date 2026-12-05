@@ -31,8 +31,24 @@ public sealed record AgentflowNodeStatusSnapshot
     public int AgentflowRevision { get; }
     public IReadOnlyList<AgentflowNodeStatusEntry> Statuses { get; }
 
+    public IReadOnlyList<AgentExecutionStatusEntry> Executions { get; init; } = [];
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentflowTodoSnapshot? Todo { get; init; }
+}
+
+public sealed record AgentExecutionStatusEntry
+{
+    public required Guid ExecutionId { get; init; }
+    public required string NodeId { get; init; }
+    public required string NodePath { get; init; }
+    public required string NodeName { get; init; }
+    public int ActivationIndex { get; init; }
+    public Guid AgentId { get; init; }
+    public required string Status { get; init; }
+    public bool Steerable { get; init; }
+    public string? PermissionMode { get; init; }
+    public IReadOnlyList<string> InteractionIds { get; init; } = [];
 }
 
 public sealed record AgentflowNodeStatusEntry(string NodeId, string Status, string? InteractionId)
@@ -69,6 +85,7 @@ internal static class AgentflowNodeStatusSnapshotReader
             );
         var revision = ReadRevision(start);
         var statuses = new List<AgentflowNodeStatusEntry>();
+        var executions = new OrderedDictionary<Guid, AgentExecutionStatusEntry>();
         OrderedDictionary<string, AgentflowTodoRun> activeRuns = new(StringComparer.Ordinal);
         long? todoSequence = null;
         while (entries.MoveNext())
@@ -81,6 +98,26 @@ internal static class AgentflowNodeStatusSnapshotReader
                 case AgwMessageTypes.AgentflowNodeStatus:
                     statuses.Add(ReadStatus(message));
                     break;
+                case AgwMessageTypes.AgentExecutionStatus:
+                    var execution = ReadExecutionStatus(message);
+                    executions.TryGetValue(execution.ExecutionId, out var previous);
+                    var pending = execution.Status switch
+                    {
+                        AgwAgentflowNodeStatus.Waiting => (previous?.InteractionIds ?? [])
+                            .Union(execution.InteractionIds, StringComparer.Ordinal)
+                            .ToArray(),
+                        AgwAgentflowNodeStatus.Running => (previous?.InteractionIds ?? [])
+                            .Except(execution.InteractionIds, StringComparer.Ordinal)
+                            .ToArray(),
+                        _ => [],
+                    };
+                    execution = execution with
+                    {
+                        Status = pending.Length > 0 ? AgwAgentflowNodeStatus.Waiting : execution.Status,
+                        InteractionIds = pending,
+                    };
+                    executions[execution.ExecutionId] = execution;
+                    break;
                 case AgwMessageTypes.AgentflowTodo:
                     todoSequence = ReadTodoSequence(message);
                     ApplyTodo(message, activeRuns);
@@ -89,8 +126,15 @@ internal static class AgentflowNodeStatusSnapshotReader
         }
         return new AgentflowNodeStatusSnapshot(turnId, agentflowId, revision, statuses)
         {
+            Executions = [.. executions.Values],
             Todo = todoSequence is { } sequence ? new AgentflowTodoSnapshot(sequence, [.. activeRuns.Values]) : null,
         };
+    }
+
+    private static AgentExecutionStatusEntry ReadExecutionStatus(AgwMessage message)
+    {
+        return JsonUtil.Deserialize<AgentExecutionStatusEntry>(JsonUtil.Serialize(message.AdditionalProperties))
+            ?? throw new AgwException(ErrorCodes.AgentExecutionFailed, "Execution status is missing.");
     }
 
     private static void ApplyTodo(AgwMessage message, OrderedDictionary<string, AgentflowTodoRun> activeRuns)

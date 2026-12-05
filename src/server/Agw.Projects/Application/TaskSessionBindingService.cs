@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Auth.Contracts;
 using Agw.Projects.Application.Persistence;
+using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Domain.Behaviors;
+using Agw.Projects.Domain.ValueObjects;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Projects;
@@ -12,6 +15,8 @@ namespace Agw.Projects.Application;
 
 public class TaskSessionBindingService : ITaskSessionBindingService
 {
+    private static readonly JsonSerializerOptions ProviderTurnJsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly IProjectsDbContext _dbContext;
     private readonly IProjectProviderSessionCoordinator _coordinator;
     private readonly IAgentCatalogFacade _agentCatalog;
@@ -42,7 +47,8 @@ public class TaskSessionBindingService : ITaskSessionBindingService
         Guid agentId,
         string externalAgentName,
         CancellationToken cancellationToken = default,
-        int expectedGeneration = 0
+        int expectedGeneration = 0,
+        string agentflowNodeId = ""
     )
     {
         var normalizedAgentName = NormalizeExternalAgentName(externalAgentName);
@@ -79,6 +85,7 @@ public class TaskSessionBindingService : ITaskSessionBindingService
                     binding.ProjectConversationId == projectConversation.Id
                     && binding.AgentId == agentId
                     && binding.ExternalAgentName == normalizedAgentName
+                    && binding.AgentflowNodeId == agentflowNodeId
                     && binding.IsActive,
                 cancellationToken
             );
@@ -92,7 +99,8 @@ public class TaskSessionBindingService : ITaskSessionBindingService
         string providerSessionId,
         string user,
         CancellationToken cancellationToken = default,
-        int expectedGeneration = 0
+        int expectedGeneration = 0,
+        string agentflowNodeId = ""
     )
     {
         var normalizedAgentName = NormalizeExternalAgentName(externalAgentName);
@@ -157,7 +165,10 @@ public class TaskSessionBindingService : ITaskSessionBindingService
                 expectedGeneration,
                 agentId,
                 normalizedAgentName
-            ),
+            )
+            {
+                AgentflowNodeId = agentflowNodeId,
+            },
             async operation =>
             {
                 var behavior = new ProjectConversationBehavior(operation.Conversation);
@@ -166,7 +177,8 @@ public class TaskSessionBindingService : ITaskSessionBindingService
                     normalizedAgentName,
                     normalizedProviderSessionId,
                     normalizedUser,
-                    now
+                    now,
+                    agentflowNodeId
                 );
                 if (current != null)
                 {
@@ -181,13 +193,121 @@ public class TaskSessionBindingService : ITaskSessionBindingService
                     normalizedAgentName,
                     normalizedProviderSessionId,
                     normalizedUser,
-                    now
+                    now,
+                    agentflowNodeId
                 );
                 await operation.SaveChangesAsync(operation.CancellationToken);
                 return binding;
             },
             cancellationToken
         );
+    }
+
+    public Task AppendProviderTurnAsync(
+        ProjectProviderSessionReference reference,
+        string providerTurnId,
+        Guid executionId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (string.IsNullOrWhiteSpace(providerTurnId) || executionId == Guid.Empty)
+            throw new AgwException(ErrorCodes.InvalidParam, "Provider turn identity is required.");
+        return MutateProviderSessionAsync(
+            reference,
+            (behavior, owner, now) =>
+            {
+                var binding =
+                    behavior.GetActiveProviderSessionBinding(
+                        reference.AgentId,
+                        NormalizeExternalAgentName(reference.ExternalAgentName),
+                        reference.AgentflowNodeId
+                    )
+                    ?? throw new AgwException(
+                        ErrorCodes.ResourceNotFound,
+                        "Active provider session binding not found."
+                    );
+                var turns = ReadProviderTurns(binding.ProviderTurnsJson);
+                var updatedTurns = behavior.AppendProviderTurn(
+                    reference.AgentId,
+                    NormalizeExternalAgentName(reference.ExternalAgentName),
+                    reference.AgentflowNodeId,
+                    turns,
+                    providerTurnId.Trim(),
+                    executionId,
+                    owner,
+                    now
+                );
+                if (updatedTurns.Count != turns.Count)
+                    binding.ProviderTurnsJson = JsonSerializer.Serialize(updatedTurns, ProviderTurnJsonOptions);
+                return true;
+            },
+            cancellationToken
+        );
+    }
+
+    public async Task<IReadOnlyList<ProjectProviderTurn>> ReadProviderTurnsAsync(
+        ProjectProviderSessionReference reference,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var binding = await GetAsync(
+            reference.ProjectId,
+            reference.ContextId,
+            reference.AgentId,
+            reference.ExternalAgentName,
+            cancellationToken,
+            reference.Generation,
+            reference.AgentflowNodeId
+        );
+        return binding == null
+            ? []
+            : ReadProviderTurns(binding.ProviderTurnsJson)
+                .Select(turn => new ProjectProviderTurn(turn.ProviderTurnId, turn.ExecutionId))
+                .ToArray();
+    }
+
+    public async Task ApplyCheckpointRebindAsync(
+        Guid conversationId,
+        ProjectProviderSessionRebind rebind,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(rebind);
+        var owner = ResolveOwnerUserId();
+        var conversation =
+            await _dbContext
+                .ProjectConversations.Include(item => item.Bindings)
+                .SingleOrDefaultAsync(
+                    item =>
+                        item.Id == conversationId
+                        && item.CreateBy == owner
+                        && _dbContext.Projects.Any(project =>
+                            project.Id == item.ProjectId && project.CreateBy == owner
+                        ),
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+            ?? throw new AgwException(
+                ErrorCodes.ConversationSessionConflict,
+                "The active provider session changed before the checkpoint branch was committed."
+            );
+
+        var behavior = new ProjectConversationBehavior(conversation);
+        var active = behavior.GetActiveProviderSessionBinding(rebind.AgentId, rebind.AgentflowNodeId);
+        var turns = ReadProviderTurns(active.ProviderTurnsJson);
+        var retainedTurns = behavior.RebindProviderSessionForCheckpoint(
+            rebind.AgentId,
+            rebind.AgentflowNodeId,
+            rebind.ExpectedProviderSessionId,
+            rebind.ProviderSessionId,
+            turns,
+            rebind.KeepTurnCount,
+            owner,
+            now
+        );
+        behavior.GetActiveProviderSessionBinding(rebind.AgentId, rebind.AgentflowNodeId).ProviderTurnsJson =
+            JsonSerializer.Serialize(retainedTurns, ProviderTurnJsonOptions);
     }
 
     public async Task<IReadOnlyList<ProjectConversationBinding>> ListAsync(
@@ -267,6 +387,77 @@ public class TaskSessionBindingService : ITaskSessionBindingService
 
     private string ResolveOwnerUserId() => _userInfoService.RequiredUserId;
 
+    private async Task<TResult> MutateProviderSessionAsync<TResult>(
+        ProjectProviderSessionReference reference,
+        Func<ProjectConversationBehavior, string, DateTimeOffset, TResult> mutate,
+        CancellationToken cancellationToken
+    )
+    {
+        if (reference.ProjectId == Guid.Empty || reference.AgentId == Guid.Empty || reference.Generation < 0)
+            throw new AgwException(ErrorCodes.InvalidParam, "Provider session reference is invalid.");
+        var externalAgentName = NormalizeExternalAgentName(reference.ExternalAgentName);
+        var contextId = NormalizeContextId(reference.ContextId);
+        if (string.IsNullOrWhiteSpace(externalAgentName) || string.IsNullOrWhiteSpace(contextId))
+            throw new AgwException(ErrorCodes.InvalidParam, "Provider session reference is invalid.");
+
+        var owner = ResolveOwnerUserId();
+        await using var projectLease = await _applicationLock.AcquireAsync(
+            ProjectLifecycleLock.GetResourceName(reference.ProjectId),
+            cancellationToken
+        );
+        await using var definitionLease = await _applicationLock.AcquireAsync(
+            AgentDefinitionLock.GetResourceName(owner),
+            cancellationToken
+        );
+        using var mutation = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            projectLease.HandleLostToken,
+            definitionLease.HandleLostToken
+        );
+        var token = mutation.Token;
+        if (!await _agentCatalog.IsOwnedTargetAsync(AgentRuntimeType.Agent, reference.AgentId, owner, token))
+            throw new AgwException(ErrorCodes.ResourceNotFound);
+
+        var conversationId =
+            await _dbContext
+                .ProjectConversations.AsNoTracking()
+                .Where(conversation =>
+                    conversation.ProjectId == reference.ProjectId
+                    && conversation.ContextId == contextId
+                    && conversation.Generation == reference.Generation
+                    && conversation.CreateBy == owner
+                    && _dbContext.Projects.Any(project =>
+                        project.Id == conversation.ProjectId && project.CreateBy == owner
+                    )
+                )
+                .Select(conversation => (Guid?)conversation.Id)
+                .SingleOrDefaultAsync(token)
+                .ConfigureAwait(false)
+            ?? throw new AgwException(ErrorCodes.ResourceNotFound, "Project context not found.");
+
+        var target = new ProviderSessionSaveTarget(
+            reference.ProjectId,
+            conversationId,
+            reference.Generation,
+            reference.AgentId,
+            externalAgentName
+        )
+        {
+            AgentflowNodeId = reference.AgentflowNodeId,
+        };
+        var now = _timeProvider.GetUtcNow();
+        return await _coordinator.SaveAsync(
+            target,
+            async operation =>
+            {
+                var result = mutate(new ProjectConversationBehavior(operation.Conversation), owner, now);
+                await operation.SaveChangesAsync(operation.CancellationToken).ConfigureAwait(false);
+                return result;
+            },
+            token
+        );
+    }
+
     /// <summary>
     /// 将可用的 context ID 转换为规范格式，并将空白输入保留为空字符串。
     /// </summary>
@@ -298,5 +489,21 @@ public class TaskSessionBindingService : ITaskSessionBindingService
         }
 
         return providerSessionId.Trim();
+    }
+
+    private static IReadOnlyList<ProviderSessionTurnState> ReadProviderTurns(string? providerTurnsJson)
+    {
+        if (string.IsNullOrWhiteSpace(providerTurnsJson))
+            return [];
+
+        var turns =
+            JsonSerializer.Deserialize<ProviderSessionTurnState[]>(providerTurnsJson, ProviderTurnJsonOptions)
+            ?? throw new AgwException(ErrorCodes.ConversationSessionConflict, "The provider turn state is invalid.");
+        if (
+            turns.Any(turn => string.IsNullOrWhiteSpace(turn.ProviderTurnId) || turn.ExecutionId == Guid.Empty)
+            || turns.Select(turn => turn.ProviderTurnId).Distinct(StringComparer.Ordinal).Count() != turns.Length
+        )
+            throw new AgwException(ErrorCodes.ConversationSessionConflict, "The provider turn state is invalid.");
+        return turns;
     }
 }

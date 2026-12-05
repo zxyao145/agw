@@ -27,6 +27,42 @@ public sealed record ExecutionInputCapabilities(bool SupportsSteer, string? Reas
             _ => new(false, $"The {engine} integration does not accept input while a turn is running."),
         };
 
-    public static ExecutionInputCapabilities ForAgentflow() =>
-        new(false, "An Agentflow does not accept input while it is running.");
+    public static ExecutionInputCapabilities ForAgentflow(IEnumerable<EngineKind> engines, ExecutionProvider provider)
+    {
+        var capabilities = engines.Select(engine => ForEngine(engine, provider)).ToArray();
+        return capabilities.Any(capability => capability.SupportsSteer)
+            ? new(true)
+            : new(false, "No node in this Agentflow accepts input while it is running.");
+    }
+
+    public int? AgentflowRevision { get; init; }
+
+    public IReadOnlyList<AgentflowInputNode> AgentNodes { get; init; } = [];
+}
+
+public sealed record AgentflowInputNode
+{
+    public AgentflowInputNode(
+        string nodePath,
+        string nodeName,
+        Guid agentId,
+        bool supportsMode,
+        string? defaultMode,
+        bool receivesTurnInput
+    )
+    {
+        NodePath = nodePath;
+        NodeName = nodeName;
+        AgentId = agentId;
+        SupportsMode = supportsMode;
+        DefaultMode = defaultMode;
+        ReceivesTurnInput = receivesTurnInput;
+    }
+
+    public string NodePath { get; init; }
+    public string NodeName { get; init; }
+    public Guid AgentId { get; init; }
+    public bool SupportsMode { get; init; }
+    public string? DefaultMode { get; init; }
+    public bool ReceivesTurnInput { get; init; }
 }

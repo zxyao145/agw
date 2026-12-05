@@ -12,11 +12,34 @@ public sealed class SetPermissionModeCommandHandler : IExecutionCommandHandler<S
         CancellationToken cancellationToken
     )
     {
-        if (!command.PermissionMode.HasValue || !Enum.IsDefined(command.PermissionMode.Value))
+        var hasAgentflowId = command.AgentflowId.HasValue;
+        var hasNodePath = command.NodePath is not null;
+        var hasAgentId = command.AgentId.HasValue;
+        var hasAnyNodeField = hasAgentflowId || hasNodePath || hasAgentId;
+        var hasAllNodeFields = hasAgentflowId && hasNodePath && hasAgentId;
+        if (hasAnyNodeField != hasAllNodeFields)
         {
-            throw new AgwException(ErrorCodes.InvalidParam, "SetPermissionModeCommand.permissionMode is required.");
+            throw new AgwException(
+                ErrorCodes.InvalidParam,
+                "AgentflowId, NodePath and AgentId must be provided together."
+            );
         }
 
-        return context.SetPermissionModeAsync(command.PermissionMode.Value, cancellationToken);
+        if (
+            hasAllNodeFields
+                ? command.AgentflowId == Guid.Empty
+                    || string.IsNullOrWhiteSpace(command.NodePath)
+                    || command.AgentId == Guid.Empty
+                : !command.PermissionMode.HasValue
+        )
+        {
+            throw new AgwException(ErrorCodes.InvalidParam);
+        }
+        if (command.PermissionMode.HasValue && !Enum.IsDefined(command.PermissionMode.Value))
+        {
+            throw new AgwException(ErrorCodes.InvalidParam, "Unknown permission mode.");
+        }
+
+        return context.SetPermissionModeAsync(command, cancellationToken);
     }
 }

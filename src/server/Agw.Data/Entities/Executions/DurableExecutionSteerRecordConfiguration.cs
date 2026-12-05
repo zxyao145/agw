@@ -16,6 +16,11 @@ public sealed class DurableExecutionSteerRecordConfiguration : IEntityTypeConfig
         builder.Property(item => item.Status).IsRequired();
         builder.Property(item => item.InputJson).IsRequired();
         builder.Property(item => item.ReturnReason).HasMaxLength(64);
-        builder.HasIndex(item => new { item.TurnId, item.Status });
+        builder.HasIndex(item => new
+        {
+            item.TurnId,
+            item.Status,
+            item.ExecutionId,
+        });
     }
 }

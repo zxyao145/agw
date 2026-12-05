@@ -140,6 +140,8 @@ internal sealed class AgentflowInputMessages : IDisposable
         }
     }
 
+    internal Task StopAsync() => _stopped.CancelAsync();
+
     public void Dispose()
     {
         _scope.InputObserver = null;

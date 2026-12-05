@@ -1,7 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { Brain, Lightbulb, Plus, ShieldAlert, Sparkles, Wrench, X } from "lucide-react";
+import {
+  Brain,
+  Check,
+  ChevronUp,
+  Lightbulb,
+  Plus,
+  ShieldAlert,
+  Sparkles,
+  Wrench,
+  X,
+} from "lucide-react";
 
 import {
   Button,
@@ -20,11 +30,21 @@ import {
   cn,
 } from "@agw/components";
 import type { AgentCommandSuggestion, CommandSource } from "../../../lib/chat/search-command";
-import type { AgentMode, PermissionMode } from "@agw/chat-runtime";
+import {
+  PERMISSION_LABELS as permissionLabels,
+  type AgentflowNodePermissionMode,
+  type AgentMode,
+  type PermissionMode,
+} from "@agw/execution-core";
 import type { ExtensionMenuItem } from "./chat-extension-types";
 
 type ChatInputToolbarProps = {
   commandSource: CommandSource;
+  suggestionGroups?: readonly AgentSuggestionGroup[];
+  agentflowId?: string | null;
+  agentNodes?: readonly AgentNodeCapability[];
+  nodeModes?: readonly NodeModeState[];
+  nodePermissionModes?: readonly AgentflowNodePermissionMode[];
   isExecuting: boolean;
   isTransitioning: boolean;
   permissionMode: PermissionMode;
@@ -37,18 +57,37 @@ type ChatInputToolbarProps = {
   onCommandSelect: (command: string) => void;
   onPermissionModeChange: (mode: PermissionMode) => void;
   onAgentModeChange: (mode: AgentMode) => void;
+  onNodeModeChange?: (nodePath: string, agentId: string, mode: AgentMode) => void;
+  onNodePermissionModeChange?: (
+    agentflowId: string,
+    nodePath: string,
+    agentId: string,
+    permissionMode: PermissionMode | null,
+  ) => void;
   /** "+" 菜单 Extensions 分组的菜单项。Items of the Extensions group in the "+" menu. */
   composerActions?: readonly ExtensionMenuItem<Record<string, never>>[];
 };
 
-const permissionLabels: Record<PermissionMode, string> = {
-  fullAccess: "Full access",
-  alwaysAsk: "Always ask",
-  allowSameArguments: "Allow same arguments",
+export type AgentNodeCapability = {
+  agentId: string;
+  nodePath: string;
+  nodeName: string;
+  supportsMode: boolean;
+  defaultMode: AgentMode | null;
+  supportedPermissionModes: readonly PermissionMode[];
+  reason?: string | null;
 };
+
+export type NodeModeState = { nodePath: string; mode: AgentMode; pending: boolean };
+export type AgentSuggestionGroup = { nodeName?: string; commandSource: CommandSource };
 
 export function ChatInputToolbar({
   commandSource,
+  suggestionGroups,
+  agentflowId = null,
+  agentNodes = [],
+  nodeModes = [],
+  nodePermissionModes = [],
   isExecuting,
   isTransitioning,
   permissionMode,
@@ -61,21 +100,40 @@ export function ChatInputToolbar({
   onCommandSelect,
   onPermissionModeChange,
   onAgentModeChange,
+  onNodeModeChange,
+  onNodePermissionModeChange,
   composerActions = [],
 }: ChatInputToolbarProps) {
-  const suggestions = commandSource.mode === "system" ? commandSource.suggestions : [];
-  const skills = suggestions.filter((suggestion) => suggestion.kind === "skill");
-  const tools = suggestions.filter(
-    (suggestion) =>
-      suggestion.kind === "tool" &&
-      suggestion.text !== "/mode_get" &&
-      suggestion.text !== "/mode_set",
+  const groups = suggestionGroups?.length
+    ? suggestionGroups
+    : [{ nodeName: undefined, commandSource }];
+  const groupedCapabilities = groups.map((group) => {
+    const suggestions =
+      group.commandSource.mode === "system" ? group.commandSource.suggestions : [];
+    return {
+      nodeName: group.nodeName,
+      skills: suggestions.filter((suggestion) => suggestion.kind === "skill"),
+      tools: suggestions.filter(
+        (suggestion) =>
+          suggestion.kind === "tool" &&
+          suggestion.text !== "/mode_get" &&
+          suggestion.text !== "/mode_set",
+      ),
+    };
+  });
+  const supportsAgentMode =
+    !agentflowId &&
+    groups.some(
+      (group) =>
+        group.commandSource.mode === "system" &&
+        group.commandSource.suggestions.some((suggestion) => suggestion.text === "/mode_set"),
+    );
+  const modeNodes = agentNodes.filter((node) => node.supportsMode);
+  const hasCapabilities = groupedCapabilities.some(
+    (group) => group.skills.length > 0 || group.tools.length > 0,
   );
-  const supportsMode =
-    commandSource.mode === "system" &&
-    commandSource.suggestions.some((suggestion) => suggestion.text === "/mode_set");
   const hasAddItems =
-    supportsMode || skills.length > 0 || tools.length > 0 || composerActions.length > 0;
+    supportsAgentMode || modeNodes.length > 0 || hasCapabilities || composerActions.length > 0;
 
   return (
     <div className="flex min-w-0 items-center gap-0">
@@ -100,7 +158,7 @@ export function ChatInputToolbar({
           <DropdownMenuLabel className="px-2 py-1 text-xs font-normal text-muted-foreground">
             Add
           </DropdownMenuLabel>
-          {supportsMode ? (
+          {supportsAgentMode ? (
             <DropdownMenuItem
               disabled={isTransitioning}
               className="min-h-11 cursor-pointer rounded-xl px-2.5"
@@ -115,19 +173,76 @@ export function ChatInputToolbar({
               </span>
             </DropdownMenuItem>
           ) : null}
+          {modeNodes.length > 0 ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="px-2 py-1 text-xs font-normal text-muted-foreground">
+                Node mode
+              </DropdownMenuLabel>
+              {modeNodes.map((node) => {
+                const selected = nodeModes.find((entry) => entry.nodePath === node.nodePath);
+                const mode = selected?.mode ?? node.defaultMode ?? "execute";
+                const nextMode = mode === "plan" ? "execute" : "plan";
+                return (
+                  <DropdownMenuItem
+                    key={node.nodePath}
+                    disabled={isTransitioning || !onNodeModeChange}
+                    className="min-h-10 cursor-pointer rounded-xl px-2.5"
+                    onSelect={() => onNodeModeChange?.(node.nodePath, node.agentId, nextMode)}
+                  >
+                    <Lightbulb className="size-4" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{node.nodeName}</span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {mode === "plan" ? "Plan" : "Execute"}
+                        {selected?.pending ? " · Next execution" : ""}
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                );
+              })}
+            </>
+          ) : null}
 
-          <CapabilityGroup
-            label="Skills"
-            items={skills}
-            disabled={isExecuting || isTransitioning}
-            onSelect={onCommandSelect}
-          />
-          <CapabilityGroup
-            label="Tools"
-            items={tools}
-            disabled={isExecuting || isTransitioning}
-            onSelect={onCommandSelect}
-          />
+          {groupedCapabilities.length > 1 ? (
+            groupedCapabilities.map((group, index) =>
+              group.skills.length > 0 || group.tools.length > 0 ? (
+                <React.Fragment key={`${group.nodeName ?? "Agent"}:${index}`}>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="px-2 py-1 text-xs font-normal text-muted-foreground">
+                    {group.nodeName ?? "Agent"}
+                  </DropdownMenuLabel>
+                  <CapabilityGroup
+                    label="Skills"
+                    items={group.skills}
+                    disabled={isTransitioning}
+                    onSelect={onCommandSelect}
+                  />
+                  <CapabilityGroup
+                    label="Tools"
+                    items={group.tools}
+                    disabled={isTransitioning}
+                    onSelect={onCommandSelect}
+                  />
+                </React.Fragment>
+              ) : null,
+            )
+          ) : (
+            <>
+              <CapabilityGroup
+                label="Skills"
+                items={groupedCapabilities[0]?.skills ?? []}
+                disabled={isTransitioning}
+                onSelect={onCommandSelect}
+              />
+              <CapabilityGroup
+                label="Tools"
+                items={groupedCapabilities[0]?.tools ?? []}
+                disabled={isTransitioning}
+                onSelect={onCommandSelect}
+              />
+            </>
+          )}
           {composerActions.length > 0 ? (
             <>
               <DropdownMenuSeparator />
@@ -166,7 +281,7 @@ export function ChatInputToolbar({
         <SelectTrigger
           size="sm"
           className={cn(
-            "data-[size=sm]:h-7 w-auto max-w-52 gap-1 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 rounded-full hover:bg-muted focus-within:bg-muted",
+            "data-[size=sm]:h-7 w-auto max-w-52 cursor-pointer gap-1 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 rounded-full hover:bg-muted focus-within:bg-muted",
             permissionMode === "fullAccess" &&
               "text-orange-600 hover:text-orange-600 dark:text-orange-400 dark:hover:text-orange-400",
           )}
@@ -197,6 +312,16 @@ export function ChatInputToolbar({
           </p>
         </SelectContent>
       </Select>
+      {agentflowId && agentNodes.length > 0 ? (
+        <NodePermissionModeMenu
+          agentflowId={agentflowId}
+          agentNodes={agentNodes}
+          nodePermissionModes={nodePermissionModes}
+          permissionMode={permissionMode}
+          disabled={isTransitioning}
+          onChange={onNodePermissionModeChange}
+        />
+      ) : null}
       {permissionChangePending && activePermissionMode && (
         <span role="status" className="max-w-64 text-xs text-muted-foreground">
           Current: {permissionLabels[activePermissionMode]} · Next turn:{" "}
@@ -212,7 +337,7 @@ export function ChatInputToolbar({
         </span>
       )}
 
-      {supportsMode && agentMode === "plan" ? (
+      {supportsAgentMode && agentMode === "plan" ? (
         <>
           <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-5" />
           <div className="cursor-pointer group flex h-7 items-center gap-1.5 rounded-full px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted focus-within:bg-muted">
@@ -233,6 +358,109 @@ export function ChatInputToolbar({
         </>
       ) : null}
     </div>
+  );
+}
+
+function NodePermissionModeMenu({
+  agentflowId,
+  agentNodes,
+  nodePermissionModes,
+  permissionMode,
+  disabled,
+  onChange,
+}: {
+  agentflowId: string;
+  agentNodes: readonly AgentNodeCapability[];
+  nodePermissionModes: readonly AgentflowNodePermissionMode[];
+  permissionMode: PermissionMode;
+  disabled: boolean;
+  onChange?: (
+    agentflowId: string,
+    nodePath: string,
+    agentId: string,
+    permissionMode: PermissionMode | null,
+  ) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 cursor-pointer rounded-full px-2 text-xs"
+          disabled={disabled}
+          aria-label="Node permission modes"
+        >
+          Nodes
+          <ChevronUp className="size-3.5" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-72 rounded-2xl p-2">
+        <DropdownMenuLabel className="px-2 py-1 text-xs font-normal text-muted-foreground">
+          Node permissions
+        </DropdownMenuLabel>
+        {agentNodes.map((node) => {
+          const current = nodePermissionModes.find(
+            (mode) =>
+              mode.agentflowId === agentflowId &&
+              mode.nodePath === node.nodePath &&
+              mode.agentId === node.agentId,
+          );
+          const supportedModes = node.supportedPermissionModes;
+          return (
+            <React.Fragment key={node.nodePath}>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="px-2 py-1 text-xs font-medium">
+                {node.nodeName}
+              </DropdownMenuLabel>
+              {supportedModes.length === 1 ? (
+                <div className="px-2.5 py-2 text-sm">
+                  <span className="block">{permissionLabels[supportedModes[0]!]}</span>
+                  {node.reason ? (
+                    <span className="block text-xs text-muted-foreground">{node.reason}</span>
+                  ) : null}
+                </div>
+              ) : supportedModes.length === 0 ? (
+                <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                  {node.reason ?? "No permission mode is available."}
+                </div>
+              ) : (
+                <>
+                  <DropdownMenuItem
+                    role="menuitemradio"
+                    aria-checked={!current}
+                    disabled={disabled || !onChange}
+                    className="cursor-pointer gap-2 rounded-lg px-2.5"
+                    onSelect={() => onChange?.(agentflowId, node.nodePath, node.agentId, null)}
+                  >
+                    <span className="min-w-0 flex-1">
+                      Follow Turn · {permissionLabels[permissionMode]}
+                    </span>
+                    {!current ? <Check className="size-4" aria-hidden="true" /> : null}
+                  </DropdownMenuItem>
+                  {supportedModes.map((mode) => (
+                    <DropdownMenuItem
+                      key={mode}
+                      role="menuitemradio"
+                      aria-checked={current?.permissionMode === mode}
+                      disabled={disabled || !onChange}
+                      className="cursor-pointer gap-2 rounded-lg px-2.5"
+                      onSelect={() => onChange?.(agentflowId, node.nodePath, node.agentId, mode)}
+                    >
+                      <span className="min-w-0 flex-1">{permissionLabels[mode]}</span>
+                      {current?.permissionMode === mode ? (
+                        <Check className="size-4" aria-hidden="true" />
+                      ) : null}
+                    </DropdownMenuItem>
+                  ))}
+                </>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

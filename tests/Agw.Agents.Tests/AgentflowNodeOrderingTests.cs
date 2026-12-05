@@ -372,7 +372,7 @@ public sealed class AgentflowNodeOrderingTests : IDisposable
             {
                 AgentflowNodeKind.GroupChatBlock => AgentflowDefinitionJson.WriteOptions(new GroupChatBlockOptions(1)),
                 AgentflowNodeKind.MagenticBlock => AgentflowDefinitionJson.WriteOptions(
-                    new MagenticBlockOptions(1, null, null, false)
+                    new MagenticBlockOptions(1, null, null, false, Guid.CreateVersion7(), "Manager instructions")
                 ),
                 _ => AgentflowDefinitionJson.EmptyOptions,
             };
@@ -383,7 +383,6 @@ public sealed class AgentflowNodeOrderingTests : IDisposable
                     MemberId = "a",
                     Name = "a",
                     Kind = AgentflowNodeKind.Agent,
-                    IsManager = kind == AgentflowNodeKind.MagenticBlock,
                 },
                 new()
                 {
@@ -447,8 +446,21 @@ public sealed class AgentflowNodeOrderingTests : IDisposable
             outgoing.IsSwitchDefault = true;
         }
         edges.Add(outgoing);
+        var magenticManagerAgents =
+            kind == AgentflowNodeKind.MagenticBlock
+                ? new Dictionary<string, AIAgent> { ["source"] = Agent(new CountingClient(), "manager") }
+                : new Dictionary<string, AIAgent>();
         return new AgentflowWorkflowCompiler(NullLogger<AgentflowWorkflowCompiler>.Instance)
-            .Compile(new Agentflow { Id = Guid.NewGuid(), Name = "ordering" }, 1, nodes, edges, members, agents)!
+            .Compile(
+                new Agentflow { Id = Guid.NewGuid(), Name = "ordering" },
+                1,
+                nodes,
+                edges,
+                members,
+                agents,
+                sessionScope: null,
+                magenticManagerAgents: magenticManagerAgents
+            )!
             .Workflow;
     }
 

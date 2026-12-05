@@ -33,10 +33,25 @@ internal sealed class DurableAgentflowCheckpointStore : ICheckpointStore<JsonEle
         _onCheckpointCreated = onCheckpointCreated;
     }
 
-    /// <summary>
-    /// 获取当前 segment 创建的最新 checkpoint。
-    /// </summary>
-    public DurableAgentflowCheckpoint? Latest => _checkpoints.LastOrDefault();
+    public DurableAgentflowCheckpoint? Latest
+    {
+        get
+        {
+            lock (_checkpoints)
+                return _checkpoints.LastOrDefault();
+        }
+    }
+
+    public DurableAgentflowCheckpoint? FindCheckpoint(string sessionId, string checkpointId)
+    {
+        lock (_checkpoints)
+        {
+            return _checkpoints.SingleOrDefault(item =>
+                string.Equals(item.SessionId, sessionId, StringComparison.Ordinal)
+                && string.Equals(item.CheckpointId, checkpointId, StringComparison.Ordinal)
+            );
+        }
+    }
 
     /// <summary>
     /// 返回指定 workflow session 可用于恢复的 checkpoint 索引。
@@ -48,18 +63,21 @@ internal sealed class DurableAgentflowCheckpointStore : ICheckpointStore<JsonEle
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
 
-        var checkpoints = _checkpoints
-            .Where(item =>
-                string.Equals(item.SessionId, sessionId, StringComparison.Ordinal)
-                && (
-                    withParent == null
-                    || string.Equals(item.ParentSessionId, withParent.SessionId, StringComparison.Ordinal)
-                        && string.Equals(item.ParentCheckpointId, withParent.CheckpointId, StringComparison.Ordinal)
+        lock (_checkpoints)
+        {
+            var checkpoints = _checkpoints
+                .Where(item =>
+                    string.Equals(item.SessionId, sessionId, StringComparison.Ordinal)
+                    && (
+                        withParent == null
+                        || string.Equals(item.ParentSessionId, withParent.SessionId, StringComparison.Ordinal)
+                            && string.Equals(item.ParentCheckpointId, withParent.CheckpointId, StringComparison.Ordinal)
+                    )
                 )
-            )
-            .Select(item => new CheckpointInfo(item.SessionId, item.CheckpointId))
-            .ToArray();
-        return ValueTask.FromResult<IEnumerable<CheckpointInfo>>(checkpoints);
+                .Select(item => new CheckpointInfo(item.SessionId, item.CheckpointId))
+                .ToArray();
+            return ValueTask.FromResult<IEnumerable<CheckpointInfo>>(checkpoints);
+        }
     }
 
     /// <summary>
@@ -73,28 +91,32 @@ internal sealed class DurableAgentflowCheckpointStore : ICheckpointStore<JsonEle
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
 
-        var checkpointIdInput = string.Join(
-            "\u001f",
-            sessionId,
-            _checkpoints.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            parent?.SessionId ?? string.Empty,
-            parent?.CheckpointId ?? string.Empty,
-            value.GetRawText()
-        );
-        var checkpointId = Convert
-            .ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(checkpointIdInput)))
-            .ToLowerInvariant();
-        var checkpointInfo = new CheckpointInfo(sessionId, checkpointId);
-        _checkpoints.Add(
-            new DurableAgentflowCheckpoint
-            {
-                SessionId = checkpointInfo.SessionId,
-                CheckpointId = checkpointInfo.CheckpointId,
-                ParentSessionId = parent?.SessionId,
-                ParentCheckpointId = parent?.CheckpointId,
-                Payload = value.Clone(),
-            }
-        );
+        CheckpointInfo checkpointInfo;
+        lock (_checkpoints)
+        {
+            var checkpointIdInput = string.Join(
+                "\u001f",
+                sessionId,
+                _checkpoints.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                parent?.SessionId ?? string.Empty,
+                parent?.CheckpointId ?? string.Empty,
+                value.GetRawText()
+            );
+            var checkpointId = Convert
+                .ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(checkpointIdInput)))
+                .ToLowerInvariant();
+            checkpointInfo = new CheckpointInfo(sessionId, checkpointId);
+            _checkpoints.Add(
+                new DurableAgentflowCheckpoint
+                {
+                    SessionId = checkpointInfo.SessionId,
+                    CheckpointId = checkpointInfo.CheckpointId,
+                    ParentSessionId = parent?.SessionId,
+                    ParentCheckpointId = parent?.CheckpointId,
+                    Payload = value.Clone(),
+                }
+            );
+        }
         _onCheckpointCreated?.Invoke();
         return ValueTask.FromResult(checkpointInfo);
     }
@@ -107,10 +129,7 @@ internal sealed class DurableAgentflowCheckpointStore : ICheckpointStore<JsonEle
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentNullException.ThrowIfNull(key);
 
-        var checkpoint = _checkpoints.SingleOrDefault(item =>
-            string.Equals(item.SessionId, sessionId, StringComparison.Ordinal)
-            && string.Equals(item.CheckpointId, key.CheckpointId, StringComparison.Ordinal)
-        );
+        var checkpoint = FindCheckpoint(sessionId, key.CheckpointId);
         if (checkpoint == null)
         {
             throw new AgwException(

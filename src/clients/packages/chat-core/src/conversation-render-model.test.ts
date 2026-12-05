@@ -1262,3 +1262,66 @@ test("a remaining-items tool card and the active sidebar use their respective sn
   );
   assert.deepEqual(card?.message.additionalProperties?.items, []);
 });
+
+test("multiple pending interactions embed by execution and append unmatched requests in order", () => {
+  const call = (messageId: string, callId: string, executionId: string): AiMessage => ({
+    messageId,
+    role: "assistant",
+    streamingScopeId: "turn-1",
+    additionalProperties: { nodePath: "coding", executionId },
+    contents: [
+      {
+        type: "FunctionCallContent",
+        content: "{}",
+        additionalProperties: { callId, toolName: "ask_user_question" },
+      },
+    ],
+  });
+  const request = (interactionId: string, callId: string, executionId: string) => ({
+    kind: "user-input" as const,
+    interactionId,
+    inputKind: "questions",
+    payload: { questions: [] },
+    prompt: "Answer",
+    source: { callId, executionId, nodePath: "coding" },
+    streamingScopeId: "turn-1",
+  });
+  const items = buildConversationRenderModel(
+    [call("call-1", "reused-call", "execution-1"), call("call-2", "reused-call", "execution-2")],
+    {
+      pendingInteractions: [
+        request("interaction-1", "reused-call", "execution-1"),
+        request("interaction-2", "reused-call", "execution-2"),
+        request("interaction-3", "unmatched-call", "execution-3"),
+      ],
+    },
+  );
+
+  assert.deepEqual(
+    items
+      .filter((item) => item.type === "human-interaction")
+      .map((item) => [item.request.interactionId, item.embedded]),
+    [
+      ["interaction-1", true],
+      ["interaction-2", true],
+      ["interaction-3", false],
+    ],
+  );
+});
+
+test("A2A reply requests stay in the composer instead of conversation cards", () => {
+  const items = buildConversationRenderModel([], {
+    pendingInteractions: [
+      {
+        kind: "user-input",
+        interactionId: "reply-1",
+        prompt: "The remote agent needs a reply.",
+        source: { callId: "call-1" },
+        inputKind: "reply",
+        payload: { message: "Which option should I use?" },
+      },
+    ],
+  });
+
+  assert.deepEqual(items, []);
+});

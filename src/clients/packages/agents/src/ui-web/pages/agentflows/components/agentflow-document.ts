@@ -140,6 +140,8 @@ export function createNode(
         maxStalls: null,
         maxResets: null,
         requirePlanSignoff: null,
+        managerModelProviderId: null,
+        managerInstructions: null,
       };
   }
 }
@@ -247,17 +249,13 @@ export function addMember(
     relateId: reference.relateId,
     name: reference.name,
     instructions: null,
-    isManager: false,
   };
 
   return {
     ...document,
     nodes: document.nodes.map((node) => {
       if (node.nodeId !== nodeId || !("members" in node) || !isBlockKind(node.kind)) return node;
-      const members = [
-        ...node.members,
-        { ...member, isManager: node.kind === "magenticBlock" && node.members.length === 0 },
-      ];
+      const members = [...node.members, member];
       return { ...node, members };
     }),
   };
@@ -272,16 +270,7 @@ export function removeMember(
     ...document,
     nodes: document.nodes.map((node) => {
       if (node.nodeId !== nodeId || !("members" in node) || !isBlockKind(node.kind)) return node;
-      const removedManager = node.members.some(
-        (member) => member.memberId === memberId && member.isManager,
-      );
-      const members = node.members
-        .filter((member) => member.memberId !== memberId)
-        .map((member, index) => ({
-          ...member,
-          isManager:
-            node.kind === "magenticBlock" && (removedManager ? index === 0 : member.isManager),
-        }));
+      const members = node.members.filter((member) => member.memberId !== memberId);
       return { ...node, members };
     }),
   };

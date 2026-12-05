@@ -1,5 +1,6 @@
 import type {
   AgentMode,
+  AgentflowNodePermissionMode,
   ExecutionCommandRequest,
   ExecutionMessage,
   ExecutionSettingCommandInput,
@@ -53,6 +54,9 @@ export function buildSettingCommand(setting: ExecutionSettingCommandInput) {
       ? {}
       : { environmentVariables: setting.environmentVariables }),
     ...(setting.permissionMode === undefined ? {} : { permissionMode: setting.permissionMode }),
+    ...(setting.nodePermissionModes === undefined
+      ? {}
+      : { nodePermissionModes: setting.nodePermissionModes }),
     ...(setting.resultOnly === undefined ? {} : { resultOnly: setting.resultOnly }),
     ...(setting.extensionId === undefined ? {} : { extensionId: setting.extensionId }),
   };
@@ -79,6 +83,7 @@ export function buildSteerCommand<TInput>(input: SteerCommandInput<TInput>) {
     conversationId: input.conversationId,
     turnId: input.turnId,
     steerId: input.steerId,
+    ...(input.executionId === undefined ? {} : { executionId: input.executionId }),
     input: input.input,
   };
 }
@@ -91,18 +96,33 @@ export function buildInterruptCommand(turnId?: string, reason?: string) {
   };
 }
 
-export function buildSetModeCommand(agentId: string, mode: AgentMode) {
+export function buildSetModeCommand(
+  agentId: string,
+  mode: AgentMode,
+  target?: { nodePath?: string; agentflowId?: string; agentflowRevision?: number },
+) {
   return {
     type: "SetModeCommand" as const,
     agentId,
     mode,
+    ...(target?.nodePath === undefined ? {} : { nodePath: target.nodePath }),
+    ...(target?.agentflowId === undefined ? {} : { agentflowId: target.agentflowId }),
+    ...(target?.agentflowRevision === undefined
+      ? {}
+      : { agentflowRevision: target.agentflowRevision }),
   };
 }
 
-export function buildSetPermissionModeCommand(permissionMode: PermissionMode) {
+export function buildSetPermissionModeCommand(
+  permissionMode: PermissionMode | null,
+  target?: Pick<AgentflowNodePermissionMode, "agentflowId" | "nodePath" | "agentId">,
+) {
   return {
     type: "SetPermissionModeCommand" as const,
     permissionMode,
+    ...(target?.agentflowId === undefined ? {} : { agentflowId: target.agentflowId }),
+    ...(target?.nodePath === undefined ? {} : { nodePath: target.nodePath }),
+    ...(target?.agentId === undefined ? {} : { agentId: target.agentId }),
   };
 }
 
@@ -209,6 +229,8 @@ export type SteerReturned = {
   steerId: string;
   turnId: string;
   reason: string | null;
+  executionId?: string;
+  nodePath?: string;
 };
 
 export function readNonEmptyString(value: unknown): string | null {
@@ -241,7 +263,15 @@ export function getSteerReturned(message: ExecutionMessage): SteerReturned | nul
   const steerId = readNonEmptyString(properties.steerId);
   const turnId = readNonEmptyString(properties.turnId);
   if (!steerId || !turnId) return null;
-  return { steerId, turnId, reason: readNonEmptyString(properties.reason) };
+  const executionId = readNonEmptyString(properties.executionId);
+  const nodePath = readNonEmptyString(properties.nodePath);
+  return {
+    steerId,
+    turnId,
+    reason: readNonEmptyString(properties.reason),
+    ...(executionId ? { executionId } : {}),
+    ...(nodePath ? { nodePath } : {}),
+  };
 }
 
 /**

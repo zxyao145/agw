@@ -1,16 +1,21 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
+using System.Text.Json;
+using System.Threading.Channels;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agents.Composition;
+using Agw.Agents.Execution.Agents.Contracts;
 using Agw.Agents.Execution.Agents.ExternalAgents;
 using Agw.Agents.Execution.Agents.Runtime;
+using Agw.Agents.Execution.Agents.Sessions;
 using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
@@ -145,10 +150,11 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 TurnMessageFactory.CreateFinished(request.Envelope, AgwTurnStatus.Failed, 0, errorCode)
             ),
         };
-        async Task<(IReadOnlyList<TurnBroadcastEntry> Events, ConversationTurnFinishTrace? Trace)> WriteAsync(
-            IServiceProvider services,
-            CancellationToken token
-        )
+        async Task<(
+            IReadOnlyList<TurnBroadcastEntry> Events,
+            ConversationTurnFinishTrace? Trace,
+            IReadOnlyList<SteerEntry> ReturnedSteers
+        )> WriteAsync(IServiceProvider services, CancellationToken token)
         {
             if (
                 !await services
@@ -156,7 +162,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     .FailAcceptedAsync(request.TurnId, failure.Message, token)
                     .ConfigureAwait(false)
             )
-                return ([], null);
+                return ([], null, []);
             // 执行没有开始，用量从结束时间起结算。
             // Execution never started, so usage settles at the finish time.
             var trace = await services
@@ -170,6 +176,14 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     token
                 )
                 .ConfigureAwait(false);
+            var returned = await WithReturnedSteersAsync(
+                    services,
+                    request.Envelope,
+                    AgwTurnStatus.Failed,
+                    events,
+                    token
+                )
+                .ConfigureAwait(false);
             var committedEvents = await DurableExecutionEvents
                 .AppendAsync(
                     services.GetRequiredService<IAgentsDbContext>(),
@@ -177,19 +191,20 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     request.TurnId,
                     request.Lease?.Epoch ?? 0,
                     0,
-                    await WithReturnedSteersAsync(services, request.Envelope, AgwTurnStatus.Failed, events, token)
-                        .ConfigureAwait(false),
+                    returned.Events,
                     lookupCommitted: true,
                     token
                 )
                 .ConfigureAwait(false);
-            return (committedEvents, trace);
+            return (committedEvents, trace, returned.Steers);
         }
 
         using var ownership = new CancellationTokenSource();
-        var (committed, trace) = request.Lease is { } lease
+        var (committed, trace, returnedSteers) = request.Lease is { } lease
             ? await _leases.CreateGuard(lease, ownership).RunAsync(WriteAsync, cancellationToken).ConfigureAwait(false)
             : await _leases.RunLockedAsync(request.TurnId, WriteAsync, cancellationToken).ConfigureAwait(false);
+        foreach (var entry in returnedSteers)
+            SteerMetrics.RecordDurableTerminal(entry, SteerTerminalOutcome.Returned);
         ExecutionActivities.RecordFinished(trace);
         await PublishAsync(request.TurnId, request.UserId, committed).ConfigureAwait(false);
     }
@@ -220,6 +235,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 [
                     AgwMessageTypes.TurnStart,
                     AgwMessageTypes.AgentflowNodeStatus,
+                    AgwMessageTypes.AgentExecutionStatus,
                     AgwMessageTypes.AgentflowTodo,
                     AgwMessageTypes.TurnFinished,
                 ],
@@ -252,17 +268,84 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         var snapshot = await store.GetAuthorizedAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
         var permissions = scope.ServiceProvider.GetRequiredService<ExecutionPermissionService>();
         var agentflowSnapshot = GetPinnedAgentflowSnapshot(snapshot.Manifest);
-        var capabilities = await permissions
-            .GetForTargetAsync(
-                snapshot.Manifest.AgentType,
-                snapshot.Manifest.AgentId,
-                agentflowSnapshot,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-        ExecutionPermissionService.Validate(capabilities, mode);
+        if (agentflowSnapshot is not null)
+        {
+            var settings = snapshot.Manifest.Settings.ToNextRuntimeSettings(
+                snapshot.Manifest.Task.ProjectId,
+                snapshot.Manifest.Task.ProjectConversationId
+            );
+            await permissions
+                .ValidateAgentflowAsync(
+                    snapshot.Manifest.AgentId,
+                    agentflowSnapshot,
+                    mode,
+                    ToNodePermissionModes(settings),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            var capabilities = await permissions
+                .GetForTargetAsync(
+                    snapshot.Manifest.AgentType,
+                    snapshot.Manifest.AgentId,
+                    snapshot: null,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            ExecutionPermissionService.Validate(capabilities, mode);
+        }
         await store.SetPermissionModeAsync(turnId, userId, mode, cancellationToken).ConfigureAwait(false);
     }
+
+    public async Task SetNodePermissionModeAsync(
+        Guid turnId,
+        string userId,
+        AgentflowNodePermissionMode selection,
+        CancellationToken cancellationToken
+    )
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<DurableExecutionStore>();
+        var snapshot = await store.GetAuthorizedAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
+        if (
+            snapshot.Manifest.AgentType == AgentRuntimeType.Agentflow
+            && snapshot.Manifest.AgentId == selection.AgentflowId
+        )
+        {
+            var agentflowSnapshot =
+                GetPinnedAgentflowSnapshot(snapshot.Manifest)
+                ?? throw new AgwException(ErrorCodes.DurableExecutionConflict);
+            var nextSettings = snapshot
+                .Manifest.Settings.ToNextRuntimeSettings(
+                    snapshot.Manifest.Task.ProjectId,
+                    snapshot.Manifest.Task.ProjectConversationId
+                )
+                .WithNodePermissionMode(selection);
+            var permissions = scope.ServiceProvider.GetRequiredService<ExecutionPermissionService>();
+            await permissions
+                .ValidateAgentflowAsync(
+                    selection.AgentflowId,
+                    agentflowSnapshot,
+                    nextSettings.PermissionMode,
+                    ToNodePermissionModes(nextSettings),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+        await store.SetNodePermissionModeAsync(turnId, userId, selection, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static IReadOnlyList<AgentflowNodePermissionMode> ToNodePermissionModes(ExecutionSettings settings) =>
+        settings
+            .NodePermissionModes.Select(entry => new AgentflowNodePermissionMode(
+                entry.AgentflowId,
+                entry.NodePath,
+                entry.AgentId,
+                entry.PermissionMode
+            ))
+            .ToArray();
 
     private static AgentflowRevisionSnapshot? GetPinnedAgentflowSnapshot(DurableExecutionManifest manifest)
     {
@@ -302,9 +385,16 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             throw new AgwException(ErrorCodes.InvalidParam, "interactionId is too long.");
         }
 
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<DurableExecutionStore>();
-        await store.SubmitHumanResponseAsync(request, userId, cancellationToken).ConfigureAwait(false);
+        await _leases
+            .RunLockedAsync(
+                request.TurnId,
+                (services, token) =>
+                    services
+                        .GetRequiredService<DurableExecutionStore>()
+                        .SubmitHumanResponseAsync(request, userId, token),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     public async Task<DurableExecutionStatusResponse> GetStatusAsync(
@@ -313,6 +403,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         CancellationToken cancellationToken
     )
     {
+        using var userScope = UserInfoUtil.Push(CreateUserPrincipal(userId));
         var snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
         return ToStatus(snapshot);
     }
@@ -339,28 +430,40 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         CancellationToken cancellationToken
     )
     {
+        using var owner = UserInfoUtil.Push(CreateUserPrincipal(userId));
         var snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
         var finished = PendingExecutionEvent.Create(
             TurnMessageFactory.CreateFinished(CreateEnvelope(snapshot.Manifest), AgwTurnStatus.Interrupted, 0, null)
         );
-        var (interrupted, committed, trace) = await _leases
+        var (interrupted, committed, trace, returnedSteers) = await _leases
             .RunLockedAsync(
                 turnId,
                 async (services, token) =>
                 {
+                    var store = services.GetRequiredService<DurableExecutionStore>();
+                    var current = await store.GetAuthorizedAsync(turnId, userId, token).ConfigureAwait(false);
                     if (
-                        await services
-                            .GetRequiredService<DurableExecutionStore>()
-                            .InterruptAsync(turnId, userId, LeaseDuration, token)
-                            .ConfigureAwait(false)
+                        current.Status
+                        is DurableExecutionStatus.WaitingForHuman
+                            or DurableExecutionStatus.Resuming
+                            or DurableExecutionStatus.Running
+                    )
+                        await AbandonWaitingRepliesAsync(services, current, token).ConfigureAwait(false);
+                    if (
+                        await store.InterruptAsync(turnId, userId, LeaseDuration, token).ConfigureAwait(false)
                         is not { } usageSettlesAt
                     )
-                        return (false, (IReadOnlyList<TurnBroadcastEntry>)[], (ConversationTurnFinishTrace?)null);
+                        return (
+                            false,
+                            (IReadOnlyList<TurnBroadcastEntry>)[],
+                            (ConversationTurnFinishTrace?)null,
+                            (IReadOnlyList<SteerEntry>)[]
+                        );
                     var finishTrace = await services
                         .GetRequiredService<IConversationTurnStore>()
                         .FinishAsync(turnId, ConversationTurnStatus.Interrupted, 0, null, usageSettlesAt, token)
                         .ConfigureAwait(false);
-                    var events = await WithReturnedSteersAsync(
+                    var returned = await WithReturnedSteersAsync(
                             services,
                             CreateEnvelope(snapshot.Manifest),
                             AgwTurnStatus.Interrupted,
@@ -377,12 +480,13 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                                 turnId,
                                 0,
                                 snapshot.SegmentIndex,
-                                events,
+                                returned.Events,
                                 lookupCommitted: true,
                                 token
                             )
                             .ConfigureAwait(false),
-                        finishTrace
+                        finishTrace,
+                        returned.Steers
                     );
                 },
                 cancellationToken
@@ -390,11 +494,72 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             .ConfigureAwait(false);
         if (!interrupted)
             return false;
+        foreach (var entry in returnedSteers)
+            SteerMetrics.RecordDurableTerminal(entry, SteerTerminalOutcome.Returned);
         ExecutionActivities.RecordFinished(trace);
         if (_localTurns.TryGetValue(turnId, out var local))
             await local.CancelAsync().ConfigureAwait(false);
         await PublishAsync(turnId, userId, committed).ConfigureAwait(false);
         return true;
+    }
+
+    private static async Task AbandonWaitingRepliesAsync(
+        IServiceProvider services,
+        DurableExecutionSnapshot snapshot,
+        CancellationToken cancellationToken
+    )
+    {
+        var replies = snapshot
+            .PendingInteractions.OfType<UserInputInteraction>()
+            .Where(request => request.InputKind == AgentUserReply.InputKind)
+            .ToArray();
+        if (replies.Length == 0)
+            return;
+
+        var manifest = snapshot.Manifest;
+        var nodes =
+            manifest.AgentType == AgentRuntimeType.Agentflow && manifest.AgentflowDependencies != null
+                ? await services
+                    .GetRequiredService<AgentflowAgentNodeEnumerator>()
+                    .EnumerateAsync(
+                        manifest.AgentId,
+                        new AgentflowRevisionSnapshot(manifest.AgentflowRevision, manifest.AgentflowDependencies),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+                : [];
+        var runtimes = services.GetRequiredService<IAgentRuntimeFactory>();
+        var settings = manifest.Settings.ToRuntimeSettings(
+            manifest.Task.ProjectId,
+            manifest.Task.ProjectConversationId
+        );
+        foreach (var reply in replies)
+        {
+            var node = nodes.SingleOrDefault(item => item.NodePath == reply.Source.NodePath);
+            var nodeKey =
+                node == null ? null : new AgentflowNodeSessionKey(manifest.AgentId, node.NodePath, node.NodeName);
+            await using var runtime = await runtimes
+                .CreateRuntimeAsync(
+                    node?.AgentId ?? manifest.AgentId,
+                    manifest.Task.ToProjection(),
+                    settings,
+                    cancellationToken,
+                    nodeKey
+                )
+                .ConfigureAwait(false);
+            if (
+                runtime?.Session is not IUserReplyAwaitingSession { ReplyRecord: { } record }
+                || record.ExecutionId != reply.Source.ExecutionId
+                || runtime.Agent.GetService<IUserReplyAwaitingAgent>() is not { } replyAgent
+            )
+                continue;
+            await replyAgent.AbandonUserReplyAsync(runtime.Session).ConfigureAwait(false);
+            if (runtime.SessionStateScope is { } session)
+                await services
+                    .GetRequiredService<AgentSessionStateStore>()
+                    .SaveAsync(runtime.EngineKind, session, runtime.Agent, runtime.Session, cancellationToken)
+                    .ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -445,8 +610,55 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
+        using var userScope = UserInfoUtil.Push(CreateUserPrincipal(userId));
         var snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
         var cursor = afterSequence;
+        if (cursor > 0)
+        {
+            IReadOnlyList<TurnBroadcastEntry> interactionEvents;
+            await using (var eventScope = _scopeFactory.CreateAsyncScope())
+            {
+                interactionEvents = await DurableExecutionEvents
+                    .ReadByTypesAsync(
+                        eventScope.ServiceProvider.GetRequiredService<IAgentsDbContext>(),
+                        turnId,
+                        [AgwMessageTypes.InteractionRequest],
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+
+            snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
+            var unanswered = snapshot
+                .GetUnansweredInteractions()
+                .Select(item => item.InteractionId)
+                .ToHashSet(StringComparer.Ordinal);
+            var replayed = new HashSet<string>(StringComparer.Ordinal);
+            var replayEntries = new List<TurnBroadcastEntry>();
+            foreach (var entry in interactionEvents)
+            {
+                if (entry.Sequence > cursor)
+                    break;
+                if (
+                    ReadInteractionId(entry.Message) is { } interactionId
+                    && unanswered.Contains(interactionId)
+                    && replayed.Add(interactionId)
+                )
+                {
+                    replayEntries.Add(entry);
+                }
+            }
+            if (replayEntries.Count > 0)
+                _logger.LogInformation(
+                    "Replayed {InteractionRequestCount} pending interaction requests for turn {TurnId} at cursor {Cursor}.",
+                    replayEntries.Count,
+                    turnId,
+                    cursor
+                );
+            foreach (var entry in replayEntries)
+                yield return entry;
+        }
+
         var nextStatusCheck = _timeProvider.GetUtcNow() + StatusPollingInterval;
         while (cursor < long.MaxValue && !cancellationToken.IsCancellationRequested)
         {
@@ -537,45 +749,50 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             using var owner = UserInfoUtil.Push(CreateUserPrincipal(snapshot.Manifest.UserId));
             var guard = _leases.CreateGuard(lease, ownership);
             using var renewalStop = new CancellationTokenSource();
-            var renewal = RenewLeaseAsync(lease, ownership, renewalStop.Token);
+            var renewals = Channel.CreateBounded<bool>(1);
+            var renewal = RenewLeaseAsync(lease, ownership, renewals.Writer, renewalStop.Token);
             try
             {
-                DurableExecutionSegmentResult? result = null;
-                var reportedFailure = true;
-                try
+                while (snapshot != null)
                 {
-                    result = await ExecuteSegmentAsync(snapshot, lease, guard, ownership.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (ownership.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception exception) when (!ownership.IsCancellationRequested)
-                {
-                    _logger.LogError(
-                        exception,
-                        "Durable execution {TurnId} segment {SegmentIndex} failed.",
-                        lease.TurnId,
-                        snapshot.SegmentIndex
-                    );
-                    reportedFailure = false;
-                    result = new DurableExecutionSegmentResult
+                    DurableExecutionSegmentResult result;
+                    var reportedFailure = true;
+                    try
                     {
-                        TurnId = lease.TurnId,
-                        SegmentIndex = snapshot.SegmentIndex,
-                        Status = DurableExecutionSegmentStatus.Failed,
-                        ErrorMessage = exception.Message,
-                        ErrorCode = TurnMessageFactory.GetErrorCode(AgwTurnStatus.Failed, exception),
-                    };
+                        result = await ExecuteSegmentAsync(snapshot, lease, guard, ownership.Token, renewals.Reader)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (ownership.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception exception) when (!ownership.IsCancellationRequested)
+                    {
+                        _logger.LogError(
+                            exception,
+                            "Durable execution {TurnId} segment {SegmentIndex} failed.",
+                            lease.TurnId,
+                            snapshot.SegmentIndex
+                        );
+                        reportedFailure = false;
+                        result = new DurableExecutionSegmentResult
+                        {
+                            TurnId = lease.TurnId,
+                            SegmentIndex = snapshot.SegmentIndex,
+                            Status = DurableExecutionSegmentStatus.Failed,
+                            ErrorMessage = exception.Message,
+                            ErrorCode = TurnMessageFactory.GetErrorCode(AgwTurnStatus.Failed, exception),
+                        };
+                    }
+                    finally
+                    {
+                        // Agent 的流已经释放，telemetry 已经写入用量；本租约被中断时提前结算。
+                        // The Agent stream is released and telemetry has written its usage; an interrupted lease settles now.
+                        await SettleInterruptedUsageAsync(lease, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    snapshot = await CommitResultAsync(snapshot, lease, guard, result, reportedFailure, ownership.Token)
+                        .ConfigureAwait(false);
                 }
-                finally
-                {
-                    // Agent 的流已经释放，telemetry 已经写入用量；本租约被中断时提前结算。
-                    // The Agent stream is released and telemetry has written its usage; an interrupted lease settles now.
-                    await SettleInterruptedUsageAsync(lease, CancellationToken.None).ConfigureAwait(false);
-                }
-                await CommitResultAsync(snapshot, lease, guard, result!, reportedFailure, ownership.Token)
-                    .ConfigureAwait(false);
             }
             finally
             {
@@ -638,7 +855,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         DurableExecutionSnapshot snapshot,
         DurableLease lease,
         IExecutionWriteGuard guard,
-        CancellationToken ownershipLost
+        CancellationToken ownershipLost,
+        ChannelReader<bool>? renewals = null
     )
     {
         var input = snapshot.CreateSegmentInput();
@@ -704,7 +922,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         try
         {
             using var executionScope = scope.Push();
-            if (EngineKinds.RequiresWorkspace(context.EngineKind))
+            if (context.RuntimeType == AgentRuntimeType.Agent && EngineKinds.RequiresWorkspace(context.EngineKind))
             {
                 await AgentRuntimeFactoryUtil
                     .ValidateWorkspaceAsync(
@@ -733,7 +951,9 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                         input,
                         sink,
                         services.GetRequiredService<AgentflowTurnExecutor>(),
-                        ownershipLost
+                        _logger,
+                        ownershipLost,
+                        renewals
                     )
                     .ConfigureAwait(false),
                 _ => throw new AgwException(
@@ -791,29 +1011,24 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     ?? throw new AgwException(ErrorCodes.AgentExecutionFailed, "Agent could not be created.");
                 await using (runtime)
                 {
-                    if (!EngineKinds.SupportsDistributedExecution(runtime.EngineKind))
-                    {
-                        throw new AgwException(
-                            ErrorCodes.AgentExecutionFailed,
-                            "Distributed execution supports System Agents, A2A Agents and ACP Agents."
-                        );
-                    }
-
-                    // ResultOnly 只在本轮会产生 result 消息时生效：过滤出站消息并拒绝人机交互。
-                    // ResultOnly applies only when the turn produces a result: outbound messages are filtered and interaction is declined.
-                    var resultOnly = manifest.Settings.ResultOnly && runtime.EmitsTurnResult;
-                    var output = ResultOnlyMessageSink.Wrap(sink, resultOnly);
-                    if (!resultOnly && scope.WriteGuard is { } guard)
-                        scope.BindSteers(new DurableSteerInbox(guard, manifest.TurnId));
-                    scope.BindInteractions(
-                        new PendingInteractionHandler(
-                            manifest.Settings.HumanInteractionPolicy,
-                            registry,
-                            allowInteraction: !resultOnly
-                        ),
-                        new ResolvedHumanInteractionChannel(scope.Interactions, allowInteraction: !resultOnly),
-                        registry
+                    var settings = manifest.Settings.ToRuntimeSettings(
+                        manifest.Task.ProjectId,
+                        manifest.Task.ProjectConversationId
                     );
+                    var binding = AgentExecutionBindings.Create(
+                        settings,
+                        scope,
+                        runtime,
+                        () =>
+                            scope.WriteGuard is { } guard
+                                ? new DurableSteerInbox(guard, manifest.TurnId, segmentIndex: input.SegmentIndex)
+                                : null,
+                        registry: registry
+                    );
+                    var output = ResultOnlyMessageSink.Wrap(sink, binding.InstanceResultOnly);
+                    if (binding.Steers != null)
+                        scope.BindSteers(binding.Steers);
+                    scope.BindInteractions(binding.Handler, binding.Channel, binding.Requests);
                     await foreach (
                         var message in agentTurns
                             .RunAsync(scope, runtime, CreateTurnInput(manifest, input), token)
@@ -837,7 +1052,9 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         DurableExecutionSegmentInput input,
         IExecutionMessageSink sink,
         AgentflowTurnExecutor agentflowTurns,
-        CancellationToken cancellationToken
+        ILogger executionRegistryLogger,
+        CancellationToken cancellationToken,
+        ChannelReader<bool>? renewals = null
     ) =>
         RunSegmentAsync(
             scope,
@@ -861,6 +1078,14 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                         .WithExtensionIds(manifest.ExtensionIds),
                     deferHumanInteractions: true
                 );
+                scope.Executions = new AgentExecutionRegistry(executionRegistryLogger)
+                {
+                    SegmentIndex = input.SegmentIndex,
+                    ResolvedInteractions = input.ResolvedInteractions,
+                    PendingInteractions = input.PendingInteractions,
+                    PendingInteractionDetails = input.PendingInteractionDetails,
+                    Renewals = renewals,
+                };
                 scope.BindInteractions(
                     new PendingInteractionHandler(manifest.Settings.HumanInteractionPolicy, registry),
                     new ResolvedHumanInteractionChannel(scope.Interactions),
@@ -893,6 +1118,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     {
                         InteractionId = item.Request.InteractionId,
                         TurnId = input.TurnId,
+                        ExecutionId = item.Request.Source.ExecutionId ?? input.TurnId,
                         NodeId = item.Request.Source.NodeId ?? InteractionIdentity.StandaloneNodeId,
                         ActivationIndex = 0,
                         StepIndex = 0,
@@ -901,10 +1127,11 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     },
                     item.Request,
                     PendingInteractionStatus.Answered,
-                    item.Response
+                    item.Response,
+                    null
                 ))
                 .ToArray(),
-            ApprovalRounds: 0
+            RoundsByExecution: new Dictionary<Guid, int>()
         );
 
     /// <summary>
@@ -924,6 +1151,13 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         )
         {
             PendingInteractions = snapshot.GetUnansweredInteractions(),
+            ActiveNodePermissionModes = snapshot.Manifest.Settings.NodePermissionModes,
+            NextNodePermissionModes =
+                snapshot.Manifest.Settings.NextNodePermissionModes ?? snapshot.Manifest.Settings.NodePermissionModes,
+            ActivePermissionModeVersion = snapshot.Manifest.Settings.PermissionModeVersion,
+            NextPermissionModeVersion =
+                snapshot.Manifest.Settings.NextPermissionModeVersion
+                ?? snapshot.Manifest.Settings.PermissionModeVersion,
         };
 
     /// <summary>
@@ -974,6 +1208,14 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 );
             }
 
+            var pendingIds = outcome
+                .PendingInteractions.Select(request => request.InteractionId)
+                .ToHashSet(StringComparer.Ordinal);
+            var pendingDetails = scope
+                .Interactions.Snapshot()
+                .Entries.Where(entry => pendingIds.Contains(entry.Identity.InteractionId))
+                .Select(entry => new DurablePendingInteraction(entry.Request, entry.BatchId, entry.PermissionMode))
+                .ToArray();
             return new DurableExecutionSegmentResult
             {
                 TurnId = manifest.TurnId,
@@ -985,6 +1227,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     _ => DurableExecutionSegmentStatus.Failed,
                 },
                 PendingInteractions = outcome.PendingInteractions,
+                PendingInteractionDetails = pendingDetails,
                 InputCatalog = registry.Snapshot(),
                 Checkpoint = outcome.Checkpoint,
                 ErrorMessage = outcome.ErrorMessage,
@@ -1018,7 +1261,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
     /// 在租约检查事务中提交分段结果：等待边界与 interaction-request 事件一起提交，终态与 Turn 结局、结束事件一起提交；提交后广播。
     /// Commits a segment result in a lease-checked transaction: a wait boundary commits with its interaction-request events, a terminal state with the turn outcome and finish event; broadcasting follows the commit.
     /// </summary>
-    internal async Task CommitResultAsync(
+    internal async Task<DurableExecutionSnapshot?> CommitResultAsync(
         DurableExecutionSnapshot snapshot,
         DurableLease lease,
         IExecutionWriteGuard guard,
@@ -1069,21 +1312,65 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             );
         }
 
-        var (committed, trace) = await guard
+        var (committed, trace, committedReturnedSteers, continuation) = await guard
             .RunAsync(
                 async (services, token) =>
                 {
-                    await services
-                        .GetRequiredService<DurableExecutionStore>()
-                        .ApplySegmentResultAsync(result, token)
+                    var store = services.GetRequiredService<DurableExecutionStore>();
+                    if (result.Status == DurableExecutionSegmentStatus.Failed)
+                        await AbandonWaitingRepliesAsync(
+                                services,
+                                await store.GetAsync(result.TurnId, token).ConfigureAwait(false),
+                                token
+                            )
+                            .ConfigureAwait(false);
+                    var pendingDetails =
+                        result.Status == DurableExecutionSegmentStatus.WaitingForHuman
+                            ? (
+                                await store.GetAsync(result.TurnId, token).ConfigureAwait(false)
+                            ).PendingInteractionDetails
+                            : [];
+                    var published = pendingDetails.ToDictionary(
+                        item => item.Request.InteractionId,
+                        StringComparer.Ordinal
+                    );
+                    var registered = result.PendingInteractionDetails.ToDictionary(
+                        item => item.Request.InteractionId,
+                        StringComparer.Ordinal
+                    );
+                    var retained = result
+                        .PendingInteractions.Select(request =>
+                            published.GetValueOrDefault(request.InteractionId)
+                            ?? registered.GetValueOrDefault(request.InteractionId)
+                            ?? throw new AgwException(
+                                ErrorCodes.DurableExecutionConflict,
+                                "A pending interaction was not registered for this segment."
+                            )
+                        )
+                        .ToArray();
+                    var updated = await store
+                        .ApplySegmentResultAsync(result with { PendingInteractionDetails = retained }, token)
                         .ConfigureAwait(false);
                     // 终态之前受理、仍未送达的输入在结束事件之前交还。
                     // Inputs accepted before the terminal state and still not delivered go back before the finish event.
-                    var segmentEvents =
-                        terminalStatus == null
-                            ? events
-                            : await WithReturnedSteersAsync(services, envelope, terminalStatus, events, token)
-                                .ConfigureAwait(false);
+                    IReadOnlyList<SteerEntry> returnedSteers = [];
+                    IReadOnlyList<PendingExecutionEvent> segmentEvents;
+                    if (terminalStatus == null)
+                    {
+                        segmentEvents = events
+                            .Where(item =>
+                                ReadInteractionId(item.Message) is not { } requestId
+                                || !published.ContainsKey(requestId)
+                            )
+                            .ToArray();
+                    }
+                    else
+                    {
+                        var returned = await WithReturnedSteersAsync(services, envelope, terminalStatus, events, token)
+                            .ConfigureAwait(false);
+                        segmentEvents = returned.Events;
+                        returnedSteers = returned.Steers;
+                    }
                     // Segment 的执行已经返回，用量从结束时间起结算。
                     // The segment's execution has returned, so usage settles at the finish time.
                     var finishTrace =
@@ -1112,13 +1399,19 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                             token
                         )
                         .ConfigureAwait(false);
-                    return (committedEvents, finishTrace);
+                    // 同一租约继续已答齐的恢复单元，保留当前分段序号。
+                    // Keep the segment index and lease when a ready resume unit can continue.
+                    var resume = updated.Status == DurableExecutionStatus.Running ? updated : null;
+                    return (committedEvents, finishTrace, returnedSteers, resume);
                 },
                 cancellationToken
             )
             .ConfigureAwait(false);
+        foreach (var entry in committedReturnedSteers)
+            SteerMetrics.RecordDurableTerminal(entry, SteerTerminalOutcome.Returned);
         ExecutionActivities.RecordFinished(trace);
         await PublishAsync(lease.TurnId, snapshot.Manifest.UserId, committed).ConfigureAwait(false);
+        return continuation;
     }
 
     /// <summary>
@@ -1131,7 +1424,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         Guid conversationId,
         Guid steerId,
         AgwUserInput input,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Guid? executionId = null
     )
     {
         var entry = new SteerEntry(steerId, input);
@@ -1144,7 +1438,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     {
                         await services
                             .GetRequiredService<DurableSteerStore>()
-                            .OfferAsync(turnId, userId, conversationId, entry, _steerMaxPending, token)
+                            .OfferAsync(turnId, userId, conversationId, entry, _steerMaxPending, token, executionId)
                             .ConfigureAwait(false);
                         return true;
                     },
@@ -1163,7 +1457,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
     /// 在终态事务中把仍在等待的 Steer 输入记为 Returned，并把 steer-returned 放在结束事件之前；其余事件顺序不变。
     /// Records Steer inputs still waiting as Returned in the terminal transaction and places steer-returned before the finish event; other events keep their order.
     /// </summary>
-    private static async Task<IReadOnlyList<PendingExecutionEvent>> WithReturnedSteersAsync(
+    private static async Task<(
+        IReadOnlyList<PendingExecutionEvent> Events,
+        IReadOnlyList<SteerEntry> Steers
+    )> WithReturnedSteersAsync(
         IServiceProvider services,
         TurnEnvelope envelope,
         string terminalStatus,
@@ -1177,15 +1474,17 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             .ReturnPendingAsync(envelope.TurnId, reason, cancellationToken)
             .ConfigureAwait(false);
         if (returned.Count == 0)
-            return events;
-        return
-        [
-            .. events.Take(events.Count - 1),
-            .. returned.Select(entry =>
-                PendingExecutionEvent.Create(SteerMessages.CreateReturned(envelope, entry, reason))
-            ),
-            events[^1],
-        ];
+            return (events, returned);
+        return (
+            [
+                .. events.Take(events.Count - 1),
+                .. returned.Select(entry =>
+                    PendingExecutionEvent.Create(SteerMessages.CreateReturned(envelope, entry, reason))
+                ),
+                events[^1],
+            ],
+            returned
+        );
     }
 
     /// <summary>
@@ -1195,6 +1494,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
     private async Task RenewLeaseAsync(
         DurableLease lease,
         CancellationTokenSource ownership,
+        ChannelWriter<bool> renewals,
         CancellationToken cancellationToken
     )
     {
@@ -1207,6 +1507,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 await ownership.CancelAsync().ConfigureAwait(false);
                 return;
             }
+            renewals.TryWrite(true);
         }
     }
 
@@ -1247,6 +1548,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             AgentflowSnapshot = snapshot,
             TraceParent = manifest.TraceParent,
             SegmentIndex = input.SegmentIndex,
+            RequestedMode = input.SegmentIndex == 0 ? manifest.RequestedMode : null,
         };
         return input.SegmentIndex == 0 && input.ResolvedInteractions.Count == 0
             ? turnInput
@@ -1256,9 +1558,11 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 {
                     ResolvedInteractions = input.ResolvedInteractions,
                     Checkpoint = input.Checkpoint,
-                    CheckpointNodeIds =
-                        input.SegmentIndex == 1 && manifest.ResumeCheckpointOccurrenceId.HasValue
-                            ? manifest.ResumeCheckpointNodeIds.ToHashSet(StringComparer.Ordinal)
+                    CheckpointNodePaths =
+                        input.SegmentIndex == 1
+                        && input.ResolvedInteractions.Count == 0
+                        && manifest.ResumeCheckpointOccurrenceId.HasValue
+                            ? manifest.ResumeCheckpointNodePaths.ToHashSet(StringComparer.Ordinal)
                             : new HashSet<string>(StringComparer.Ordinal),
                 },
             };
@@ -1297,6 +1601,17 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         await using var scope = _scopeFactory.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<DurableExecutionStore>();
         return await store.GetAuthorizedAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string? ReadInteractionId(AgwMessage message)
+    {
+        if (
+            !AgwMessageClassifier.IsInteractionRequest(message)
+            || message.AdditionalProperties?.TryGetValue("interaction", out var value) != true
+            || value is not JsonElement interactionJson
+        )
+            return null;
+        return interactionJson.Deserialize<InteractionRequest>(WebJsonOptions.Default)?.InteractionId;
     }
 
     private static ClaimsPrincipal CreateUserPrincipal(string userId) =>

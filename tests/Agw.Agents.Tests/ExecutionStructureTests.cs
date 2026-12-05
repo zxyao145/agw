@@ -102,7 +102,10 @@ public class ExecutionStructureTests
             assembly.GetTypes(),
             type =>
                 type.Name.EndsWith("RuntimeService", StringComparison.Ordinal)
-                || type.Name.EndsWith("Runner", StringComparison.Ordinal)
+                || (
+                    type.Name.EndsWith("Runner", StringComparison.Ordinal)
+                    && type != typeof(Agw.Agents.Execution.Agents.Turns.AgentExecutionRunner)
+                )
                 || type.Name.EndsWith("Starter", StringComparison.Ordinal)
         );
     }

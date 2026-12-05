@@ -160,6 +160,9 @@ function SteeringSection({ steers }: { steers: readonly SteerRecord[] }) {
             data-status={steer.status}
           >
             <div className="min-w-0 flex-1">
+              {steer.nodeName ? (
+                <span className="mb-1 block text-xs text-muted-foreground">→ {steer.nodeName}</span>
+              ) : null}
               <p className="line-clamp-2 break-words whitespace-pre-wrap empty:hidden">
                 {steer.submission.text.trim() ||
                   (steer.submission.attachments.length === 0 && (

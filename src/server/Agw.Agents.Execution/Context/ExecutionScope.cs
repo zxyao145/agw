@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Security.Claims;
+using Agw.Agents.Execution.Agentflows.Context;
+using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.Outbound;
@@ -66,6 +68,9 @@ internal sealed class ExecutionScope : IExecutionIdentity
 
     public AgentExecutionContext Context { get; }
 
+    public Guid ExecutionId =>
+        Context.Node is { ExecutionId: var executionId } && executionId != Guid.Empty ? executionId : Context.TurnId;
+
     /// <summary>
     /// 本轮所属的现有 Task（内部分组）。
     /// The existing Task (internal grouping) that owns this turn.
@@ -73,6 +78,10 @@ internal sealed class ExecutionScope : IExecutionIdentity
     public Guid? TaskId { get; }
 
     public ExecutionScope? Parent { get; }
+
+    internal AgentExecutionRegistry? Executions { get; set; }
+
+    internal Func<bool, IReadOnlyList<string>, CancellationToken, ValueTask>? ObserveInteractionWaitAsync { get; set; }
 
     /// <summary>
     /// 本作用域的链路追踪状态；每个作用域一个，内容记录开关继承上级作用域。
@@ -92,7 +101,13 @@ internal sealed class ExecutionScope : IExecutionIdentity
     /// Agent Turn 的 Step 存档；没有存档服务的作用域不保存存档。
     /// The Step checkpoints of the Agent turn; a scope without a checkpoint service saves none.
     /// </summary>
-    public ITurnCheckpointStore? Checkpoints { get; }
+    public ITurnCheckpointStore? Checkpoints { get; private set; }
+
+    internal void SetInstanceCheckpointStore(ITurnCheckpointStore? checkpointStore, int stepIndex = 0)
+    {
+        Checkpoints = checkpointStore;
+        Interlocked.Exchange(ref _stepIndex, stepIndex);
+    }
 
     public InteractionPermissionState Permissions { get; }
 
@@ -230,7 +245,9 @@ internal sealed class ExecutionScope : IExecutionIdentity
     /// Returns true on this turn's first call and false afterwards; memory context is injected once per turn.
     /// </summary>
     public bool TryBeginMemoryInjection() =>
-        Parent?.TryBeginMemoryInjection() ?? Interlocked.Exchange(ref _memoryInjected, 1) == 0;
+        Parent != null && ReferenceEquals(Parent.Context.Node, Context.Node)
+            ? Parent.TryBeginMemoryInjection()
+            : Interlocked.Exchange(ref _memoryInjected, 1) == 0;
 
     /// <summary>
     /// 为本作用域绑定决定来源、回答通道与请求登记服务；每个作用域只绑定一次。
@@ -282,6 +299,33 @@ internal sealed class ExecutionScope : IExecutionIdentity
             InteractionChannel,
             InteractionRequests
         );
+    }
+
+    internal ExecutionScope CreateNodeScope(
+        AgentflowNodeExecution node,
+        Guid agentId,
+        EngineKind engineKind,
+        AgentExecutionBinding binding,
+        AgwPermissionMode? permissionMode,
+        long permissionVersion
+    )
+    {
+        var child = CreateChild(
+            Context with
+            {
+                AgentId = agentId,
+                EngineKind = engineKind,
+                Node = node,
+                PermissionMode = permissionMode,
+                PermissionVersion = permissionVersion,
+            },
+            binding.Handler,
+            binding.Channel,
+            binding.Requests
+        );
+        if (binding.Steers != null)
+            child.BindSteers(binding.Steers);
+        return child;
     }
 
     /// <summary>
@@ -352,6 +396,7 @@ internal sealed class ExecutionScope : IExecutionIdentity
             writeGuard: null
         );
         child.BindInteractions(handler, channel, requests);
+        child.Executions = Executions;
         return child;
     }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setupDomEnvironment } from "@agw/test-harness";
+import type { HumanInteractionQuestion, PendingInteraction } from "@agw/chat-core";
 
 const { React, fireEvent, render, screen } = await setupDomEnvironment();
 const { HumanInteractionQuestions } = await import("./human-interaction-questions.tsx");
@@ -44,7 +45,9 @@ for (const inputKind of ["confirm", "select", "input", "editor"]) {
   });
 }
 
-const request = {
+type QuestionsRequest = PendingInteraction & { questions: HumanInteractionQuestion[] };
+
+const request: QuestionsRequest = {
   kind: "user-input" as const,
   interactionId: "request-1",
   source: {},
@@ -56,6 +59,8 @@ const request = {
       question: "Which approach?",
       header: "Approach",
       multiSelect: false,
+      allowOther: true,
+      secret: false,
       options: [
         {
           label: "Preview option",
@@ -71,7 +76,7 @@ const request = {
   ],
 };
 
-function renderQuestions(requestToRender = request) {
+function renderQuestions(requestToRender: QuestionsRequest = request) {
   return render(
     React.createElement(HumanInteractionQuestions, {
       request: requestToRender,
@@ -133,4 +138,87 @@ test("focusing an option with a preview updates content without replacing the re
 
   assert.ok(screen.getByText("Preview content"));
   assert.strictEqual(screen.getByRole("region", { name: "Option preview" }), previewRegion);
+});
+
+test("a question without options requires text", () => {
+  const submitted: unknown[] = [];
+  render(
+    React.createElement(HumanInteractionQuestions, {
+      request: {
+        ...request,
+        questions: [
+          {
+            question: "Deployment summary",
+            header: "Summary",
+            multiSelect: false,
+            allowOther: true,
+            secret: false,
+            options: [],
+          },
+        ],
+      },
+      onSubmit: (response: unknown) => submitted.push(response),
+      onCancel: () => {},
+    }),
+  );
+
+  const field = screen.getByRole("textbox", { name: "Deployment summary" });
+  const submit = screen.getByRole("button", { name: "Submit answers" });
+  assert.equal(submit.hasAttribute("disabled"), true);
+
+  fireEvent.change(field, { target: { value: "Deploy after approval" } });
+
+  assert.equal(submit.hasAttribute("disabled"), false);
+  fireEvent.click(submit);
+  assert.deepEqual(submitted, [{ answers: { "Deployment summary": "Deploy after approval" } }]);
+});
+
+test("a question that disallows other answers has no Other option", () => {
+  renderQuestions({
+    ...request,
+    questions: [
+      {
+        ...request.questions[0]!,
+        allowOther: false,
+      },
+    ],
+  });
+
+  assert.equal(screen.queryByText("Other"), null);
+});
+
+test("a secret free-text question uses a password field", () => {
+  renderQuestions({
+    ...request,
+    questions: [
+      {
+        question: "Deployment token",
+        header: "Token",
+        multiSelect: false,
+        allowOther: true,
+        options: [],
+        secret: true,
+      },
+    ],
+  });
+
+  const field = screen.getByLabelText("Deployment token") as HTMLInputElement;
+  assert.equal(field.type, "password");
+});
+
+test("a secret Other answer uses a password field", () => {
+  renderQuestions({
+    ...request,
+    questions: [
+      {
+        ...request.questions[0]!,
+        secret: true,
+      },
+    ],
+  });
+
+  fireEvent.click(screen.getByRole("radio", { name: /Other/ }));
+
+  const field = screen.getByLabelText("Other answer") as HTMLInputElement;
+  assert.equal(field.type, "password");
 });

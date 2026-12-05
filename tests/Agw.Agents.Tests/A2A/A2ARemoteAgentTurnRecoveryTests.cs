@@ -1,6 +1,9 @@
 using System.Text.Json;
 using global::A2A;
+using Agw.Agents.Execution.Agents.Contracts;
+using Agw.Agents.Execution.Agents.ExternalAgents.A2A;
 using Agw.Shared.Data.Entities.Projects;
+using Microsoft.Extensions.AI;
 using static Agw.Agents.Tests.A2A.A2ARemoteAgentExecutionTests;
 using static Agw.Agents.Tests.A2A.A2ARemoteAgentStreamingTests;
 
@@ -9,6 +12,63 @@ namespace Agw.Agents.Tests.A2A;
 public sealed class A2ARemoteAgentTurnRecoveryTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task ReconcileUserReply_AlreadyAnsweredPrompt_ContinuesFromTheNextQuestion()
+    {
+        await using var server = await StartAsync(
+            new ScriptedAgentHandler(
+                async (context, queue, ct) =>
+                {
+                    var updater = new TaskUpdater(queue, context.TaskId, context.ContextId);
+                    if (!context.IsContinuation)
+                        await updater.SubmitAsync(ct);
+                    await updater.RequireInputAsync(
+                        Status(context, context.IsContinuation ? "Which country?" : "Which city?"),
+                        ct
+                    );
+                }
+            )
+        );
+        await using var client = new A2ARemoteAgentTestClient(server);
+        await client.RunAsync("ask", Ct);
+        Assert.True(client.Session.AwaitingUserReply);
+        var replyId = Guid.CreateVersion7().ToString("N");
+        var previousQuestionId = client.Session.QuestionMessageId;
+        client.Session.ReplyRecord = new UserReplyRecord
+        {
+            ExecutionId = Guid.CreateVersion7(),
+            CallId = Guid.CreateVersion7().ToString("N"),
+            StatusMessageId = previousQuestionId,
+            StatusTime = client.Session.QuestionTime,
+            ReplyMessageId = replyId,
+        };
+        var recovering = A2ARemoteAgentSession.Deserialize(client.Session.Serialize(null), null);
+        var agent = (IUserReplyAwaitingAgent)client.Agent;
+        Assert.Equal(UserReplyReconciliation.NotReceived, await agent.ReconcileUserReplyAsync(recovering, Ct));
+
+        await client.RunAsync("Paris", Ct);
+        Assert.Equal(UserReplyReconciliation.Received, await agent.ReconcileUserReplyAsync(recovering, Ct));
+        var observed = await client
+            .Agent.RunStreamingAsync(new ChatMessage(ChatRole.User, "Paris"), recovering, cancellationToken: Ct)
+            .ToListAsync(Ct);
+
+        Assert.Equal(client.Session.TaskId, recovering.TaskId);
+        Assert.Equal("Which country?", recovering.QuestionMessage);
+        Assert.NotEqual(previousQuestionId, recovering.QuestionMessageId);
+        Assert.Contains(observed, update => update.Text == "Which country?");
+        var sends = server
+            .Requests.Where(request => request.PathAndQuery.EndsWith("/message:stream", StringComparison.Ordinal))
+            .ToArray();
+        Assert.Equal(2, sends.Length);
+        Assert.Equal(replyId, A2ARemoteAgentTestClient.ReadInput(sends[1]).MessageId);
+        Assert.Equal(
+            2,
+            server.Requests.Count(request =>
+                request.Method == "GET" && request.PathAndQuery.Contains("/tasks/", StringComparison.Ordinal)
+            )
+        );
+    }
 
     [Fact]
     public async Task RunTurn_Unauthorized_ReturnsUnauthorizedCode()
@@ -42,7 +102,7 @@ public sealed class A2ARemoteAgentTurnRecoveryTests
         using var user = ExternalAgentHarness.EnterUser();
         await using var server = await StartAsync(InputRequiredHandler());
         await using var harness = await ExternalAgentHarness.CreateAsync(server);
-        var first = await harness.RunTurnAsync("ask");
+        var first = await harness.RunTurnAsync("ask", resultOnly: true);
         var waiting = await harness.ReadSessionAsync();
         Assert.Equal(TaskState.InputRequired, waiting.TaskState);
         Assert.NotNull(waiting.ContextId);
@@ -70,10 +130,36 @@ public sealed class A2ARemoteAgentTurnRecoveryTests
         var continuationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var server = await StartAsync(InputRequiredHandler(continuationStarted));
         await using var harness = await ExternalAgentHarness.CreateAsync(server);
-        await harness.RunTurnAsync("ask");
+        var reply = await harness.StartTurnAsync("ask");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        UserInputInteraction? interaction = null;
+        while (interaction == null)
+        {
+            interaction = harness
+                .ReadMessages(reply)
+                .Where(AgwMessageClassifier.IsInteractionRequest)
+                .Select(InteractionTestData.Read)
+                .OfType<UserInputInteraction>()
+                .SingleOrDefault();
+            if (interaction == null)
+                await Task.Delay(TimeSpan.FromMilliseconds(25), timeout.Token);
+        }
         var waiting = await harness.ReadSessionAsync();
         Assert.Equal(TaskState.InputRequired, waiting.TaskState);
-        var reply = await harness.StartTurnAsync("Paris");
+        Assert.Equal("reply", interaction.InputKind);
+        Assert.True(
+            await harness.SubmitResponseAsync(
+                new UserInputResponse
+                {
+                    InteractionId = interaction.InteractionId,
+                    Cancelled = false,
+                    ResponseData = JsonSerializer.SerializeToElement(
+                        new { input = TurnPersistenceTestKit.CreateInput("Paris") }
+                    ),
+                }
+            )
+        );
         await continuationStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         harness.Interrupt();
@@ -91,12 +177,49 @@ public sealed class A2ARemoteAgentTurnRecoveryTests
     }
 
     [Fact]
+    public async Task RunTurn_CancelledInputRequiredReply_CompletesAndCancelsRemoteTask()
+    {
+        using var user = ExternalAgentHarness.EnterUser();
+        await using var server = await StartAsync(InputRequiredHandler());
+        await using var harness = await ExternalAgentHarness.CreateAsync(server);
+        var turn = await harness.StartTurnAsync("ask");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        UserInputInteraction? interaction = null;
+        while (interaction == null)
+        {
+            interaction = harness
+                .ReadMessages(turn)
+                .Where(AgwMessageClassifier.IsInteractionRequest)
+                .Select(InteractionTestData.Read)
+                .OfType<UserInputInteraction>()
+                .SingleOrDefault();
+            if (interaction == null)
+                await Task.Delay(TimeSpan.FromMilliseconds(25), timeout.Token);
+        }
+        var waiting = await harness.ReadSessionAsync();
+        Assert.Equal(TaskState.InputRequired, waiting.TaskState);
+        Assert.True(
+            await harness.SubmitResponseAsync(
+                new UserInputResponse { InteractionId = interaction.InteractionId, Cancelled = true }
+            )
+        );
+        await harness.WaitIdleAsync();
+
+        Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(turn)).Status);
+        var canceled = await harness.ReadSessionAsync();
+        Assert.Equal(TaskState.Canceled, canceled.TaskState);
+        Assert.Null(canceled.ReplyRecord);
+        Assert.Equal(waiting.TaskId, Assert.Single(server.CanceledTaskIds));
+    }
+
+    [Fact]
     public async Task RunTurn_ContinuationRejectedWithTaskNotFound_ClearsRemoteState()
     {
         using var user = ExternalAgentHarness.EnterUser();
         await using var server = await StartAsync(InputRequiredHandler(), ProtocolBindingNames.JsonRpc);
         await using var harness = await ExternalAgentHarness.CreateAsync(server);
-        await harness.RunTurnAsync("ask");
+        await harness.RunTurnAsync("ask", resultOnly: true);
         var waiting = await harness.ReadSessionAsync();
         Assert.Equal(TaskState.InputRequired, waiting.TaskState);
         Assert.NotNull(waiting.TaskId);
@@ -167,7 +290,7 @@ public sealed class A2ARemoteAgentTurnRecoveryTests
         Assert.Equal(TaskState.Completed, (await harness.ReadSessionAsync()).TaskState);
     }
 
-    private static ScriptedAgentHandler InputRequiredHandler(TaskCompletionSource? continuationStarted = null) =>
+    internal static ScriptedAgentHandler InputRequiredHandler(TaskCompletionSource? continuationStarted = null) =>
         new(
             async (context, queue, ct) =>
             {

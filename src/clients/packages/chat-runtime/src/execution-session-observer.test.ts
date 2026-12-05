@@ -380,3 +380,143 @@ test("a failed finish is cleared when the server confirms the execution no longe
     await session.dispose();
   }
 });
+
+function questionRequest(interactionId: string, turnId?: string, turnSequence?: number): AiMessage {
+  return {
+    messageId: `request-${interactionId}`,
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "interaction-request",
+      ...(turnId === undefined ? {} : { turnId }),
+      ...(turnSequence === undefined ? {} : { turnSequence }),
+      interaction: {
+        kind: "user-input",
+        interactionId,
+        inputKind: "questions",
+        prompt: "Answer the question",
+        source: { callId: `call-${interactionId}`, executionId: "execution-1" },
+        payload: {
+          questions: [{ question: "Secret?", header: "Secret", options: [], secret: true }],
+        },
+      },
+    },
+  };
+}
+
+test("human responses reach the Hub unchanged and hide secret answers from traffic observers", async (t) => {
+  const hubs = replaceExecutionHub(t);
+  const observedCommands: Record<string, unknown>[] = [];
+  const observer: ExecutionTrafficObserver = {
+    request(method, args) {
+      const command = args[0] as Record<string, unknown> | undefined;
+      if (method === "DispatchCommand" && command?.type === "HumanResponseCommand") {
+        observedCommands.push(command);
+      }
+      return () => undefined;
+    },
+    message() {},
+  };
+  const session = new ExecutionSession({ onMessage() {} }, runtime, observer);
+  const response = {
+    kind: "user-input" as const,
+    interactionId: "interaction-1",
+    cancelled: false,
+    responseData: {
+      answers: { "Secret?": "private answer" },
+      annotations: { "Secret?": { notes: "private note", preview: "private preview" } },
+    },
+  };
+  try {
+    await session.configure(setting);
+    hubs[0]!.receive(questionRequest("interaction-1"));
+    await session.submitHumanResponse({ response });
+
+    const hubCommand = hubs[0]!.commands("HumanResponseCommand")[0]!;
+    assert.deepEqual(hubCommand.response, response);
+    assert.deepEqual((observedCommands[0]!.response as { responseData: unknown }).responseData, {
+      answers: { "Secret?": "******" },
+      annotations: { "Secret?": { notes: "******", preview: "******" } },
+    });
+  } finally {
+    await session.dispose();
+  }
+});
+
+test("human response without a registered request masks its observer payload", async (t) => {
+  const hubs = replaceExecutionHub(t);
+  const observedCommands: Record<string, unknown>[] = [];
+  const session = new ExecutionSession({ onMessage() {} }, runtime, {
+    request(method, args) {
+      const command = args[0] as Record<string, unknown> | undefined;
+      if (method === "DispatchCommand" && command?.type === "HumanResponseCommand") {
+        observedCommands.push(command);
+      }
+      return () => undefined;
+    },
+    message() {},
+  });
+  const response = {
+    kind: "user-input" as const,
+    interactionId: "missing-request",
+    cancelled: false,
+    responseData: {
+      input: { messageId: "reply-1", contents: [{ type: "TextContent", content: "private" }] },
+    },
+  };
+  try {
+    await session.configure(setting);
+    await session.submitHumanResponse({ response });
+
+    assert.deepEqual(hubs[0]!.commands("HumanResponseCommand")[0]!.response, response);
+    assert.deepEqual(
+      (observedCommands[0]!.response as { responseData: unknown }).responseData,
+      "******",
+    );
+  } finally {
+    await session.dispose();
+  }
+});
+
+test("replayed interaction requests with an old cursor are deduplicated by ID", async (t) => {
+  const hubs = replaceActiveHub(t);
+  const received: string[] = [];
+  const observed: string[] = [];
+  const session = new ExecutionSession(
+    {
+      onMessage(message) {
+        const interaction = message.additionalProperties?.interaction as
+          | { interactionId?: string }
+          | undefined;
+        if (interaction?.interactionId) received.push(interaction.interactionId);
+      },
+    },
+    runtime,
+    {
+      request: () => () => undefined,
+      message(message) {
+        const interaction = message.additionalProperties?.interaction as
+          | { interactionId?: string }
+          | undefined;
+        if (interaction?.interactionId) observed.push(interaction.interactionId);
+      },
+    },
+  );
+  try {
+    await session.configure(setting);
+    await session.execute(request("turn-1"));
+    const hub = hubs[0]!;
+    hub.receive(turnMessage("turn-1", 1));
+    hub.receive(questionRequest("interaction-1", "turn-1", 2));
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "2" } });
+
+    hub.receive(questionRequest("interaction-1", "turn-1", 2));
+    hub.receive(questionRequest("interaction-2", "turn-1", 2));
+
+    assert.deepEqual(received, ["interaction-1", "interaction-2"]);
+    assert.deepEqual(observed, ["interaction-1", "interaction-2"]);
+    assert.deepEqual(await reconnect(hub), { resume: { turnId: "turn-1", cursor: "2" } });
+  } finally {
+    await session.dispose();
+  }
+});

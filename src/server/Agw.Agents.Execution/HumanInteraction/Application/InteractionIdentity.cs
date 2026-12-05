@@ -15,6 +15,8 @@ internal sealed record InteractionIdentity
 
     public required Guid TurnId { get; init; }
 
+    public required Guid ExecutionId { get; init; }
+
     public required string NodeId { get; init; }
 
     public required int ActivationIndex { get; init; }
@@ -27,6 +29,7 @@ internal sealed record InteractionIdentity
 
     public static InteractionIdentity Create(
         Guid turnId,
+        Guid executionId,
         string nodeId,
         int activationIndex,
         int stepIndex,
@@ -38,8 +41,9 @@ internal sealed record InteractionIdentity
         ArgumentException.ThrowIfNullOrWhiteSpace(providerRequestId);
         return new InteractionIdentity
         {
-            InteractionId = ForProviderRequest(nodeId, providerRequestId),
+            InteractionId = ForProviderRequest(executionId, nodeId, providerRequestId),
             TurnId = turnId,
+            ExecutionId = executionId,
             NodeId = nodeId,
             ActivationIndex = activationIndex,
             StepIndex = stepIndex,
@@ -47,6 +51,15 @@ internal sealed record InteractionIdentity
             CallId = callId,
         };
     }
+
+    public static InteractionIdentity Create(
+        Guid turnId,
+        string nodeId,
+        int activationIndex,
+        int stepIndex,
+        string providerRequestId,
+        string? callId
+    ) => Create(turnId, turnId, nodeId, activationIndex, stepIndex, providerRequestId, callId);
 
     /// <summary>
     /// 由节点与 SDK 请求身份生成稳定的交互 ID，重发与跨 Segment 恢复时保持不变。
@@ -56,6 +69,19 @@ internal sealed record InteractionIdentity
         Convert.ToHexStringLower(
             SHA256.HashData(Encoding.UTF8.GetBytes($"{nodeId.Length}:{nodeId}{providerRequestId}"))
         )[..32];
+
+    public static string ForProviderRequest(Guid executionId, string scopeId, string providerRequestId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scopeId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerRequestId);
+        return Convert.ToHexStringLower(
+            SHA256.HashData(
+                Encoding.UTF8.GetBytes(
+                    $"{executionId:N}:{scopeId.Length}:{scopeId}{providerRequestId.Length}:{providerRequestId}"
+                )
+            )
+        )[..32];
+    }
 
     /// <summary>
     /// 由节点与批次内全部 SDK 请求身份生成稳定的批次 ID；Agent 管线与执行器各自计算得到同一个值。
@@ -67,6 +93,24 @@ internal sealed record InteractionIdentity
         var builder = new StringBuilder().Append(nodeId.Length).Append(':').Append(nodeId);
         foreach (var requestId in providerRequestIds.Order(StringComparer.Ordinal))
             builder.Append(requestId.Length).Append(':').Append(requestId);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())))[..32];
+    }
+
+    public static string ForBatch(Guid executionId, string scopeId, IEnumerable<string> providerRequestIds)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scopeId);
+        ArgumentNullException.ThrowIfNull(providerRequestIds);
+        var builder = new StringBuilder()
+            .Append(executionId.ToString("N"))
+            .Append(':')
+            .Append(scopeId.Length)
+            .Append(':')
+            .Append(scopeId);
+        foreach (var requestId in providerRequestIds.Order(StringComparer.Ordinal))
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
+            builder.Append(requestId.Length).Append(':').Append(requestId);
+        }
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())))[..32];
     }
 }

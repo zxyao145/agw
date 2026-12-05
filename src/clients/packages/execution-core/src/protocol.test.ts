@@ -175,6 +175,33 @@ test("shared execution commands match the server contract", () => {
     },
   );
   assert.deepEqual(
+    buildSettingCommand({
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      nodePermissionModes: [
+        {
+          agentflowId: "flow-1",
+          nodePath: "review/coding",
+          agentId: "agent-1",
+          permissionMode: "alwaysAsk",
+        },
+      ],
+    }),
+    {
+      type: "SettingCommand",
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      nodePermissionModes: [
+        {
+          agentflowId: "flow-1",
+          nodePath: "review/coding",
+          agentId: "agent-1",
+          permissionMode: "alwaysAsk",
+        },
+      ],
+    },
+  );
+  assert.deepEqual(
     buildSettingCommand({ projectId: "project-1", conversationId: "conversation-1" }),
     {
       type: "SettingCommand",
@@ -210,10 +237,39 @@ test("shared execution commands match the server contract", () => {
     agentId: "agent-1",
     mode: "plan",
   });
+  assert.deepEqual(
+    buildSetModeCommand("agent-1", "plan", {
+      nodePath: "review/coding",
+      agentflowId: "flow-1",
+      agentflowRevision: 3,
+    }),
+    {
+      type: "SetModeCommand",
+      agentId: "agent-1",
+      mode: "plan",
+      nodePath: "review/coding",
+      agentflowId: "flow-1",
+      agentflowRevision: 3,
+    },
+  );
   assert.deepEqual(buildSetPermissionModeCommand("alwaysAsk"), {
     type: "SetPermissionModeCommand",
     permissionMode: "alwaysAsk",
   });
+  assert.deepEqual(
+    buildSetPermissionModeCommand("alwaysAsk", {
+      agentflowId: "flow-1",
+      nodePath: "review/coding",
+      agentId: "agent-1",
+    }),
+    {
+      type: "SetPermissionModeCommand",
+      permissionMode: "alwaysAsk",
+      agentflowId: "flow-1",
+      nodePath: "review/coding",
+      agentId: "agent-1",
+    },
+  );
   assert.deepEqual(
     buildHumanResponseCommand({
       turnId: "turn-1",
@@ -418,6 +474,7 @@ test("SteerCommand carries the conversation, turn, steer ID and input", () => {
       conversationId: "conversation-1",
       turnId: "turn-1",
       steerId: "steer-1",
+      executionId: "execution-1",
       input,
     }),
     {
@@ -425,6 +482,7 @@ test("SteerCommand carries the conversation, turn, steer ID and input", () => {
       conversationId: "conversation-1",
       turnId: "turn-1",
       steerId: "steer-1",
+      executionId: "execution-1",
       input,
     },
   );
@@ -457,9 +515,17 @@ test("steer control messages are read from their additional properties", () => {
         turnId: "turn-1",
         steerId: "steer-1",
         reason: "turn-completed",
+        executionId: "execution-1",
+        nodePath: "review/coding",
       }),
     ),
-    { steerId: "steer-1", turnId: "turn-1", reason: "turn-completed" },
+    {
+      steerId: "steer-1",
+      turnId: "turn-1",
+      reason: "turn-completed",
+      executionId: "execution-1",
+      nodePath: "review/coding",
+    },
   );
   assert.equal(
     getSteerReturned(control({ type: "steer-delivered", turnId: "turn-1", steerId: "steer-1" })),

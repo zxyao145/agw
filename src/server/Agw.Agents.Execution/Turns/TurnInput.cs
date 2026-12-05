@@ -12,6 +12,8 @@ internal sealed record TurnInput(AgwUserInput UserInput)
 {
     public TurnResume? Resume { get; init; }
 
+    public string? RequestedMode { get; init; }
+
     public AgentflowRevisionSnapshot? AgentflowSnapshot { get; init; }
 
     /// <summary>
@@ -37,5 +39,5 @@ internal sealed record TurnResume
 
     public DurableAgentflowCheckpoint? Checkpoint { get; init; }
 
-    public IReadOnlySet<string> CheckpointNodeIds { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+    public IReadOnlySet<string> CheckpointNodePaths { get; init; } = new HashSet<string>(StringComparer.Ordinal);
 }

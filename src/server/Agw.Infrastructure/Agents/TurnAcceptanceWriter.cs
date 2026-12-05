@@ -159,7 +159,14 @@ public sealed class TurnAcceptanceWriter : ITurnAcceptanceWriter
                 acceptedTurn,
                 cancellationToken,
                 write.InProcessCheckpointOccurrenceId is { } occurrenceId
-                    ? token => TrimInProcessCheckpointAsync(scopedServices.ServiceProvider, turn, occurrenceId, token)
+                    ? token =>
+                        TrimInProcessCheckpointAsync(
+                            scopedServices.ServiceProvider,
+                            turn,
+                            occurrenceId,
+                            write.CheckpointMutation,
+                            token
+                        )
                     : null
             )
             .ConfigureAwait(false);
@@ -179,6 +186,7 @@ public sealed class TurnAcceptanceWriter : ITurnAcceptanceWriter
         IServiceProvider services,
         AcceptConversationTurnRequest turn,
         Guid occurrenceId,
+        AgentflowCheckpointMutation? mutation,
         CancellationToken cancellationToken
     )
     {
@@ -197,9 +205,23 @@ public sealed class TurnAcceptanceWriter : ITurnAcceptanceWriter
             .ExecuteAsync(
                 async (session, token) =>
                 {
-                    await session
-                        .TrimAfterCheckpointAsync(checkpoint.ProjectConversationId, checkpoint.BoundarySequence, token)
-                        .ConfigureAwait(false);
+                    if (mutation == null)
+                        await session
+                            .TrimAfterCheckpointAsync(
+                                checkpoint.ProjectConversationId,
+                                checkpoint.BoundarySequence,
+                                token
+                            )
+                            .ConfigureAwait(false);
+                    else
+                        await session
+                            .TrimAfterCheckpointAsync(
+                                checkpoint.ProjectConversationId,
+                                checkpoint.BoundarySequence,
+                                mutation,
+                                token
+                            )
+                            .ConfigureAwait(false);
                     return new AgentflowCheckpointPersistenceResult<bool>(true, Commit: true);
                 },
                 cancellationToken

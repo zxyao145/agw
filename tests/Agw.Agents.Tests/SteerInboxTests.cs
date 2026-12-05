@@ -1,10 +1,43 @@
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Steering;
 using Agw.Shared.Exceptions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agw.Agents.Tests;
 
 public class SteerInboxTests
 {
+    [Fact]
+    public void Offer_AgentflowExecutionTarget_IsolatesInputsAndRecognizesResendsAfterClose()
+    {
+        var registry = new AgentExecutionRegistry(NullLogger<AgentExecutionRegistry>.Instance) { MaxPending = 1 };
+        var first = Guid.CreateVersion7();
+        var second = Guid.CreateVersion7();
+        var steer = Guid.CreateVersion7();
+        var firstInbox = new SteerInbox(registry.MaxPending);
+        var secondInbox = new SteerInbox(registry.MaxPending);
+        registry.Register(first, firstInbox, continuing: false);
+        registry.Register(second, secondInbox, continuing: false);
+
+        registry.Offer(first, steer, Input("update first node"));
+
+        Assert.Empty(secondInbox.TakePending());
+        Assert.Equal(steer, Assert.Single(registry.Close(first)).SteerId);
+        registry.Offer(first, steer, Input("update first node"));
+        Assert.Empty(firstInbox.TakePending());
+        Assert.Equal(
+            ErrorCodes.SteerNoActiveTurn.Code,
+            Assert.Throws<AgwException>(() => registry.Offer(first, Guid.CreateVersion7(), Input("late"))).Code
+        );
+        Assert.Equal(
+            ErrorCodes.InvalidParam.Code,
+            Assert.Throws<AgwException>(() => registry.Offer(second, steer, Input("update second node"))).Code
+        );
+        var otherSteer = Guid.CreateVersion7();
+        registry.Offer(second, otherSteer, Input("update second node"));
+        Assert.Equal(otherSteer, Assert.Single(secondInbox.TakePending()).SteerId);
+    }
+
     [Fact]
     public void Constructor_NonPositiveLimit_Throws()
     {

@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Commands.Abstracts;
 
 namespace Agw.Agents.Execution.Commands.Setting;
@@ -16,7 +17,8 @@ public class SettingCommand : AgentRunCommand, IEquatable<SettingCommand>
         Dictionary<string, string>? environmentVariables = null,
         AgwPermissionMode? permissionMode = null,
         bool resultOnly = false,
-        string? extensionId = null
+        string? extensionId = null,
+        List<AgentflowNodePermissionMode>? nodePermissionModes = null
     )
     {
         ProjectId = projectId;
@@ -25,6 +27,7 @@ public class SettingCommand : AgentRunCommand, IEquatable<SettingCommand>
         PermissionMode = permissionMode;
         ResultOnly = resultOnly;
         ExtensionId = extensionId;
+        NodePermissionModes = nodePermissionModes ?? [];
     }
 
     public Guid ProjectId { get; set; }
@@ -42,6 +45,8 @@ public class SettingCommand : AgentRunCommand, IEquatable<SettingCommand>
     }
 
     public AgwPermissionMode? PermissionMode { get; set; }
+
+    public List<AgentflowNodePermissionMode> NodePermissionModes { get; set; }
 
     /// <summary>
     /// 只向客户端推送 result 消息，并拒绝本轮的人机交互请求。
@@ -75,6 +80,7 @@ public class SettingCommand : AgentRunCommand, IEquatable<SettingCommand>
             && left.PermissionMode == right.PermissionMode
             && left.ResultOnly == right.ResultOnly
             && string.Equals(left.ExtensionId, right.ExtensionId, StringComparison.Ordinal)
+            && NodePermissionModesEqual(left.NodePermissionModes, right.NodePermissionModes)
             && EnvironmentVariablesEqual(left.EnvironmentVariables, right.EnvironmentVariables);
     }
 
@@ -91,8 +97,36 @@ public class SettingCommand : AgentRunCommand, IEquatable<SettingCommand>
             PermissionMode,
             ResultOnly,
             ExtensionId,
+            GetNodePermissionModesHashCode(NodePermissionModes),
             GetEnvironmentVariablesHashCode(EnvironmentVariables)
         );
+
+    private static bool NodePermissionModesEqual(
+        IReadOnlyList<AgentflowNodePermissionMode> left,
+        IReadOnlyList<AgentflowNodePermissionMode> right
+    ) =>
+        left.Count == right.Count
+        && left.OrderBy(mode => mode.AgentflowId)
+            .ThenBy(mode => mode.NodePath, StringComparer.Ordinal)
+            .SequenceEqual(
+                right.OrderBy(mode => mode.AgentflowId).ThenBy(mode => mode.NodePath, StringComparer.Ordinal)
+            );
+
+    private static int GetNodePermissionModesHashCode(IReadOnlyList<AgentflowNodePermissionMode> modes)
+    {
+        var hash = new HashCode();
+        foreach (
+            var mode in modes.OrderBy(mode => mode.AgentflowId).ThenBy(mode => mode.NodePath, StringComparer.Ordinal)
+        )
+        {
+            hash.Add(mode.AgentflowId);
+            hash.Add(mode.NodePath, StringComparer.Ordinal);
+            hash.Add(mode.AgentId);
+            hash.Add(mode.PermissionMode);
+        }
+
+        return hash.ToHashCode();
+    }
 
     private static bool EnvironmentVariablesEqual(
         IReadOnlyDictionary<string, string>? left,

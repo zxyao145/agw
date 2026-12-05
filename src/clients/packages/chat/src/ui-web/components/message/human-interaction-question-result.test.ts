@@ -8,8 +8,10 @@ const { React, fireEvent, render, screen } = await setupDomEnvironment();
 const { HumanInteractionQuestionResultView } =
   await import("./human-interaction-question-result.tsx");
 
-function renderResult(result: HumanInteractionQuestionResult) {
-  return render(React.createElement(HumanInteractionQuestionResultView, { result }));
+function renderResult(result: HumanInteractionQuestionResult, secretQuestions?: readonly string[]) {
+  return render(
+    React.createElement(HumanInteractionQuestionResultView, { result, secretQuestions }),
+  );
 }
 
 const answered: HumanInteractionQuestionResult = {
@@ -57,4 +59,12 @@ test("a cancelled request reports that no answer was given", () => {
   });
 
   assert.ok(screen.getByText("No answer — request cancelled"));
+});
+
+test("secret answers are masked in the result", () => {
+  renderResult(answered, ["Which database provider?"]);
+
+  assert.ok(screen.getByText("******"));
+  assert.equal(screen.queryByText("PostgreSQL"), null);
+  assert.ok(screen.getByText("Yes"));
 });

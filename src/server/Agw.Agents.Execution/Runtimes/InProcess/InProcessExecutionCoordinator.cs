@@ -1,4 +1,5 @@
 using Agw.Agents.Definitions.Contracts;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agents.Composition;
@@ -19,6 +20,7 @@ using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Agw.Agents.Execution.Runtimes.InProcess;
 
@@ -38,6 +40,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
     private readonly TurnBroadcastRegistry _broadcasts;
     private readonly InProcessTurnRegistry _turns;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<AgentExecutionRegistry> _executionRegistryLogger;
     private readonly CancellationToken _hostToken;
     private readonly int _steerMaxPending;
     private ExtensionCapabilitySnapshot? _hostExtensionCapabilities;
@@ -53,6 +56,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         TurnBroadcastRegistry broadcasts,
         InProcessTurnRegistry turns,
         IServiceScopeFactory scopeFactory,
+        ILogger<AgentExecutionRegistry> executionRegistryLogger,
         CancellationToken hostToken,
         int steerMaxPending = SteerExecutionOptions.DefaultMaxPendingPerTurn
     )
@@ -67,6 +71,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         _broadcasts = broadcasts;
         _turns = turns;
         _scopeFactory = scopeFactory;
+        _executionRegistryLogger = executionRegistryLogger;
         _hostToken = hostToken;
         _steerMaxPending = steerMaxPending;
     }
@@ -126,7 +131,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
             new TurnRecord(_scopeFactory, request.TurnId, request.InputMessageId, writeGuard: null)
         );
         using var executionScope = scope.Push();
-        if (EngineKinds.RequiresWorkspace(context.EngineKind))
+        if (context.RuntimeType == AgentRuntimeType.Agent && EngineKinds.RequiresWorkspace(context.EngineKind))
         {
             await AgentRuntimeFactoryUtil
                 .ValidateWorkspaceAsync(_workspaceAccess, request.WorkspaceSnapshot, cancellationToken)
@@ -244,38 +249,22 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         await scope.Turn!.MarkRunningAsync(cancellationToken);
         if (host.AgentRuntime is { } agent)
         {
-            if (!string.IsNullOrWhiteSpace(request.RequestedMode))
-            {
-                await _agentRuntimes.SetModeAsync(agent, request.RequestedMode, cancellationToken);
-            }
-
-            // ResultOnly 只在本轮会产生 result 消息时生效：过滤出站消息并拒绝人机交互。
-            // ResultOnly applies only when the turn produces a result: outbound messages are filtered and interaction is declined.
             var resultOnly = request.Settings.ResultOnly && agent.EmitsTurnResult;
             var sink = ResultOnlyMessageSink.Wrap(scope.Output, resultOnly);
-            var steers = resultOnly ? null : BindSteers(scope);
-            if (!unattended && scope.Context.EngineKind == EngineKind.Maf)
-            {
-                BindApprovalBatches(scope, allowInteraction: !resultOnly);
-                return host.StartTurn(
-                    scope,
-                    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken),
-                    agent.CancelActiveRequest,
-                    ct => ExecuteAgentTurnAsync(scope, agent, request, sink, ct),
-                    async (response, ct) =>
-                        await scope.Interactions.TryResolveAsync(response, ct).ConfigureAwait(false) != null,
-                    steers,
-                    () =>
-                        scope
-                            .Interactions.Snapshot()
-                            .Entries.Where(entry => entry.Status == PendingInteractionStatus.Pending)
-                            .Select(entry => entry.Identity.InteractionId)
-                            .ToArray(),
-                    target
-                );
-            }
-
-            var interactions = BindInteractions(scope, sink, unattended, allowInteraction: !resultOnly);
+            var interactions =
+                !unattended && !resultOnly && agent.EngineKind != EngineKind.Maf
+                    ? new InProcessInteractionSession(sink, scope.Permissions, scope.Telemetry)
+                    : null;
+            var binding = AgentExecutionBindings.Create(
+                request.Settings,
+                scope,
+                agent,
+                () => new SteerInbox(_steerMaxPending),
+                liveSession: interactions
+            );
+            scope.BindInteractions(binding.Handler, binding.Channel, binding.Requests);
+            if (binding.Steers != null)
+                scope.BindSteers(binding.Steers);
             return host.StartTurn(
                 scope,
                 CancellationTokenSource.CreateLinkedTokenSource(cancellationToken),
@@ -285,14 +274,17 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                     interactions?.CancelAll();
                 },
                 ct => ExecuteAgentTurnAsync(scope, agent, request, sink, ct),
-                interactions == null ? null : interactions.TrySubmitAsync,
-                steers,
-                interactions == null ? null : interactions.GetPendingInteractionIds,
+                (response, ct) => SubmitResponseAsync(scope, interactions, response, ct),
+                binding.Steers as SteerInbox,
+                () => GetPendingInteractions(scope, interactions),
                 target
             );
         }
 
         var agentflow = host.AgentflowRuntime!;
+        if (request.ResumeCheckpoint is { } checkpoint)
+            await agentflow.ReleaseNodeRuntimesAsync(checkpoint.ExternalSessionKeys).ConfigureAwait(false);
+        scope.Executions = new AgentExecutionRegistry(_executionRegistryLogger) { MaxPending = _steerMaxPending };
         var agentflowInteractions = BindInteractions(scope, scope.Output, unattended, allowInteraction: true);
         return host.StartTurn(
             scope,
@@ -307,43 +299,32 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                     scope.Output,
                     ct
                 ),
-            agentflowInteractions == null ? null : agentflowInteractions.TrySubmitAsync,
-            getPendingInteractionIds: agentflowInteractions == null
-                ? null
-                : agentflowInteractions.GetPendingInteractionIds,
+            (response, ct) => SubmitResponseAsync(scope, agentflowInteractions, response, ct),
+            getPendingInteractionIds: () => GetPendingInteractions(scope, agentflowInteractions),
             target: target
         );
     }
 
-    /// <summary>
-    /// 为支持 Steer 的引擎绑定本 Turn 的 Steer 集合；其他引擎返回空，Steer 命令因此被拒绝。
-    /// Binds this turn's Steer inbox for engines that support steering; other engines return null, so Steer commands are refused.
-    /// </summary>
-    private SteerInbox? BindSteers(ExecutionScope scope)
-    {
-        if (
-            scope.Context.EngineKind is not { } engine
-            || !ExecutionInputCapabilities.ForEngine(engine, ExecutionProvider.InProcess).SupportsSteer
-        )
-            return null;
-        var steers = new SteerInbox(_steerMaxPending);
-        scope.BindSteers(steers);
-        return steers;
-    }
+    private static async ValueTask<bool> SubmitResponseAsync(
+        ExecutionScope scope,
+        InProcessInteractionSession? session,
+        InteractionResponse response,
+        CancellationToken token
+    ) =>
+        await scope.Interactions.TryResolveAsync(response, token).ConfigureAwait(false) != null
+        || session != null && await session.TrySubmitAsync(response, token).ConfigureAwait(false);
 
-    /// <summary>
-    /// System Agent 的交互式 Turn：Agent 管线交出的人工审批批次登记到本 Turn 的待处理集合，输入工具从集合读取已保存的回答。
-    /// An interactive System Agent turn: human approval batches from the Agent pipeline are registered in this turn's pending set, and input tools read the saved answers from it.
-    /// </summary>
-    private static void BindApprovalBatches(ExecutionScope scope, bool allowInteraction)
-    {
-        var requests = new InteractionRequestRegistry();
-        scope.BindInteractions(
-            new PendingInteractionHandler(HumanInteractionPolicy.Allow, requests, allowInteraction),
-            new ResolvedHumanInteractionChannel(scope.Interactions, allowInteraction),
-            requests
-        );
-    }
+    private static IReadOnlyList<string> GetPendingInteractions(
+        ExecutionScope scope,
+        InProcessInteractionSession? session
+    ) =>
+        scope
+            .Interactions.Snapshot()
+            .Entries.Where(entry => entry.Status == PendingInteractionStatus.Pending)
+            .Select(entry => entry.Identity.InteractionId)
+            .Concat(session?.GetPendingInteractionIds() ?? [])
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
     /// <summary>
     /// 为本 Turn 绑定决定来源：无人值守执行的人工请求直接失败；交互式执行通过即时通道在内存等待用户回答。
@@ -373,12 +354,14 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         CancellationToken cancellationToken
     )
     {
-        var workspaceDirectories = EngineKinds.RequiresWorkspace(ExecutionScope.Current?.Context.EngineKind)
-            ? DirectoryIdentitySnapshot.Capture([
-                request.WorkspaceSnapshot.Workspace,
-                .. request.WorkspaceSnapshot.AdditionalDirectories.Select(static directory => directory.Path),
-            ])
-            : DirectoryIdentitySnapshot.Capture([]);
+        var workspaceDirectories =
+            request.Target.AgentType == AgentRuntimeType.Agent
+            && EngineKinds.RequiresWorkspace(ExecutionScope.Current?.Context.EngineKind)
+                ? DirectoryIdentitySnapshot.Capture([
+                    request.WorkspaceSnapshot.Workspace,
+                    .. request.WorkspaceSnapshot.AdditionalDirectories.Select(static directory => directory.Path),
+                ])
+                : DirectoryIdentitySnapshot.Capture([]);
         IAsyncDisposable? runtime = request.Target.AgentType switch
         {
             AgentRuntimeType.Agent => await _agentRuntimes.CreateRuntimeAsync(
@@ -474,6 +457,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                 new TurnInput(request.Input)
                 {
                     AgentflowSnapshot = request.AgentflowSnapshot,
+                    RequestedMode = request.RequestedMode,
                     TraceParent = request.TraceParent,
                 },
                 linkedToken
@@ -498,8 +482,8 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                 Resume = new TurnResume
                 {
                     Checkpoint = checkpoint.Checkpoint,
-                    CheckpointNodeIds = checkpoint
-                        .Markers.Select(marker => marker.NodeId)
+                    CheckpointNodePaths = checkpoint
+                        .Markers.Select(marker => marker.NodePath)
                         .ToHashSet(StringComparer.Ordinal),
                 },
             };
@@ -547,7 +531,10 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
 
     private async Task EnsureWorkspaceAsync(ExecutionScope scope, CancellationToken cancellationToken)
     {
-        if (!EngineKinds.RequiresWorkspace(scope.Context.EngineKind))
+        if (
+            scope.Context.RuntimeType != AgentRuntimeType.Agent
+            || !EngineKinds.RequiresWorkspace(scope.Context.EngineKind)
+        )
         {
             return;
         }

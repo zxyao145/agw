@@ -4,27 +4,35 @@ using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agentflows.Workflows;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Sessions;
+using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.Messaging;
 using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.Execution.Summaries;
 using Agw.Agents.Execution.Turns;
+using Agw.Files;
 using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Shared;
 using Agw.Shared.Data.Entities.Agentflows;
+using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Repositories;
 using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
+using Agw.Shared.Runtime;
 using Agw.Tools.Impl.ToolBlocks.Todo;
 using Microsoft.Agents.AI;
+using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -35,6 +43,7 @@ namespace Agw.Agents.Tests;
 [Collection(AgentflowExecutionTraceTestCollection.Name)]
 public partial class AgentflowTurnExecutorTests : IDisposable
 {
+    private static readonly TestAgentDatabase AgentflowNodeModeDatabase = new();
     private readonly IDisposable _userScope;
     private readonly IDisposable _executionScope;
 
@@ -198,19 +207,17 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             new RecordingSummaryService()
         );
 
-        var exception = await Assert.ThrowsAsync<AgwException>(async () =>
-            await service.ExecuteAsync(
-                agentflow.Id,
-                Guid.CreateVersion7(),
-                "run",
-                TestContext.Current.CancellationToken,
-                Guid.CreateVersion7(),
-                "unattended-context"
-            )
+        var messages = await service.ExecuteAsync(
+            agentflow.Id,
+            Guid.CreateVersion7(),
+            "run",
+            TestContext.Current.CancellationToken,
+            Guid.CreateVersion7(),
+            "unattended-context"
         );
-
-        Assert.Contains("unattended", exception.Message);
-        Assert.Contains("run_shell", exception.Message);
+        var error = Assert.Single(messages, message => MessageShape(message) == "workflow-error");
+        Assert.Contains("unattended", ErrorText(error));
+        Assert.Contains("run_shell", ErrorText(error));
     }
 
     [Theory]
@@ -288,7 +295,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
     }
 
     [Fact]
-    public async Task CreateAiWorkflow_AgentCreationFails_DisposesAlreadyCreatedAgents()
+    public async Task ExecuteStreamingAsync_AgentRuntimeCreationFails_DisposesPreviouslyCreatedRuntime()
     {
         var agentflow = new Agentflow
         {
@@ -349,13 +356,22 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             new RecordingSummaryService()
         );
 
-        var workflow = await service.CreateAiWorkflow(
-            agentflow.Id,
-            AgentflowTurnTestHost.FirstRevision,
-            TestContext.Current.CancellationToken
-        );
-
-        Assert.Null(workflow);
+        var sawWorkflowError = false;
+        await foreach (
+            var message in service.ExecuteStreamingAsync(agentflow.Id, "run", TestContext.Current.CancellationToken)
+        )
+        {
+            if (IsMessageType(message.AdditionalProperties, AgwMessageTypes.WorkflowError))
+            {
+                sawWorkflowError = true;
+                Assert.Contains(
+                    "could not be created",
+                    Assert.Single(message.Contents.OfType<AgwErrorContent>()).Content,
+                    StringComparison.OrdinalIgnoreCase
+                );
+            }
+        }
+        Assert.True(sawWorkflowError);
         Assert.True(firstAgent.Disposed);
     }
 
@@ -575,26 +591,26 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             conversationId,
             new Dictionary<string, string> { ["SESSION_ONLY"] = "session" }
         );
-        var runtime = AgentflowRuntimeFactory.CreateRuntime(
-            agentflow.Id,
-            task,
-            settings,
-            deferHumanInteractions: false
-        );
-
-        await foreach (
-            var _ in host.RunAsync(
-                runtime,
-                new TurnInput(new AgwUserInput { Contents = [new AgwTextContent { Content = "run" }] })
-                {
-                    AgentflowSnapshot = AgentflowTurnTestHost.FirstRevision,
-                },
-                new DelayedApprovalHandler(),
-                TestContext.Current.CancellationToken
+        await using (
+            var runtime = AgentflowRuntimeFactory.CreateRuntime(
+                agentflow.Id,
+                task,
+                settings,
+                deferHumanInteractions: false
             )
         )
         {
-            break;
+            await foreach (
+                var _ in host.RunAsync(
+                    runtime,
+                    new TurnInput(new AgwUserInput { Contents = [new AgwTextContent { Content = "run" }] })
+                    {
+                        AgentflowSnapshot = AgentflowTurnTestHost.FirstRevision,
+                    },
+                    new DelayedApprovalHandler(),
+                    TestContext.Current.CancellationToken
+                )
+            ) { }
         }
 
         Assert.NotNull(agentRuntimeFactory.LastEnvironmentVariables);
@@ -683,8 +699,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         {
             Assert.NotNull(workflow);
         }
-        Assert.NotEmpty(agentRuntimeService.CreatedAgents);
-        Assert.All(agentRuntimeService.CreatedAgents, agent => Assert.True(agent.Disposed));
+        Assert.Empty(agentRuntimeService.CreatedAgents);
     }
 
     [Fact]
@@ -918,25 +933,47 @@ public partial class AgentflowTurnExecutorTests : IDisposable
                 TestContext.Current.CancellationToken,
                 projectId,
                 "context-1",
-                Guid.CreateVersion7()
+                Guid.CreateVersion7(),
+                resultOnly: true
             )
         )
         {
             messages.Add(message);
         }
 
-        Assert.Single(
+        var flowResult = Assert.Single(
             messages,
             message =>
                 message.AdditionalProperties?.TryGetValue("type", out var type) == true
                 && string.Equals(type?.ToString(), "result", StringComparison.Ordinal)
         );
+        Assert.False(flowResult.AdditionalProperties?.ContainsKey(AgentExecutionStatusMessage.ExecutionIdKey) == true);
         var call = Assert.Single(summaryService.Calls);
         Assert.Equal(modelProviderId, call.ModelProviderId);
         Assert.Equal(projectId, call.ProjectId);
         Assert.Equal("context-1", call.ContextId);
         Assert.Equal("Keep it short.", call.CustomInstructions);
         Assert.Equal(["done"], call.Messages.Select(message => message.Text));
+    }
+
+    [Theory]
+    [InlineData("result", false, true)]
+    [InlineData("result", true, false)]
+    [InlineData("assistant", false, false)]
+    public void FlowResultOnlyOutputMessage_OnlyKeepsFlowResult(string messageType, bool hasExecutionId, bool expected)
+    {
+        var properties = new AdditionalPropertiesDictionary { ["type"] = messageType };
+        if (hasExecutionId)
+            properties[AgentExecutionStatusMessage.ExecutionIdKey] = Guid.CreateVersion7().ToString("D");
+        var message = new AgwMessage(
+            Guid.CreateVersion7().ToString("D"),
+            Agw.Shared.Constants.DefaultAgentAuthor,
+            AiRole.Assistant,
+            [new AgwTextContent { Content = "result" }],
+            properties
+        );
+
+        Assert.Equal(expected, AgentflowTurnExecutor.IsFlowResultOnlyOutputMessage(message));
     }
 
     [Theory]
@@ -1021,6 +1058,100 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         {
             Assert.Empty(summaryService.Calls);
         }
+    }
+
+    [Fact]
+    public async Task ExecuteStreamingAsync_ResultOnly_DoesNotPublishHiddenUpstreamNodeInput()
+    {
+        var firstAgentId = Guid.CreateVersion7();
+        var secondAgentId = Guid.CreateVersion7();
+        var projectId = Guid.CreateVersion7();
+        var agentflow = new Agentflow
+        {
+            CreateBy = "tester",
+            Id = Guid.CreateVersion7(),
+            Name = "result-only-input-flow",
+        };
+        var nodes = new[]
+        {
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
+                NodeId = "first",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = firstAgentId,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
+                NodeId = "second",
+                Kind = AgentflowNodeKind.Agent,
+                RelateId = secondAgentId,
+            },
+            new AgentflowNode
+            {
+                AgentflowId = agentflow.Id,
+                NodeId = "output",
+                Kind = AgentflowNodeKind.Output,
+            },
+        };
+        var edges = new[]
+        {
+            new AgentflowEdge
+            {
+                AgentflowId = agentflow.Id,
+                EdgeId = "first-second",
+                SourceNodeId = "first",
+                TargetNodeId = "second",
+            },
+            new AgentflowEdge
+            {
+                AgentflowId = agentflow.Id,
+                EdgeId = "second-output",
+                SourceNodeId = "second",
+                TargetNodeId = "output",
+            },
+        };
+        var service = CreateTestHost(
+            NullLogger<AgentflowCheckpointSupport>.Instance,
+            new TestRepository<Agentflow>([agentflow], item => item.Id),
+            new TestRepository<AgentflowNode>(nodes, item => (item.AgentflowId, item.NodeId)),
+            new TestRepository<AgentflowEdge>(edges, item => (item.AgentflowId, item.EdgeId)),
+            new StubAgentRuntimeFactory(_ => new TrackingAIAgent(), Guid.CreateVersion7()),
+            new StubProviderSessionState(),
+            new RecordingSummaryService()
+        );
+        var messages = new List<AgwMessage>();
+
+        await foreach (
+            var message in service.ExecuteStreamingAsync(
+                agentflow.Id,
+                "workflow input",
+                TestContext.Current.CancellationToken,
+                projectId,
+                resultOnly: true
+            )
+        )
+        {
+            messages.Add(message);
+        }
+
+        Assert.Contains(
+            messages,
+            message =>
+                message.Contents.OfType<AgwTextContent>().Any(content => content.Content == "summary")
+                && message.AdditionalProperties?.TryGetValue(
+                    ConversationHistoryMetadata.AgentflowInputKey,
+                    out var value
+                ) == true
+                && string.Equals(value?.ToString(), bool.TrueString, StringComparison.OrdinalIgnoreCase)
+        );
+        Assert.DoesNotContain(
+            messages,
+            message =>
+                message.Contents.OfType<AgwTextContent>().Any(content => content.Content == "done")
+                && message.AdditionalProperties?.ContainsKey(ConversationHistoryMetadata.AgentflowInputKey) == true
+        );
     }
 
     [Fact]
@@ -1155,6 +1286,121 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         Assert.Equal(agentflowId.ToString("D"), text.AdditionalProperties["targetId"]);
     }
 
+    [Fact]
+    public async Task Workflow_WaitHandleApproval_InvokesAgentWithSameCallId()
+    {
+        var flow = new Agentflow { Id = Guid.CreateVersion7(), Name = "execution-wait" };
+        var callId = $"agw_execution_wait:{Guid.CreateVersion7():N}";
+        var agent = new ApprovalRequestAgent(AgentExecutionNodeAgent.WaitTool, callId);
+        var compiler = new AgentflowWorkflowCompiler(NullLogger<AgentflowWorkflowCompiler>.Instance);
+        var compilation = compiler.Compile(
+            flow,
+            1,
+            [
+                new AgentflowNode { NodeId = "agent", Kind = AgentflowNodeKind.Agent },
+                new AgentflowNode { NodeId = "output", Kind = AgentflowNodeKind.Output },
+            ],
+            [
+                new AgentflowEdge
+                {
+                    EdgeId = "agent-output",
+                    SourceNodeId = "agent",
+                    TargetNodeId = "output",
+                },
+            ],
+            [],
+            new Dictionary<string, AIAgent> { ["agent"] = agent }
+        );
+        Assert.NotNull(compilation);
+        var token = TestContext.Current.CancellationToken;
+        await using var run = await InProcessExecution.RunStreamingAsync(
+            compilation.Workflow,
+            new List<ChatMessage> { new(ChatRole.User, "run") },
+            cancellationToken: token
+        );
+        await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
+        var requests = new List<string>();
+        var output = new List<string>();
+        await foreach (var evt in run.WatchStreamAsync(token))
+        {
+            Assert.IsNotType<WorkflowErrorEvent>(evt);
+            if (evt is RequestInfoEvent request)
+            {
+                Assert.True(request.Request.TryGetDataAs<ToolApprovalRequestContent>(out var approval));
+                requests.Add(approval!.ToolCall.CallId);
+                await run.SendResponseAsync(request.Request.CreateResponse(approval.CreateResponse(approved: true)));
+            }
+            if (evt is WorkflowOutputEvent { Data: IEnumerable<ChatMessage> messages })
+                output.AddRange(messages.Select(message => message.Text));
+        }
+        Assert.Equal([callId], requests);
+        Assert.Equal(2, agent.RunCount);
+        Assert.Contains("once", output);
+    }
+
+    [Fact]
+    public async Task NestedWorkflow_HumanGate_PreservesOriginAndContinuesWithTheSelectedChoice()
+    {
+        var port = RequestPort.Create<List<ChatMessage>, List<ChatMessage>>("choose").BindAsExecutor();
+        var check = RequestPort.Create<List<ChatMessage>, List<ChatMessage>>("check").BindAsExecutor();
+        var child = new WorkflowBuilder(port).AddEdge(port, check).WithOutputFrom(check).Build();
+        var nested = new AgentflowNodeScopedAgent(
+            child.AsAIAgent(executionEnvironment: InProcessExecution.Lockstep, includeWorkflowOutputsInResponse: true),
+            "child",
+            "Child",
+            instructions: null,
+            sessionScope: null,
+            isWorkflow: true
+        ).BindAsExecutor(new AIAgentHostOptions());
+        var middle = new WorkflowBuilder(nested).WithOutputFrom(nested).Build();
+        var outer = new AgentflowNodeScopedAgent(
+            middle.AsAIAgent(executionEnvironment: InProcessExecution.Lockstep, includeWorkflowOutputsInResponse: true),
+            "parent",
+            "Parent",
+            instructions: null,
+            sessionScope: null,
+            isWorkflow: true
+        ).BindAsExecutor(new AIAgentHostOptions());
+        var workflow = new WorkflowBuilder(outer).WithOutputFrom(outer).Build();
+
+        var token = TestContext.Current.CancellationToken;
+        await using var run = await InProcessExecution.RunStreamingAsync(
+            workflow,
+            new List<ChatMessage> { new(ChatRole.User, "choose an option") },
+            cancellationToken: token
+        );
+        await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
+        var requests = new List<AgentflowRequestOrigin>();
+        await foreach (var evt in run.WatchStreamAsync(token))
+        {
+            Assert.IsNotType<WorkflowErrorEvent>(evt);
+            if (evt is RequestInfoEvent request)
+            {
+                Assert.True(request.Request.TryGetDataAs<FunctionCallContent>(out var call));
+                var origin = Assert.IsType<AgentflowRequestOrigin>(AgentflowRequestOrigin.Read(call));
+                requests.Add(origin);
+                var messages = AgentflowRequestOrigin.GetPayload<List<ChatMessage>>(call);
+                if (origin.PortId == "choose")
+                {
+                    Assert.Equal("choose an option", Assert.Single(messages).Text);
+                    messages = [.. messages, new(ChatRole.Assistant, "selected")];
+                }
+                else
+                {
+                    Assert.Equal("selected", messages.Last().Text);
+                }
+                await run.SendResponseAsync(
+                    request.Request.CreateResponse(new FunctionResultContent(call.CallId, messages))
+                );
+            }
+        }
+
+        Assert.Equal(
+            [new AgentflowRequestOrigin("parent/child/choose", "choose"), new("parent/child/check", "check")],
+            requests
+        );
+    }
+
     private static string GateOptions(string? prompt = null) =>
         AgentflowDefinitionJson.WriteOptions(new HumanGateOptions(prompt, [new("choice-1", "Approve")], true));
 
@@ -1177,10 +1423,36 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         bool captureMessageContent = true
     )
     {
+        if (agentRuntimeFactory is StubAgentRuntimeFactory stubAgentRuntimeFactory)
+        {
+            stubAgentRuntimeFactory.SetSummaryService(summaryService);
+            stubAgentRuntimeFactory.SetProviderSessionState(providerSessionState);
+        }
+
         foreach (var node in nodeRepository.Queryable.Where(node => node.AgentflowRevision == 0))
             node.AgentflowRevision = AgentflowTurnTestHost.FirstRevision.RootRevision;
         foreach (var edge in edgeRepository.Queryable.Where(edge => edge.AgentflowRevision == 0))
             edge.AgentflowRevision = AgentflowTurnTestHost.FirstRevision.RootRevision;
+
+        var executionServices = new ServiceCollection();
+        executionServices.AddLogging();
+        var dataRoot = Path.Combine(Directory.GetCurrentDirectory(), ".scratch", "agentflow-tests");
+        executionServices.AddSingleton(AgwDataPaths.Resolve(dataRoot, Directory.GetCurrentDirectory()));
+        executionServices.AddFiles(new ConfigurationBuilder().Build());
+        executionServices.AddSingleton<IAgentsDbContext>(AgentflowNodeModeDatabase.Context);
+        executionServices.AddScoped<IAgentflowNodeModeRequestStore, AgentflowNodeModeRequestStore>();
+        executionServices.AddScoped<IAgentRuntimeFactory>(_ => agentRuntimeFactory);
+        if (historyStore != null)
+            executionServices.AddSingleton(historyStore);
+        executionServices.AddScoped(_ => new AgentTurnExecutor(
+            historyStore,
+            sessionStateStore,
+            conversationHandoffProvider,
+            Options.Create(new AgwTelemetryOptions { CaptureMessageContent = captureMessageContent }),
+            NullLogger<AgentTurnExecutor>.Instance,
+            agentRuntimeFactory
+        ));
+        var executionServiceProvider = executionServices.BuildServiceProvider();
 
         var runtimeFactory = new AgentflowRuntimeFactory(
             new TestAgentflowDefinitionReader(agentflowRepository, nodeRepository, edgeRepository, memberRepository),
@@ -1192,7 +1464,8 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             NullLogger<AgentflowWorkflowCompiler>.Instance,
             sessionStateStore,
             conversationHistoryWriter,
-            conversationHandoffProvider
+            conversationHandoffProvider,
+            services: executionServiceProvider.GetRequiredService<IServiceScopeFactory>()
         );
         var executor = new AgentflowTurnExecutor(
             runtimeFactory,
@@ -1403,12 +1676,19 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         private readonly Guid _agentId;
         private readonly Func<Guid, AIAgent?>? _agentFactory;
         private readonly Guid? _summaryModelProviderId;
+        private IAgentTurnSummaryService? _summaryService;
+        private IProviderSessionState? _providerSessionState;
 
         public IReadOnlyDictionary<string, string>? LastEnvironmentVariables { get; private set; }
 
         public Guid LastConversationId { get; private set; }
 
         public List<TrackingAIAgent> CreatedAgents { get; } = [];
+
+        public void SetSummaryService(IAgentTurnSummaryService summaryService) => _summaryService = summaryService;
+
+        public void SetProviderSessionState(IProviderSessionState providerSessionState) =>
+            _providerSessionState = providerSessionState;
 
         public StubAgentRuntimeFactory(Guid agentId, Guid? summaryModelProviderId = null)
         {
@@ -1425,43 +1705,68 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         public Agw.Agents.Contracts.Execution.AgwPermissionMode? LastPermissionMode { get; private set; }
 
         public Task<bool> IsRuntimeCurrentAsync(AgentRuntime runtime, CancellationToken cancellationToken = default) =>
-            throw new NotImplementedException();
+            Task.FromResult(!runtime.IsDisposed);
 
-        public Task<AgentflowNodeAgent?> CreateAgentflowNodeAgentAsync(
-            Guid agentId,
-            Guid? projectId,
-            Guid conversationId,
-            IReadOnlyDictionary<string, string>? environmentVariables,
-            bool deferHumanInteractions,
-            CancellationToken cancellationToken = default,
-            Agw.Agents.Contracts.Execution.AgwPermissionMode? permissionMode = null,
-            IReadOnlyList<Agw.Extensions.Contracts.ExtensionExecutionPin>? extensionPins = null,
-            Agw.Agents.Execution.Agents.Composition.ExtensionCapabilitySnapshot? acceptedExtensionCapabilities = null,
-            IReadOnlyList<Guid>? extensionIds = null
-        )
-        {
-            LastPermissionMode = permissionMode;
-            LastConversationId = conversationId;
-            LastEnvironmentVariables = environmentVariables;
-            AIAgent? agent = _agentFactory?.Invoke(agentId) ?? (agentId == _agentId ? new TrackingAIAgent() : null);
-            if (agent is TrackingAIAgent trackingAgent)
-            {
-                CreatedAgents.Add(trackingAgent);
-            }
+        public Task<Microsoft.Agents.AI.AIAgent?> CreateMagenticManagerAgentAsync(
+            Guid modelProviderId,
+            string? instructions,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-            return Task.FromResult(
-                agent == null
-                    ? null
-                    : new AgentflowNodeAgent(agent, EngineKind.Maf) { SummaryModelProviderId = _summaryModelProviderId }
-            );
-        }
-
-        public Task<AgentRuntime?> CreateRuntimeAsync(
+        public async Task<AgentRuntime?> CreateRuntimeAsync(
             Guid agentId,
             AgentExecutionTask task,
             ExecutionSettings settings,
-            CancellationToken cancellationToken = default
-        ) => throw new NotImplementedException();
+            CancellationToken cancellationToken = default,
+            AgentflowNodeSessionKey? nodeSessionKey = null
+        )
+        {
+            LastPermissionMode = settings.PermissionMode;
+            LastConversationId = task.ProjectConversationId;
+            LastEnvironmentVariables = settings.EnvironmentVariables;
+            AIAgent? agent = _agentFactory?.Invoke(agentId) ?? (agentId == _agentId ? new TrackingAIAgent() : null);
+            if (agent == null)
+                return null;
+            if (agent is TrackingAIAgent trackingAgent)
+                CreatedAgents.Add(trackingAgent);
+
+            var session = await agent.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+            var contextId = ContextIdUtil.ResolveContextId(task.ContextId);
+            var historyProjectId = ProjectDefaults.GetDefaultProjectIdentifier(task.ProjectId);
+            var providerSessionState =
+                _providerSessionState
+                ?? throw new InvalidOperationException("Provider session state was not assigned.");
+            if (nodeSessionKey == null)
+                providerSessionState.InitializeSessionState(session, contextId, historyProjectId);
+            else
+                providerSessionState.InitializeSessionState(
+                    session,
+                    contextId,
+                    historyProjectId,
+                    nodeSessionKey.HistoryScope,
+                    nodeSessionKey.NodeName
+                );
+            var sessionScope = new AgentSessionStateScope(
+                task.ProjectConversationId,
+                task.ProjectId,
+                ContextIdUtil.ResolveContextId(task.ContextId),
+                agentId,
+                nodeSessionKey?.SessionKey
+            );
+            return new AgentRuntime(
+                NullLogger<AgentRuntime>.Instance,
+                agent,
+                session,
+                task.ProjectId,
+                task.ContextId,
+                sessionStateScope: sessionScope,
+                agentType: AgentType.System,
+                enableSummary: _summaryModelProviderId.HasValue,
+                summaryModelProviderId: _summaryModelProviderId,
+                summaryService: _summaryService,
+                engineKind: EngineKind.Maf
+            );
+        }
 
         public Task SetModeAsync(AgentRuntime runtime, string mode, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
@@ -1518,7 +1823,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         }
     }
 
-    private sealed class ApprovalRequestAgent : AIAgent
+    private sealed class ApprovalRequestAgent(string toolName = "run_shell", string callId = "call-1") : AIAgent
     {
         public int RunCount { get; private set; }
 
@@ -1585,7 +1890,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
                 [
                     new ToolApprovalRequestContent(
                         "approval-1",
-                        new FunctionCallContent("call-1", "run_shell", new Dictionary<string, object?>())
+                        new FunctionCallContent(callId, toolName, new Dictionary<string, object?>())
                     ),
                 ],
             };

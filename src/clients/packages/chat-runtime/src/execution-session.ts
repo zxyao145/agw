@@ -1,4 +1,5 @@
 import type {
+  AgentflowNodePermissionMode,
   ConversationSubscription,
   ConversationSubscriptionRequest,
   HumanResponseCommandInput,
@@ -38,6 +39,7 @@ import {
   isUserTurnMessage,
   parseAgentflowNodeSnapshot,
   scopeStreamingMessage,
+  updateNodePermissionModes,
   type AgentMode,
   type ExecutionHubMethod,
   type ExecutionStatusEvent,
@@ -49,6 +51,7 @@ import {
 import {
   getAgentflowCheckpointMessage,
   getPendingInteraction,
+  getSecretQuestionNames,
   type AgentflowCheckpointAvailability,
   type PendingInteraction,
 } from "@agw/chat-core";
@@ -149,6 +152,7 @@ export type ExecutionSetting = {
   conversationId: string;
   environmentVariables?: Record<string, string> | null;
   permissionMode?: PermissionMode;
+  nodePermissionModes?: AgentflowNodePermissionMode[] | null;
   resultOnly?: boolean;
 };
 
@@ -189,6 +193,7 @@ export type ExecutionSteerRequest = {
   conversationId: string;
   turnId: string;
   steerId: string;
+  executionId?: string;
   input: ExecutionUserInput;
 };
 
@@ -284,6 +289,8 @@ export class ExecutionSession {
   /** 当前用户轮次的稳定渲染作用域，确保实时 Tool Call/Result 可跨 UI 重附着配对。 */
   private activeStreamingScopeId: string | null = null;
   private readonly turnFinishedWaiters = new Set<() => void>();
+  private readonly interactionRequests = new Map<string, PendingInteraction>();
+  private readonly seenInteractionIds = new Set<string>();
   /** 重连后必须先恢复的服务端执行设置。 */
   private setting: ExecutionSetting | null = null;
   private activeTurnId: string | null = null;
@@ -497,8 +504,12 @@ export class ExecutionSession {
     }
   }
 
-  public async setMode(agentId: string, mode: AgentMode): Promise<void> {
-    await this.dispatch(buildSetModeCommand(agentId, mode));
+  public async setMode(
+    agentId: string,
+    mode: AgentMode,
+    target?: { nodePath?: string; agentflowId?: string; agentflowRevision?: number },
+  ): Promise<void> {
+    await this.dispatch(buildSetModeCommand(agentId, mode, target));
   }
 
   public async setPermissionMode(permissionMode: PermissionMode): Promise<void> {
@@ -506,6 +517,29 @@ export class ExecutionSession {
     if (previousSetting) this.setting = { ...previousSetting, permissionMode };
     try {
       await this.dispatch(buildSetPermissionModeCommand(permissionMode));
+    } catch (error) {
+      this.setting = previousSetting;
+      throw error;
+    }
+  }
+
+  public async setNodePermissionMode(
+    target: Pick<AgentflowNodePermissionMode, "agentflowId" | "nodePath" | "agentId">,
+    permissionMode: PermissionMode | null,
+  ): Promise<void> {
+    const previousSetting = this.setting;
+    if (previousSetting) {
+      this.setting = {
+        ...previousSetting,
+        nodePermissionModes: updateNodePermissionModes(
+          previousSetting.nodePermissionModes,
+          target,
+          permissionMode,
+        ),
+      };
+    }
+    try {
+      await this.dispatch(buildSetPermissionModeCommand(permissionMode, target));
     } catch (error) {
       this.setting = previousSetting;
       throw error;
@@ -536,12 +570,14 @@ export class ExecutionSession {
   }
 
   public async submitHumanResponse(args: HumanResponseCommandInput): Promise<void> {
-    await this.dispatch(
-      buildHumanResponseCommand({
-        turnId: args.turnId ?? this.activeTurnId ?? undefined,
-        response: args.response,
-      }),
-    );
+    const command = buildHumanResponseCommand({
+      turnId: args.turnId ?? this.activeTurnId ?? undefined,
+      response: args.response,
+    });
+    const interaction = this.interactionRequests.get(args.response.interactionId);
+    const observerCommand = redactHumanResponseCommand(command, interaction);
+    await this.dispatch(command, observerCommand);
+    this.interactionRequests.delete(args.response.interactionId);
   }
 
   /** 立即执行当前重连次数；失败后继续等待下一次，耗尽后可重新开始一轮。 */
@@ -588,10 +624,10 @@ export class ExecutionSession {
     }
   }
 
-  private async dispatch(command: unknown): Promise<void> {
+  private async dispatch(command: unknown, observerCommand: unknown = command): Promise<void> {
     try {
       await this.ensureConnected();
-      await this.invoke("DispatchCommand", command);
+      await this.invokeWithObserverArgs("DispatchCommand", [command], [observerCommand]);
     } catch (error) {
       const normalized = error instanceof Error ? error : new Error(String(error));
       this.handlers.onError?.(normalized);
@@ -604,7 +640,15 @@ export class ExecutionSession {
    * Invokes a hub method, reporting it to the observer before sending and after it ends; an exception the observer throws fails the call.
    */
   private async invoke<T>(method: ExecutionHubMethod, ...args: unknown[]): Promise<T> {
-    const complete = this.observer?.request(method, args);
+    return this.invokeWithObserverArgs(method, args, args);
+  }
+
+  private async invokeWithObserverArgs<T>(
+    method: ExecutionHubMethod,
+    args: readonly unknown[],
+    observerArgs: readonly unknown[],
+  ): Promise<T> {
+    const complete = this.observer?.request(method, observerArgs);
     let value: T;
     try {
       value = await this.connection.invoke<T>(method, ...args);
@@ -851,6 +895,10 @@ export class ExecutionSession {
     if (this.disposed) return result;
     const lifecycleChanged = lifecycleRevision !== this.lifecycleRevision;
     if (!lifecycleChanged) this.applySubscriptionResult(result);
+    const pendingInteractionIds = new Set(result.pendingInteractionIds);
+    for (const interactionId of this.interactionRequests.keys()) {
+      if (!pendingInteractionIds.has(interactionId)) this.interactionRequests.delete(interactionId);
+    }
     this.handlers.onInteractionsSynced?.(result);
     return result;
   }
@@ -889,17 +937,35 @@ export class ExecutionSession {
   private receiveMessage(message: AiMessage): void {
     const position = getTurnPosition(message);
     const superseded = isSupersededTurnMessage(message);
-    const trackedPosition = superseded ? null : position;
+    const interaction = getPendingInteraction(message);
+    const interactionId = interaction?.interactionId;
+    const interactionSeen =
+      interactionId !== undefined && this.seenInteractionIds.has(interactionId);
+    let trackedPosition = superseded ? null : position;
     if (trackedPosition) {
       if (
         trackedPosition.turnId === this.activeTurnId &&
         this.streamCursor !== null &&
         trackedPosition.turnSequence <= Number(this.streamCursor)
       ) {
+        if (!interaction || interactionSeen) return;
+        trackedPosition = null;
+      }
+      if (
+        trackedPosition &&
+        this.pendingPosition &&
+        !isSamePosition(this.pendingPosition, trackedPosition)
+      ) {
         return;
       }
-      if (this.pendingPosition && !isSamePosition(this.pendingPosition, trackedPosition)) return;
-      this.beginPosition(trackedPosition);
+      if (trackedPosition) this.beginPosition(trackedPosition);
+    }
+    if (interactionSeen) {
+      if (trackedPosition) {
+        this.pendingPosition = null;
+        this.confirmPosition(trackedPosition);
+      }
+      return;
     }
     const scopedMessage = this.scopeIncomingMessage(message);
     const finished = getTurnFinishedStatus(scopedMessage) !== null;
@@ -910,12 +976,19 @@ export class ExecutionSession {
       this.hasActiveTurn = true;
     }
 
+    if (!this.disposed && interaction) {
+      this.interactionRequests.set(interaction.interactionId, {
+        ...interaction,
+        streamingScopeId: interaction.streamingScopeId ?? this.activeStreamingScopeId ?? undefined,
+      });
+    }
     if (!this.disposed) {
       const status = getExecutionStatus(scopedMessage);
       if (status) this.handlers.onStatus?.(status);
       else this.handlers.onMessage(scopedMessage);
       this.observer?.message(message);
     }
+    if (!this.disposed && interactionId) this.seenInteractionIds.add(interactionId);
     if (trackedPosition) {
       this.pendingPosition = null;
       this.confirmPosition(trackedPosition);
@@ -964,11 +1037,64 @@ export class ExecutionSession {
     this.activeStreamingScopeId = null;
     this.streamCursor = null;
     this.pendingPosition = null;
+    this.interactionRequests.clear();
+    this.seenInteractionIds.clear();
     for (const resolve of this.turnFinishedWaiters) {
       resolve();
     }
     this.turnFinishedWaiters.clear();
   }
+}
+
+function redactHumanResponseCommand(
+  command: ReturnType<typeof buildHumanResponseCommand>,
+  request: PendingInteraction | undefined,
+): ReturnType<typeof buildHumanResponseCommand> {
+  const response = command.response;
+  if (response.kind !== "user-input") return command;
+  if (!request) {
+    return { ...command, response: { ...response, responseData: "******" } };
+  }
+  if (request.kind !== "user-input" || request.inputKind !== "questions") return command;
+  if (!request.questions) {
+    return { ...command, response: { ...response, responseData: "******" } };
+  }
+  const secretQuestions = getSecretQuestionNames(request.questions);
+  if (secretQuestions.length === 0) return command;
+  if (!isRecord(response.responseData) || !isRecord(response.responseData.answers)) {
+    return { ...command, response: { ...response, responseData: "******" } };
+  }
+
+  const answers = { ...response.responseData.answers };
+  const responseData: Record<string, unknown> = { ...response.responseData, answers };
+  for (const question of secretQuestions) {
+    if (Object.hasOwn(answers, question)) answers[question] = "******";
+  }
+  if (Object.hasOwn(responseData, "annotations")) {
+    if (!isRecord(responseData.annotations)) {
+      return { ...command, response: { ...response, responseData: "******" } };
+    }
+    const annotations = { ...responseData.annotations };
+    for (const question of secretQuestions) {
+      if (!Object.hasOwn(annotations, question)) continue;
+      const annotation = annotations[question];
+      if (!isRecord(annotation)) {
+        annotations[question] = "******";
+        continue;
+      }
+      annotations[question] = {
+        ...annotation,
+        ...(Object.hasOwn(annotation, "notes") ? { notes: "******" } : {}),
+        ...(Object.hasOwn(annotation, "preview") ? { preview: "******" } : {}),
+      };
+    }
+    responseData.annotations = annotations;
+  }
+  return { ...command, response: { ...response, responseData } };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isSamePosition(left: TurnPosition, right: TurnPosition): boolean {

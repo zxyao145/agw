@@ -65,6 +65,8 @@ public sealed record AgentflowNodeExecution(
     string ProviderScopeId
 )
 {
+    public Guid ExecutionId { get; init; }
+
     public string? NodePath { get; init; }
 }
 

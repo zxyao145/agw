@@ -1,4 +1,9 @@
-import type { AgentMode, ExecutionMessage, PermissionStatus } from "@agw/execution-types";
+import type {
+  AgentMode,
+  ExecutionMessage,
+  PermissionMode,
+  PermissionStatus,
+} from "@agw/execution-types";
 import { getMessageTextContent } from "./message";
 import { getPermissionStatus } from "./permissions";
 import { getAgentMode, isPositiveSafeInteger, readNonEmptyString } from "./protocol";
@@ -14,12 +19,27 @@ export type AgentflowNodeStatusEvent = {
   activeMemberId?: string;
 };
 
+export type AgentExecutionStatusEvent = {
+  type: "agent-execution-status";
+  executionId: string;
+  nodeId: string;
+  nodePath: string;
+  nodeName: string;
+  activationIndex: number;
+  agentId: string;
+  status: AgentflowNodeStatus;
+  steerable: boolean;
+  permissionMode: PermissionMode | null;
+  interactionIds: string[];
+};
+
 export type AgentflowNodeSnapshotEvent = {
   type: "agentflow-node-snapshot";
   turnId: string;
   agentflowId: string;
   agentflowRevision: number;
   statuses: AgentflowNodeStatusEvent[];
+  executions?: AgentExecutionStatusEvent[];
   todo?: AgentflowTodoSnapshot;
 };
 
@@ -52,11 +72,60 @@ export type AgentflowTodoEvent = {
 
 export type ExecutionStatusEvent =
   | AgentflowNodeStatusEvent
+  | AgentExecutionStatusEvent
   | AgentflowNodeSnapshotEvent
   | AgentflowTodoEvent
   | ({ type: "permission-status" } & PermissionStatus)
-  | { type: "mode-status"; agentId: string; mode: AgentMode }
+  | { type: "mode-status"; agentId: string; mode: AgentMode; nodePath?: string; pending?: boolean }
   | { type: "mode-change-failed"; agentId: string; mode: string; message: string | null };
+
+function readAgentExecutionStatus(properties: Record<string, unknown>): AgentExecutionStatusEvent {
+  const executionId = readNonEmptyString(properties.executionId);
+  const nodeId = readNonEmptyString(properties.nodeId);
+  const nodePath = readNonEmptyString(properties.nodePath);
+  const nodeName = readNonEmptyString(properties.nodeName);
+  const agentId = readNonEmptyString(properties.agentId);
+  const { activationIndex, status, steerable, permissionMode, interactionIds } = properties;
+  if (
+    executionId === null ||
+    nodeId === null ||
+    nodePath === null ||
+    nodeName === null ||
+    agentId === null ||
+    typeof activationIndex !== "number" ||
+    !Number.isSafeInteger(activationIndex) ||
+    activationIndex < 0 ||
+    (status !== "running" &&
+      status !== "waiting" &&
+      status !== "completed" &&
+      status !== "failed") ||
+    typeof steerable !== "boolean" ||
+    (permissionMode !== null && !isPermissionMode(permissionMode)) ||
+    !Array.isArray(interactionIds) ||
+    !interactionIds.every(
+      (interactionId) => typeof interactionId === "string" && interactionId.length > 0,
+    )
+  ) {
+    throw new TypeError("Invalid agent-execution-status message.");
+  }
+  return {
+    type: "agent-execution-status",
+    executionId,
+    nodeId,
+    nodePath,
+    nodeName,
+    activationIndex,
+    agentId,
+    status,
+    steerable,
+    permissionMode,
+    interactionIds: [...interactionIds],
+  };
+}
+
+function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === "fullAccess" || value === "alwaysAsk" || value === "allowSameArguments";
+}
 
 function readAgentflowNodeStatus({
   nodeId: nodeIdValue,
@@ -170,7 +239,7 @@ export function parseAgentflowNodeSnapshot(value: unknown): AgentflowNodeSnapsho
   const properties = value as Record<string, unknown>;
   const turnId = readNonEmptyString(properties.turnId);
   const agentflowId = readNonEmptyString(properties.agentflowId);
-  const { agentflowRevision, statuses } = properties;
+  const { agentflowRevision, statuses, executions } = properties;
   if (
     turnId === null ||
     agentflowId === null ||
@@ -196,8 +265,35 @@ export function parseAgentflowNodeSnapshot(value: unknown): AgentflowNodeSnapsho
       }
       return readAgentflowNodeStatus(properties);
     }),
+    ...(executions === undefined
+      ? {}
+      : {
+          executions: (() => {
+            if (!Array.isArray(executions)) {
+              throw new TypeError("Invalid Agentflow execution snapshot.");
+            }
+            return executions.map((entry: unknown) => {
+              if (entry === null || typeof entry !== "object") {
+                throw new TypeError("Invalid Agentflow execution snapshot entry.");
+              }
+              const execution = entry as Record<string, unknown>;
+              if (execution.type !== undefined && execution.type !== "agent-execution-status") {
+                throw new TypeError("Invalid Agentflow execution snapshot entry.");
+              }
+              return readAgentExecutionStatus(execution);
+            });
+          })(),
+        }),
     ...(properties.todo === undefined ? {} : { todo: readAgentflowTodoSnapshot(properties.todo) }),
   };
+}
+
+export function parseAgentExecutionStatus(
+  message: ExecutionMessage,
+): AgentExecutionStatusEvent | null {
+  const properties = message.additionalProperties;
+  if (properties?.type !== "agent-execution-status") return null;
+  return readAgentExecutionStatus(properties);
 }
 
 /** 读取状态消息；对话消息返回 null。Reads a status message; conversation messages give null. */
@@ -208,15 +304,28 @@ export function getExecutionStatus(message: ExecutionMessage): ExecutionStatusEv
       return readAgentflowTodoEvent(properties);
     case "agentflow-node-status":
       return readAgentflowNodeStatus(properties);
+    case "agent-execution-status":
+      return parseAgentExecutionStatus(message);
     case "permission-status": {
       const status = getPermissionStatus(message);
       return status ? { type: "permission-status", ...status } : null;
     }
     case "mode-status": {
       const mode = getAgentMode(message);
-      return mode && typeof properties.agentId === "string"
-        ? { type: "mode-status", agentId: properties.agentId, mode }
-        : null;
+      if (!mode || typeof properties.agentId !== "string") return null;
+      if (properties.nodePath != null && readNonEmptyString(properties.nodePath) === null) {
+        throw new TypeError("Invalid mode-status node path.");
+      }
+      if (properties.pending != null && typeof properties.pending !== "boolean") {
+        throw new TypeError("Invalid mode-status pending state.");
+      }
+      return {
+        type: "mode-status",
+        agentId: properties.agentId,
+        mode,
+        ...(typeof properties.nodePath === "string" ? { nodePath: properties.nodePath } : {}),
+        ...(typeof properties.pending === "boolean" ? { pending: properties.pending } : {}),
+      };
     }
     case "mode-change-failed":
       return typeof properties.agentId === "string" && typeof properties.mode === "string"

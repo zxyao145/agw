@@ -267,7 +267,7 @@ public sealed class AgentflowBehavior
                 choicesByNode[node.NodeId] = ValidateHumanGateChoices(node, nodeOptions, problems);
             }
 
-            ValidateBlockNode(node, membersByNode, problems);
+            ValidateBlockNode(node, membersByNode, nodeOptions, problems);
         }
 
         return choicesByNode;
@@ -324,6 +324,7 @@ public sealed class AgentflowBehavior
     private static void ValidateBlockNode(
         AgentflowNode node,
         IReadOnlyDictionary<string, AgentflowBlockMember[]> membersByNode,
+        IReadOnlyDictionary<string, AgentflowNodeOptions> nodeOptions,
         ICollection<AgentflowProblem> problems
     )
     {
@@ -347,12 +348,18 @@ public sealed class AgentflowBehavior
             );
         }
 
-        if (node.Kind == AgentflowNodeKind.MagenticBlock && members.Count(member => member.IsManager) != 1)
+        var managerModelProviderId = nodeOptions.GetValueOrDefault(node.NodeId) is MagenticBlockOptions magenticOptions
+            ? magenticOptions.ManagerModelProviderId
+            : null;
+        if (
+            node.Kind == AgentflowNodeKind.MagenticBlock
+            && (!managerModelProviderId.HasValue || managerModelProviderId == Guid.Empty)
+        )
         {
             problems.Add(
                 new AgentflowProblem(
                     "block-manager-invalid",
-                    $"{NodeName(node)} needs exactly one manager.",
+                    $"{NodeName(node)} needs a manager model.",
                     node.NodeId,
                     null
                 )

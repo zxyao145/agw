@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Agentflows.Context;
 using Microsoft.Agents.AI.Workflows;
 
 namespace Agw.Agents.Execution.Agentflows.Workflows.Builders;
@@ -17,7 +18,11 @@ internal static class ConcurrentBlockBuilder
 
         var workflow = AgentWorkflowBuilder.BuildConcurrent(
             participants.Select(participant => participant.Agent),
-            responses => responses.SelectMany(messages => messages).ToList()
+            responses =>
+                responses
+                    .SelectMany(messages => messages)
+                    .Where(message => !AgentExecutionNodeAgent.IsWaitMessage(message))
+                    .ToList()
         );
         return AgentflowBlockBuildSupport.BindWorkflow(context, workflow);
     }

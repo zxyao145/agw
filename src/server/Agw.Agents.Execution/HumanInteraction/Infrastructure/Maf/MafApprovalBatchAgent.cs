@@ -258,6 +258,7 @@ internal sealed class MafApprovalBatchAgent : DelegatingAIAgent
         foreach (var approval in requests)
         {
             var request = MafApprovalAdapter.CreateRequest(
+                ExecutionScope.Required.ExecutionId,
                 approval,
                 scopeId,
                 source.NodeName ?? Name,
@@ -307,14 +308,18 @@ internal sealed class MafApprovalBatchAgent : DelegatingAIAgent
     private MafApprovalBatchState CreateBatch(List<MafApprovalBatchItem> items)
     {
         var scope = ExecutionScope.Required;
-        var nodeId = HumanInteractionToolMetadata.CurrentSource(_interactions).NodeId!;
+        var source = HumanInteractionToolMetadata.CurrentSource(_interactions);
+        var nodeId = source.NodeId!;
+        var scopeId = source.ProviderScopeId ?? nodeId;
         return new MafApprovalBatchState
         {
             BatchId = InteractionIdentity.ForBatch(
-                nodeId,
+                scope.ExecutionId,
+                scopeId,
                 items.Where(item => item.RequiresHuman).Select(item => item.Request.RequestId)
             ),
             TurnId = scope.Context.TurnId,
+            ExecutionId = scope.ExecutionId,
             NodeId = nodeId,
             ActivationIndex = scope.Context.Node?.ActivationIndex ?? 0,
             StepIndex = scope.StepIndex,

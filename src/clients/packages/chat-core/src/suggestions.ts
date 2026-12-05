@@ -39,6 +39,27 @@ export type FileSuggestionSearch = (keyword: string) => Promise<SuggestionItem[]
 
 export type AgentSuggestionsResponse = components["schemas"]["AgentSuggestionsResponse"];
 
+export type AgentSuggestionQueryParams = {
+  projectId?: string;
+  agentId: string;
+  nodeName?: string;
+  nodePath?: string;
+};
+
+export type AgentSuggestionReceiver =
+  | { kind: "agent" }
+  | { kind: "steer"; agentId: string }
+  | {
+      kind: "turn-input";
+      agentNodes: readonly {
+        agentId: string;
+        nodeName: string;
+        nodePath: string;
+        receivesTurnInput: boolean;
+      }[];
+    }
+  | { kind: "reply" };
+
 export const IGNORED_COMMANDS = [
   "/add-dir",
   "/agents",
@@ -98,14 +119,33 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 };
 
 export function getAgentSuggestionQueryParams(
-  projectId: string | null,
-  target: (Pick<ChatTargetOption, "id" | "type"> & Partial<Pick<ChatTargetOption, "label">>) | null,
-): { projectId?: string; agentId: string } | null {
-  if (!target || target.type !== "agent") {
-    return null;
-  }
+  target: (Pick<ChatTargetOption, "id" | "type"> & { projectId: string | null }) | null,
+  receiver: AgentSuggestionReceiver,
+): AgentSuggestionQueryParams[] {
+  if (!target) return [];
+  const build = (
+    agentId: string,
+    node?: Pick<AgentSuggestionQueryParams, "nodeName" | "nodePath">,
+  ): AgentSuggestionQueryParams => ({
+    ...(target.projectId ? { projectId: target.projectId } : {}),
+    agentId,
+    ...(node?.nodeName === undefined ? {} : { nodeName: node.nodeName }),
+    ...(node?.nodePath === undefined ? {} : { nodePath: node.nodePath }),
+  });
 
-  return projectId ? { projectId, agentId: target.id } : { agentId: target.id };
+  switch (receiver.kind) {
+    case "agent":
+    case "reply":
+      return target.type === "agent" ? [build(target.id)] : [];
+    case "steer":
+      return target.type === "agentflow" ? [build(receiver.agentId)] : [];
+    case "turn-input":
+      return target.type === "agentflow"
+        ? receiver.agentNodes
+            .filter((node) => node.receivesTurnInput)
+            .map((node) => build(node.agentId, node))
+        : [];
+  }
 }
 
 export function toCommandSource(

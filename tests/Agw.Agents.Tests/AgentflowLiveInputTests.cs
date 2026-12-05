@@ -45,7 +45,7 @@ public partial class AgentflowTurnExecutorTests
                 sink,
                 timeout.Token
             );
-            Assert.Equal(DurableExecutionSegmentStatus.Completed, result.Status);
+            Assert.True(result.Status == DurableExecutionSegmentStatus.Completed, result.ErrorMessage);
             messages = sink.Messages;
         }
         else
@@ -136,24 +136,30 @@ public partial class AgentflowTurnExecutorTests
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var messages = new List<AgwMessage>();
+        Task? releaseAfterStart = null;
 
         // Act: no second-node response can exist until the client sees and releases its input.
         await foreach (var message in fixture.Service.ExecuteStreamingAsync(fixture.Flow.Id, "input", timeout.Token))
         {
             messages.Add(message);
-            if (IsLiveNodeInput(message))
-            {
-                await waiting.Started.Task.WaitAsync(timeout.Token);
-                if (cancel)
-                    timeout.Cancel();
-                else
-                    waiting.Release.TrySetResult();
-            }
+            if (releaseAfterStart == null && IsLiveNodeInput(message))
+                releaseAfterStart = ReleaseDownstreamAsync();
         }
 
         // Assert
         Assert.Single(messages, IsLiveNodeInput);
+        Assert.NotNull(releaseAfterStart);
+        await releaseAfterStart;
         Assert.Equal(!cancel, messages.Any(message => MessageShape(message) == "downstream"));
+
+        async Task ReleaseDownstreamAsync()
+        {
+            await waiting.Started.Task.WaitAsync(timeout.Token);
+            if (cancel)
+                await timeout.CancelAsync();
+            else
+                waiting.Release.TrySetResult();
+        }
     }
 
     private sealed class WaitingForInputAgent : DelegatingAIAgent

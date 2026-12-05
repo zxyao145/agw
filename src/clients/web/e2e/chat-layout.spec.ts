@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { conversationId, mockChatApi, projectId } from "./chat-api";
+import { standaloneHostTest } from "./standalone-host";
 
 // 聊天区域、对话列与输入框区域在页面中的实际位置。The rendered boxes of the chat area, the Chat column and the composer area.
 async function chatBoxes(page: Page) {
@@ -35,34 +36,35 @@ test("a conversation with messages keeps the composer at the bottom", async ({ p
   );
 });
 
-test("a completed Agentflow conversation lists its nodes below Token usage and hides Todo", async ({
-  page,
-}, testInfo) => {
-  const isMobile = testInfo.project.name === "mobile-chromium";
-  if (!isMobile) await page.setViewportSize({ width: 1728, height: 900 });
-  await mockChatApi(page, { withAgentflow: true });
-  await page.goto(`/chat/?projectId=${projectId}&conversationId=${conversationId}`);
-  const card = page.getByLabel("Agentflow nodes");
-  await expect(card.locator("ol > li")).toHaveCount(40);
-  if (isMobile) {
-    await expect(card).toBeHidden();
-    return;
-  }
+standaloneHostTest(
+  "a completed Agentflow conversation lists its nodes below Token usage and hides Todo",
+  async ({ page, standaloneHost: _standaloneHost }, testInfo) => {
+    const isMobile = testInfo.project.name === "mobile-chromium";
+    if (!isMobile) await page.setViewportSize({ width: 1728, height: 900 });
+    await mockChatApi(page, { withAgentflow: true });
+    await page.goto(`/chat/?projectId=${projectId}&conversationId=${conversationId}`);
+    const card = page.getByLabel("Agentflow nodes");
+    await expect(card.locator("ol > li")).toHaveCount(40);
+    if (isMobile) {
+      await expect(card).toBeHidden();
+      return;
+    }
 
-  await expect(card).toBeVisible();
-  await expect(card.locator("ol > li").first()).toHaveText("Input");
-  const tokenUsage = page.getByText("Token usage", { exact: true }).locator("..");
-  await expect(page.getByText("Body with")).toBeVisible();
-  await expect(page.getByLabel("Current turn todos")).toHaveCount(0);
-  const [tokenBox, cardBox] = await Promise.all([tokenUsage.boundingBox(), card.boundingBox()]);
-  if (!tokenBox || !cardBox) throw new Error("The conversation sidebar is not rendered.");
-  expect(cardBox.y).toBeGreaterThanOrEqual(tokenBox.y + tokenBox.height);
+    await expect(card).toBeVisible();
+    await expect(card.locator("ol > li").first()).toHaveText("Input");
+    const tokenUsage = page.getByText("Token usage", { exact: true }).locator("..");
+    await expect(page.getByText("Body with")).toBeVisible();
+    await expect(page.getByLabel("Current turn todos")).toHaveCount(0);
+    const [tokenBox, cardBox] = await Promise.all([tokenUsage.boundingBox(), card.boundingBox()]);
+    if (!tokenBox || !cardBox) throw new Error("The conversation sidebar is not rendered.");
+    expect(cardBox.y).toBeGreaterThanOrEqual(tokenBox.y + tokenBox.height);
 
-  const list = card.locator("ol").locator("..");
-  const { clientHeight, scrollHeight } = await list.evaluate((element) => ({
-    clientHeight: element.clientHeight,
-    scrollHeight: element.scrollHeight,
-  }));
-  expect(clientHeight).toBeLessThanOrEqual(448);
-  expect(scrollHeight).toBeGreaterThan(clientHeight);
-});
+    const list = card.locator("ol").locator("..");
+    const { clientHeight, scrollHeight } = await list.evaluate((element) => ({
+      clientHeight: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    }));
+    expect(clientHeight).toBeLessThanOrEqual(448);
+    expect(scrollHeight).toBeGreaterThan(clientHeight);
+  },
+);

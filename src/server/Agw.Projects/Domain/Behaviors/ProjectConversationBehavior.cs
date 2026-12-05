@@ -1,3 +1,4 @@
+using Agw.Projects.Domain.ValueObjects;
 using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
@@ -174,10 +175,11 @@ public sealed class ProjectConversationBehavior
         string externalAgentName,
         string providerSessionId,
         string user,
-        DateTimeOffset now
+        DateTimeOffset now,
+        string agentflowNodeId = ""
     )
     {
-        var group = GetBindingGroup(agentId, externalAgentName);
+        var group = GetBindingGroup(agentId, externalAgentName, agentflowNodeId);
         var active = group.SingleOrDefault(binding => binding.IsActive);
         if (active != null && string.Equals(active.ProviderSessionId, providerSessionId, StringComparison.Ordinal))
         {
@@ -202,10 +204,11 @@ public sealed class ProjectConversationBehavior
         string externalAgentName,
         string providerSessionId,
         string user,
-        DateTimeOffset now
+        DateTimeOffset now,
+        string agentflowNodeId = ""
     )
     {
-        var group = GetBindingGroup(agentId, externalAgentName);
+        var group = GetBindingGroup(agentId, externalAgentName, agentflowNodeId);
         if (group.Any(binding => binding.IsActive))
         {
             throw new AgwException(
@@ -223,6 +226,7 @@ public sealed class ProjectConversationBehavior
             AgentId = agentId,
             ExternalAgentName = externalAgentName,
             ProviderSessionId = providerSessionId,
+            AgentflowNodeId = agentflowNodeId,
             IsActive = true,
             CreateBy = _conversation.CreateBy ?? user,
             CreateTime = now,
@@ -249,10 +253,176 @@ public sealed class ProjectConversationBehavior
         return true;
     }
 
-    private List<ProjectConversationBinding> GetBindingGroup(Guid agentId, string externalAgentName) =>
+    internal IReadOnlyList<ProviderSessionTurnState> AppendProviderTurn(
+        Guid agentId,
+        string externalAgentName,
+        string agentflowNodeId,
+        IReadOnlyList<ProviderSessionTurnState> turns,
+        string providerTurnId,
+        Guid executionId,
+        string user,
+        DateTimeOffset now
+    )
+    {
+        if (string.IsNullOrWhiteSpace(providerTurnId) || executionId == Guid.Empty)
+            throw new AgwException(ErrorCodes.InvalidParam, "Provider turn identity is required.");
+
+        var binding = GetActiveBinding(agentId, externalAgentName, agentflowNodeId);
+        if (binding == null)
+            throw new AgwException(ErrorCodes.ResourceNotFound, "Active provider session binding not found.");
+
+        var existing = turns.SingleOrDefault(turn =>
+            string.Equals(turn.ProviderTurnId, providerTurnId, StringComparison.Ordinal)
+        );
+        if (existing != null)
+        {
+            if (existing.ExecutionId != executionId)
+                throw new AgwException(
+                    ErrorCodes.ConversationSessionConflict,
+                    "The provider turn belongs to another execution."
+                );
+            return turns;
+        }
+
+        binding.UpdateBy = user;
+        binding.UpdateTime = now;
+        return turns.Append(new ProviderSessionTurnState(providerTurnId, executionId)).ToArray();
+    }
+
+    internal IReadOnlyList<ProviderSessionTurnState> RebindProviderSession(
+        Guid agentId,
+        string externalAgentName,
+        string agentflowNodeId,
+        string providerSessionId,
+        IReadOnlyList<ProviderSessionTurnState> turns,
+        int keepTurnCount,
+        string user,
+        DateTimeOffset now
+    )
+    {
+        if (string.IsNullOrWhiteSpace(providerSessionId) || keepTurnCount < 0)
+            throw new AgwException(ErrorCodes.InvalidParam, "Provider session and turn count are required.");
+
+        var group = GetBindingGroup(agentId, externalAgentName, agentflowNodeId);
+        var active =
+            group.SingleOrDefault(binding => binding.IsActive)
+            ?? throw new AgwException(ErrorCodes.ResourceNotFound, "Active provider session binding not found.");
+        if (keepTurnCount > turns.Count)
+            throw new AgwException(ErrorCodes.InvalidParam, "The provider session does not contain that many turns.");
+
+        var retainedTurns = turns.Take(keepTurnCount).ToArray();
+        if (string.Equals(active.ProviderSessionId, providerSessionId, StringComparison.Ordinal))
+        {
+            if (retainedTurns.Length != turns.Count)
+            {
+                active.UpdateBy = user;
+                active.UpdateTime = now;
+            }
+            return retainedTurns;
+        }
+
+        EnsureProviderSessionUnused(group, providerSessionId);
+        Archive(active, user, now);
+        _conversation.Bindings.Add(
+            new ProjectConversationBinding
+            {
+                ProjectConversationId = _conversation.Id,
+                AgentId = agentId,
+                ExternalAgentName = externalAgentName,
+                ProviderSessionId = providerSessionId,
+                AgentflowNodeId = agentflowNodeId,
+                IsActive = true,
+                CreateBy = _conversation.CreateBy ?? user,
+                CreateTime = now,
+            }
+        );
+        return retainedTurns;
+    }
+
+    internal IReadOnlyList<ProviderSessionTurnState> RebindProviderSessionForCheckpoint(
+        Guid agentId,
+        string agentflowNodeId,
+        string expectedProviderSessionId,
+        string providerSessionId,
+        IReadOnlyList<ProviderSessionTurnState> turns,
+        int keepTurnCount,
+        string user,
+        DateTimeOffset now
+    )
+    {
+        if (
+            agentId == Guid.Empty
+            || string.IsNullOrWhiteSpace(agentflowNodeId)
+            || string.IsNullOrWhiteSpace(expectedProviderSessionId)
+            || string.IsNullOrWhiteSpace(providerSessionId)
+            || keepTurnCount < 0
+        )
+            throw new AgwException(ErrorCodes.InvalidParam, "Provider session rebind data is invalid.");
+
+        var active = GetActiveProviderSessionBinding(agentId, agentflowNodeId);
+        if (!string.Equals(active.ProviderSessionId, expectedProviderSessionId, StringComparison.Ordinal))
+            throw new AgwException(
+                ErrorCodes.ConversationSessionConflict,
+                "The active provider session changed before the checkpoint branch was committed."
+            );
+
+        if (keepTurnCount > turns.Count)
+            throw new AgwException(
+                ErrorCodes.ConversationSessionConflict,
+                "The provider session no longer contains the requested checkpoint prefix."
+            );
+
+        return RebindProviderSession(
+            agentId,
+            active.ExternalAgentName,
+            agentflowNodeId,
+            providerSessionId,
+            turns,
+            keepTurnCount,
+            user,
+            now
+        );
+    }
+
+    internal ProjectConversationBinding GetActiveProviderSessionBinding(Guid agentId, string agentflowNodeId)
+    {
+        var activeBindings = _conversation
+            .Bindings.Where(binding =>
+                binding.AgentId == agentId
+                && string.Equals(binding.AgentflowNodeId, agentflowNodeId, StringComparison.Ordinal)
+                && binding.IsActive
+            )
+            .ToArray();
+        if (activeBindings.Length != 1)
+            throw new AgwException(
+                ErrorCodes.ConversationSessionConflict,
+                "The active provider session changed before the checkpoint branch was committed."
+            );
+
+        return activeBindings[0];
+    }
+
+    internal ProjectConversationBinding? GetActiveProviderSessionBinding(
+        Guid agentId,
+        string externalAgentName,
+        string agentflowNodeId
+    ) => GetActiveBinding(agentId, externalAgentName, agentflowNodeId);
+
+    private ProjectConversationBinding? GetActiveBinding(
+        Guid agentId,
+        string externalAgentName,
+        string agentflowNodeId
+    ) => GetBindingGroup(agentId, externalAgentName, agentflowNodeId).SingleOrDefault(binding => binding.IsActive);
+
+    private List<ProjectConversationBinding> GetBindingGroup(
+        Guid agentId,
+        string externalAgentName,
+        string agentflowNodeId
+    ) =>
         _conversation
             .Bindings.Where(binding =>
                 binding.AgentId == agentId
+                && string.Equals(binding.AgentflowNodeId, agentflowNodeId, StringComparison.Ordinal)
                 && string.Equals(binding.ExternalAgentName, externalAgentName, StringComparison.Ordinal)
             )
             .ToList();

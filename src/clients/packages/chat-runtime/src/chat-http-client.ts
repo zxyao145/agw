@@ -8,6 +8,7 @@ import {
   type AgwApiClient,
   type AiMessage,
   type ApiResponse,
+  type components,
 } from "@agw/api";
 import type { AgentSuggestionsResponse } from "@agw/chat-core";
 import {
@@ -21,6 +22,7 @@ import {
   type ChatHttpRequest,
   type ChatScope,
 } from "@agw/execution-core";
+import type { AgentMode } from "@agw/execution-core";
 import {
   clearProjectConversationRecords,
   getConversationTurnInputs,
@@ -63,6 +65,15 @@ export type ExecutionInputCapabilities = NonNullable<
   ApiResponse<"/api/agents/input-capabilities", "get">
 >;
 
+export type AgentflowNodePermissionCapability =
+  components["schemas"]["AgentflowNodePermissionCapability"];
+
+export type ExecutionPermissionCapabilities = NonNullable<
+  ApiResponse<"/api/agents/permission-capabilities", "get">
+>;
+
+export type AgentflowNodeModeSelection = { nodePath: string; mode: AgentMode };
+
 const STEER_UNSUPPORTED_BY_SERVER_REASON = "This server does not support steering a running task.";
 
 /** 对话详情接口的路径模板。The path template of the conversation details endpoint. */
@@ -88,6 +99,7 @@ type HttpMethod = ChatHttpRequest["method"];
 type HttpRequestOptions = {
   params?: ChatHttpRequest["params"];
   body?: unknown;
+  signal?: AbortSignal;
 };
 
 /** 一次方法调用中最近一个请求的事件 id 与连接身份；历史消息事件使用它们。The event id and identity of a call's latest request; history message events use them. */
@@ -277,7 +289,7 @@ export class ChatHttpClient {
     target: { type: "agent" | "agentflow"; id: string; agentflowRevision?: number },
     signal?: AbortSignal,
     origin: ChatEventOrigin = CLIENT_ORIGIN,
-  ): Promise<ApiResponse<"/api/agents/permission-capabilities", "get">> {
+  ): Promise<ExecutionPermissionCapabilities | null> {
     return this.createApi(scope, origin).client.apiGet("/api/agents/permission-capabilities", {
       params: {
         query: {
@@ -298,18 +310,40 @@ export class ChatHttpClient {
    */
   public async fetchInputCapabilities(
     scope: ChatScope,
-    target: { type: "agent" | "agentflow"; id: string },
+    target: {
+      type: "agent" | "agentflow";
+      id: string;
+      agentflowRevision?: number;
+      projectId?: string;
+    },
     signal?: AbortSignal,
     origin: ChatEventOrigin = CLIENT_ORIGIN,
   ): Promise<ExecutionInputCapabilities> {
-    const cacheKey = JSON.stringify([this.getConnectionIdentity().baseUrl, target.type, target.id]);
-    const cached = this.inputCapabilities.get(cacheKey);
-    if (cached) return cached;
+    const projectId = target.projectId ?? scope.projectId ?? undefined;
+    const agentflowRevision = target.type === "agentflow" ? target.agentflowRevision : undefined;
+    const baseUrl = this.getConnectionIdentity().baseUrl;
+    const cacheKey = (revision: number | null) =>
+      JSON.stringify([baseUrl, target.type, target.id, revision, projectId ?? null]);
+    const canReadCache = target.type === "agent" || agentflowRevision !== undefined;
+    if (canReadCache) {
+      const cached = this.inputCapabilities.get(cacheKey(agentflowRevision ?? null));
+      if (cached) return cached;
+    }
     let capabilities: ExecutionInputCapabilities;
     try {
       const response = await this.createApi(scope, origin).client.apiGet(
         "/api/agents/input-capabilities",
-        { params: { query: { type: target.type === "agent" ? 0 : 1, id: target.id } }, signal },
+        {
+          params: {
+            query: {
+              type: target.type === "agent" ? 0 : 1,
+              id: target.id,
+              ...(agentflowRevision === undefined ? {} : { agentflowRevision }),
+              ...(projectId === undefined ? {} : { projectId }),
+            },
+          },
+          signal,
+        },
       );
       if (response === null) throw new Error("The input capabilities response was empty.");
       capabilities = response;
@@ -317,8 +351,33 @@ export class ChatHttpClient {
       if (!(error instanceof ApiError) || error.status !== 404) throw error;
       capabilities = { supportsSteer: false, reason: STEER_UNSUPPORTED_BY_SERVER_REASON };
     }
-    this.inputCapabilities.set(cacheKey, capabilities);
+    const responseRevision =
+      typeof capabilities.agentflowRevision === "number" ? capabilities.agentflowRevision : null;
+    this.inputCapabilities.set(cacheKey(responseRevision), capabilities);
     return capabilities;
+  }
+
+  public async getAgentflowNodeModes(
+    scope: ChatScope,
+    agentflowId: string,
+    signal?: AbortSignal,
+    origin: ChatEventOrigin = CLIENT_ORIGIN,
+  ): Promise<AgentflowNodeModeSelection[]> {
+    if (!scope.conversationId)
+      throw new Error("A conversation is required to read Agentflow node modes.");
+    const response = await this.createApi(scope, origin).client.apiGet(
+      "/api/agents/agentflow-node-modes",
+      {
+        params: { query: { conversationId: scope.conversationId, agentflowId } },
+        signal,
+      },
+    );
+    if (response === null) throw new Error("The Agentflow node modes response was empty.");
+    return response.map(({ nodePath, mode }) => {
+      if (mode !== "plan" && mode !== "execute")
+        throw new TypeError("The Agentflow node modes response contains an invalid mode.");
+      return { nodePath, mode };
+    });
   }
 
   public async getAgentSuggestions(

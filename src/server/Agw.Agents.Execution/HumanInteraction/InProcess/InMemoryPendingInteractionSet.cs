@@ -14,12 +14,12 @@ namespace Agw.Agents.Execution.HumanInteraction.InProcess;
 internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
 {
     private readonly Lock _sync = new();
-    private readonly AgwPermissionMode? _permissionMode;
+    private readonly AgwPermissionMode? _restoredPermissionMode;
     private readonly IExecutionMessageSink? _requestOutput;
     private readonly List<string> _order = [];
     private readonly Dictionary<string, PendingInteractionEntry> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource> _answered = new(StringComparer.Ordinal);
-    private int _approvalRounds;
+    private readonly Dictionary<Guid, int> _roundsByExecution = [];
 
     /// <param name="permissionMode">回答规范化使用的 Turn 权限快照。The turn permission snapshot used to normalize answers.</param>
     /// <param name="snapshot">恢复的集合内容。Restored set content.</param>
@@ -30,28 +30,37 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
         IExecutionMessageSink? requestOutput = null
     )
     {
-        _permissionMode = permissionMode;
+        _restoredPermissionMode = permissionMode;
         _requestOutput = requestOutput;
         if (snapshot == null)
             return;
         foreach (var entry in snapshot.Entries)
         {
-            if (!_entries.TryAdd(entry.Identity.InteractionId, entry))
+            var restoredEntry =
+                entry.PermissionMode == null && permissionMode != null
+                    ? entry with
+                    {
+                        PermissionMode = permissionMode,
+                    }
+                    : entry;
+            if (!_entries.TryAdd(restoredEntry.Identity.InteractionId, restoredEntry))
                 throw new AgwException(
                     ErrorCodes.DurableExecutionConflict,
                     "The saved interaction snapshot is invalid."
                 );
-            _order.Add(entry.Identity.InteractionId);
+            _order.Add(restoredEntry.Identity.InteractionId);
         }
-        _approvalRounds = snapshot.ApprovalRounds;
+        foreach (var (executionId, rounds) in snapshot.RoundsByExecution)
+            _roundsByExecution.Add(executionId, rounds);
     }
 
     public override async ValueTask<bool> RegisterBatchAsync(
         InteractionBatch batch,
+        AgwPermissionMode? permissionMode,
         CancellationToken cancellationToken
     )
     {
-        if (!Register(batch, cancellationToken))
+        if (!Register(batch, permissionMode ?? _restoredPermissionMode, cancellationToken))
             return false;
         ExecutionScope.Current?.Telemetry.RecordInteractionsRequested(batch);
         if (_requestOutput != null)
@@ -69,7 +78,11 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
         return true;
     }
 
-    private bool Register(InteractionBatch batch, CancellationToken cancellationToken)
+    private bool Register(
+        InteractionBatch batch,
+        AgwPermissionMode? permissionMode,
+        CancellationToken cancellationToken
+    )
     {
         ArgumentNullException.ThrowIfNull(batch);
         cancellationToken.ThrowIfCancellationRequested();
@@ -83,13 +96,19 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
                     "The interaction identity does not match its request."
                 );
         }
+        var executionId = batch.Items[0].Identity.ExecutionId;
+        if (batch.Items.Any(item => item.Identity.ExecutionId != executionId))
+            throw new AgwException(
+                ErrorCodes.DurableExecutionConflict,
+                "An interaction batch spans multiple executions."
+            );
 
         lock (_sync)
         {
             var registered = _entries.Values.Where(entry => entry.BatchId == batch.BatchId).ToArray();
             if (registered.Length > 0)
             {
-                EnsureSameBatch(registered, batch);
+                EnsureSameBatch(registered, batch, permissionMode);
                 return false;
             }
 
@@ -98,13 +117,14 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
                     ErrorCodes.DurableExecutionConflict,
                     "An interaction was registered in another batch."
                 );
-            if (_approvalRounds >= MaxToolApprovalRounds)
+            var approvalRounds = _roundsByExecution.GetValueOrDefault(executionId);
+            if (approvalRounds >= MaxToolApprovalRounds)
                 throw new AgwException(
                     ErrorCodes.AgentExecutionFailed,
                     $"Tool approval exceeded the limit of {MaxToolApprovalRounds} rounds."
                 );
 
-            _approvalRounds++;
+            _roundsByExecution[executionId] = approvalRounds + 1;
             foreach (var item in batch.Items)
             {
                 var id = item.Identity.InteractionId;
@@ -115,7 +135,8 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
                         item.Identity,
                         item.Request,
                         PendingInteractionStatus.Pending,
-                        Response: null
+                        Response: null,
+                        permissionMode
                     )
                 );
                 _order.Add(id);
@@ -143,7 +164,7 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
             var answered = entry with
             {
                 Status = PendingInteractionStatus.Answered,
-                Response = InteractionRules.ValidateAndNormalize(entry.Request, response, _permissionMode),
+                Response = InteractionRules.ValidateAndNormalize(entry.Request, response, entry.PermissionMode),
             };
             _entries[response.InteractionId] = answered;
             var complete = IsBatchAnswered(entry.BatchId);
@@ -198,7 +219,23 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
     {
         lock (_sync)
         {
-            return new PendingInteractionSnapshot(_order.Select(id => _entries[id]).ToArray(), _approvalRounds);
+            return new PendingInteractionSnapshot(
+                _order.Select(id => _entries[id]).ToArray(),
+                new Dictionary<Guid, int>(_roundsByExecution)
+            );
+        }
+    }
+
+    internal void CancelAll()
+    {
+        lock (_sync)
+        {
+            foreach (var signal in _answered.Values)
+                signal.TrySetCanceled();
+            _answered.Clear();
+            _entries.Clear();
+            _order.Clear();
+            _roundsByExecution.Clear();
         }
     }
 
@@ -217,7 +254,11 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
         return signal;
     }
 
-    private static void EnsureSameBatch(IReadOnlyList<PendingInteractionEntry> registered, InteractionBatch batch)
+    private static void EnsureSameBatch(
+        IReadOnlyList<PendingInteractionEntry> registered,
+        InteractionBatch batch,
+        AgwPermissionMode? permissionMode
+    )
     {
         var requested = batch.Items.ToDictionary(item => item.Identity.InteractionId, StringComparer.Ordinal);
         if (
@@ -225,6 +266,7 @@ internal sealed class InMemoryPendingInteractionSet : PendingInteractionSet
             || registered.Any(entry =>
                 !requested.TryGetValue(entry.Identity.InteractionId, out var item)
                 || item.Identity != entry.Identity
+                || entry.PermissionMode != permissionMode
                 || !JsonNode.DeepEquals(
                     JsonSerializer.SerializeToNode(item.Request),
                     JsonSerializer.SerializeToNode(entry.Request)

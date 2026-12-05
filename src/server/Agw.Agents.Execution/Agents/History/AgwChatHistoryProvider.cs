@@ -420,7 +420,7 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
                     scope.Context.TurnId,
                     scope.StepIndex,
                     TurnCheckpointKind.StepCompleted,
-                    scope.Interactions.Snapshot().ApprovalRounds,
+                    scope.Interactions.GetApprovalRounds(scope.ExecutionId),
                     JsonSerializer.Serialize(session),
                     scope.History.CommittedSequence,
                     []

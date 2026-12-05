@@ -40,7 +40,8 @@ public partial class AgentRuntimeFactory
         Guid agentId,
         AgentExecutionTask task,
         ExecutionSettings settings,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        AgentflowNodeSessionKey? nodeSessionKey = null
     )
     {
         var agent = await _agentAppService.GetAgentForCurrentUserAsync(agentId);
@@ -60,8 +61,20 @@ public partial class AgentRuntimeFactory
                     .ResolveProjectConversationIdAsync(projectId, resolvedContextId, cancellationToken)
                     .ConfigureAwait(false)
                     ?? Guid.Empty;
-        var sessionScope = new AgentSessionStateScope(conversationId, projectId, resolvedContextId, agent.Id);
-        var providerSession = await _providerBindings.ReadStateAsync(agent, task, resolvedContextId, cancellationToken);
+        var sessionScope = new AgentSessionStateScope(
+            conversationId,
+            projectId,
+            resolvedContextId,
+            agent.Id,
+            nodeSessionKey?.SessionKey
+        );
+        var providerSession = await _providerBindings.ReadStateAsync(
+            agent,
+            task,
+            resolvedContextId,
+            cancellationToken,
+            sessionScope.AgentflowNodeId
+        );
         var (providerSessionId, isResume) = ExternalProviderSessionBindings.ResolveExternalProviderSession(
             agent,
             _providerBindings.ResolveProviderSessionId(agent, providerSession),
@@ -75,6 +88,7 @@ public partial class AgentRuntimeFactory
             return null;
         }
 
+        var asksUserQuestions = false;
         var aiAgent = await CreateAiAgentAsync(
             new CreateAiAgentRequest
             {
@@ -87,6 +101,7 @@ public partial class AgentRuntimeFactory
                 ConversationId = conversationId,
                 IsResume = isResume,
                 DeferHumanInteractions = true,
+                ReportQuestionCapability = supported => asksUserQuestions = supported,
                 ExtensionPins = settings.ExtensionPins,
                 ExtensionIds = settings.ExtensionIds,
                 AcceptedExtensionCapabilities = settings.ExtensionCapabilityLease,
@@ -94,6 +109,7 @@ public partial class AgentRuntimeFactory
                     providerSession,
                     UserInfoUtil.RequiredUserId
                 ),
+                OnExternalTurnStartedAsync = _providerBindings.CreateExternalTurnStartedCallback(providerSession),
             },
             cancellationToken
         );
@@ -107,11 +123,17 @@ public partial class AgentRuntimeFactory
             var agentSession = await _sessionStateStore
                 .GetOrCreateAsync(agent, aiAgent, sessionScope, cancellationToken)
                 .ConfigureAwait(false);
-            _providerSessionState.InitializeSessionState(
-                agentSession,
-                resolvedContextId,
-                ProjectDefaults.GetDefaultProjectIdentifier(projectId)
-            );
+            var historyProjectId = ProjectDefaults.GetDefaultProjectIdentifier(projectId);
+            if (nodeSessionKey == null)
+                _providerSessionState.InitializeSessionState(agentSession, resolvedContextId, historyProjectId);
+            else
+                _providerSessionState.InitializeSessionState(
+                    agentSession,
+                    resolvedContextId,
+                    historyProjectId,
+                    nodeSessionKey.HistoryScope,
+                    nodeSessionKey.NodeName
+                );
             MafSessionApprovalState.Apply(agentSession, settings.PermissionMode);
             var summaryModelProviderId = ResolveSummaryModelProviderId(agent);
             return new AgentRuntime(
@@ -135,6 +157,7 @@ public partial class AgentRuntimeFactory
                         ? configurationVersion
                         : null,
                 ProviderSession = providerSession,
+                AsksUserQuestions = asksUserQuestions,
             };
         }
         catch

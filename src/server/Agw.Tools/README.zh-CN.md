@@ -392,6 +392,43 @@ InProcess 保留异步等待 Task；先登记再发布，因此客户端立即�
 
 该命令要求非空且已定义的模式值。活动 turn 中重新发送 `SettingCommand` 会受 settings 的 busy 检查约束，应使用独立的权限命令。共享 `@agw/execution-core` 已提供 `buildSettingCommand`、`buildSetPermissionModeCommand` 和 `buildHumanResponseCommand`。
 
+#### Agentflow 节点权限模式
+
+Agentflow 的 Agent 节点按 `agentflowId`、`nodePath` 与 `agentId` 保存权限选择。节点的下一次执行实例开始时使用该选择；没有节点选择时，实例继承 Turn 权限模式。运行中的实例与它的待回答请求使用启动时的权限快照。
+
+在 `SettingCommand.nodePermissionModes` 中设置初始选择：
+
+```json
+{
+  "type": "SettingCommand",
+  "projectId": "11111111-1111-4111-8111-111111111111",
+  "conversationId": "22222222-2222-4222-8222-222222222222",
+  "permissionMode": "fullAccess",
+  "nodePermissionModes": [
+    {
+      "agentflowId": "33333333-3333-4333-8333-333333333333",
+      "nodePath": "review",
+      "agentId": "44444444-4444-4444-8444-444444444444",
+      "permissionMode": "alwaysAsk"
+    }
+  ]
+}
+```
+
+使用 `SetPermissionModeCommand` 更新一个节点的选择。节点目标的三项身份字段需要一并提供；`permissionMode: null` 清除该节点选择，使节点继承 Turn 权限模式：
+
+```json
+{
+  "type": "SetPermissionModeCommand",
+  "agentflowId": "33333333-3333-4333-8333-333333333333",
+  "nodePath": "review",
+  "agentId": "44444444-4444-4444-8444-444444444444",
+  "permissionMode": "alwaysAsk"
+}
+```
+
+查询 `/api/agents/permission-capabilities?type=1&id={agentflowId}&agentflowRevision={revision}` 时，`agentNodes` 会列出每个 Agent 节点的 `nodePath`、`nodeName`、`agentId`、`supportedPermissionModes`、`supportsNoTools` 与 `reason`。菜单按节点 Agent 支持的模式显示选项。`permission-status` 同时报告 `activeNodePermissionModes` 与 `nextNodePermissionModes`。
+
 审批卡片通过 `AgwMessage` 下发，其中 `additionalProperties.type = "interaction-request"`，类型化请求位于 `additionalProperties.interaction`。收到 `kind: "tool-approval"` 后，携带原始 ID 提交类型化响应：
 
 ```json

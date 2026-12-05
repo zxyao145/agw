@@ -6,6 +6,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Definitions.Persistence;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
@@ -13,10 +14,12 @@ using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Agents.Execution.Agents.Runtime;
+using Agw.Agents.Execution.Agents.Sessions;
 using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Commands;
 using Agw.Agents.Execution.Commands.Exec;
 using Agw.Agents.Execution.Commands.Hitl;
+using Agw.Agents.Execution.Commands.Mode;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Inbound.Connections;
@@ -47,6 +50,7 @@ using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Runtime;
+using Agw.Shared.Tooling;
 using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.Sqlite;
@@ -57,6 +61,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Agw.Agents.Tests;
 
@@ -86,6 +91,7 @@ public class ExecutionConnectionTests
         var factories = new List<DatabaseAgentRuntimeFactory>();
         var kit = new InProcessCoordinatorTestKit();
         var services = new ServiceCollection();
+        services.AddLogging();
         services.AddOptions<ExecutionRuntimeOptions>();
         services.AddDbContext<AgwDbContext>(options => options.UseSqlite(connectionString).AddInterceptors(blocker));
         services.AddScoped<IAgentsDbContext>(sp => sp.GetRequiredService<AgwDbContext>());
@@ -95,6 +101,11 @@ public class ExecutionConnectionTests
         services.AddScoped<IProjectDefaultResolver, ProjectDefaultResolver>();
         services.AddScoped<ExecutionPermissionService>();
         services.AddScoped<IAgentflowRevisionSnapshotReader, AgentflowRevisionSnapshotReader>();
+        services.AddScoped<AgentflowAgentNodeEnumerator>();
+        services.AddScoped<ExecutionInputService>();
+        services.AddScoped<AgentflowNodeModeService>();
+        services.AddScoped<IAgentflowNodeModeRequestStore, AgentflowNodeModeRequestStore>();
+        services.AddSingleton<IOptions<ExecutionProviderOptions>>(Options.Create(new ExecutionProviderOptions()));
         services.AddSingleton<IApplicationLock>(InMemoryApplicationLock.Shared);
         var dataRoot = Path.Combine(
             AppContext.BaseDirectory,
@@ -458,7 +469,8 @@ public class ExecutionConnectionTests
             Guid agentId,
             AgentExecutionTask task,
             ExecutionSettings settings,
-            CancellationToken cancellationToken = default
+            CancellationToken cancellationToken = default,
+            AgentflowNodeSessionKey? nodeSessionKey = null
         )
         {
             _blocker.RuntimeContext = _db;
@@ -478,17 +490,10 @@ public class ExecutionConnectionTests
         public Task<bool> IsRuntimeCurrentAsync(AgentRuntime runtime, CancellationToken cancellationToken = default) =>
             Task.FromResult(!runtime.IsDisposed);
 
-        public Task<AgentflowNodeAgent?> CreateAgentflowNodeAgentAsync(
-            Guid agentId,
-            Guid? projectId,
-            Guid conversationId,
-            IReadOnlyDictionary<string, string>? environmentVariables,
-            bool deferHumanInteractions,
-            CancellationToken cancellationToken = default,
-            AgwPermissionMode? permissionMode = null,
-            IReadOnlyList<Agw.Extensions.Contracts.ExtensionExecutionPin>? extensionPins = null,
-            Agw.Agents.Execution.Agents.Composition.ExtensionCapabilitySnapshot? acceptedExtensionCapabilities = null,
-            IReadOnlyList<Guid>? extensionIds = null
+        public Task<Microsoft.Agents.AI.AIAgent?> CreateMagenticManagerAgentAsync(
+            Guid modelProviderId,
+            string? instructions,
+            CancellationToken cancellationToken = default
         ) => throw new NotSupportedException();
 
         public Task SetModeAsync(AgentRuntime runtime, string mode, CancellationToken cancellationToken = default) =>
@@ -755,10 +760,120 @@ public class ExecutionConnectionTests
         Assert.Null(registry.FindConversation(conversationId, "user-id"));
     }
 
+    [Fact]
+    public async Task SetModeAsync_AgentflowBeforeFirstTurn_SavesRequestForCommandAgentflow()
+    {
+        using var owner = TurnPersistenceTestKit.EnterUser();
+        await using var fixture = await CreateFixtureAsync(includeNodeModeServices: true);
+        await using var connection = fixture.Connection;
+        var token = TestContext.Current.CancellationToken;
+        var task = await fixture.Persistence.SeedConversationAsync();
+        var agent = new Agent
+        {
+            Id = Guid.NewGuid(),
+            Name = "reviewer",
+            Type = AgentType.System,
+            CreateBy = TurnPersistenceTestKit.UserId,
+            Tools = [new ToolBlockValue { Definition = new ModeToolBlockDefinition() }],
+        };
+        var flow = new Agentflow
+        {
+            Id = Guid.NewGuid(),
+            Name = "review-flow",
+            PublishedRevision = 1,
+            LatestRevision = 1,
+            CreateBy = TurnPersistenceTestKit.UserId,
+        };
+        await using (var seed = fixture.Persistence.CreateContext())
+        {
+            seed.Agents.Add(agent);
+            seed.Agentflows.Add(flow);
+            seed.AgentflowRevisions.Add(new AgentflowRevision { AgentflowId = flow.Id, Revision = 1 });
+            seed.AgentflowNodes.Add(
+                new AgentflowNode
+                {
+                    AgentflowId = flow.Id,
+                    AgentflowRevision = 1,
+                    NodeId = "review",
+                    Name = "Review",
+                    Kind = AgentflowNodeKind.Agent,
+                    RelateId = agent.Id,
+                }
+            );
+            await seed.SaveChangesAsync(token);
+        }
+        await fixture.Context.ApplySettingsAsync(
+            TurnPersistenceTestKit.CreateSettings(task.ProjectId, task.ProjectConversationId),
+            token
+        );
+
+        await fixture.Context.SetModeAsync(
+            new SetModeCommand
+            {
+                AgentId = agent.Id,
+                AgentflowId = flow.Id,
+                NodePath = "review",
+                Mode = "plan",
+            },
+            token
+        );
+
+        var request = await fixture.NodeModeContext!.AgentflowNodeModeRequests.SingleAsync(token);
+        var status = Assert.Single(
+            fixture.Sink.Messages.Where(message =>
+                message.AdditionalProperties?["type"]?.ToString() == AgwMessageTypes.ModeStatus
+            )
+        );
+        Assert.Equal(task.ProjectConversationId, request.ProjectConversationId);
+        Assert.Equal(flow.Id, request.AgentflowId);
+        Assert.Equal("review", request.NodePath);
+        Assert.Equal(agent.Id, request.AgentId);
+        Assert.Equal("plan", request.Mode);
+        Assert.Equal("review", status.AdditionalProperties!["nodePath"]);
+        Assert.Equal(flow.Id, status.AdditionalProperties["agentflowId"]);
+        Assert.Equal(true, status.AdditionalProperties["pending"]);
+    }
+
+    [Fact]
+    public async Task SetModeAsync_NodeFieldsPartial_ReturnsInvalidParamWithoutSaving()
+    {
+        using var owner = TurnPersistenceTestKit.EnterUser();
+        await using var fixture = await CreateFixtureAsync(includeNodeModeServices: true);
+        await using var connection = fixture.Connection;
+        var token = TestContext.Current.CancellationToken;
+        var pathOnly = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Context.SetModeAsync(
+                new SetModeCommand
+                {
+                    AgentId = Guid.CreateVersion7(),
+                    NodePath = "review",
+                    Mode = "plan",
+                },
+                token
+            )
+        );
+        var revisionOnly = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Context.SetModeAsync(
+                new SetModeCommand
+                {
+                    AgentId = Guid.CreateVersion7(),
+                    AgentflowRevision = 1,
+                    Mode = "plan",
+                },
+                token
+            )
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, pathOnly.Code);
+        Assert.Equal(ErrorCodes.InvalidParam.Code, revisionOnly.Code);
+        Assert.Empty(fixture.NodeModeContext!.AgentflowNodeModeRequests);
+    }
+
     private static async Task<ConnectionFixture> CreateFixtureAsync(
         bool holdTurnOpen = false,
         bool requestsApproval = false,
-        IExecutionMessageSink? messageSink = null
+        IExecutionMessageSink? messageSink = null,
+        bool includeNodeModeServices = false
     )
     {
         var provider = new ServiceCollection().BuildServiceProvider();
@@ -781,6 +896,26 @@ public class ExecutionConnectionTests
             ContextId = "context",
             CreateTime = TimeProvider.System.GetUtcNow(),
         };
+        AgwDbContext? nodeModeContext = null;
+        AgentflowNodeModeService? nodeModes = null;
+        IAgentflowNodeModeRequestStore? nodeModeRequests = null;
+        if (includeNodeModeServices)
+        {
+            nodeModeContext = persistence.CreateContext();
+            var input = new ExecutionInputService(
+                nodeModeContext,
+                new AgentflowRevisionSnapshotReader(nodeModeContext),
+                new AgentflowAgentNodeEnumerator(nodeModeContext),
+                new FakeProjectRuntimeFacade(),
+                new ProjectDefaultResolver(new ProjectResolver(nodeModeContext, new UserInfoService())),
+                Options.Create(new ExecutionProviderOptions())
+            );
+            nodeModes = new AgentflowNodeModeService(nodeModeContext, input);
+            nodeModeRequests = new AgentflowNodeModeRequestStore(
+                nodeModeContext,
+                NullLogger<AgentflowNodeModeRequestStore>.Instance
+            );
+        }
         var projectTasks = new FakeProjectTaskFacade(task, resolved => persistence.SeedConversationAsync(resolved));
         var context = new ExecutionConnectionContext(
             "user-id",
@@ -796,7 +931,9 @@ public class ExecutionConnectionTests
             kit.CreateFactory(agents.ContextFactory, persistence),
             durableCoordinator: null,
             connectionId: connectionId,
-            conversations: transport.Conversations
+            conversations: transport.Conversations,
+            nodeModes: nodeModes,
+            nodeModeRequests: nodeModeRequests
         );
         var connection = new ExecutionConnection(
             connectionId,
@@ -807,7 +944,7 @@ public class ExecutionConnectionTests
             NullLogger.Instance
         );
         Assert.Equal("user-id", connection.UserId);
-        return new ConnectionFixture(connection, context, kit, agents, sink, persistence, transport);
+        return new ConnectionFixture(connection, context, kit, agents, sink, persistence, transport, nodeModeContext);
     }
 
     /// <summary>
@@ -891,7 +1028,8 @@ public class ExecutionConnectionTests
         TestExecutionAgents Agents,
         RecordingSink Sink,
         TurnPersistenceTestKit Persistence,
-        ConversationTestTransport Transport
+        ConversationTestTransport Transport,
+        AgwDbContext? NodeModeContext
     ) : IAsyncDisposable
     {
         public TestAgentRuntimeFactory Runtimes => Kit.Runtimes;
@@ -904,7 +1042,15 @@ public class ExecutionConnectionTests
             return command;
         }
 
-        public ValueTask DisposeAsync() => Persistence.DisposeAsync();
+        public async ValueTask DisposeAsync()
+        {
+            if (NodeModeContext != null)
+            {
+                await NodeModeContext.DisposeAsync();
+            }
+
+            await Persistence.DisposeAsync();
+        }
     }
 
     private sealed class FakeProjectTaskFacade : IProjectTaskFacade

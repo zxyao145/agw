@@ -185,7 +185,9 @@ async function checkConversationSession(kind: string, strictMode = false) {
       listAgentflowCheckpoints: async () => [],
       resumeCheckpoint: async () => "turn-resumed",
       setMode: async () => undefined,
+      setNodeMode: async () => undefined,
       setPermissionMode: async () => undefined,
+      setNodePermissionMode: async () => undefined,
       interrupt: async () => undefined,
       interruptAndWait: async () => {
         active = false;
@@ -292,6 +294,8 @@ async function checkConversationSession(kind: string, strictMode = false) {
             ? { supportedPermissionModes: ["fullAccess", "alwaysAsk", "allowSameArguments"] }
             : queryData[queryKey[0]],
       }),
+      useQueries: ({ queries }: { queries: Array<{ queryKey: readonly unknown[] }> }) =>
+        queries.map(() => ({ data: undefined, error: null, isPending: false })),
     },
     "next/navigation": { useRouter: () => router, useSearchParams: () => searchParams },
     sonner: { toast: { error: (error: unknown) => errors.push(error) } },

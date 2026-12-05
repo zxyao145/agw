@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { AiMessage } from "@agw/api";
+import { replaceExecutionHub } from "@agw/test-harness";
 import type { ExecutionHubHandlers, ExecutionSession } from "./execution-session";
 import {
   ConversationController,
@@ -295,7 +296,7 @@ test("controller completes parallel gates individually without server re-publica
         },
       },
     });
-  assert.equal(controller.getSnapshot().pendingInteraction?.interactionId, "second");
+  assert.equal(controller.getSnapshot().pendingInteractions.at(-1)?.interactionId, "second");
 
   await controller.submitHumanResponse({
     kind: "workflow-gate",
@@ -303,7 +304,7 @@ test("controller completes parallel gates individually without server re-publica
     approved: true,
     choiceId: "continue",
   });
-  assert.equal(controller.getSnapshot().pendingInteraction?.interactionId, "first");
+  assert.equal(controller.getSnapshot().pendingInteractions.at(-1)?.interactionId, "first");
   await controller.submitHumanResponse({
     kind: "workflow-gate",
     interactionId: "first",
@@ -311,7 +312,7 @@ test("controller completes parallel gates individually without server re-publica
     choiceId: "continue",
   });
 
-  assert.equal(controller.getSnapshot().pendingInteraction, null);
+  assert.deepEqual(controller.getSnapshot().pendingInteractions, []);
   assert.deepEqual(
     submissions,
     ["second", "first"].map((interactionId) => ({
@@ -321,6 +322,49 @@ test("controller completes parallel gates individually without server re-publica
   );
   await controller.dispose();
 });
+
+for (const status of ["failed", "interrupted"] as const) {
+  test(`turn-finished clears a pending tool approval after ${status}`, async (t) => {
+    const hubs = replaceExecutionHub(t);
+    const controller = new ConversationController({
+      adapter: { execution: { baseUrl: "https://agw.test", token: null } },
+      projectId: "project-1",
+      target: { id: "agent-1", type: "agent" },
+      sessionSeed: { revision: 1, conversationId: "conversation-1", messages: [] },
+    });
+    await controller.send("Run the requested operation", []);
+    const turnId = hubs[0]!.commands("ExecCommand")[0]!.turnId as string;
+
+    hubs[0]!.receive({
+      messageId: "approval-request",
+      role: "system",
+      contents: [],
+      additionalProperties: {
+        type: "interaction-request",
+        turnId,
+        interaction: {
+          kind: "tool-approval",
+          interactionId: "approval-1",
+          prompt: "Allow the requested operation?",
+          source: { toolName: "shell", callId: "call-1" },
+          arguments: { command: "list" },
+        },
+      },
+    });
+    assert.equal(controller.getSnapshot().pendingInteractions.at(-1)?.interactionId, "approval-1");
+
+    hubs[0]!.receive({
+      messageId: `turn-finished-${status}`,
+      role: "system",
+      contents: [],
+      additionalProperties: { type: "agw-turn-finished", turnId, status },
+    });
+
+    assert.deepEqual(controller.getSnapshot().pendingInteractions, []);
+    assert.equal(controller.getSnapshot().isExecuting, false);
+    await controller.dispose();
+  });
+}
 
 test("response identity rejects stale kinds and preserves a newer pending interaction", async () => {
   let handlers!: ExecutionHubHandlers;
@@ -392,7 +436,7 @@ test("response identity rejects stale kinds and preserves a newer pending intera
   await pending;
 
   assert.deepEqual(submissions, [{ turnId: "request-turn", response }]);
-  assert.equal(controller.getSnapshot().pendingInteraction?.interactionId, "second");
+  assert.equal(controller.getSnapshot().pendingInteractions.at(-1)?.interactionId, "second");
   await controller.dispose();
 });
 
@@ -447,7 +491,7 @@ test("subscription sync removes answered prompts and keeps prompts from a later 
     throughSequence: 3,
     pendingInteractionIds: [],
   });
-  assert.equal(controller.getSnapshot().pendingInteraction, null);
+  assert.deepEqual(controller.getSnapshot().pendingInteractions, []);
 
   const nextTurn = request("next-turn", "turn-2", 1);
   handlers.onMessage(nextTurn);
@@ -456,7 +500,7 @@ test("subscription sync removes answered prompts and keeps prompts from a later 
     throughSequence: 9,
     pendingInteractionIds: [],
   });
-  assert.equal(controller.getSnapshot().pendingInteraction?.interactionId, "next-turn");
+  assert.equal(controller.getSnapshot().pendingInteractions.at(-1)?.interactionId, "next-turn");
 
   isRunning = false;
   handlers.onInteractionsSynced?.({
@@ -464,7 +508,7 @@ test("subscription sync removes answered prompts and keeps prompts from a later 
     throughSequence: 0,
     pendingInteractionIds: [],
   });
-  assert.equal(controller.getSnapshot().pendingInteraction, null);
+  assert.deepEqual(controller.getSnapshot().pendingInteractions, []);
   await controller.dispose();
 });
 
@@ -561,7 +605,7 @@ test("conversation controller owns raw messages, control state, usage, and rende
       },
     },
   });
-  assert.equal(controller.getSnapshot().pendingInteraction?.interactionId, "request-1");
+  assert.equal(controller.getSnapshot().pendingInteractions.at(-1)?.interactionId, "request-1");
   assert.equal(controller.getSnapshot().items.at(-1)?.type, "human-interaction");
 });
 
@@ -664,7 +708,7 @@ test("selecting Full access preserves the current tool approval and consumes ser
     },
   });
   await controller.setPermissionMode("fullAccess");
-  assert.equal(controller.getSnapshot().pendingInteraction?.interactionId, "tool");
+  assert.equal(controller.getSnapshot().pendingInteractions.at(-1)?.interactionId, "tool");
   assert.equal(controller.getSnapshot().activePermissionMode, "alwaysAsk");
   assert.equal(controller.getSnapshot().permissionMode, "fullAccess");
   assert.equal(controller.getSnapshot().permissionChangePending, true);

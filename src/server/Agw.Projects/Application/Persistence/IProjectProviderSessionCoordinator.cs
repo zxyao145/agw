@@ -35,7 +35,10 @@ public sealed record ProviderSessionSaveTarget(
     int ExpectedGeneration,
     Guid AgentId,
     string ExternalAgentName
-);
+)
+{
+    public string AgentflowNodeId { get; init; } = string.Empty;
+}
 
 public sealed record ProviderSessionArchiveTarget(Guid ProjectId, Guid ConversationId, Guid BindingId);
 

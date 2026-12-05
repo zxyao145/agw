@@ -1,4 +1,5 @@
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Commands.Hitl;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
@@ -154,6 +155,14 @@ internal sealed class DurableExecutionAttachment
             ? _coordinator.SetPermissionModeAsync(turnId, _userId, mode, cancellationToken)
             : Task.CompletedTask;
 
+    public Task SetNodePermissionModeAsync(
+        AgentflowNodePermissionMode selection,
+        CancellationToken cancellationToken
+    ) =>
+        ActiveTurnId is { } turnId
+            ? _coordinator.SetNodePermissionModeAsync(turnId, _userId, selection, cancellationToken)
+            : Task.CompletedTask;
+
     /// <summary>
     /// 提交类型化响应；显式指定未附着的 execution 时必须属于该对话。请求发布统一由已提交的事件负责。
     /// Submits a typed response; an explicit execution that is not attached must belong to the conversation. Requests are published by committed events.
@@ -167,13 +176,14 @@ internal sealed class DurableExecutionAttachment
         Guid steerId,
         AgwUserInput input,
         Guid? conversationId,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Guid? executionId = null
     )
     {
-        if (ActiveTurnId != turnId || conversationId is not { } configuredConversationId)
+        if (conversationId is not { } configuredConversationId)
             throw new AgwException(ErrorCodes.SteerNoActiveTurn);
         await _coordinator
-            .SteerAsync(turnId, _userId, configuredConversationId, steerId, input, cancellationToken)
+            .SteerAsync(turnId, _userId, configuredConversationId, steerId, input, cancellationToken, executionId)
             .ConfigureAwait(false);
     }
 

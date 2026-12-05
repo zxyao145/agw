@@ -8,7 +8,6 @@ using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Turns;
-using Agw.Projects.Application.History;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -180,99 +179,50 @@ public partial class AgentflowTurnExecutorTests
     [Fact]
     public async Task RunAsync_ToolApprovalAnswered_WritesWaitingThenRunningWithInteractionId()
     {
-        await using var history = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
         var fixture = CreateCharacterizationFixture(
             [AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
-            _ => HistoryTestFixture.Record(new ApprovalRequestAgent(), history.CreateProvider(EngineKind.ACP)),
-            providerSessionState: history.SessionState,
-            agentSummaryModelProviderId: Guid.CreateVersion7(),
-            historyStore: history.Store
+            _ => new ApprovalRequestAgent(),
+            agentSummaryModelProviderId: Guid.CreateVersion7()
         );
-        var sink = new InteractionTestSink();
-        var interactionPublished = new TaskCompletionSource<AgwMessage>(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-        sink.OnWrite = (message, _) =>
-        {
-            interactionPublished.TrySetResult(message);
-            return ValueTask.CompletedTask;
-        };
-        var interactions = new InProcessInteractionSession(sink);
-        var messages = new ConcurrentQueue<AgwMessage>();
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        cancellation.CancelAfter(TimeSpan.FromSeconds(5));
-        var execution = Task.Run(async () =>
-        {
-            await foreach (
-                var message in fixture.Service.ExecuteStreamingAsync(
-                    fixture.Flow.Id,
-                    "input",
-                    cancellation.Token,
-                    projectId: history.ProjectId,
-                    contextId: HistoryTestFixture.ContextId,
-                    interactionHandler: interactions,
-                    conversationId: history.ConversationId
-                )
+        var handler = new DelayedApprovalHandler();
+        var messages = await CollectAsync(
+            fixture.Service.ExecuteStreamingAsync(
+                fixture.Flow.Id,
+                "input",
+                TestContext.Current.CancellationToken,
+                interactionHandler: handler
             )
-                messages.Enqueue(message);
-        });
+        );
 
-        try
-        {
-            var requestMessage = await interactionPublished.Task.WaitAsync(cancellation.Token);
-            var request = InteractionTestData.Read(requestMessage);
-            Assert.Equal("node-0", request.Source.NodeId);
-            Assert.Equal("node-0", request.Source.NodePath);
-            Assert.Equal(
-                InteractionIdentity.ForProviderRequest("node-0", request.Source.ProviderRequestId!),
-                request.InteractionId
-            );
-            Assert.DoesNotContain(messages, AgwMessageClassifier.IsResult);
-            Assert.DoesNotContain(
-                messages,
-                message =>
-                    IsMessageType(message.AdditionalProperties, AgwMessageTypes.AgentflowNodeStatus)
-                    && Equals(message.AdditionalProperties![AgwMessageClassifier.NodeIdKey], "node-1")
-            );
-            Assert.True(
-                await interactions.TrySubmitAsync(
-                    InteractionTestData.Decision(request, approved: true),
-                    TestContext.Current.CancellationToken
-                )
-            );
-            await execution.WaitAsync(cancellation.Token);
-
-            Assert.Equal(
-                ["input", "once", "result"],
-                messages.Where(message => message.Contents.Count > 0).Select(MessageShape)
-            );
-            var nodeResult = Assert.Single(messages, AgwMessageClassifier.IsResult);
-            Assert.Equal("node-0", nodeResult.AdditionalProperties![AgwMessageClassifier.NodePathKey]?.ToString());
-            Assert.Contains(
-                await history.ReadAsync(),
-                row =>
-                    row.HistoryScope == $"agentflow:{fixture.Flow.Id:N}:node:node-0"
-                    && row.ToChatMessage()?.Text == "once"
-            );
-            var agentStatuses = messages
-                .Where(message =>
-                    IsMessageType(message.AdditionalProperties, AgwMessageTypes.AgentflowNodeStatus)
-                    && Equals(message.AdditionalProperties!["nodeId"], "node-0")
-                    && message.AdditionalProperties.ContainsKey("interactionId")
-                    && Equals(message.AdditionalProperties["interactionId"], request.InteractionId)
-                )
-                .ToList();
-            Assert.Equal(
-                [AgwAgentflowNodeStatus.Waiting, AgwAgentflowNodeStatus.Running],
-                agentStatuses.Select(message => message.AdditionalProperties!["status"]?.ToString())
-            );
-        }
-        finally
-        {
-            cancellation.Cancel();
-            interactions.CancelAll();
-            await execution;
-        }
+        var request = Assert.IsType<ToolApprovalInteraction>(Assert.Single(handler.Requests));
+        Assert.Equal("node-0", request.Source.NodeId);
+        Assert.Equal("node-0", request.Source.NodePath);
+        Assert.NotNull(request.Source.ExecutionId);
+        Assert.Equal(
+            InteractionIdentity.ForProviderRequest(
+                request.Source.ExecutionId.Value,
+                request.Source.ProviderScopeId ?? request.Source.NodeId!,
+                request.Source.ProviderRequestId!
+            ),
+            request.InteractionId
+        );
+        var statuses = messages
+            .Where(message =>
+                AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentExecutionStatus
+                && message.AdditionalProperties![AgentExecutionStatusMessage.ExecutionIdKey]?.ToString()
+                    == request.Source.ExecutionId.Value.ToString("D")
+                && message.AdditionalProperties[AgentExecutionStatusMessage.InteractionIdsKey]
+                    is IReadOnlyList<string> ids
+                && ids.Contains(request.InteractionId)
+            )
+            .ToArray();
+        Assert.Equal(
+            [AgwAgentflowNodeStatus.Waiting, AgwAgentflowNodeStatus.Running],
+            statuses.Select(message => message.AdditionalProperties![AgwMessageClassifier.StatusKey])
+        );
+        var nodeResult = Assert.Single(messages, AgwMessageClassifier.IsResult);
+        Assert.True(messages.IndexOf(statuses[1]) < messages.IndexOf(nodeResult));
+        Assert.Equal("node-0", nodeResult.AdditionalProperties![AgwMessageClassifier.NodePathKey]?.ToString());
     }
 
     [Fact]
@@ -461,6 +411,7 @@ public partial class AgentflowTurnExecutorTests
 
         Assert.Equal(2, agentActivity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
         Assert.Equal(2, memberActivity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
+        Assert.Equal("block.m1", memberActivity.GetTagItem(AgwTelemetry.Attributes.NodePath));
         Assert.Equal(2, gateActivity.GetTagItem(AgwTelemetry.Attributes.AgentflowRevision));
         Assert.All(
             flowActivities,
@@ -471,7 +422,7 @@ public partial class AgentflowTurnExecutorTests
             }
         );
         AssertNodeAttribution(messages, "agent-output", "agent", "agent");
-        AssertNodeAttribution(messages, "member-output", "block", "block/block.m1", "block");
+        AssertNodeAttribution(messages, "member-output", "block", "block.m1", "block");
         var gateRequest = InteractionTestData.Read(Assert.Single(interactionSink.Messages));
         Assert.Equal("human", gateRequest.Source.NodeId);
         Assert.Equal("human", gateRequest.Source.NodePath);

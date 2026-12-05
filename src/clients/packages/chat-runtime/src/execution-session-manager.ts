@@ -46,6 +46,7 @@ import {
   markTurnMessage,
   scopeStreamingMessage,
   STEER_ERROR_CODES,
+  updateNodePermissionModes,
 } from "@agw/execution-core";
 import { ConversationStatusStore } from "./conversation-status-store";
 import {
@@ -74,6 +75,7 @@ type ExecutionClient = Pick<
   | "resumeCheckpoint"
   | "setMode"
   | "setPermissionMode"
+  | "setNodePermissionMode"
   | "interrupt"
   | "interruptAndWait"
   | "submitHumanResponse"
@@ -96,11 +98,17 @@ export type SubmissionReturnedEvent = {
   error: Error;
 };
 
-/** Hub 明确拒绝了一条 Steer：输入没有进入 Turn，调用方应把文字与附件还给草稿。The Hub explicitly rejected a Steer: the input did not enter the turn, and the caller should give the text and attachments back to the draft. */
-export type SteerRejectedEvent = {
-  submission: ExecutionSubmission;
-  error: Error;
-};
+/** Agentflow Steer 退回输入框或普通 Agent Steer 被拒绝。An Agentflow Steer returns to the composer or a regular Agent Steer is rejected. */
+export type SteerRejectedEvent =
+  | {
+      input: ExecutionSubmission;
+      nodePath: string;
+      nodeName: string;
+    }
+  | {
+      submission: ExecutionSubmission;
+      error: Error;
+    };
 
 export type ManagedExecutionHandlers = ExecutionHubHandlers & {
   onSubmissionStarted?: (event: SubmissionStartedEvent) => void;
@@ -174,7 +182,11 @@ export type ManagedExecutionHandle = {
    * Submits an input: it starts at once when the conversation is idle and the queue can send, otherwise it joins the tail. Invalid input or a pending stop throws, and the caller keeps its draft.
    * With mode steer and a running turn whose turnId is known, the input enters that turn as a Steer and "steering" is returned; every other case behaves as queue.
    */
-  submit(submission: ExecutionSubmission, mode?: SubmissionMode): SubmissionResult;
+  submit(
+    submission: ExecutionSubmission,
+    mode?: SubmissionMode,
+    options?: { executionId: string; nodeName: string; nodePath: string },
+  ): SubmissionResult;
   getQueue(): ExecutionQueueSnapshot;
   updateQueuedItem(itemId: string, text: string): void;
   removeQueuedItem(itemId: string): void;
@@ -191,6 +203,19 @@ export type ManagedExecutionHandle = {
   }): Promise<string>;
   setMode(agentId: string, mode: AgentMode): Promise<void>;
   setPermissionMode(permissionMode: PermissionMode): Promise<void>;
+  setNodeMode(args: {
+    agentflowId: string;
+    nodePath: string;
+    agentId: string;
+    mode: AgentMode;
+    agentflowRevision?: number;
+  }): Promise<void>;
+  setNodePermissionMode(args: {
+    agentflowId: string;
+    nodePath: string;
+    agentId: string;
+    permissionMode: PermissionMode | null;
+  }): Promise<void>;
   interrupt(reason?: string): Promise<void>;
   interruptAndWait(reason?: string): Promise<void>;
   submitHumanResponse(args: HumanResponseCommandInput): Promise<void>;
@@ -328,7 +353,7 @@ export class ExecutionSessionManager {
         }
         return await this.applySetting(attachedEntry, setting);
       },
-      submit: (submission, mode = "queue") => {
+      submit: (submission, mode = "queue", options) => {
         if (this.entries.get(id) !== attachedEntry) {
           throw new Error("Execution session is not available.");
         }
@@ -340,7 +365,7 @@ export class ExecutionSessionManager {
         }
         const steerTurnId = mode === "steer" ? this.getSteerTurnId(attachedEntry) : null;
         if (steerTurnId !== null) {
-          this.startSteer(attachedEntry, submission, steerTurnId);
+          this.startSteer(attachedEntry, submission, steerTurnId, options);
           return "steering";
         }
         const itemId = createUuidV7();
@@ -438,6 +463,12 @@ export class ExecutionSessionManager {
         }
       },
       setMode: (agentId, mode) => attachedEntry.client.setMode(agentId, mode),
+      setNodeMode: ({ agentflowId, nodePath, agentId, mode, agentflowRevision }) =>
+        attachedEntry.client.setMode(agentId, mode, {
+          agentflowId,
+          nodePath,
+          ...(agentflowRevision === undefined ? {} : { agentflowRevision }),
+        }),
       setPermissionMode: async (permissionMode) => {
         await attachedEntry.client.setPermissionMode(permissionMode);
         // 服务端设置随之更新，记录的设置保持一致。The server settings follow, so the recorded settings stay in step.
@@ -446,6 +477,24 @@ export class ExecutionSessionManager {
         }
         if (attachedEntry.requestedSetting) {
           attachedEntry.requestedSetting = { ...attachedEntry.requestedSetting, permissionMode };
+        }
+      },
+      setNodePermissionMode: async ({ agentflowId, nodePath, agentId, permissionMode }) => {
+        const target = { agentflowId, nodePath, agentId };
+        await attachedEntry.client.setNodePermissionMode(target, permissionMode);
+        const update = (setting: ExecutionSetting): ExecutionSetting => ({
+          ...setting,
+          nodePermissionModes: updateNodePermissionModes(
+            setting.nodePermissionModes,
+            target,
+            permissionMode,
+          ),
+        });
+        if (attachedEntry.appliedSetting) {
+          attachedEntry.appliedSetting = update(attachedEntry.appliedSetting);
+        }
+        if (attachedEntry.requestedSetting) {
+          attachedEntry.requestedSetting = update(attachedEntry.requestedSetting);
         }
       },
       interrupt: (reason) => attachedEntry.client.interrupt(reason),
@@ -701,7 +750,7 @@ export class ExecutionSessionManager {
     const steerDelivered = getSteerDelivered(message);
     if (steerDelivered) this.removeSteer(entry, steerDelivered.steerId);
     const steerReturned = getSteerReturned(message);
-    if (steerReturned) this.returnSteerToQueue(entry, steerReturned.steerId);
+    if (steerReturned) this.returnSteer(entry, steerReturned.steerId);
     if (superseded) {
       for (const listener of this.supersededTurnListeners) listener(entry.key);
     }
@@ -828,8 +877,19 @@ export class ExecutionSessionManager {
   }
 
   /** 创建 Steer 记录并发出命令；命令的输入在记录入列之前生成，生成失败时抛给调用方，草稿得以保留。Creates the Steer record and sends the command; the input is built before the record is stored, so a failure throws to the caller and the draft stays. */
-  private startSteer(entry: Entry, submission: ExecutionSubmission, turnId: string): void {
-    const record: SteerRecord = { id: createUuidV7(), turnId, submission, status: "sending" };
+  private startSteer(
+    entry: Entry,
+    submission: ExecutionSubmission,
+    turnId: string,
+    target?: { executionId: string; nodeName: string; nodePath: string },
+  ): void {
+    const record: SteerRecord = {
+      id: createUuidV7(),
+      turnId,
+      submission,
+      ...(target ?? {}),
+      status: "sending",
+    };
     const request = this.buildSteerRequest(entry, record);
     entry.steers.push(record);
     this.emitQueueChange(entry);
@@ -842,6 +902,7 @@ export class ExecutionSessionManager {
       conversationId: entry.key.conversationId,
       turnId: record.turnId,
       steerId: record.id,
+      ...(record.executionId === undefined ? {} : { executionId: record.executionId }),
       input: toExecutionUserInput(message),
     };
   }
@@ -865,16 +926,14 @@ export class ExecutionSessionManager {
     this.emitQueueChange(entry);
   }
 
-  /**
-   * Steer 命令失败：Hub 明确拒绝时，Turn 刚结束（4090036）的输入当作普通 Queue 提交，其他拒绝交还给调用方；连接问题造成的失败结果未知，记录保留，由重连或关闭流程处理。
-   * A failed Steer command: on an explicit Hub rejection, an input whose turn just ended (4090036) is submitted as a plain Queue entry and any other rejection goes back to the caller; a failure from the connection has an unknown outcome, so the record stays for the reconnect or close path.
-   */
+  /** Hub 拒绝后的输入按接收方处理；连接错误保留 Steer 等待重连。After a Hub rejection, input handling follows its receiver; connection errors keep the Steer for reconnect. */
   private handleSteerFailure(entry: Entry, steerId: string, error: Error): void {
     if (!this.isAttached(entry) || !isServerRejection(error)) return;
     const record = entry.steers.find((steer) => steer.id === steerId);
     if (!record) return;
     entry.steers = entry.steers.filter((steer) => steer.id !== steerId);
     if (getHubErrorCode(error) === STEER_ERROR_CODES.noActiveTurn) {
+      if (this.returnNodeSteer(entry, record)) return;
       entry.queue.push({
         ...record.submission,
         id: createUuidV7(),
@@ -895,14 +954,12 @@ export class ExecutionSessionManager {
     this.emitQueueChange(entry);
   }
 
-  /**
-   * 未送达的 Steer 转成队列条目放到队首，使用新的 turnId，不暂停队列；没有记录（例如 stop 已经丢弃）时忽略。
-   * An undelivered Steer becomes a queue entry at the head with a new turnId and does not pause the queue; it is ignored when no record exists, for example after stop dropped it.
-   */
-  private returnSteerToQueue(entry: Entry, steerId: string): void {
+  /** Agentflow Steer 退回输入框，普通 Agent Steer 加回队列。Returns Agentflow Steers to the composer and regular Agent Steers to the queue. */
+  private returnSteer(entry: Entry, steerId: string): void {
     const record = entry.steers.find((steer) => steer.id === steerId);
     if (!record) return;
     entry.steers = entry.steers.filter((steer) => steer.id !== steerId);
+    if (this.returnNodeSteer(entry, record)) return;
     entry.queue.unshift({
       ...record.submission,
       id: createUuidV7(),
@@ -911,6 +968,17 @@ export class ExecutionSessionManager {
       steerReturned: true,
     });
     this.emitQueueChange(entry);
+  }
+
+  private returnNodeSteer(entry: Entry, record: SteerRecord): boolean {
+    if (!record.executionId || !record.nodeName || !record.nodePath) return false;
+    this.emitQueueChange(entry);
+    entry.handler?.onSteerRejected?.({
+      input: record.submission,
+      nodePath: record.nodePath,
+      nodeName: record.nodeName,
+    });
+    return true;
   }
 
   /**

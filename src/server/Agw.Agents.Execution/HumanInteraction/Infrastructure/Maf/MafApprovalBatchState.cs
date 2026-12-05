@@ -12,6 +12,8 @@ internal sealed class MafApprovalBatchState
 
     public required Guid TurnId { get; init; }
 
+    public required Guid ExecutionId { get; init; }
+
     public required string NodeId { get; init; }
 
     public required int ActivationIndex { get; init; }

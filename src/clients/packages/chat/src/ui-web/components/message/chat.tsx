@@ -9,16 +9,19 @@ import {
   type InteractionResponse,
   type TurnPosition,
 } from "@agw/execution-core";
+import { updateNodePermissionModes, type AgentflowNodePermissionMode } from "@agw/execution-core";
 
 import * as React from "react";
-import { useQuery, useQueryClient } from "@agw/components/query";
+import { useQueries, useQuery, useQueryClient } from "@agw/components/query";
 import { toast } from "sonner";
 
 import {
   buildConversationRenderModel,
   EMPTY_AGENTFLOW_NODE_RUN_STATE,
   getAgentflowTodoItems,
+  getSecretQuestionNames,
   getUnloadedWorkSummaryKeys,
+  isReplyRequest,
   prepareConversationHistory,
   updateAutoScrollState,
   type AutoScrollState,
@@ -85,6 +88,7 @@ import { createChatContextPromptBuilder } from "../../../lib/chat/chat-context-p
 import type { ChatImageAttachment } from "../../../lib/chat/image-attachments";
 import { ToolDirectoriesContext } from "./tool-directory";
 import { userInputKey } from "./user-input-navigation";
+import { getAgentflowRevisionForTarget } from "./agentflow-revision";
 
 export interface ChatSessionSeed {
   revision: string | number;
@@ -102,7 +106,10 @@ export type ConversationChangeOptions = {
 };
 
 export interface ChatProps {
-  target: (Pick<ChatTargetOption, "id" | "type"> & { agentflowRevision?: number }) | null;
+  target:
+    | (Pick<ChatTargetOption, "id" | "type"> &
+        Partial<Pick<ChatTargetOption, "label">> & { agentflowRevision?: number })
+    | null;
   agentResultFormats?: readonly import("@agw/chat-core").AgentResultFormat[];
   projectId: string | null;
   directoryId?: string | null;
@@ -259,6 +266,9 @@ export function Chat({
   const [reconnectState, setReconnectState] = React.useState<ExecutionReconnectState | null>(null);
   const [messages, setMessages] = React.useState<AiMessage[]>(initialHistory.messages);
   const messagesRef = React.useRef<AiMessage[]>(initialHistory.messages);
+  const [secretQuestionsByCallId, setSecretQuestionsByCallId] = React.useState<
+    Record<string, string[]>
+  >({});
   const [claudeCommands, setClaudeCommands] = React.useState<string[]>(initialHistory.commands);
   // 新对话在首次配置或发送前分配的草稿 ID；它不代表对话已经保存到服务端。
   // The draft ID a new conversation gets before its first configuration or send; it does not mean the conversation is saved.
@@ -302,31 +312,21 @@ export function Chat({
         signal,
       ),
   });
-  const inputCapabilities = useQuery({
-    queryKey: ["execution-input-capabilities", executionServerId, target?.type, target?.id],
-    enabled: Boolean(target),
-    queryFn: ({ signal }) =>
-      chatHttpClient.fetchInputCapabilities(
-        { serverId: executionServerId, projectId, conversationId: executionConversationId },
-        target!,
-        signal,
-      ),
-  });
-  const steerAvailability: SteerAvailability = inputCapabilities.data
-    ? inputCapabilities.data.supportsSteer
-      ? { supported: true }
-      : {
-          supported: false,
-          reason: inputCapabilities.data.reason ?? "This target does not support steering.",
-        }
-    : {
-        supported: false,
-        reason: inputCapabilities.error
-          ? "Unable to check whether this target supports steering."
-          : "Checking whether this target supports steering...",
-      };
   const [preferredSubmitMode, setPreferredSubmitMode] = useSubmitModePreference();
   const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [undeliveredSteer, setUndeliveredSteer] = React.useState<{
+    nodeName: string;
+    nodePath: string;
+  } | null>(null);
+  const [selectedSteerExecutionId, setSelectedSteerExecutionId] = React.useState<string | null>(
+    null,
+  );
+  const [nodePermissionModes, setNodePermissionModes] = React.useState<
+    AgentflowNodePermissionMode[]
+  >([]);
+  const [nodeModeStates, setNodeModeStates] = React.useState<
+    Record<string, { agentflowId: string; nodePath: string; mode: AgentMode; pending: boolean }>
+  >({});
   const supportedPermissionModes = permissionCapabilities.data?.supportedPermissionModes ?? [];
   const permissionUnavailable = !supportedPermissionModes.includes(permissionMode)
     ? permissionCapabilities.isPending
@@ -346,18 +346,44 @@ export function Chat({
   const [isLoadingOlderMessages, setIsLoadingOlderMessages] = React.useState(false);
   const [isJumpingToTop, setIsJumpingToTop] = React.useState(false);
   const [acceptedConversationId, setAcceptedConversationId] = React.useState<string | null>(null);
-  const [pendingInteraction, setPendingInteractionState] =
-    React.useState<PendingInteraction | null>(null);
-  const pendingInteractionRef = React.useRef<PendingInteraction | null>(null);
-  const pendingInteractionPositionRef = React.useRef<TurnPosition | null>(null);
-  const setPendingInteraction = React.useCallback<
-    React.Dispatch<React.SetStateAction<PendingInteraction | null>>
+  const [pendingInteractions, setPendingInteractionsState] = React.useState<PendingInteraction[]>(
+    [],
+  );
+  const pendingInteractionsRef = React.useRef<PendingInteraction[]>([]);
+  const pendingInteractionPositionsRef = React.useRef(new Map<string, TurnPosition | null>());
+  const setPendingInteractions = React.useCallback<
+    React.Dispatch<React.SetStateAction<PendingInteraction[]>>
   >((next) => {
-    const interaction = typeof next === "function" ? next(pendingInteractionRef.current) : next;
-    pendingInteractionRef.current = interaction;
-    if (interaction === null) pendingInteractionPositionRef.current = null;
-    setPendingInteractionState(interaction);
+    const interactions = typeof next === "function" ? next(pendingInteractionsRef.current) : next;
+    pendingInteractionsRef.current = interactions;
+    setPendingInteractionsState(interactions);
   }, []);
+  const clearPendingInteractions = React.useCallback(() => {
+    pendingInteractionPositionsRef.current.clear();
+    setPendingInteractions([]);
+  }, [setPendingInteractions]);
+  const removePendingInteraction = React.useCallback(
+    (interactionId: string) => {
+      pendingInteractionPositionsRef.current.delete(interactionId);
+      setPendingInteractions((current) =>
+        current.filter((interaction) => interaction.interactionId !== interactionId),
+      );
+    },
+    [setPendingInteractions],
+  );
+  const addPendingInteraction = React.useCallback(
+    (interaction: PendingInteraction, position: TurnPosition | null) => {
+      pendingInteractionPositionsRef.current.set(interaction.interactionId, position);
+      setPendingInteractions((current) => {
+        const existingIndex = current.findIndex(
+          (item) => item.interactionId === interaction.interactionId,
+        );
+        if (existingIndex < 0) return [...current, interaction];
+        return current.map((item, index) => (index === existingIndex ? interaction : item));
+      });
+    },
+    [setPendingInteractions],
+  );
   const [checkpointAvailability, setCheckpointAvailability] = React.useState<
     AgentflowCheckpointAvailability[]
   >([]);
@@ -479,34 +505,10 @@ export function Chat({
     announcedConversationIdRef.current = conversationId;
   }, [conversationId]);
 
-  const suggestionQueryParams = React.useMemo(
-    () => getAgentSuggestionQueryParams(projectId, target),
-    [projectId, target],
-  );
-  const agentSuggestionsQuery = useQuery({
-    queryKey: [
-      "agentSuggestions",
-      suggestionQueryParams?.projectId,
-      suggestionQueryParams?.agentId,
-    ],
-    queryFn: async ({ signal }) => {
-      if (!suggestionQueryParams) {
-        throw new Error("Agent suggestion query requires an agent.");
-      }
+  React.useEffect(() => {
+    setSecretQuestionsByCallId({});
+  }, [executionConversationId]);
 
-      return await chatHttpClient.getAgentSuggestions(
-        { serverId: executionServerId, projectId, conversationId: executionConversationId },
-        suggestionQueryParams,
-        signal,
-      );
-    },
-    enabled: suggestionQueryParams !== null,
-    retry: false,
-  });
-  const commandSource = React.useMemo(
-    () => toCommandSource(agentSuggestionsQuery.data, claudeCommands),
-    [agentSuggestionsQuery.data, claudeCommands],
-  );
   // 选中的对话还没有载入它的历史时仍在加载。A selected conversation whose history has not loaded yet is still loading.
   const needsSessionHistory =
     isLoadingConversation ||
@@ -568,6 +570,213 @@ export function Chat({
   const nodeRun = queueKey
     ? executionSessionManager.getAgentflowNodeRun(queueKey)
     : EMPTY_AGENTFLOW_NODE_RUN_STATE;
+  const steerTargets = React.useMemo(
+    () =>
+      Object.values(nodeRun.agentExecutionById)
+        .filter(
+          (execution) =>
+            (execution.status === "running" || execution.status === "waiting") &&
+            execution.steerable,
+        )
+        .sort((left, right) => right.executionId.localeCompare(left.executionId)),
+    [nodeRun.agentExecutionById],
+  );
+  const defaultSteerTarget =
+    (undeliveredSteer
+      ? steerTargets.find((execution) => execution.nodePath === undeliveredSteer.nodePath)
+      : undefined) ??
+    steerTargets[0] ??
+    null;
+  const selectedSteerTarget =
+    steerTargets.find((execution) => execution.executionId === selectedSteerExecutionId) ??
+    defaultSteerTarget;
+  React.useEffect(() => {
+    if (
+      selectedSteerExecutionId &&
+      !steerTargets.some((execution) => execution.executionId === selectedSteerExecutionId)
+    ) {
+      setSelectedSteerExecutionId(null);
+    }
+  }, [selectedSteerExecutionId, steerTargets]);
+  const capabilityRevision = getAgentflowRevisionForTarget(target, nodeRun);
+  const inputCapabilities = useQuery({
+    queryKey: [
+      "execution-input-capabilities",
+      executionServerId,
+      target?.type,
+      target?.id,
+      capabilityRevision,
+      projectId,
+    ],
+    enabled: Boolean(target),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    queryFn: ({ signal }) =>
+      chatHttpClient.fetchInputCapabilities(
+        { serverId: executionServerId, projectId, conversationId: executionConversationId },
+        {
+          type: target!.type,
+          id: target!.id,
+          agentflowRevision: capabilityRevision,
+          projectId: projectId ?? undefined,
+        },
+        signal,
+      ),
+  });
+  const steerAvailability: SteerAvailability = inputCapabilities.data
+    ? inputCapabilities.data.supportsSteer
+      ? { supported: true }
+      : {
+          supported: false,
+          reason: inputCapabilities.data.reason ?? "This target does not support steering.",
+        }
+    : {
+        supported: false,
+        reason: inputCapabilities.error
+          ? "Unable to check whether this target supports steering."
+          : "Checking whether this target supports steering...",
+      };
+  const effectiveSteerAvailability: SteerAvailability =
+    target?.type === "agentflow" && isExecuting
+      ? steerTargets.length > 0
+        ? { supported: true }
+        : {
+            supported: false,
+            reason: "No running agent accepts input right now.",
+          }
+      : steerAvailability;
+  const agentNodes = React.useMemo(
+    () =>
+      (inputCapabilities.data?.agentNodes ?? []).map((node) => {
+        const permissionNode = permissionCapabilities.data?.agentNodes?.find(
+          (item) => item.nodePath === node.nodePath,
+        );
+        const defaultMode: AgentMode | null =
+          node.defaultMode === "plan" ? "plan" : node.defaultMode === "execute" ? "execute" : null;
+        return {
+          ...node,
+          defaultMode,
+          supportedPermissionModes: permissionNode?.supportedPermissionModes ?? [],
+          reason: permissionNode?.reason,
+        };
+      }),
+    [inputCapabilities.data?.agentNodes, permissionCapabilities.data?.agentNodes],
+  );
+  const replyInteraction = pendingInteractions.find(isReplyRequest);
+  const isReplyPending = replyInteraction !== undefined;
+  const replyAgentId =
+    target?.type === "agent"
+      ? target.id
+      : agentNodes.find((node) => node.nodePath === replyInteraction?.source.nodePath)?.agentId;
+  const suggestionQueryParams = React.useMemo(() => {
+    const suggestionTarget =
+      isReplyPending && replyAgentId
+        ? { id: replyAgentId, type: "agent" as const, projectId }
+        : target
+          ? { id: target.id, type: target.type, projectId }
+          : null;
+    const receiver = isReplyPending
+      ? { kind: "reply" as const }
+      : target?.type === "agentflow" &&
+          isExecuting &&
+          preferredSubmitMode === "steer" &&
+          selectedSteerTarget
+        ? { kind: "steer" as const, agentId: selectedSteerTarget.agentId }
+        : target?.type === "agentflow"
+          ? { kind: "turn-input" as const, agentNodes }
+          : { kind: "agent" as const };
+    return getAgentSuggestionQueryParams(suggestionTarget, receiver);
+  }, [
+    agentNodes,
+    isExecuting,
+    isReplyPending,
+    preferredSubmitMode,
+    projectId,
+    replyAgentId,
+    selectedSteerTarget,
+    target,
+  ]);
+  const suggestionQueries = useQueries({
+    queries: suggestionQueryParams.map((params) => ({
+      queryKey: ["agentSuggestions", executionServerId, params.projectId, params.agentId],
+      queryFn: ({ signal }) =>
+        chatHttpClient.getAgentSuggestions(
+          { serverId: executionServerId, projectId, conversationId: executionConversationId },
+          params,
+          signal,
+        ),
+      retry: false,
+    })),
+  });
+  const suggestionGroups = React.useMemo(
+    () =>
+      suggestionQueryParams.map((params, index) => ({
+        nodeName: params.nodeName,
+        commandSource: toCommandSource(suggestionQueries[index]?.data, claudeCommands),
+      })),
+    [claudeCommands, suggestionQueries, suggestionQueryParams],
+  );
+  const commandSource = suggestionGroups[0]?.commandSource ?? { mode: "unsupported" as const };
+  const currentNodeModes = React.useMemo(
+    () =>
+      target?.type === "agentflow"
+        ? Object.values(nodeModeStates)
+            .filter((mode) => mode.agentflowId === target.id)
+            .map(({ nodePath, mode, pending }) => ({ nodePath, mode, pending }))
+        : [],
+    [nodeModeStates, target],
+  );
+  React.useEffect(() => {
+    if (!projectId || !persistedConversationId || target?.type !== "agentflow") {
+      return;
+    }
+    let cancelled = false;
+    void chatHttpClient
+      .getAgentflowNodeModes(
+        {
+          serverId: executionServerId,
+          projectId,
+          conversationId: persistedConversationId,
+        },
+        target.id,
+      )
+      .then((modes) => {
+        if (cancelled) return;
+        setNodeModeStates((current) => {
+          const next = Object.fromEntries(
+            Object.entries(current).filter(([, mode]) => mode.agentflowId !== target.id),
+          );
+          for (const { nodePath, mode } of modes) {
+            next[`${target.id}:${nodePath}`] = {
+              agentflowId: target.id,
+              nodePath,
+              mode,
+              pending: true,
+            };
+          }
+          return next;
+        });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) toast.error(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [executionServerId, persistedConversationId, projectId, target]);
+  React.useEffect(() => {
+    if (target?.type !== "agentflow" || !inputCapabilities.data) return;
+    setNodePermissionModes((current) =>
+      current.filter((selection) => {
+        if (selection.agentflowId !== target.id) return true;
+        const node = agentNodes.find(
+          (item) => item.nodePath === selection.nodePath && item.agentId === selection.agentId,
+        );
+        return node?.supportedPermissionModes.includes(selection.permissionMode) === true;
+      }),
+    );
+  }, [agentNodes, inputCapabilities.data, target]);
   React.useSyncExternalStore(
     executionSessionManager.subscribeTodoStateChanges,
     executionSessionManager.getTodoStateVersion,
@@ -592,7 +801,7 @@ export function Chat({
         agentResultFormats,
         collapseToolRuns: true,
         historyTurns,
-        pendingInteraction,
+        pendingInteractions,
         checkpointAvailability,
       }),
     [
@@ -600,7 +809,7 @@ export function Chat({
       checkpointAvailability,
       messages,
       historyTurns,
-      pendingInteraction,
+      pendingInteractions,
       agentResultFormats,
       target?.id,
       target?.type,
@@ -696,12 +905,12 @@ export function Chat({
 
     previousTargetKeyRef.current = targetKey;
     detachExecution();
-    setPendingInteraction(null);
+    clearPendingInteractions();
     setCheckpointAvailability([]);
     setClaudeCommands([]);
     confirmedAgentModeRef.current = DEFAULT_AGENT_MODE;
     setAgentMode(DEFAULT_AGENT_MODE);
-  }, [detachExecution, targetKey]);
+  }, [clearPendingInteractions, detachExecution, targetKey]);
 
   React.useEffect(() => {
     const preparedHistory = prepareChatHistory(sessionSeed.messages);
@@ -731,7 +940,7 @@ export function Chat({
     olderMessagesAbortRef.current?.abort();
     olderMessagesAbortRef.current = null;
     detachExecution();
-    setPendingInteraction(null);
+    clearPendingInteractions();
     setCheckpointAvailability([]);
     autoScrollStateRef.current = {
       shouldAutoScroll: true,
@@ -756,7 +965,7 @@ export function Chat({
     isLoadingOlderMessagesRef.current = false;
     pendingPrependAnchorRef.current = null;
     setHydratedSessionRevision(sessionSeed.revision);
-  }, [detachExecution, sessionSeed.revision]);
+  }, [clearPendingInteractions, detachExecution, sessionSeed.revision]);
 
   // 会话或对话变化时载入该对话的本地草稿；不保存草稿时清空输入。
   // Loads the conversation's local draft when the session or conversation changes; clears the input without drafts.
@@ -817,7 +1026,7 @@ export function Chat({
 
   React.useEffect(() => {
     syncConversationScrollPosition();
-  }, [messages, pendingInteraction?.interactionId, syncConversationScrollPosition]);
+  }, [messages, pendingInteractions.length, syncConversationScrollPosition]);
 
   React.useEffect(() => {
     const conversationContent = conversationContentRef.current;
@@ -854,16 +1063,32 @@ export function Chat({
         setActivePermissionMode(status.activePermissionMode);
         if (status.nextPermissionMode) setPermissionMode(status.nextPermissionMode);
         setPermissionChangePending(status.permissionChangePending);
+        if (status.nextNodePermissionModes) {
+          setNodePermissionModes(status.nextNodePermissionModes);
+        }
       } else if (status.type === "mode-change-failed") {
         streamingMessageBatcherRef.current?.flush(generation);
         setAgentMode(confirmedAgentModeRef.current);
         toast.error(status.message ?? "Failed to change agent mode");
       } else if (status.type === "mode-status") {
         streamingMessageBatcherRef.current?.flush(generation);
-        confirmLiveMode(status.mode);
+        if (status.nodePath && target?.type === "agentflow") {
+          const key = `${target.id}:${status.nodePath}`;
+          setNodeModeStates((current) => ({
+            ...current,
+            [key]: {
+              agentflowId: target.id,
+              nodePath: status.nodePath!,
+              mode: status.mode,
+              pending: status.pending === true,
+            },
+          }));
+        } else {
+          confirmLiveMode(status.mode);
+        }
       }
     },
-    [confirmLiveMode, onExecutionStatus],
+    [confirmLiveMode, onExecutionStatus, target],
   );
 
   const applyExecutionMessage = React.useCallback(
@@ -901,8 +1126,7 @@ export function Chat({
       const interaction = getPendingInteraction(message);
       if (interaction) {
         streamingMessageBatcherRef.current?.flush(generation);
-        pendingInteractionPositionRef.current = getTurnPosition(message);
-        setPendingInteraction(
+        addPendingInteraction(
           interaction.kind === "user-input"
             ? {
                 ...interaction,
@@ -910,6 +1134,7 @@ export function Chat({
                   interaction.streamingScopeId ?? activeStreamingScopeRef.current ?? undefined,
               }
             : interaction,
+          getTurnPosition(message),
         );
         return;
       }
@@ -942,7 +1167,7 @@ export function Chat({
         streamingMessageBatcherRef.current?.flush(generation);
         activeStreamingScopeRef.current = null;
         setIsExecuting(false);
-        setPendingInteraction(null);
+        clearPendingInteractions();
         if (hadActiveTurn) void onConversationChange?.();
         const client = executionClientRef.current;
         if (client) {
@@ -965,6 +1190,8 @@ export function Chat({
       }
     },
     [
+      addPendingInteraction,
+      clearPendingInteractions,
       confirmLiveMode,
       notifyExecutionError,
       onConversationAccepted,
@@ -992,10 +1219,10 @@ export function Chat({
         messagesRef.current = nextMessages;
         return nextMessages;
       });
-      setPendingInteraction(null);
+      clearPendingInteractions();
       setIsExecuting(true);
     },
-    [],
+    [clearPendingInteractions],
   );
 
   /**
@@ -1025,15 +1252,21 @@ export function Chat({
    * The Hub rejected a Steer: the text and images go back into the input and the error shows under it.
    */
   const applySteerRejected = React.useCallback(
-    ({ submission, error }: SteerRejectedEvent, generation: number) => {
+    (event: SteerRejectedEvent, generation: number) => {
       if (generation !== executionGenerationRef.current) return;
+      const submission = "input" in event ? event.input : event.submission;
+      if ("input" in event) {
+        setUndeliveredSteer({ nodeName: event.nodeName, nodePath: event.nodePath });
+        setSubmitError(null);
+      } else {
+        setSubmitError(getSteerRejectionMessage(event.error));
+      }
       const input = userInputRef.current;
       const current = input?.value ?? "";
       const restored = current.trim() ? `${submission.text}\n\n${current}` : submission.text;
       input?.setInput(restored);
       handleInputDraftChange(restored);
       void currentImageDraft.restore(submission.attachments).catch(notifyImageDraftError);
-      setSubmitError(getSteerRejectionMessage(error));
     },
     [currentImageDraft, handleInputDraftChange],
   );
@@ -1057,18 +1290,19 @@ export function Chat({
           else if (activeStreamingScopeRef.current === null)
             activeStreamingScopeRef.current = result.activeTurnId;
           setIsExecuting(running);
-          const interaction = pendingInteractionRef.current;
-          const position = pendingInteractionPositionRef.current;
-          const reconciled =
-            (result.activeTurnId === null && !running) ||
-            (position?.turnId === result.activeTurnId &&
-              position.turnSequence <= result.throughSequence);
-          if (
-            interaction &&
-            !result.pendingInteractionIds.includes(interaction.interactionId) &&
-            reconciled
-          ) {
-            setPendingInteraction(null);
+          const pendingIds = new Set(result.pendingInteractionIds);
+          const remaining = pendingInteractionsRef.current.filter((interaction) => {
+            const position = pendingInteractionPositionsRef.current.get(interaction.interactionId);
+            const reconciled =
+              (result.activeTurnId === null && !running) ||
+              (position?.turnId === result.activeTurnId &&
+                position.turnSequence <= result.throughSequence);
+            if (pendingIds.has(interaction.interactionId) || !reconciled) return true;
+            pendingInteractionPositionsRef.current.delete(interaction.interactionId);
+            return false;
+          });
+          if (remaining.length !== pendingInteractionsRef.current.length) {
+            setPendingInteractions(remaining);
           }
         },
         onSubmissionStarted: ({ item, message }) =>
@@ -1082,7 +1316,7 @@ export function Chat({
           // A closed connection does not confirm that the active turn has finished.
           setReconnectState(null);
           setIsExecuting(false);
-          setPendingInteraction(null);
+          clearPendingInteractions();
           if (error) notifyExecutionError(error);
         },
         onReconnecting: (state) => {
@@ -1110,8 +1344,10 @@ export function Chat({
       applySteerRejected,
       applySubmissionReturned,
       applySubmissionStarted,
+      clearPendingInteractions,
       notifyExecutionError,
       refreshAgentflowCheckpoints,
+      setPendingInteractions,
     ],
   );
 
@@ -1249,11 +1485,14 @@ export function Chat({
       }
 
       const client = attachManagedClient(nextConversationId, generation);
+      const activeNodePermissionModes =
+        target?.type === "agentflow" ? nodePermissionModes : undefined;
       const configurationKey = JSON.stringify({
         projectId,
         conversationId: nextConversationId,
         environmentVariables,
         resultOnly,
+        nodePermissionModes: activeNodePermissionModes,
       });
       if (configuredSessionRef.current !== configurationKey) {
         await client.configure({
@@ -1262,6 +1501,7 @@ export function Chat({
           environmentVariables,
           permissionMode: nextPermissionMode,
           resultOnly,
+          nodePermissionModes: activeNodePermissionModes,
         });
         if (
           generation !== executionGenerationRef.current ||
@@ -1276,7 +1516,15 @@ export function Chat({
         ? client
         : null;
     },
-    [attachManagedClient, environmentVariables, permissionMode, projectId, resultOnly],
+    [
+      attachManagedClient,
+      environmentVariables,
+      nodePermissionModes,
+      permissionMode,
+      projectId,
+      resultOnly,
+      target,
+    ],
   );
 
   React.useEffect(() => {
@@ -1399,6 +1647,20 @@ export function Chat({
       const nextConversationId = ensureConversationId();
       const generation = executionGenerationRef.current;
       const submittedTarget = target;
+      const steerOptions =
+        mode === "steer" && submittedTarget.type === "agentflow"
+          ? selectedSteerTarget
+            ? {
+                executionId: selectedSteerTarget.executionId,
+                nodeName: selectedSteerTarget.nodeName,
+                nodePath: selectedSteerTarget.nodePath,
+              }
+            : null
+          : undefined;
+      if (steerOptions === null) {
+        toast.info("No running agent accepts input right now.");
+        return false;
+      }
       const createPrompt = createChatContextPromptBuilder(context, submittedFileComments);
       try {
         const client = attachManagedClient(nextConversationId, generation);
@@ -1436,12 +1698,14 @@ export function Chat({
             },
           },
           mode,
+          steerOptions,
         );
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Unable to send the message");
         return false;
       }
       setSubmitError(null);
+      setUndeliveredSteer(null);
       onSubmitted?.();
       if (submittedFileComments.length > 0) {
         onPendingFileCommentsRemove?.(submittedFileComments.map((comment) => comment.id));
@@ -1464,6 +1728,7 @@ export function Chat({
       projectId,
       showReconnect,
       target,
+      selectedSteerTarget,
     ],
   );
 
@@ -1577,6 +1842,100 @@ export function Chat({
     ],
   );
 
+  const handleNodeModeChange = React.useCallback(
+    (nodePath: string, agentId: string, nextMode: AgentMode) => {
+      if (!projectId || !target || target.type !== "agentflow") return;
+      const key = `${target.id}:${nodePath}`;
+      const previous = nodeModeStates[key];
+      setNodeModeStates((current) => ({
+        ...current,
+        [key]: {
+          agentflowId: target.id,
+          nodePath,
+          mode: nextMode,
+          pending: true,
+        },
+      }));
+      const nextConversationId = ensureConversationId();
+      const generation = executionGenerationRef.current;
+      void ensureConfiguredClient(nextConversationId, generation)
+        .then((client) =>
+          client?.setNodeMode({
+            agentflowId: target.id,
+            nodePath,
+            agentId,
+            mode: nextMode,
+            agentflowRevision: capabilityRevision,
+          }),
+        )
+        .catch((error: unknown) => {
+          if (generation !== executionGenerationRef.current) return;
+          setNodeModeStates((current) => {
+            const next = { ...current };
+            if (previous) next[key] = previous;
+            else delete next[key];
+            return next;
+          });
+          notifyExecutionError(error);
+        });
+    },
+    [
+      ensureConfiguredClient,
+      ensureConversationId,
+      nodeModeStates,
+      capabilityRevision,
+      notifyExecutionError,
+      projectId,
+      target,
+    ],
+  );
+
+  const handleNodePermissionModeChange = React.useCallback(
+    (
+      agentflowId: string,
+      nodePath: string,
+      agentId: string,
+      nextPermissionMode: PermissionMode | null,
+    ) => {
+      if (!projectId || target?.type !== "agentflow" || target.id !== agentflowId) return;
+      const previous = nodePermissionModes;
+      const next = updateNodePermissionModes(
+        previous,
+        { agentflowId, nodePath, agentId },
+        nextPermissionMode,
+      );
+      setNodePermissionModes(next);
+      const nextConversationId = ensureConversationId();
+      const generation = executionGenerationRef.current;
+      setIsTransitioning(true);
+      void ensureConfiguredClient(nextConversationId, generation)
+        .then((client) =>
+          client?.setNodePermissionMode({
+            agentflowId,
+            nodePath,
+            agentId,
+            permissionMode: nextPermissionMode,
+          }),
+        )
+        .catch((error: unknown) => {
+          if (generation !== executionGenerationRef.current) return;
+          setNodePermissionModes(previous);
+          notifyExecutionError(error);
+        })
+        .finally(() => {
+          if (generation === executionGenerationRef.current) setIsTransitioning(false);
+        });
+    },
+    [
+      ensureConfiguredClient,
+      ensureConversationId,
+      nodePermissionModes,
+      notifyExecutionError,
+      projectId,
+      target,
+    ],
+  );
+
   // 用户终止：先清空队列并取消尚未开始的发送，再请求终止执行。
   // A user stop clears the queue and cancels sends not yet started before requesting the stop.
   const handleInterrupt = React.useCallback(() => {
@@ -1619,7 +1978,7 @@ export function Chat({
       streamingMessageBatcherRef.current?.flush(generation);
       checkpointResumeBufferRef.current = [];
       activeStreamingScopeRef.current = null;
-      setPendingInteraction(null);
+      clearPendingInteractions();
       setIsTransitioning(true);
 
       void ensureConfiguredClient(persistedConversationId, generation)
@@ -1675,6 +2034,7 @@ export function Chat({
         });
     },
     [
+      clearPendingInteractions,
       checkpointAvailability,
       checkpointResumeDisabled,
       ensureConfiguredClient,
@@ -1689,46 +2049,46 @@ export function Chat({
   );
 
   const submitInteractionResponse = React.useCallback(
-    (response: InteractionResponse) => {
+    async (response: InteractionResponse): Promise<boolean> => {
       const client = executionClientRef.current;
-      if (
-        !pendingInteraction ||
-        !client ||
-        pendingInteraction.interactionId !== response.interactionId ||
-        pendingInteraction.kind !== response.kind
-      ) {
-        return;
+      const interaction = pendingInteractionsRef.current.find(
+        (item) => item.interactionId === response.interactionId,
+      );
+      if (!interaction || !client || interaction.kind !== response.kind) {
+        return false;
       }
 
       const generation = executionGenerationRef.current;
-      const interactionId = pendingInteraction.interactionId;
-      void client
-        .submitHumanResponse({
-          turnId: pendingInteraction.turnId,
+      try {
+        await client.submitHumanResponse({
+          turnId: interaction.turnId,
           response,
-        })
-        .then(() => {
-          if (
-            generation !== executionGenerationRef.current ||
-            executionClientRef.current !== client
-          ) {
-            return;
-          }
-
-          setPendingInteraction((current) =>
-            current?.interactionId === interactionId ? null : current,
-          );
-        })
-        .catch((error) => {
-          if (
-            generation === executionGenerationRef.current &&
-            executionClientRef.current === client
-          ) {
-            notifyExecutionError(error);
-          }
         });
+        if (
+          generation !== executionGenerationRef.current ||
+          executionClientRef.current !== client
+        ) {
+          return false;
+        }
+        removePendingInteraction(interaction.interactionId);
+        const callId = interaction.source.callId;
+        if (interaction.kind === "user-input" && callId && interaction.questions) {
+          const secretQuestions = getSecretQuestionNames(interaction.questions);
+          if (secretQuestions.length > 0)
+            setSecretQuestionsByCallId((current) => ({ ...current, [callId]: secretQuestions }));
+        }
+        return true;
+      } catch (error) {
+        if (
+          generation === executionGenerationRef.current &&
+          executionClientRef.current === client
+        ) {
+          notifyExecutionError(error);
+        }
+        return false;
+      }
     },
-    [notifyExecutionError, pendingInteraction],
+    [notifyExecutionError, removePendingInteraction],
   );
 
   const clearInFlightRef = React.useRef(false);
@@ -1740,7 +2100,8 @@ export function Chat({
       olderMessagesAbortRef.current?.abort();
       olderMessagesAbortRef.current = null;
       await interruptAndDispose("Conversation cleared.");
-      setPendingInteraction(null);
+      clearPendingInteractions();
+      setSecretQuestionsByCallId({});
       setCheckpointAvailability([]);
       messagesRef.current = [];
       setMessages([]);
@@ -1803,6 +2164,7 @@ export function Chat({
       }
     })();
   }, [
+    clearPendingInteractions,
     conversationId,
     currentImageDraft,
     executionServerId,
@@ -2156,6 +2518,7 @@ export function Chat({
                       autoLoadBlockedSummaryKeys={unloadedWorkSummaryKeys}
                       permissionMode={activePermissionMode ?? undefined}
                       onHumanResponse={submitInteractionResponse}
+                      secretQuestionsByCallId={secretQuestionsByCallId}
                       showCheckpointResume={target?.type === "agentflow"}
                       checkpointResumeDisabled={checkpointResumeDisabled}
                       onCheckpointResume={handleResumeCheckpoint}
@@ -2197,7 +2560,10 @@ export function Chat({
                       imageDraft.submit(value, (text, images) => handleExecute(text, images, mode))
                     }
                     onInterrupt={handleInterrupt}
-                    steerAvailability={steerAvailability}
+                    steerAvailability={effectiveSteerAvailability}
+                    steerTargets={steerTargets}
+                    selectedSteerExecutionId={selectedSteerTarget?.executionId ?? null}
+                    onSteerTargetChange={setSelectedSteerExecutionId}
                     preferredSubmitMode={preferredSubmitMode}
                     onPreferredSubmitModeChange={setPreferredSubmitMode}
                     onSubmitBlocked={(reason) => toast.info(reason)}
@@ -2219,6 +2585,13 @@ export function Chat({
                       searchDirectoryIds?.length ? searchDirectoryIds : [directoryId ?? null]
                     }
                     commandSource={commandSource}
+                    suggestionGroups={suggestionGroups}
+                    agentflowId={target?.type === "agentflow" ? target.id : null}
+                    agentNodes={agentNodes}
+                    nodeModes={currentNodeModes}
+                    nodePermissionModes={nodePermissionModes}
+                    onNodeModeChange={handleNodeModeChange}
+                    onNodePermissionModeChange={handleNodePermissionModeChange}
                     permissionMode={permissionMode}
                     activePermissionMode={activePermissionMode}
                     permissionChangePending={permissionChangePending && isExecuting}
@@ -2240,6 +2613,10 @@ export function Chat({
                       handleInputDraftChange(value);
                     }}
                     composerActions={composerActions}
+                    pendingInteractions={pendingInteractions}
+                    replyAgentName={target?.type === "agent" ? target.label : undefined}
+                    onHumanReply={submitInteractionResponse}
+                    undeliveredSteer={undeliveredSteer}
                   />
                 </div>
               </div>
@@ -2247,7 +2624,7 @@ export function Chat({
           </div>
 
           {/* usage 等 panel */}
-          {renderItems.length > 0 || currentTurnTodos.length > 0 || asideAgentflow ? (
+          {renderItems.length > 0 ? (
             <ChatAside
               usage={conversationUsage}
               todos={currentTurnTodos}

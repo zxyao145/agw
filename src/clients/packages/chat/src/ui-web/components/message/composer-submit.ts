@@ -47,17 +47,17 @@ export const SUBMIT_MODE_LABELS: Record<SubmissionMode, string> = {
  * With a Steer preference on a target that does not support it, the primary button uses Queue and Steer stays in the menu, disabled.
  */
 export function resolveComposerSubmit(input: ComposerSubmitInput): ComposerSubmitState {
-  const steerSupported = input.steer.supported;
-  const primaryMode: SubmissionMode =
-    input.preferredMode === "steer" && steerSupported ? "steer" : "queue";
   if (!input.isExecuting) {
     return {
       action: "send",
-      primaryMode,
+      primaryMode: "queue",
       alternateMode: null,
       alternateBlockedReason: null,
     };
   }
+  const steerSupported = input.steer.supported;
+  const primaryMode: SubmissionMode =
+    input.preferredMode === "steer" && steerSupported ? "steer" : "queue";
   const alternateMode: SubmissionMode = primaryMode === "steer" ? "queue" : "steer";
   const unsupportedReason = input.steer.supported ? null : input.steer.reason;
   return {

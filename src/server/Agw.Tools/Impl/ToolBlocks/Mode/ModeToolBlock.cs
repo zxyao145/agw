@@ -1,3 +1,4 @@
+using Agw.Shared.Tooling;
 using Agw.Tools.ToolBlocks;
 using Microsoft.Agents.AI;
 
@@ -5,8 +6,8 @@ namespace Agw.Tools.Impl.ToolBlocks.Mode;
 
 public sealed class ModeToolBlock : IToolBlock
 {
-    internal const string PlanModeName = "plan";
-    internal const string ExecuteModeName = "execute";
+    internal const string PlanModeName = ModeToolBlockDefinition.PlanModeName;
+    internal const string ExecuteModeName = ModeToolBlockDefinition.ExecuteModeName;
 
     internal const string PlanModeInstructions = $$"""
         Use Plan mode only to understand the request and prepare a decision-complete plan.

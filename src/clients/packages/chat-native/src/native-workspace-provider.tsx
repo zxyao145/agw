@@ -2,6 +2,7 @@ import {
   getTurnPosition,
   type ExecutionStatusEvent,
   type InteractionResponse,
+  type AgentflowNodePermissionMode,
   type TurnPosition,
 } from "@agw/execution-core";
 import {
@@ -19,6 +20,8 @@ import {
   getAgentSuggestionQueryParams,
   getClaudeInitCommands,
   getPendingInteraction,
+  getSecretQuestionNames,
+  isReplyRequest,
   prepareClaudeHistory,
   toCommandSource,
   toExecutionUserInput,
@@ -42,6 +45,7 @@ import {
   resetTurnForReplay,
   scopeMessagesByUserTurn,
   scopeStreamingMessage,
+  updateNodePermissionModes,
   type AgentMode,
   type PermissionMode,
   type StreamingMessageBatcher,
@@ -58,6 +62,7 @@ import {
 } from "@agw/projects-core";
 import {
   useInfiniteQuery,
+  useQueries,
   useQuery,
   useQueryClient,
   type InfiniteData,
@@ -66,6 +71,12 @@ import React from "react";
 
 import { getDefaultChatTargetValue } from "./chat-targets";
 import { type ExecutionReconnectState, MobileExecutionSession } from "./native-execution-session";
+import type {
+  NativeAgentSuggestion,
+  NativeAgentNodeCapability,
+  NativeAgentSuggestionGroup,
+  NativeNodeMode,
+} from "./native-chat-provider";
 
 export type Project = components["schemas"]["ProjectResponse"];
 export type Agent = components["schemas"]["AgentListResponse"];
@@ -103,6 +114,11 @@ export type NativeWorkspaceContextValue = {
   agentMode: AgentMode;
   commandSource: CommandSource;
   agentSuggestions: AgentSuggestion[];
+  agentSuggestionGroups: NativeAgentSuggestionGroup[];
+  agentNodes: NativeAgentNodeCapability[];
+  nodeModes: NativeNodeMode[];
+  nodePermissionModes: AgentflowNodePermissionMode[];
+  secretQuestionsByCallId: Readonly<Record<string, readonly string[]>>;
   supportsAgentMode: boolean;
   isSuggestionsLoading: boolean;
   suggestionsError: string | null;
@@ -116,7 +132,8 @@ export type NativeWorkspaceContextValue = {
   isChatLoading: boolean;
   isExecuting: boolean;
   reconnectState: ExecutionReconnectState | null;
-  pendingInteraction: PendingInteraction | null;
+  pendingInteractions: PendingInteraction[];
+  activeReplyInteractionId: string | null;
   checkpointAvailability: AgentflowCheckpointAvailability[];
   error: string | null;
   conversationService: ProjectConversationService | null;
@@ -125,11 +142,18 @@ export type NativeWorkspaceContextValue = {
   selectTarget(value: string): void;
   setPermissionMode(mode: PermissionMode): void;
   setAgentMode(mode: AgentMode): void;
+  setNodeMode(nodePath: string, agentId: string, mode: AgentMode): void;
+  setNodePermissionMode(
+    nodePath: string,
+    agentId: string,
+    permissionMode: PermissionMode | null,
+  ): void;
   selectConversation(conversationId: string): void;
   newChat(): void;
   sendMessage(text: string, attachments: readonly ChatImageAttachment[]): Promise<void>;
   stopExecution(): void;
-  submitHumanResponse(response: InteractionResponse): Promise<void>;
+  submitHumanResponse(response: InteractionResponse): Promise<boolean>;
+  setActiveReplyInteractionId(interactionId: string | null): void;
   resumeCheckpoint(occurrenceId: string): Promise<void>;
   clearCurrentConversation(): Promise<void>;
   renameConversation(conversationId: string, title: string): Promise<void>;
@@ -223,22 +247,35 @@ function NativeWorkspaceSession({
   );
   const [permissionChangePending, setPermissionChangePending] = React.useState(false);
   const [agentMode, setAgentModeState] = React.useState<AgentMode>(DEFAULT_AGENT_MODE);
+  const [nodePermissionModes, setNodePermissionModes] = React.useState<
+    AgentflowNodePermissionMode[]
+  >([]);
+  const [nodeModeOverrides, setNodeModeOverrides] = React.useState<Record<string, NativeNodeMode>>(
+    {},
+  );
+  const [secretQuestionsByCallId, setSecretQuestionsByCallId] = React.useState<
+    Record<string, string[]>
+  >({});
   const [claudeCommands, setClaudeCommands] = React.useState<string[]>([]);
   const [messages, setMessages] = React.useState<AiMessage[]>([]);
   const [isExecuting, setIsExecuting] = React.useState(false);
   const [reconnectState, setReconnectState] = React.useState<ExecutionReconnectState | null>(null);
   const pendingInteractionsRef = React.useRef(new Map<string, PendingInteraction>());
   const pendingInteractionPositionsRef = React.useRef(new Map<string, TurnPosition | null>());
-  const [pendingInteraction, setVisibleInteraction] = React.useState<PendingInteraction | null>(
+  const [pendingInteractions, setPendingInteractions] = React.useState<PendingInteraction[]>([]);
+  const [activeReplyInteractionId, setActiveReplyInteractionId] = React.useState<string | null>(
     null,
   );
+  const syncPendingInteractions = React.useCallback(() => {
+    setPendingInteractions(Array.from(pendingInteractionsRef.current.values()));
+  }, []);
   const setPendingInteraction = React.useCallback((interaction: PendingInteraction | null) => {
     if (interaction) pendingInteractionsRef.current.set(interaction.interactionId, interaction);
     else {
       pendingInteractionsRef.current.clear();
       pendingInteractionPositionsRef.current.clear();
     }
-    setVisibleInteraction(interaction);
+    setPendingInteractions(Array.from(pendingInteractionsRef.current.values()));
   }, []);
   const [checkpointAvailability, setCheckpointAvailability] = React.useState<
     AgentflowCheckpointAvailability[]
@@ -441,6 +478,14 @@ function NativeWorkspaceSession({
   }, [selectedDirectoryId, selectedProject]);
   const selectedTarget =
     targets.find((target) => getTargetValue(target) === selectedTargetValue) ?? null;
+  const selectedAgentflow =
+    selectedTarget?.type === "agentflow"
+      ? (agentflows.find((agentflow) => agentflow.id === selectedTarget.id) ?? null)
+      : null;
+  const agentflowRevision =
+    selectedAgentflow && selectedAgentflow.publishedRevision > 0
+      ? selectedAgentflow.publishedRevision
+      : undefined;
   const permissionCapabilities = useQuery({
     queryKey: [
       "mobile",
@@ -448,12 +493,40 @@ function NativeWorkspaceSession({
       "execution-permissions",
       selectedTarget?.type,
       selectedTarget?.id,
+      agentflowRevision,
+      selectedProjectId,
     ],
     enabled: Boolean(chatClient && selectedTarget),
     queryFn: () =>
       chatClient!.getPermissionCapabilities(
         { serverId: serverId!, projectId: selectedProjectId, conversationId: readyConversationId },
-        selectedTarget!,
+        {
+          ...selectedTarget!,
+          ...(agentflowRevision === undefined ? {} : { agentflowRevision }),
+        },
+      ),
+  });
+  const inputCapabilities = useQuery({
+    queryKey: [
+      "mobile",
+      workspaceScope,
+      "input-capabilities",
+      selectedTarget?.type,
+      selectedTarget?.id,
+      agentflowRevision,
+      selectedProjectId,
+    ],
+    enabled: Boolean(chatClient && selectedTarget && selectedProjectId),
+    queryFn: ({ signal }) =>
+      chatClient!.fetchInputCapabilities(
+        { serverId: serverId!, projectId: selectedProjectId, conversationId: readyConversationId },
+        {
+          type: selectedTarget!.type,
+          id: selectedTarget!.id,
+          agentflowRevision,
+          projectId: selectedProjectId!,
+        },
+        signal,
       ),
   });
   const supportedPermissionModes = permissionCapabilities.data?.supportedPermissionModes ?? [];
@@ -465,53 +538,229 @@ function NativeWorkspaceSession({
         ? "Unable to load supported permissions. Retry before sending."
         : "Select a supported permission mode before sending."
     : null;
-  const suggestionQueryParams = React.useMemo(
-    () => getAgentSuggestionQueryParams(selectedProjectId, selectedTarget),
-    [selectedProjectId, selectedTarget],
+  const permissionAgentNodes = permissionCapabilities.data?.agentNodes ?? [];
+  const agentNodes = React.useMemo<NativeAgentNodeCapability[]>(
+    () =>
+      (inputCapabilities.data?.agentNodes ?? []).map((node) => ({
+        ...node,
+        ...permissionAgentNodes.find((permissionNode) => permissionNode.nodePath === node.nodePath),
+      })),
+    [inputCapabilities.data?.agentNodes, permissionAgentNodes],
   );
-  const suggestionsQuery = useQuery({
+  const agentflowNodeModesQuery = useQuery({
     queryKey: [
       "mobile",
       workspaceScope,
-      "agent-suggestions",
-      suggestionQueryParams?.projectId,
-      suggestionQueryParams?.agentId,
+      "agentflow-node-modes",
+      selectedProjectId,
+      readyConversationId,
+      selectedTarget?.type === "agentflow" ? selectedTarget.id : null,
     ],
-    enabled: Boolean(chatClient && suggestionQueryParams),
-    queryFn: async () => {
-      if (!suggestionQueryParams) {
-        throw new Error("Agent suggestion query requires an agent.");
-      }
-
-      return await chatClient!.getAgentSuggestions(
-        { serverId: serverId!, projectId: selectedProjectId, conversationId: readyConversationId },
-        suggestionQueryParams,
-      );
-    },
+    enabled: Boolean(
+      chatClient &&
+      selectedProjectId &&
+      readyConversationId &&
+      selectedTarget?.type === "agentflow",
+    ),
+    queryFn: ({ signal }) =>
+      chatClient!.getAgentflowNodeModes(
+        {
+          serverId: serverId!,
+          projectId: selectedProjectId!,
+          conversationId: readyConversationId!,
+        },
+        selectedTarget!.id,
+        signal,
+      ),
   });
-  const commandSource = React.useMemo(
-    () => toCommandSource(suggestionsQuery.data, claudeCommands),
-    [claudeCommands, suggestionsQuery.data],
-  );
-  const agentSuggestions = commandSource.mode === "system" ? commandSource.suggestions : [];
-  const supportsAgentMode = agentSuggestions.some((suggestion) => suggestion.text === "/mode_set");
-
-  const applyExecutionStatus = React.useCallback((status: ExecutionStatusEvent) => {
-    if (status.type === "permission-status") {
-      setActivePermissionMode(status.activePermissionMode);
-      if (status.nextPermissionMode) setPermissionModeState(status.nextPermissionMode);
-      setPermissionChangePending(status.permissionChangePending);
-    } else if (status.type === "mode-change-failed") {
-      batcherRef.current?.flush(executionGenerationRef.current);
-      modeChangeGenerationRef.current += 1;
-      setAgentModeState(confirmedAgentModeRef.current);
-      setOperationError(status.message ?? "Failed to change agent mode.");
-    } else if (status.type === "mode-status") {
-      batcherRef.current?.flush(executionGenerationRef.current);
-      confirmedAgentModeRef.current = status.mode;
-      setAgentModeState(status.mode);
+  const baseNodeModes = React.useMemo<NativeNodeMode[]>(() => {
+    if (selectedTarget?.type !== "agentflow" || !readyConversationId) return [];
+    return (agentflowNodeModesQuery.data ?? []).flatMap((selection) => {
+      const node = agentNodes.find((candidate) => candidate.nodePath === selection.nodePath);
+      return node
+        ? [
+            {
+              agentflowId: selectedTarget.id,
+              conversationId: readyConversationId,
+              nodePath: selection.nodePath,
+              nodeName: node.nodeName,
+              agentId: node.agentId,
+              mode: selection.mode,
+              pending: true,
+            },
+          ]
+        : [];
+    });
+  }, [agentNodes, agentflowNodeModesQuery.data, readyConversationId, selectedTarget]);
+  const nodeModes = React.useMemo(() => {
+    const byPath = new Map(baseNodeModes.map((nodeMode) => [nodeMode.nodePath, nodeMode]));
+    if (selectedTarget?.type === "agentflow" && readyConversationId) {
+      for (const nodeMode of Object.values(nodeModeOverrides)) {
+        if (
+          nodeMode.agentflowId === selectedTarget.id &&
+          nodeMode.conversationId === readyConversationId &&
+          agentNodes.some(
+            (node) => node.nodePath === nodeMode.nodePath && node.agentId === nodeMode.agentId,
+          )
+        ) {
+          byPath.set(nodeMode.nodePath, nodeMode);
+        }
+      }
     }
-  }, []);
+    return Array.from(byPath.values());
+  }, [agentNodes, baseNodeModes, nodeModeOverrides, readyConversationId, selectedTarget]);
+  const visibleNodePermissionModes = React.useMemo(
+    () =>
+      selectedTarget?.type === "agentflow"
+        ? nodePermissionModes.filter(
+            (entry) =>
+              entry.agentflowId === selectedTarget.id &&
+              agentNodes.some(
+                (node) =>
+                  node.nodePath === entry.nodePath &&
+                  node.agentId === entry.agentId &&
+                  node.supportedPermissionModes?.includes(entry.permissionMode),
+              ),
+          )
+        : [],
+    [agentNodes, nodePermissionModes, selectedTarget],
+  );
+  React.useEffect(() => {
+    if (
+      selectedTarget?.type !== "agentflow" ||
+      !inputCapabilities.isSuccess ||
+      !permissionCapabilities.isSuccess
+    ) {
+      return;
+    }
+    setNodePermissionModes((current) =>
+      current.filter((entry) => {
+        if (entry.agentflowId !== selectedTarget.id) return true;
+        const node = agentNodes.find((candidate) => candidate.nodePath === entry.nodePath);
+        return (
+          node?.agentId === entry.agentId &&
+          node.supportedPermissionModes?.includes(entry.permissionMode) === true
+        );
+      }),
+    );
+  }, [agentNodes, inputCapabilities.isSuccess, permissionCapabilities.isSuccess, selectedTarget]);
+  const replyRequests = pendingInteractions.filter(isReplyRequest);
+  const replyAgentId = React.useMemo(() => {
+    const replyRequest =
+      replyRequests.find((request) => request.interactionId === activeReplyInteractionId) ??
+      replyRequests[0];
+    if (!replyRequest) return null;
+    if (selectedTarget?.type === "agent") return selectedTarget.id;
+    return (
+      agentNodes.find((node) => node.nodePath === replyRequest.source.nodePath)?.agentId ?? null
+    );
+  }, [activeReplyInteractionId, agentNodes, replyRequests, selectedTarget]);
+  React.useEffect(() => {
+    if (
+      activeReplyInteractionId &&
+      !replyRequests.some((request) => request.interactionId === activeReplyInteractionId)
+    ) {
+      setActiveReplyInteractionId(null);
+    }
+  }, [activeReplyInteractionId, replyRequests]);
+  const suggestionQueryParams = React.useMemo(() => {
+    if (!selectedTarget || !selectedProjectId) return [];
+    if (isExecuting) {
+      return replyAgentId
+        ? getAgentSuggestionQueryParams(
+            { id: replyAgentId, type: "agent", projectId: selectedProjectId },
+            { kind: "reply" },
+          )
+        : [];
+    }
+    return getAgentSuggestionQueryParams(
+      { id: selectedTarget.id, type: selectedTarget.type, projectId: selectedProjectId },
+      selectedTarget.type === "agentflow" ? { kind: "turn-input", agentNodes } : { kind: "agent" },
+    );
+  }, [agentNodes, isExecuting, replyAgentId, selectedProjectId, selectedTarget]);
+  const suggestionsQueries = useQueries({
+    queries: suggestionQueryParams.map((params) => ({
+      queryKey: ["mobile", workspaceScope, "agent-suggestions", params.projectId, params.agentId],
+      enabled: Boolean(chatClient),
+      queryFn: ({ signal }) =>
+        chatClient!.getAgentSuggestions(
+          {
+            serverId: serverId!,
+            projectId: selectedProjectId,
+            conversationId: readyConversationId,
+          },
+          params,
+          signal,
+        ),
+    })),
+  });
+  const agentSuggestionGroups = React.useMemo<NativeAgentSuggestionGroup[]>(
+    () =>
+      suggestionQueryParams.map((params, index) => {
+        const commandSource = toCommandSource(suggestionsQueries[index]?.data, claudeCommands);
+        return {
+          nodeName: params.nodeName,
+          commandSource,
+          suggestions:
+            commandSource.mode === "system"
+              ? (commandSource.suggestions as NativeAgentSuggestion[])
+              : [],
+        };
+      }),
+    [claudeCommands, suggestionQueryParams, suggestionsQueries],
+  );
+  const commandSource = agentSuggestionGroups[0]?.commandSource ?? { mode: "unsupported" as const };
+  const agentSuggestions = agentSuggestionGroups.flatMap((group) => group.suggestions);
+  const supportsAgentMode =
+    selectedTarget?.type === "agent" &&
+    agentSuggestions.some((suggestion) => suggestion.text === "/mode_set");
+  const isSuggestionsLoading = suggestionsQueries.some((query) => query.isPending);
+  const suggestionError = suggestionsQueries.find((query) => query.error)?.error;
+  const suggestionsError = suggestionError ? getErrorMessage(suggestionError) : null;
+
+  const applyExecutionStatus = React.useCallback(
+    (status: ExecutionStatusEvent) => {
+      if (status.type === "permission-status") {
+        setActivePermissionMode(status.activePermissionMode);
+        if (status.nextPermissionMode) setPermissionModeState(status.nextPermissionMode);
+        setPermissionChangePending(status.permissionChangePending);
+        if (status.nextNodePermissionModes !== undefined) {
+          setNodePermissionModes(status.nextNodePermissionModes);
+        }
+      } else if (status.type === "mode-change-failed") {
+        batcherRef.current?.flush(executionGenerationRef.current);
+        modeChangeGenerationRef.current += 1;
+        setAgentModeState(confirmedAgentModeRef.current);
+        setOperationError(status.message ?? "Failed to change agent mode.");
+      } else if (status.type === "mode-status") {
+        batcherRef.current?.flush(executionGenerationRef.current);
+        if (status.nodePath && selectedTarget?.type === "agentflow" && readyConversationId) {
+          const node = agentNodes.find(
+            (candidate) =>
+              candidate.nodePath === status.nodePath && candidate.agentId === status.agentId,
+          );
+          if (!node) return;
+          const nodeMode: NativeNodeMode = {
+            agentflowId: selectedTarget.id,
+            conversationId: readyConversationId,
+            nodePath: status.nodePath,
+            nodeName: node.nodeName,
+            agentId: node.agentId,
+            mode: status.mode,
+            pending: status.pending ?? false,
+          };
+          setNodeModeOverrides((current) => ({
+            ...current,
+            [getNodeModeKey(nodeMode)]: nodeMode,
+          }));
+        } else {
+          confirmedAgentModeRef.current = status.mode;
+          setAgentModeState(status.mode);
+        }
+      }
+    },
+    [agentNodes, readyConversationId, selectedTarget],
+  );
 
   const applyExecutionMessage = React.useCallback(
     (incoming: AiMessage) => {
@@ -661,6 +910,7 @@ function NativeWorkspaceSession({
     async (
       conversationId: string,
       nextPermissionMode: PermissionMode,
+      nextNodePermissionModes: AgentflowNodePermissionMode[] = nodePermissionModes,
     ): Promise<{
       session: MobileExecutionSession;
       configuredWithRequestedPermission: boolean;
@@ -698,9 +948,7 @@ function NativeWorkspaceSession({
                 pendingInteractionPositionsRef.current.delete(interactionId);
               }
             }
-            setVisibleInteraction(
-              Array.from(pendingInteractionsRef.current.values()).at(-1) ?? null,
-            );
+            syncPendingInteractions();
             if (!running) activeStreamingScopeRef.current = null;
             else if (activeStreamingScopeRef.current === null)
               activeStreamingScopeRef.current = result.activeTurnId;
@@ -728,6 +976,7 @@ function NativeWorkspaceSession({
               projectId: selectedProjectId,
               conversationId,
               permissionMode: nextPermissionMode,
+              nodePermissionModes: nextNodePermissionModes,
             }),
           };
           sessionConfigurationRef.current = configuration;
@@ -765,6 +1014,8 @@ function NativeWorkspaceSession({
       workspaceScope,
       selectedProjectId,
       serverId,
+      syncPendingInteractions,
+      nodePermissionModes,
     ],
   );
 
@@ -807,6 +1058,8 @@ function NativeWorkspaceSession({
       setMessages([]);
       setClaudeCommands([]);
       setPendingInteraction(null);
+      setNodePermissionModes([]);
+      setSecretQuestionsByCallId({});
       setCheckpointAvailability([]);
       return;
     }
@@ -821,6 +1074,8 @@ function NativeWorkspaceSession({
       setMessages(scopeMessagesByUserTurn(claudeHistory.messages));
       setClaudeCommands(claudeHistory.commands);
       setPendingInteraction(null);
+      setNodePermissionModes([]);
+      setSecretQuestionsByCallId({});
     }
   }, [conversationDetailsQuery.data, selectedConversationId, selectedProjectId]);
 
@@ -863,6 +1118,8 @@ function NativeWorkspaceSession({
     setIsExecuting(false);
     setReconnectState(null);
     setPendingInteraction(null);
+    setNodePermissionModes([]);
+    setSecretQuestionsByCallId({});
     setCheckpointAvailability([]);
     setOperationError(null);
     return () => {
@@ -892,6 +1149,8 @@ function NativeWorkspaceSession({
     setClaudeCommands([]);
     setAgentModeState(DEFAULT_AGENT_MODE);
     setPendingInteraction(null);
+    setNodePermissionModes([]);
+    setSecretQuestionsByCallId({});
     setCheckpointAvailability([]);
     setOperationError(null);
   }, [disposeExecutionSession, ensureIdle]);
@@ -914,6 +1173,8 @@ function NativeWorkspaceSession({
       setClaudeCommands([]);
       setAgentModeState(DEFAULT_AGENT_MODE);
       setPendingInteraction(null);
+      setNodePermissionModes([]);
+      setSecretQuestionsByCallId({});
       setCheckpointAvailability([]);
       hydratedConversationRef.current = null;
       setOperationError(null);
@@ -939,6 +1200,8 @@ function NativeWorkspaceSession({
       setClaudeCommands([]);
       setAgentModeState(DEFAULT_AGENT_MODE);
       setPendingInteraction(null);
+      setNodePermissionModes([]);
+      setSecretQuestionsByCallId({});
       setCheckpointAvailability([]);
       setOperationError(null);
     },
@@ -1024,6 +1287,111 @@ function NativeWorkspaceSession({
       ensureConfiguredSession,
       ensureConversationId,
       isConversationLoading,
+      permissionMode,
+      selectedProjectId,
+      selectedTarget,
+    ],
+  );
+
+  const setNodeMode = React.useCallback(
+    (nodePath: string, agentId: string, nextMode: AgentMode) => {
+      if (
+        isConversationLoading() ||
+        !selectedProjectId ||
+        selectedTarget?.type !== "agentflow" ||
+        !agentNodes.some(
+          (node) => node.nodePath === nodePath && node.agentId === agentId && node.supportsMode,
+        )
+      ) {
+        return;
+      }
+      const conversationId = ensureConversationId();
+      const nodeMode: NativeNodeMode = {
+        agentflowId: selectedTarget.id,
+        conversationId,
+        nodePath,
+        nodeName: agentNodes.find((node) => node.nodePath === nodePath)!.nodeName,
+        agentId,
+        mode: nextMode,
+        pending: true,
+      };
+      const key = getNodeModeKey(nodeMode);
+      const previous = nodeModeOverrides[key];
+      setNodeModeOverrides((current) => ({ ...current, [key]: nodeMode }));
+      setOperationError(null);
+      const generation = executionGenerationRef.current;
+      void ensureConfiguredSession(conversationId, permissionMode)
+        .then((configured) => {
+          if (!configured || generation !== executionGenerationRef.current) return;
+          return configured.session.setMode(agentId, nextMode, {
+            agentflowId: selectedTarget.id,
+            nodePath,
+            ...(agentflowRevision === undefined ? {} : { agentflowRevision }),
+          });
+        })
+        .catch((error) => {
+          if (generation !== executionGenerationRef.current) return;
+          setNodeModeOverrides((current) => {
+            const next = { ...current };
+            if (previous) next[key] = previous;
+            else delete next[key];
+            return next;
+          });
+          setOperationError(getErrorMessage(error));
+        });
+    },
+    [
+      agentNodes,
+      agentflowRevision,
+      ensureConfiguredSession,
+      ensureConversationId,
+      isConversationLoading,
+      nodeModeOverrides,
+      permissionMode,
+      selectedProjectId,
+      selectedTarget,
+    ],
+  );
+
+  const setNodePermissionMode = React.useCallback(
+    (nodePath: string, agentId: string, nextPermissionMode: PermissionMode | null) => {
+      if (isConversationLoading() || !selectedProjectId || selectedTarget?.type !== "agentflow") {
+        return;
+      }
+      const node = agentNodes.find(
+        (candidate) => candidate.nodePath === nodePath && candidate.agentId === agentId,
+      );
+      if (
+        !node ||
+        (nextPermissionMode !== null &&
+          !node.supportedPermissionModes?.includes(nextPermissionMode))
+      ) {
+        return;
+      }
+      const previous = nodePermissionModes;
+      const target = { agentflowId: selectedTarget.id, nodePath, agentId };
+      const next = updateNodePermissionModes(previous, target, nextPermissionMode);
+      setNodePermissionModes(next);
+      setOperationError(null);
+      const conversationId = ensureConversationId();
+      const generation = executionGenerationRef.current;
+      void ensureConfiguredSession(conversationId, permissionMode, next)
+        .then((configured) => {
+          if (!configured || generation !== executionGenerationRef.current) return;
+          return configured.session.setNodePermissionMode(target, nextPermissionMode);
+        })
+        .catch((error) => {
+          if (generation !== executionGenerationRef.current) return;
+          setNodePermissionModes(previous);
+          setOperationError(getErrorMessage(error));
+        });
+    },
+    [
+      agentNodes,
+      ensureConfiguredSession,
+      ensureConversationId,
+      isConversationLoading,
+      nodePermissionModes,
       permissionMode,
       selectedProjectId,
       selectedTarget,
@@ -1127,29 +1495,53 @@ function NativeWorkspaceSession({
     });
   }, [disposeExecutionSession]);
 
-  const submitHumanResponse = React.useCallback(async (response: InteractionResponse) => {
-    const request = pendingInteractionsRef.current.get(response.interactionId);
-    const session = executionSessionRef.current;
-    if (
-      !request ||
-      !session ||
-      request.interactionId !== response.interactionId ||
-      request.kind !== response.kind
-    )
-      return;
-    const generation = executionGenerationRef.current;
-    try {
-      await session.submitHumanResponse({ turnId: request.turnId, response });
-      if (generation !== executionGenerationRef.current || session !== executionSessionRef.current)
-        return;
-      pendingInteractionsRef.current.delete(response.interactionId);
-      pendingInteractionPositionsRef.current.delete(response.interactionId);
-      setVisibleInteraction(Array.from(pendingInteractionsRef.current.values()).at(-1) ?? null);
-    } catch (caught) {
-      if (generation === executionGenerationRef.current && session === executionSessionRef.current)
-        setOperationError(getErrorMessage(caught));
-    }
-  }, []);
+  const submitHumanResponse = React.useCallback(
+    async (response: InteractionResponse): Promise<boolean> => {
+      const request = pendingInteractionsRef.current.get(response.interactionId);
+      const session = executionSessionRef.current;
+      if (
+        !request ||
+        !session ||
+        request.interactionId !== response.interactionId ||
+        request.kind !== response.kind
+      )
+        return false;
+      const generation = executionGenerationRef.current;
+      try {
+        await session.submitHumanResponse({ turnId: request.turnId, response });
+        if (
+          generation !== executionGenerationRef.current ||
+          session !== executionSessionRef.current
+        )
+          return false;
+        const callId = request.source.callId;
+        if (
+          response.kind === "user-input" &&
+          !response.cancelled &&
+          request.kind === "user-input" &&
+          callId &&
+          request.questions
+        ) {
+          const secretQuestions = getSecretQuestionNames(request.questions);
+          if (secretQuestions.length > 0)
+            setSecretQuestionsByCallId((current) => ({ ...current, [callId]: secretQuestions }));
+        }
+        pendingInteractionsRef.current.delete(response.interactionId);
+        pendingInteractionPositionsRef.current.delete(response.interactionId);
+        syncPendingInteractions();
+        return true;
+      } catch (caught) {
+        if (
+          generation === executionGenerationRef.current &&
+          session === executionSessionRef.current
+        ) {
+          setOperationError(getErrorMessage(caught));
+        }
+        return false;
+      }
+    },
+    [syncPendingInteractions],
+  );
 
   const resumeCheckpoint = React.useCallback(
     async (occurrenceId: string) => {
@@ -1255,6 +1647,8 @@ function NativeWorkspaceSession({
     setClaudeCommands([]);
     setAgentModeState(DEFAULT_AGENT_MODE);
     setPendingInteraction(null);
+    setNodePermissionModes([]);
+    setSecretQuestionsByCallId({});
     setCheckpointAvailability([]);
     await refreshConversations();
   }, [
@@ -1344,9 +1738,14 @@ function NativeWorkspaceSession({
       agentMode,
       commandSource,
       agentSuggestions,
+      agentSuggestionGroups,
+      agentNodes,
+      nodeModes,
+      nodePermissionModes: visibleNodePermissionModes,
+      secretQuestionsByCallId,
       supportsAgentMode,
-      isSuggestionsLoading: suggestionsQuery.isLoading,
-      suggestionsError: suggestionsQuery.error ? getErrorMessage(suggestionsQuery.error) : null,
+      isSuggestionsLoading,
+      suggestionsError,
       isDependenciesLoading:
         projectsQuery.isLoading || agentsQuery.isLoading || agentflowsQuery.isLoading,
       isHistoryLoading:
@@ -1364,7 +1763,8 @@ function NativeWorkspaceSession({
       isChatLoading: conversationDetailsQuery.isLoading,
       isExecuting,
       reconnectState,
-      pendingInteraction,
+      pendingInteractions,
+      activeReplyInteractionId,
       checkpointAvailability,
       error:
         operationError ??
@@ -1379,11 +1779,14 @@ function NativeWorkspaceSession({
       selectTarget: setSelectedTargetValue,
       setPermissionMode,
       setAgentMode,
+      setNodeMode,
+      setNodePermissionMode,
       selectConversation,
       newChat,
       sendMessage,
       stopExecution,
       submitHumanResponse,
+      setActiveReplyInteractionId,
       resumeCheckpoint,
       clearCurrentConversation,
       renameConversation,
@@ -1422,9 +1825,14 @@ function NativeWorkspaceSession({
       agentMode,
       commandSource,
       agentSuggestions,
+      agentSuggestionGroups,
+      agentNodes,
+      nodeModes,
+      visibleNodePermissionModes,
+      secretQuestionsByCallId,
       supportsAgentMode,
-      suggestionsQuery.isLoading,
-      suggestionsQuery.error,
+      isSuggestionsLoading,
+      suggestionsError,
       projectsQuery,
       agentsQuery,
       agentflowsQuery,
@@ -1434,7 +1842,8 @@ function NativeWorkspaceSession({
       isConversationListEnabled,
       isExecuting,
       reconnectState,
-      pendingInteraction,
+      pendingInteractions,
+      activeReplyInteractionId,
       checkpointAvailability,
       operationError,
       dependencyError,
@@ -1444,10 +1853,13 @@ function NativeWorkspaceSession({
       selectConversation,
       setPermissionMode,
       setAgentMode,
+      setNodeMode,
+      setNodePermissionMode,
       newChat,
       sendMessage,
       stopExecution,
       submitHumanResponse,
+      setActiveReplyInteractionId,
       resumeCheckpoint,
       clearCurrentConversation,
       renameConversation,
@@ -1463,6 +1875,12 @@ export function useNativeWorkspace(): NativeWorkspaceContextValue {
   const value = React.useContext(WorkspaceContext);
   if (!value) throw new Error("useNativeWorkspace must be used inside NativeWorkspaceProvider.");
   return value;
+}
+
+function getNodeModeKey(
+  nodeMode: Pick<NativeNodeMode, "agentflowId" | "conversationId" | "nodePath">,
+): string {
+  return JSON.stringify([nodeMode.agentflowId, nodeMode.conversationId, nodeMode.nodePath]);
 }
 
 function getErrorMessage(error: unknown): string {

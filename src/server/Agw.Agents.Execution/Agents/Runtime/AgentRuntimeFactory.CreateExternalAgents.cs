@@ -250,7 +250,8 @@ public partial class AgentRuntimeFactory
                     historyProvider,
                     request.PermissionMode,
                     modelConfiguration,
-                    request.ToolPolicy
+                    request.ToolPolicy,
+                    request.ReportQuestionCapability
                 );
                 break;
             case EngineKind.Codex:
@@ -261,8 +262,11 @@ public partial class AgentRuntimeFactory
                         request.IsResume,
                         environmentVariables,
                         request.OnExternalSessionStartedAsync,
+                        request.OnExternalTurnStartedAsync,
                         request.PermissionMode,
                         modelConfiguration,
+                        isBackground,
+                        request.ReportQuestionCapability,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -502,7 +506,8 @@ public partial class AgentRuntimeFactory
         AgwChatHistoryProvider historyProvider,
         AgwPermissionMode? permissionMode,
         AgentModelRuntimeConfiguration? modelConfiguration,
-        BackgroundToolPolicy toolPolicy
+        BackgroundToolPolicy toolPolicy,
+        Action<bool>? reportQuestionCapability
     )
     {
         var options = BuildClaudeCodeAIAgentOptions(
@@ -531,6 +536,9 @@ public partial class AgentRuntimeFactory
             cache: _externalApprovals
         );
         options = ExternalAgentModelOptions.ApplyClaudeCode(options, modelConfiguration);
+        reportQuestionCapability?.Invoke(
+            !isBackground && options.DisallowedTools?.Any(name => name is "AskUserQuestion" or "*") != true
+        );
         options = options with { CanUseTool = interactionBridge.HandleAsync };
         var modelSettings = modelConfiguration == null ? null : ClaudeCodeModelSettings.Create(options);
         try
@@ -639,8 +647,11 @@ public partial class AgentRuntimeFactory
         bool isResume,
         IReadOnlyDictionary<string, string>? environmentVariables,
         Func<string, CancellationToken, ValueTask>? onThreadStartedAsync,
+        Func<string, Guid, CancellationToken, ValueTask>? onTurnStartedAsync,
         AgwPermissionMode? permissionMode,
         AgentModelRuntimeConfiguration? modelConfiguration,
+        bool isBackground,
+        Action<bool>? reportQuestionCapability,
         CancellationToken cancellationToken
     )
     {
@@ -652,17 +663,25 @@ public partial class AgentRuntimeFactory
             environmentVariables,
             onThreadStartedAsync,
             permissionMode,
-            _executionProvider
+            _executionProvider,
+            isBackground
         );
+        if (runtimeOptions != null)
+            runtimeOptions = runtimeOptions with { OnTurnStartedAsync = onTurnStartedAsync };
         if (runtimeOptions == null)
         {
             _logger.LogError("agent.Extra Deserialize to options error");
             return null;
         }
+        reportQuestionCapability?.Invoke(runtimeOptions.RequestUserInputEnabled);
 
         var options = ExternalAgentModelOptions.ApplyCodex(runtimeOptions.AgentOptions, modelConfiguration);
         options = ApplyCodexResponseSchema(options, agent.ResponseSchema);
-        var binding = new CodexProviderSessionBinding(runtimeOptions.OnThreadStartedAsync, runtimeOptions.IsResume);
+        var binding = new CodexProviderSessionBinding(
+            runtimeOptions.OnThreadStartedAsync,
+            runtimeOptions.OnTurnStartedAsync,
+            hasPersistedProviderSession: providerSessionId is not null
+        );
         var onResponseUpdate = options.OnResponseUpdateAsync;
         options = options with
         {
@@ -682,14 +701,24 @@ public partial class AgentRuntimeFactory
             .ConfigureAwait(false);
         try
         {
+            var bridge = new CodexRequestUserInputBridge(
+                _humanInteractionContextAccessor!,
+                _logger,
+                allowInteraction: !isBackground
+            );
+            client.RegisterItemToolRequestUserInputHandler(bridge.HandleAsync);
+            var codex = new CodexProviderSessionTrackingAgent(
+                client,
+                options,
+                runtimeOptions.ProviderSessionId,
+                runtimeOptions.IsResume
+            );
             return new ExternalAgentCreation(
                 new ExternalSteerAgent(
-                    new CodexProviderSessionTrackingAgent(
-                        client,
-                        options,
-                        runtimeOptions.ProviderSessionId,
-                        runtimeOptions.IsResume
-                    ),
+                    codex
+                        .AsBuilder()
+                        .Use(runFunc: bridge.BindRunAsync, runStreamingFunc: bridge.BindRunStreamingAsync)
+                        .Build(),
                     _ => new CodexSteerTarget(client, _logger),
                     _logger
                 ),
@@ -841,7 +870,8 @@ public partial class AgentRuntimeFactory
         IReadOnlyDictionary<string, string>? environmentVariables = null,
         Func<string, CancellationToken, ValueTask>? onThreadStartedAsync = null,
         AgwPermissionMode? permissionMode = null,
-        ExecutionProvider provider = ExecutionProvider.InProcess
+        ExecutionProvider provider = ExecutionProvider.InProcess,
+        bool isBackground = false
     )
     {
         var extra = agent.Extra;
@@ -858,7 +888,8 @@ public partial class AgentRuntimeFactory
             isResume,
             environmentVariables,
             onThreadStartedAsync,
-            permissionMode
+            permissionMode,
+            isBackground
         );
     }
 

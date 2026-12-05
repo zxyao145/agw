@@ -16,8 +16,7 @@ internal sealed class AgentflowBlockBuildContext
         AgentflowNode blockNode,
         IReadOnlyList<AgentflowBlockMember> members,
         IReadOnlyDictionary<string, AIAgent> nodeIdToAgent,
-        IReadOnlyDictionary<string, EngineKind> nodeEngineKinds,
-        IReadOnlyDictionary<string, AgentflowNodeResultOptions> nodeResultOptions,
+        IReadOnlyDictionary<string, AIAgent> magenticManagerAgents,
         AgentflowAgentSessionScope? sessionScope,
         AgentflowExecutionTraceContext? executionTraceContext,
         AgentflowSummaryContext? summaryContext,
@@ -29,8 +28,7 @@ internal sealed class AgentflowBlockBuildContext
         BlockNode = blockNode;
         Members = members;
         NodeIdToAgent = nodeIdToAgent;
-        NodeEngineKinds = nodeEngineKinds;
-        NodeResultOptions = nodeResultOptions;
+        MagenticManagerAgents = magenticManagerAgents;
         SessionScope = sessionScope;
         ExecutionTraceContext = executionTraceContext;
         SummaryContext = summaryContext;
@@ -47,9 +45,7 @@ internal sealed class AgentflowBlockBuildContext
 
     public IReadOnlyDictionary<string, AIAgent> NodeIdToAgent { get; }
 
-    public IReadOnlyDictionary<string, EngineKind> NodeEngineKinds { get; }
-
-    public IReadOnlyDictionary<string, AgentflowNodeResultOptions> NodeResultOptions { get; }
+    public IReadOnlyDictionary<string, AIAgent> MagenticManagerAgents { get; }
 
     public AgentflowAgentSessionScope? SessionScope { get; }
 

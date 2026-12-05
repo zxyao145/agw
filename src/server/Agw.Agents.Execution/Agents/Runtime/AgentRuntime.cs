@@ -18,11 +18,22 @@ public sealed class AgentRuntime : IAsyncDisposable
     private CancellationTokenSource _cancellationTokenSource = new();
 
     public AIAgent Agent { get; }
-    public AgentSession Session { get; }
+    public AgentSession Session { get; private set; }
+
+    internal async Task RestoreSessionAsync(
+        System.Text.Json.JsonElement session,
+        CancellationToken cancellationToken
+    ) =>
+        Session = await Agent
+            .DeserializeSessionAsync(session, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
     public CancellationToken CancellationToken => _cancellationTokenSource.Token;
     public AgentSessionStateScope? SessionStateScope { get; }
     public AgentType AgentType { get; }
     public EngineKind EngineKind { get; }
+
+    public bool AsksUserQuestions { get; init; }
 
     internal bool EnableSummary { get; }
     internal bool UseStructuredResult { get; }

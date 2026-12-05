@@ -17,6 +17,7 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
     private readonly Dictionary<string, Func<CancellationToken, Task>> _afterTurnActions = new(StringComparer.Ordinal);
     private readonly IAsyncDisposable _runtime;
     private ActiveTurn? _activeTurn;
+    private ActiveTurn? _lastTurn;
     private Task _whenIdle = Task.CompletedTask;
     private bool _disposed;
 
@@ -69,6 +70,14 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
 
     public bool HasActiveTurn => ActiveTurn is { IsCompleted: false };
 
+    internal ActiveTurn? FindSteerTurn(Guid turnId)
+    {
+        lock (_lock)
+            return _activeTurn?.TurnId == turnId ? _activeTurn
+                : _lastTurn?.TurnId == turnId ? _lastTurn
+                : null;
+    }
+
     public ActiveTurn? StartTurn(
         ExecutionScope scope,
         CancellationTokenSource executionCts,
@@ -90,7 +99,10 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
             steers,
             scope.Context.TurnId,
             getPendingInteractionIds
-        );
+        )
+        {
+            Executions = scope.Executions,
+        };
         if (!TryStartTurn(activeTurn))
         {
             executionCts.Cancel();
@@ -150,6 +162,7 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
             }
 
             _disposed = true;
+            _lastTurn = null;
             _activeTurn?.RequestInterrupt();
             whenIdle = _whenIdle;
         }
@@ -171,6 +184,7 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
             }
 
             _activeTurn = turn;
+            _lastTurn = null;
             idleCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _whenIdle = idleCompletion.Task;
         }
@@ -203,6 +217,8 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
                     else if (_afterTurnActions.Count == 0)
                     {
                         _activeTurn = null;
+                        if (!_disposed)
+                            _lastTurn = turn;
                         actions = [];
                         completed = true;
                     }

@@ -80,7 +80,7 @@ export type ConversationControllerState = {
   isExecuting: boolean;
   isTransitioning: boolean;
   reconnectState: ExecutionReconnectState | null;
-  pendingInteraction: PendingInteraction | null;
+  pendingInteractions: PendingInteraction[];
   checkpointAvailability: AgentflowCheckpointAvailability[];
   permissionMode: PermissionMode;
   activePermissionMode: PermissionMode | null;
@@ -119,7 +119,7 @@ export class ConversationController {
       isExecuting: false,
       isTransitioning: false,
       reconnectState: null,
-      pendingInteraction: null,
+      pendingInteractions: [],
       checkpointAvailability: [],
       permissionMode: options.permissionMode ?? "fullAccess",
       activePermissionMode: null,
@@ -145,14 +145,16 @@ export class ConversationController {
     const nextKey = `${options.projectId}:${options.target?.type}:${options.target?.id}`;
     this.options = options;
     if (previousKey !== nextKey) {
+      this.clearPendingInteractions();
       void this.disposeSession();
-      this.patch({ pendingInteraction: null, checkpointAvailability: [] });
+      this.patch({ pendingInteractions: [], checkpointAvailability: [] });
     } else if (formatsChanged) {
       this.patch({});
     }
   }
 
   public hydrate(seed: ConversationSessionSeed): void {
+    this.clearPendingInteractions();
     this.activeStreamingScopeId = null;
     this.resumeBuffer = null;
     this.announcedConversationId = seed.conversationId;
@@ -160,7 +162,7 @@ export class ConversationController {
       conversationId: seed.conversationId,
       rawMessages: prepareHistory(seed.messages),
       usage: seed.usage ?? EMPTY_TOKEN_USAGE,
-      pendingInteraction: null,
+      pendingInteractions: [],
       checkpointAvailability: [],
       agentMode: getLatestAgentMode(seed.messages),
       isExecuting: false,
@@ -188,9 +190,10 @@ export class ConversationController {
     const userMessage = markTurnMessage(createUserMessage(text, attachments), turnId);
     const scopedUserMessage = scopeStreamingMessage(userMessage, turnId);
     this.activeStreamingScopeId = turnId;
+    this.clearPendingInteractions();
     this.patch({
       rawMessages: [...this.state.rawMessages, scopedUserMessage],
-      pendingInteraction: null,
+      pendingInteractions: [],
       isExecuting: true,
       error: null,
     });
@@ -223,7 +226,8 @@ export class ConversationController {
     const { conversationId } = this.state;
     if (!conversationId || !this.options.projectId) return;
     await this.options.adapter.clearRecords?.(this.options.projectId, conversationId);
-    this.patch({ rawMessages: [], usage: EMPTY_TOKEN_USAGE, pendingInteraction: null });
+    this.clearPendingInteractions();
+    this.patch({ rawMessages: [], usage: EMPTY_TOKEN_USAGE, pendingInteractions: [] });
   }
 
   public async setMode(mode: AgentMode): Promise<void> {
@@ -268,9 +272,7 @@ export class ConversationController {
       if (this.session === session) {
         this.pendingInteractions.delete(response.interactionId);
         this.pendingInteractionPositions.delete(response.interactionId);
-        this.patch({
-          pendingInteraction: Array.from(this.pendingInteractions.values()).at(-1) ?? null,
-        });
+        this.patch({ pendingInteractions: Array.from(this.pendingInteractions.values()) });
       }
     } catch (error) {
       this.fail(error);
@@ -292,7 +294,8 @@ export class ConversationController {
 
     const resumeTurnId = createUuidV7();
     this.resumeBuffer = [];
-    this.patch({ isTransitioning: true, pendingInteraction: null, error: null });
+    this.clearPendingInteractions();
+    this.patch({ isTransitioning: true, pendingInteractions: [], error: null });
     try {
       const session = await this.ensureSession(this.ensureConversationId(false));
       await session.resumeCheckpoint({
@@ -385,13 +388,11 @@ export class ConversationController {
     const interaction = getPendingInteraction(message);
     if (interaction) {
       this.pendingInteractionPositions.set(interaction.interactionId, getTurnPosition(message));
-      this.patch({
-        pendingInteraction: {
-          ...interaction,
-          streamingScopeId:
-            interaction.streamingScopeId ?? this.activeStreamingScopeId ?? undefined,
-        },
+      this.pendingInteractions.set(interaction.interactionId, {
+        ...interaction,
+        streamingScopeId: interaction.streamingScopeId ?? this.activeStreamingScopeId ?? undefined,
       });
+      this.patch({ pendingInteractions: Array.from(this.pendingInteractions.values()) });
       return;
     }
 
@@ -405,9 +406,10 @@ export class ConversationController {
     const terminal = getTurnFinishedStatus(message);
     if (terminal) {
       this.activeStreamingScopeId = null;
+      this.clearPendingInteractions();
       this.patch({
         isExecuting: false,
-        pendingInteraction: null,
+        pendingInteractions: [],
         error: terminal === "failed" ? "Execution failed." : this.state.error,
       });
       void this.options.adapter.onConversationChange?.();
@@ -460,7 +462,7 @@ export class ConversationController {
           this.activeStreamingScopeId !== null,
         activeAgentId: this.options.target?.type === "agent" ? this.options.target.id : null,
         agentResultFormats: this.options.agentResultFormats,
-        pendingInteraction: this.state.pendingInteraction,
+        pendingInteractions: this.state.pendingInteractions,
         checkpointAvailability: this.state.checkpointAvailability,
       }),
     };
@@ -481,25 +483,21 @@ export class ConversationController {
       }
     }
     this.patch({
-      pendingInteraction: Array.from(this.pendingInteractions.values()).at(-1) ?? null,
+      pendingInteractions: Array.from(this.pendingInteractions.values()),
       isExecuting,
     });
   }
 
   private patch(patch: Partial<ConversationControllerState>): void {
     if (this.disposed) return;
-    if (patch.pendingInteraction) {
-      this.pendingInteractions.set(
-        patch.pendingInteraction.interactionId,
-        patch.pendingInteraction,
-      );
-    } else if (patch.pendingInteraction === null) {
-      this.pendingInteractions.clear();
-      this.pendingInteractionPositions.clear();
-    }
     this.state = { ...this.state, ...patch };
     this.rebuildItems();
     for (const listener of this.listeners) listener();
+  }
+
+  private clearPendingInteractions(): void {
+    this.pendingInteractions.clear();
+    this.pendingInteractionPositions.clear();
   }
 
   private fail(error: unknown): void {

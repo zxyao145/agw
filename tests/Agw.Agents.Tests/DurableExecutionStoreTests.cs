@@ -309,7 +309,9 @@ public sealed partial class DurableExecutionStoreTests : IAsyncLifetime
                 {
                     InteractionId = "request-1",
                     Cancelled = false,
-                    ResponseData = JsonSerializer.SerializeToElement(new { answer = "blue" }),
+                    ResponseData = JsonSerializer.SerializeToElement(
+                        new { answers = new Dictionary<string, string?> { ["Color?"] = "blue" } }
+                    ),
                 }
             ),
             UserId,
@@ -329,7 +331,13 @@ public sealed partial class DurableExecutionStoreTests : IAsyncLifetime
         Assert.Equal("checkpoint-1", input.Checkpoint?.CheckpointId);
         var resolved = Assert.Single(input.ResolvedInteractions);
         Assert.Equal("request-1", resolved.Request.InteractionId);
-        Assert.Equal("blue", ((UserInputResponse)resolved.Response).ResponseData?.GetProperty("answer").GetString());
+        Assert.Equal(
+            "blue",
+            ((UserInputResponse)resolved.Response)
+                .ResponseData?.GetProperty("answers")
+                .GetProperty("Color?")
+                .GetString()
+        );
     }
 
     [Fact]
@@ -417,7 +425,9 @@ public sealed partial class DurableExecutionStoreTests : IAsyncLifetime
             {
                 InteractionId = "request-1",
                 Cancelled = false,
-                ResponseData = JsonSerializer.SerializeToElement(new { answer = "blue" }),
+                ResponseData = JsonSerializer.SerializeToElement(
+                    new { answers = new Dictionary<string, string?> { ["Color?"] = "blue" } }
+                ),
             }
         );
 

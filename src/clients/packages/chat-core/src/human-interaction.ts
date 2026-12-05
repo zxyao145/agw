@@ -14,10 +14,13 @@ export type HumanInteractionQuestionOption = {
 };
 
 export type HumanInteractionQuestion = {
+  id?: string;
   question: string;
   header: string;
   options: HumanInteractionQuestionOption[];
   multiSelect: boolean;
+  allowOther: boolean;
+  secret: boolean;
 };
 
 export type HumanInteractionQuestionAnnotation = { preview?: string; notes?: string };
@@ -31,7 +34,21 @@ export type HumanInteractionQuestionResultItem = { question: string; answer: str
 export type HumanInteractionQuestionResult = {
   cancelled: boolean;
   items: HumanInteractionQuestionResultItem[];
+  callId?: string;
 };
+
+export function getSecretQuestionNames(questions: readonly HumanInteractionQuestion[]): string[] {
+  return questions.filter((question) => question.secret).map((question) => question.question);
+}
+
+export function getQuestionAnswerText(
+  item: HumanInteractionQuestionResultItem,
+  cancelled: boolean,
+  secretQuestions: readonly string[],
+): string | null {
+  if (cancelled) return "No answer — request cancelled";
+  return secretQuestions.includes(item.question) ? "******" : item.answer;
+}
 
 export type PendingInteraction = InteractionRequest & {
   turnId?: string;
@@ -39,6 +56,33 @@ export type PendingInteraction = InteractionRequest & {
   questions?: HumanInteractionQuestion[];
   modeChange?: HumanInteractionModeChange;
 };
+
+export type PendingReplyInteraction = PendingInteraction & {
+  kind: "user-input";
+  inputKind: "reply";
+};
+
+export function isReplyRequest(
+  interaction: PendingInteraction,
+): interaction is PendingReplyInteraction {
+  return interaction.kind === "user-input" && interaction.inputKind === "reply";
+}
+
+export function getActiveReplyRequest(
+  requests: readonly PendingReplyInteraction[],
+  selectedInteractionId: string | null,
+): PendingReplyInteraction | null {
+  return (
+    requests.find((request) => request.interactionId === selectedInteractionId) ??
+    requests[0] ??
+    null
+  );
+}
+
+export function getReplyMessage(request: PendingReplyInteraction | null): string | null {
+  const payload = request?.payload;
+  return isRecord(payload) && typeof payload.message === "string" ? payload.message : null;
+}
 
 export type SimpleUserInput = {
   inputKind: "confirm" | "select" | "input" | "editor";
@@ -63,8 +107,18 @@ export function parseSimpleUserInput(inputKind: string, payload: unknown): Simpl
   };
 }
 
-export type AgentflowCheckpointMessage = { occurrenceId: string; nodeId: string; name: string };
-export type AgentflowCheckpointMarkerInfo = { nodeId: string; name: string; messageId: string };
+export type AgentflowCheckpointMessage = {
+  occurrenceId: string;
+  nodeId: string;
+  nodePath: string;
+  name: string;
+};
+export type AgentflowCheckpointMarkerInfo = {
+  nodeId: string;
+  nodePath: string;
+  name: string;
+  messageId: string;
+};
 export type AgentflowCheckpointAvailability = {
   occurrenceId: string;
   agentflowId: string;
@@ -93,10 +147,20 @@ export function parseHumanInteractionQuestions(
     if (!isRecord(value)) return null;
     const question = readRequiredString(value.question);
     const header = readRequiredString(value.header);
-    if (!question || !header || questionTexts.has(question) || !Array.isArray(value.options)) {
+    const id = readOptionalString(value.id);
+    if (
+      !question ||
+      !header ||
+      questionTexts.has(question) ||
+      !Array.isArray(value.options) ||
+      (value.id != null && (typeof value.id !== "string" || id === undefined)) ||
+      (value.allowOther !== undefined && typeof value.allowOther !== "boolean") ||
+      (value.secret !== undefined && typeof value.secret !== "boolean")
+    ) {
       return null;
     }
-    if (value.options.length < 2 || value.options.length > 4) return null;
+    if (value.options.length > 4 || (value.options.length > 0 && value.options.length < 2))
+      return null;
 
     const options: HumanInteractionQuestionOption[] = [];
     const optionLabels = new Set<string>();
@@ -111,7 +175,15 @@ export function parseHumanInteractionQuestions(
     }
 
     questionTexts.add(question);
-    questions.push({ question, header, options, multiSelect: value.multiSelect === true });
+    questions.push({
+      ...(id === undefined ? {} : { id }),
+      question,
+      header,
+      options,
+      multiSelect: value.multiSelect === true,
+      allowOther: value.allowOther !== false,
+      secret: value.secret === true,
+    });
   }
   return questions;
 }
@@ -136,6 +208,7 @@ export function getPendingInteraction(message: AiMessage): PendingInteraction | 
     "nodeId",
     "nodePath",
     "nodeName",
+    "executionId",
     "toolName",
     "callId",
     "providerRequestId",
@@ -227,6 +300,7 @@ export function getAgentflowCheckpointMessage(
   return {
     occurrenceId,
     nodeId,
+    nodePath: readOptionalString(properties.nodePath) ?? nodeId,
     name:
       readOptionalString(properties.checkpointName) ??
       readOptionalString(message.contents[0]?.content) ??
@@ -243,6 +317,14 @@ export function matchesHumanInteractionCall(
   const nodePath = message.additionalProperties?.nodePath;
   if (target.source.nodePath && typeof nodePath === "string" && nodePath !== target.source.nodePath)
     return false;
+  const executionId = message.additionalProperties?.executionId;
+  if (
+    target.source.executionId &&
+    typeof executionId === "string" &&
+    target.source.executionId !== executionId
+  ) {
+    return false;
+  }
   return message.contents.some(
     (content) =>
       content.type === MessageContentType.FunctionCallContent &&
@@ -265,7 +347,10 @@ export function getHumanInteractionQuestionResult(
     for (let contentIndex = contents.length - 1; contentIndex >= 0; contentIndex -= 1) {
       const content = contents[contentIndex];
       if (content?.type === MessageContentType.FunctionResultContent) {
-        return parseHumanInteractionQuestionResult(content.content);
+        const result = parseHumanInteractionQuestionResult(content.content);
+        if (!result) return null;
+        const callId = readOptionalString(content.additionalProperties?.callId);
+        return callId ? { ...result, callId } : result;
       }
     }
   }
@@ -316,10 +401,17 @@ export function buildQuestionResponse(
   for (const question of questions) {
     const selection = selections[question.question];
     if (!selection) return null;
+    if (question.options.length === 0) {
+      const text = selection.otherText.trim();
+      if (!text) return null;
+      answers[question.question] = text;
+      continue;
+    }
     const selectedLabels = question.options
       .map((option) => option.label)
       .filter((label) => selection.selected.includes(label));
-    const otherText = selection.otherSelected ? selection.otherText.trim() : "";
+    const otherText =
+      question.allowOther && selection.otherSelected ? selection.otherText.trim() : "";
     const values = [...selectedLabels, ...(otherText ? [otherText] : [])];
     if (values.length === 0) return null;
     answers[question.question] = question.multiSelect ? values.join(", ") : values[0]!;

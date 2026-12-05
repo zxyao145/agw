@@ -133,7 +133,8 @@ public sealed class DurableExecutionScopeMaintenanceTests : IDisposable
             database.Context,
             TimeProvider.System,
             database.Locks,
-            database.Maintenance
+            database.Maintenance,
+            database.Logger
         );
 
         // Act
@@ -182,7 +183,8 @@ public sealed class DurableExecutionScopeMaintenanceTests : IDisposable
             database.Context,
             TimeProvider.System,
             database.Locks,
-            database.Maintenance
+            database.Maintenance,
+            database.Logger
         );
         database.Commands.Clear();
 
@@ -480,7 +482,7 @@ public sealed class DurableExecutionScopeMaintenanceTests : IDisposable
         }
     }
 
-    private sealed class RecordingLogger : ILogger<DurableExecutionScopeMaintenance>
+    private sealed class RecordingLogger : ILogger<DurableExecutionScopeMaintenance>, ILogger<DurableExecutionStore>
     {
         public List<string> Messages { get; } = [];
 

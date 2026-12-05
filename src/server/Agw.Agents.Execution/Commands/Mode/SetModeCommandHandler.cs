@@ -23,6 +23,24 @@ public sealed class SetModeCommandHandler : IExecutionCommandHandler<SetModeComm
             throw new AgwException(ErrorCodes.InvalidParam, "SetModeCommand.mode must be either 'plan' or 'execute'.");
         }
 
-        return context.SetModeAsync(command.AgentId, mode, cancellationToken);
+        var hasAgentflowId = command.AgentflowId.HasValue;
+        var hasNodePath = command.NodePath is not null;
+        var hasAgentflowRevision = command.AgentflowRevision.HasValue;
+        var hasAnyNodeField = hasAgentflowId || hasNodePath || hasAgentflowRevision;
+        if (hasAnyNodeField && (!hasAgentflowId || !hasNodePath))
+        {
+            throw new AgwException(ErrorCodes.InvalidParam);
+        }
+        if (
+            (hasAgentflowId && command.AgentflowId == Guid.Empty)
+            || (hasNodePath && string.IsNullOrWhiteSpace(command.NodePath))
+            || command.AgentflowRevision is <= 0
+        )
+        {
+            throw new AgwException(ErrorCodes.InvalidParam);
+        }
+
+        command.Mode = mode;
+        return context.SetModeAsync(command, cancellationToken);
     }
 }

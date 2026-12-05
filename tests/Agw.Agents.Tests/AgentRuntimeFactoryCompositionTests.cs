@@ -835,6 +835,37 @@ public class AgentRuntimeFactoryCompositionTests
     }
 
     [Fact]
+    public void BuildCodexAgentRuntimeOptions_WhenExtraConfiguresResumedThread_PreservesConfiguredSessionChoice()
+    {
+        var threadId = Guid.CreateVersion7();
+        var options = BuildCodexAgentRuntimeOptions(
+            $$"""{"threadId":"{{threadId:D}}","isResume":true}""",
+            workspace: null,
+            threadId: null,
+            resume: false
+        );
+
+        Assert.Equal(threadId, options.ProviderSessionId);
+        Assert.True(options.IsResume);
+    }
+
+    [Fact]
+    public void BuildCodexAgentRuntimeOptions_Background_PreservesExplicitRequestUserInputFeature()
+    {
+        var options = BuildCodexAgentRuntimeOptions(
+            """{"codexOptions":{"config":{"features":{"default_mode_request_user_input":true}}}}""",
+            workspace: null,
+            threadId: null,
+            resume: false,
+            isBackground: true
+        );
+        var config = options.AgentOptions.ThreadStartParams.Config.GetValueOrDefault()!;
+
+        Assert.True(config[CodexAgentRuntimeOptionsMapper.RequestUserInputFeatureKey].GetBoolean());
+        Assert.False(options.RequestUserInputEnabled);
+    }
+
+    [Fact]
     public void BuildCodexAgentRuntimeOptions_WhenThreadStartedCallbackProvided_PreservesCallback()
     {
         ValueTask OnThreadStartedAsync(string threadId, CancellationToken cancellationToken) => ValueTask.CompletedTask;
@@ -942,7 +973,11 @@ public class AgentRuntimeFactoryCompositionTests
         );
 
         Assert.NotNull(options);
-        Assert.False(options.AgentOptions.ThreadStartParams.Config.IsDefined);
+        Assert.True(options.AgentOptions.ThreadStartParams.Config.IsDefined);
+        var config = options.AgentOptions.ThreadStartParams.Config.Value;
+        Assert.NotNull(config);
+        Assert.Equal(JsonValueKind.True, config[CodexAgentRuntimeOptionsMapper.RequestUserInputFeatureKey].ValueKind);
+        Assert.DoesNotContain("shell_environment_policy.set", config.Keys);
         Assert.Equal("/opt/codex/bin/codex", options.ClientOptions.ExecutablePath);
     }
 
@@ -1044,7 +1079,8 @@ public class AgentRuntimeFactoryCompositionTests
         Func<string, CancellationToken, ValueTask>? onThreadStartedAsync = null,
         string? projectExtra = null,
         Agw.Agents.Contracts.Execution.AgwPermissionMode? permissionMode = null,
-        List<ProjectDirectory>? additionalDirectories = null
+        List<ProjectDirectory>? additionalDirectories = null,
+        bool isBackground = false
     )
     {
         var method = typeof(AgentRuntimeFactory).GetMethod(
@@ -1070,6 +1106,7 @@ public class AgentRuntimeFactoryCompositionTests
                     onThreadStartedAsync,
                     permissionMode,
                     ExecutionProvider.InProcess,
+                    isBackground,
                 ]
             )
         );

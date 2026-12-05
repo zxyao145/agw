@@ -114,7 +114,15 @@ public sealed class AgentflowMermaidProvider : IAgentflowMermaidProvider
                 AgentflowTopology.OrderNodesByEdges(nodes, edges),
                 edges,
                 members,
-                agents
+                agents,
+                sessionScope: null,
+                magenticManagerAgents: nodes
+                    .Where(node => node.Kind == AgentflowNodeKind.MagenticBlock)
+                    .ToDictionary(
+                        node => node.NodeId,
+                        node => (AIAgent)new DiagramAgent(node.NodeId + ".manager", node.Name),
+                        StringComparer.Ordinal
+                    )
             );
             return compilation?.Workflow;
         }

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
@@ -223,48 +224,51 @@ public sealed class ExecutionWorkspaceAuthorizationTests
     }
 
     [Fact]
-    public async Task StartAsync_ForeignWorkspace_RejectsBeforeStartingAgentflow()
+    public async Task StartAsync_LocalAgentflowNodeWithForeignWorkspace_FailsBeforeOpeningDirectory()
     {
         await using var fixture = await WorkspaceAuthorizationFixture.CreateAsync();
         var seed = await fixture.SeedAsync();
+        var agent = await fixture.SeedSystemAgentAsync();
+        var flow = await fixture.SeedAgentflowWithAgentAsync(agent);
         Directory.Delete(seed.ForeignWorkspace, recursive: true);
         await fixture.SetWorkspaceAsync(seed.Project.Id, seed.ForeignWorkspace);
 
         using var user = EnterUser(UserId);
-        var request = await fixture.AcceptAgentflowTurnAsync(seed);
+        var request = await fixture.AcceptAgentflowTurnAsync(seed, flow);
 
-        var exception = await Assert.ThrowsAsync<AgwException>(() =>
-            fixture.Coordinator.StartAsync(request, TestContext.Current.CancellationToken)
-        );
+        var receipt = await fixture.Coordinator.StartAsync(request, TestContext.Current.CancellationToken);
+        await fixture.Coordinator.Host!.WhenIdleAsync();
 
-        Assert.Equal(ErrorCodes.ResourceNotFound.Code, exception.Code);
-        Assert.Null(fixture.Coordinator.Host);
+        Assert.True(receipt.Accepted);
+        fixture.AssertWorkspaceRejected(request);
         Assert.False(Directory.Exists(seed.ForeignWorkspace));
     }
 
     [Fact]
-    public async Task StartAsync_ReusedAgentflow_ValidatesNewWorkspaceBeforeReuse()
+    public async Task StartAsync_AgentflowWorkspaceChanges_LocalNodeRejectsForeignDirectory()
     {
         await using var fixture = await WorkspaceAuthorizationFixture.CreateAsync();
         var seed = await fixture.SeedAsync();
+        var agent = await fixture.SeedSystemAgentAsync();
+        var flow = await fixture.SeedAgentflowWithAgentAsync(agent);
         Directory.Delete(seed.ForeignWorkspace, recursive: true);
 
         using var user = EnterUser(UserId);
-        var firstRequest = await fixture.AcceptAgentflowTurnAsync(seed);
+        var firstRequest = await fixture.AcceptAgentflowTurnAsync(seed, flow);
         var receipt = await fixture.Coordinator.StartAsync(firstRequest, TestContext.Current.CancellationToken);
         Assert.True(receipt.Accepted);
         var firstRuntime = Assert.IsType<AgentflowRuntime>(fixture.Coordinator.Host!.AgentflowRuntime);
         await fixture.Coordinator.Host.WhenIdleAsync();
 
         await fixture.SetWorkspaceAsync(seed.Project.Id, seed.ForeignWorkspace);
-        var secondRequest = await fixture.AcceptAgentflowTurnAsync(seed);
+        var secondRequest = await fixture.AcceptAgentflowTurnAsync(seed, flow);
 
-        var exception = await Assert.ThrowsAsync<AgwException>(() =>
-            fixture.Coordinator.StartAsync(secondRequest, TestContext.Current.CancellationToken)
-        );
+        var secondReceipt = await fixture.Coordinator.StartAsync(secondRequest, TestContext.Current.CancellationToken);
+        await fixture.Coordinator.Host!.WhenIdleAsync();
 
-        Assert.Equal(ErrorCodes.ResourceNotFound.Code, exception.Code);
-        Assert.Same(firstRuntime, fixture.Coordinator.Host.AgentflowRuntime);
+        Assert.True(secondReceipt.Accepted);
+        fixture.AssertWorkspaceRejected(secondRequest);
+        Assert.NotSame(firstRuntime, fixture.Coordinator.Host.AgentflowRuntime);
         Assert.False(Directory.Exists(seed.ForeignWorkspace));
     }
 
@@ -522,25 +526,39 @@ public sealed class ExecutionWorkspaceAuthorizationTests
     )
     {
         await using var scope = services.CreateAsyncScope();
-        var context = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
-        var agentflow = await context.Agentflows.SingleAsync(
-            item => item.Id == request.Target.AgentId,
+        var workflowFactory = scope.ServiceProvider.GetRequiredService<AgentflowRuntimeFactory>();
+        await using var flow = AgentflowRuntimeFactory.CreateRuntime(
+            request.Target.AgentId,
+            request.Task,
+            request.Settings,
+            deferHumanInteractions: true
+        );
+        var execution = ExecutionTestScopes.Scope(
+            ExecutionTestScopes.Context(
+                projectId: request.Task.ProjectId,
+                contextId: request.Task.ContextId,
+                userId: request.UserId,
+                agentId: request.Target.AgentId,
+                runtimeType: AgentRuntimeType.Agentflow,
+                conversationId: request.Task.ProjectConversationId,
+                workspace: request.WorkspaceSnapshot.Workspace
+            ),
+            taskId: request.Task.TaskId
+        );
+        execution.Executions = new AgentExecutionRegistry(NullLogger<AgentExecutionRegistry>.Instance);
+        using var executionScope = execution.Push();
+        var resources = await workflowFactory.PrepareTurnAsync(
+            flow,
+            execution,
+            request.AgentflowSnapshot,
             cancellationToken
         );
-        var workflowFactory = scope.ServiceProvider.GetRequiredService<AgentflowRuntimeFactory>();
-        var sessionScope = new AgentflowAgentSessionScope(
-            scope.ServiceProvider.GetRequiredService<IProviderSessionState>(),
-            request.Task.ProjectId,
-            request.Task.ContextId,
-            request.Task.TaskId,
-            conversationId: request.Task.ProjectConversationId
-        );
         await using var workflow = await workflowFactory.CreateAiWorkflow(
-            agentflow,
+            resources.Agentflow,
             request.AgentflowSnapshot!.RootRevision,
             request.AgentflowSnapshot,
             cancellationToken,
-            sessionScope,
+            resources.SessionScope,
             environmentVariables: request.Settings.EnvironmentVariables,
             deferHumanInteractions: true,
             extensionPins: capabilities.Pins,
@@ -603,6 +621,7 @@ public sealed class ExecutionWorkspaceAuthorizationTests
                 scoped.GetRequiredService<TurnBroadcastRegistry>(),
                 scoped.GetRequiredService<InProcessTurnRegistry>(),
                 scoped.GetRequiredService<IServiceScopeFactory>(),
+                NullLogger<AgentExecutionRegistry>.Instance,
                 gate
             ).Create(_host.Token);
         }
@@ -879,6 +898,19 @@ public sealed class ExecutionWorkspaceAuthorizationTests
 
         public Task<ExecutionRequest> AcceptAgentflowTurnAsync(WorkspaceSeed seed) =>
             AcceptAgentflowTurnAsync(seed, seed.AgentflowId);
+
+        public void AssertWorkspaceRejected(ExecutionRequest request)
+        {
+            var log = Services.GetRequiredService<TurnBroadcastRegistry>().Find(request.TurnId, UserId);
+            Assert.NotNull(log);
+            var messages = log.ReadAfter(0, out _).Select(item => item.Message).ToArray();
+            var terminal = Assert.Single(messages, AgwMessageClassifier.IsTurnFinished);
+            Assert.Equal(AgwTurnStatus.Failed, terminal.AdditionalProperties?[AgwMessageClassifier.StatusKey]);
+            Assert.Contains(
+                messages.SelectMany(message => message.Contents).OfType<AgwErrorContent>(),
+                content => content.Content.Contains("Project was not found.", StringComparison.Ordinal)
+            );
+        }
 
         public Task FinishTurnAsync(ExecutionRequest request, CancellationToken cancellationToken) =>
             new TurnRecord(

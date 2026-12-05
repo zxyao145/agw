@@ -1,3 +1,5 @@
+using Agw.Agents.Execution.Context;
+
 namespace Agw.Agents.Execution.HumanInteraction.Application;
 
 /// <summary>
@@ -12,7 +14,14 @@ internal abstract class PendingInteractionSet
     /// 登记一个需要人工决定的完整批次，首次登记时返回 true。重复登记同一批次时校验内容一致，不增加轮数；超过人工审批轮数上限时报错。
     /// Registers a complete batch that needs human decisions and returns true on first registration. Re-registering the same batch validates its content without counting a round; exceeding the round limit fails.
     /// </summary>
-    public abstract ValueTask<bool> RegisterBatchAsync(InteractionBatch batch, CancellationToken cancellationToken);
+    public abstract ValueTask<bool> RegisterBatchAsync(
+        InteractionBatch batch,
+        AgwPermissionMode? permissionMode,
+        CancellationToken cancellationToken
+    );
+
+    public ValueTask<bool> RegisterBatchAsync(InteractionBatch batch, CancellationToken cancellationToken) =>
+        RegisterBatchAsync(batch, ExecutionScope.Current?.Context.PermissionMode, cancellationToken);
 
     /// <summary>
     /// 按交互 ID 匹配待答请求并保存规范化后的回答；没有匹配的待答请求时返回 null。
@@ -39,6 +48,8 @@ internal abstract class PendingInteractionSet
     public abstract ValueTask<bool> WaitForAnswersAsync(string batchId, CancellationToken cancellationToken);
 
     public abstract PendingInteractionSnapshot Snapshot();
+
+    public int GetApprovalRounds(Guid executionId) => Snapshot().RoundsByExecution.GetValueOrDefault(executionId);
 }
 
 internal enum PendingInteractionStatus
@@ -57,12 +68,18 @@ internal sealed record PendingInteractionEntry(
     InteractionIdentity Identity,
     InteractionRequest Request,
     PendingInteractionStatus Status,
-    InteractionResponse? Response
+    InteractionResponse? Response,
+    AgwPermissionMode? PermissionMode
 );
 
 internal sealed record InteractionResolveResult(PendingInteractionEntry Entry, bool BatchComplete);
 
-internal sealed record PendingInteractionSnapshot(IReadOnlyList<PendingInteractionEntry> Entries, int ApprovalRounds)
+internal sealed record PendingInteractionSnapshot(
+    IReadOnlyList<PendingInteractionEntry> Entries,
+    IReadOnlyDictionary<Guid, int> RoundsByExecution
+)
 {
-    public static PendingInteractionSnapshot Empty { get; } = new([], 0);
+    public static PendingInteractionSnapshot Empty { get; } = new([], new Dictionary<Guid, int>());
+
+    public int ApprovalRounds => RoundsByExecution.Values.Sum();
 }

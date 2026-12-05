@@ -1,4 +1,5 @@
 using System.Globalization;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Extensions;
@@ -79,6 +80,10 @@ internal static class SteerMessages
         properties[AgwMessageClassifier.TypeKey] = AgwMessageTypes.SteerReturned;
         properties[SteerIdKey] = entry.SteerId.ToString("D");
         properties[ReasonKey] = reason;
+        if (entry.ExecutionId is { } executionId)
+            properties[AgentExecutionStatusMessage.ExecutionIdKey] = executionId.ToString("D");
+        if (entry.NodePath is { } nodePath)
+            properties[AgwMessageClassifier.NodePathKey] = nodePath;
         return new AgwMessage(
             Guid.CreateVersion7().Normalize(),
             Constants.DefaultAgentAuthor,
@@ -97,8 +102,17 @@ internal static class SteerMessages
             properties
         );
 
-    private static AdditionalPropertiesDictionary CreateTurnProperties(ExecutionScope scope) =>
-        CreateTurnProperties(scope.Context.TurnId, scope.ProjectConversationId, scope.Context.TurnId.ToString("D"));
+    private static AdditionalPropertiesDictionary CreateTurnProperties(ExecutionScope scope)
+    {
+        var properties = CreateTurnProperties(
+            scope.Context.TurnId,
+            scope.ProjectConversationId,
+            scope.Context.TurnId.ToString("D")
+        );
+        if (scope.Context.Node is { } node)
+            AgentExecutionStatusMessage.Attribute(properties, node);
+        return properties;
+    }
 
     private static AdditionalPropertiesDictionary CreateTurnProperties(
         Guid turnId,

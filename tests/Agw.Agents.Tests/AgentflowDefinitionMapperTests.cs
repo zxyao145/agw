@@ -29,10 +29,10 @@ public sealed class AgentflowDefinitionMapperTests
                 {"nodeId":"gate","kind":"humanGate","name":"Gate","position":{"x":680,"y":80},"routingStrategy":"choice","humanPrompt":"Review","choices":[{"choiceId":"approve","label":"Approve"}],"allowResponseText":true},
                 {"nodeId":"checkpoint","kind":"checkpointMarker","name":"Checkpoint","position":{"x":800,"y":80},"routingStrategy":"direct","checkpointName":"reviewed"},
                 {"nodeId":"output","kind":"output","name":"Output","position":{"x":920,"y":80},"routingStrategy":"direct","enableSummary":true,"summaryModelProviderId":"0199c0de-0000-7000-8000-000000000003","instructions":"Summary instructions"},
-                {"nodeId":"concurrent","kind":"concurrentBlock","name":"Concurrent","position":{"x":1040,"y":80},"routingStrategy":"direct","instructions":"Concurrent instructions","members":[{"memberId":"c1","kind":"agent","relateId":"0199c0de-0000-7000-8000-000000000004","name":"Member one","instructions":null,"isManager":false}]},
+                {"nodeId":"concurrent","kind":"concurrentBlock","name":"Concurrent","position":{"x":1040,"y":80},"routingStrategy":"direct","instructions":"Concurrent instructions","members":[{"memberId":"c1","kind":"agent","relateId":"0199c0de-0000-7000-8000-000000000004","name":"Member one","instructions":null}]},
                 {"nodeId":"handoff","kind":"handoffBlock","name":"Handoff","position":{"x":1160,"y":80},"routingStrategy":"direct","instructions":"Handoff block instructions","members":[],"handoffInstructions":"Handoff instructions","enableReturnToPrevious":true,"autonomous":false,"autonomousTurnLimit":4,"continuationPrompt":"Continue"},
                 {"nodeId":"group","kind":"groupChatBlock","name":"Group","position":{"x":1280,"y":80},"routingStrategy":"direct","instructions":"Group instructions","members":[],"maxRounds":5},
-                {"nodeId":"magentic","kind":"magenticBlock","name":"Magentic","position":{"x":1400,"y":80},"routingStrategy":"direct","instructions":"Magentic instructions","members":[{"memberId":"m1","kind":"agent","relateId":"0199c0de-0000-7000-8000-000000000005","name":"Manager","instructions":"Plan","isManager":true},{"memberId":"m2","kind":"workflowAsAgent","relateId":"0199c0de-0000-7000-8000-000000000006","name":"Worker","instructions":null,"isManager":false}],"maxRounds":7,"maxStalls":2,"maxResets":1,"requirePlanSignoff":true}
+                {"nodeId":"magentic","kind":"magenticBlock","name":"Magentic","position":{"x":1400,"y":80},"routingStrategy":"direct","instructions":"Magentic instructions","members":[{"memberId":"m1","kind":"agent","relateId":"0199c0de-0000-7000-8000-000000000005","name":"Member one","instructions":"Member instructions"},{"memberId":"m2","kind":"workflowAsAgent","relateId":"0199c0de-0000-7000-8000-000000000006","name":"Worker","instructions":null}],"maxRounds":7,"maxStalls":2,"maxResets":1,"requirePlanSignoff":true,"managerModelProviderId":"0199c0de-0000-7000-8000-000000000007","managerInstructions":"Manager instructions"}
               ],
               "edges": [
                 {"edgeId":"edge-1","sourceNodeId":"input","targetNodeId":"agent","isFanInBarrier":false,"isSwitchDefault":false,"switchCaseOrder":0,"choiceId":null,"label":null,"conditions":[{"field":"contains","value":"approved","path":""}]},
@@ -118,7 +118,7 @@ public sealed class AgentflowDefinitionMapperTests
     public void Deserialize_BlockMemberKindOutsideAgentAndWorkflowAsAgent_Throws()
     {
         const string json = """
-            {"nodes":[{"nodeId":"team","kind":"concurrentBlock","name":"Team","position":{"x":0,"y":0},"routingStrategy":"direct","instructions":null,"members":[{"memberId":"invalid","kind":"input","relateId":"0199c0de-0000-7000-8000-000000000004","name":"Invalid member","instructions":null,"isManager":false}]}],"edges":[]}
+            {"nodes":[{"nodeId":"team","kind":"concurrentBlock","name":"Team","position":{"x":0,"y":0},"routingStrategy":"direct","instructions":null,"members":[{"memberId":"invalid","kind":"input","relateId":"0199c0de-0000-7000-8000-000000000004","name":"Invalid member","instructions":null}]}],"edges":[]}
             """;
 
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<AgentflowDefinitionDto>(json, JsonOptions));
@@ -128,7 +128,7 @@ public sealed class AgentflowDefinitionMapperTests
     public void Deserialize_BlockMemberWithoutKind_Throws()
     {
         const string json = """
-            {"nodes":[{"nodeId":"team","kind":"concurrentBlock","name":"Team","position":{"x":0,"y":0},"routingStrategy":"direct","instructions":null,"members":[{"memberId":"member","relateId":"0199c0de-0000-7000-8000-000000000004","name":"Member","instructions":null,"isManager":false}]}],"edges":[]}
+            {"nodes":[{"nodeId":"team","kind":"concurrentBlock","name":"Team","position":{"x":0,"y":0},"routingStrategy":"direct","instructions":null,"members":[{"memberId":"member","relateId":"0199c0de-0000-7000-8000-000000000004","name":"Member","instructions":null}]}],"edges":[]}
             """;
 
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<AgentflowDefinitionDto>(json, JsonOptions));

@@ -19,6 +19,10 @@ public class ProjectConversationBinding : BaseEntity
 
     public string ProviderSessionId { get; set; } = string.Empty;
 
+    public string AgentflowNodeId { get; set; } = string.Empty;
+
+    public string? ProviderTurnsJson { get; set; }
+
     /// <summary>
     /// 运行时只使用生效记录继续 provider session；同一绑定组最多一条生效记录，已归档记录保留供历史查询。
     /// The runtime continues the provider session only from the active record; a binding group has at most one active record, and archived records remain for history queries.

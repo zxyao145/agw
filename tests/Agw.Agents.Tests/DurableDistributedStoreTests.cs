@@ -5,10 +5,12 @@ using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Messaging.Durable;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Runtimes.Durable.Contracts;
+using Agw.Agents.Execution.Steering;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Exceptions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using StackExchange.Redis;
 
@@ -183,6 +185,60 @@ public sealed class DurableDistributedStoreTests : IDisposable
         using var newOwnership = new CancellationTokenSource();
         var current = await AppendAsync(kit.Leases.CreateGuard(newLease, newOwnership), id, newLease.Epoch, "current");
         Assert.Equal(2, Assert.Single(current).Sequence);
+    }
+
+    [Fact(
+        SkipUnless = nameof(PostgresEnabled),
+        Skip = "Configure an isolated PostgreSQL server with CREATE DATABASE permission in .scratch/postgres-tests.json or AGW_TEST_POSTGRES_CONNECTION_STRING."
+    )]
+    [Trait("Category", "Postgres")]
+    public async Task Postgres_DurableSteerInbox_TakeoverLeavesPendingSteerForNewLease()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var kit = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!
+        );
+        var task = await kit.SeedConversationAsync();
+        var turnId = await AcceptQueuedAsync(kit, task);
+        var oldLease = await ClaimAsync(kit, turnId, "worker-a", TimeSpan.FromSeconds(1));
+        var steerId = Guid.CreateVersion7();
+        await kit.Coordinator.SteerAsync(
+            turnId,
+            TurnPersistenceTestKit.UserId,
+            task.ProjectConversationId,
+            steerId,
+            TurnPersistenceTestKit.CreateInput("continue after takeover"),
+            token
+        );
+
+        while (!(await kit.Leases.GetClaimableAsync(10, token)).Contains(turnId))
+            await Task.Delay(TimeSpan.FromMilliseconds(200), token);
+        var newLease = await ClaimAsync(kit, turnId, "worker-b", TimeSpan.FromSeconds(30));
+        using var oldOwnership = new CancellationTokenSource();
+        var oldInbox = new DurableSteerInbox(kit.Leases.CreateGuard(oldLease, oldOwnership), turnId, segmentIndex: 0);
+
+        var error = await Assert.ThrowsAsync<AgwException>(async () => await oldInbox.TakePendingAsync(token));
+
+        Assert.Equal(ErrorCodes.DurableExecutionConflict.Code, error.Code);
+        Assert.True(oldOwnership.IsCancellationRequested);
+        using var newOwnership = new CancellationTokenSource();
+        var newInbox = new DurableSteerInbox(kit.Leases.CreateGuard(newLease, newOwnership), turnId, segmentIndex: 0);
+        Assert.Equal(steerId, Assert.Single(await newInbox.TakePendingAsync(token)).SteerId);
+
+        await using var context = kit.CreateContext();
+        var delivered = await context
+            .DurableExecutionSteers.AsNoTracking()
+            .Where(steer => steer.Id == steerId)
+            .Select(steer => new
+            {
+                steer.Status,
+                steer.StepIndex,
+                steer.SegmentIndex,
+            })
+            .SingleAsync(token);
+        Assert.Equal(DurableExecutionSteerStatus.Delivered, delivered.Status);
+        Assert.Equal(0, delivered.StepIndex);
+        Assert.Equal(0, delivered.SegmentIndex);
     }
 
     [Fact(

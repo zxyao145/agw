@@ -9,6 +9,8 @@ test("pasted nodes, edges, members and choices get new ids and consistent refere
   const block = createNode("magenticBlock", { x: 280, y: 80 });
   assert.equal(gate.kind, "humanGate");
   assert.equal(block.kind, "magenticBlock");
+  block.managerModelProviderId = "model-1";
+  block.managerInstructions = "Coordinate the team";
   block.members = [
     {
       memberId: "manager",
@@ -16,7 +18,6 @@ test("pasted nodes, edges, members and choices get new ids and consistent refere
       kind: "agent",
       relateId: "agent",
       instructions: null,
-      isManager: true,
     },
   ];
   document.nodes.push(gate, block);
@@ -34,7 +35,8 @@ test("pasted nodes, edges, members and choices get new ids and consistent refere
   assert.notEqual(newGate.choices[0].choiceId, gate.choices[0].choiceId);
   assert.notEqual(newBlock.members[0].memberId, block.members[0].memberId);
   assert.equal(newBlock.members[0].relateId, block.members[0].relateId);
-  assert.equal(newBlock.members[0].isManager, true);
+  assert.equal(newBlock.managerModelProviderId, "model-1");
+  assert.equal(newBlock.managerInstructions, "Coordinate the team");
   assert.notEqual(updated.edges[1].edgeId, document.edges[0].edgeId);
   assert.equal(updated.edges[1].sourceNodeId, newGate.nodeId);
   assert.equal(updated.edges[1].targetNodeId, newBlock.nodeId);

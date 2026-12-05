@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Agents.Execution.Context;
@@ -61,7 +62,8 @@ public sealed class AgentflowCheckpointStore
         bool isDurable,
         DurableAgentflowCheckpoint checkpoint,
         IReadOnlyDictionary<string, string> markerNames,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? markerNodeIds = null
     )
     {
         if (conversationId == Guid.Empty || markerNames.Count == 0)
@@ -86,6 +88,25 @@ public sealed class AgentflowCheckpointStore
             throw new AgwException(ErrorCodes.DurableExecutionConflict);
         }
 
+        if (!isDurable && ExecutionScope.Current is { Executions: not null } execution)
+        {
+            await using var codexScope = _scopeFactory.CreateAsyncScope();
+            checkpoint = checkpoint with
+            {
+                CodexProviderTurnCounts = await AgentflowCodexCheckpointPlanner
+                    .CaptureCountsAsync(
+                        codexScope.ServiceProvider,
+                        agentflowId,
+                        revisionSnapshot,
+                        projectId,
+                        contextId,
+                        execution.Context.Generation,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false),
+            };
+        }
+
         var occurrenceId = CreateDeterministicGuid(
             sourceTurnId ?? taskId,
             checkpoint.SessionId,
@@ -96,10 +117,13 @@ public sealed class AgentflowCheckpointStore
             .Select(
                 (item, index) =>
                     new AgentflowCheckpointMarker(
-                        item.Key,
+                        markerNodeIds?.GetValueOrDefault(item.Key) ?? item.Key,
                         item.Value,
                         CreateDeterministicGuid(occurrenceId, item.Key, index.ToString()).ToString("D")
                     )
+                    {
+                        NodePath = markerNodeIds == null ? AgentflowNodePathRules.EncodeSegment(item.Key) : item.Key,
+                    }
             )
             .ToArray();
         var chatMessages = markers.Select(marker => CreateMessage(occurrenceId, marker)).ToArray();
@@ -348,7 +372,10 @@ public sealed class AgentflowCheckpointStore
             record.BoundarySequence,
             available,
             DeserializeMarkers(record.MarkersJson)
-                .Select(marker => new AgentflowCheckpointMarkerInfo(marker.NodeId, marker.Name, marker.MessageId))
+                .Select(marker => new AgentflowCheckpointMarkerInfo(marker.NodeId, marker.Name, marker.MessageId)
+                {
+                    NodePath = marker.NodePath,
+                })
                 .ToArray()
         );
 
@@ -359,7 +386,8 @@ public sealed class AgentflowCheckpointStore
         Guid agentflowId,
         string userId,
         CancellationToken cancellationToken,
-        Func<AgentflowRevisionSnapshot, CancellationToken, Task>? validateSnapshot = null
+        Func<AgentflowRevisionSnapshot, CancellationToken, Task>? validateSnapshot = null,
+        int generation = 0
     ) =>
         await PrepareResumeAsync(
                 occurrenceId,
@@ -369,7 +397,8 @@ public sealed class AgentflowCheckpointStore
                 userId,
                 resumeTurnId: null,
                 cancellationToken,
-                validateSnapshot: validateSnapshot
+                validateSnapshot: validateSnapshot,
+                generation: generation
             )
             .ConfigureAwait(false);
 
@@ -422,7 +451,8 @@ public sealed class AgentflowCheckpointStore
         Guid? resumeTurnId,
         CancellationToken cancellationToken,
         DurableExecutionSettings? permissionSettings = null,
-        Func<AgentflowRevisionSnapshot, CancellationToken, Task>? validateSnapshot = null
+        Func<AgentflowRevisionSnapshot, CancellationToken, Task>? validateSnapshot = null,
+        int generation = 0
     )
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
@@ -480,8 +510,36 @@ public sealed class AgentflowCheckpointStore
         {
             await validateSnapshot(validatedTarget.Snapshot.RevisionSnapshot, cancellationToken).ConfigureAwait(false);
         }
+        var plan = await scope
+            .ServiceProvider.GetRequiredService<AgentflowCheckpointRestorePlanBuilder>()
+            .BuildAsync(validatedTarget.Record.ProjectConversationId, validatedTarget.Snapshot, cancellationToken)
+            .ConfigureAwait(false);
+        var forks =
+            resumeTurnId == null
+                ? await AgentflowCodexCheckpointPlanner
+                    .PrepareForksAsync(
+                        scope.ServiceProvider,
+                        validatedTarget.Snapshot.Checkpoint,
+                        plan,
+                        projectId,
+                        contextId,
+                        generation,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+                : [];
+        var checkpointMutation = new AgentflowCheckpointMutation(
+            plan.ScopedHistoryBoundaries,
+            plan.ProviderBindingSessionKeysToDelete,
+            plan.AgentSessionKeysToDelete,
+            forks
+        );
         if (resumeTurnId is not { } branchTurnId)
-            return validatedTarget.Snapshot;
+            return validatedTarget.Snapshot with
+            {
+                Mutation = checkpointMutation,
+                ExternalSessionKeys = plan.RetainedRuntimeSessionKeysToRelease,
+            };
 
         var existingResume = await dbContext
             .DurableExecutions.AsNoTracking()
@@ -591,7 +649,13 @@ public sealed class AgentflowCheckpointStore
                         // 恢复分支的历史变更、Turn 和开始事件随执行记录一起提交。
                         // The branch's history changes, turn and start event commit with the execution record.
                         await session
-                            .AcceptResumeTurnAsync(branchTurnId, record, snapshot.RevisionSnapshot, token)
+                            .AcceptResumeTurnAsync(
+                                branchTurnId,
+                                record,
+                                snapshot.RevisionSnapshot,
+                                checkpointMutation,
+                                token
+                            )
                             .ConfigureAwait(false);
                         AddResumeStartEvent(session.Agents, branchTurnId, record, userId);
                         return new AgentflowCheckpointPersistenceResult<AgentflowCheckpointSnapshot>(
@@ -871,8 +935,8 @@ public sealed class AgentflowCheckpointStore
             TurnId = resumeTurnId,
             StreamingScopeId = resumeTurnId.ToString("D"),
             ResumeCheckpointOccurrenceId = checkpointRecord.Id,
-            ResumeCheckpointNodeIds = DeserializeMarkers(checkpointRecord.MarkersJson)
-                .Select(item => item.NodeId)
+            ResumeCheckpointNodePaths = DeserializeMarkers(checkpointRecord.MarkersJson)
+                .Select(item => item.NodePath)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray(),
         };
@@ -884,8 +948,12 @@ public sealed class AgentflowCheckpointStore
             {
                 PermissionMode = selected.NextPermissionMode ?? selected.PermissionMode,
                 PermissionVersion = Math.Max(selected.PermissionVersion, selected.NextPermissionVersion),
+                NodePermissionModes = selected.NextNodePermissionModes ?? selected.NodePermissionModes,
+                PermissionModeVersion = selected.NextPermissionModeVersion ?? selected.PermissionModeVersion,
                 NextPermissionMode = null,
                 NextPermissionVersion = 0,
+                NextNodePermissionModes = null,
+                NextPermissionModeVersion = null,
             },
         };
         var now = _timeProvider.GetUtcNow();
@@ -995,6 +1063,7 @@ public sealed class AgentflowCheckpointStore
             [AgwMessageClassifier.TypeKey] = CheckpointMessageType,
             ["checkpointOccurrenceId"] = occurrenceId.ToString("D"),
             [AgwMessageClassifier.NodeIdKey] = marker.NodeId,
+            [AgwMessageClassifier.NodePathKey] = marker.NodePath,
             ["checkpointName"] = marker.Name,
         };
         return new ChatMessage(ChatRole.Assistant, marker.Name)

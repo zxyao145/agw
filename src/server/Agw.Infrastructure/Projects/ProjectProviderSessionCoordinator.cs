@@ -41,6 +41,7 @@ public sealed class ProjectProviderSessionCoordinator : IProjectProviderSessionC
             target.ExpectedGeneration,
             target.AgentId,
             target.ExternalAgentName,
+            target.AgentflowNodeId,
             cancellationToken
         );
         var result = await operation(
@@ -77,6 +78,7 @@ public sealed class ProjectProviderSessionCoordinator : IProjectProviderSessionC
                 {
                     binding.AgentId,
                     binding.ExternalAgentName,
+                    binding.AgentflowNodeId,
                     binding.IsActive,
                 })
                 .SingleOrDefaultAsync(cancellationToken)
@@ -112,6 +114,7 @@ public sealed class ProjectProviderSessionCoordinator : IProjectProviderSessionC
             generation,
             located.AgentId,
             located.ExternalAgentName,
+            located.AgentflowNodeId,
             token
         );
         var binding =
@@ -151,6 +154,7 @@ public sealed class ProjectProviderSessionCoordinator : IProjectProviderSessionC
         int expectedGeneration,
         Guid agentId,
         string externalAgentName,
+        string agentflowNodeId,
         CancellationToken cancellationToken
     )
     {
@@ -182,7 +186,9 @@ public sealed class ProjectProviderSessionCoordinator : IProjectProviderSessionC
         return await dbContext
             .ProjectConversations.Include(conversation =>
                 conversation.Bindings.Where(binding =>
-                    binding.AgentId == agentId && binding.ExternalAgentName == externalAgentName
+                    binding.AgentId == agentId
+                    && binding.ExternalAgentName == externalAgentName
+                    && binding.AgentflowNodeId == agentflowNodeId
                 )
             )
             .SingleAsync(conversation => conversation.Id == conversationId, cancellationToken);

@@ -174,6 +174,9 @@ public sealed record TodoToolBlockDefinition : ToolBlockDefinition<EmptyToolOpti
 
 public sealed record ModeToolBlockDefinition : ToolBlockDefinition<EmptyToolOptions>
 {
+    public const string PlanModeName = "plan";
+    public const string ExecuteModeName = "execute";
+
     public override string GetDefinitionName() => ToolBlockDefinitionNames.Mode;
 }
 

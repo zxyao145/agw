@@ -3,6 +3,7 @@ using System.Text.Json;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Contracts;
+using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agents.ExternalAgents.A2A;
 using Agw.Agents.Execution.Commands.Setting;
 using Agw.Agents.Execution.Inbound.Connections;
@@ -38,7 +39,7 @@ namespace Agw.Agents.Tests;
 
 internal sealed class ExternalAgentHarness : IAsyncDisposable
 {
-    private const string UserId = "1001";
+    internal const string UserId = "1001";
     internal const string ContextId = "external-agent-conversation";
     private readonly string _root;
     private readonly ServiceProvider _services;
@@ -141,7 +142,7 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
         return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
     }
 
-    private static ServiceProvider BuildServices(string root, IConfiguration configuration)
+    internal static ServiceProvider BuildServices(string root, IConfiguration configuration)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -211,7 +212,9 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
         string text,
         AgwPermissionMode? permission = null,
         Guid? agentId = null,
-        AgentRuntimeType runtimeType = AgentRuntimeType.Agent
+        AgentRuntimeType runtimeType = AgentRuntimeType.Agent,
+        bool resultOnly = false,
+        AgentflowCheckpointSnapshot? resumeCheckpoint = null
     )
     {
         var acceptance = Services.GetRequiredService<TurnAcceptanceService>();
@@ -221,12 +224,17 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
                 TurnId: null,
                 new ExecutionTarget(agentId ?? AgentId, runtimeType),
                 ConversationId,
-                TurnPersistenceTestKit.CreateInput(text),
+                resumeCheckpoint == null
+                    ? TurnPersistenceTestKit.CreateInput(text)
+                    : new AgwUserInput { Contents = [] },
                 SettingCommandMapper.FromCommand(
-                    new SettingCommand(ProjectId, ConversationId, permissionMode: permission)
+                    new SettingCommand(ProjectId, ConversationId, permissionMode: permission, resultOnly: resultOnly)
                 ),
                 Stream: true
-            ),
+            )
+            {
+                ResumeCheckpoint = resumeCheckpoint,
+            },
             Ct
         );
 
@@ -253,9 +261,9 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
         return accepted.Request.TurnId;
     }
 
-    public async Task<Guid> RunTurnAsync(string text, Guid? agentId = null)
+    public async Task<Guid> RunTurnAsync(string text, Guid? agentId = null, bool resultOnly = false)
     {
-        var id = await StartTurnAsync(text, agentId: agentId);
+        var id = await StartTurnAsync(text, agentId: agentId, resultOnly: resultOnly);
         await WaitIdleAsync();
         return id;
     }
@@ -264,6 +272,9 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
         _coordinator?.Host?.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15), Ct) ?? Task.CompletedTask;
 
     public void Interrupt() => _coordinator!.Host!.RequestInterrupt();
+
+    public ValueTask<bool> SubmitResponseAsync(InteractionResponse response) =>
+        _coordinator!.Host!.TrySubmitHumanResponseAsync(response, Ct);
 
     public async Task RebuildCoordinatorAsync()
     {

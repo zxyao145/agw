@@ -11,6 +11,7 @@ import type {
 } from "@agw/chat-runtime/execution-session";
 import {
   buildSettingCommand,
+  type AgentflowNodePermissionMode,
   type AgentMode,
   type ExecutionUserInput,
   type PermissionMode,
@@ -23,6 +24,7 @@ export type NativeExecutionSetting = {
   projectId: string;
   conversationId: string;
   permissionMode: PermissionMode;
+  nodePermissionModes?: AgentflowNodePermissionMode[];
 };
 
 export type NativeExecutionRequest = {
@@ -109,8 +111,19 @@ export class NativeExecutionSession {
     }
   }
 
-  public async setMode(agentId: string, mode: AgentMode): Promise<void> {
-    await this.session.setMode(agentId, mode);
+  public async setMode(
+    agentId: string,
+    mode: AgentMode,
+    target?: { nodePath?: string; agentflowId?: string; agentflowRevision?: number },
+  ): Promise<void> {
+    await this.session.setMode(agentId, mode, target);
+  }
+
+  public async setNodePermissionMode(
+    target: Pick<AgentflowNodePermissionMode, "agentflowId" | "nodePath" | "agentId">,
+    permissionMode: PermissionMode | null,
+  ): Promise<void> {
+    await this.session.setNodePermissionMode(target, permissionMode);
   }
 
   public async setPermissionMode(permissionMode: PermissionMode): Promise<void> {
