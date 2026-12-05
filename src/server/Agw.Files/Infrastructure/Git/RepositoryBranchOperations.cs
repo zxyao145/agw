@@ -41,17 +41,47 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
     {
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
-        if (string.IsNullOrWhiteSpace(name) || name.StartsWith('-'))
-            throw new AgwException(ErrorCodes.InvalidParam, "A valid branch name is required.");
-        var checkName = await _git.RunAsync(main, ["check-ref-format", "--branch", name], lease.Token);
-        if (!checkName.IsSuccess || !checkName.StandardOutput.Trim().Equals(name, StringComparison.Ordinal))
-            throw new AgwException(ErrorCodes.InvalidParam, "A valid literal branch name is required.");
+        await ValidateBranchNameAsync(main, name, lease.Token);
         if (await _refs.ExistsAsync(main, $"{GitRefs.LocalReferencePrefix}{name}", lease.Token))
             throw new AgwException(ErrorCodes.RepositoryStateConflict, $"Branch {name} already exists.");
         var start = await _refs.ResolveAsync(main, startPoint, lease.Token);
         var track = start.Kind == GitReferenceKind.RemoteBranch ? "--track" : "--no-track";
         await _git.RunCheckedAsync(main, ["branch", track, name, start.FullName], lease.Token);
         return await _history.ListBranchesAsync(root, repository, lease.Token);
+    }
+
+    public async Task<RepositoryBranchList> DeleteBranchAsync(
+        string root,
+        string repository,
+        string name,
+        CancellationToken ct
+    )
+    {
+        await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
+        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
+        await ValidateBranchNameAsync(main, name, lease.Token);
+        var fullName = $"{GitRefs.LocalReferencePrefix}{name}";
+        var reference = await _git.RunCheckedAsync(
+            main,
+            ["for-each-ref", "--count=1", "--format=%(refname)", fullName],
+            lease.Token
+        );
+        if (!reference.TrimEnd('\r', '\n').Equals(fullName, StringComparison.Ordinal))
+            throw new AgwException(ErrorCodes.ResourceNotFound, $"Branch not found: {name}.");
+        var defaultBranch = await _refs.DefaultBranchAsync(main, lease.Token);
+        if (name == defaultBranch)
+            throw new AgwException(ErrorCodes.RepositoryStateConflict, $"Cannot delete default branch {name}.");
+        await _git.RunCheckedAsync(main, ["branch", "--delete", "--", name], lease.Token);
+        return await _history.ListBranchesAsync(root, repository, lease.Token);
+    }
+
+    private async Task ValidateBranchNameAsync(string main, string name, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.StartsWith('-'))
+            throw new AgwException(ErrorCodes.InvalidParam, "A valid branch name is required.");
+        var checkName = await _git.RunAsync(main, ["check-ref-format", "--branch", name], ct);
+        if (!checkName.IsSuccess || !checkName.StandardOutput.Trim().Equals(name, StringComparison.Ordinal))
+            throw new AgwException(ErrorCodes.InvalidParam, "A valid literal branch name is required.");
     }
 
     public async Task<RepositoryBranchList> FetchAsync(

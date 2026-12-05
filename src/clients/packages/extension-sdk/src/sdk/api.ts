@@ -259,6 +259,7 @@ export function createExtensionApi(
       switchBranch: (input) => call("repositories.switch", input),
       fetch: (input, options) => call("repositories.fetch", input, options?.signal),
       createBranch: (input) => call("repositories.create-branch", input),
+      deleteBranch: (input) => call("repositories.delete-branch", input),
       merge: (input) => call("repositories.merge", input),
       rebase: (input) => call("repositories.rebase", input),
       cherryPick: (input) => call("repositories.cherry-pick", input),

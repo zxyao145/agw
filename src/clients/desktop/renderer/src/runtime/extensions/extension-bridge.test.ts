@@ -471,6 +471,7 @@ test("repository operations require their approved permission before reaching th
     () => api.repositories.switchBranch({ ...input, feature, branch: "other" }),
     () => api.repositories.fetch(input),
     () => api.repositories.createBranch({ ...input, name: "feature", startPoint: "main" }),
+    () => api.repositories.deleteBranch({ ...input, name: "feature" }),
     () =>
       api.repositories.merge({ ...input, target: "main", source: "other", fastForward: "never" }),
     () => api.repositories.rebase({ ...input, target: "other", upstream: "main" }),
