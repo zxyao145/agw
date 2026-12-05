@@ -85,26 +85,24 @@ internal static class ToolStateSnapshots
         CancellationToken cancellationToken
     )
     {
-        IReadOnlyList<AgwTodoItem> items = string.Equals(
-            toolName,
-            "todos_get_remaining",
-            StringComparison.OrdinalIgnoreCase
-        )
-            ? await provider.GetRemainingTodosAsync(session, cancellationToken).ConfigureAwait(false)
-            : await provider.GetAllTodosAsync(session, cancellationToken).ConfigureAwait(false);
+        var isRemaining = string.Equals(toolName, "todos_get_remaining", StringComparison.OrdinalIgnoreCase);
+        var state = await provider.GetAllTodosAsync(session, cancellationToken).ConfigureAwait(false);
+        var allItems = state
+            .Select(static item => new
+            {
+                id = item.Id,
+                title = item.Title,
+                description = item.Description,
+                isComplete = item.IsComplete,
+            })
+            .ToArray();
+        var items = isRemaining ? allItems.Where(static item => !item.isComplete).ToArray() : allItems;
         return CreateTodoMessage(
             toolName,
             callId,
             Guid.CreateVersion7().ToString("N"),
-            items
-                .Select(static item => new
-                {
-                    id = item.Id,
-                    title = item.Title,
-                    description = item.Description,
-                    isComplete = item.IsComplete,
-                })
-                .ToArray()
+            items,
+            isRemaining ? allItems : null
         );
     }
 
@@ -119,18 +117,20 @@ internal static class ToolStateSnapshots
         string toolName,
         string callId,
         string messageId,
-        IReadOnlyList<object> items
-    ) =>
-        CreateMessage(
-            AgwMessageTypes.ToolTodoSnapshot,
-            new AdditionalPropertiesDictionary
-            {
-                ["toolName"] = toolName,
-                ["callId"] = callId,
-                ["items"] = items,
-            },
-            messageId
-        );
+        IReadOnlyList<object> items,
+        IReadOnlyList<object>? sidebarItems = null
+    )
+    {
+        var properties = new AdditionalPropertiesDictionary
+        {
+            ["toolName"] = toolName,
+            ["callId"] = callId,
+            ["items"] = items,
+        };
+        if (sidebarItems is not null)
+            properties["sidebarItems"] = sidebarItems;
+        return CreateMessage(AgwMessageTypes.ToolTodoSnapshot, properties, messageId);
+    }
 
     private static HashSet<string> GetCompletedToolNames(IEnumerable<ChatMessage> turnMessages)
     {
@@ -187,6 +187,21 @@ internal static class ToolStateSnapshots
             MessageId = update.MessageId,
             AdditionalProperties = update.AdditionalProperties,
         };
+
+    internal static ChatMessage WithoutTodoSidebarItems(ChatMessage message)
+    {
+        if (message.AdditionalProperties?.ContainsKey("sidebarItems") != true)
+            return message;
+
+        var properties = new AdditionalPropertiesDictionary(message.AdditionalProperties);
+        properties.Remove("sidebarItems");
+        return new ChatMessage(message.Role, message.Contents)
+        {
+            AuthorName = message.AuthorName,
+            MessageId = message.MessageId,
+            AdditionalProperties = properties,
+        };
+    }
 
     public static bool IsToolMessage(ChatMessage message) => IsToolMessage(message.AdditionalProperties);
 

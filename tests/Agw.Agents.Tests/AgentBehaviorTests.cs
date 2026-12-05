@@ -316,6 +316,56 @@ public class AgentBehaviorTests
     }
 
     [Fact]
+    public void PrepareForCreate_SystemAgentWithReasoningEffort_KeepsValue()
+    {
+        var agent = new Agent
+        {
+            Type = AgentType.System,
+            ModelProviderId = Guid.CreateVersion7(),
+            ReasoningEffort = AgentReasoningEffort.High,
+        };
+
+        new AgentBehavior(agent).PrepareForCreate();
+
+        Assert.Equal(AgentReasoningEffort.High, agent.ReasoningEffort);
+    }
+
+    [Theory]
+    [InlineData(EngineKind.Codex)]
+    [InlineData(EngineKind.A2A)]
+    [InlineData(EngineKind.ACP)]
+    public void PrepareForCreate_ExternalAgentWithReasoningEffort_ThrowsInvalidParam(EngineKind kind)
+    {
+        var agent = new Agent
+        {
+            Type = AgentType.External,
+            ExternalAgentKind = kind,
+            ReasoningEffort = AgentReasoningEffort.High,
+        };
+
+        var exception = Assert.Throws<AgwException>(() => new AgentBehavior(agent).PrepareForCreate());
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+        Assert.Equal("External agents do not support reasoningEffort.", exception.Message);
+    }
+
+    [Fact]
+    public void PrepareForCreate_UndefinedReasoningEffort_ThrowsInvalidParam()
+    {
+        var agent = new Agent
+        {
+            Type = AgentType.System,
+            ModelProviderId = Guid.CreateVersion7(),
+            ReasoningEffort = (AgentReasoningEffort)9,
+        };
+
+        var exception = Assert.Throws<AgwException>(() => new AgentBehavior(agent).PrepareForCreate());
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+        Assert.Equal("reasoningEffort is not supported.", exception.Message);
+    }
+
+    [Fact]
     public void ApplyUpdate_SystemAgentWithoutModelProviderAfterUpdate_ThrowsAgwException()
     {
         var agent = new Agent
@@ -358,6 +408,134 @@ public class AgentBehaviorTests
         Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
         Assert.Contains("systemPrompt", exception.Message, StringComparison.Ordinal);
         Assert.Equal("Before", agent.DisplayName);
+    }
+
+    [Fact]
+    public void ApplyUpdate_SystemAgentWithReasoningEffort_StoresValue()
+    {
+        var modelProviderId = Guid.CreateVersion7();
+        var agent = new Agent
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "system-agent",
+            Type = AgentType.System,
+            ModelProviderId = modelProviderId,
+        };
+
+        new AgentBehavior(agent).ApplyUpdate(
+            CreateSystemUpdate(modelProviderId, AgentUpdateField.ReasoningEffort) with
+            {
+                ReasoningEffort = AgentReasoningEffort.ExtraHigh,
+            }
+        );
+
+        Assert.Equal(AgentReasoningEffort.ExtraHigh, agent.ReasoningEffort);
+    }
+
+    [Fact]
+    public void ApplyUpdate_SystemAgentWithNullReasoningEffort_ClearsValue()
+    {
+        var modelProviderId = Guid.CreateVersion7();
+        var agent = new Agent
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "system-agent",
+            Type = AgentType.System,
+            ModelProviderId = modelProviderId,
+            ReasoningEffort = AgentReasoningEffort.Low,
+        };
+
+        new AgentBehavior(agent).ApplyUpdate(
+            CreateSystemUpdate(modelProviderId, AgentUpdateField.ReasoningEffort) with
+            {
+                ReasoningEffort = null,
+            }
+        );
+
+        Assert.Null(agent.ReasoningEffort);
+    }
+
+    [Fact]
+    public void ApplyUpdate_SystemAgentWithoutReasoningEffortField_KeepsStoredValue()
+    {
+        var modelProviderId = Guid.CreateVersion7();
+        var agent = new Agent
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "system-agent",
+            Type = AgentType.System,
+            ModelProviderId = modelProviderId,
+            ReasoningEffort = AgentReasoningEffort.Medium,
+        };
+
+        new AgentBehavior(agent).ApplyUpdate(CreateSystemUpdate(modelProviderId));
+
+        Assert.Equal(AgentReasoningEffort.Medium, agent.ReasoningEffort);
+    }
+
+    [Fact]
+    public void ApplyUpdate_SystemAgentWithUndefinedReasoningEffort_ThrowsInvalidParamWithoutChange()
+    {
+        var modelProviderId = Guid.CreateVersion7();
+        var agent = new Agent
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "system-agent",
+            Type = AgentType.System,
+            ModelProviderId = modelProviderId,
+            ReasoningEffort = AgentReasoningEffort.Medium,
+        };
+
+        var exception = Assert.Throws<AgwException>(() =>
+            new AgentBehavior(agent).ApplyUpdate(
+                CreateSystemUpdate(modelProviderId, AgentUpdateField.ReasoningEffort) with
+                {
+                    ReasoningEffort = (AgentReasoningEffort)9,
+                }
+            )
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+        Assert.Equal("reasoningEffort is not supported.", exception.Message);
+        Assert.Equal(AgentReasoningEffort.Medium, agent.ReasoningEffort);
+    }
+
+    [Theory]
+    [InlineData(AgentReasoningEffort.High)]
+    [InlineData((AgentReasoningEffort)9)]
+    [InlineData(null)]
+    public void ApplyUpdate_ExternalAgentWithReasoningEffort_ThrowsInvalidParamWithoutChange(
+        AgentReasoningEffort? reasoningEffort
+    )
+    {
+        var agent = new Agent
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "external-agent",
+            DisplayName = "Before",
+            Type = AgentType.External,
+            ExternalAgentKind = EngineKind.ClaudeCode,
+        };
+
+        var exception = Assert.Throws<AgwException>(() =>
+            new AgentBehavior(agent).ApplyUpdate(
+                new AgentUpdate
+                {
+                    SpecifiedFields = new HashSet<AgentUpdateField>
+                    {
+                        AgentUpdateField.DisplayName,
+                        AgentUpdateField.ReasoningEffort,
+                    },
+                    DisplayName = "After",
+                    ReasoningEffort = reasoningEffort,
+                }
+            )
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+        Assert.Equal("External agents cannot update fields: reasoningEffort.", exception.Message);
+        Assert.Equal("Before", agent.DisplayName);
+        Assert.Null(agent.ReasoningEffort);
     }
 
     [Fact]

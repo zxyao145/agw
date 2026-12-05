@@ -44,6 +44,8 @@ public partial class AgwDbContext
 
     private readonly EncryptedPropertyProcessor _encryptedPropertyProcessor;
 
+    bool IProjectsDbContext.SupportsDateTimeOffsetComparison => Database.IsNpgsql();
+
     public AgwDbContext(DbContextOptions<AgwDbContext> options)
         : this(options, DefaultEncryptedDataProtector) { }
 
@@ -118,7 +120,7 @@ public partial class AgwDbContext
     public DbSet<AgentflowBlockMember> AgentflowBlockMembers => Set<AgentflowBlockMember>();
     public DbSet<AgentflowNode> AgentflowNodes => Set<AgentflowNode>();
     public DbSet<AgentflowEdge> AgentflowEdges => Set<AgentflowEdge>();
-    public DbSet<AgentflowTrace> AgentflowNodeExecutionTraces => Set<AgentflowTrace>();
+    public DbSet<ExecutionTrace> Traces => Set<ExecutionTrace>();
 
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectMemoryEntry> ProjectMemories => Set<ProjectMemoryEntry>();
@@ -272,6 +274,10 @@ public partial class AgwDbContext
         }
         else
         {
+            modelBuilder
+                .HasDbFunction(() => SqliteUtcTicks.FromTimestamp(default))
+                .HasName(SqliteUtcTicks.Name)
+                .IsBuiltIn();
             // SQLite 不能比较文本形式的 DateTimeOffset；租约到期时间与用量结算时间保存为可比较的 64 位整数。
             // SQLite cannot compare DateTimeOffset text; the lease expiry and the usage settlement time are stored as comparable 64-bit integers.
             modelBuilder

@@ -12,18 +12,13 @@ import { NotificationsPage } from "@agw/notifications";
 
 import type { ExtensionHost, ExtensionHostSnapshot } from "../../extensions/extension-host";
 import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-sampler";
-import { BUILT_IN_VIEWS, tabIdOfInstance } from "../../extensions/workspace-ids";
+import { BUILT_IN_VIEWS, tabIdOfInstance, tabInstanceKey } from "../../extensions/workspace-ids";
 import type { WorkspaceLayoutState } from "../../extensions/workspace-layout-store";
 import { activeViewIdOf, type TabGroup, type WorkspaceTab } from "../../extensions/workspace-tab";
-import {
-  activeTabOf,
-  workspaceChatState,
-  type WorkspaceTabsSnapshot,
-} from "../../extensions/workspace-tabs-store";
+import { activeTabOf, type WorkspaceTabsSnapshot } from "../../extensions/workspace-tabs-store";
 import { ChatTabPanel, type ChatSelection, type DesktopChatActions } from "./chat-tab-panel";
-import { DesktopFloatingChat } from "./desktop-floating-chat";
 import { EmptyWorkspace } from "./empty-workspace";
-import { ExtensionTabView } from "./extension-view";
+import { ExtensionTabView, reloadExtensionView } from "./extension-view";
 import { FileTabPanel } from "./file-tab-panel";
 import { JobsWorkspace } from "./jobs-workspace";
 import { WindowFloatingChatButton } from "./window-floating-chat-button";
@@ -35,6 +30,7 @@ export type MainWorkspaceProps = {
   snapshot: ExtensionHostSnapshot;
   workspaceLayout: WorkspaceLayoutState;
   tabs: WorkspaceTabsSnapshot;
+  floatingAllowed: boolean;
   fileViewerDefaults: Readonly<Record<string, string>>;
   onSetDefaultFileViewer?: (fileName: string, viewerId: string | null) => void;
   getChatActions(conversationId: string | null): DesktopChatActions;
@@ -65,10 +61,14 @@ function TabPanel({
   workspace,
   tab,
   active,
+  onKeyboardFileOpen,
+  keyboardFileTabId,
 }: {
   workspace: MainWorkspaceProps;
   tab: WorkspaceTab;
   active: boolean;
+  onKeyboardFileOpen(tabId: string): void;
+  keyboardFileTabId: string | undefined;
 }) {
   const { host, layout, snapshot } = workspace;
   switch (tab.kind) {
@@ -79,6 +79,7 @@ function TabPanel({
           tab={tab}
           active={active}
           {...workspace.getChatActions(tab.conversationId)}
+          onKeyboardFileOpen={onKeyboardFileOpen}
           onSelectionChange={(selection) => workspace.onChatSelection(tab.id, selection)}
         />
       );
@@ -90,6 +91,7 @@ function TabPanel({
           snapshot={snapshot}
           tab={tab}
           active={active}
+          sourceAutoFocus={tab.id !== keyboardFileTabId}
           fileViewerDefaults={workspace.fileViewerDefaults}
           onSetDefaultFileViewer={workspace.onSetDefaultFileViewer}
         />
@@ -115,11 +117,15 @@ function TabPanels({
   group,
   activeTabId,
   tabStripVisible,
+  onKeyboardFileOpen,
+  keyboardFileTabId,
 }: {
   workspace: MainWorkspaceProps;
   group: TabGroup;
   activeTabId: string | null;
   tabStripVisible: boolean;
+  onKeyboardFileOpen(tabId: string): void;
+  keyboardFileTabId: string | undefined;
 }) {
   const mounted = useMountedTabs(group.tabs, activeTabId);
   return group.tabs.map((tab) => {
@@ -136,7 +142,13 @@ function TabPanels({
         className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}
       >
         {active || mounted.has(tab.id) ? (
-          <TabPanel workspace={workspace} tab={tab} active={active} />
+          <TabPanel
+            workspace={workspace}
+            tab={tab}
+            active={active}
+            onKeyboardFileOpen={onKeyboardFileOpen}
+            keyboardFileTabId={keyboardFileTabId}
+          />
         ) : null}
       </div>
     );
@@ -213,17 +225,18 @@ function FullWorkspaceView({ workspace }: { workspace: MainWorkspaceProps }) {
 function WorkspacePanels({
   workspace,
   group,
-  floatingVisible,
   tabStripVisible,
+  onKeyboardFileOpen,
+  keyboardFileTabId,
 }: {
   workspace: MainWorkspaceProps;
   group: TabGroup;
-  floatingVisible: boolean;
   tabStripVisible: boolean;
+  onKeyboardFileOpen(tabId: string): void;
+  keyboardFileTabId: string | undefined;
 }) {
-  const { host, snapshot, workspaceLayout, onChatSelection, getChatActions } = workspace;
+  const { host, workspaceLayout } = workspace;
   const activeTabId = workspaceLayout.fullWorkspaceViewId === null ? group.activeTabId : null;
-  const { floatingChat } = group;
   return (
     <>
       <TabPanels
@@ -231,14 +244,8 @@ function WorkspacePanels({
         group={group}
         activeTabId={activeTabId}
         tabStripVisible={tabStripVisible}
-      />
-      <DesktopFloatingChat
-        host={host}
-        snapshot={snapshot}
-        floatingChat={floatingChat}
-        visible={floatingVisible}
-        {...getChatActions(floatingChat.conversationId)}
-        onSelectionChange={(selection) => onChatSelection(floatingChat.draftId, selection)}
+        onKeyboardFileOpen={onKeyboardFileOpen}
+        keyboardFileTabId={keyboardFileTabId}
       />
       {activeTabId === null && workspaceLayout.fullWorkspaceViewId === null ? (
         <EmptyWorkspace onNewConversation={() => host.tabs.openNewConversation()} />
@@ -256,7 +263,14 @@ function WorkspaceTabStrip({
   tabViews: ReturnType<typeof describeTabs>;
   group: TabGroup;
 }) {
-  const { tabs } = workspace.host;
+  const { host } = workspace;
+  const { tabs } = host;
+  function reloadView(tabId: string) {
+    const tab = group.tabs.find((item) => item.id === tabId);
+    if (tab?.kind !== "extension") return;
+    const view = host.registry.getSnapshot().views.get(tab.viewId);
+    if (view) void reloadExtensionView(host, view, tabInstanceKey(tabId));
+  }
   return (
     <WorkspaceTabBar
       tabs={tabViews}
@@ -265,6 +279,8 @@ function WorkspaceTabStrip({
       onPin={(id) => tabs.pin(id)}
       onClose={(ids) => void tabs.close(ids)}
       onMove={(id, index) => tabs.move(id, index)}
+      onNewConversation={() => tabs.openNewConversation()}
+      onReloadView={reloadView}
     />
   );
 }
@@ -275,15 +291,21 @@ export function MainWorkspace(props: MainWorkspaceProps) {
     snapshot,
     tabs: { scope, group, error },
     workspaceLayout,
+    floatingAllowed,
   } = props;
   const { registry, tabViews } = useTabPresentation(props);
   const fullView = workspaceLayout.fullWorkspaceViewId;
   const activeTab = activeTabOf(group);
-  const floatingOpen = snapshot.floatingChat?.open === true;
-  const { floatingAllowed } = workspaceChatState(group, fullView, floatingOpen);
-  React.useEffect(() => {
-    if (!floatingAllowed && floatingOpen) host.closeFloatingChat();
-  }, [host, floatingAllowed, floatingOpen]);
+  const [focusRequest, setFocusRequest] = React.useState<{ tabId: string } | null>(null);
+  const onKeyboardFileOpen = React.useCallback((tabId: string) => setFocusRequest({ tabId }), []);
+  React.useLayoutEffect(() => {
+    if (!focusRequest) return;
+    if (fullView !== null || host.tabs.getSnapshot().group?.activeTabId !== focusRequest.tabId) {
+      setFocusRequest(null);
+    } else if (activeTab?.id === focusRequest.tabId) {
+      document.getElementById(`workspace-tab-${focusRequest.tabId}`)?.focus();
+    }
+  }, [activeTab?.id, focusRequest, fullView, host]);
 
   if (error) throw error;
   const tabStripVisible = fullView === null && tabViews.length > 0;
@@ -312,8 +334,9 @@ export function MainWorkspace(props: MainWorkspaceProps) {
             key={groupKey}
             workspace={props}
             group={group}
-            floatingVisible={floatingAllowed && floatingOpen}
             tabStripVisible={tabStripVisible}
+            onKeyboardFileOpen={onKeyboardFileOpen}
+            keyboardFileTabId={focusRequest?.tabId}
           />
         ) : null}
       </main>

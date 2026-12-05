@@ -157,8 +157,7 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
                 configuration,
                 new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                     AddExecutionTransport: false,
-                    AddDistributedWorker: false,
-                    AddTraceCollector: false
+                    AddDistributedWorker: false
                 )
             )
             .AddFiles(configuration)

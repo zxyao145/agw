@@ -76,7 +76,9 @@
   animation: css-theme-slide 400ms linear forwards;
 }
 
-:root[data-agw-document="desktop"]:has(.agw-ribbon:hover) .agw-main-workspace .agw-extension-view-slot {
+:root[data-agw-document="desktop"]:has(.agw-ribbon:hover)
+  .agw-main-workspace
+  .agw-extension-view-slot {
   transform: translateY(12px);
 }
 

@@ -33,15 +33,17 @@ test("server history restores the user's input and all messages beyond the detac
   ]);
 });
 
-test("a complete live turn retains its streamed suffix and following turn when history arrives", () => {
+test("a replayed turn keeps its input when history arrives after its live messages", () => {
   const earlier = message("assistant", "previous", "previous turn", "previous");
   const input = message("user", "input", "question");
   const recorded = message("assistant", "answer", "part");
   const reply = message("assistant", "answer", "part two");
   const next = message("user", "second-input", "next question", "second");
   const history = [earlier, input, recorded];
-  assert.deepEqual(
-    mergeRecoveredHistory(history, [input, reply, next], new Set(["first", "second"])),
-    [earlier, input, reply, next],
-  );
+  assert.deepEqual(mergeRecoveredHistory(history, [reply, next], new Set(["first", "second"])), [
+    earlier,
+    input,
+    reply,
+    next,
+  ]);
 });

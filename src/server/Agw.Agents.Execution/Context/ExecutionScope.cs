@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Security.Claims;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Steering;
@@ -50,6 +52,7 @@ internal sealed class ExecutionScope : IExecutionIdentity
         Parent = parent;
         _turn = turn;
         _writeGuard = writeGuard;
+        Telemetry = new ExecutionTelemetry(parent?.Telemetry, context.ProjectConversationId.ToString());
         Permissions = new InteractionPermissionState(
             context.PermissionMode,
             context.ProjectConversationId,
@@ -70,6 +73,12 @@ internal sealed class ExecutionScope : IExecutionIdentity
     public Guid? TaskId { get; }
 
     public ExecutionScope? Parent { get; }
+
+    /// <summary>
+    /// 本作用域的链路追踪状态；每个作用域一个，内容记录开关继承上级作用域。
+    /// This scope's tracing state; one per scope, inheriting the content capture switch from the parent scope.
+    /// </summary>
+    public ExecutionTelemetry Telemetry { get; }
 
     /// <summary>
     /// Turn 的消息输出。
@@ -180,7 +189,12 @@ internal sealed class ExecutionScope : IExecutionIdentity
     /// 推进本作用域的 Step，返回新的 Step 序号。
     /// Advances this scope's Step and returns the new Step index.
     /// </summary>
-    public int AdvanceStep() => Interlocked.Increment(ref _stepIndex);
+    public int AdvanceStep()
+    {
+        var stepIndex = Interlocked.Increment(ref _stepIndex);
+        Telemetry.OnStepAdvanced(stepIndex);
+        return stepIndex;
+    }
 
     /// <summary>
     /// 为本 Turn 绑定历史缓冲；每个 Turn 只绑定一次，子作用域不能单独绑定。
@@ -301,7 +315,13 @@ internal sealed class ExecutionScope : IExecutionIdentity
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, Context.UserId)], "Execution"))
         );
         var slotScope = ExecutionContextSlot.Push(this);
-        return new PushScope(slotScope, userScope);
+        // 调用 span 存在时设为 Activity.Current，作用域内创建的其他 span 成为它的子 span。
+        // An existing invocation span becomes Activity.Current, so other spans created inside the scope become its children.
+        if (Telemetry.InvocationSpan is not { } invocation)
+            return new PushScope(slotScope, userScope, activityScope: null);
+        var activityScope = new ActivityRestoreScope(Activity.Current);
+        Activity.Current = invocation;
+        return new PushScope(slotScope, userScope, activityScope);
     }
 
     /// <summary>
@@ -339,21 +359,36 @@ internal sealed class ExecutionScope : IExecutionIdentity
     {
         private readonly IDisposable _slotScope;
         private readonly IDisposable _userScope;
+        private readonly ActivityRestoreScope? _activityScope;
         private int _disposed;
 
-        public PushScope(IDisposable slotScope, IDisposable userScope)
+        public PushScope(IDisposable slotScope, IDisposable userScope, ActivityRestoreScope? activityScope)
         {
             _slotScope = slotScope;
             _userScope = userScope;
+            _activityScope = activityScope;
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
+            _activityScope?.Restore();
             _slotScope.Dispose();
             _userScope.Dispose();
         }
+    }
+
+    private sealed class ActivityRestoreScope
+    {
+        private readonly Activity? _previous;
+
+        public ActivityRestoreScope(Activity? previous)
+        {
+            _previous = previous;
+        }
+
+        public void Restore() => Activity.Current = _previous;
     }
 
     private sealed class ScopedEnumerable<T> : IAsyncEnumerable<T>

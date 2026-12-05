@@ -1,3 +1,5 @@
+using Agw.Shared.Diagnostics;
+
 namespace Agw.Projects.Contracts.History;
 
 public enum ConversationTurnTargetType
@@ -32,6 +34,12 @@ public sealed record AcceptConversationTurnRequest
     public int AgentflowRevision { get; init; }
     public IReadOnlyList<AgentflowDependencyRevisionDto>? AgentflowDependencies { get; init; }
     public ConversationTurnInput? Input { get; init; }
+
+    /// <summary>
+    /// Turn 根 span 的 W3C traceparent；没有追踪监听器时为空。
+    /// The W3C traceparent of the turn's root span; null without a tracing listener.
+    /// </summary>
+    public string? TraceParent { get; init; }
 }
 
 /// <summary>
@@ -39,6 +47,19 @@ public sealed record AcceptConversationTurnRequest
 /// The user input row: Payload is the serialized message and MessageId is the row Id.
 /// </summary>
 public sealed record ConversationTurnInput(Guid MessageId, DateTimeOffset CreatedAt, string? Author, string Payload);
+
+public sealed record ConversationTurnFinishTrace
+{
+    public required ExecutionTraceActivityIdentity Identity { get; init; }
+
+    public required string TraceParent { get; init; }
+
+    public required ConversationTurnStatus Status { get; init; }
+
+    public required int StepCount { get; init; }
+
+    public string? ErrorCode { get; init; }
+}
 
 public sealed record ConversationTurnSnapshot(
     Guid TurnId,
@@ -59,6 +80,15 @@ public sealed record ConversationTurnSnapshot(
 );
 
 /// <summary>
+/// 对话 Turn 发现的起始位置。The starting position for discovering conversation turns.
+/// </summary>
+public readonly record struct ConversationTurnMark(
+    Guid ConversationId,
+    long FirstSequence,
+    DateTimeOffset? StartedAfter = null
+);
+
+/// <summary>
 /// 受理结果：Created 为假表示同一用户在同一对话重发了已受理的 turnId。
 /// The acceptance result: Created is false when the same user resent an accepted turnId in the same conversation.
 /// </summary>
@@ -73,13 +103,32 @@ public interface IConversationTurnStore
     /// <summary>
     /// 在调用方的事务中写入输入行与 Turn 行；turnId 属于其他用户或其他对话时与对话不存在报同样的错误。
     /// Writes the input row and turn row inside the caller's transaction; a turnId of another user or conversation fails like a missing conversation.
+    /// 接受检查通过后，可以在分配序号之前准备历史。Prepares history between the acceptance checks and sequence allocation.
     /// </summary>
     Task<ConversationTurnAcceptance> AcceptAsync(
         AcceptConversationTurnRequest request,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? prepareHistory = null
     );
 
     Task<ConversationTurnSnapshot?> GetAsync(Guid turnId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 返回 first_sequence 最大的全部 Turn。Returns all turns with the greatest first_sequence.
+    /// </summary>
+    Task<IReadOnlyList<ConversationTurnSnapshot>> ListLatestAsync(
+        Guid conversationId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// 返回各标记位置之后的 Turn，并纳入截断历史后以较早序号受理的 Turn，按 first_sequence 与 turnId 排序。
+    /// Returns turns at or after each mark and later acceptances at earlier sequences after history is trimmed, ordered by first_sequence and turnId.
+    /// </summary>
+    Task<IReadOnlyList<ConversationTurnSnapshot>> ListSinceAsync(
+        IReadOnlyCollection<ConversationTurnMark> marks,
+        CancellationToken cancellationToken
+    );
 
     /// <summary>
     /// 读取本 Turn 的执行输出，按持久化顺序返回。
@@ -104,8 +153,9 @@ public interface IConversationTurnStore
     /// <summary>
     /// 写入终态、Step 数、结束时间、错误码、用量结算时间与本 Turn 的最大消息序号；已结束的 Turn 保持原结局。
     /// Writes the terminal status, Step count, finish time, error code, usage settlement time and the turn's largest message sequence; a finished turn keeps its outcome.
+    /// 返回新终态的追踪数据，供调用方在事务提交后记录。Returns tracing data for a new terminal state, to be recorded by the caller after commit.
     /// </summary>
-    Task FinishAsync(
+    Task<ConversationTurnFinishTrace?> FinishAsync(
         Guid turnId,
         ConversationTurnStatus status,
         int stepCount,

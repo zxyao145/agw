@@ -9,7 +9,7 @@ namespace Agw.Agents.Tests;
 public sealed partial class DurableExecutionStoreTests
 {
     [Fact]
-    public async Task AttachAsync_TurnSupersededByNewerTurn_MarksReplayedLifecycleMessages()
+    public async Task SubscribeConversation_TurnSupersededByNewerTurn_MarksReplayedLifecycleMessages()
     {
         // Arrange: an interrupted turn, replayed once before and once after a newer turn joins the conversation.
         // 准备：一个被中断的 Turn，在会话出现更新的 Turn 之前和之后各回放一次。
@@ -62,16 +62,40 @@ public sealed partial class DurableExecutionStoreTests
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
         var sink = new ReplaySink();
-        await using var attachment = new DurableExecutionAttachment(UserId, sink, token, _kit.Coordinator);
-        await attachment.AttachAsync(turnId, cursor, conversationId, token);
-        var messages = new List<AgwMessage>();
-        await foreach (var message in sink.ReadAllAsync(token))
+        var transport = new ConversationTestTransport(_kit.Services, new DurableTurnOutputSource(_kit.Coordinator));
+        var connectionId = transport.Register(sink);
+        try
         {
-            messages.Add(message);
-            if (!untilFinished || AgwMessageClassifier.IsTurnFinished(message))
-                break;
+            await transport.Conversations.SubscribeAsync(
+                UserId,
+                conversationId,
+                connectionId,
+                sink,
+                new ConversationResume(turnId, cursor),
+                (_, _) => Task.FromResult<IReadOnlyList<string>>([]),
+                (_, _) => Task.CompletedTask,
+                token
+            );
+            var messages = new List<AgwMessage>();
+            await foreach (var message in sink.ReadAllAsync(token))
+            {
+                if (!Equals(message.AdditionalProperties?["turnId"], turnId.ToString("D")))
+                    continue;
+                messages.Add(message);
+                if (!untilFinished || AgwMessageClassifier.IsTurnFinished(message))
+                    break;
+            }
+            return messages;
         }
-        return messages;
+        finally
+        {
+            await transport.Conversations.UnsubscribeAsync(
+                UserId,
+                conversationId,
+                connectionId,
+                CancellationToken.None
+            );
+        }
     }
 
     private sealed class ReplaySink : IExecutionMessageSink

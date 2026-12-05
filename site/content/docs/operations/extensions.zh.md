@@ -2,7 +2,7 @@
 title: "Server 扩展与 ACP 主机配置"
 description: "安装 Server 扩展、配置 ACP registry Agent，并管理宿主机运行时依赖。"
 weight: 35
-lastmod: 2026-11-26
+lastmod: 2026-11-29
 translationKey: docs/operations/extensions
 ---
 
@@ -40,13 +40,42 @@ Server 扩展可以为 AGW Host 增加服务端接口、事件处理器、通知
 
 ## ACP registry Agent
 
-ACP Agent 运行在执行主机（`Standalone` 或 `Data Plane`）上。安装 registry 中的 Agent 时，请使用与运行 Server 相同的操作系统账号和 `AgwDataDir`（或相同的 `AcpAgents:InstallRoot`，默认 `{AgwDataDir}/acp-agents`）：
+ACP Agent 运行在执行主机（`Standalone` 或 `Data Plane`）上。`acp` 是 Server 可执行文件的子命令，需要通过 Server 程序调用，无法在终端中直接运行 `acp install`。安装命令与运行 Server 必须使用相同的操作系统账号，以及相同的 `AgwDataDir` 或 `AcpAgents:InstallRoot`（默认 `{AgwDataDir}/acp-agents`，显式指定时必须是绝对路径）。
+
+按部署方式调用 `acp install <agentId> [<agentId> ...]`：
+
+- **已发布的 Standalone Server**（在 `agw-server` 所在目录运行，Windows 使用 `agw-server.exe`）：
 
 ```bash
 ./agw-server acp install goose codex-acp
 ```
 
-官方容器镜像默认不包含 Node.js 和 `uv`。需要使用 `npx` 或 `uvx` 分发的 ACP Agent 时，请在派生执行镜像中安装 Node.js 或 `uv` 并在构建镜像阶段完成安装，同时在安装命令和容器启动参数中保持 `--AcpAgents:InstallRoot=/opt/agw/acp-agents` 一致。
+- **已发布的 Data Plane 主机**（在 `agw-data-plane` 所在目录运行）：
+
+```bash
+./agw-data-plane acp install goose codex-acp
+```
+
+- **从仓库源码运行**（在仓库根目录运行；Data Plane 使用 `src/server/Agw.DataPlane.Host`）：
+
+```bash
+dotnet run --project src/server/Agw.Standalone.Host -- acp install goose codex-acp
+```
+
+如需自定义安装目录，在安装命令与 Server 启动参数中传入相同的 `--AcpAgents:InstallRoot=<绝对路径>`。
+
+官方容器镜像默认不包含 Node.js 和 `uv`。需要使用 `npx` 或 `uvx` 分发的 ACP Agent 时，请在派生执行镜像中安装 Node.js 或 `uv` 并在构建镜像阶段完成安装，同时在安装命令和容器启动参数中保持 `--AcpAgents:InstallRoot=/opt/agw/acp-agents` 一致（Standalone 镜像使用 `ghcr.io/zxyao145/agw:<version>` 与 `./agw-server`）：
+
+```dockerfile
+FROM ghcr.io/zxyao145/agw-data-plane:<version>
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /opt/agw/acp-agents && chown "$APP_UID:$APP_UID" /opt/agw/acp-agents
+USER $APP_UID
+RUN ./agw-data-plane acp install goose codex-acp --AcpAgents:InstallRoot=/opt/agw/acp-agents
+CMD ["--AcpAgents:InstallRoot=/opt/agw/acp-agents"]
+```
 
 在 Distributed 模式下，为全部 Data Plane 副本部署相同的派生镜像，使用 `FullAccess` 权限模式，并把 Agent 自身的会话目录挂载到各副本一致的共享路径（例如在环境变量中配置 `CODEX_HOME=/shared/agw-acp/codex` 并挂载共享卷）。
 

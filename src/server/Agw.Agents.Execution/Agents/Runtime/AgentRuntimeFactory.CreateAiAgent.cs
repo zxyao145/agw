@@ -1,6 +1,7 @@
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Agents.Execution.Agents.Contracts;
 using Agw.Agents.Execution.Agents.ExternalAgents;
+using Agw.Agents.Execution.Context;
 using Agw.Extensions.Contracts;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Shared.Data.Entities.Agents;
@@ -42,6 +43,13 @@ public partial class AgentRuntimeFactory
                 ProjectId = projectId,
                 ConversationId = conversationId,
                 IsResume = false,
+                // 节点不保存 provider session 绑定；SDK 报告的 id 只写入节点 span。
+                // Nodes keep no provider session binding; the id the SDK reports only goes on the node span.
+                OnExternalSessionStartedAsync = static (providerSessionId, _) =>
+                {
+                    ExecutionScope.Current?.Telemetry.SetProviderSession(providerSessionId);
+                    return ValueTask.CompletedTask;
+                },
                 DefaultMode = "execute",
                 DeferHumanInteractions = deferHumanInteractions,
                 PermissionMode = permissionMode,

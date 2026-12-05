@@ -7,7 +7,12 @@
   "description": "Extension integration test fixture built with Vite, React and TypeScript.",
   "contributes": {
     "ribbon": [
-      { "id": "open", "title": "React TS", "icon": "Puzzle", "action": { "type": "openMainView", "view": "app" } }
+      {
+        "id": "open",
+        "title": "React TS",
+        "icon": "Puzzle",
+        "action": { "type": "openMainView", "view": "app" }
+      }
     ],
     "mainViews": [{ "id": "app", "title": "React TS", "icon": "Puzzle", "entry": "index.html" }]
   }

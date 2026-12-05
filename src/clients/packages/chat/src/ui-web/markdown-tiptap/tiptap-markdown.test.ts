@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setupDomEnvironment } from "@agw/test-harness";
+import type { MarkdownFileLinkGetOpenAction } from "../components/message/renders/markdown-elements";
 import { registerMarkdownRendererCases } from "../components/message/renders/markdown-renderer-cases.test-helper";
 
 const environment = await setupDomEnvironment();
@@ -10,11 +11,26 @@ const { default: MdCard } = await import("../components/message/renders/md-card.
 const { markdownExtensions } = await import("./markdown-extensions.ts");
 const { markMapping, nodeMapping } = await import("./markdown-node-mapping.tsx");
 const { TiptapMarkdown } = await import("./tiptap-markdown.tsx");
+const { MarkdownFileLinkProvider } =
+  await import("../components/message/renders/markdown-elements.tsx");
 
 const FENCE = "```";
 
 function renderMarkdown(markdown: string) {
   return render(React.createElement(TiptapMarkdown, { markdown }));
+}
+
+function renderMarkdownWithFileLinks(
+  markdown: string,
+  getOpenAction: MarkdownFileLinkGetOpenAction,
+) {
+  return render(
+    React.createElement(
+      MarkdownFileLinkProvider,
+      { getOpenAction },
+      React.createElement(TiptapMarkdown, { markdown }),
+    ),
+  );
 }
 
 registerMarkdownRendererCases(environment, renderMarkdown);
@@ -149,6 +165,89 @@ test("images default their alt text, skip empty sources and stay inline", () => 
 
   assert.equal(images.length, 1);
   assert.equal(images[0].getAttribute("alt"), "Markdown image");
+});
+
+test("file links keep their raw href and run the open action only when activated", () => {
+  const href = "docs/notes%20%23%3F%3A.md:14:2?mode=full#preview";
+  const classified: string[] = [];
+  const activations: { href: string; detail: number }[] = [];
+  const getOpenAction: MarkdownFileLinkGetOpenAction = (candidate) => {
+    classified.push(candidate);
+    return (event) => activations.push({ href: candidate, detail: event.detail });
+  };
+  const markdown = `[notes](${href})`;
+  const view = renderMarkdownWithFileLinks(markdown, getOpenAction);
+  const button = screen.getByRole("button", { name: "notes" });
+
+  assert.ok(classified.length > 0);
+  assert.ok(classified.every((candidate) => candidate === href));
+  assert.equal(button.tagName, "BUTTON");
+  assert.equal(button.getAttribute("type"), "button");
+  assert.equal(button.getAttribute("title"), href);
+  assert.deepEqual(activations, []);
+
+  fireEvent.click(button, { detail: 1 });
+
+  assert.deepEqual(activations, [{ href, detail: 1 }]);
+
+  view.rerender(
+    React.createElement(
+      MarkdownFileLinkProvider,
+      { getOpenAction },
+      React.createElement(TiptapMarkdown, { markdown: markdown + " more" }),
+    ),
+  );
+
+  assert.deepEqual(activations, [{ href, detail: 1 }]);
+  assert.equal(view.container.querySelector("button"), button);
+  button.click();
+  assert.deepEqual(activations, [
+    { href, detail: 1 },
+    { href, detail: 0 },
+  ]);
+});
+
+test("HTTP and HTTPS links remain external inside the file link provider", () => {
+  const classified: string[] = [];
+  renderMarkdownWithFileLinks(
+    "[HTTP](http://example.com/file) and [HTTPS](https://example.com/file)",
+    (href) => {
+      classified.push(href);
+      return undefined;
+    },
+  );
+
+  for (const protocol of ["http", "https"]) {
+    const link = screen.getByRole("link", { name: protocol.toUpperCase() });
+    assert.equal(link.tagName, "A");
+    assert.equal(link.getAttribute("href"), `${protocol}://example.com/file`);
+    assert.equal(link.getAttribute("target"), "_blank");
+    assert.equal(link.getAttribute("rel"), "noreferrer");
+  }
+  assert.deepEqual(classified, []);
+});
+
+test("fragments and other protocols remain non-navigating references", () => {
+  const hrefs = ["#section", "mailto:help@example.com", "ftp://example.com/file"];
+  const classified: string[] = [];
+  const getOpenAction: MarkdownFileLinkGetOpenAction = (href) => {
+    classified.push(href);
+    return undefined;
+  };
+  const view = renderMarkdownWithFileLinks(
+    "[Section](#section)\n\n[Email](mailto:help@example.com)\n\n[FTP](ftp://example.com/file)",
+    getOpenAction,
+  );
+
+  assert.deepEqual(classified, hrefs);
+  assert.equal(view.container.querySelector("a, button, [href]"), null);
+  assert.deepEqual(
+    [...view.container.querySelectorAll<HTMLElement>("span[title]")].map(
+      (reference) => reference.title,
+    ),
+    hrefs,
+  );
+  assert.equal(view.container.querySelectorAll("svg.lucide-file-text").length, hrefs.length);
 });
 
 test("math renders inline and display formulas", () => {

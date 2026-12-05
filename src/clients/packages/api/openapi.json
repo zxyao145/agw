@@ -3681,6 +3681,122 @@
         }
       }
     },
+    "/api/files/resolve-link": {
+      "get": {
+        "tags": [
+          "FileLinks"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "absolute",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfFileLinkLocationResponse"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfFileLinkLocationResponse"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfFileLinkLocationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/files/list": {
       "get": {
         "tags": [
@@ -5596,7 +5712,7 @@
             }
           },
           {
-            "name": "branch",
+            "name": "ref",
             "in": "query",
             "required": true,
             "schema": {
@@ -5835,7 +5951,7 @@
             }
           },
           {
-            "name": "branch",
+            "name": "ref",
             "in": "query",
             "required": true,
             "schema": {
@@ -6394,23 +6510,23 @@
     "/api/files/repositories/merge": {
       "post": {
         "tags": [
-          "RepositoryWorkspace"
+          "RepositoryBranchOperations"
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WorktreeRequest"
+                "$ref": "#/components/schemas/MergeBranchRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/WorktreeRequest"
+                "$ref": "#/components/schemas/MergeBranchRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/WorktreeRequest"
+                "$ref": "#/components/schemas/MergeBranchRequest"
               }
             }
           },
@@ -6482,132 +6598,23 @@
             "content": {
               "text/plain": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
                 }
               },
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
                 }
               },
               "text/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/files/repositories/sync": {
-      "post": {
-        "tags": [
-          "RepositoryWorkspace"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncRepositoryRequest"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncRepositoryRequest"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncRepositoryRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
                 }
               }
             }
           },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResult"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Bad Gateway",
+          "501": {
+            "description": "Not Implemented",
             "content": {
               "text/plain": {
                 "schema": {
@@ -6731,6 +6738,1115 @@
               "text/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/fetch": {
+      "post": {
+        "tags": [
+          "RepositoryBranchOperations"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchRepositoryRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchRepositoryRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchRepositoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/create-branch": {
+      "post": {
+        "tags": [
+          "RepositoryBranchOperations"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBranchRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBranchRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBranchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/rebase": {
+      "post": {
+        "tags": [
+          "RepositoryBranchOperations"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebaseBranchRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebaseBranchRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebaseBranchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not Implemented",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/cherry-pick": {
+      "post": {
+        "tags": [
+          "RepositoryBranchOperations"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CherryPickRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CherryPickRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/CherryPickRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchUpdate"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not Implemented",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/branches": {
+      "get": {
+        "tags": [
+          "RepositoryHistory"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryBranchList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/log": {
+      "get": {
+        "tags": [
+          "RepositoryHistory"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 200
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryLog"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryLog"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryLog"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/commit": {
+      "get": {
+        "tags": [
+          "RepositoryHistory"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryCommitDetail"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryCommitDetail"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryCommitDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/commit-diff": {
+      "get": {
+        "tags": [
+          "RepositoryHistory"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "oldPath",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryFileDiff"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryFileDiff"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryFileDiff"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/repositories/compare": {
+      "get": {
+        "tags": [
+          "RepositoryHistory"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "left",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "right",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryCompare"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryCompare"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryCompare"
                 }
               }
             }
@@ -7114,7 +8230,7 @@
           "200": {
             "description": "OK",
             "content": {
-              "text/html": { }
+              "text/html": {}
             }
           }
         }
@@ -7396,6 +8512,190 @@
               "text/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiResultOfConversationActivityResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/execution-traces": {
+      "get": {
+        "tags": [
+          "ExecutionTraces"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "conversationId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "targetType",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentflowId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fromUtc",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "toUtc",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "pageIndex",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfPagedResultOfExecutionTraceSummary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfPagedResultOfExecutionTraceSummary"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfPagedResultOfExecutionTraceSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/execution-traces/detail": {
+      "get": {
+        "tags": [
+          "ExecutionTraces"
+        ],
+        "parameters": [
+          {
+            "name": "turnId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceDetail"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceDetail"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/execution-traces/node": {
+      "get": {
+        "tags": [
+          "ExecutionTraces"
+        ],
+        "parameters": [
+          {
+            "name": "turnId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "detailKey",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "maxLength": 160,
+              "minLength": 0,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceNodeDetail"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceNodeDetail"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfExecutionTraceNodeDetail"
                 }
               }
             }
@@ -9031,6 +10331,9 @@
                   },
                   "RemoteUrl": {
                     "type": "string"
+                  },
+                  "SourceDigest": {
+                    "type": "string"
                   }
                 }
               }
@@ -9181,6 +10484,9 @@
                     "$ref": "#/components/schemas/IFormFile"
                   },
                   "RemoteUrl": {
+                    "type": "string"
+                  },
+                  "SourceDigest": {
                     "type": "string"
                   }
                 }
@@ -9878,6 +11184,17 @@
             ],
             "description": "Raw user-configured JSON Schema text enforcing the agent's final response structure.\n`null` means structured output is disabled."
           },
+          "reasoningEffort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "System Agent 的思考级别；为空时请求不携带思考参数。External Agent 始终为空。\nThinking level of a System agent; null sends no reasoning parameters. Always null for External agents.",
+                "$ref": "#/components/schemas/AgentReasoningEffort"
+              }
+            ]
+          },
           "tools": {
             "type": "array",
             "items": {
@@ -10112,6 +11429,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "reasoningEffort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentReasoningEffort"
+              }
             ]
           },
           "a2aEndpoint": {
@@ -11516,6 +12843,15 @@
           }
         }
       },
+      "AgentReasoningEffort": {
+        "enum": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "extraHigh"
+        ]
+      },
       "AgentResponse": {
         "required": [
           "id",
@@ -11651,6 +12987,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "reasoningEffort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentReasoningEffort"
+              }
             ]
           },
           "a2aEndpoint": {
@@ -11866,6 +13212,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "reasoningEffort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentReasoningEffort"
+              }
             ]
           },
           "a2aEndpoint": {
@@ -13396,6 +14752,70 @@
           }
         }
       },
+      "ApiResultOfExecutionTraceDetail": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionTraceDetail"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfExecutionTraceNodeDetail": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionTraceNodeDetail"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ApiResultOfExtensionCatalog": {
         "required": [
           "code",
@@ -13568,6 +14988,38 @@
               },
               {
                 "$ref": "#/components/schemas/FileItem"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfFileLinkLocationResponse": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileLinkLocationResponse"
               }
             ]
           },
@@ -14162,7 +15614,7 @@
         ],
         "type": "object",
         "properties": {
-          "data": { },
+          "data": {},
           "code": {
             "type": "integer",
             "format": "int32"
@@ -14475,6 +15927,38 @@
               },
               {
                 "$ref": "#/components/schemas/PagedResultOfEventSubscriptionResponse"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfPagedResultOfExecutionTraceSummary": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PagedResultOfExecutionTraceSummary"
               }
             ]
           },
@@ -15034,6 +16518,70 @@
           }
         }
       },
+      "ApiResultOfRepositoryBranchList": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RepositoryBranchList"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfRepositoryBranchUpdate": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RepositoryBranchUpdate"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ApiResultOfRepositoryChange[]": {
         "required": [
           "code",
@@ -15049,6 +16597,134 @@
             "items": {
               "$ref": "#/components/schemas/RepositoryChange"
             }
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfRepositoryCommitDetail": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RepositoryCommitDetail"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfRepositoryCompare": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RepositoryCompare"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfRepositoryFileDiff": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RepositoryFileDiff"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfRepositoryLog": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RepositoryLog"
+              }
+            ]
           },
           "code": {
             "type": "integer",
@@ -15481,6 +17157,33 @@
           },
           "newPassword": {
             "type": "string"
+          }
+        }
+      },
+      "CherryPickRequest": {
+        "required": [
+          "projectId",
+          "repository",
+          "target",
+          "commits"
+        ],
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -16031,6 +17734,30 @@
         },
         "description": "一个 Turn 的摘要。Status 取 accepted / running / completed / failed / interrupted，AgentType 取 agent / agentflow。\nThe summary of one turn. Status is accepted / running / completed / failed / interrupted, AgentType is agent / agentflow."
       },
+      "CreateBranchRequest": {
+        "required": [
+          "projectId",
+          "repository",
+          "name",
+          "startPoint"
+        ],
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startPoint": {
+            "type": "string"
+          }
+        }
+      },
       "CreateFeatureRequest": {
         "required": [
           "projectId"
@@ -16197,7 +17924,8 @@
       "DeleteFeatureRequest": {
         "required": [
           "projectId",
-          "feature"
+          "feature",
+          "discardChanges"
         ],
         "type": "object",
         "properties": {
@@ -16207,6 +17935,10 @@
           },
           "feature": {
             "type": "string"
+          },
+          "discardChanges": {
+            "type": "boolean",
+            "description": "丢弃 worktrees 中未提交的改动。Discards uncommitted changes in the worktrees."
           }
         }
       },
@@ -17255,6 +18987,324 @@
           }
         }
       },
+      "ExecutionTraceContent": {
+        "required": [
+          "recorded",
+          "truncated"
+        ],
+        "type": "object",
+        "properties": {
+          "recorded": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean",
+            "default": false
+          },
+          "value": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ExecutionTraceDetail": {
+        "required": [
+          "summary",
+          "traceDataState",
+          "reason",
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/ExecutionTraceSummary"
+          },
+          "traceDataState": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTraceTreeNode"
+            }
+          }
+        }
+      },
+      "ExecutionTraceModelInput": {
+        "required": [
+          "source",
+          "systemInstructions",
+          "systemMessages",
+          "userMessages"
+        ],
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "systemInstructions": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          },
+          "systemMessages": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          },
+          "userMessages": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          }
+        }
+      },
+      "ExecutionTraceModelResponse": {
+        "required": [
+          "key",
+          "inputKey",
+          "input",
+          "model",
+          "response"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "inputKey": {
+            "type": "string"
+          },
+          "input": {
+            "$ref": "#/components/schemas/ExecutionTraceModelInput"
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "response": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          }
+        }
+      },
+      "ExecutionTraceNodeDetail": {
+        "required": [
+          "node",
+          "modelResponses",
+          "toolCalls",
+          "truncated"
+        ],
+        "type": "object",
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/ExecutionTraceTreeNode"
+          },
+          "modelResponses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTraceModelResponse"
+            }
+          },
+          "toolCalls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTraceToolCall"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "ExecutionTraceSummary": {
+        "required": [
+          "turnId",
+          "traceId",
+          "projectId",
+          "conversationId",
+          "targetType",
+          "targetId",
+          "targetName",
+          "status",
+          "startedAtUtc",
+          "finishedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetType": {
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "startedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ExecutionTraceToolCall": {
+        "required": [
+          "key",
+          "name",
+          "status",
+          "durationMs",
+          "callId",
+          "arguments",
+          "response"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "durationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "callId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "arguments": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          },
+          "response": {
+            "$ref": "#/components/schemas/ExecutionTraceContent"
+          },
+          "outcome": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "errorDescription": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ExecutionTraceTreeNode": {
+        "required": [
+          "key",
+          "parentKey",
+          "kind",
+          "label"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "parentKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "detailKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "startedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "durationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "aliases": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ExtensionCatalog": {
         "required": [
           "serverId",
@@ -17368,6 +19418,12 @@
           },
           "displayName": {
             "type": "string"
+          },
+          "author": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "targets": {
             "$ref": "#/components/schemas/ExtensionTarget"
@@ -17486,6 +19542,28 @@
         },
         "description": "feature 中的一个 worktree。A worktree belonging to a feature."
       },
+      "FetchRepositoryRequest": {
+        "required": [
+          "projectId",
+          "repository"
+        ],
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "proxyUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "FileDiffResponse": {
         "required": [
           "diff",
@@ -17582,6 +19660,25 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "FileLinkLocationResponse": {
+        "required": [
+          "directoryId",
+          "path"
+        ],
+        "type": "object",
+        "properties": {
+          "directoryId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "path": {
+            "type": "string"
           }
         }
       },
@@ -18001,7 +20098,7 @@
           }
         }
       },
-      "JsonElement": { },
+      "JsonElement": {},
       "LoginRequest": {
         "required": [
           "password"
@@ -18357,6 +20454,40 @@
             }
           },
           "endpoint": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "MergeBranchRequest": {
+        "required": [
+          "projectId",
+          "repository",
+          "target",
+          "source",
+          "fastForward"
+        ],
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "fastForward": {
+            "$ref": "#/components/schemas/RepositoryFastForward"
+          },
+          "message": {
             "type": [
               "null",
               "string"
@@ -19583,6 +21714,39 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/EventSubscriptionResponse"
+            }
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "pageIndex": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "PagedResultOfExecutionTraceSummary": {
+        "required": [
+          "items",
+          "total",
+          "pageIndex",
+          "pageSize"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTraceSummary"
             }
           },
           "total": {
@@ -21252,6 +23416,30 @@
           }
         }
       },
+      "RebaseBranchRequest": {
+        "required": [
+          "projectId",
+          "repository",
+          "target",
+          "upstream"
+        ],
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "upstream": {
+            "type": "string"
+          }
+        }
+      },
       "RepositoryBlob": {
         "required": [
           "content",
@@ -21282,7 +23470,119 @@
             "type": "boolean"
           }
         },
-        "description": "分支中文件的已提交内容；二进制或超过大小上限时 string? RepositoryBlob.Content 为 null。A file's committed content in a branch;\nstring? RepositoryBlob.Content is null for binary files or above the size limit."
+        "description": "引用中文件的已提交内容；二进制或超过大小上限时 string? RepositoryBlob.Content 为 null。A file's committed content at a reference;\nstring? RepositoryBlob.Content is null for binary files or above the size limit."
+      },
+      "RepositoryBranch": {
+        "required": [
+          "name",
+          "head",
+          "subject",
+          "committedAt",
+          "upstreamGone",
+          "checkedOutOutsideProject"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "committedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "upstream": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "ahead": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "behind": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "upstreamGone": {
+            "type": "boolean"
+          },
+          "checkout": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "checkedOutOutsideProject": {
+            "type": "boolean"
+          }
+        },
+        "description": "一个本地分支或远程跟踪分支。A local or remote-tracking branch."
+      },
+      "RepositoryBranchList": {
+        "required": [
+          "defaultBranch",
+          "local",
+          "remote"
+        ],
+        "type": "object",
+        "properties": {
+          "defaultBranch": {
+            "type": "string"
+          },
+          "local": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryBranch"
+            }
+          },
+          "remote": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryBranch"
+            }
+          }
+        },
+        "description": "仓库中的本地与远程跟踪分支。The local and remote-tracking branches in a repository."
+      },
+      "RepositoryBranchUpdate": {
+        "required": [
+          "branch",
+          "before",
+          "after",
+          "created"
+        ],
+        "type": "object",
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "created": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "移动分支前后的提交与本次创建的提交。Commits before and after moving a branch, plus commits created by the operation."
       },
       "RepositoryChange": {
         "required": [
@@ -21299,6 +23599,365 @@
           }
         },
         "description": "未提交的改动；string RepositoryChange.Status 为 modified、added、deleted、renamed、untracked 或 conflicted。An uncommitted\nchange; string RepositoryChange.Status is modified, added, deleted, renamed, untracked or conflicted."
+      },
+      "RepositoryCommit": {
+        "required": [
+          "id",
+          "parents",
+          "authorName",
+          "authorEmail",
+          "authoredAt",
+          "committerName",
+          "committerEmail",
+          "committedAt",
+          "subject",
+          "refs"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "authorEmail": {
+            "type": "string"
+          },
+          "authoredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "committerName": {
+            "type": "string"
+          },
+          "committerEmail": {
+            "type": "string"
+          },
+          "committedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryRef"
+            }
+          }
+        },
+        "description": "Git 提交字段与引用标记。Git commit fields and reference decorations."
+      },
+      "RepositoryCommitDetail": {
+        "required": [
+          "commit",
+          "message",
+          "files",
+          "filesTruncated"
+        ],
+        "type": "object",
+        "properties": {
+          "commit": {
+            "$ref": "#/components/schemas/RepositoryCommit"
+          },
+          "message": {
+            "type": "string"
+          },
+          "base": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryCommitFile"
+            }
+          },
+          "filesTruncated": {
+            "type": "boolean"
+          }
+        },
+        "description": "提交详情及相对第一个父提交的文件改动。Commit details and file changes against its first parent."
+      },
+      "RepositoryCommitFile": {
+        "required": [
+          "path",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "oldPath": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/RepositoryCommitFileStatus"
+          },
+          "additions": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "deletions": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        },
+        "description": "提交中的文件路径、状态与行数统计。A commit file path, status, and line counts."
+      },
+      "RepositoryCommitFileStatus": {
+        "enum": [
+          "added",
+          "modified",
+          "deleted",
+          "renamed",
+          "copied",
+          "typeChanged"
+        ],
+        "description": "提交相对第一个父提交的一个文件改动。A file change against the commit's first parent."
+      },
+      "RepositoryCompare": {
+        "required": [
+          "left",
+          "right",
+          "mergeBase"
+        ],
+        "type": "object",
+        "properties": {
+          "left": {
+            "$ref": "#/components/schemas/RepositoryCompareSide"
+          },
+          "right": {
+            "$ref": "#/components/schemas/RepositoryCompareSide"
+          },
+          "mergeBase": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RepositoryMergeBase"
+              }
+            ]
+          }
+        },
+        "description": "两个引用之间的分支对比。A comparison between two references."
+      },
+      "RepositoryCompareCommit": {
+        "required": [
+          "id",
+          "parents",
+          "authorName",
+          "authorEmail",
+          "authoredAt",
+          "committerName",
+          "committerEmail",
+          "committedAt",
+          "subject",
+          "refs",
+          "equivalent"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "authorEmail": {
+            "type": "string"
+          },
+          "authoredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "committerName": {
+            "type": "string"
+          },
+          "committerEmail": {
+            "type": "string"
+          },
+          "committedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryRef"
+            }
+          },
+          "equivalent": {
+            "type": "boolean"
+          }
+        },
+        "description": "对比一侧相对共同历史的独有提交。Commits unique to one comparison side."
+      },
+      "RepositoryCompareSide": {
+        "required": [
+          "ref",
+          "head",
+          "count",
+          "commits",
+          "truncated"
+        ],
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryCompareCommit"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "description": "分支对比的一侧。One side of a branch comparison."
+      },
+      "RepositoryFastForward": {
+        "enum": [
+          "allow",
+          "never",
+          "only"
+        ],
+        "description": "Merge 操作的快进策略。The fast-forward policy for a merge."
+      },
+      "RepositoryFileDiff": {
+        "required": [
+          "isBinary",
+          "tooLarge"
+        ],
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isBinary": {
+            "type": "boolean"
+          },
+          "tooLarge": {
+            "type": "boolean"
+          },
+          "patch": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "一个提交文件的 patch。The patch for one commit file."
+      },
+      "RepositoryLog": {
+        "required": [
+          "head",
+          "commits",
+          "hasMore"
+        ],
+        "type": "object",
+        "properties": {
+          "head": {
+            "type": "string"
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryCommit"
+            }
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "description": "固定 HEAD 的一页提交历史。One page of commit history pinned to a HEAD."
+      },
+      "RepositoryMergeBase": {
+        "required": [
+          "id",
+          "subject",
+          "committedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "committedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "共同基准提交。The common base commit."
+      },
+      "RepositoryRef": {
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RepositoryRefKind"
+          }
+        },
+        "description": "一个分支或标签引用的名称与类型。The name and kind of a branch or tag reference."
+      },
+      "RepositoryRefKind": {
+        "enum": [
+          "local",
+          "remote",
+          "tag"
+        ],
+        "description": "提交上的一个分支或标签引用。A branch or tag reference on a commit."
       },
       "RepositoryTree": {
         "required": [
@@ -21320,7 +23979,7 @@
             }
           }
         },
-        "description": "分支的一层目录。string? RepositoryTree.Checkout 为检出该分支的目录（相对 Project 根目录），此时条目来自磁盘；为 null 时条目来自\n提交。One directory level of a branch. string? RepositoryTree.Checkout is the directory where the branch is checked out\n(relative to the Project root), and the entries then come from the disk; when null they come from the commit.\n空字符串表示项目根目录。An empty string denotes the project root."
+        "description": "引用的一层目录。string? RepositoryTree.Checkout 为检出该本地分支的目录（相对 Project 根目录），此时条目来自磁盘；为 null 时条目来自\n提交。One directory level of a reference. string? RepositoryTree.Checkout is the directory where the local branch is checked out\n(relative to the Project root), and the entries then come from the disk; when null they come from the commit.\n空字符串表示项目根目录。An empty string denotes the project root."
       },
       "RepositoryTreeEntry": {
         "required": [
@@ -21340,7 +23999,7 @@
             "type": "boolean"
           }
         },
-        "description": "分支中的一个目录项；路径相对仓库根目录。A directory entry of a branch; the path is relative to the repository."
+        "description": "仓库引用中的一个目录项；路径相对仓库根目录。A directory entry of a repository reference; the path is relative to the repository."
       },
       "RepositoryWorkspaceState": {
         "required": [
@@ -21462,6 +24121,7 @@
           "kind",
           "contentPath",
           "remoteUrl",
+          "sourceDigest",
           "isBuiltIn",
           "agentIds",
           "createTime",
@@ -21488,6 +24148,12 @@
             "type": "string"
           },
           "remoteUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sourceDigest": {
             "type": [
               "null",
               "string"
@@ -21567,28 +24233,6 @@
           },
           "createBranch": {
             "type": "boolean"
-          }
-        }
-      },
-      "SyncRepositoryRequest": {
-        "required": [
-          "projectId",
-          "repository"
-        ],
-        "type": "object",
-        "properties": {
-          "projectId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "repository": {
-            "type": "string"
-          },
-          "proxyUrl": {
-            "type": [
-              "null",
-              "string"
-            ]
           }
         }
       },
@@ -22401,19 +25045,6 @@
             ],
             "format": "int32"
           },
-          "branches": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "remoteBranches": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "远程跟踪分支，例如 `origin/main`。Remote-tracking branches such as `origin/main`."
-          },
           "error": {
             "type": [
               "null",
@@ -22423,26 +25054,6 @@
           }
         },
         "description": "项目根目录或其子目录中的主工作副本。A main checkout at the project root or in a subdirectory."
-      },
-      "WorktreeRequest": {
-        "required": [
-          "projectId",
-          "feature",
-          "repository"
-        ],
-        "type": "object",
-        "properties": {
-          "projectId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "feature": {
-            "type": "string"
-          },
-          "repository": {
-            "type": "string"
-          }
-        }
       }
     }
   },
@@ -22496,7 +25107,16 @@
       "name": "Extensions"
     },
     {
+      "name": "FileLinks"
+    },
+    {
       "name": "Files"
+    },
+    {
+      "name": "RepositoryBranchOperations"
+    },
+    {
+      "name": "RepositoryHistory"
     },
     {
       "name": "RepositoryWorkspace"
@@ -22518,6 +25138,9 @@
     },
     {
       "name": "ConversationTurns"
+    },
+    {
+      "name": "ExecutionTraces"
     },
     {
       "name": "ProjectConversationImages"

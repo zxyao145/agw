@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 export type OpenRequest = { params: unknown; sequence: number };
 
 /** 只读文件主视图的参数。The params of the read-only file main view. */
-export type FileParams = { repository: string; branch: string; path: string };
+export type FileParams = { repository: string; ref: string; path: string };
 
 export function errorMessage(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
@@ -93,13 +93,18 @@ export function startView(
   const root = createRoot(document.getElementById("root")!);
   let api: ExtensionApi | null = null;
   let sequence = 0;
+  let lastOpenRequestId: string | undefined;
   const show = (params: unknown) => {
-    if (api)
-      root.render(
-        <ErrorBoundary resetKey={++sequence}>
-          <App api={api} request={{ params, sequence }} render={render} />
-        </ErrorBoundary>,
-      );
+    if (!api) return;
+    // 标签重新显示时沿用打开请求的编号。Showing a tab again reuses its open request ID.
+    const id = (params as { openRequestId?: unknown } | null)?.openRequestId;
+    if (typeof id === "string" && id === lastOpenRequestId) return;
+    lastOpenRequestId = typeof id === "string" ? id : undefined;
+    root.render(
+      <ErrorBoundary resetKey={++sequence}>
+        <App api={api} request={{ params, sequence }} render={render} />
+      </ErrorBoundary>,
+    );
   };
   defineView({
     onLoad(loaded, params) {

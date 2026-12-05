@@ -10,6 +10,8 @@ internal static class IsolatedTestConnections
 
     public static string? RedisServerExecutable => ReadSetting("redis-tests.json", "ServerExecutable");
 
+    public static string? JaegerQueryEndpoint => ReadSetting("jaeger-tests.json", "QueryEndpoint");
+
     private static string? ReadSetting(string fileName, string key)
     {
         for (

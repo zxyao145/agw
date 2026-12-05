@@ -64,6 +64,7 @@ export function SourceView({
     <EditableSourceView
       document={document}
       filePath={filePath}
+      autoFocus={editable.autoFocus}
       wordWrap={wordWrap}
       onFormatChange={onFormatChange}
       zones={zones}
@@ -82,12 +83,14 @@ function SourceStatus({ text }: { text: string }) {
 function EditableSourceView({
   document,
   filePath,
+  autoFocus,
   wordWrap,
   onFormatChange,
   zones,
 }: {
   document: SourceDocumentState;
   filePath: string;
+  autoFocus?: boolean;
   wordWrap: boolean;
   onFormatChange(format: (() => void) | null): void;
   zones: ReturnType<typeof useLineCommentZones>;
@@ -121,6 +124,7 @@ function EditableSourceView({
           }}
           filePath={filePath}
           ariaLabel={`Source of ${filePath}`}
+          autoFocus={autoFocus}
           wordWrap={wordWrap}
           {...zones.side}
         />

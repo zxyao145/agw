@@ -14,11 +14,23 @@ public class ProjectConversationTurnBehaviorTests
     {
         var turn = new ProjectConversationTurn { Status = ProjectConversationTurnStatus.Running };
 
-        new ProjectConversationTurnBehavior(turn).Accept(7, StartedAt);
+        new ProjectConversationTurnBehavior(turn).Accept(7, StartedAt, traceParent: null);
 
         Assert.Equal(ProjectConversationTurnStatus.Accepted, turn.Status);
         Assert.Equal(7, turn.FirstSequence);
         Assert.Equal(StartedAt, turn.StartedAt);
+        Assert.Null(turn.TraceParent);
+    }
+
+    [Fact]
+    public void Accept_TraceParent_StoresTraceParent()
+    {
+        const string traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+        var turn = new ProjectConversationTurn();
+
+        new ProjectConversationTurnBehavior(turn).Accept(3, StartedAt, traceParent);
+
+        Assert.Equal(traceParent, turn.TraceParent);
     }
 
     [Fact]

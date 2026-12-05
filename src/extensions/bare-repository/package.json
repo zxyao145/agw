@@ -13,11 +13,17 @@
   },
   "devDependencies": {
     "@agw/extension-sdk": "workspace:*",
+    "@tanstack/react-virtual": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "diff": "catalog:",
+    "hast-util-to-jsx-runtime": "catalog:",
+    "highlight.js": "catalog:",
+    "lowlight": "catalog:",
     "lucide-react": "catalog:",
     "radix-ui": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "react-resizable-panels": "catalog:",
     "vite": "catalog:",
     "zod": "catalog:"
   }

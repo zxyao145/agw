@@ -187,7 +187,7 @@ public sealed class MafInteractionIntegrationTests : IDisposable
                 Id = "input-agent",
                 Name = "Input Agent",
                 ModelId = "test",
-                OpenTelemetrySourceName = "test",
+                CaptureMessageContent = true,
                 ChatHistoryProvider = new InMemoryChatHistoryProvider(),
             },
             capabilities,

@@ -5,7 +5,6 @@ using Agw.Agents.Execution.Commands.Exec;
 using Agw.Agents.Execution.Commands.Hitl;
 using Agw.Agents.Execution.Commands.Interrupt;
 using Agw.Agents.Execution.Commands.Setting;
-using Agw.Agents.Execution.Commands.Subscribe;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -345,24 +344,6 @@ public class ExecutionRequestsTests
         var request = Assert.IsType<ExecCommand>(Deserialize(payload));
 
         Assert.Equal(turnId, request.TurnId);
-    }
-
-    [Fact]
-    public void Deserialize_SubscribeTurnCommand_ReturnsCursor()
-    {
-        var turnId = Guid.CreateVersion7();
-        var payload = $$"""
-            {
-              "type": "SubscribeTurnCommand",
-              "turnId": "{{turnId}}",
-              "cursor": "4-7"
-            }
-            """;
-
-        var request = Assert.IsType<SubscribeTurnCommand>(Deserialize(payload));
-
-        Assert.Equal(turnId, request.TurnId);
-        Assert.Equal("4-7", request.Cursor);
     }
 
     [Fact]

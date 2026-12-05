@@ -28,6 +28,8 @@ import { ChatInputQueue } from "./chat-input-queue";
 import type { SteerAvailability } from "./composer-submit";
 import { ChatInputToolbar } from "./chat-input-toolbar";
 import type { ExtensionMenuItem } from "./chat-extension-types";
+import type { ConversationImageSource } from "./conversation-image";
+import { ConversationImagePreview } from "./conversation-image-preview";
 import { UserInput, type UserInputRef } from "./user-input";
 
 interface ChatInputProps {
@@ -194,7 +196,7 @@ export function ChatInput({
       isExecuting={isExecuting}
       isDisabled={isTransitioning}
       isSubmitDisabled={isImageDraftBusy || Boolean(permissionUnavailable)}
-      canSubmitWithoutText={pendingFileCommentCount > 0}
+      canSubmitWithoutText={imageAttachments.length > 0 || pendingFileCommentCount > 0}
       onExecute={handleExecute}
       onStop={onInterrupt}
       steerAvailability={steerAvailability}
@@ -239,28 +241,12 @@ export function ChatInput({
                 aria-label="Pasted images"
               >
                 {imageAttachments.map((attachment) => (
-                  <li
+                  <DraftImageThumbnail
                     key={attachment.id}
-                    className="group relative size-20 shrink-0 overflow-hidden rounded-xl border bg-muted shadow-xs"
-                  >
-                    <img
-                      src={attachment.dataUrl}
-                      alt={attachment.name}
-                      className="size-full object-cover"
-                    />
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="icon-sm"
-                      className="absolute right-1 top-1 size-6 rounded-full border border-white/20 bg-black/75 text-white shadow-sm hover:bg-black"
-                      onClick={() => onRemoveImage(attachment.id)}
-                      disabled={isTransitioning || isImageDraftBusy}
-                      aria-label={`Remove ${attachment.name}`}
-                      title={`Remove ${attachment.name}`}
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  </li>
+                    attachment={attachment}
+                    removeDisabled={isTransitioning || isImageDraftBusy}
+                    onRemove={onRemoveImage}
+                  />
                 ))}
               </ul>
             ) : null}
@@ -339,7 +325,7 @@ export function ChatInput({
               size="sm"
               title={canResume ? "Resume from the latest checkpoint" : "No checkpoint available"}
             >
-              <RotateCcw width={16} />
+              <RotateCcw className="size-4" />
               Resume
             </Button>
             <Separator orientation="vertical" />
@@ -353,7 +339,7 @@ export function ChatInput({
           variant="ghost"
           size="sm"
         >
-          <Eraser width={16} />
+          <Eraser className="size-4" />
         </Button>
         <Separator orientation="vertical" />
         <Button
@@ -365,7 +351,7 @@ export function ChatInput({
           variant="ghost"
           size="sm"
         >
-          <ArrowDown width={16} />
+          <ArrowDown className="size-4" />
         </Button>
         <Separator className="data-[orientation=vertical]:h-[60%]" orientation="vertical" />
         <Button
@@ -382,15 +368,61 @@ export function ChatInput({
           {isLoadingHistory ? (
             <LoaderCircle className="animate-spin" width={16} />
           ) : (
-            <ArrowUp width={16} />
+            <ArrowUp className="size-4" />
           )}
         </Button>
       </UserInput.TopRight>
       {isExecuting && !isTransitioning ? (
         <UserInput.Sender>
-          <Square fill="currentColor" size={14} />
+          <Square fill="currentColor" className="size-3.5" />
         </UserInput.Sender>
       ) : null}
     </UserInput>
+  );
+}
+
+function DraftImageThumbnail({
+  attachment,
+  removeDisabled,
+  onRemove,
+}: {
+  attachment: ChatImageAttachment;
+  removeDisabled: boolean;
+  onRemove: (id: string) => void;
+}) {
+  const [preview, setPreview] = React.useState<{
+    image: ConversationImageSource;
+    trigger: HTMLButtonElement;
+  } | null>(null);
+  const { dataUrl, name, id } = attachment;
+
+  return (
+    <li className="group relative size-20 shrink-0 overflow-hidden rounded-xl border bg-muted shadow-xs">
+      <button
+        type="button"
+        className="block size-full cursor-pointer rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        aria-label={`Preview image: ${name}`}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setPreview({ image: { src: dataUrl, alt: name, name }, trigger: event.currentTarget });
+        }}
+      >
+        <img src={dataUrl} alt={name} className="size-full object-cover" />
+      </button>
+      <Button
+        type="button"
+        variant="secondary"
+        size="icon-sm"
+        className="absolute right-1 top-1 size-6 rounded-full border border-white/20 bg-black/75 text-white shadow-sm hover:bg-black"
+        onClick={() => onRemove(id)}
+        disabled={removeDisabled}
+        aria-label={`Remove ${name}`}
+        title={`Remove ${name}`}
+      >
+        <X className="size-3.5" />
+      </Button>
+      {preview ? <ConversationImagePreview {...preview} onClose={() => setPreview(null)} /> : null}
+    </li>
   );
 }

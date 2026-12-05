@@ -24,6 +24,7 @@ internal sealed class InProcessExecutionCoordinatorFactory
     private readonly IAgwFileSystemResolver _fileSystemResolver;
     private readonly IProjectWorkspaceAccess _workspaceAccess;
     private readonly TurnBroadcastRegistry _broadcasts;
+    private readonly InProcessTurnRegistry _turns;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IConversationExecutionGate? _conversationGate;
     private readonly int _steerMaxPending;
@@ -36,6 +37,7 @@ internal sealed class InProcessExecutionCoordinatorFactory
         IAgwFileSystemResolver fileSystemResolver,
         IProjectWorkspaceAccess workspaceAccess,
         TurnBroadcastRegistry broadcasts,
+        InProcessTurnRegistry turns,
         IServiceScopeFactory scopeFactory,
         IConversationExecutionGate? conversationGate = null,
         IOptions<ExecutionRuntimeOptions>? options = null
@@ -49,14 +51,12 @@ internal sealed class InProcessExecutionCoordinatorFactory
         _fileSystemResolver = fileSystemResolver;
         _workspaceAccess = workspaceAccess;
         _broadcasts = broadcasts;
+        _turns = turns;
         _scopeFactory = scopeFactory;
         _conversationGate = conversationGate;
     }
 
-    public InProcessExecutionCoordinator Create(
-        CancellationToken hostToken,
-        Action<int>? pendingInteractionCountChanged = null
-    ) =>
+    public InProcessExecutionCoordinator Create(CancellationToken hostToken) =>
         new(
             _agentRuntimes,
             _agentTurns,
@@ -66,9 +66,9 @@ internal sealed class InProcessExecutionCoordinatorFactory
             _workspaceAccess,
             _conversationGate,
             _broadcasts,
+            _turns,
             _scopeFactory,
             hostToken,
-            pendingInteractionCountChanged,
             _steerMaxPending
         );
 }

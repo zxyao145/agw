@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Text.Json;
 using Agw.Agents.Application.Acp;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.ValueObjects;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.ExternalAgents.Acp;
 using Agw.Projects.Application.History;
@@ -19,6 +21,8 @@ namespace Agw.Agents.Tests.Acp;
 
 public sealed class AcpAgentExecutionTests
 {
+    public static bool PostgresEnabled => !string.IsNullOrWhiteSpace(DurableTestConnections.PostgresConnectionString);
+
     [Fact]
     public async Task RunTurn_CustomCommand_StreamsMessageAndResult()
     {
@@ -506,6 +510,211 @@ public sealed class AcpAgentExecutionTests
         );
         Assert.Null(await agent.ReadProviderSessionIdAsync());
     }
+
+    [Fact]
+    public async Task RunTurn_AgentflowTodoEvents_FollowActiveLeafNode()
+    {
+        await RunTwoAgentTodoFlowAsync(postgres: null);
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires the isolated PostgreSQL test database.")]
+    [Trait("Category", "Postgres")]
+    public async Task RunTurn_DistributedAgentflowTodoEvents_FollowActiveLeafNode()
+    {
+        await RunTwoAgentTodoFlowAsync(DurableTestConnections.PostgresConnectionString);
+    }
+
+    private static async Task RunTwoAgentTodoFlowAsync(string? postgres)
+    {
+        using var user = EnterUser();
+        object Plan(string title) =>
+            new
+            {
+                update = new
+                {
+                    sessionUpdate = "plan",
+                    entries = new[]
+                    {
+                        new
+                        {
+                            content = title,
+                            priority = "medium",
+                            status = "completed",
+                        },
+                    },
+                },
+            };
+        await using var agent = await ScenarioAsync(
+            new
+            {
+                turns = new[]
+                {
+                    Turn(Plan("first node original"), Plan("first node todo"), Text("first node done")),
+                    Turn(new { delayMs = 750 }, Plan("second node todo"), Text("second node done")),
+                },
+            },
+            postgres: postgres
+        );
+        var flows = agent.Runtime.Services.GetRequiredService<AgentflowAppService>();
+        var agentflow = new AgentflowDefinition(
+            [
+                new()
+                {
+                    NodeId = "input",
+                    Name = "Input",
+                    Kind = AgentflowNodeKind.Input,
+                    RoutingStrategy = AgentflowRoutingStrategy.FanOut,
+                    ConfigJson = AgentflowDefinitionJson.EmptyOptions,
+                },
+                new()
+                {
+                    NodeId = "first",
+                    Name = "First agent",
+                    Kind = AgentflowNodeKind.Agent,
+                    RelateId = agent.Runtime.AgentId,
+                    RoutingStrategy = AgentflowRoutingStrategy.Direct,
+                    ConfigJson = AgentflowDefinitionJson.EmptyOptions,
+                },
+                new()
+                {
+                    NodeId = "second",
+                    Name = "Second agent",
+                    Kind = AgentflowNodeKind.Agent,
+                    RelateId = agent.Runtime.AgentId,
+                    RoutingStrategy = AgentflowRoutingStrategy.Direct,
+                    ConfigJson = AgentflowDefinitionJson.EmptyOptions,
+                },
+                new()
+                {
+                    NodeId = "output",
+                    Name = "Output",
+                    Kind = AgentflowNodeKind.Output,
+                    RoutingStrategy = AgentflowRoutingStrategy.Direct,
+                    ConfigJson = AgentflowDefinitionJson.WriteOptions(new OutputOptions(false)),
+                },
+            ],
+            [
+                new()
+                {
+                    EdgeId = "input-first",
+                    SourceNodeId = "input",
+                    TargetNodeId = "first",
+                    ConditionJson = AgentflowDefinitionJson.WriteConditions([]),
+                },
+                new()
+                {
+                    EdgeId = "first-second",
+                    SourceNodeId = "first",
+                    TargetNodeId = "second",
+                    ConditionJson = AgentflowDefinitionJson.WriteConditions([]),
+                },
+                new()
+                {
+                    EdgeId = "second-output",
+                    SourceNodeId = "second",
+                    TargetNodeId = "output",
+                    ConditionJson = AgentflowDefinitionJson.WriteConditions([]),
+                },
+            ],
+            []
+        );
+        var flow = await flows.CreateAsync("Todo flow", null, agentflow, Ct);
+        await flows.PublishAsync(flow.Id, 1, Ct);
+
+        var turnId = await agent.Runtime.StartTurnAsync(
+            "run two agent flow",
+            permission: AgwPermissionMode.FullAccess,
+            agentId: flow.Id,
+            runtimeType: AgentRuntimeType.Agentflow
+        );
+        if (postgres is null)
+        {
+            bool SecondRunStarted(AgwMessage message) =>
+                AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowTodo
+                && GetTodoPhase(message) == AgentflowTodoMessages.Started
+                && GetSourceNodeId(message) == "second";
+
+            await WaitUntilAsync(() =>
+                agent
+                    .ReadMessages(turnId)
+                    .Any(message => SecondRunStarted(message) || AgwMessageClassifier.IsTurnFinished(message))
+            );
+        }
+
+        await agent.WaitIdleAsync();
+        var turn = await agent.ReadTurnAsync(turnId);
+        var messages = postgres is null
+            ? agent.ReadMessages(turnId)
+            : await agent.Runtime.ReadDurableMessagesAsync(turnId);
+        Assert.True(
+            turn.Status == ProjectConversationTurnStatus.Completed,
+            $"{turn.Status} ({turn.ErrorCode}): {string.Join(", ", messages.SelectMany(message => message.Contents).OfType<AgwErrorContent>().Select(error => error.Content))}"
+        );
+
+        var todoEvents = ReadTodoEvents(messages);
+        var secondStart = Assert.Single(
+            todoEvents,
+            message => GetTodoPhase(message) == AgentflowTodoMessages.Started && GetSourceNodeId(message) == "second"
+        );
+        var snapshot = AgentflowNodeStatusSnapshotReader.Read(
+            messages.TakeWhile(message => message != secondStart).Append(secondStart)
+        );
+        Assert.NotNull(snapshot?.Todo);
+        Assert.Empty(Assert.Single(snapshot.Todo.ActiveRuns).Items);
+        var phases = todoEvents.Select(GetTodoPhase).ToArray();
+        Assert.Equal(
+            [
+                AgentflowTodoMessages.Reset,
+                AgentflowTodoMessages.Started,
+                AgentflowTodoMessages.Updated,
+                AgentflowTodoMessages.Updated,
+                AgentflowTodoMessages.Ended,
+                AgentflowTodoMessages.Started,
+                AgentflowTodoMessages.Updated,
+                AgentflowTodoMessages.Ended,
+            ],
+            phases
+        );
+        var updates = todoEvents.Where(message => GetTodoPhase(message) == AgentflowTodoMessages.Updated).ToArray();
+        Assert.Equal("first", GetSourceNodeId(updates[0]));
+        Assert.Equal("first", GetSourceNodeId(updates[1]));
+        Assert.Equal("second", GetSourceNodeId(updates[2]));
+        Assert.Equal("first node original", GetFirstTodoTitle(updates[0]));
+        Assert.Equal("first node todo", GetFirstTodoTitle(updates[1]));
+        Assert.Equal("second node todo", GetFirstTodoTitle(updates[2]));
+        Assert.Equal(updates.Length, updates.Select(message => message.MessageId).Distinct().Count());
+
+        var history = await agent.ReadHistoryAsync();
+        Assert.DoesNotContain(
+            history,
+            row =>
+                row.ToChatMessage()?.AdditionalProperties?.TryGetValue("type", out var type) == true
+                && type?.ToString() == AgwMessageTypes.AgentflowTodo
+        );
+        var planCards = history.Where(row => row.ConversationPayload?.Contains("tool-todo-snapshot") == true).ToArray();
+        Assert.Contains(planCards, row => row.ConversationPayload?.Contains("first node todo") == true);
+        Assert.Contains(planCards, row => row.ConversationPayload?.Contains("second node todo") == true);
+        Assert.DoesNotContain(planCards, row => row.ConversationPayload?.Contains("sidebarItems") == true);
+    }
+
+    private static IReadOnlyList<AgwMessage> ReadTodoEvents(IReadOnlyList<AgwMessage> messages) =>
+        messages
+            .Where(message => AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowTodo)
+            .ToArray();
+
+    private static string? GetTodoPhase(AgwMessage message) =>
+        GetJsonValue(message.AdditionalProperties![AgentflowTodoMessages.PhaseKey]).GetString();
+
+    private static string? GetSourceNodeId(AgwMessage message) =>
+        message.AdditionalProperties?.TryGetValue(AgentflowTodoMessages.SourceKey, out var source) == true
+            ? GetJsonValue(source!).GetProperty("nodeId").GetString()
+            : null;
+
+    private static string? GetFirstTodoTitle(AgwMessage message) =>
+        GetJsonValue(message.AdditionalProperties![AgentflowTodoMessages.ItemsKey])[0].GetProperty("title").GetString();
+
+    private static JsonElement GetJsonValue(object value) =>
+        JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web);
 
     [Fact]
     public async Task RunTurn_NonStreamingNode_AggregatesResult()

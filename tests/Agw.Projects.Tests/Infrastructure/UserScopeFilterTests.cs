@@ -60,7 +60,7 @@ public sealed class UserScopeFilterTests
             // 保留后台执行标识用于幂等检查。Retain background execution identities for idempotency.
             typeof(BackgroundExecution),
             typeof(AgentflowCheckpointRecord),
-            typeof(AgentflowTrace),
+            typeof(ExecutionTrace),
             typeof(DurableExecutionRecord),
             // 删除项目时停用订阅并保留投递记录。Disable subscriptions on project deletion and retain delivery history.
             typeof(EventSubscription),
@@ -231,24 +231,24 @@ public sealed class UserScopeFilterTests
                     TaskId = Guid.CreateVersion7(),
                 }
             );
-            seed.AgentflowNodeExecutionTraces.AddRange(
-                new AgentflowTrace
+            seed.Traces.AddRange(
+                new ExecutionTrace
                 {
                     Id = Guid.CreateVersion7(),
                     ProjectId = projectA.Id,
-                    ContextId = "context-a",
-                    TaskId = Guid.CreateVersion7(),
+                    LegacyContextId = "context-a",
                     AgentflowId = flowA.Id,
+                    Extra = new ExecutionTraceExtraData { LegacyTaskId = Guid.CreateVersion7() },
                     NodeId = "node-a",
                     Input = "a",
                 },
-                new AgentflowTrace
+                new ExecutionTrace
                 {
                     Id = Guid.CreateVersion7(),
                     ProjectId = projectB.Id,
-                    ContextId = "context-b",
-                    TaskId = Guid.CreateVersion7(),
+                    LegacyContextId = "context-b",
                     AgentflowId = flowB.Id,
+                    Extra = new ExecutionTraceExtraData { LegacyTaskId = Guid.CreateVersion7() },
                     NodeId = "node-b",
                     Input = "b",
                 }
@@ -267,7 +267,7 @@ public sealed class UserScopeFilterTests
             Assert.Single(await context.ProjectConversations.ToListAsync(cancellationToken));
             Assert.Single(await context.ProjectConversationChatHistories.ToListAsync(cancellationToken));
             Assert.Single(await context.ProjectMemories.ToListAsync(cancellationToken));
-            Assert.Single(await context.AgentflowNodeExecutionTraces.ToListAsync(cancellationToken));
+            Assert.Single(await context.Traces.ToListAsync(cancellationToken));
             Assert.Single(await context.AgentflowNodes.ToListAsync(cancellationToken));
             Assert.Single(await context.AgentSkillRelations.ToListAsync(cancellationToken));
             Assert.Single(await context.ProjectSkillRelations.ToListAsync(cancellationToken));
@@ -278,7 +278,7 @@ public sealed class UserScopeFilterTests
             Assert.Single(await context.ProjectConversations.ToListAsync(cancellationToken));
             Assert.Single(await context.ProjectConversationChatHistories.ToListAsync(cancellationToken));
             Assert.Single(await context.ProjectMemories.ToListAsync(cancellationToken));
-            Assert.Single(await context.AgentflowNodeExecutionTraces.ToListAsync(cancellationToken));
+            Assert.Single(await context.Traces.ToListAsync(cancellationToken));
             Assert.Single(await context.AgentflowNodes.ToListAsync(cancellationToken));
             Assert.Single(await context.AgentSkillRelations.ToListAsync(cancellationToken));
             Assert.Single(await context.ProjectSkillRelations.ToListAsync(cancellationToken));
@@ -288,7 +288,7 @@ public sealed class UserScopeFilterTests
         {
             Assert.Equal(2, await context.ProjectConversationChatHistories.CountAsync(cancellationToken));
             Assert.Equal(2, await context.ProjectMemories.CountAsync(cancellationToken));
-            Assert.Equal(2, await context.AgentflowNodeExecutionTraces.CountAsync(cancellationToken));
+            Assert.Equal(2, await context.Traces.CountAsync(cancellationToken));
             Assert.Equal(2, await context.AgentSkillRelations.CountAsync(cancellationToken));
             Assert.Equal(2, await context.ProjectSkillRelations.CountAsync(cancellationToken));
         }
@@ -459,7 +459,7 @@ public sealed class UserScopeFilterTests
                     FetchedAt = now,
                 }
             );
-            seed.AgentflowNodeExecutionTraces.AddRange(
+            seed.Traces.AddRange(
                 CreateTrace(projectA, flowA, "user-a", now),
                 CreateTrace(projectB, flowB, "user-b", now)
             );
@@ -599,7 +599,7 @@ public sealed class UserScopeFilterTests
         Assert.Equal(1, await context.RemoteSkillCaches.CountAsync(cancellationToken));
         Assert.Equal(1, await context.AgentflowNodes.CountAsync(cancellationToken));
         Assert.Equal(1, await context.AgentflowEdges.CountAsync(cancellationToken));
-        Assert.Equal(1, await context.AgentflowNodeExecutionTraces.CountAsync(cancellationToken));
+        Assert.Equal(1, await context.Traces.CountAsync(cancellationToken));
         Assert.Equal(1, await context.ProjectMemories.CountAsync(cancellationToken));
         Assert.Equal(1, await context.ProjectConversationChatHistories.CountAsync(cancellationToken));
         Assert.Equal(1, await context.ProjectConversationBindings.CountAsync(cancellationToken));
@@ -749,15 +749,15 @@ public sealed class UserScopeFilterTests
             CreateTime = now,
         };
 
-    private static AgentflowTrace CreateTrace(Project project, Agentflow flow, string owner, DateTimeOffset now) =>
+    private static ExecutionTrace CreateTrace(Project project, Agentflow flow, string owner, DateTimeOffset now) =>
         new()
         {
             Id = Guid.CreateVersion7(),
             StartTimeUtc = now,
             ProjectId = project.Id,
-            ContextId = "trace-context",
-            TaskId = Guid.CreateVersion7(),
+            LegacyContextId = "trace-context",
             AgentflowId = flow.Id,
+            Extra = new ExecutionTraceExtraData { LegacyTaskId = Guid.CreateVersion7() },
             NodeId = "node",
             Input = owner,
             Status = AgentflowNodeExecutionStatus.Succeeded,

@@ -24,7 +24,7 @@ public class TemporalTypePolicyTests
             nameof(ProjectConversationChatHistory.FinishedTime),
             typeof(DateTimeOffset?)
         );
-        AssertPropertyType<AgentflowTrace>(nameof(AgentflowTrace.StartTimeUtc), typeof(DateTimeOffset));
+        AssertPropertyType<ExecutionTrace>(nameof(ExecutionTrace.StartTimeUtc), typeof(DateTimeOffset));
         AssertPropertyType<TaskProjection>(nameof(TaskProjection.CreateTime), typeof(DateTimeOffset));
         AssertPropertyType<TaskProjection>(nameof(TaskProjection.UpdateTime), typeof(DateTimeOffset?));
         AssertPropertyType<TaskProjection>(nameof(TaskProjection.FinishedTime), typeof(DateTimeOffset?));

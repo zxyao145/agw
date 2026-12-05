@@ -1,31 +1,26 @@
 using System.Diagnostics;
-using System.Text.Json;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Shared.Data.Entities.Agentflows;
-using Agw.Shared.Utils;
+using Agw.Shared.Diagnostics;
 using Microsoft.Extensions.AI;
 
 namespace Agw.Agents.Execution.Agentflows.Observability;
 
 internal static class AgentflowNodeExecutionActivity
 {
-    internal const string SourceName = "Agw.Agentflow.Execution.Persistence";
-    private const string CapturePropertyName = "AgentflowNodeExecutionCapture";
-    private static readonly ActivitySource Source = new(SourceName);
-    private static readonly JsonSerializerOptions JsonOptions = WebJsonOptions.Default;
+    private static readonly ActivitySource Source = new(AgwTelemetry.AgentflowExecutionSourceName);
 
     public static AgentflowNodeExecutionActivityScope StartAgent(
-        AgentflowExecutionTraceContext execution,
         Guid agentflowId,
         int agentflowRevision,
         string nodeId,
         string? nodeName,
         Guid? agentId,
         string? agentName,
-        IReadOnlyList<ChatMessage> input
-    )
-    {
-        return Start(
-            execution,
+        IReadOnlyList<ChatMessage>? input,
+        Activity? parent
+    ) =>
+        Start(
             agentflowId,
             agentflowRevision,
             nodeId,
@@ -33,64 +28,21 @@ internal static class AgentflowNodeExecutionActivity
             AgentflowNodeKind.Agent,
             agentId,
             agentName,
-            input
+            input,
+            parent
         );
-    }
 
     public static AgentflowNodeExecutionActivityScope StartHumanGate(
-        AgentflowExecutionTraceContext execution,
         Guid agentflowId,
         int agentflowRevision,
         string nodeId,
         string? nodeName,
-        IReadOnlyList<ChatMessage> input
-    )
-    {
-        return Start(
-            execution,
-            agentflowId,
-            agentflowRevision,
-            nodeId,
-            nodeName,
-            AgentflowNodeKind.HumanGate,
-            null,
-            null,
-            input
-        );
-    }
-
-    internal static bool TryCreateTrace(Activity activity, out AgentflowTrace? trace)
-    {
-        if (activity.GetCustomProperty(CapturePropertyName) is not AgentflowNodeExecutionCapture capture)
-        {
-            trace = null;
-            return false;
-        }
-
-        trace = new AgentflowTrace
-        {
-            Id = Guid.CreateVersion7(),
-            StartTimeUtc = activity.StartTimeUtc,
-            ProjectId = capture.Execution.ProjectId,
-            ContextId = capture.Execution.ContextId,
-            TaskId = capture.Execution.TaskId,
-            AgentflowId = capture.AgentflowId,
-            Extra = new AgentflowTraceExtra { AgentflowRevision = capture.AgentflowRevision },
-            NodeId = capture.NodeId,
-            NodeName = capture.NodeName,
-            NodeKind = capture.NodeKind,
-            AgentId = capture.AgentId,
-            AgentName = capture.AgentName,
-            Input = capture.Input,
-            DurationMilliseconds = Math.Max(0, (long)activity.Duration.TotalMilliseconds),
-            Status = capture.Status,
-            Error = capture.Error,
-        };
-        return true;
-    }
+        IReadOnlyList<ChatMessage>? input,
+        Activity? parent
+    ) =>
+        Start(agentflowId, agentflowRevision, nodeId, nodeName, AgentflowNodeKind.HumanGate, null, null, input, parent);
 
     private static AgentflowNodeExecutionActivityScope Start(
-        AgentflowExecutionTraceContext execution,
         Guid agentflowId,
         int agentflowRevision,
         string nodeId,
@@ -98,156 +50,68 @@ internal static class AgentflowNodeExecutionActivity
         AgentflowNodeKind nodeKind,
         Guid? agentId,
         string? agentName,
-        IReadOnlyList<ChatMessage> input
+        IReadOnlyList<ChatMessage>? input,
+        Activity? parent
     )
     {
-        var activity = Source.StartActivity($"agentflow.node {nodeId}", ActivityKind.Internal);
+        var operationName = nodeKind == AgentflowNodeKind.Agent ? "invoke_agent" : $"agentflow.node {nodeId}";
+        var activity = Source.StartActivity(operationName, ActivityKind.Internal, parent?.Context ?? default);
         if (activity == null)
-        {
-            return new AgentflowNodeExecutionActivityScope(null, null);
-        }
+            return new AgentflowNodeExecutionActivityScope(null);
 
-        var capture = new AgentflowNodeExecutionCapture(
-            execution,
-            agentflowId,
-            agentflowRevision,
-            nodeId,
-            nodeName,
-            nodeKind,
-            agentId,
-            agentName,
-            SerializeInput(input)
-        );
-        activity.SetCustomProperty(CapturePropertyName, capture);
-        return new AgentflowNodeExecutionActivityScope(activity, capture);
-    }
-
-    private static string SerializeInput(IReadOnlyList<ChatMessage> input)
-    {
-        try
+        if (parent?.TraceId == activity.TraceId)
+            ExecutionTraceActivityIdentity.From(parent)?.AttachTo(activity);
+        if (nodeKind == AgentflowNodeKind.Agent)
         {
-            var messages = input.Select(message => new
-            {
-                role = message.Role.ToString(),
-                message.MessageId,
-                message.AuthorName,
-                message.CreatedAt,
-                contents = message
-                    .Contents.Select(content =>
-                        JsonSerializer.SerializeToElement(content, content.GetType(), JsonOptions)
-                    )
-                    .ToArray(),
-                message.AdditionalProperties,
-            });
-            return JsonSerializer.Serialize(messages, JsonOptions);
+            activity.SetTag(AgwTelemetry.Attributes.OperationName, operationName);
+            ExecutionActivities.SetTargetName(activity, operationName, agentName ?? nodeName ?? nodeId);
+            if (agentId is { } id)
+                activity.SetTag(AgwTelemetry.Attributes.AgentId, id.ToString());
         }
-        catch (Exception exception) when (exception is JsonException or NotSupportedException)
-        {
-            return $"[Unserializable: {exception.GetType().Name}]";
-        }
-    }
+        activity.SetTag(AgwTelemetry.Attributes.AgentflowId, agentflowId.ToString());
+        activity.SetTag(AgwTelemetry.Attributes.AgentflowRevision, agentflowRevision);
+        activity.SetTag(AgwTelemetry.Attributes.NodeId, nodeId);
+        if (nodeName != null)
+            activity.SetTag(AgwTelemetry.Attributes.NodeName, nodeName);
+        activity.SetTag(AgwTelemetry.Attributes.NodeKind, nodeKind.ToString());
+        if (input != null)
+            activity.SetTag(AgwTelemetry.Attributes.InputMessages, GenAIMessageSerializer.Serialize(input));
 
-    internal sealed class AgentflowNodeExecutionCapture
-    {
-        public AgentflowNodeExecutionCapture(
-            AgentflowExecutionTraceContext execution,
-            Guid agentflowId,
-            int agentflowRevision,
-            string nodeId,
-            string? nodeName,
-            AgentflowNodeKind nodeKind,
-            Guid? agentId,
-            string? agentName,
-            string input
-        )
-        {
-            Execution = execution;
-            AgentflowId = agentflowId;
-            AgentflowRevision = agentflowRevision;
-            NodeId = nodeId;
-            NodeName = nodeName;
-            NodeKind = nodeKind;
-            AgentId = agentId;
-            AgentName = agentName;
-            Input = input;
-        }
-
-        public AgentflowExecutionTraceContext Execution { get; }
-        public Guid AgentflowId { get; }
-        public int AgentflowRevision { get; }
-        public string NodeId { get; }
-        public string? NodeName { get; }
-        public AgentflowNodeKind NodeKind { get; }
-        public Guid? AgentId { get; }
-        public string? AgentName { get; }
-        public string Input { get; }
-        public AgentflowNodeExecutionStatus Status { get; set; } = AgentflowNodeExecutionStatus.Cancelled;
-        public string? Error { get; set; }
+        return new AgentflowNodeExecutionActivityScope(activity);
     }
 }
 
 internal sealed class AgentflowNodeExecutionActivityScope : IDisposable
 {
-    private readonly AgentflowNodeExecutionActivity.AgentflowNodeExecutionCapture? _capture;
     private int _disposed;
 
-    public AgentflowNodeExecutionActivityScope(
-        Activity? activity,
-        AgentflowNodeExecutionActivity.AgentflowNodeExecutionCapture? capture
-    )
+    public AgentflowNodeExecutionActivityScope(Activity? activity)
     {
         Activity = activity;
-        _capture = capture;
+        Cancel();
     }
 
     public Activity? Activity { get; }
 
-    public void Complete()
-    {
-        if (_capture != null)
-        {
-            _capture.Status = AgentflowNodeExecutionStatus.Succeeded;
-            _capture.Error = null;
-        }
-    }
+    public void Complete() => SetOutcome("succeeded", ActivityStatusCode.Ok);
 
-    public void Reject()
-    {
-        if (_capture != null)
-        {
-            _capture.Status = AgentflowNodeExecutionStatus.Rejected;
-            _capture.Error = null;
-        }
-    }
+    public void Reject() => SetOutcome("rejected", ActivityStatusCode.Ok);
 
-    public void Cancel()
-    {
-        if (_capture != null)
-        {
-            _capture.Status = AgentflowNodeExecutionStatus.Cancelled;
-            _capture.Error = null;
-        }
-    }
+    public void Cancel() => SetOutcome("cancelled", ActivityStatusCode.Unset);
 
-    public void Fail(Exception exception)
-    {
-        Fail($"{exception.GetType().FullName}: {exception.Message}");
-    }
+    public void Fail(Exception exception) => Fail($"{exception.GetType().FullName}: {exception.Message}");
 
-    public void Fail(string error)
+    public void Fail(string error) => SetOutcome("failed", ActivityStatusCode.Error, error);
+
+    private void SetOutcome(string outcome, ActivityStatusCode status, string? description = null)
     {
-        if (_capture != null)
-        {
-            _capture.Status = AgentflowNodeExecutionStatus.Failed;
-            _capture.Error = error;
-        }
+        Activity?.SetTag(AgwTelemetry.Attributes.NodeStatus, outcome);
+        Activity?.SetStatus(status, description);
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
-        {
             Activity?.Stop();
-        }
     }
 }

@@ -140,7 +140,7 @@ public class EntityTypeConfigurationTests
             typeof(AgentflowBlockMember),
             typeof(AgentflowNode),
             typeof(AgentflowEdge),
-            typeof(AgentflowTrace),
+            typeof(ExecutionTrace),
             typeof(AgentUsage)
         );
     }
@@ -155,16 +155,21 @@ public class EntityTypeConfigurationTests
         var empty = convertFromProvider("{}");
         var withDependencies = new ProjectConversationTurnExtra { AgentflowRevision = 3, AgentflowDependencies = [] };
         var serialized = convertToProvider(withDependencies);
-        var traceConverter = ExtraJson.Converter<AgentflowTraceExtra>();
+        var legacyTaskId = Guid.CreateVersion7();
+        var traceConverter = ExtraJson.Converter<ExecutionTraceExtraData>();
         var traceSerialized = traceConverter.ConvertToProviderExpression.Compile()(
-            new AgentflowTraceExtra { AgentflowRevision = 3 }
+            new ExecutionTraceExtraData { AgentflowRevision = 3, LegacyTaskId = legacyTaskId }
         );
 
         Assert.Equal(0, empty.AgentflowRevision);
         Assert.Null(empty.AgentflowDependencies);
         Assert.Equal("{\"agentflowRevision\":3,\"agentflowDependencies\":[]}", serialized);
         Assert.Empty(convertFromProvider(serialized).AgentflowDependencies!);
-        Assert.Equal("{\"agentflowRevision\":3}", traceSerialized);
+        Assert.Equal($"{{\"agentflowRevision\":3,\"legacyTaskId\":\"{legacyTaskId:D}\"}}", traceSerialized);
+        Assert.Equal(
+            legacyTaskId,
+            traceConverter.ConvertFromProviderExpression.Compile()(traceSerialized).LegacyTaskId
+        );
     }
 
     [Fact]

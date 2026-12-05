@@ -39,12 +39,24 @@ internal sealed class InProcessCoordinatorTestKit : IAgwFileSystemResolver
     ) =>
         new(
             Runtimes,
-            new AgentTurnExecutor(null, null, null, NullLogger<AgentTurnExecutor>.Instance),
-            new AgentflowTurnExecutor(null!, null!, NullLogger<AgentflowTurnExecutor>.Instance),
+            new AgentTurnExecutor(
+                null,
+                null,
+                null,
+                ExecutionTestScopes.TelemetryOptions,
+                NullLogger<AgentTurnExecutor>.Instance
+            ),
+            new AgentflowTurnExecutor(
+                null!,
+                null!,
+                ExecutionTestScopes.TelemetryOptions,
+                NullLogger<AgentflowTurnExecutor>.Instance
+            ),
             executionContexts,
             this,
             persistence.Services.GetRequiredService<IProjectWorkspaceAccess>(),
             persistence.Broadcasts,
+            persistence.InProcessTurns,
             persistence.Services.GetRequiredService<IServiceScopeFactory>(),
             conversationGate
         );
@@ -233,12 +245,13 @@ internal sealed class TurnAgent : AIAgent, IAsyncDisposable
             ExecutionRunOptions.Read(options)
                 ?? throw new InvalidOperationException("The Agent call carries no execution data.")
         );
+        var heldTurn = _owner.HoldTurnOpen ? _owner.HeldTurn : null;
         _owner.TurnStarts.Release();
-        if (_owner.HoldTurnOpen)
+        if (heldTurn is not null)
         {
             try
             {
-                await _owner.HeldTurn.WaitAsync(cancellationToken);
+                await heldTurn.WaitAsync(cancellationToken);
             }
             catch (OperationCanceledException)
             {

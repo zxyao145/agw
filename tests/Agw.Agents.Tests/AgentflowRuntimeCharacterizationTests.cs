@@ -15,6 +15,8 @@ using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Runtimes.Durable.Contracts;
+using Agw.Projects.Application.History;
+using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Exceptions;
@@ -291,6 +293,7 @@ public partial class AgentflowTurnExecutorTests
     [InlineData("always-arguments")]
     public async Task ExecuteDurableSegmentAsync_ToolApproval_RestoresApprovalScope(string approvalScope)
     {
+        await using var history = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
         var agents = new List<ApprovalRequestAgent>();
         var fixture = CreateCharacterizationFixture(
             [AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
@@ -298,10 +301,22 @@ public partial class AgentflowTurnExecutorTests
             {
                 var agent = new ApprovalRequestAgent();
                 agents.Add(agent);
-                return agent;
-            }
+                return HistoryTestFixture.Record(agent, history.CreateProvider(EngineKind.ACP));
+            },
+            providerSessionState: history.SessionState,
+            agentSummaryModelProviderId: Guid.CreateVersion7(),
+            historyStore: history.Store
         );
         var manifest = CreateManifest(fixture.Flow.Id);
+        manifest = manifest with
+        {
+            Task = manifest.Task with
+            {
+                ProjectId = history.ProjectId,
+                ProjectConversationId = history.ConversationId,
+                ContextId = HistoryTestFixture.ContextId,
+            },
+        };
         var sink = new RecordingSegmentSink();
         var waiting = await fixture.Service.ExecuteDurableSegmentInScopeAsync(
             manifest,
@@ -310,6 +325,15 @@ public partial class AgentflowTurnExecutorTests
             TestContext.Current.CancellationToken
         );
         Assert.Equal(DurableExecutionSegmentStatus.WaitingForHuman, waiting.Status);
+        Assert.NotNull(waiting.Checkpoint);
+        Assert.DoesNotContain(sink.Messages, AgwMessageClassifier.IsResult);
+        Assert.DoesNotContain(
+            sink.Messages,
+            message =>
+                AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowNodeStatus
+                && message.AdditionalProperties?.GetValueOrDefault(AgwMessageClassifier.NodeIdKey)?.ToString()
+                    == "node-1"
+        );
         var request = Assert.Single(waiting.PendingInteractions);
         var response = CreateResponse(manifest, request, true, approvalScope);
 
@@ -325,11 +349,19 @@ public partial class AgentflowTurnExecutorTests
         Assert.Equal(1, agents[0].RunCount);
         Assert.Equal(1, agents[1].RunCount);
         Assert.Equal(
-            ["input", approvalScope, approvalScope],
+            ["input", approvalScope, "result"],
             sink.Messages.Where(message => message.Contents.Count > 0).Select(MessageShape)
         );
+        var nodeResult = Assert.Single(sink.Messages, AgwMessageClassifier.IsResult);
+        Assert.Equal("node-0", nodeResult.AdditionalProperties![AgwMessageClassifier.NodePathKey]?.ToString());
+        Assert.Contains(
+            await history.ReadAsync(),
+            row =>
+                row.HistoryScope == $"agentflow:{fixture.Flow.Id:N}:node:node-0"
+                && row.ToChatMessage()?.Text == approvalScope
+        );
         Assert.All(
-            sink.Messages.Where(message => message.Contents.Count == 0 && !IsNodeStatus(message)),
+            sink.Messages.Where(message => message.Contents.Count == 0 && !IsAgentflowExecutionStatus(message)),
             message => Assert.Equal(AiRole.Assistant, message.Role)
         );
         Assert.DoesNotContain(
@@ -618,7 +650,9 @@ public partial class AgentflowTurnExecutorTests
         AgentSessionStateStore? sessionStateStore = null,
         IProviderSessionState? providerSessionState = null,
         IProjectDefaultResolver? projectDefaults = null,
-        IProjectRuntimeFacade? projectRuntimeFacade = null
+        IProjectRuntimeFacade? projectRuntimeFacade = null,
+        Guid? agentSummaryModelProviderId = null,
+        IConversationHistoryStore? historyStore = null
     )
     {
         var flow = new Agentflow
@@ -678,7 +712,9 @@ public partial class AgentflowTurnExecutorTests
             }
         );
         var agents =
-            agentFactory == null ? new StubAgentRuntimeFactory(agentId) : new StubAgentRuntimeFactory(agentFactory);
+            agentFactory == null
+                ? new StubAgentRuntimeFactory(agentId, agentSummaryModelProviderId)
+                : new StubAgentRuntimeFactory(agentFactory, agentSummaryModelProviderId);
         var edgeRepository = new TestRepository<AgentflowEdge>(edges, edge => edge.EdgeId);
         var nodeRepository = new TestRepository<AgentflowNode>(nodes, node => node.NodeId);
         var service = CreateTestHost(
@@ -692,7 +728,8 @@ public partial class AgentflowTurnExecutorTests
             sessionStateStore: sessionStateStore,
             checkpointStore: checkpointStore,
             projectDefaults: projectDefaults,
-            projectRuntimeFacade: projectRuntimeFacade
+            projectRuntimeFacade: projectRuntimeFacade,
+            historyStore: historyStore
         );
         return new CharacterizationFixture(flow, nodes, nodeRepository, edgeRepository, agents, service);
     }
@@ -742,17 +779,18 @@ public partial class AgentflowTurnExecutorTests
     }
 
     private static IEnumerable<string> ConversationShapes(IEnumerable<AgwMessage> messages) =>
-        messages.Where(message => !IsNodeStatus(message)).Select(MessageShape);
+        messages.Where(message => !IsAgentflowExecutionStatus(message)).Select(MessageShape);
 
-    private static bool IsNodeStatus(AgwMessage message) =>
-        message.AdditionalProperties?.TryGetValue("type", out var type) == true
-        && Equals(type, AgwMessageTypes.AgentflowNodeStatus);
+    private static bool IsAgentflowExecutionStatus(AgwMessage message) =>
+        AgwMessageClassifier.GetMessageType(message)
+            is AgwMessageTypes.AgentflowNodeStatus
+                or AgwMessageTypes.AgentflowTodo;
 
     private static async Task<bool> MoveNextConversationMessageAsync(IAsyncEnumerator<AgwMessage> enumerator)
     {
         while (await enumerator.MoveNextAsync())
         {
-            if (!IsNodeStatus(enumerator.Current))
+            if (!IsAgentflowExecutionStatus(enumerator.Current))
                 return true;
         }
 

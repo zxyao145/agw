@@ -1,6 +1,15 @@
 "use client";
 
-import { cn, Tooltip, TooltipContent, TooltipTrigger } from "@agw/components";
+import {
+  cn,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@agw/components";
 
 import type { WorkspaceEntry } from "../../extensions/workspace-registry";
 import { WorkspaceIconView } from "./workspace-icon";
@@ -12,41 +21,76 @@ export type RibbonProps = {
   activeMainViewId: string | null;
   unreadNotificationCount?: number;
   onSelect(entry: WorkspaceEntry): void;
+  /** extension 侧栏视图项菜单中的 "Reload view"。"Reload view" in the menu of an extension sidebar view item. */
+  onReloadSidebarView(viewId: string): void;
 };
+
+/**
+ * 只有键盘焦点打开提示。宿主页面重新获得焦点时（例如从 extension 视图回到侧栏拖拽手柄），浏览器把 focus 事件发给上次点击的
+ * Ribbon 项；Radix 会打开提示，提示盖住 extension 视图并使它换成截图。
+ * Only keyboard focus opens the tooltip. When the host page gets focus back (for example from an extension view to
+ * the sidebar resize handle), the browser sends focus to the Ribbon item clicked last; Radix would open the tooltip,
+ * which covers the extension view and swaps it for a snapshot.
+ */
+function openTooltipOnKeyboardFocusOnly(event: React.FocusEvent<HTMLElement>) {
+  if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+}
 
 function RibbonButton({
   entry,
   active,
   unreadNotificationCount,
   onSelect,
+  onReloadSidebarView,
 }: {
   entry: WorkspaceEntry;
   active: boolean;
   unreadNotificationCount: number;
   onSelect(entry: WorkspaceEntry): void;
+  onReloadSidebarView(viewId: string): void;
 }) {
   const label = entry.extensionName ? `${entry.title} (${entry.extensionName})` : entry.title;
+  const button = (
+    <button
+      type="button"
+      className={cn("agw-ribbon-item relative", active && "is-active")}
+      aria-label={label}
+      aria-pressed={entry.action.type !== "command" ? active : undefined}
+      data-entry-id={entry.id}
+      onClick={() => onSelect(entry)}
+    >
+      <WorkspaceIconView icon={entry.icon} />
+      {entry.id === "agw.ribbon.notifications" && unreadNotificationCount > 0 ? (
+        <span className="pointer-events-none absolute -right-1 -top-1">
+          <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground">
+            {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+          </span>
+        </span>
+      ) : null}
+    </button>
+  );
+  const { action } = entry;
+  // extension 侧栏视图只在显示时可以重新加载。An extension sidebar view can be reloaded only while it shows.
+  const sidebarView =
+    entry.extensionId !== null && action.type === "toggleSidebarView" ? action.view : null;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className={cn("agw-ribbon-item relative", active && "is-active")}
-          aria-label={label}
-          aria-pressed={entry.action.type !== "command" ? active : undefined}
-          data-entry-id={entry.id}
-          onClick={() => onSelect(entry)}
-        >
-          <WorkspaceIconView icon={entry.icon} />
-          {entry.id === "agw.ribbon.notifications" && unreadNotificationCount > 0 ? (
-            <span className="pointer-events-none absolute -right-1 -top-1">
-              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground">
-                {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
-              </span>
-            </span>
-          ) : null}
-        </button>
-      </TooltipTrigger>
+      {sidebarView === null ? (
+        <TooltipTrigger asChild onFocus={openTooltipOnKeyboardFocusOnly}>
+          {button}
+        </TooltipTrigger>
+      ) : (
+        <ContextMenu>
+          <TooltipTrigger asChild onFocus={openTooltipOnKeyboardFocusOnly}>
+            <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
+          </TooltipTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem disabled={!active} onSelect={() => onReloadSidebarView(sidebarView)}>
+              Reload view
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      )}
       <TooltipContent side="right">{label}</TooltipContent>
     </Tooltip>
   );
@@ -60,6 +104,7 @@ export function Ribbon({
   activeMainViewId,
   unreadNotificationCount = 0,
   onSelect,
+  onReloadSidebarView,
 }: RibbonProps) {
   const builtIn = entries.filter((entry) => entry.extensionId === null);
   const extensions = entries.filter((entry) => entry.extensionId !== null);
@@ -79,6 +124,7 @@ export function Ribbon({
           active={isActive(entry)}
           unreadNotificationCount={unreadNotificationCount}
           onSelect={onSelect}
+          onReloadSidebarView={onReloadSidebarView}
         />
       ))}
       {extensions.length > 0 ? <div role="separator" className="agw-ribbon-separator" /> : null}
@@ -89,6 +135,7 @@ export function Ribbon({
           active={isActive(entry)}
           unreadNotificationCount={unreadNotificationCount}
           onSelect={onSelect}
+          onReloadSidebarView={onReloadSidebarView}
         />
       ))}
     </nav>

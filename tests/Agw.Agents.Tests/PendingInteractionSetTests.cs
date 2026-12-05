@@ -1,7 +1,10 @@
 using System.Text.Json;
 using Agw.Agents.Execution.HumanInteraction.Application;
+using Agw.Agents.Execution.HumanInteraction.Durable;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
+using Agw.Testing;
 
 namespace Agw.Agents.Tests;
 
@@ -272,6 +275,83 @@ public sealed class PendingInteractionSetTests
             },
             new UserInputRequest("questions", "Continue?", payload) { Source = source }
         );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RegisterBatchAsync_FirstRegistration_AddsRequestedEvent(bool durable)
+    {
+        var set = CreateSet(durable);
+        using var root = SpanCapture.StartTestRoot();
+        var scope = TracedScope(root);
+        var batch = Batch("batch-1", ("request-1", "call-1"));
+
+        using (scope.Push())
+            await set.RegisterBatchAsync(batch, TestContext.Current.CancellationToken);
+
+        var requested = Assert.Single(root.Events, item => item.Name == AgwTelemetry.Events.HumanInteractionRequested);
+        var tags = requested.Tags.ToDictionary(tag => tag.Key, tag => tag.Value);
+        Assert.Equal("batch-1", tags[AgwTelemetry.Attributes.InteractionBatchId]);
+        Assert.Equal(
+            [batch.Items[0].Identity.InteractionId],
+            Assert.IsType<string[]>(tags[AgwTelemetry.Attributes.InteractionIds])
+        );
+        Assert.Equal(["tool-approval"], Assert.IsType<string[]>(tags[AgwTelemetry.Attributes.InteractionKinds]));
+    }
+
+    [Fact]
+    public async Task RegisterBatchAsync_SameBatchAgain_AddsNoSecondEvent()
+    {
+        var set = new InMemoryPendingInteractionSet(AgwPermissionMode.AlwaysAsk);
+        using var root = SpanCapture.StartTestRoot();
+        var scope = TracedScope(root);
+        var batch = Batch("batch-1", ("request-1", "call-1"));
+
+        using (scope.Push())
+        {
+            await set.RegisterBatchAsync(batch, TestContext.Current.CancellationToken);
+            await set.RegisterBatchAsync(batch, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Single(root.Events, item => item.Name == AgwTelemetry.Events.HumanInteractionRequested);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MarkConsumedAsync_AnsweredIds_AddsAnsweredEvent(bool durable)
+    {
+        var set = CreateSet(durable);
+        using var root = SpanCapture.StartTestRoot();
+        var scope = TracedScope(root);
+        var batch = Batch("batch-1", ("request-1", "call-1"));
+        var interactionId = batch.Items[0].Identity.InteractionId;
+        await set.RegisterBatchAsync(batch, TestContext.Current.CancellationToken);
+        await set.TryResolveAsync(Approve(interactionId), TestContext.Current.CancellationToken);
+
+        using (scope.Push())
+            await set.MarkConsumedAsync([interactionId], TestContext.Current.CancellationToken);
+
+        var answered = Assert.Single(root.Events, item => item.Name == AgwTelemetry.Events.HumanInteractionAnswered);
+        Assert.Equal(
+            [interactionId],
+            Assert.IsType<string[]>(
+                answered.Tags.Single(tag => tag.Key == AgwTelemetry.Attributes.InteractionIds).Value
+            )
+        );
+    }
+
+    private static PendingInteractionSet CreateSet(bool durable) =>
+        durable
+            ? new DurablePendingInteractionSet(AgwPermissionMode.AlwaysAsk, PendingInteractionSnapshot.Empty)
+            : new InMemoryPendingInteractionSet(AgwPermissionMode.AlwaysAsk);
+
+    private static Agw.Agents.Execution.Context.ExecutionScope TracedScope(System.Diagnostics.Activity root)
+    {
+        var scope = ExecutionTestScopes.Scope();
+        scope.Telemetry.BeginInvocation(root, captureMessageContent: true);
+        return scope;
     }
 
     private static InteractionBatch Batch(string batchId, params (string RequestId, string CallId)[] requests) =>

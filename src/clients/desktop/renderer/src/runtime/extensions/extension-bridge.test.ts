@@ -35,6 +35,7 @@ import {
   type DocumentSession,
   type Eol,
   type EventRouter,
+  type ExecutionMessage,
   type ExtensionApi,
   ExtensionError,
   type ExtensionFrameKind,
@@ -252,7 +253,7 @@ async function createHarness(permissions: ExtensionPermission[], options: Harnes
     },
     execution: () => {
       const { baseUrl, token } = getApiRuntime();
-      return { baseUrl, token, attachmentStore: null };
+      return { baseUrl, token };
     },
   });
   // 统计 broker 尚未取消的订阅。Counts the broker's subscriptions that are not cancelled yet.
@@ -453,7 +454,9 @@ test("Uint8Array contents are transferred in both directions", async () => {
 
 test("repository operations require their approved permission before reaching the Server", async () => {
   const { api } = await createHarness(["context.project", "fs.cloud.write"]);
-  const input = { projectId: PROJECT, repository: "alpha", feature: "261127-feature" };
+  const input = { projectId: PROJECT, repository: "alpha" };
+  const feature = "261127-feature";
+  const commit = "a".repeat(40);
   for (const operation of [
     () => api.repositories.get(PROJECT),
     () =>
@@ -464,20 +467,23 @@ test("repository operations require their approved permission before reaching th
         name: "feature",
         repositories: ["alpha"],
       }),
-    () => api.repositories.deleteFeature({ projectId: PROJECT, feature: input.feature }),
-    () => api.repositories.switchBranch({ ...input, branch: "other" }),
-    () => api.repositories.merge(input),
-    () => api.repositories.sync({ projectId: PROJECT, repository: "alpha" }),
-    () => api.repositories.restoreDefaultBranch({ projectId: PROJECT, repository: "alpha" }),
-    () => api.repositories.tree({ projectId: PROJECT, repository: "alpha", branch: "main" }),
-    () => api.repositories.changes({ projectId: PROJECT, repository: "alpha", branch: "main" }),
+    () => api.repositories.deleteFeature({ projectId: PROJECT, feature }),
+    () => api.repositories.switchBranch({ ...input, feature, branch: "other" }),
+    () => api.repositories.fetch(input),
+    () => api.repositories.createBranch({ ...input, name: "feature", startPoint: "main" }),
     () =>
-      api.repositories.blob({
-        projectId: PROJECT,
-        repository: "alpha",
-        branch: "main",
-        path: "README.md",
-      }),
+      api.repositories.merge({ ...input, target: "main", source: "other", fastForward: "never" }),
+    () => api.repositories.rebase({ ...input, target: "other", upstream: "main" }),
+    () => api.repositories.cherryPick({ ...input, target: "main", commits: [commit] }),
+    () => api.repositories.restoreDefaultBranch(input),
+    () => api.repositories.tree({ ...input, ref: "main" }),
+    () => api.repositories.changes({ ...input, branch: "main" }),
+    () => api.repositories.blob({ ...input, ref: commit, path: "README.md" }),
+    () => api.repositories.branches(input),
+    () => api.repositories.log({ ...input, ref: "main", limit: 10 }),
+    () => api.repositories.commit({ ...input, commit }),
+    () => api.repositories.commitDiff({ ...input, commit, path: "README.md" }),
+    () => api.repositories.compare({ ...input, left: "main", right: "other" }),
   ])
     await assert.rejects(operation, { code: "ERR_PERMISSION_DENIED" });
 });
@@ -1568,7 +1574,7 @@ test("a history subscription receives each history message in order and nothing 
 });
 
 test("events of another profile, or of an earlier address or token of the profile, are not sent", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const second = await startApiServer({});
   const harness = await createHarness(["chat.observe"], {
     routes: { [`GET ${MESSAGES_PATH}`]: messagePage("history-1") },
@@ -1618,7 +1624,7 @@ test("the response and history messages of a request that returns after a connec
 });
 
 test("SettingCommand requests and responses reach extensions without environmentVariables", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   const harness = await createHarness(["chat.observe"]);
   const filter: ChatEventFilter = { kinds: ["request", "response"], channels: ["execution"] };
   const hostEvents: ChatEvent[] = [];
@@ -1745,7 +1751,7 @@ test("chat.observe fails while the frame is closing", async () => {
 });
 
 test("hub calls of a session an extension creates carry the extension origin and the current profile", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   const harness = await createHarness(["chat.observe", "execution"], {
     routes: { [CONVERSATION_ROUTE]: conversationDetails("sample", false) },
   });
@@ -1798,18 +1804,13 @@ function conversationDetails(extensionId: string, openToExtensions: boolean) {
 }
 
 /**
- * 服务端以只读请求方收到的错误拒绝写入命令；Distributed 模式下随后确认这一轮的 Turn 不存在。
- * The server refuses write commands with the error a read-only requester gets; in Distributed mode it then confirms the turn of this send does not exist.
+ * 服务端以只读请求方收到的错误拒绝写入命令。
+ * The server rejects write commands with the error a read-only requester gets.
  */
 function refuseWrites({ method, args }: { method: string; args: unknown[] }): unknown {
-  if (method === "DispatchCommand") {
-    const type = (args[0] as { type?: string }).type;
-    if (type === "SubscribeTurnCommand")
-      throw new Error("HubException: 4040011: Durable execution was not found.");
-    if (type !== "SettingCommand") throw new Error(READ_ONLY_HUB_ERROR);
-  }
-  if (method === "RecoverInProcessExecution" && args[1] === true)
-    throw new Error(READ_ONLY_HUB_ERROR);
+  if (method !== "DispatchCommand") return undefined;
+  const type = (args[0] as { type?: string }).type;
+  if (type !== "SettingCommand") throw new Error(READ_ONLY_HUB_ERROR);
   return undefined;
 }
 
@@ -1838,41 +1839,39 @@ async function connectFrame(harness: Harness, extensionId: string, frameId: stri
   return sdk;
 }
 
-for (const provider of ["InProcess", "Distributed"] as const) {
-  test(`a session on a host conversation is read-only and every write fails with ERR_CONVERSATION_READ_ONLY (${provider})`, async (t) => {
-    replaceExecutionHub(t, { provider, onInvoke: refuseWrites });
-    const harness = await createHarness(["execution"], {
-      routes: { [CONVERSATION_ROUTE]: conversationDetails("host", false) },
-    });
-
-    const session = await harness.api.execution.createSession({
-      projectId: PROJECT,
-      conversationId: SESSION_CONVERSATION,
-    });
-    try {
-      assert.equal(session.readOnly, true);
-      for (const write of [
-        () => session.send({ target: { type: "agent", id: "agent-1" }, text: "hi" }),
-        () => session.interrupt(),
-        () =>
-          session.respond({
-            kind: "workflow-gate",
-            interactionId: "gate",
-            approved: true,
-            choiceId: "continue",
-          }),
-        () => session.setPermissionMode("fullAccess"),
-      ]) {
-        await assert.rejects(write(), { code: "ERR_CONVERSATION_READ_ONLY" });
-      }
-    } finally {
-      await session.dispose();
-    }
+test("a session on a host conversation is read-only and every write fails with ERR_CONVERSATION_READ_ONLY", async (t) => {
+  replaceExecutionHub(t, { onInvoke: refuseWrites });
+  const harness = await createHarness(["execution"], {
+    routes: { [CONVERSATION_ROUTE]: conversationDetails("host", false) },
   });
-}
+
+  const session = await harness.api.execution.createSession({
+    projectId: PROJECT,
+    conversationId: SESSION_CONVERSATION,
+  });
+  try {
+    assert.equal(session.readOnly, true);
+    for (const write of [
+      () => session.send({ target: { type: "agent", id: "agent-1" }, text: "hi" }),
+      () => session.interrupt(),
+      () =>
+        session.respond({
+          kind: "workflow-gate",
+          interactionId: "gate",
+          approved: true,
+          choiceId: "continue",
+        }),
+      () => session.setPermissionMode("fullAccess"),
+    ]) {
+      await assert.rejects(write(), { code: "ERR_CONVERSATION_READ_ONLY" });
+    }
+  } finally {
+    await session.dispose();
+  }
+});
 
 test("sessions on their own, open, draft and new conversations are not read-only", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   let details: unknown = null;
   const harness = await createHarness(["execution"], {
     routes: { [CONVERSATION_ROUTE]: () => details },
@@ -1900,7 +1899,7 @@ test("sessions on their own, open, draft and new conversations are not read-only
 });
 
 test("another extension's session on an extension's conversation is read-only", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   const harness = await createHarness(["execution"], {
     routes: { [CONVERSATION_ROUTE]: conversationDetails("sample", false) },
   });
@@ -1922,7 +1921,7 @@ test("another extension's session on an extension's conversation is read-only", 
 });
 
 test("a failed details request fails createSession before any hub connection", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const harness = await createHarness(["execution"], {
     routes: { [CONVERSATION_ROUTE]: failure(500, 5000000, "Internal error.") },
   });
@@ -1938,7 +1937,7 @@ test("a failed details request fails createSession before any hub connection", a
 });
 
 test("createSession rejects ids that are not UUIDs before any request is sent", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const harness = await createHarness(["execution", "chat.observe"]);
   const events: ChatEvent[] = [];
   await harness.api.chat.observe({}, (event) => events.push(event));
@@ -1962,7 +1961,7 @@ test("createSession rejects ids that are not UUIDs before any request is sent", 
 });
 
 test("the details request carries the extension origin and the SettingCommand its extension id", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const harness = await createHarness(["execution"], {
     routes: { [CONVERSATION_ROUTE]: conversationDetails("sample", false) },
   });
@@ -1984,58 +1983,84 @@ test("the details request carries the extension origin and the SettingCommand it
   assert.equal(hubs[0]!.commands("SettingCommand")[0]?.extensionId, "sample");
 });
 
-test("live messages of the conversation from the host and other extensions reach the session", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+test("messages received during setup are delivered in order after the first listener registers", async (t) => {
+  const hubs = replaceExecutionHub(t, {
+    onInvoke: (invocation, connection) => {
+      if (invocation.method !== "SubscribeConversation") return undefined;
+      connection.receive(chatText("buffered-1"));
+      connection.receive(chatText("buffered-2"));
+      return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
+    },
+  });
   const harness = await createHarness(["execution"], {
     routes: { [CONVERSATION_ROUTE]: conversationDetails("host", false) },
   });
-  const other = await connectFrame(harness, "other", "frame-2");
   const received: string[] = [];
   const session = await harness.api.execution.createSession({
     projectId: PROJECT,
     conversationId: SESSION_CONVERSATION,
   });
-  session.onMessage((message) => received.push(message.messageId));
-  const theirs = await other.api.execution.createSession({
-    projectId: PROJECT,
-    conversationId: SESSION_CONVERSATION,
+  await flushEvents(harness.api);
+  assert.equal(received.length, 0);
+
+  session.onMessage((message: ExecutionMessage) => {
+    received.push(message.messageId);
   });
-  const runtime = getApiRuntime();
-  const host = harness.chat.createExecutionSession(SESSION_SCOPE, { onMessage() {} });
-  const elsewhere = harness.chat.createExecutionSession(
-    { ...SESSION_SCOPE, conversationId: "conversation-2" },
-    { onMessage() {} },
+  await flushEvents(harness.api);
+  assert.deepEqual(received, ["buffered-1", "buffered-2"]);
+
+  hubs[0]!.receive(chatText("live"));
+  await flushEvents(harness.api);
+  assert.deepEqual(received, ["buffered-1", "buffered-2", "live"]);
+
+  await session.dispose();
+  hubs[0]!.receive(chatText("after-dispose"));
+  await flushEvents(harness.api);
+  assert.deepEqual(received, ["buffered-1", "buffered-2", "live"]);
+});
+
+test("a session in setup consumes one extension session slot", async (t) => {
+  const releases: (() => void)[] = [];
+  let resolveSubscriptions!: () => void;
+  const subscriptionsStarted = new Promise<void>((resolve) => {
+    resolveSubscriptions = resolve;
+  });
+  replaceExecutionHub(t, {
+    onInvoke: (invocation) => {
+      if (invocation.method !== "SubscribeConversation") return undefined;
+      return new Promise((resolve) => {
+        releases.push(() =>
+          resolve({ activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] }),
+        );
+        if (releases.length === 4) resolveSubscriptions();
+      });
+    },
+  });
+  const harness = await createHarness(["execution"], {
+    routes: { [CONVERSATION_ROUTE]: conversationDetails("host", false) },
+  });
+  const creations = Array.from({ length: 4 }, () =>
+    harness.api.execution.createSession({
+      projectId: PROJECT,
+      conversationId: SESSION_CONVERSATION,
+    }),
   );
-  const stale = harness.chat.createExecutionSession(
-    SESSION_SCOPE,
-    { onMessage() {} },
-    { runtime: { baseUrl: runtime.baseUrl, token: "old-token", attachmentStore: null } },
-  );
+
   try {
-    await host.configure({ projectId: PROJECT, conversationId: SESSION_CONVERSATION });
-    await elsewhere.configure({ projectId: PROJECT, conversationId: "conversation-2" });
-    await stale.configure({ projectId: PROJECT, conversationId: SESSION_CONVERSATION });
-    const [mineHub, theirsHub, hostHub, elsewhereHub, staleHub] = hubs;
-
-    hostHub!.receive(chatText("from-host"));
-    theirsHub!.receive(chatText("from-other-extension"));
-    mineHub!.receive(chatText("own"));
-    elsewhereHub!.receive(chatText("other-conversation"));
-    staleHub!.receive(chatText("old-connection"));
-    await flushEvents(harness.api);
-
-    assert.deepEqual(received, ["from-host", "from-other-extension", "own"]);
-
-    await session.dispose();
-    hostHub!.receive(chatText("after-dispose"));
-    await flushEvents(harness.api);
-    assert.deepEqual(received, ["from-host", "from-other-extension", "own"]);
+    await subscriptionsStarted;
+    await assert.rejects(
+      harness.api.execution.createSession({
+        projectId: PROJECT,
+        conversationId: SESSION_CONVERSATION,
+      }),
+      { code: "ERR_TOO_MANY_SESSIONS" },
+    );
   } finally {
-    await theirs.dispose();
-    await host.dispose();
-    await elsewhere.dispose();
-    await stale.dispose();
+    for (const release of releases) release();
   }
+
+  const sessions = await Promise.all(creations);
+  await Promise.all(sessions.map((session) => session.dispose()));
 });
 
 /* ---------- 文档会话 Document sessions ---------- */

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import type { ExtensionApi } from "/__agw/sdk.js";
 
-type RoundTripState = { status: "pending" } | { status: "ok" } | { status: "error"; message: string };
+type RoundTripState =
+  | { status: "pending" }
+  | { status: "ok" }
+  | { status: "error"; message: string };
 
 /** 读取 context，在存储目录中写入并读回 react.json。Reads the context, then writes and reads back react.json in storage. */
 async function roundTrip(api: ExtensionApi): Promise<void> {

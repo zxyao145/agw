@@ -91,8 +91,8 @@ public sealed class ProjectDeletionCoordinator : IProjectDeletionCoordinator
                     throw new AgwException(ErrorCodes.ConversationSessionConflict);
                 await DeleteConversationDependentsAsync([target.ConversationId], target.OwnerUserId, token);
                 await _dbContext
-                    .AgentflowNodeExecutionTraces.Where(trace =>
-                        trace.ProjectId == target.ProjectId && trace.ContextId == target.ContextId
+                    .Traces.Where(trace =>
+                        trace.ProjectId == target.ProjectId && trace.ConversationId == target.ConversationId
                     )
                     .ExecuteDeleteAsync(token);
                 return true;
@@ -120,8 +120,8 @@ public sealed class ProjectDeletionCoordinator : IProjectDeletionCoordinator
                 await DeleteConversationDependentsAsync([target.ConversationId], target.OwnerUserId, token)
                     .ConfigureAwait(false);
                 await _dbContext
-                    .AgentflowNodeExecutionTraces.Where(trace =>
-                        trace.ProjectId == target.ProjectId && trace.ContextId == target.ContextId
+                    .Traces.Where(trace =>
+                        trace.ProjectId == target.ProjectId && trace.ConversationId == target.ConversationId
                     )
                     .ExecuteDeleteAsync(token)
                     .ConfigureAwait(false);
@@ -298,7 +298,7 @@ public sealed class ProjectDeletionCoordinator : IProjectDeletionCoordinator
         await DeleteConversationDependentsAsync(conversationIds, target.OwnerUserId, cancellationToken)
             .ConfigureAwait(false);
         await _dbContext
-            .AgentflowNodeExecutionTraces.Where(trace => trace.ProjectId == target.ProjectId)
+            .Traces.Where(trace => trace.ProjectId == target.ProjectId)
             .ExecuteDeleteAsync(cancellationToken)
             .ConfigureAwait(false);
         await _dbContext

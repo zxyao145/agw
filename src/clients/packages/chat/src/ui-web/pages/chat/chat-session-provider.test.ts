@@ -166,8 +166,8 @@ test("a submitted draft with a known status is accepted at once", async (t) => {
 
 test("a submitted draft with a running session is accepted when its status appears", async (t) => {
   const previous = getExecutionRuntime();
-  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null, attachmentStore: null });
-  replaceExecutionHub(t, { provider: "InProcess" });
+  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null });
+  replaceExecutionHub(t);
   t.after(() => configureExecutionRuntime(previous));
   const handle = executionSessionManager.attach(key, { onMessage() {} });
   const run = await mount(t, { draftSubmitted: true });
@@ -218,7 +218,7 @@ test("a submitted draft missing on the Server is reported lost", async (t) => {
   assert.equal(run.session.loadError, null);
   run.change({ draftSubmitted: false });
   const previous = getExecutionRuntime();
-  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null, attachmentStore: null });
+  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null });
   const handle = executionSessionManager.attach(key, { onMessage() {} });
   try {
     run.change({ draftSubmitted: true });

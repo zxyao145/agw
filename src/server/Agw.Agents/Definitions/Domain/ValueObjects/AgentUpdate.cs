@@ -1,4 +1,5 @@
 using Agw.Agents.Definitions.Domain.Rules;
+using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Tooling;
 
 namespace Agw.Agents.Definitions.Domain.ValueObjects;
@@ -23,6 +24,7 @@ public enum AgentUpdateField
     SummaryModelProviderId,
     ResponseSchema,
     A2AEndpoint,
+    ReasoningEffort,
 }
 
 /// <summary>
@@ -54,6 +56,8 @@ public sealed record AgentUpdate
     public Guid? SummaryModelProviderId { get; init; }
 
     public string? ResponseSchema { get; init; }
+
+    public AgentReasoningEffort? ReasoningEffort { get; init; }
 
     public A2AEndpointInput? A2AEndpoint { get; init; }
 }

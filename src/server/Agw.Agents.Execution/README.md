@@ -14,7 +14,7 @@ Connection 生命周期、Command Handler 接入与状态所有权见 [执行协
 | `ExecutionConnection` | 一条 SignalR 实时连接 | 串行分派命令、管理 attached 状态和 connection 级 DI scope |
 | `ExecutionConnectionContext` | 同一条 SignalR 连接 | 维护 settings、task、workspace、target 和 runtime 失效规则 |
 | `IExecutionStarter` 实现 | 同一条 SignalR 连接 | 统一接受启动；InProcess 实现持有可复用 Runtime，Durable 实现委托 Session |
-| `DurableExecutionAttachment` | 一条连接对持久 Turn 的 attachment | 管理 turnId、订阅、回答、中断与重连；不拥有后台 execution |
+| `DurableExecutionAttachment` | 连接正在跟随的持久 Turn | 记录 turnId 和权限状态，处理回答、中断和 Steer |
 | `RuntimeBase` | 同一执行目标的多轮对话 | 持有当前 `ActiveTurn`，负责中断、等待空闲和释放 |
 | `ActiveTurn` | 一次 `ExecCommand` | 跟踪执行任务、取消源和 HumanGate 响应入口 |
 
@@ -37,6 +37,8 @@ InProcess 连接的控制查询与后台 Runtime 使用独立的 DI scope，避�
 | `AgentflowMessageMapper` | Framework 内容事件、HumanGate 和失败结果的协议映射；新控制消息 ID 由调用方提供 | 无服务依赖的确定性静态映射 |
 
 构建图、HumanGate 元数据和 Checkpoint 节点名共用一次 revision 查询。Lease 携带这些元数据的不可变快照，Runner 使用该次构建的快照；下一次执行重新构建，不建立跨执行缓存。执行过程的 `agentflow-node-status` 消息随 Turn 输出并参与 Durable 回放，不写入对话历史。
+
+页面重新载入后，客户端通过 `GetAgentflowNodeStatuses(projectId, conversationId, turnId)` 恢复运行中 Agentflow Turn 的节点状态。Distributed 传入待恢复的 Turn ID，InProcess 传入 `null`。快照包含 Turn 使用的 revision，并按 Turn 内序号返回节点状态事件。
 
 ### Agentflow revision 快照
 
@@ -84,11 +86,11 @@ Host 模板的 `ConversationHistory` 使用 `Interval`，首条待写消息后�
 
 模型输出的重试、网络错误和诊断消息不代表执行结束；客户端只在 `turn-finished` 或恢复查询确认空闲后解除发送阻塞。SignalR 关闭或启动响应丢失时保留未确认的执行状态。
 
-打开已有会话（包括页面刷新、重新打开窗口和本地 attachment 丢失）时，客户端先调用 `FindInProcessExecution(projectId, conversationId)`，按当前用户、项目和对话查找仍在运行的原连接。历史消息加载完成不代表执行已经结束；状态查询完成前禁止发送，查询失败保留重试入口。返回原连接 ID 后复用下面的状态查询和停止流程。发起查询的连接自己的 Turn 已写出 `turn-finished` 时不会返回这条连接：它的客户端已经收到结果，之后发来的命令在服务端等待这个 Turn 释放资源。新建空会话不需要等待历史恢复。
+每次 `SettingCommand` 成功后，客户端调用 `SubscribeConversation`。新建会话从活动 Turn 的第一条消息开始回放。SignalR 重连时，会话使用内存中的 `turnId` 和 `cursor` 继续接收消息。有 cursor 时先读取对应 Turn 的 Agentflow 节点状态。订阅结果返回 `activeTurnId`、`throughSequence` 和 `pendingInteractionIds`，客户端据此清除回放中已经回答的交互。
 
 Web 与 Desktop 的输入队列只在收到 `turn-finished`、状态为 `completed`、且消息的 `turnId` 等于该条目发送时使用的 `turnId` 时发送下一条。连接关闭、或重连后没有活动执行而该条目尚未收到 `turn-start` 时，结果无法确认：条目带着原 `turnId` 回到队首并锁定编辑，队列暂停；重发沿用同一 `turnId`，服务端按 turnId 只受理一次。
 
-InProcess 重连使用 `RecoverInProcessExecution(connectionId, interrupt)` 查询原连接，返回 `true` 表示仍在执行或释放资源。`connectionId` 必须是启动该轮执行时的原连接 ID，连续重连不得替换；服务端校验连接所有者，外来和不存在的连接均返回 `false`，且不会中断外来执行。恢复中的客户端每秒查询一次，原执行退出前保留停止按钮；停止时传入 `interrupt=true`，请求取消后仍等待服务端确认退出。停止按调用方连接的 `extensionId` 检查原连接的对话：只读的 extension 会话停止宿主的 Turn 时得到 `ConversationReadOnly`（4030008），执行继续运行，客户端继续每秒查询。此接口恢复执行状态和停止能力，不重放断线期间的 InProcess 消息。客户端与服务端应一起更新；恢复接口不可用时保留重试入口，不推断执行已结束。
+每个 Host 为同一用户的同一对话建立 SignalR group，按 Turn 顺序交付消息。进程内读取 `TurnBroadcast` 缓冲，分布式执行读取已提交事件，由后台服务发现其他 Host 受理的 Turn。通过写入检查的订阅连接可以停止、回答或向支持 Steer 的 Turn 发送输入。一个对话同一时间只受理一个活动 Turn；并发启动返回 `ExecutionBusy`（4090021），重复提交同一 `turnId` 会回放已有 Turn。
 
 ## 两套执行提供者
 
@@ -99,7 +101,7 @@ InProcess 重连使用 `RecoverInProcessExecution(connectionId, interrupt)` 查�
 | 运行位置 | 当前 Agw 进程 | 任意获得 execution 分布式锁的 Agw Server |
 | HITL 等待状态 | `InProcessInteractionSession` 内存 | PostgreSQL pending + response 快照 |
 | Agentflow 恢复点 | 当前 workflow run | PostgreSQL 中的加密 JSON checkpoint |
-| 消息传输 | 当前 SignalR connection | `IExecutionEventStream`，可选择 PostgreSQL 或 Redis Stream 并按 cursor 重放 |
+| 消息传输 | 从 `TurnBroadcast` 读取并发到对话 group | 从 `IExecutionEventStream` 读取并发到各 Host 的对话 group |
 | 进程重启 | 活动 turn 失效；Host 接受连接前由 `InProcessTurnRecovery` 记为 `Interrupted` | 从持久状态继续 |
 | K8s 滚动更新 | 正在等待/运行的 turn 可能中断 | PostgreSQL advisory lock 释放后由新 Pod 至少一次恢复 |
 | 基础设施 | SQLite/PostgreSQL 均可 | PostgreSQL + PostgreSQL DistributedLock；Redis 可选 |
@@ -108,6 +110,51 @@ InProcess 重连使用 `RecoverInProcessExecution(connectionId, interrupt)` 查�
 默认值仍为 `InProcess`，因此没有配置集群依赖的现有部署行为不变。选择 `Distributed` 时会在启动阶段校验 PostgreSQL 与 PostgreSQL DistributedLock，不会静默降级到进程内实现。消息回放默认也使用 PostgreSQL；只有显式选择 Redis provider 时才要求 Redis connection string。
 
 `Distributed` provider 要求 `ExecCommand.stream=true`。Events 投递和 A2A 都使用 durable 执行状态机。Job 订阅以 `FullAccess` 执行普通工具调用，人工交互策略为 `Reject`。A2A 沿用调用方权限设置，遇到未处理的人工等待会失败或中断。
+
+<a id="tracing"></a>
+
+## 链路追踪
+
+一个 Turn 对应一个 trace。设计与取舍见 [按 Conversation、Session、Turn、Step 组织链路追踪](../../../docs/designs/2026-11-28-Turn链路追踪.md)，部署配置见 [History and telemetry](../../../docs/4.Deployment.md#history-and-telemetry)。
+
+Agent Turn：
+
+```mermaid
+flowchart TD
+    Root["turn<br/>受理时创建"] --> Seg["invoke_agent {agent}<br/>Segment"]
+    Root --> Finish["turn.finish"]
+    Seg --> S1["step 1"]
+    S1 --> C1["chat {model}"]
+    S1 --> T1["execute_tool {tool}"]
+    T1 --> Sub["invoke_agent {background agent}"]
+    Seg --> S2["step 2"]
+    S2 --> C2["chat {model}"]
+```
+
+Agentflow Turn：
+
+```mermaid
+flowchart TD
+    Root["turn"] --> Seg["invoke_workflow {agentflow}"]
+    Root --> Finish["turn.finish"]
+    Seg --> SS1["superstep 1"]
+    SS1 --> N1["invoke_agent {agent}<br/>节点"]
+    N1 --> NS1["step 1"]
+    NS1 --> NC1["chat {model}"]
+```
+
+创建位置：
+
+- 根 span `turn`：`TurnAcceptanceService` 受理时创建，traceparent 写入 `project_conversation_turn.trace_parent` 与 `DurableExecutionManifest.TraceParent`，经 `TurnInput.TraceParent` 传给执行器。
+- Segment span：`AgentTurnExecutor.RunAsync` 与 `AgentflowTurnExecutor.RunAsync`。InProcess 与 Distributed 都经过这两个方法。
+- 调用 span 与 Step span：每个 `ExecutionScope` 有一个 `ExecutionTelemetry`。`ExecutionScope.Push()` 把调用 span（Segment、节点或后台 Agent）设为 `Activity.Current`；`ExecutionScope.AdvanceStep()` 结束上一个 Step span 并启动下一个。
+- chat span：MEAI `OpenTelemetryChatClient`（ActivitySource `Agw.GenAI`），`StepActivityChatClient` 让它成为当前 Step span 的子 span；`GenAIConversationActivityProcessor` 补上 `gen_ai.conversation.id`。
+- 工具 span：System Agent 由 `ToolInvocationExceptionHandler` 创建，`FunctionInvocationTelemetryBoundaryChatClient` 让 FunctionInvokingChatClient 不再创建自己的工具 span；External Agent 由 `HistoryRecordingAgent` 根据输出流中的工具调用与结果创建。
+- Superstep span：`AgentflowSuperstepTracker` 在顶层节点开始执行时打开，`DurableAgentflowCheckpointStore` 创建存档时结束。
+- 人工交互事件：System Agent 的审批批次由 `InMemoryPendingInteractionSet` 记录；InProcess 模式下 Agentflow 与 External Agent 的请求由 `InProcessInteractionSession` 记录；Distributed 模式下 Agentflow 的等待与恢复由 `AgentflowTurnExecutor` 记录。Steer 送达由 `SteerDelivery.DeliverAsync`（System Agent）与 `AgentTurnExecutor`（External Agent）记录。
+- `turn.finish`：`ConversationTurnStore.FinishAsync` 写入终态之后创建。
+
+没有配置 `OpenTelemetry:OtlpEndpoint` 时 `Agw.Execution` 没有监听者，调用 span 为空，不创建 Step、工具与 Superstep span。
 
 ## 关键目录与入口
 
@@ -197,7 +244,7 @@ Agent 的进程内执行继续由 `Agents/Runtime` 中的 RuntimeService 驱动�
 
 这里按 command 垂直切片：每个子目录共置 transport contract 与对应 handler，修改一种 command 时不需要跨 `Contracts/` 和 `Commands/` 两棵目录跳转。`Abstracts/` 只保存所有切片共享的 `AgentRunCommand` 和 handler 接口；dispatcher 与注册 seam 留在 `Commands/` 根目录。
 
-`AgentRunCommand` 使用 `type` 作为 JSON discriminator，目前包含八种命令。派生类型映射不写在 contract 基类上，而由 command 的 DI 注册统一提供：
+`AgentRunCommand` 使用 `type` 作为 JSON discriminator，由 command 的 DI 注册提供派生类型映射。
 
 | Command | 作用 | 是否改变 connection 状态 |
 | --- | --- | --- |
@@ -207,7 +254,6 @@ Agent 的进程内执行继续由 `Agents/Runtime` 中的 RuntimeService 驱动�
 | `SetModeCommand` | 切换支持 mode 的 Agent | 是；空闲时立即应用，活动 turn 结束后应用最后一次请求 |
 | `SetPermissionModeCommand` | 选择下轮工具审批策略 | 是；更新下轮 settings，当前 turn 和待答请求保持快照；外部 runtime 按权限版本在下轮重建 |
 | `HumanResponseCommand` | 提交审批或用户信息交互响应 | InProcess 转发给当前 turn；Durable 经 Session 持久化回答并推进恢复状态 |
-| `SubscribeTurnCommand` | 按 `turnId` 和 event stream cursor 重新订阅属于已配置对话的集群 Turn；其他对话的 Turn 按不存在处理 | 是；替换当前消息订阅，不启动新执行 |
 | `ResumeCheckpointCommand` | 从一个精确的 Agentflow checkpoint occurrence 创建新执行分支 | 是；校验并裁剪 checkpoint 之后的历史，再启动恢复 turn |
 
 `SettingCommand.Resume` 是服务端属性，带有 `[JsonIgnore]`。transport command 自身的等价性不包含 `Resume`；复制出的 `ExecutionSettings` 会包含它，因为 resume 变化需要使 connection-owned runtime 失效。
@@ -253,6 +299,9 @@ Agent 的进程内执行继续由 `Agents/Runtime` 中的 RuntimeService 驱动�
 
 Definition Agent 的 Skill provider 明确把 Skill 内容与 Project Workspace 分开：模型通过 `load_skill`、`read_skill_resource` 和 `run_skill_script` 访问 Skill，不应使用 Shell 或 Project 文件工具寻找 Skill 文件。只读的 load/read Tool 自动批准；脚本执行仍受 Tool 审批策略控制。Local Skill 只发现 `.py`、`.js` 和 `.cs` 脚本，`Agw.Skills.Execution.LocalSkillScriptRunner` 在 Skill 根目录内校验路径，以无 Shell 的 `ArgumentList` 传递字符串参数，并使用 30 秒超时。Plugin Skill 不允许执行脚本。
 
+构建 Agent 时会获取 Local Skill 内容目录的租约，并在 Agent 释放时归还。更新或删除 Skill 后，旧目录会在最后一个内容租约归还时删除。
+Agent construction acquires a content lease for each Local Skill directory and returns it when the Agent is disposed. After a Skill is updated or deleted, its old directory is deleted when the last content lease is returned.
+
 `AgentflowRuntime` 保存 Agentflow id、task、settings 和 `AgentflowRuntimeService`。每个 Agentflow turn 都会创建新的 `InProcessInteractionSession`，workflow 本身由 `AgentflowWorkflowCompiler` 生成。
 
 `RuntimeFactory` 负责把已解析好的 execution/turn 输入对应到具体 runtime，并将 runtime 输出接入统一的 `TurnPipeline`。task 与 workspace 的解析由 `ExecutionConnectionContext` 统一完成。Agent runtime 只有在 project、context、generation 和 Agent definition 版本仍兼容时才会复用；settings 或 target 变化会先释放旧 runtime。
@@ -295,16 +344,15 @@ turn 是一次用户输入到执行结束的完整过程。`RuntimeTurnContext` 
 
 ### `Inbound/SignalR`
 
-SignalR Hub 路由为 `/api/hubs/exec`，公开命令入口、执行 Provider 探测、Agentflow checkpoint 查询，以及 InProcess 状态恢复操作：
+SignalR Hub 路由为 `/api/hubs/exec`，公开命令入口、执行 Provider 探测、Agentflow checkpoint 和节点状态查询，以及 InProcess 状态恢复操作：
 
 客户端固定使用 WebSocket 并跳过 negotiate，避免负载均衡把协商和握手分配到不同 Server。Desktop 的 Bearer Token 在 WebSocket 握手中按 SignalR 约定通过 `access_token` 查询参数传递；服务端只在该 Hub 的 WebSocket 请求中接受此参数，其他 HTTP 或 WebSocket 路径仍只接受 `Authorization` Header。反向代理访问日志不得记录查询参数。
 
 ```text
 DispatchCommand(AgentRunCommand)
-GetExecutionProvider() -> "InProcess" | "Distributed"
+SubscribeConversation({ resume: { turnId, cursor } | null }) -> ConversationSubscription
 GetAgentflowCheckpoints(agentflowId) -> AgentflowCheckpointAvailability[]
-FindInProcessExecution(projectId, conversationId) -> originalConnectionId | null
-RecoverInProcessExecution(originalConnectionId, interrupt) -> boolean
+GetAgentflowNodeStatuses(projectId, conversationId, turnId) -> AgentflowNodeStatusSnapshot | null
 ```
 
 `Outbound/SignalR` 中的 `IExecutionHubClient` 定义服务端返回消息的 typed client callback：
@@ -330,7 +378,7 @@ flowchart TB
     Dispatcher --> Mode["SetModeCommandHandler"]
     Dispatcher --> Permission["SetPermissionModeCommandHandler"]
     Dispatcher --> Human["HumanResponseCommandHandler"]
-    Dispatcher --> Subscribe["SubscribeTurnCommandHandler"]
+    Connection --> Subscribe["SubscribeConversation"]
     Dispatcher --> Checkpoint["ResumeCheckpointCommandHandler"]
 
     Setting --> Context["ExecutionConnectionContext"]
@@ -551,7 +599,7 @@ Agentflow 中的 Agent 节点同样遵守所引用 Agent 的 `EnableSummary`：�
 - 送达：MAF 管线最外层的 `SteerInjectionChatClient` 在每次模型调用前取走输入，追加到请求末尾（位于上一 Step 的工具结果之后），并向客户端写出用户消息（`messageId = steerId`）和 `steer-delivered`。它在历史持久化层之外，所以输入与工具结果一起写入历史。`AgentTurnExecutor` 在模型不再请求工具时调用 `TakePendingOrClose`，有输入就继续同一个 Turn。
 - 交还：`TurnPipeline` 在写出 `turn-finished` 之前关闭集合，剩余输入以 `steer-returned` 交还，内容是原始输入。送达写出被取消时，未送达的输入同样交还。
 
-目前只有 InProcess 提供者上的 System Agent 支持。支持与否由 `ExecutionInputCapabilities` 按引擎判断，能力查询接口与绑定集合使用同一个判断。`Execution:Steer:MaxPendingPerTurn`（默认 8）限制同时等待送达的数量。
+System Agent 在两种执行方式下都支持 Steer。Codex 和 Pi 在 InProcess 方式下支持。能力由 `ExecutionInputCapabilities` 按引擎判断。`Execution:Steer:MaxPendingPerTurn`（默认 8）限制同时等待送达的数量。
 
 ### Interrupt、HumanGate 与用户信息交互
 
@@ -600,7 +648,7 @@ Execution.Provider
 | Agent / Agentflow node 的模型 session | 既有 PostgreSQL `agent_session_state` | 复用现有会话连续性，不新增第二份 session 状态 |
 | 跨 Server 排他权 | PostgreSQL advisory lock | 同一 execution 同时只有一个 Server 执行 segment |
 | token/message replay cursor | `IExecutionEventStream` | PostgreSQL 或 Redis Stream 实现，支持实时输出与断线重放，不参与执行判定 |
-| 当前 turnId/cursor | 客户端 localStorage，按服务端、项目和对话保存；按执行上下文保存的旧记录在读取会话资料时迁移 | 页面刷新后发现并重新订阅 Turn |
+| 当前 turnId/cursor | 当前 `ExecutionSession` 的内存 | SignalR 重连后继续接收 Turn 消息 |
 | Card 渲染作用域 | 启动清单中的 `StreamingScopeId`（等于 turnId） | Server B 恢复时仍能用 `streamingScopeId + callId` 命中历史 Tool call |
 
 状态机只使用一张 `durable_execution` 表，没有为 checkpoint、pending 或 response 分表。除 `BaseEntity` 审计列外，核心字段为：
@@ -730,7 +778,7 @@ sequenceDiagram
     Old->>PG: checkpoint + pending 已持久化
     Note over Old: Pod terminated，PG lock 自动释放
     C--xOld: SignalR disconnected
-    C->>New: reconnect + SubscribeTurnCommand(turnId, cursor)
+    C->>New: SettingCommand + SubscribeConversation({ resume })
     New->>PG: authorize + read status/pending
     New->>Stream: replay after cursor
     New-->>C: remaining output / current pending request
@@ -812,13 +860,11 @@ stateDiagram-v2
     ConnectedIdle --> Disposed: disconnect
     Running --> DetachedRunning: disconnect
     DetachedRunning --> Disposed: turn finished
-    Running --> Interrupted: disconnect while waiting for HumanGate
-    Interrupted --> Disposed: turn settled
 ```
 
-上述状态图描述 `InProcess` 模式：断线不会直接取消普通运行中的 turn。`ExecutionConnection` 先标记为 detached，message sink 随后丢弃输出；后台任务继续完成持久化，空闲后再释放 connection scope。若断线时正在等待 HumanGate，由于客户端无法再响应，当前 turn 会被中断。应用关闭时，host cancellation token 会终止仍在执行的任务。
+在 `InProcess` 模式中，断线移除连接的对话订阅。Turn 继续执行或等待人工回答，消息保存在 `TurnBroadcast` 中。Turn 结束后释放启动连接的 scope。
 
-`Distributed` 模式下，断线只取消当前 event stream/PostgreSQL 状态订阅并立即释放 connection scope，不 interrupt execution。客户端重连或页面重开后重新发送 settings 与 `SubscribeTurnCommand`；用户显式发送 `InterruptCommand(turnId)` 才会把 PostgreSQL 状态推进到 `Interrupted`。
+在 `Distributed` 模式中，断线移除订阅并立即释放 connection scope。后台 worker 继续处理 Turn。重新配置对话并调用 `SubscribeConversation` 后，可以继续接收消息和提交操作命令。
 
 ## 状态归属与并发约束
 

@@ -1,10 +1,13 @@
 "use client";
 
 import {
+  getTurnPosition,
   isSteerUserMessage,
   isTurnStartMessage,
+  resetTurnForReplay,
   type ExecutionStatusEvent,
   type InteractionResponse,
+  type TurnPosition,
 } from "@agw/execution-core";
 
 import * as React from "react";
@@ -13,7 +16,8 @@ import { toast } from "sonner";
 
 import {
   buildConversationRenderModel,
-  getCurrentTurnTodoItems,
+  EMPTY_AGENTFLOW_NODE_RUN_STATE,
+  getAgentflowTodoItems,
   getUnloadedWorkSummaryKeys,
   prepareConversationHistory,
   updateAutoScrollState,
@@ -36,7 +40,6 @@ import {
   createStreamingMessageBatcher,
   createUserMessage,
   mergeStreamingMessages,
-  replaceStreamingScope,
   scopeStreamingMessage,
   type StreamingMessageBatcher,
   chatHttpClient,
@@ -51,6 +54,7 @@ import {
   type SubmissionMode,
 } from "@agw/chat-runtime";
 import { type LineComment, type ProjectDirectoryOption } from "@agw/projects";
+import { selectAsideAgentflow } from "./aside-agentflow";
 import { ChatAside } from "./chat-aside";
 import { ChatInput } from "./chat-input";
 import { Conversation } from "./conversation";
@@ -71,6 +75,7 @@ import { getClaudeInitCommands, prepareClaudeHistory } from "../../../lib/chat/a
 import { createUuidV7 } from "@agw/api";
 import { cn } from "@agw/components";
 import { useExecutionPlatform } from "../../execution-platform";
+import { useAgentflowsQuery } from "../../use-agentflows-query";
 import type { AiMessage, ConversationHistoryTurn } from "@agw/api";
 import type { ChatTargetOption } from "@agw/api";
 import { conversationComposerStorage } from "../../../lib/chat/conversation-composer-storage";
@@ -143,7 +148,7 @@ export interface ChatProps {
     state: ExecutionReconnectState | null,
     retry: () => Promise<void>,
   ) => void;
-  /** 历史水合后查询服务端活动执行，并恢复 durable attachment。 */
+  /** 历史水合后订阅对话并恢复活动 Turn。Subscribes to the conversation and restores its active turn after history hydration. */
   restoreExecution?: boolean;
   active?: boolean;
   /** "+" 菜单 Extensions 分组的菜单项。Items of the Extensions group in the "+" menu. */
@@ -341,9 +346,18 @@ export function Chat({
   const [isLoadingOlderMessages, setIsLoadingOlderMessages] = React.useState(false);
   const [isJumpingToTop, setIsJumpingToTop] = React.useState(false);
   const [acceptedConversationId, setAcceptedConversationId] = React.useState<string | null>(null);
-  const [pendingInteraction, setPendingInteraction] = React.useState<PendingInteraction | null>(
-    null,
-  );
+  const [pendingInteraction, setPendingInteractionState] =
+    React.useState<PendingInteraction | null>(null);
+  const pendingInteractionRef = React.useRef<PendingInteraction | null>(null);
+  const pendingInteractionPositionRef = React.useRef<TurnPosition | null>(null);
+  const setPendingInteraction = React.useCallback<
+    React.Dispatch<React.SetStateAction<PendingInteraction | null>>
+  >((next) => {
+    const interaction = typeof next === "function" ? next(pendingInteractionRef.current) : next;
+    pendingInteractionRef.current = interaction;
+    if (interaction === null) pendingInteractionPositionRef.current = null;
+    setPendingInteractionState(interaction);
+  }, []);
   const [checkpointAvailability, setCheckpointAvailability] = React.useState<
     AgentflowCheckpointAvailability[]
   >([]);
@@ -546,6 +560,26 @@ export function Chat({
   const executionQueue = queueKey
     ? executionSessionManager.getQueue(queueKey)
     : EMPTY_EXECUTION_QUEUE;
+  React.useSyncExternalStore(
+    executionSessionManager.subscribeAgentflowNodeRuns,
+    executionSessionManager.getAgentflowNodeRunVersion,
+    executionSessionManager.getAgentflowNodeRunVersion,
+  );
+  const nodeRun = queueKey
+    ? executionSessionManager.getAgentflowNodeRun(queueKey)
+    : EMPTY_AGENTFLOW_NODE_RUN_STATE;
+  React.useSyncExternalStore(
+    executionSessionManager.subscribeTodoStateChanges,
+    executionSessionManager.getTodoStateVersion,
+    executionSessionManager.getTodoStateVersion,
+  );
+  const agentflowTodoState = queueKey
+    ? executionSessionManager.getAgentflowTodoState(queueKey)
+    : null;
+  const agentflows = useAgentflowsQuery(
+    target?.type === "agentflow" || nodeRun.agentflowId !== null,
+  );
+  const asideAgentflow = selectAsideAgentflow(nodeRun, target, agentflows.data ?? []);
   const checkpointResumeDisabled =
     isExecuting || isTransitioning || isHydratingSession || isRestoringExecution || showReconnect;
   const isCurrentTurnActive =
@@ -584,7 +618,12 @@ export function Chat({
   const shouldAutoLoadOlderMessages =
     unloadedWorkSummaryKeys.length === 0 ||
     unloadedWorkSummaryKeys.some((key) => expandedWorkSummaryKeys.has(key));
-  const currentTurnTodos = React.useMemo(() => getCurrentTurnTodoItems(messages), [messages]);
+  const currentTurnTodos =
+    nodeRun.turnActive && nodeRun.agentflowId !== null
+      ? getAgentflowTodoItems(agentflowTodoState)
+      : queueKey
+        ? executionSessionManager.getStandaloneTodoItems(queueKey)
+        : [];
   const latestAvailableCheckpoint = React.useMemo(
     () =>
       checkpointAvailability
@@ -809,6 +848,7 @@ export function Chat({
   const applyExecutionStatus = React.useCallback(
     (status: ExecutionStatusEvent, generation: number) => {
       if (generation !== executionGenerationRef.current) return;
+      if (status.type === "agentflow-node-snapshot") return;
       onExecutionStatus?.(status);
       if (status.type === "permission-status") {
         setActivePermissionMode(status.activePermissionMode);
@@ -861,6 +901,7 @@ export function Chat({
       const interaction = getPendingInteraction(message);
       if (interaction) {
         streamingMessageBatcherRef.current?.flush(generation);
+        pendingInteractionPositionRef.current = getTurnPosition(message);
         setPendingInteraction(
           interaction.kind === "user-input"
             ? {
@@ -875,10 +916,14 @@ export function Chat({
 
       if (isTurnStartMessage(message)) {
         streamingMessageBatcherRef.current?.flush(generation);
-        activeStreamingScopeRef.current = liveMessageScope(
-          message,
-          activeStreamingScopeRef.current,
-        );
+        const turnId = liveMessageScope(message, activeStreamingScopeRef.current);
+        activeStreamingScopeRef.current = turnId;
+        recoveringTurns.current?.add(turnId);
+        setMessages((current) => {
+          const reset = resetTurnForReplay(current, turnId);
+          messagesRef.current = reset;
+          return reset;
+        });
         setIsExecuting(true);
         const acceptedId = conversationIdRef.current;
         setAcceptedConversationId(acceptedId);
@@ -1000,6 +1045,32 @@ export function Chat({
       return {
         onMessage: (message) => applyExecutionMessage(message, generation),
         onStatus: (status) => applyExecutionStatus(status, generation),
+        onInteractionsSynced: (result) => {
+          if (generation !== executionGenerationRef.current) return;
+          const client = executionClientRef.current;
+          const running = ["running", "waiting-approval", "detached"].includes(
+            client?.getStatus() ?? "idle",
+          );
+          const snapshot = client?.getActiveTurnSnapshot();
+          if (snapshot) activeStreamingScopeRef.current = snapshot.streamingScopeId;
+          else if (!running) activeStreamingScopeRef.current = null;
+          else if (activeStreamingScopeRef.current === null)
+            activeStreamingScopeRef.current = result.activeTurnId;
+          setIsExecuting(running);
+          const interaction = pendingInteractionRef.current;
+          const position = pendingInteractionPositionRef.current;
+          const reconciled =
+            (result.activeTurnId === null && !running) ||
+            (position?.turnId === result.activeTurnId &&
+              position.turnSequence <= result.throughSequence);
+          if (
+            interaction &&
+            !result.pendingInteractionIds.includes(interaction.interactionId) &&
+            reconciled
+          ) {
+            setPendingInteraction(null);
+          }
+        },
         onSubmissionStarted: ({ item, message }) =>
           applySubmissionStarted(item, message, generation),
         onSubmissionReturned: ({ item, error }) => applySubmissionReturned(item, error, generation),
@@ -1057,10 +1128,10 @@ export function Chat({
 
       const prepared = prepareChatHistory(snapshot.messages);
       recoveringTurns.current?.add(snapshot.streamingScopeId);
-      const nextMessages = replaceStreamingScope(
+      const nextMessages = mergeRecoveredHistory(
         messagesRef.current,
         prepared.messages,
-        snapshot.streamingScopeId,
+        new Set([snapshot.streamingScopeId]),
       );
       messagesRef.current = nextMessages;
       setMessages(nextMessages);
@@ -1306,8 +1377,14 @@ export function Chat({
         return false;
       }
       const submittedFileComments = [...pendingFileComments];
-      if (!isSubmittableInput({ text: value, fileCommentCount: submittedFileComments.length })) {
-        toast.error("Please enter a prompt");
+      if (
+        !isSubmittableInput({
+          text: value,
+          attachments: imageAttachments,
+          fileCommentCount: submittedFileComments.length,
+        })
+      ) {
+        toast.error("Enter a prompt, attach an image, or add code comments before sending.");
         return false;
       }
       if (!projectId) {
@@ -2170,8 +2247,12 @@ export function Chat({
           </div>
 
           {/* usage 等 panel */}
-          {renderItems.length > 0 ? (
-            <ChatAside usage={conversationUsage} todos={currentTurnTodos} />
+          {renderItems.length > 0 || currentTurnTodos.length > 0 || asideAgentflow ? (
+            <ChatAside
+              usage={conversationUsage}
+              todos={currentTurnTodos}
+              agentflow={asideAgentflow}
+            />
           ) : null}
         </div>
       </div>

@@ -10,9 +10,11 @@ using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Runtimes.InProcess;
+using Agw.Agents.Execution.Turns;
 using Agw.Files;
 using Agw.Files.Abstracts;
 using Agw.Infrastructure.Data;
+using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Providers.Contracts;
 using Agw.Providers.Contracts.References;
@@ -102,6 +104,24 @@ public sealed class RuntimeDefinitionRefreshTests
         Assert.Same(first, second);
         Assert.False(first.IsDisposed);
         Assert.Single(fixture.Service.CreatedAgents);
+    }
+
+    [Fact]
+    public async Task StartAsync_ReasoningEffortChanges_RebuildsRuntime()
+    {
+        await using var fixture = new Fixture();
+        fixture.Definition.Type = AgentType.System;
+        await fixture.InitializeAsync();
+        var first = await fixture.RunTurnAsync();
+
+        fixture.Definition.ReasoningEffort = AgentReasoningEffort.High;
+        await fixture.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var second = await fixture.RunTurnAsync();
+
+        Assert.NotSame(first, second);
+        Assert.True(first.IsDisposed);
+        Assert.NotNull(second.ConfigurationVersion);
     }
 
     [Theory]
@@ -382,7 +402,8 @@ public sealed class RuntimeDefinitionRefreshTests
                 executionContext: null,
                 timeProvider: TimeProvider.System,
                 generatedToolCatalog: null,
-                executionOptions: Options.Create(new ExecutionRuntimeOptions())
+                executionOptions: Options.Create(new ExecutionRuntimeOptions()),
+                telemetryOptions: ExecutionTestScopes.TelemetryOptions
             );
             Service = new RecordingRuntimeFactory(Db, checker, configuration);
             _turnExecutor = new AgentTurnExecutor(
@@ -393,6 +414,7 @@ public sealed class RuntimeDefinitionRefreshTests
                     NullLogger<AgentSessionStateStore>.Instance
                 ),
                 null,
+                ExecutionTestScopes.TelemetryOptions,
                 NullLogger<AgentTurnExecutor>.Instance
             );
             var task = new AgentExecutionTask
@@ -438,12 +460,18 @@ public sealed class RuntimeDefinitionRefreshTests
             Coordinator = new InProcessExecutionCoordinator(
                 Service,
                 _turnExecutor,
-                new AgentflowTurnExecutor(null!, null!, NullLogger<AgentflowTurnExecutor>.Instance),
+                new AgentflowTurnExecutor(
+                    null!,
+                    null!,
+                    ExecutionTestScopes.TelemetryOptions,
+                    NullLogger<AgentflowTurnExecutor>.Instance
+                ),
                 new ExecutionContextFactory(Db),
                 this,
                 _services.GetRequiredService<IProjectWorkspaceAccess>(),
                 conversationGate: null,
                 _persistence.Broadcasts,
+                _persistence.InProcessTurns,
                 _persistence.Services.GetRequiredService<IServiceScopeFactory>(),
                 TestContext.Current.CancellationToken
             );
@@ -468,16 +496,31 @@ public sealed class RuntimeDefinitionRefreshTests
         public async Task<AgentRuntime> RunTurnAsync()
         {
             var turnId = Guid.CreateVersion7();
-            var receipt = await Coordinator.StartAsync(
-                await _persistence!.RegisterTurnAsync(
-                    Request with
-                    {
-                        TurnId = turnId,
-                        Envelope = Request.Envelope with { TurnId = turnId },
-                    }
-                ),
-                TestContext.Current.CancellationToken
+            var request = await _persistence!.RegisterTurnAsync(
+                Request with
+                {
+                    TurnId = turnId,
+                    Envelope = Request.Envelope with { TurnId = turnId },
+                }
             );
+            var cancellationToken = TestContext.Current.CancellationToken;
+            ExecutionReceipt receipt;
+            try
+            {
+                receipt = await Coordinator.StartAsync(request, cancellationToken);
+            }
+            catch (AgwException error)
+            {
+                using var user = TurnPersistenceTestKit.EnterUser(request.UserId);
+                var scopes = _persistence.Services.GetRequiredService<IServiceScopeFactory>();
+                await new TurnRecord(scopes, turnId, request.InputMessageId, writeGuard: null).FinishAsync(
+                    ConversationTurnStatus.Failed,
+                    stepCount: 0,
+                    error.Code.ToString(),
+                    cancellationToken
+                );
+                throw;
+            }
             Assert.True(receipt.Accepted);
             var host = Host;
             await host.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

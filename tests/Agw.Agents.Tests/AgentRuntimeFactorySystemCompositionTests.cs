@@ -1,19 +1,23 @@
 using System.Collections;
+using System.IO.Compression;
 using System.Linq.Expressions;
 using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Claims;
+using Agw.Agents.Contracts.Execution;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Facades;
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Agents.Execution.Agents.Context.Conversation;
 using Agw.Agents.Execution.Agents.Context.Workspace;
 using Agw.Agents.Execution.Agents.Contracts;
+using Agw.Agents.Execution.Agents.History;
 using Agw.Agents.Execution.Agents.Middleware.History;
 using Agw.Agents.Execution.Agents.Middleware.Telemetry;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
+using Agw.Agents.Execution.Runtimes;
 using Agw.Auth.Application;
 using Agw.Auth.Contracts;
 using Agw.Extensions.Contracts;
@@ -23,7 +27,9 @@ using Agw.Infrastructure.Repositories;
 using Agw.Infrastructure.Settings;
 using Agw.Infrastructure.Skills;
 using Agw.Integrations.Mcp;
+using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
+using Agw.Projects.Infrastructure;
 using Agw.Providers.Contracts;
 using Agw.Settings;
 using Agw.Settings.Application.Persistence;
@@ -46,6 +52,7 @@ using Agw.Skills.Contracts.Registration;
 using Agw.Skills.Domain.Services;
 using Agw.Skills.Execution;
 using Agw.Skills.Infrastructure;
+using Agw.Skills.Infrastructure.Content;
 using Agw.Skills.Infrastructure.Remote;
 using Agw.Testing;
 using Agw.Tools.Abstractions;
@@ -54,6 +61,7 @@ using Agw.Tools.ToolBlocks;
 using Medallion.Threading.Postgres;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Compaction;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
@@ -554,6 +562,169 @@ public class AgentRuntimeFactorySystemCompositionTests
     }
 
     [Fact]
+    public async Task CreateAiAgentAsync_SystemAgentWithReasoningEffort_RequestCarriesEffort()
+    {
+        var definition = CreateSystemAgent("system", AgentReasoningEffort.High);
+
+        var efforts = await RunOllamaAgentsAsync(
+            [definition],
+            async (runtime, project, history, cancellationToken) =>
+            {
+                var agent = await InvokeCreateAiAgentAsync(runtime, definition, project, cancellationToken);
+                await using var lifetime = Assert.IsAssignableFrom<IAsyncDisposable>(agent);
+                await RunAgentAsync(history, agent!, cancellationToken);
+            }
+        );
+
+        Assert.Equal("high", Assert.Single(efforts));
+    }
+
+    [Fact]
+    public async Task CreateAiAgentAsync_BackgroundAgentWithOwnReasoningEffort_UsesEachDefinition()
+    {
+        var parent = CreateSystemAgent("parent", AgentReasoningEffort.Low);
+        var background = CreateSystemAgent("background", AgentReasoningEffort.ExtraHigh);
+
+        var efforts = await RunOllamaAgentsAsync(
+            [parent, background],
+            async (runtime, project, history, cancellationToken) =>
+            {
+                var parentAgent = await InvokeCreateAiAgentAsync(runtime, parent, project, cancellationToken);
+                await using var parentLifetime = Assert.IsAssignableFrom<IAsyncDisposable>(parentAgent);
+                await RunAgentAsync(history, parentAgent!, cancellationToken);
+
+                var method = typeof(AgentRuntimeFactory).GetMethod(
+                    "CreateBackgroundAgentsAsync",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                );
+                Assert.NotNull(method);
+                var backgroundAgentsTask = Assert.IsType<ValueTask<IReadOnlyList<AIAgent>>>(
+                    method.Invoke(
+                        runtime,
+                        [
+                            new[] { background.Id },
+                            parent.Id,
+                            project,
+                            Guid.CreateVersion7(),
+                            new Dictionary<string, string>(),
+                            "execute",
+                            cancellationToken,
+                            null,
+                            null,
+                            null,
+                        ]
+                    )
+                );
+                var backgroundAgent = Assert.Single(await backgroundAgentsTask);
+                await using var backgroundLifetime = Assert.IsAssignableFrom<IAsyncDisposable>(backgroundAgent);
+                await RunAgentAsync(history, backgroundAgent, cancellationToken);
+            }
+        );
+
+        Assert.Equal(["low", "high"], efforts);
+    }
+
+    [Fact]
+    public async Task CreateAgentflowNodeAgentAsync_AgentWithReasoningEffort_RequestCarriesEffort()
+    {
+        var definition = CreateSystemAgent("node", AgentReasoningEffort.Medium);
+
+        var efforts = await RunOllamaAgentsAsync(
+            [definition],
+            async (runtime, project, history, cancellationToken) =>
+            {
+                var nodeAgent = await runtime.CreateAgentflowNodeAgentAsync(
+                    definition.Id,
+                    project.Id,
+                    Guid.CreateVersion7(),
+                    new Dictionary<string, string>(),
+                    deferHumanInteractions: false,
+                    cancellationToken
+                );
+                Assert.NotNull(nodeAgent);
+                await using var lifetime = Assert.IsAssignableFrom<IAsyncDisposable>(nodeAgent.Agent);
+                await RunAgentAsync(history, nodeAgent.Agent, cancellationToken);
+            }
+        );
+
+        Assert.Equal("medium", Assert.Single(efforts));
+    }
+
+    private static async Task<string?[]> RunOllamaAgentsAsync(
+        Agent[] definitions,
+        Func<AgentRuntimeFactory, Project, HistoryTestFixture, CancellationToken, Task> runAgentsAsync
+    )
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var userScope = UserInfoUtil.Push(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "tester")], "Test"))
+        );
+        await using var server = await OllamaChatClientFactoryTests.LocalOllamaServer.StartAsync(cancellationToken);
+        await using var history = await HistoryTestFixture.CreateAsync();
+        var root = Path.Combine(
+            FindRepositoryRoot(AppContext.BaseDirectory),
+            "artifacts",
+            "ollama-tests",
+            Guid.CreateVersion7().ToString("N")
+        );
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(cancellationToken);
+        var dbOptions = new DbContextOptionsBuilder<AgwDbContext>()
+            .UseSqlite(connection)
+            .UseSnakeCaseNamingConvention()
+            .Options;
+        await using var dbContext = new AgwDbContext(dbOptions);
+        await dbContext.Database.EnsureCreatedAsync(cancellationToken);
+        var modelProviderId = await SeedOllamaModelProviderAsync(
+            dbContext,
+            withApiKey: false,
+            cancellationToken,
+            server.Address
+        );
+        var project = new Project { Id = history.ProjectId, Workspace = Path.Combine(root, "workspace") };
+        foreach (var definition in definitions)
+        {
+            definition.ModelProviderId = modelProviderId;
+        }
+        dbContext.Agents.AddRange(definitions);
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var httpClientFactory = new RecordingHttpClientFactory();
+            var paths = AgwDataPaths.Resolve(root, root);
+            await using var runtimeServices = CreateSkillServices(dbContext, paths);
+            var runtime = CreateRuntimeFactory(
+                dbContext,
+                CreateAgentAppService(dbContext),
+                new TestProjectRuntimeFacade(project),
+                CreateToolRegistry(runtimeServices),
+                paths,
+                new TestConnectionCapabilityResolver(CreateResolution([], new TrackingResource())),
+                new TestMcpToolMaterializer(),
+                httpClientFactory: httpClientFactory,
+                runtimeServices: runtimeServices,
+                historyStore: history.Store,
+                historySessionState: history.SessionState,
+                usageRecorder: new AgentUsageRecorder(
+                    history.Services.GetRequiredService<IServiceScopeFactory>(),
+                    history.Clock
+                )
+            );
+            await runAgentsAsync(runtime, project, history, cancellationToken);
+
+            var requests = server.Requests;
+            Assert.All(requests, request => Assert.Equal("/api/chat", request.Path));
+            return requests.Select(request => request.Body.RootElement.GetProperty("think").GetString()).ToArray();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task CreateAiAgentAsync_OllamaInvalidStoredResponseSchema_FailsBeforeCreatingChatClient()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -624,7 +795,8 @@ public class AgentRuntimeFactorySystemCompositionTests
     private static async Task<Guid> SeedOllamaModelProviderAsync(
         AgwDbContext dbContext,
         bool withApiKey,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string endpoint = "http://ollama.test/ollama"
     )
     {
         var modelProviderId = Guid.CreateVersion7();
@@ -646,7 +818,7 @@ public class AgentRuntimeFactorySystemCompositionTests
                 Id = providerId,
                 Name = "ollama",
                 ProviderType = ProviderType.OllamaNative,
-                Endpoint = "http://ollama.test/ollama",
+                Endpoint = endpoint,
                 CreateBy = "tester",
                 AuthConfigs = withApiKey
                     ?
@@ -675,6 +847,37 @@ public class AgentRuntimeFactorySystemCompositionTests
         );
         await dbContext.SaveChangesAsync(cancellationToken);
         return modelProviderId;
+    }
+
+    private static Agent CreateSystemAgent(string name, AgentReasoningEffort reasoningEffort) =>
+        new()
+        {
+            Id = Guid.CreateVersion7(),
+            Name = name,
+            DisplayName = name,
+            Type = AgentType.System,
+            ReasoningEffort = reasoningEffort,
+            CreateBy = "tester",
+        };
+
+    private static async Task RunAgentAsync(
+        HistoryTestFixture history,
+        AIAgent agent,
+        CancellationToken cancellationToken
+    )
+    {
+        var session = await history.CreateSessionAsync(agent);
+        using var root = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTrace(root.TraceId);
+        await using var turn = history.BeginTurn();
+        turn.Scope.Telemetry.BeginInvocation(root, captureMessageContent: false);
+        await foreach (
+            var _ in agent.RunStreamingAsync(
+                [new ChatMessage(ChatRole.User, "7")],
+                session,
+                cancellationToken: cancellationToken
+            )
+        ) { }
     }
 
     private static Task<AIAgent?> InvokeCreateAiAgentAsync(
@@ -869,10 +1072,15 @@ public class AgentRuntimeFactorySystemCompositionTests
             var resolveMethod = typeof(AgentRuntimeFactory).GetMethod(
                 "ResolveLocalSkillPathsAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic,
-                [typeof(IReadOnlyList<SkillReferenceSnapshot>), typeof(CancellationToken)]
+                [
+                    typeof(IReadOnlyList<SkillReferenceSnapshot>),
+                    typeof(AgentCapabilityComposition),
+                    typeof(CancellationToken),
+                ]
             );
             Assert.NotNull(resolveMethod);
 
+            await using var capabilities = AgwAgentTestHost.Capabilities();
             var lease = await InMemoryApplicationLock.Shared.AcquireAsync(
                 SkillMutationLock.GetResourceName(skillId),
                 cancellationToken
@@ -896,6 +1104,7 @@ public class AgentRuntimeFactorySystemCompositionTests
                                     contentPath
                                 ),
                             },
+                            capabilities,
                             cancelled.Token,
                         ]
                     )
@@ -912,6 +1121,109 @@ public class AgentRuntimeFactorySystemCompositionTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task CreateRuntimeAsync_LocalSkillUpdated_OldDirectoryKeptUntilRuntimeDisposed()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var userScope = ExternalAgentHarness.EnterUser();
+        await using var harness = await ExternalAgentHarness.CreateAsync(
+            new Agent
+            {
+                Name = "skill-runtime-fixture",
+                DisplayName = "Skill runtime fixture",
+                Type = AgentType.External,
+                ExternalAgentKind = EngineKind.Pi,
+            },
+            new AgentCreateCommand()
+        );
+
+        var service = harness.Services.GetRequiredService<SkillAppService>();
+        var userId = UserInfoUtil.RequiredUserId;
+        var created = await service.CreateAsync(
+            new Skill
+            {
+                Name = "local-skill",
+                Description = "Description",
+                Kind = SkillKind.Local,
+            },
+            CreateLocalSkillArchive("Original instructions"),
+            userId,
+            cancellationToken: cancellationToken
+        );
+        var agentId = Guid.CreateVersion7();
+        await harness.QueryAsync(db =>
+        {
+            var provider = new Provider
+            {
+                Id = Guid.CreateVersion7(),
+                Name = "local-skill-provider",
+                Endpoint = "https://example.test/v1",
+                ProviderType = ProviderType.OpenAIChatCompletions,
+                AuthConfigs = [new ProviderAuthConfig { ApiKey = "test-key" }],
+            };
+            var model = new AgwAiModel { Id = Guid.CreateVersion7(), Name = "test-model" };
+            var relation = new ModelProviderRelation
+            {
+                Id = Guid.CreateVersion7(),
+                Model = model,
+                Provider = provider,
+            };
+            db.ModelProviders.Add(relation);
+            db.Agents.Add(
+                new Agent
+                {
+                    Id = agentId,
+                    Name = "local-skill-agent",
+                    DisplayName = "Local Skill Agent",
+                    ModelProviderId = relation.Id,
+                    AgentSkillRelations = [new AgentSkillRelation { SkillId = created.Skill.Id }],
+                }
+            );
+            return db.SaveChangesAsync(cancellationToken);
+        });
+
+        var factory = harness.Services.GetRequiredService<AgentRuntimeFactory>();
+        await using var runtime = Assert.IsType<AgentRuntime>(
+            await factory.CreateRuntimeAsync(
+                agentId,
+                new AgentExecutionTask
+                {
+                    ProjectId = harness.ProjectId,
+                    ProjectConversationId = harness.ConversationId,
+                    ContextId = ExternalAgentHarness.ContextId,
+                },
+                new ExecutionSettings(harness.ProjectId, harness.ConversationId),
+                cancellationToken
+            )
+        );
+        var paths = harness.Services.GetRequiredService<AgwDataPaths>();
+        var oldDirectory = Path.Combine(paths.Root, created.Skill.ContentPath);
+        await service.UpdateAsync(
+            created.Skill.Id,
+            "local-skill",
+            "Description",
+            CreateLocalSkillArchive("Updated instructions"),
+            userId,
+            cancellationToken: cancellationToken
+        );
+
+        Assert.True(Directory.Exists(oldDirectory));
+        await runtime.DisposeAsync();
+        Assert.False(Directory.Exists(oldDirectory));
+    }
+
+    private static IFormFile CreateLocalSkillArchive(string instructions)
+    {
+        var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        using (var writer = new StreamWriter(zip.CreateEntry("SKILL.md").Open()))
+        {
+            writer.Write($"---\nname: local-skill\ndescription: Description\n---\n{instructions}");
+        }
+        stream.Position = 0;
+        return new FormFile(stream, 0, stream.Length, "Archive", "local-skill.zip");
     }
 
     private static AgentAppService CreateAgentAppService(AgwDbContext dbContext)
@@ -953,10 +1265,14 @@ public class AgentRuntimeFactorySystemCompositionTests
         IRemoteSkillContentResolver? remoteSkillContentResolver = null,
         IEnumerable<IToolBlock>? toolBlocks = null,
         IHttpClientFactory? httpClientFactory = null,
-        IServiceProvider? runtimeServices = null
+        IServiceProvider? runtimeServices = null,
+        IConversationHistoryStore? historyStore = null,
+        HistorySessionState? historySessionState = null,
+        IAgentUsageRecorder? usageRecorder = null
     )
     {
         var services = runtimeServices ?? throw new InvalidOperationException("Runtime services are required.");
+        var effectiveHistorySessionState = historySessionState ?? new HistorySessionState();
         return new AgentRuntimeFactory(
             appService,
             projectRuntimeFacade,
@@ -970,20 +1286,21 @@ public class AgentRuntimeFactorySystemCompositionTests
                 services.GetRequiredService<IExtensionCapabilityCatalog>(),
                 [new ProjectInstructionsSource()]
             ),
-            new ConversationHistoryStore(
-                new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
-                NullLogger<ConversationHistoryStore>.Instance,
-                TimeProvider.System
-            ),
-            new Agw.Agents.Execution.Agents.History.HistorySessionState(),
+            historyStore
+                ?? new ConversationHistoryStore(
+                    new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+                    NullLogger<ConversationHistoryStore>.Instance,
+                    TimeProvider.System
+                ),
+            effectiveHistorySessionState,
             providerBindings: null!,
             dataPaths,
             fileSystemResolver: null!,
             sessionStateStore: null!,
             NullLogger<AgentRuntimeFactory>.Instance,
             new AgentTelemetryMiddleware(
-                providerSessionState: null!,
-                usageRecorder: null!,
+                effectiveHistorySessionState,
+                usageRecorder!,
                 NullLogger<AgentTelemetryMiddleware>.Instance
             ),
             summaryService: null!,
@@ -1000,7 +1317,8 @@ public class AgentRuntimeFactorySystemCompositionTests
             executionContext: null,
             timeProvider: TimeProvider.System,
             generatedToolCatalog: null,
-            executionOptions: Options.Create(new ExecutionRuntimeOptions())
+            executionOptions: Options.Create(new ExecutionRuntimeOptions()),
+            telemetryOptions: ExecutionTestScopes.TelemetryOptions
         );
     }
 
@@ -1042,7 +1360,12 @@ public class AgentRuntimeFactorySystemCompositionTests
                     refreshLock,
                     InMemoryApplicationLock.Shared,
                     TimeProvider.System,
-                    user
+                    user,
+                    new SkillContentRetirement(
+                        paths,
+                        InMemoryApplicationLock.Shared,
+                        NullLogger<SkillContentRetirement>.Instance
+                    )
                 )
             );
         });

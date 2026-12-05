@@ -3,7 +3,9 @@ using System.Net;
 using System.Reflection;
 using Agw.A2A.Extensions;
 using Agw.Agents;
+using Agw.Agents.Contracts.Execution;
 using Agw.Agents.Execution;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.ExternalAgents.Acp;
 using Agw.Auth.Extensions;
 using Agw.Events;
@@ -112,6 +114,7 @@ public static class AgwHostApplication
             startupPath = dataPaths.Root;
             ServerDeploymentConfiguration.Apply(builder.Configuration);
             ServerDeploymentConfiguration.Validate(profile, builder.Configuration);
+            var traceProvider = ExecutionTraceConfiguration.ResolveProvider(builder.Configuration);
 
             // Server 第一次访问数据库之前确立 WAL，命令行子命令也包括在内。
             // WAL is established before the Server's first database access, including command-line subcommands.
@@ -151,8 +154,6 @@ public static class AgwHostApplication
             var serviceVersion = builder.Configuration.GetValue<string>("OpenTelemetry:ServiceVersion") ?? "1.0.0";
             var configuredOtlpEndpoint = builder.Configuration.GetValue<string>("OpenTelemetry:OtlpEndpoint");
 
-            // 只有配置了 OTLP 端点时才注册 OpenTelemetry；没有监听者时 Activity 与指标不会被创建。
-            // OpenTelemetry is registered only when an OTLP endpoint is configured; without listeners no activities or metrics are created.
             if (!string.IsNullOrWhiteSpace(configuredOtlpEndpoint))
             {
                 var otlpEndpoint = new Uri(configuredOtlpEndpoint);
@@ -173,7 +174,11 @@ public static class AgwHostApplication
                                 };
                             })
                             .AddSource("Agw.*")
-                            .AddSource("Microsoft.Agents.AI.Workflows")
+                            // 执行中创建的 chat span 补上 gen_ai.conversation.id。
+                            // Adds gen_ai.conversation.id to chat spans created during execution.
+                            .AddProcessor(serviceProvider => new GenAIConversationActivityProcessor(
+                                serviceProvider.GetRequiredService<IAgentExecutionContextAccessor>()
+                            ))
                             .AddOtlpExporter(options =>
                             {
                                 options.Endpoint = otlpEndpoint;
@@ -200,6 +205,8 @@ public static class AgwHostApplication
                     });
                 });
             }
+
+            builder.Services.AddExecutionTraces(builder.Configuration, traceProvider);
 
             if (hasControlPlane)
             {
@@ -277,7 +284,6 @@ public static class AgwHostApplication
                     new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                         AddExecutionTransport: hasDataPlane,
                         AddDistributedWorker: hasDataPlane,
-                        AddTraceCollector: hasDataPlane,
                         AddRuntime: hasDataPlane
                     )
                 )
@@ -539,6 +545,7 @@ public static class AgwHostApplication
         {
             options.AddSchemaTransformer<AgwOpenApiSchemaTransformer>();
             options.AddSchemaTransformer<A2ACredentialsSchemaTransformer>();
+            options.AddSchemaTransformer<AgentReasoningEffortSchemaTransformer>();
             options.AddDocumentTransformer<ExtensionOpenApiDocumentTransformer>();
         });
     }

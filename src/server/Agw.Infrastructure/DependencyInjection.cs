@@ -151,6 +151,7 @@ public static partial class DependencyInjection
         services.AddScoped<IProviderModelDeletionCoordinator, ProviderModelDeletionCoordinator>();
         services.AddScoped<IProjectProviderSessionCoordinator, ProjectProviderSessionCoordinator>();
         services.AddScoped<IConversationCreatorStore, ConversationCreatorStore>();
+        services.AddScoped<IExecutionTraceTurnStore, ExecutionTraceTurnStore>();
         services.AddScoped<Agw.Projects.Contracts.Execution.IConversationExecutionGate, ConversationExecutionGate>();
         services.AddScoped<IProjectMemoryPersistence, ProjectMemoryPersistence>();
         services.AddScoped(typeof(IRepository<>), typeof(EfRepository<>));

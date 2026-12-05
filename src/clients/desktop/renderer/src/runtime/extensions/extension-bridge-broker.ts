@@ -908,30 +908,52 @@ export class ExtensionBridgeBroker {
         );
       },
       ...Object.fromEntries(
-        (["clone", "feature", "delete-feature", "switch", "merge", "sync", "restore"] as const).map(
-          (operation) => [
-            `repositories.${operation}`,
-            ((connection, params: Record<string, unknown>, signal) => {
-              this.requirePermission(connection, "project.repositories");
-              return this.tracked(connection, signal, (requestSignal) =>
-                context.request(
-                  (contextSignal) =>
-                    // 请求体由 Server 按操作校验。The Server validates each operation's body.
-                    apiPost(`/api/files/repositories/${operation}`, {
-                      body: params as never,
-                      signal: contextSignal,
-                    }),
-                  requestSignal,
-                ),
-              );
-            }) satisfies RequestHandler,
-          ],
-        ),
+        (
+          [
+            "clone",
+            "feature",
+            "delete-feature",
+            "switch",
+            "restore",
+            "fetch",
+            "create-branch",
+            "merge",
+            "rebase",
+            "cherry-pick",
+          ] as const
+        ).map((operation) => [
+          `repositories.${operation}`,
+          ((connection, params: Record<string, unknown>, signal) => {
+            this.requirePermission(connection, "project.repositories");
+            return this.tracked(connection, signal, (requestSignal) =>
+              context.request(
+                (contextSignal) =>
+                  // 请求体由 Server 按操作校验。The Server validates each operation's body.
+                  apiPost(`/api/files/repositories/${operation}`, {
+                    body: params as never,
+                    signal: contextSignal,
+                  }),
+                requestSignal,
+              ),
+            );
+          }) satisfies RequestHandler,
+        ]),
       ),
       ...Object.fromEntries(
-        (["tree", "changes", "blob"] as const).map((operation) => [
+        (
+          [
+            "tree",
+            "changes",
+            "blob",
+            "branches",
+            "log",
+            "commit",
+            "commit-diff",
+            "compare",
+          ] as const
+        ).map((operation) => [
           `repositories.${operation}`,
-          ((connection, params: Record<string, string>, signal) => {
+          ((connection, params: Record<string, string | number>, signal) => {
             this.requirePermission(connection, "project.repositories");
             return this.tracked(connection, signal, (requestSignal) =>
               context.request(
@@ -1258,6 +1280,10 @@ export class ExtensionBridgeBroker {
           throw invalidArgument("conversationId must be a lowercase UUID.");
         }
         return execution.createSession(this.owner(connection), params, signal);
+      },
+      "execution.listen": (connection, params: { sessionId: string }) => {
+        this.requirePermission(connection, "execution");
+        return execution.listen(this.owner(connection), params.sessionId);
       },
       "execution.send": (
         connection,

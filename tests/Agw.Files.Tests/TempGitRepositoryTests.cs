@@ -6,13 +6,11 @@ public sealed class TempGitRepositoryTests
     public void Dispose_ReadOnlyGitObject_RemovesRepository()
     {
         using var repository = TempGitRepository.Create();
-        repository.Write("tracked.txt", "content\n");
-        repository.CommitAll();
+        const string fileName = "tracked.txt";
+        repository.Write(fileName, "content\n");
+        var objectId = repository.Git("hash-object", "-w", fileName).Trim();
+        var objectPath = repository.GetPath(Path.Combine(".git", "objects", objectId[..2], objectId[2..]));
 
-        var objectsPath = repository.GetPath(Path.Combine(".git", "objects"));
-        var objectFiles = Directory.EnumerateFiles(objectsPath, "*", SearchOption.AllDirectories).ToArray();
-        Assert.NotEmpty(objectFiles);
-        var objectPath = objectFiles[0];
         File.SetAttributes(objectPath, File.GetAttributes(objectPath) | FileAttributes.ReadOnly);
         Assert.True((File.GetAttributes(objectPath) & FileAttributes.ReadOnly) != 0);
         var repositoryPath = repository.Path;

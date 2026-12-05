@@ -193,8 +193,7 @@ internal sealed class ProviderSessionExecutionHarness : IAsyncDisposable
                 configuration,
                 new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                     AddExecutionTransport: false,
-                    AddDistributedWorker: false,
-                    AddTraceCollector: false
+                    AddDistributedWorker: false
                 )
             )
             .AddFiles(configuration)
@@ -478,6 +477,7 @@ internal sealed class ProviderSessionExecutionHarness : IAsyncDisposable
             services.GetRequiredService<IAgwFileSystemResolver>(),
             services.GetRequiredService<IProjectWorkspaceAccess>(),
             services.GetRequiredService<TurnBroadcastRegistry>(),
+            services.GetRequiredService<InProcessTurnRegistry>(),
             services.GetRequiredService<IServiceScopeFactory>(),
             wrapGate is null ? gate : wrapGate(gate)
         ).Create(_host.Token);

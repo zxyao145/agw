@@ -4,26 +4,41 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using Agw.Files.Abstracts;
 using Agw.Files.Infrastructure.Git;
-using Agw.Files.Infrastructure.Storage;
-using Agw.Shared.Coordination;
 using Agw.Shared.Exceptions;
 using CliWrap;
 using CliWrap.Buffered;
 
 namespace Agw.Files.Tests;
 
-public sealed class RepositoryWorkspaceTests
+public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspaceTests.RepositoryWorkspaceClassFixture>
 {
     private const string Feature = "261127-add-extensions";
+
+    private readonly RepositoryWorkspaceClassFixture _classFixture;
+
+    public RepositoryWorkspaceTests(RepositoryWorkspaceClassFixture classFixture)
+    {
+        _classFixture = classFixture;
+    }
+
+    private Task<WorkspaceFixture> CreateFixtureAsync() => WorkspaceFixture.CreateAsync(_classFixture);
 
     public static bool IsUnix => !OperatingSystem.IsWindows();
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData("git version 2.50.1 (Apple Git-155)", 2, 50)]
+    [InlineData("git version 2.47.1.windows.2", 2, 47)]
+    public void ParseVersion_VersionText_ParsesMajorAndMinor(string text, int major, int minor)
+    {
+        Assert.Equal(new Version(major, minor), GitCli.ParseVersion(text));
+    }
+
     [Fact]
     public async Task ReadAsync_ProjectRootRepository_DiscoversSingleCheckout()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         File.Delete(Path.Combine(fixture.Root, ".gitignore"));
         await WorkspaceFixture.GitAsync(fixture.Root, "clone", "--", fixture.Url, ".");
         await WorkspaceFixture.GitAsync(fixture.Root, "clone", "--", fixture.Url, "nested");
@@ -39,7 +54,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task CreateFeatureAsync_ProjectRootRepository_CreatesFlatWorktreeAndMerges()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneRootAsync();
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["project"], false, Token);
         var worktree = Path.Combine(fixture.Root, ".worktrees", Feature);
@@ -58,7 +73,15 @@ public sealed class RepositoryWorkspaceTests
         await WorkspaceFixture.GitAsync(worktree, "commit", "-m", "Add feature");
         await fixture.Service.SwitchBranchAsync(fixture.Root, Feature, "project", "alternate", true, Token);
 
-        await fixture.Service.MergeAsync(fixture.Root, Feature, "project", Token);
+        await fixture.BranchOperations.MergeAsync(
+            fixture.Root,
+            "project",
+            "trunk",
+            Feature,
+            RepositoryFastForward.Never,
+            null,
+            Token
+        );
 
         Assert.Equal("feature content", await File.ReadAllTextAsync(Path.Combine(fixture.Root, "feature.txt"), Token));
         var parents = await WorkspaceFixture.GitAsync(fixture.Root, "show", "-s", "--format=%P", "HEAD");
@@ -72,7 +95,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task ListTreeAsync_ProjectRootRepository_UsesRootCheckoutAndReadsCommittedBranches()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneRootAsync();
         Directory.CreateDirectory(Path.Combine(fixture.Root, "src"));
         await File.WriteAllTextAsync(Path.Combine(fixture.Root, "src", "new.txt"), "local", Token);
@@ -96,7 +119,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task CloneAsync_IntoRoot_CreatesRootCheckout()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         File.Delete(Path.Combine(fixture.Root, ".gitignore"));
 
         await fixture.Service.CloneAsync(fixture.Root, fixture.Url, null, Token, intoRoot: true);
@@ -113,7 +136,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task PublishRootClone_PublicationCollision_PreservesRepositoryAndUserFilesForRecovery()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         var staging = await fixture.CloneRootStagingAsync();
         var collision = Directory.CreateDirectory(Path.Combine(fixture.Root, "20-conflict")).FullName;
         await File.WriteAllTextAsync(Path.Combine(collision, "user.txt"), "concurrent collision", Token);
@@ -162,7 +185,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task CloneAsync_NonemptyRoot_RejectsWithoutChangingFiles()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
 
         var failure = await Assert.ThrowsAsync<AgwException>(() =>
             fixture.Service.CloneAsync(fixture.Root, fixture.Url, null, Token, intoRoot: true)
@@ -176,7 +199,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task CloneAsync_IntoRootWithName_RejectsBeforeCloning()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         File.Delete(Path.Combine(fixture.Root, ".gitignore"));
         var failure = await Assert.ThrowsAsync<AgwException>(() =>
             fixture.Service.CloneAsync(fixture.Root, fixture.Url, "alpha", Token, intoRoot: true)
@@ -190,7 +213,7 @@ public sealed class RepositoryWorkspaceTests
     [InlineData(true)]
     public async Task CloneAsync_ExistingRootRepository_RejectsAdditionalClone(bool intoRoot)
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneRootAsync();
         var before = await File.ReadAllBytesAsync(Path.Combine(fixture.Root, "README.md"), Token);
         var failure = await Assert.ThrowsAsync<AgwException>(() =>
@@ -202,17 +225,26 @@ public sealed class RepositoryWorkspaceTests
     }
 
     [Fact]
-    public async Task SyncAsync_ProjectRootRepository_FastForwardsAndRestoresDefaultBranch()
+    public async Task MergeAsync_ProjectRootRepository_FastForwardsAndRestoresDefaultBranch()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneRootAsync();
         await WorkspaceFixture.GitAsync(fixture.Root, "switch", "-c", "alternate");
-        await Assert.ThrowsAsync<AgwException>(() => fixture.Service.SyncAsync(fixture.Root, "project", Token));
-        await fixture.Service.RestoreDefaultBranchAsync(fixture.Root, "project", Token);
         await File.WriteAllTextAsync(Path.Combine(fixture.Seed, "README.md"), "remote update", Token);
         await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "-am", "Update remote");
 
-        await fixture.Service.SyncAsync(fixture.Root, "project", Token);
+        await fixture.BranchOperations.FetchAsync(fixture.Root, "project", null, Token);
+        await fixture.BranchOperations.MergeAsync(
+            fixture.Root,
+            "project",
+            "trunk",
+            "origin/trunk",
+            RepositoryFastForward.Only,
+            null,
+            Token
+        );
+        Assert.Equal("alternate", await WorkspaceFixture.GitAsync(fixture.Root, "branch", "--show-current"));
+        await fixture.Service.RestoreDefaultBranchAsync(fixture.Root, "project", Token);
 
         Assert.Equal("remote update", await File.ReadAllTextAsync(Path.Combine(fixture.Root, "README.md"), Token));
         Assert.Equal("trunk", Assert.Single((await fixture.ReadAsync()).Repositories).Branch);
@@ -221,7 +253,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task DeleteFeatureAsync_ProjectRootRepository_ProtectsChangesAndRemovesCleanWorktree()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneRootAsync();
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["project"], false, Token);
         var worktree = Path.Combine(fixture.Root, ".worktrees", Feature);
@@ -239,9 +271,35 @@ public sealed class RepositoryWorkspaceTests
     }
 
     [Fact]
+    public async Task DeleteFeatureAsync_ProjectRootDetachedWorktreeWithDiscardChanges_RemovesWorktreeAndKeepsBranch()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneRootAsync();
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["project"], false, Token);
+        var worktree = Path.Combine(fixture.Root, ".worktrees", Feature);
+        await WorkspaceFixture.GitAsync(worktree, "switch", "--detach");
+        await File.WriteAllTextAsync(Path.Combine(worktree, "README.md"), "uncommitted update", Token);
+        await File.WriteAllTextAsync(Path.Combine(worktree, "untracked.txt"), "untracked content", Token);
+        var before = Assert.Single(Assert.Single((await fixture.ReadAsync()).Features).Repositories);
+        Assert.Equal("", before.Branch);
+        Assert.True(before.Dirty);
+
+        await fixture.Service.DeleteFeatureAsync(fixture.Root, Feature, Token, discardChanges: true);
+
+        Assert.False(Directory.Exists(worktree));
+        Assert.Empty((await fixture.ReadAsync()).Features);
+        Assert.DoesNotContain(
+            $".worktrees/{Feature}",
+            await WorkspaceFixture.GitAsync(fixture.Root, "worktree", "list", "--porcelain")
+        );
+        var branches = await fixture.History.ListBranchesAsync(fixture.Root, "project", Token);
+        Assert.Contains(branches.Local, branch => branch.Name == Feature);
+    }
+
+    [Fact]
     public async Task CreateFeatureAsync_LinkedProjectRootWithSpaces_ValidatesCommonDirectory()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneRootAsync();
         var root = Path.Combine(Path.GetDirectoryName(fixture.Root)!, "linked project");
         await WorkspaceFixture.GitAsync(fixture.Root, "worktree", "add", "-b", "linked", root);
@@ -264,7 +322,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task SwitchBranchAsync_ForeignFlatWorktree_RejectsRepositoryMismatch()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneRootAsync();
         var worktree = Path.Combine(fixture.Root, ".worktrees", Feature);
         await WorkspaceFixture.GitAsync(fixture.Seed, "worktree", "add", "-b", Feature, worktree);
@@ -282,7 +340,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task CreateFeatureAsync_TwoRepositories_CreatesWorktreesSwitchesAndMergesWithTwoParents()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.CloneAsync("beta");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
@@ -300,7 +358,15 @@ public sealed class RepositoryWorkspaceTests
         state = await fixture.ReadAsync();
         Assert.Equal("other-feature", state.Features[0].Repositories[0].Branch);
         Assert.Equal(1, state.Features[0].Repositories[0].Ahead);
-        await fixture.Service.MergeAsync(fixture.Root, Feature, "alpha", Token);
+        await fixture.BranchOperations.MergeAsync(
+            fixture.Root,
+            "alpha",
+            "trunk",
+            Feature,
+            RepositoryFastForward.Never,
+            null,
+            Token
+        );
         var main = Path.Combine(fixture.Root, "alpha");
         Assert.Equal("feature content", await File.ReadAllTextAsync(Path.Combine(main, "feature.txt"), Token));
         var parents = await WorkspaceFixture.GitAsync(main, "show", "-s", "--format=%P", "HEAD");
@@ -319,7 +385,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task ReadAsync_ManualLayout_DiscoversRepositoriesAndReportsUnmanagedWorktrees()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await WorkspaceFixture.GitAsync(fixture.Root, "clone", "--", fixture.Url, "manual");
         Directory.CreateDirectory(Path.Combine(fixture.Root, "notes"));
         Directory.CreateDirectory(Path.Combine(fixture.Root, ".worktrees", Feature, "missing"));
@@ -337,7 +403,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task CloneAsync_NameOmitted_DerivesNameFromUrl()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await WorkspaceFixture.GitAsync(fixture.Seed, "clone", "--bare", "--", ".", "../module-alpha.git");
         await fixture.Service.CloneAsync(fixture.Root, fixture.Url.Replace("/seed", "/module-alpha.git"), null, Token);
         Assert.Equal("module-alpha", Assert.Single((await fixture.ReadAsync()).Repositories).Name);
@@ -348,7 +414,7 @@ public sealed class RepositoryWorkspaceTests
     [InlineData(true)]
     public async Task CloneAsync_CanceledDuringTransfer_RemovesPartialDirectoryAndAllowsRetry(bool intoRoot)
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         if (intoRoot)
             File.Delete(Path.Combine(fixture.Root, ".gitignore"));
         const int transferBytes = 16 * 1024 * 1024;
@@ -412,7 +478,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task ReadAsync_RootOffDefaultBranch_ReportsStateAndRestoreSwitchesBack()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
         var main = Path.Combine(fixture.Root, "alpha");
@@ -420,19 +486,14 @@ public sealed class RepositoryWorkspaceTests
         var repo = Assert.Single((await fixture.ReadAsync()).Repositories);
         Assert.Equal("outside-change", repo.Branch);
         Assert.Equal("trunk", repo.DefaultBranch);
-        var failure = await Assert.ThrowsAsync<AgwException>(() =>
-            fixture.Service.MergeAsync(fixture.Root, Feature, "alpha", Token)
-        );
-        Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, failure.Code);
-        await Assert.ThrowsAsync<AgwException>(() => fixture.Service.SyncAsync(fixture.Root, "alpha", Token));
         await fixture.Service.RestoreDefaultBranchAsync(fixture.Root, "alpha", Token);
         Assert.Equal("trunk", await WorkspaceFixture.GitAsync(main, "branch", "--show-current"));
     }
 
     [Fact]
-    public async Task SwitchBranchAsync_DirtyWorktree_RejectsSwitchAndMergeWithoutLosingChanges()
+    public async Task SwitchBranchAsync_DirtyWorktree_RejectsSwitchWithoutLosingChanges()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
         var worktree = fixture.Worktree(Feature, "alpha");
@@ -441,7 +502,6 @@ public sealed class RepositoryWorkspaceTests
             fixture.Service.SwitchBranchAsync(fixture.Root, Feature, "alpha", "new", true, Token)
         );
         Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, failure.Code);
-        await Assert.ThrowsAsync<AgwException>(() => fixture.Service.MergeAsync(fixture.Root, Feature, "alpha", Token));
         Assert.Equal("uncommitted", await File.ReadAllTextAsync(Path.Combine(worktree, "local.txt"), Token));
         Assert.True(Assert.Single(Assert.Single((await fixture.ReadAsync()).Features).Repositories).Dirty);
     }
@@ -449,7 +509,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task DeleteFeatureAsync_TwoRepositories_RemovesDirectoriesAndRegistrationsAndPreservesBranches()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.CloneAsync("beta");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
@@ -480,7 +540,8 @@ public sealed class RepositoryWorkspaceTests
         foreach (var name in new[] { "alpha", "beta" })
         {
             var main = Path.Combine(fixture.Root, name);
-            Assert.Contains(Feature, state.Repositories.Single(repo => repo.Name == name).Branches);
+            var branches = await fixture.History.ListBranchesAsync(fixture.Root, name, Token);
+            Assert.Contains(branches.Local, branch => branch.Name == Feature);
             Assert.DoesNotContain(
                 $"branch refs/heads/{Feature}\n",
                 await WorkspaceFixture.GitAsync(main, "worktree", "list", "--porcelain")
@@ -494,7 +555,7 @@ public sealed class RepositoryWorkspaceTests
     [InlineData("untracked.txt")]
     public async Task DeleteFeatureAsync_OneDirtyWorktree_RejectsBeforeRemovingAnyWorktree(string fileName)
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.CloneAsync("beta");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
@@ -515,7 +576,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task DeleteFeatureAsync_OneLockedWorktree_RejectsBeforeRemovingAnyWorktree()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.CloneAsync("beta");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
@@ -535,10 +596,57 @@ public sealed class RepositoryWorkspaceTests
         Assert.Empty((await fixture.ReadAsync()).Features);
     }
 
+    [Theory]
+    [InlineData("README.md")]
+    [InlineData("untracked.txt")]
+    public async Task DeleteFeatureAsync_DiscardChanges_RemovesEveryWorktreeIncludingDirtyOnes(string fileName)
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
+        var worktree = fixture.Worktree(Feature, "beta");
+        await File.WriteAllTextAsync(Path.Combine(worktree, fileName), "uncommitted content", Token);
+
+        await fixture.Service.DeleteFeatureAsync(fixture.Root, Feature, Token, discardChanges: true);
+
+        Assert.False(Directory.Exists(Path.Combine(fixture.Root, ".worktrees", Feature)));
+        Assert.Empty((await fixture.ReadAsync()).Features);
+    }
+
+    [Fact]
+    public async Task DeleteFeatureAsync_DiscardChangesWithLockedWorktree_RejectsBeforeRemovingAnyWorktree()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
+        var worktree = fixture.Worktree(Feature, "beta");
+        await WorkspaceFixture.GitAsync(
+            Path.Combine(fixture.Root, "beta"),
+            "worktree",
+            "lock",
+            "--reason",
+            "Keep worktree",
+            "--",
+            worktree
+        );
+        var file = Path.Combine(worktree, "untracked.txt");
+        await File.WriteAllTextAsync(file, "uncommitted content", Token);
+
+        var failure = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.DeleteFeatureAsync(fixture.Root, Feature, Token, discardChanges: true)
+        );
+
+        Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, failure.Code);
+        Assert.True(Directory.Exists(fixture.Worktree(Feature, "alpha")));
+        Assert.Equal("uncommitted content", await File.ReadAllTextAsync(file, Token));
+    }
+
     [Fact]
     public async Task DeleteFeatureAsync_FileOutsideWorktrees_RejectsBeforeRemovingAnyWorktree()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
         var file = Path.Combine(fixture.Root, ".worktrees", Feature, "notes.txt");
@@ -556,7 +664,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task DeleteFeatureAsync_EmptyFeature_RemovesFeatureDirectory()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         var path = Path.Combine(fixture.Root, ".worktrees", Feature);
         Directory.CreateDirectory(path);
 
@@ -569,7 +677,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task DeleteFeatureAsync_IgnoredArtifacts_RemovesWorktreeDirectory()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await File.WriteAllTextAsync(Path.Combine(fixture.Seed, ".gitignore"), "build/\n", Token);
         await WorkspaceFixture.GitAsync(fixture.Seed, "add", ".gitignore");
         await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "-m", "Ignore build artifacts");
@@ -587,7 +695,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task DeleteFeatureAsync_WorktreeFromAnotherRepository_RejectsBeforeRemovingAnyWorktree()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.CloneAsync("beta");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
@@ -613,7 +721,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task DeleteFeatureAsync_UninitializedSubmodule_RemovesWorktree()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await WorkspaceFixture.GitAsync(fixture.Seed, "submodule", "add", "--", fixture.Url, "module");
         await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "-am", "Add submodule");
         await fixture.CloneAsync("alpha");
@@ -628,7 +736,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task DeleteFeatureAsync_InitializedSubmodule_RejectsBeforeRemovingAnyWorktree()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await WorkspaceFixture.GitAsync(fixture.Seed, "submodule", "add", "--", fixture.Url, "module");
         await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "-am", "Add submodule");
         await fixture.CloneAsync("alpha");
@@ -652,7 +760,7 @@ public sealed class RepositoryWorkspaceTests
     [InlineData("../alpha", 400_0001)]
     public async Task DeleteFeatureAsync_InvalidFeature_RejectsWithoutChangingRepositories(string feature, int code)
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
 
         var failure = await Assert.ThrowsAsync<AgwException>(() =>
@@ -666,7 +774,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact(SkipUnless = nameof(IsUnix), Skip = "Symbolic link creation requires Unix in this test.")]
     public async Task DeleteFeatureAsync_FeatureSymlink_RejectsWithoutRemovingTarget()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
         var path = Path.Combine(fixture.Root, ".worktrees", Feature);
@@ -685,7 +793,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task CreateFeatureAsync_InvalidOrDuplicateTargets_DoesNotCreatePartialFeature()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await Assert.ThrowsAsync<AgwException>(() =>
             fixture.Service.CloneAsync(fixture.Root, fixture.Url, "../escape", Token)
@@ -715,37 +823,22 @@ public sealed class RepositoryWorkspaceTests
     }
 
     [Fact]
-    public async Task MergeAsync_Conflict_AbortsAndKeepsRootCheckoutClean()
+    public async Task MergeAsync_RemoteAdvanced_FastForwardsDefaultBranch()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
-        await fixture.CloneAsync("alpha");
-        foreach (var feature in new[] { "261127-first", "261127-second" })
-        {
-            await fixture.Service.CreateFeatureAsync(fixture.Root, feature, ["alpha"], false, Token);
-            var tree = fixture.Worktree(feature, "alpha");
-            await File.WriteAllTextAsync(Path.Combine(tree, "README.md"), feature, Token);
-            await WorkspaceFixture.GitAsync(tree, "commit", "-am", feature);
-        }
-        await fixture.Service.MergeAsync(fixture.Root, "261127-first", "alpha", Token);
-        var failure = await Assert.ThrowsAsync<AgwException>(() =>
-            fixture.Service.MergeAsync(fixture.Root, "261127-second", "alpha", Token)
-        );
-        Assert.Equal(ErrorCodes.RepositoryMergeConflict.Code, failure.Code);
-        Assert.Contains("README.md", failure.Message);
-        var main = Path.Combine(fixture.Root, "alpha");
-        Assert.False(File.Exists(Path.Combine(main, ".git", "MERGE_HEAD")));
-        Assert.Equal("261127-first", await File.ReadAllTextAsync(Path.Combine(main, "README.md"), Token));
-        Assert.False(Assert.Single((await fixture.ReadAsync()).Repositories).Dirty);
-    }
-
-    [Fact]
-    public async Task SyncAsync_RemoteAdvanced_FastForwardsDefaultBranch()
-    {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await File.WriteAllTextAsync(Path.Combine(fixture.Seed, "README.md"), "remote change\n", Token);
         await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "-am", "Remote change");
-        await fixture.Service.SyncAsync(fixture.Root, "alpha", Token);
+        await fixture.BranchOperations.FetchAsync(fixture.Root, "alpha", null, Token);
+        await fixture.BranchOperations.MergeAsync(
+            fixture.Root,
+            "alpha",
+            "trunk",
+            "origin/trunk",
+            RepositoryFastForward.Only,
+            null,
+            Token
+        );
         Assert.Contains(
             "remote change",
             await File.ReadAllTextAsync(Path.Combine(fixture.Root, "alpha", "README.md"), Token)
@@ -756,9 +849,25 @@ public sealed class RepositoryWorkspaceTests
     }
 
     [Fact]
-    public async Task SyncAsync_HttpProxyConfigured_TransfersThroughProxyWithoutPersistingGitSettings()
+    public async Task FetchAsync_RemoteBranchDeleted_PrunesRemoteTrackingRef()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
+        await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "obsolete");
+        await fixture.CloneAsync("alpha");
+        var branches = await fixture.BranchOperations.FetchAsync(fixture.Root, "alpha", null, Token);
+        Assert.Contains(branches.Remote, branch => branch.Name == "origin/obsolete");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "-D", "obsolete");
+
+        branches = await fixture.BranchOperations.FetchAsync(fixture.Root, "alpha", null, Token);
+
+        Assert.DoesNotContain(branches.Remote, branch => branch.Name == "origin/obsolete");
+        Assert.Contains(branches.Remote, branch => branch.Name == "origin/trunk");
+    }
+
+    [Fact]
+    public async Task FetchAsync_HttpProxyConfigured_TransfersThroughProxyWithoutPersistingGitSettings()
+    {
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await WorkspaceFixture.GitAsync(fixture.Seed, "update-server-info");
         await using var proxy = await RepositoryProxyServer.StartAsync(fixture.Seed, Token);
@@ -772,7 +881,16 @@ public sealed class RepositoryWorkspaceTests
         await File.WriteAllTextAsync(Path.Combine(fixture.Seed, "README.md"), "proxied change\n", Token);
         await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "-am", "Remote change");
         await WorkspaceFixture.GitAsync(fixture.Seed, "update-server-info");
-        await fixture.Service.SyncAsync(fixture.Root, "alpha", Token, proxy.ProxyUrl);
+        await fixture.BranchOperations.FetchAsync(fixture.Root, "alpha", proxy.ProxyUrl, Token);
+        await fixture.BranchOperations.MergeAsync(
+            fixture.Root,
+            "alpha",
+            "trunk",
+            "origin/trunk",
+            RepositoryFastForward.Only,
+            null,
+            Token
+        );
 
         Assert.True(proxy.Requests > 0);
         Assert.Equal(
@@ -791,7 +909,7 @@ public sealed class RepositoryWorkspaceTests
     [InlineData("http://")]
     public async Task CloneAsync_InvalidProxy_RejectsBeforeCreatingDirectory(string proxyUrl)
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>
             fixture.Service.CloneAsync(fixture.Root, fixture.Url, "alpha", Token, proxyUrl)
@@ -804,7 +922,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task CreateFeatureAsync_UnicodeName_CreatesBranchAndWorktree()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("docs");
         await fixture.Service.CreateFeatureAsync(fixture.Root, "261128-新增扩展", ["docs"], false, Token);
         var feature = Assert.Single((await fixture.ReadAsync()).Features);
@@ -815,7 +933,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task ListTreeAsync_CheckedOutAndCommittedBranches_ListsDiskOrCommitEntries()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
         var worktree = fixture.Worktree(Feature, "alpha");
@@ -823,6 +941,7 @@ public sealed class RepositoryWorkspaceTests
         await File.WriteAllTextAsync(Path.Combine(worktree, "src", "feature.txt"), "committed", Token);
         await WorkspaceFixture.GitAsync(worktree, "add", ".");
         await WorkspaceFixture.GitAsync(worktree, "commit", "-m", "Add feature");
+        var commit = await WorkspaceFixture.GitAsync(worktree, "rev-parse", "HEAD");
         await File.WriteAllTextAsync(Path.Combine(worktree, "notes.txt"), "untracked", Token);
 
         var checkedOut = await fixture.Service.ListTreeAsync(fixture.Root, "alpha", Feature, "", Token);
@@ -841,12 +960,19 @@ public sealed class RepositoryWorkspaceTests
         var committed = await fixture.Service.ListTreeAsync(fixture.Root, "alpha", Feature, "src", Token);
         Assert.Null(committed.Checkout);
         Assert.Equal("src/feature.txt", Assert.Single(committed.Entries).Path);
+        var commitTree = await fixture.Service.ListTreeAsync(fixture.Root, "alpha", commit, "src", Token);
+        Assert.Null(commitTree.Checkout);
+        Assert.Equal("src/feature.txt", Assert.Single(commitTree.Entries).Path);
         var remote = await fixture.Service.ListTreeAsync(fixture.Root, "alpha", "origin/trunk", "", Token);
         Assert.Null(remote.Checkout);
         Assert.Equal("README.md", Assert.Single(remote.Entries).Name);
         var blob = await fixture.Service.ReadBlobAsync(fixture.Root, "alpha", Feature, "src/feature.txt", Token);
         Assert.Equal("committed", blob.Content);
         Assert.False(blob.IsBinary);
+        Assert.Equal(
+            "committed",
+            (await fixture.Service.ReadBlobAsync(fixture.Root, "alpha", commit, "src/feature.txt", Token)).Content
+        );
 
         var missing = await Assert.ThrowsAsync<AgwException>(() =>
             fixture.Service.ReadBlobAsync(fixture.Root, "alpha", Feature, "missing.txt", Token)
@@ -865,7 +991,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact]
     public async Task ListChangesAsync_CheckedOutBranch_ReportsUncommittedChanges()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
         var worktree = fixture.Worktree(Feature, "alpha");
@@ -876,14 +1002,14 @@ public sealed class RepositoryWorkspaceTests
         Assert.Equal([new("README.md", "modified"), new RepositoryChange("docs/new.md", "untracked")], changes);
         Assert.Empty(await fixture.Service.ListChangesAsync(fixture.Root, "alpha", "trunk", Token));
         Assert.Empty(await fixture.Service.ListChangesAsync(fixture.Root, "alpha", "origin/trunk", Token));
-        var repo = Assert.Single((await fixture.ReadAsync()).Repositories);
-        Assert.Equal(["trunk"], repo.RemoteBranches.Select(name => name["origin/".Length..]));
+        var branches = await fixture.History.ListBranchesAsync(fixture.Root, "alpha", Token);
+        Assert.Equal(["origin/trunk"], branches.Remote.Select(branch => branch.Name));
     }
 
     [Fact(SkipUnless = nameof(IsUnix), Skip = "Symbolic link creation requires Unix in this test.")]
     public async Task ReadAsync_RepositoryReplacedWithSymlink_IgnoresLinkAndRejectsOperations()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         var main = Path.Combine(fixture.Root, "alpha");
         var moved = Path.Combine(fixture.Root, "moved");
@@ -899,7 +1025,7 @@ public sealed class RepositoryWorkspaceTests
     [Fact(SkipUnless = nameof(IsUnix), Skip = "Symbolic link creation requires Unix in this test.")]
     public async Task CreateFeatureAsync_DanglingIgnoreSymlink_RejectsBeforeWritingOutsideWorkspace()
     {
-        using var fixture = await WorkspaceFixture.CreateAsync();
+        using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         var ignore = Path.Combine(fixture.Root, ".gitignore");
         File.Delete(ignore);
@@ -914,65 +1040,37 @@ public sealed class RepositoryWorkspaceTests
 
     private sealed class WorkspaceFixture : IDisposable
     {
-        private readonly string _directory = TestDirectoryHelper.Create("repository-workspaces");
-        private Process? _daemon;
+        private readonly string _directory;
+
         public string Root => Path.Combine(_directory, "project");
         public string Seed => Path.Combine(_directory, "seed");
-        public string Url { get; private set; } = "";
-        public RepositoryWorkspace Service { get; } = new(new FilePathLocks(new InMemoryApplicationLock()));
+        public string Url { get; }
+        public RepositoryWorkspace Service { get; }
+        public RepositoryHistory History { get; }
+        public RepositoryBranchOperations BranchOperations { get; }
 
-        public static async Task<WorkspaceFixture> CreateAsync()
+        private WorkspaceFixture(string directory, string url)
         {
-            var fixture = new WorkspaceFixture();
+            _directory = directory;
+            Url = url;
+            var services = new RepositoryGitTestServices();
+            Service = services.Workspace;
+            History = services.History;
+            BranchOperations = services.BranchOperations;
+        }
+
+        public static async Task<WorkspaceFixture> CreateAsync(RepositoryWorkspaceClassFixture classFixture)
+        {
+            var caseId = Guid.CreateVersion7().ToString("N");
+            var fixture = new WorkspaceFixture(
+                Path.Combine(classFixture.ExportRoot, caseId),
+                classFixture.UrlFor(caseId)
+            );
             try
             {
                 Directory.CreateDirectory(fixture.Root);
                 await File.WriteAllTextAsync(Path.Combine(fixture.Root, ".gitignore"), "existing-rule\n", Token);
-                Directory.CreateDirectory(fixture.Seed);
-                await GitAsync(fixture.Seed, "init", "-b", "trunk");
-                await File.WriteAllTextAsync(Path.Combine(fixture.Seed, "README.md"), "base\n", Token);
-                await GitAsync(fixture.Seed, "add", ".");
-                await GitAsync(fixture.Seed, "commit", "-m", "Initial");
-                var listener = new TcpListener(IPAddress.Loopback, 0);
-                listener.Start();
-                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                listener.Stop();
-                var start = new ProcessStartInfo("git")
-                {
-                    UseShellExecute = false,
-                    RedirectStandardError = true,
-                    RedirectStandardOutput = true,
-                };
-                foreach (
-                    var argument in new[]
-                    {
-                        "daemon",
-                        "--reuseaddr",
-                        "--export-all",
-                        "--listen=127.0.0.1",
-                        $"--port={port}",
-                        $"--base-path={fixture._directory}",
-                        fixture._directory,
-                    }
-                )
-                    start.ArgumentList.Add(argument);
-                fixture._daemon = Process.Start(start)!;
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                while (true)
-                {
-                    try
-                    {
-                        using var client = new TcpClient();
-                        await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
-                        break;
-                    }
-                    catch (SocketException)
-                    {
-                        await Task.Delay(25, timeout.Token);
-                    }
-                }
-                fixture.Url = $"git://127.0.0.1:{port}/seed";
+                CopyDirectory(classFixture.PristineSeed, fixture.Seed);
                 return fixture;
             }
             catch
@@ -1016,6 +1114,19 @@ public sealed class RepositoryWorkspaceTests
 
         public string Worktree(string feature, string name) => Path.Combine(Root, ".worktrees", feature, name);
 
+        private static void CopyDirectory(string source, string destination)
+        {
+            Directory.CreateDirectory(destination);
+            foreach (var file in Directory.EnumerateFiles(source))
+            {
+                File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+            }
+            foreach (var directory in Directory.EnumerateDirectories(source))
+            {
+                CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+            }
+        }
+
         public static async Task<string> GitAsync(string directory, params string[] arguments)
         {
             var result = await Cli.Wrap("git")
@@ -1037,6 +1148,80 @@ public sealed class RepositoryWorkspaceTests
 
         public void Dispose()
         {
+            TestDirectoryHelper.Delete(_directory);
+        }
+    }
+
+    public sealed class RepositoryWorkspaceClassFixture : IAsyncLifetime
+    {
+        private readonly string _directory = TestDirectoryHelper.Create("repository-workspaces");
+        private Process? _daemon;
+        private int _port;
+        private bool _disposed;
+
+        public string ExportRoot => _directory;
+        public string PristineSeed => Path.Combine(_directory, "pristine-seed");
+
+        public async ValueTask InitializeAsync()
+        {
+            try
+            {
+                Directory.CreateDirectory(PristineSeed);
+                await WorkspaceFixture.GitAsync(PristineSeed, "init", "-b", "trunk");
+                await File.WriteAllTextAsync(Path.Combine(PristineSeed, "README.md"), "base\n", Token);
+                await WorkspaceFixture.GitAsync(PristineSeed, "add", ".");
+                await WorkspaceFixture.GitAsync(PristineSeed, "commit", "-m", "Initial");
+                var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                listener.Stop();
+                var start = new ProcessStartInfo("git") { UseShellExecute = false };
+                foreach (
+                    var argument in new[]
+                    {
+                        "daemon",
+                        "--reuseaddr",
+                        "--export-all",
+                        "--listen=127.0.0.1",
+                        $"--port={_port}",
+                        $"--base-path={ExportRoot}",
+                        ExportRoot,
+                    }
+                )
+                    start.ArgumentList.Add(argument);
+                _daemon = Process.Start(start)!;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                while (true)
+                {
+                    try
+                    {
+                        using var client = new TcpClient();
+                        await client.ConnectAsync(IPAddress.Loopback, _port, timeout.Token);
+                        break;
+                    }
+                    catch (SocketException)
+                    {
+                        await Task.Delay(25, timeout.Token);
+                    }
+                }
+            }
+            catch
+            {
+                await DisposeAsync();
+                throw;
+            }
+        }
+
+        public string UrlFor(string caseId) => $"git://127.0.0.1:{_port}/{caseId}/seed";
+
+        public ValueTask DisposeAsync()
+        {
+            if (_disposed)
+            {
+                return ValueTask.CompletedTask;
+            }
+            _disposed = true;
             if (_daemon is { HasExited: false })
             {
                 _daemon.Kill(true);
@@ -1044,6 +1229,7 @@ public sealed class RepositoryWorkspaceTests
             }
             _daemon?.Dispose();
             TestDirectoryHelper.Delete(_directory);
+            return ValueTask.CompletedTask;
         }
     }
 }

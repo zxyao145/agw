@@ -23,7 +23,7 @@ namespace Agw.Agents.Execution.Inbound.Facades;
 internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
 {
     private readonly AgentExecutionFacade _executions;
-    private readonly IDurableAgentExecutionFacade _durableExecutions;
+    private readonly ITurnOutputSource _turnOutputSource;
     private readonly IProjectTaskFacade _projectTasks;
     private readonly IBackgroundExecutionPersistence _persistence;
     private readonly IBackgroundExecutionCompletionTransaction _completion;
@@ -33,13 +33,12 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
     private readonly IUserInfoService _userInfoService;
     private readonly IApplicationLock _applicationLock;
     private readonly BackgroundExecutionHost _host;
-    private readonly TurnBroadcastRegistry _broadcasts;
     private readonly ExecutionProvider _provider;
     private readonly TimeProvider _timeProvider;
 
     public BackgroundExecutionFacade(
         AgentExecutionFacade executions,
-        IDurableAgentExecutionFacade durableExecutions,
+        ITurnOutputSource turnOutputSource,
         IProjectTaskFacade projectTasks,
         IBackgroundExecutionPersistence persistence,
         IBackgroundExecutionCompletionTransaction completion,
@@ -49,13 +48,12 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
         IUserInfoService userInfoService,
         IApplicationLock applicationLock,
         BackgroundExecutionHost host,
-        TurnBroadcastRegistry broadcasts,
         IOptions<ExecutionRuntimeOptions> options,
         TimeProvider timeProvider
     )
     {
         _executions = executions;
-        _durableExecutions = durableExecutions;
+        _turnOutputSource = turnOutputSource;
         _projectTasks = projectTasks;
         _persistence = persistence;
         _completion = completion;
@@ -65,7 +63,6 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
         _userInfoService = userInfoService;
         _applicationLock = applicationLock;
         _host = host;
-        _broadcasts = broadcasts;
         _provider = options.Value.Provider;
         _timeProvider = timeProvider;
     }
@@ -195,45 +192,14 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
         EnsureCallerOwns(execution, extensionCallerOnly: true);
 
-        if (_provider == ExecutionProvider.Distributed)
-        {
-            await foreach (
-                var item in _durableExecutions
-                    .SubscribeAsync(turnId, userId, afterCursor, cancellationToken)
-                    .ConfigureAwait(false)
-            )
-            {
-                yield return item;
-            }
-
-            yield break;
-        }
-
-        var broadcast = _broadcasts.Find(turnId, userId);
-        if (broadcast == null)
-        {
-            yield break;
-        }
-
         var afterSequence = ParseCursor(afterCursor);
-        while (true)
+        await foreach (
+            var entry in _turnOutputSource
+                .ReadAsync(turnId, userId, afterSequence, cancellationToken)
+                .ConfigureAwait(false)
+        )
         {
-            var entries = broadcast.ReadAfter(afterSequence, out var changed);
-            foreach (var entry in entries)
-            {
-                afterSequence = entry.Sequence;
-                yield return new AgentExecutionEvent(
-                    entry.Sequence.ToString(CultureInfo.InvariantCulture),
-                    entry.Message
-                );
-            }
-
-            if (broadcast.IsFinished)
-            {
-                yield break;
-            }
-
-            await changed.WaitAsync(cancellationToken).ConfigureAwait(false);
+            yield return new AgentExecutionEvent(entry.Sequence.ToString(CultureInfo.InvariantCulture), entry.Message);
         }
     }
 

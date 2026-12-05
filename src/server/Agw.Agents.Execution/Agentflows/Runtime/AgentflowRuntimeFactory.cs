@@ -113,7 +113,7 @@ public sealed class AgentflowRuntimeFactory
         return new AgentflowTurnResources(
             agentflow,
             sessionScope,
-            new AgentflowExecutionTraceContext(projectId, contextId, runtime.Task.TaskId)
+            new AgentflowExecutionTraceContext(runtime.Task.TaskId)
         )
         {
             Snapshot = pinnedSnapshot,

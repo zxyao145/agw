@@ -5,6 +5,7 @@ using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agents.Composition;
@@ -13,6 +14,7 @@ using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
@@ -143,7 +145,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 TurnMessageFactory.CreateFinished(request.Envelope, AgwTurnStatus.Failed, 0, errorCode)
             ),
         };
-        async Task<IReadOnlyList<TurnBroadcastEntry>> WriteAsync(IServiceProvider services, CancellationToken token)
+        async Task<(IReadOnlyList<TurnBroadcastEntry> Events, ConversationTurnFinishTrace? Trace)> WriteAsync(
+            IServiceProvider services,
+            CancellationToken token
+        )
         {
             if (
                 !await services
@@ -151,10 +156,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     .FailAcceptedAsync(request.TurnId, failure.Message, token)
                     .ConfigureAwait(false)
             )
-                return [];
+                return ([], null);
             // 执行没有开始，用量从结束时间起结算。
             // Execution never started, so usage settles at the finish time.
-            await services
+            var trace = await services
                 .GetRequiredService<IConversationTurnStore>()
                 .FinishAsync(
                     request.TurnId,
@@ -165,7 +170,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     token
                 )
                 .ConfigureAwait(false);
-            return await DurableExecutionEvents
+            var committedEvents = await DurableExecutionEvents
                 .AppendAsync(
                     services.GetRequiredService<IAgentsDbContext>(),
                     services.GetRequiredService<IDurableExecutionEventSequence>(),
@@ -178,13 +183,50 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     token
                 )
                 .ConfigureAwait(false);
+            return (committedEvents, trace);
         }
 
         using var ownership = new CancellationTokenSource();
-        var committed = request.Lease is { } lease
+        var (committed, trace) = request.Lease is { } lease
             ? await _leases.CreateGuard(lease, ownership).RunAsync(WriteAsync, cancellationToken).ConfigureAwait(false)
             : await _leases.RunLockedAsync(request.TurnId, WriteAsync, cancellationToken).ConfigureAwait(false);
+        ExecutionActivities.RecordFinished(trace);
         await PublishAsync(request.TurnId, request.UserId, committed).ConfigureAwait(false);
+    }
+
+    internal async Task<AgentflowNodeStatusSnapshot?> ReadAgentflowNodeStatusesAsync(
+        Guid projectId,
+        Guid conversationId,
+        Guid turnId,
+        CancellationToken cancellationToken
+    )
+    {
+        if (projectId == Guid.Empty || conversationId == Guid.Empty || turnId == Guid.Empty)
+            throw new AgwException(ErrorCodes.InvalidParam);
+
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var isActive = await services
+            .GetRequiredService<DurableExecutionStore>()
+            .IsTurnActiveAsync(projectId, conversationId, turnId, cancellationToken)
+            .ConfigureAwait(false);
+        if (!isActive)
+            return null;
+
+        var entries = await DurableExecutionEvents
+            .ReadByTypesAsync(
+                services.GetRequiredService<IAgentsDbContext>(),
+                turnId,
+                [
+                    AgwMessageTypes.TurnStart,
+                    AgwMessageTypes.AgentflowNodeStatus,
+                    AgwMessageTypes.AgentflowTodo,
+                    AgwMessageTypes.TurnFinished,
+                ],
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return AgentflowNodeStatusSnapshotReader.Read(entries.Select(entry => entry.Message));
     }
 
     public async Task<DurableExecutionOutcome> GetOutcomeAsync(
@@ -275,6 +317,15 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         return ToStatus(snapshot);
     }
 
+    internal async Task<long?> GetLastSequenceAsync(Guid turnId, string userId, CancellationToken cancellationToken)
+    {
+        using var owner = UserInfoUtil.Push(CreateUserPrincipal(userId));
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<DurableExecutionStore>();
+        var snapshot = await store.FindAuthorizedAsync(turnId, userId, cancellationToken);
+        return snapshot?.LastEventSequence;
+    }
+
     /// <summary>
     /// 在锁定执行行的事务中写入 Interrupted、Turn 结局与结束事件；运行中的实例之后的写入都会被租约检查拒绝，本实例的执行立即取消。
     /// 持有租约的执行此时可能还在运行，Turn 的用量按 Store 返回的结算时间结算。
@@ -292,7 +343,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         var finished = PendingExecutionEvent.Create(
             TurnMessageFactory.CreateFinished(CreateEnvelope(snapshot.Manifest), AgwTurnStatus.Interrupted, 0, null)
         );
-        var (interrupted, committed) = await _leases
+        var (interrupted, committed, trace) = await _leases
             .RunLockedAsync(
                 turnId,
                 async (services, token) =>
@@ -304,8 +355,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                             .ConfigureAwait(false)
                         is not { } usageSettlesAt
                     )
-                        return (false, (IReadOnlyList<TurnBroadcastEntry>)[]);
-                    await services
+                        return (false, (IReadOnlyList<TurnBroadcastEntry>)[], (ConversationTurnFinishTrace?)null);
+                    var finishTrace = await services
                         .GetRequiredService<IConversationTurnStore>()
                         .FinishAsync(turnId, ConversationTurnStatus.Interrupted, 0, null, usageSettlesAt, token)
                         .ConfigureAwait(false);
@@ -330,7 +381,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                                 lookupCommitted: true,
                                 token
                             )
-                            .ConfigureAwait(false)
+                            .ConfigureAwait(false),
+                        finishTrace
                     );
                 },
                 cancellationToken
@@ -338,6 +390,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             .ConfigureAwait(false);
         if (!interrupted)
             return false;
+        ExecutionActivities.RecordFinished(trace);
         if (_localTurns.TryGetValue(turnId, out var local))
             await local.CancelAsync().ConfigureAwait(false);
         await PublishAsync(turnId, userId, committed).ConfigureAwait(false);
@@ -392,10 +445,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
-        _ = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
+        var snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
         var cursor = afterSequence;
         var nextStatusCheck = _timeProvider.GetUtcNow() + StatusPollingInterval;
-        while (!cancellationToken.IsCancellationRequested)
+        while (cursor < long.MaxValue && !cancellationToken.IsCancellationRequested)
         {
             var broadcast = _broadcasts.Find(turnId, userId);
             Task changed = Task.CompletedTask;
@@ -420,25 +473,34 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             if (now >= nextStatusCheck)
             {
                 nextStatusCheck = now + StatusPollingInterval;
-                var snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
-                if (IsTerminal(snapshot.Status))
+                snapshot = await GetSnapshotAsync(turnId, userId, cancellationToken).ConfigureAwait(false);
+            }
+            if (IsTerminal(snapshot.Status))
+            {
+                var tail = await _eventLog.ReadAsync(turnId, cursor, cancellationToken);
+                if (tail.Count > 0 && tail[0].Sequence == cursor + 1)
+                    continue;
+                if (cursor > 0)
                 {
-                    // 终态与结束事件在同一事务提交；记录被隔离时没有结束事件，按持久状态补发一次。
-                    // Terminal states commit with their finish event; a quarantined record has none, so one is issued from the persisted state.
-                    var tail = await _eventLog.ReadAsync(turnId, cursor, cancellationToken).ConfigureAwait(false);
-                    if (tail.Count > 0)
-                        continue;
-                    yield return new TurnBroadcastEntry(
-                        cursor,
-                        TurnMessageFactory.CreateFinished(
-                            CreateEnvelope(snapshot.Manifest),
-                            ToTurnStatus(snapshot.Status),
-                            0,
-                            null
-                        )
-                    );
-                    yield break;
+                    var previous = await _eventLog.ReadAsync(turnId, cursor - 1, cancellationToken);
+                    if (
+                        previous.Count > 0
+                        && previous[0].Sequence == cursor
+                        && AgwMessageClassifier.IsTurnFinished(previous[0].Message)
+                    )
+                        yield break;
                 }
+
+                // 记录被隔离时，按持久状态补发带序号的结束消息。
+                // Issue a numbered finish message from persisted state when the record is quarantined.
+                var finished = TurnMessageFactory.CreateFinished(
+                    CreateEnvelope(snapshot.Manifest),
+                    ToTurnStatus(snapshot.Status),
+                    0,
+                    null
+                );
+                yield return new TurnBroadcastEntry(cursor + 1, TurnBroadcast.Stamp(finished, turnId, cursor + 1));
+                yield break;
             }
 
             // 本实例保留该 Turn 时由广播唤醒；否则按轮询间隔读取事件记录。
@@ -448,20 +510,6 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 ConfigureAwaitOptions.SuppressThrowing
             );
         }
-    }
-
-    /// <summary>
-    /// 以执行所属用户的身份判断会话中是否已有排在这个 Turn 之后的 Turn。
-    /// Determines, as the execution's owner, whether the conversation already has a turn ordered after this one.
-    /// </summary>
-    internal async Task<bool> IsSupersededAsync(Guid turnId, string userId, CancellationToken cancellationToken)
-    {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        using var owner = UserInfoUtil.Push(CreateUserPrincipal(userId));
-        return await scope
-            .ServiceProvider.GetRequiredService<IConversationTurnStore>()
-            .IsSupersededAsync(turnId, cancellationToken)
-            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -873,7 +921,10 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             snapshot.Manifest.Settings.NextPermissionMode ?? snapshot.Manifest.Settings.PermissionMode,
             Math.Max(snapshot.Manifest.Settings.NextPermissionVersion, snapshot.Manifest.Settings.PermissionVersion),
             snapshot.Manifest.Settings.PermissionVersion
-        );
+        )
+        {
+            PendingInteractions = snapshot.GetUnansweredInteractions(),
+        };
 
     /// <summary>
     /// 由启动清单还原开始与结束消息的字段。
@@ -885,7 +936,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             manifest.Task.ProjectConversationId,
             manifest.AgentId,
             manifest.AgentType,
-            manifest.StreamingScopeId ?? manifest.TurnId.ToString("D")
+            manifest.StreamingScopeId ?? manifest.TurnId.ToString("D"),
+            manifest.AgentflowRevision
         );
 
     /// <summary>
@@ -1017,7 +1069,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             );
         }
 
-        var committed = await guard
+        var (committed, trace) = await guard
             .RunAsync(
                 async (services, token) =>
                 {
@@ -1034,19 +1086,21 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                                 .ConfigureAwait(false);
                     // Segment 的执行已经返回，用量从结束时间起结算。
                     // The segment's execution has returned, so usage settles at the finish time.
-                    if (terminalStatus != null)
-                        await services
-                            .GetRequiredService<IConversationTurnStore>()
-                            .FinishAsync(
-                                lease.TurnId,
-                                TurnRecord.ToTerminalStatus(terminalStatus),
-                                result.StepCount,
-                                result.ErrorCode,
-                                _timeProvider.GetUtcNow(),
-                                token
-                            )
-                            .ConfigureAwait(false);
-                    return await DurableExecutionEvents
+                    var finishTrace =
+                        terminalStatus == null
+                            ? null
+                            : await services
+                                .GetRequiredService<IConversationTurnStore>()
+                                .FinishAsync(
+                                    lease.TurnId,
+                                    TurnRecord.ToTerminalStatus(terminalStatus),
+                                    result.StepCount,
+                                    result.ErrorCode,
+                                    _timeProvider.GetUtcNow(),
+                                    token
+                                )
+                                .ConfigureAwait(false);
+                    var committedEvents = await DurableExecutionEvents
                         .AppendAsync(
                             services.GetRequiredService<IAgentsDbContext>(),
                             services.GetRequiredService<IDurableExecutionEventSequence>(),
@@ -1058,10 +1112,12 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                             token
                         )
                         .ConfigureAwait(false);
+                    return (committedEvents, finishTrace);
                 },
                 cancellationToken
             )
             .ConfigureAwait(false);
+        ExecutionActivities.RecordFinished(trace);
         await PublishAsync(lease.TurnId, snapshot.Manifest.UserId, committed).ConfigureAwait(false);
     }
 
@@ -1186,7 +1242,12 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             snapshot = new AgentflowRevisionSnapshot(manifest.AgentflowRevision, manifest.AgentflowDependencies);
         }
 
-        var turnInput = new TurnInput(manifest.Input) { AgentflowSnapshot = snapshot };
+        var turnInput = new TurnInput(manifest.Input)
+        {
+            AgentflowSnapshot = snapshot,
+            TraceParent = manifest.TraceParent,
+            SegmentIndex = input.SegmentIndex,
+        };
         return input.SegmentIndex == 0 && input.ResolvedInteractions.Count == 0
             ? turnInput
             : turnInput with
@@ -1232,6 +1293,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         CancellationToken cancellationToken
     )
     {
+        using var owner = UserInfoUtil.Push(CreateUserPrincipal(userId));
         await using var scope = _scopeFactory.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<DurableExecutionStore>();
         return await store.GetAuthorizedAsync(turnId, userId, cancellationToken).ConfigureAwait(false);

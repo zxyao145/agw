@@ -19,10 +19,16 @@ internal sealed class AgentflowInputEvent : WorkflowEvent
     public TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
+internal sealed class AgentflowStatusEvent(AgwMessage message) : WorkflowEvent(message)
+{
+    public AgwMessage Message { get; } = message;
+    public TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
 internal sealed class AgentflowInputMessages : IDisposable
 {
     private readonly AgentflowAgentSessionScope _scope;
-    private readonly Channel<AgentflowInputEvent> _inputs = Channel.CreateUnbounded<AgentflowInputEvent>(
+    private readonly Channel<WorkflowEvent> _inputs = Channel.CreateUnbounded<WorkflowEvent>(
         new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false }
     );
     private readonly CancellationTokenSource _stopped = new();
@@ -31,6 +37,20 @@ internal sealed class AgentflowInputMessages : IDisposable
     {
         _scope = scope;
         scope.InputObserver = PublishAsync;
+        scope.StatusObserver = PublishStatusAsync;
+    }
+
+    private async ValueTask PublishStatusAsync(AgwMessage message, CancellationToken cancellationToken)
+    {
+        var notification = new AgentflowStatusEvent(message);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopped.Token);
+        try
+        {
+            await _inputs.Writer.WriteAsync(notification, linked.Token).ConfigureAwait(false);
+            await notification.Observed.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+            when (_stopped.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
     }
 
     private async ValueTask PublishAsync(ChatMessage input, CancellationToken cancellationToken)
@@ -76,7 +96,14 @@ internal sealed class AgentflowInputMessages : IDisposable
                 if (next.IsCompleted)
                 {
                     if (!await next.ConfigureAwait(false))
+                    {
+                        while (_inputs.Reader.TryRead(out var pending))
+                        {
+                            Acknowledge(pending);
+                            yield return pending;
+                        }
                         break;
+                    }
                     yield return events.Current;
                     next = null;
                     continue;
@@ -86,7 +113,7 @@ internal sealed class AgentflowInputMessages : IDisposable
                 inputReady = null;
                 while (_inputs.Reader.TryRead(out var input))
                 {
-                    input.Observed.TrySetResult();
+                    Acknowledge(input);
                     yield return input;
                 }
             }
@@ -100,9 +127,23 @@ internal sealed class AgentflowInputMessages : IDisposable
         }
     }
 
+    private static void Acknowledge(WorkflowEvent input)
+    {
+        switch (input)
+        {
+            case AgentflowInputEvent inputEvent:
+                inputEvent.Observed.TrySetResult();
+                break;
+            case AgentflowStatusEvent statusEvent:
+                statusEvent.Observed.TrySetResult();
+                break;
+        }
+    }
+
     public void Dispose()
     {
         _scope.InputObserver = null;
+        _scope.StatusObserver = null;
         _stopped.Cancel();
         _inputs.Writer.TryComplete();
         _stopped.Dispose();

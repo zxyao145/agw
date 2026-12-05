@@ -4,11 +4,13 @@ using Agw.Agents.Execution.Agents.Context.PlanMode;
 using Agw.Agents.Execution.Agents.History;
 using Agw.Agents.Execution.Agents.Middleware.History;
 using Agw.Agents.Execution.Agents.Middleware.ModelInput;
+using Agw.Agents.Execution.Agents.Middleware.Telemetry;
 using Agw.Agents.Execution.Agents.Middleware.ToolFeedback;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
 using Agw.Agents.Execution.Steering;
+using Agw.Shared.Diagnostics;
 using Agw.Tools.HumanInteraction;
 using Agw.Tools.Impl.ToolBlocks.Todo;
 using Microsoft.Agents.AI;
@@ -85,6 +87,7 @@ public static class AgwAgentExtensions
             Instructions = AgentRuntimeFactoryUtil.BuildInstructions(definition.SystemPrompt),
             Tools = capabilities.Tools.Count == 0 ? null : capabilities.Tools.ToList(),
             MaxOutputTokens = definition.MaxOutputTokens,
+            Reasoning = definition.ReasoningEffort is { } effort ? new ReasoningOptions { Effort = effort } : null,
             // 配置了 Response Schema 时启用结构化输出；未配置时保持现有行为。
             ResponseFormat = definition.ResponseFormat,
         };
@@ -135,7 +138,7 @@ public static class AgwAgentExtensions
         // 请求按注册顺序处理，响应按相反顺序返回。
         // Requests follow registration order and responses travel in reverse.
         var chatClientBuilder = chatClient.AsBuilder();
-        ConfigureToolInvocationPipeline(chatClientBuilder, loggerFactory, services);
+        ConfigureToolInvocationPipeline(chatClientBuilder, definition, loggerFactory, services);
         // 复制 Function Loop 使用的消息，避免历史处理修改原始内容；批准后继续执行时，跳过已添加的 Context。
         if (functionLoopContextTracker != null)
         {
@@ -161,23 +164,28 @@ public static class AgwAgentExtensions
 
         // 移除空消息和已处理的 Function 审批响应，避免发送 Model 无法接收的内容；MCP 审批响应仍保留。
         chatClientBuilder.Use(static innerClient => new ModelInputFilteringChatClient(innerClient));
-        // 用 OpenTelemetry 记录 Model 请求；EnableSensitiveData 允许记录请求和响应内容。
+        // 模型调用的 chat span 是当前 Step span 的子 span；EnableSensitiveData 决定是否记录请求和响应内容。
+        // The model call's chat span is a child of the current step span; EnableSensitiveData decides whether request and response content is recorded.
+        chatClientBuilder.Use(static innerClient => new StepActivityChatClient(innerClient));
         chatClientBuilder.UseOpenTelemetry(
-            sourceName: definition.OpenTelemetrySourceName,
-            configure: static options => options.EnableSensitiveData = true
+            sourceName: AgwTelemetry.GenAISourceName,
+            configure: options => options.EnableSensitiveData = definition.CaptureMessageContent
         );
+        chatClientBuilder.Use(static innerClient => new ReasoningEffortActivityChatClient(innerClient));
 
         return chatClientBuilder.Build(services);
     }
 
     private static void ConfigureToolInvocationPipeline(
         ChatClientBuilder builder,
+        ResolvedAgentDefinition definition,
         ILoggerFactory loggerFactory,
         IServiceProvider services
     )
     {
         var toolInvocationExceptionHandler = new ToolInvocationExceptionHandler(
-            loggerFactory.CreateLogger<ToolInvocationExceptionHandler>()
+            loggerFactory.CreateLogger<ToolInvocationExceptionHandler>(),
+            definition.CaptureMessageContent
         );
         builder
             // 将批准绑定到原始调用，保留同一批次中无需审批的调用。
@@ -196,7 +204,10 @@ public static class AgwAgentExtensions
                 loggerFactory,
                 functionInvokingClient =>
                     functionInvokingClient.FunctionInvoker = toolInvocationExceptionHandler.InvokeAsync
-            );
+            )
+            // FunctionInvoker 创建工具 span；FunctionInvokingChatClient 取不到 ActivitySource，不再重复创建。
+            // The function invoker creates tool spans; FunctionInvokingChatClient gets no ActivitySource and creates none.
+            .Use(static inner => new FunctionInvocationTelemetryBoundaryChatClient(inner));
     }
 
     /// <summary>
@@ -237,7 +248,7 @@ public static class AgwAgentExtensions
         }
     }
 
-    /// <summary>配置 Agent Pipeline，处理自动继续执行、状态通知、审批和 OpenTelemetry 记录。</summary>
+    /// <summary>配置 Agent Pipeline，处理自动继续执行、状态通知和审批。</summary>
     private static AIAgent BuildAgentPipeline(
         AIAgent innerAgent,
         ResolvedAgentDefinition definition,
@@ -270,8 +281,6 @@ public static class AgwAgentExtensions
         agentBuilder.Use((inner, _) => new MafApprovalBatchAgent(inner, interactions, capabilities.AutoApprovalRules));
         // 按本轮权限快照同步授权，并记录已经过批次校验的可复用授权。
         agentBuilder.Use((inner, _) => new MafApprovalGrantAgent(inner, interactions));
-        // 用 OpenTelemetry 记录 Agent 执行信息，导出位置由 Host 配置。
-        agentBuilder.UseOpenTelemetry(sourceName: definition.OpenTelemetrySourceName);
         return agentBuilder.Build(services);
     }
 

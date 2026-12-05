@@ -1,4 +1,3 @@
-using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Shared.Data.Entities.Executions;
@@ -12,9 +11,7 @@ public sealed partial class DurableExecutionStoreTests
     [Theory]
     [InlineData(AgentRuntimeType.Agent)]
     [InlineData(AgentRuntimeType.Agentflow)]
-    public async Task StartAsync_DurableWithoutLocalWorker_QueuesAndReplaysStartOnEveryAttach(
-        AgentRuntimeType agentType
-    )
+    public async Task StartAsync_DurableWithoutLocalWorker_QueuesAndReplaysStartOnEveryRead(AgentRuntimeType agentType)
     {
         // Arrange
         var token = TestContext.Current.CancellationToken;
@@ -30,10 +27,13 @@ public sealed partial class DurableExecutionStoreTests
             var accepted = await AcceptAsync(task, turnId, agentType: agentType);
             IExecutionCoordinator starter = _kit.Coordinator;
             var receipt = await starter.StartAsync(accepted.Request, token).WaitAsync(TimeSpan.FromSeconds(5), token);
-            var sink = new StarterMessageSink();
-            await using var attachment = new DurableExecutionAttachment(UserId, sink, token, _kit.Coordinator);
-            await attachment.AttachAsync(receipt.TurnId, cursor: null, task.ProjectConversationId, token);
-            starts.Add((receipt, attachment.ActiveTurnId, await sink.First.WaitAsync(TimeSpan.FromSeconds(5), token)));
+            var attachment = new DurableExecutionAttachment(UserId, new InteractionTestSink(), _kit.Coordinator);
+            await attachment.TrackAsync(receipt.TurnId, task.ProjectConversationId, token);
+            await using var output = _kit
+                .Coordinator.ReadAsync(receipt.TurnId, UserId, 0, token)
+                .GetAsyncEnumerator(token);
+            Assert.True(await output.MoveNextAsync());
+            starts.Add((receipt, attachment.ActiveTurnId, output.Current.Message));
         }
 
         // Assert
@@ -74,20 +74,5 @@ public sealed partial class DurableExecutionStoreTests
         Assert.Empty(await context.DurableExecutions.IgnoreQueryFilters().ToListAsync(token));
         Assert.Empty(await context.ProjectConversationTurns.IgnoreQueryFilters().ToListAsync(token));
         Assert.Empty(await _kit.ReadHistoryAsync(task.ProjectConversationId));
-    }
-
-    private sealed class StarterMessageSink : IExecutionMessageSink
-    {
-        private readonly TaskCompletionSource<AgwMessage> _first = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-
-        public Task<AgwMessage> First => _first.Task;
-
-        public ValueTask WriteAsync(AgwMessage message, CancellationToken cancellationToken)
-        {
-            _first.TrySetResult(message);
-            return ValueTask.CompletedTask;
-        }
     }
 }

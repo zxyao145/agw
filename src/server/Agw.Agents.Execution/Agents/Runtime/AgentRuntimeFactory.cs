@@ -9,6 +9,7 @@ using Agw.Agents.Execution.Summaries;
 using Agw.Files.Abstracts;
 using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Runtime;
 using Agw.Skills.Contracts;
 using Agw.Skills.Contracts.Registration;
@@ -53,6 +54,7 @@ public partial class AgentRuntimeFactory : IAgentRuntimeFactory
     private readonly ILoggerFactory _loggerFactory;
     private readonly IServiceProvider _services;
     private readonly ExecutionProvider _executionProvider;
+    private readonly bool _captureMessageContent;
     private readonly ExternalAgents.ExternalToolApprovalCache _externalApprovals = new();
 
     public AgentRuntimeFactory(
@@ -81,7 +83,8 @@ public partial class AgentRuntimeFactory : IAgentRuntimeFactory
         IAgentExecutionContextAccessor? executionContext,
         TimeProvider timeProvider,
         AgwGeneratedToolCatalog? generatedToolCatalog,
-        IOptions<ExecutionRuntimeOptions> executionOptions
+        IOptions<ExecutionRuntimeOptions> executionOptions,
+        IOptions<AgwTelemetryOptions> telemetryOptions
     )
     {
         _agentAppService = agentAppService;
@@ -115,6 +118,7 @@ public partial class AgentRuntimeFactory : IAgentRuntimeFactory
         ArgumentNullException.ThrowIfNull(projectDefaults);
         _services = services;
         _executionProvider = executionOptions.Value.Provider;
+        _captureMessageContent = telemetryOptions.Value.CaptureMessageContent;
     }
 
     internal AgwChatHistoryProvider CreateHistoryProvider(EngineKind engine, bool structuredResult) =>

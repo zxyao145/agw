@@ -22,6 +22,7 @@ public sealed partial class DurableExecutionStoreTests
 
         // Act
         var resend = await AcceptAsync(task, turnId, projects: projects);
+        Assert.True(await _kit.Coordinator.InterruptAsync(turnId, UserId, reason: null, token));
         var next = await AcceptAsync(task, projects: projects);
 
         // Assert

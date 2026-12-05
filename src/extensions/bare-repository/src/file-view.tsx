@@ -1,13 +1,16 @@
 import type { ContextProject, ExtensionApi, RepositoryBlob } from "@agw/extension-sdk";
-import { Eye, GitBranch } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Eye } from "lucide-react";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { toJsxRuntime, type Jsx } from "hast-util-to-jsx-runtime";
+import { useEffect, useMemo, useState } from "react";
+import { Badge, RefChip, VirtualList } from "./ui";
 import { errorMessage, startView, type FileParams, type OpenRequest } from "./view";
-import "./base.css";
-import "./file-view.css";
+import { highlightLines } from "./git/highlight";
+import "./ui/styles.css";
 
 function isFileParams(value: unknown): value is FileParams {
   const params = value as Partial<FileParams> | null;
-  return Boolean(params?.repository && params.branch && params.path);
+  return Boolean(params?.repository && params.ref && params.path);
 }
 
 function formatSize(bytes: number): string {
@@ -18,7 +21,7 @@ function formatSize(bytes: number): string {
       : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** 未检出分支中文件的只读视图。A read-only view of a file in a branch that is not checked out. */
+/** 仓库引用中的只读文件视图。A read-only file view at a repository ref. */
 function RepositoryFile({
   api,
   project,
@@ -51,6 +54,14 @@ function RepositoryFile({
     };
   }, [api, project.id, file]);
 
+  const content = blob?.content?.replace(/\r?\n$/u, "") ?? "";
+  const lines = file && blob && !blob.isBinary && !blob.tooLarge ? content.split(/\r?\n/u) : [];
+  const highlighted = useMemo(
+    () =>
+      file && blob && !blob.isBinary && !blob.tooLarge ? highlightLines(content, file.path) : null,
+    [blob, content, file?.path],
+  );
+
   if (!file)
     return (
       <main className="centered">
@@ -58,23 +69,27 @@ function RepositoryFile({
       </main>
     );
 
-  const lines = blob?.content?.replace(/\r?\n$/u, "").split(/\r?\n/u) ?? [];
+  const pathParts = file.path.split("/");
+  const fileName = pathParts.at(-1) ?? file.path;
+  const directory = pathParts.slice(0, -1).join("/");
+  const commitRef = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(file.ref);
   return (
     <main className="file">
       <header className="file-head">
         <div className="file-title">
-          <strong title={file.path}>{file.path.split("/").at(-1)}</strong>
+          <strong title={file.path}>{fileName}</strong>
           <span className="file-path">
-            {file.repository}/{file.path}
+            {directory ? `${file.repository}/${directory}` : file.repository}
           </span>
         </div>
         <div className="actions">
-          <span className="badge">
-            <GitBranch size={12} /> {file.branch}
-          </span>
-          <span className="badge muted">
+          <RefChip kind={commitRef ? "commit" : "local"}>
+            {commitRef ? file.ref.slice(0, 7) : file.ref}
+          </RefChip>
+          <Badge tone="outline">
             <Eye size={12} /> Read-only
-          </span>
+          </Badge>
+          {blob && <Badge>{formatSize(blob.size)}</Badge>}
         </div>
       </header>
       {error ? (
@@ -88,17 +103,29 @@ function RepositoryFile({
       ) : blob.tooLarge ? (
         <p className="hint">This file is too large to show ({formatSize(blob.size)}).</p>
       ) : (
-        <div className="code" role="region" aria-label={`${file.path} at ${file.branch}`}>
-          <table>
-            <tbody>
-              {lines.map((line, index) => (
-                <tr key={index}>
-                  <td className="line-number">{index + 1}</td>
-                  <td className="line">{line || " "}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="code" role="region" aria-label={`${file.path} at ${file.ref}`}>
+          <VirtualList
+            items={lines}
+            getItemKey={(_, index) => index}
+            estimateSize={22}
+            label="File contents"
+            className="file-lines"
+            renderItem={(line, index) => (
+              <div className="file-line" data-line-number={index + 1}>
+                <span className="line-number" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <code className="line">
+                  {highlighted
+                    ? toJsxRuntime(
+                        { type: "root", children: highlighted[index] ?? [] },
+                        { Fragment, jsx: jsx as Jsx, jsxs: jsxs as Jsx },
+                      )
+                    : line || " "}
+                </code>
+              </div>
+            )}
+          />
         </div>
       )}
     </main>

@@ -62,6 +62,12 @@ public class ProjectConversationTurn
 
     public string? ErrorCode { get; set; }
 
+    /// <summary>
+    /// 受理时创建的 Turn 根 span 的 W3C traceparent；没有追踪监听器时为空。Segment 与 turn.finish 以它为父 span。
+    /// The W3C traceparent of the turn's root span created at acceptance; null without a tracing listener. Segments and turn.finish use it as their parent.
+    /// </summary>
+    public string? TraceParent { get; set; }
+
     public ProjectConversationTurnExtra Extra { get; set; } = new();
 
     [JsonIgnore]

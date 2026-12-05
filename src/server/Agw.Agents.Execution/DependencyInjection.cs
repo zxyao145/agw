@@ -1,7 +1,6 @@
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
-using Agw.Agents.Execution.Agentflows.Observability;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agentflows.Workflows;
@@ -16,20 +15,25 @@ using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Commands;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Inbound.Facades;
 using Agw.Agents.Execution.Inbound.SignalR;
 using Agw.Agents.Execution.Messaging.Durable;
+using Agw.Agents.Execution.Outbound;
+using Agw.Agents.Execution.Outbound.SignalR;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Execution.Summaries;
 using Agw.Agents.Execution.Turns;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 
@@ -43,9 +47,15 @@ public static class DependencyInjection
     public sealed record RegistrationOptions(
         bool AddExecutionTransport = true,
         bool AddDistributedWorker = true,
-        bool AddTraceCollector = true,
         bool AddRuntime = true
     );
+
+    public static IServiceCollection AddDatabaseExecutionTraceCollection(this IServiceCollection services)
+    {
+        services.AddMetrics();
+        services.TryAddSingleton(TimeProvider.System);
+        return services.AddHostedService<ExecutionTraceActivityCollector>();
+    }
 
     public static IServiceCollection AddExtensionCapabilities(this IServiceCollection services)
     {
@@ -78,6 +88,12 @@ public static class DependencyInjection
         var runtimeOptions = Options.Create(executionOptions);
         services.AddSingleton(runtimeOptions);
         services.AddSingleton<IOptions<ExecutionProviderOptions>>(runtimeOptions);
+        services.AddSingleton(
+            Options.Create(
+                configuration.GetSection(AgwTelemetryOptions.SectionName).Get<AgwTelemetryOptions>()
+                    ?? new AgwTelemetryOptions()
+            )
+        );
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<ICodexImagePathReader, CodexImagePathReader>();
         services.AddSingleton<IAgentExecutionContextAccessor, AgentExecutionContextAccessor>();
@@ -122,6 +138,9 @@ public static class DependencyInjection
                 services.AddScoped<InProcessExecutionCoordinatorFactory>();
         }
         services.AddSingleton<TurnBroadcastRegistry>();
+        services.AddSingleton<InProcessTurnRegistry>();
+        if (executionOptions.Provider == ExecutionProvider.InProcess)
+            services.AddSingleton<ITurnOutputSource, InProcessTurnOutputSource>();
         services.AddScoped(provider =>
             ActivatorUtilities.CreateInstance<TurnAcceptanceService>(
                 provider,
@@ -143,6 +162,14 @@ public static class DependencyInjection
             services.AddScoped<IAgentTurnSummaryService, AgentTurnSummaryService>();
             if (registrationOptions.AddExecutionTransport)
             {
+                services.AddSingleton<IConversationGroupFactory, SignalRConversationGroupFactory>();
+                services.AddSingleton(provider => new ConversationBroadcastRegistry(
+                    provider.GetRequiredService<IServiceScopeFactory>(),
+                    provider.GetRequiredService<IConversationGroupFactory>(),
+                    provider.GetRequiredService<ITurnOutputSource>(),
+                    provider.GetRequiredService<ILoggerFactory>(),
+                    waitForDiscovery: executionOptions.Provider == ExecutionProvider.Distributed
+                ));
                 services.AddExecutionCommands();
                 services.AddScoped<ExecutionCommandDispatcher>();
                 services.AddScoped<ExecutionConnectionContextFactory>();
@@ -154,14 +181,6 @@ public static class DependencyInjection
                 serviceProvider.GetRequiredService<HumanInteractionContextAccessor>()
             );
             services.AddSingleton<AgentTelemetryMiddleware>();
-            services.AddSingleton<IAgentflowNodeExecutionTraceStore, AgentflowNodeExecutionTraceStore>();
-            if (registrationOptions.AddTraceCollector)
-            {
-                services.AddSingleton<AgentflowNodeExecutionTraceCollector>();
-                services.AddHostedService(serviceProvider =>
-                    serviceProvider.GetRequiredService<AgentflowNodeExecutionTraceCollector>()
-                );
-            }
         }
 
         if (executionOptions.Provider == ExecutionProvider.Distributed)
@@ -173,6 +192,9 @@ public static class DependencyInjection
             services.AddSingleton<DurableExecutionEventLog>();
             AddEventProjection(services, executionOptions);
             services.AddSingleton<DurableExecutionCoordinator>();
+            services.AddSingleton<ITurnOutputSource, DurableTurnOutputSource>();
+            if (registrationOptions.AddRuntime && registrationOptions.AddExecutionTransport)
+                services.AddHostedService<ConversationTurnDiscoveryService>();
             if (registrationOptions.AddRuntime && registrationOptions.AddDistributedWorker)
             {
                 services.AddSingleton<DurableSegmentScheduler>();

@@ -20,6 +20,7 @@ public class ProjectConversationTurnConfiguration : IEntityTypeConfiguration<Pro
             .HasMaxLength(16)
             .IsRequired();
         builder.Property(e => e.ErrorCode).HasMaxLength(64);
+        builder.Property(e => e.TraceParent).HasMaxLength(55);
         builder
             .Property(e => e.Extra)
             .HasConversion(ExtraJson.Converter<ProjectConversationTurnExtra>())

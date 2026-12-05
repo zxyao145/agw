@@ -75,7 +75,9 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
         Action interruptAction,
         Func<CancellationToken, Task> executeAsync,
         Func<InteractionResponse, CancellationToken, ValueTask<bool>>? submitHumanResponseAsync = null,
-        SteerInbox? steers = null
+        SteerInbox? steers = null,
+        Func<IReadOnlyList<string>>? getPendingInteractionIds = null,
+        InProcessTurnTarget? target = null
     )
     {
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -86,7 +88,8 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
             interruptAction,
             submitHumanResponseAsync,
             steers,
-            scope.Context.TurnId
+            scope.Context.TurnId,
+            getPendingInteractionIds
         );
         if (!TryStartTurn(activeTurn))
         {
@@ -96,6 +99,7 @@ internal sealed class InProcessTurnHost : IAsyncDisposable
             return null;
         }
 
+        target?.Bind(activeTurn);
         start.SetResult();
         return activeTurn;
     }

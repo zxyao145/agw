@@ -28,7 +28,7 @@
 | Agentflow 检查点 occurrence | 落库；恢复还要求当前 Runtime 持有该 occurrence | 落库；可在新 Worker 重建恢复上下文 |
 | 当前 turn、取消信号 | 进程内对象 | 当前分段仍在内存执行，执行事实另存数据库 |
 | 人工交互等待 | `InProcessInteractionSession` 在内存中等待 | pending / response 与状态持久化，等待期间释放 Worker 执行资源 |
-| 客户端断线 | 普通运行中的 turn 继续，输出被丢弃；等待 HumanGate 时中断 | 停止当前订阅，后台 execution 继续 |
+| 客户端断线 | 退出对话订阅，Turn 继续运行或等待回答，消息保存在内存缓冲 | 退出对话订阅，后台 execution 继续 |
 | 服务进程退出 | 已提交数据保留，当前 turn 和人工等待失效 | 未完成 execution 可由 Worker 按持久边界继续或重试 |
 | 输出重连回放 | 通过历史读取已提交消息；没有这套 durable cursor 回放 | PostgreSQL 或 Redis 事件流按 cursor 回放 |
 
@@ -329,6 +329,7 @@ Manifest、checkpoint、pending、response 和错误使用实体上的 `[Encrypt
 
 事件实现位于 [`Messaging/Durable`](../Messaging/Durable/)，默认使用 PostgreSQL 的 `execution_stream_entry` 表，也可配置 Redis Stream。
 
+- `execution_stream_entry.message_type` 明文保存消息类型，未指定类型时为空值。索引 `(turn_id, message_type, turn_sequence)` 用于恢复节点状态时读取 `agw-turn-start` 和 `agentflow-node-status`。消息载荷仍然加密保存。
 - 默认按 250 毫秒或 100 条普通事件批量提交，达到任一条件即刷新；写入间隔设为 0 时逐次写入。
 - 同一消息相邻的流式文本增量在同一批次内合并成一条事件，合并规则与客户端的追加规则一致。批次第一次提交后载荷固定，重试沿用原事件 ID 与载荷。
 - 事件序号用一条 `UPDATE ... RETURNING` 在锁定执行行的事务中预留。
@@ -413,7 +414,7 @@ Redis 是事件回放的可选实现，启用后仍需要 PostgreSQL 状态库�
 
 ### 9.1 通过 SignalR 执行和恢复订阅
 
-客户端连接 `/api/hubs/exec`，通过 `GetExecutionProvider()` 获取恢复能力，通过 `DispatchCommand` 发送命令，并通过 `ReceiveMessage` 接收输出。命令契约与序列化注册位于 [`Commands`](../Commands/)。
+客户端连接 `/api/hubs/exec`，通过 `DispatchCommand` 配置对话和执行命令，通过 `SubscribeConversation` 订阅对话，并通过 `ReceiveMessage` 接收输出。命令类型与序列化注册位于 [`Commands`](../Commands/)。
 
 | 步骤 | 命令 / 操作 | 关键要求 |
 | --- | --- | --- |
@@ -421,10 +422,10 @@ Redis 是事件回放的可选实现，启用后仍需要 PostgreSQL 状态库�
 | 2 | `ExecCommand` | 指定 Agent / Agentflow、会话和输入；Distributed 使用稳定 `turnId` 且 `stream=true` |
 | 3 | 保存收到的消息与 cursor | cursor 仅表示事件消费位置，不是执行状态或检查点 ID |
 | 4 | `HumanResponseCommand` | 携带 `turnId` 和类型化 `response`（`kind`、`interactionId`、决定或用户输入） |
-| 5 | 重连后重发设置，再发送 `SubscribeTurnCommand` | 使用原 turnId 和最后 cursor，附着已有 Turn；不创建新 Turn |
+| 5 | 重连后重发设置，再调用 `SubscribeConversation` | 使用会话内存中的 turnId 和 cursor 继续接收消息 |
 | 6 | `InterruptCommand` | 明确中断指定 execution；断开连接只会结束 Distributed 的当前订阅 |
 
-为同一次启动重试保留相同 turnId 和输入标识，避免网络重试创建多个 Turn。Turn 已登记后需要的是重新订阅时，应使用 `SubscribeTurnCommand`。
+同一次启动重试沿用 turnId 和输入标识。新建会话使用 `SubscribeConversation` 从活动 Turn 的第一条消息开始回放。
 
 `SettingCommand.Resume` 是服务端内部属性，带 `[JsonIgnore]`，不能通过发送同名 JSON 字段控制恢复。人工回答必须来自响应命令，模型生成的 Tool 参数不能冒充用户回答。
 

@@ -89,6 +89,11 @@ public static class ErrorCodes
         "Event transport is unavailable.",
         HttpStatusCode.ServiceUnavailable
     );
+    public static readonly ErrorCode ExecutionTraceUnavailable = new(
+        503_0005,
+        "The execution trace is unavailable.",
+        HttpStatusCode.ServiceUnavailable
+    );
     public static readonly ErrorCode BackgroundToolPolicyUnsupported = new(
         400_0078,
         "Execution target does not support the requested tool policy.",
@@ -462,6 +467,16 @@ public static class ErrorCodes
         "The Agentflow definition has problems.",
         HttpStatusCode.BadRequest
     );
+    public static readonly ErrorCode SkillSourceDigestInvalid = new(
+        400_0081,
+        "Skill source digest must be \"sha256:\" followed by 64 lowercase hexadecimal characters.",
+        HttpStatusCode.BadRequest
+    );
+    public static readonly ErrorCode SkillSourceDigestRequiresArchive = new(
+        400_0082,
+        "A skill source digest requires an uploaded archive.",
+        HttpStatusCode.BadRequest
+    );
 
     public static readonly ErrorCode GitHubOAuthTokenNotFound = new(
         401_0001,
@@ -699,7 +714,7 @@ public static class ErrorCodes
     );
     public static readonly ErrorCode RepositoryMergeConflict = new(
         409_0026,
-        "The merge has conflicts. Merge the default branch into the feature branch and resolve them first.",
+        "The changes conflict. Nothing was changed.",
         HttpStatusCode.Conflict
     );
     public static readonly ErrorCode SteerNoActiveTurn = new(
@@ -921,6 +936,11 @@ public static class ErrorCodes
     public static readonly ErrorCode A2AUnsupportedOperation = new(
         501_0007,
         "A2A operation is not supported.",
+        HttpStatusCode.NotImplemented
+    );
+    public static readonly ErrorCode GitVersionUnsupported = new(
+        501_0008,
+        "Git 2.40 or later is required on the Server for this operation.",
         HttpStatusCode.NotImplemented
     );
 

@@ -101,25 +101,38 @@ export function createExtensionApi(
     sessionId: string,
     conversationId: string,
     readOnly: boolean,
-  ): ExecutionSessionApi => ({
-    conversationId,
-    readOnly,
-    send: (input) => call("execution.send", { sessionId, ...input }),
-    interrupt: () => call("execution.interrupt", { sessionId }),
-    respond: (response) => call("execution.respond", { sessionId, response }),
-    setPermissionMode: (mode) => call("execution.setPermissionMode", { sessionId, mode }),
-    onMessage: (listener) =>
-      subscribe(router, "execution.message", (data) => {
-        const event = data as { sessionId: string; message: ExecutionMessage };
-        if (event.sessionId === sessionId) listener(event.message);
-      }),
-    onClose: (listener) =>
-      subscribe(router, "execution.closed", (data) => {
-        const event = data as { sessionId: string; reason: ExecutionCloseReason };
-        if (event.sessionId === sessionId) listener(event.reason);
-      }),
-    dispose: () => call("execution.dispose", { sessionId }),
-  });
+  ): ExecutionSessionApi => {
+    let listening = false;
+    return {
+      conversationId,
+      readOnly,
+      send: (input) => call("execution.send", { sessionId, ...input }),
+      interrupt: () => call("execution.interrupt", { sessionId }),
+      respond: (response) => call("execution.respond", { sessionId, response }),
+      setPermissionMode: (mode) => call("execution.setPermissionMode", { sessionId, mode }),
+      onMessage: (listener) => {
+        const subscription = subscribe(router, "execution.message", (data) => {
+          const event = data as { sessionId: string; message: ExecutionMessage };
+          if (event.sessionId === sessionId) listener(event.message);
+        });
+        if (!listening) {
+          listening = true;
+          void call("execution.listen", { sessionId }).catch((error) => {
+            const message = error instanceof Error ? error.message : String(error);
+            console.error(message);
+            void endpoint.request("log.error", { message, stack: null }).catch(() => undefined);
+          });
+        }
+        return subscription;
+      },
+      onClose: (listener) =>
+        subscribe(router, "execution.closed", (data) => {
+          const event = data as { sessionId: string; reason: ExecutionCloseReason };
+          if (event.sessionId === sessionId) listener(event.reason);
+        }),
+      dispose: () => call("execution.dispose", { sessionId }),
+    };
+  };
 
   const api: ExtensionApi = {
     manifest: welcome.manifest,
@@ -244,9 +257,17 @@ export function createExtensionApi(
       createFeature: (input) => call("repositories.feature", input),
       deleteFeature: (input) => call("repositories.delete-feature", input),
       switchBranch: (input) => call("repositories.switch", input),
+      fetch: (input, options) => call("repositories.fetch", input, options?.signal),
+      createBranch: (input) => call("repositories.create-branch", input),
       merge: (input) => call("repositories.merge", input),
-      sync: (input) => call("repositories.sync", input),
+      rebase: (input) => call("repositories.rebase", input),
+      cherryPick: (input) => call("repositories.cherry-pick", input),
       restoreDefaultBranch: (input) => call("repositories.restore", input),
+      branches: (input) => call("repositories.branches", input),
+      log: (input) => call("repositories.log", input),
+      commit: (input) => call("repositories.commit", input),
+      commitDiff: (input) => call("repositories.commit-diff", input),
+      compare: (input) => call("repositories.compare", input),
       tree: (input) => call("repositories.tree", input),
       changes: (input) => call("repositories.changes", input),
       blob: (input) => call("repositories.blob", input),

@@ -45,7 +45,10 @@ public partial class AgentflowTurnExecutorTests
         services.AddAgents(configuration);
         services.AddAgentExecution(
             configuration,
-            new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(false, false, false)
+            new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
+                AddExecutionTransport: false,
+                AddDistributedWorker: false
+            )
         );
         services.AddSingleton<IApplicationLock, InMemoryApplicationLock>();
         services.AddSingleton<Agw.Projects.Contracts.History.IConversationHistoryStore>(
@@ -100,7 +103,7 @@ public partial class AgentflowTurnExecutorTests
     }
 
     [Fact]
-    public void TurnExecutorConstructor_DependsOnlyOnRuntimeFactoryCheckpointsAndHistory()
+    public void TurnExecutorConstructor_DependsOnlyOnRuntimeFactoryCheckpointsHistoryAndTelemetryOptions()
     {
         var types = Assert
             .Single(typeof(AgentflowTurnExecutor).GetConstructors())
@@ -108,9 +111,13 @@ public partial class AgentflowTurnExecutorTests
             .Select(parameter => parameter.ParameterType)
             .ToHashSet();
 
-        Assert.Equal(4, types.Count);
+        Assert.Equal(5, types.Count);
         Assert.Contains(typeof(AgentflowRuntimeFactory), types);
         Assert.Contains(typeof(AgentflowCheckpointSupport), types);
+        Assert.Contains(
+            typeof(Microsoft.Extensions.Options.IOptions<Agw.Shared.Diagnostics.AgwTelemetryOptions>),
+            types
+        );
         Assert.Contains(typeof(Microsoft.Extensions.Logging.ILogger<AgentflowTurnExecutor>), types);
         Assert.Contains(typeof(Agw.Projects.Contracts.History.IConversationHistoryStore), types);
     }

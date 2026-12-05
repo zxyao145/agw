@@ -39,7 +39,6 @@ import {
   getComposerPlaceholder,
   getSendOptionLabel,
   getSubmitButtonLabel,
-  getSubmitShortcutHint,
   PRIMARY_SUBMIT_SHORTCUT,
   resolveComposerKey,
   resolveComposerSubmit,
@@ -176,7 +175,6 @@ function UserInputRoot({
     }
     onSend();
   };
-  const shortcutHint = submitState ? getSubmitShortcutHint(submitState) : null;
   // 输入框为空时才显示占位文字，这时按钮是停止，所以占位文字跟随执行中的主方式而不是按钮状态。
   // The placeholder shows only while the input is empty, when the button is Stop, so it follows the running turn's primary mode and not the button state.
   const effectivePlaceholder =
@@ -263,7 +261,7 @@ function UserInputRoot({
           {/* Action button - comment mode or regular send */}
           <div className="absolute left-2 right-2 bottom-2 h-7 flex justify-between">
             <div className="flex min-w-0 items-center">{bottomLeft}</div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1">
               {expandButton}
               {submitState && submitState.action === "split" ? (
                 <SplitSendButton
@@ -285,7 +283,7 @@ function UserInputRoot({
                   {isStopAction && sender.length > 0 ? (
                     <>{sender}</>
                   ) : (
-                    <ArrowUp className="size-5" />
+                    <ArrowUp className="size-4" />
                   )}
                 </Button>
               )}
@@ -294,12 +292,8 @@ function UserInputRoot({
         </div>
       </div>
       {/* Helper text */}
-      {help.length > 0 || shortcutHint || submitState?.fallbackNote ? (
-        <div className="grid shrink-0 text-xs text-muted-foreground mt-2">
-          {help}
-          {shortcutHint ? <p>{shortcutHint}</p> : null}
-          {submitState?.fallbackNote ? <p role="status">{submitState.fallbackNote}</p> : null}
-        </div>
+      {help.length > 0 ? (
+        <div className="grid shrink-0 text-xs text-muted-foreground mt-2">{help}</div>
       ) : null}
     </div>
   );

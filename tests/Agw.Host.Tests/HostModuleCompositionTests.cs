@@ -27,6 +27,7 @@ using Agw.Shared.Runtime;
 using Agw.Skills;
 using Agw.Tests;
 using Agw.Tools;
+using Agw.Tools.ToolBlocks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Routing;
@@ -58,7 +59,6 @@ public sealed class HostModuleCompositionTests
             new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                 AddExecutionTransport: false,
                 AddDistributedWorker: false,
-                AddTraceCollector: false,
                 AddRuntime: false
             )
         );
@@ -113,17 +113,14 @@ public sealed class HostModuleCompositionTests
             configuration,
             new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                 AddExecutionTransport: false,
-                AddDistributedWorker: false,
-                AddTraceCollector: false
+                AddDistributedWorker: false
             )
         );
 
         Assert.DoesNotContain(
             services.Where(descriptor => descriptor.ServiceType == typeof(IHostedService)),
             descriptor =>
-                descriptor.ImplementationType?.Name
-                    is "DistributedExecutionWorker"
-                        or "AgentflowNodeExecutionTraceCollector"
+                descriptor.ImplementationType?.Name is "DistributedExecutionWorker" or "ExecutionTraceActivityCollector"
         );
         Assert.DoesNotContain(services, descriptor => descriptor.ServiceType.Name == "ExecutionConnectionRegistry");
     }
@@ -206,6 +203,17 @@ public sealed class HostModuleCompositionTests
         {
             Directory.Delete(dataPaths.Root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task StartupDiscovery_ToolsAssembly_RegistersBuiltInToolKinds()
+    {
+        await using var host = await ModuleCompositionTestHost.CreateAsync();
+        var registry = host.Services.GetRequiredService<ToolRegistryService>();
+
+        Assert.True(registry.ToolExists("diff"));
+        Assert.True(registry.ToolExists("web_search"));
+        Assert.NotNull(registry.GetTool(ToolBlockNames.Todo));
     }
 
     [Fact]

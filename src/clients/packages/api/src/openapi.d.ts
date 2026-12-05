@@ -3708,6 +3708,80 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/files/resolve-link": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          path: string;
+          absolute?: boolean;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfFileLinkLocationResponse"];
+            "application/json": components["schemas"]["ApiResultOfFileLinkLocationResponse"];
+            "text/json": components["schemas"]["ApiResultOfFileLinkLocationResponse"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Forbidden */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/files/list": {
     parameters: {
       query?: never;
@@ -4854,7 +4928,7 @@ export interface paths {
         query: {
           projectId: string;
           repository: string;
-          branch: string;
+          ref: string;
           path?: string;
         };
         header?: never;
@@ -5003,7 +5077,7 @@ export interface paths {
         query: {
           projectId: string;
           repository: string;
-          branch: string;
+          ref: string;
           path: string;
         };
         header?: never;
@@ -5399,9 +5473,9 @@ export interface paths {
       };
       requestBody: {
         content: {
-          "application/json": components["schemas"]["WorktreeRequest"];
-          "text/json": components["schemas"]["WorktreeRequest"];
-          "application/*+json": components["schemas"]["WorktreeRequest"];
+          "application/json": components["schemas"]["MergeBranchRequest"];
+          "text/json": components["schemas"]["MergeBranchRequest"];
+          "application/*+json": components["schemas"]["MergeBranchRequest"];
         };
       };
       responses: {
@@ -5411,9 +5485,9 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            "text/plain": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
-            "application/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
-            "text/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+            "text/plain": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
           };
         };
         /** @description Bad Request */
@@ -5449,84 +5523,8 @@ export interface paths {
             "text/json": components["schemas"]["ApiResult"];
           };
         };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/files/repositories/sync": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          "application/json": components["schemas"]["SyncRepositoryRequest"];
-          "text/json": components["schemas"]["SyncRepositoryRequest"];
-          "application/*+json": components["schemas"]["SyncRepositoryRequest"];
-        };
-      };
-      responses: {
-        /** @description OK */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
-            "application/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
-            "text/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
-          };
-        };
-        /** @description Bad Request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": components["schemas"]["ApiResult"];
-            "application/json": components["schemas"]["ApiResult"];
-            "text/json": components["schemas"]["ApiResult"];
-          };
-        };
-        /** @description Not Found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": components["schemas"]["ApiResult"];
-            "application/json": components["schemas"]["ApiResult"];
-            "text/json": components["schemas"]["ApiResult"];
-          };
-        };
-        /** @description Conflict */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": components["schemas"]["ApiResult"];
-            "application/json": components["schemas"]["ApiResult"];
-            "text/json": components["schemas"]["ApiResult"];
-          };
-        };
-        /** @description Bad Gateway */
-        502: {
+        /** @description Not Implemented */
+        501: {
           headers: {
             [name: string]: unknown;
           };
@@ -5614,6 +5612,717 @@ export interface paths {
         };
       };
     };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/fetch": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["FetchRepositoryRequest"];
+          "text/json": components["schemas"]["FetchRepositoryRequest"];
+          "application/*+json": components["schemas"]["FetchRepositoryRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryBranchList"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryBranchList"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryBranchList"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Bad Gateway */
+        502: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/create-branch": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["CreateBranchRequest"];
+          "text/json": components["schemas"]["CreateBranchRequest"];
+          "application/*+json": components["schemas"]["CreateBranchRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryBranchList"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryBranchList"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryBranchList"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/rebase": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["RebaseBranchRequest"];
+          "text/json": components["schemas"]["RebaseBranchRequest"];
+          "application/*+json": components["schemas"]["RebaseBranchRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Implemented */
+        501: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/cherry-pick": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["CherryPickRequest"];
+          "text/json": components["schemas"]["CherryPickRequest"];
+          "application/*+json": components["schemas"]["CherryPickRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryBranchUpdate"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Implemented */
+        501: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/branches": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          repository: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryBranchList"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryBranchList"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryBranchList"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/log": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          repository: string;
+          ref: string;
+          skip?: number;
+          limit?: number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryLog"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryLog"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryLog"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/commit": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          repository: string;
+          commit: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryCommitDetail"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryCommitDetail"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryCommitDetail"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/commit-diff": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          repository: string;
+          commit: string;
+          path: string;
+          oldPath?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryFileDiff"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryFileDiff"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryFileDiff"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/compare": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          repository: string;
+          left: string;
+          right: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryCompare"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryCompare"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryCompare"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -6237,6 +6946,131 @@ export interface paths {
             "text/plain": components["schemas"]["ApiResultOfConversationActivityResponse"];
             "application/json": components["schemas"]["ApiResultOfConversationActivityResponse"];
             "text/json": components["schemas"]["ApiResultOfConversationActivityResponse"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/execution-traces": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          projectId?: string;
+          conversationId?: string;
+          targetType?: string;
+          agentflowId?: string;
+          fromUtc?: string;
+          toUtc?: string;
+          pageIndex?: number;
+          pageSize?: number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfPagedResultOfExecutionTraceSummary"];
+            "application/json": components["schemas"]["ApiResultOfPagedResultOfExecutionTraceSummary"];
+            "text/json": components["schemas"]["ApiResultOfPagedResultOfExecutionTraceSummary"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/execution-traces/detail": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          turnId?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfExecutionTraceDetail"];
+            "application/json": components["schemas"]["ApiResultOfExecutionTraceDetail"];
+            "text/json": components["schemas"]["ApiResultOfExecutionTraceDetail"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/execution-traces/node": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          turnId?: string;
+          detailKey: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfExecutionTraceNodeDetail"];
+            "application/json": components["schemas"]["ApiResultOfExecutionTraceNodeDetail"];
+            "text/json": components["schemas"]["ApiResultOfExecutionTraceNodeDetail"];
           };
         };
       };
@@ -7448,6 +8282,7 @@ export interface paths {
             Description?: string;
             Archive?: components["schemas"]["IFormFile"];
             RemoteUrl?: string;
+            SourceDigest?: string;
           };
         };
       };
@@ -7558,6 +8393,7 @@ export interface paths {
             Description?: string;
             Archive?: components["schemas"]["IFormFile"];
             RemoteUrl?: string;
+            SourceDigest?: string;
           };
         };
       };
@@ -7978,6 +8814,7 @@ export interface components {
        *     `null` means structured output is disabled.
        */
       responseSchema?: null | string;
+      reasoningEffort?: null | components["schemas"]["AgentReasoningEffort"];
       tools?: components["schemas"]["ToolValueObject"][];
       environmentVariables?: {
         [key: string]: string;
@@ -8032,6 +8869,7 @@ export interface components {
       externalAgentKind?: null | components["schemas"]["EngineKind"];
       extra?: null | string;
       responseSchema?: null | string;
+      reasoningEffort?: null | components["schemas"]["AgentReasoningEffort"];
       a2aEndpoint?: null | components["schemas"]["A2AEndpointRequest"];
     };
     AgentEnabledUpdateRequest: {
@@ -8390,6 +9228,8 @@ export interface components {
       /** Format: uuid */
       mcpToolServerId: string;
     };
+    /** @enum {unknown} */
+    AgentReasoningEffort: "none" | "low" | "medium" | "high" | "extraHigh";
     AgentResponse: {
       /** Format: uuid */
       id: string;
@@ -8421,6 +9261,7 @@ export interface components {
       updateBy: null | string;
       resultFormat: components["schemas"]["ResultFormat"];
       responseSchema?: null | string;
+      reasoningEffort?: null | components["schemas"]["AgentReasoningEffort"];
       a2aEndpoint?: null | components["schemas"]["A2AEndpointDto"];
     };
     /** @description Agent Runtime Type */
@@ -8477,6 +9318,7 @@ export interface components {
       /** Format: uuid */
       summaryModelProviderId?: null | string;
       responseSchema?: null | string;
+      reasoningEffort?: null | components["schemas"]["AgentReasoningEffort"];
       a2aEndpoint?: null | components["schemas"]["A2AEndpointRequest"];
     };
     AgwAiModel: {
@@ -8825,6 +9667,20 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfExecutionTraceDetail: {
+      data?: null | components["schemas"]["ExecutionTraceDetail"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfExecutionTraceNodeDetail: {
+      data?: null | components["schemas"]["ExecutionTraceNodeDetail"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfExtensionCatalog: {
       data?: null | components["schemas"]["ExtensionCatalog"];
       /** Format: int32 */
@@ -8862,6 +9718,13 @@ export interface components {
     };
     ApiResultOfFileItem: {
       data?: null | components["schemas"]["FileItem"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfFileLinkLocationResponse: {
+      data?: null | components["schemas"]["FileLinkLocationResponse"];
       /** Format: int32 */
       code: number;
       title: string;
@@ -9070,6 +9933,13 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfPagedResultOfExecutionTraceSummary: {
+      data?: null | components["schemas"]["PagedResultOfExecutionTraceSummary"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfPagedResultOfMcpServer: {
       data?: null | components["schemas"]["PagedResultOfMcpServer"];
       /** Format: int32 */
@@ -9189,8 +10059,50 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfRepositoryBranchList: {
+      data?: null | components["schemas"]["RepositoryBranchList"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfRepositoryBranchUpdate: {
+      data?: null | components["schemas"]["RepositoryBranchUpdate"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     "ApiResultOfRepositoryChange[]": {
       data?: null | components["schemas"]["RepositoryChange"][];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfRepositoryCommitDetail: {
+      data?: null | components["schemas"]["RepositoryCommitDetail"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfRepositoryCompare: {
+      data?: null | components["schemas"]["RepositoryCompare"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfRepositoryFileDiff: {
+      data?: null | components["schemas"]["RepositoryFileDiff"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfRepositoryLog: {
+      data?: null | components["schemas"]["RepositoryLog"];
       /** Format: int32 */
       code: number;
       title: string;
@@ -9287,6 +10199,13 @@ export interface components {
     ChangePasswordRequest: {
       currentPassword: null | string;
       newPassword: string;
+    };
+    CherryPickRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      target: string;
+      commits: string[];
     };
     CloneRepositoryRequest: {
       /** Format: uuid */
@@ -9461,6 +10380,13 @@ export interface components {
       inputMessageId: string;
       inputSummary: string;
     };
+    CreateBranchRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      name: string;
+      startPoint: string;
+    };
     CreateFeatureRequest: {
       /** Format: uuid */
       projectId: string;
@@ -9514,6 +10440,8 @@ export interface components {
       /** Format: uuid */
       projectId: string;
       feature: string;
+      /** @description 丢弃 worktrees 中未提交的改动。Discards uncommitted changes in the worktrees. */
+      discardChanges: boolean;
     };
     DesktopExchangeRequest: {
       code: string;
@@ -9785,6 +10713,82 @@ export interface components {
       supportsNoTools: boolean;
       reason?: null | string;
     };
+    ExecutionTraceContent: {
+      recorded: boolean;
+      /** @default false */
+      truncated: boolean;
+      value?: null | string;
+    };
+    ExecutionTraceDetail: {
+      summary: components["schemas"]["ExecutionTraceSummary"];
+      traceDataState: string;
+      reason: null | string;
+      nodes: components["schemas"]["ExecutionTraceTreeNode"][];
+    };
+    ExecutionTraceModelInput: {
+      source: string;
+      systemInstructions: components["schemas"]["ExecutionTraceContent"];
+      systemMessages: components["schemas"]["ExecutionTraceContent"];
+      userMessages: components["schemas"]["ExecutionTraceContent"];
+    };
+    ExecutionTraceModelResponse: {
+      key: string;
+      inputKey: string;
+      input: components["schemas"]["ExecutionTraceModelInput"];
+      model: null | string;
+      response: components["schemas"]["ExecutionTraceContent"];
+    };
+    ExecutionTraceNodeDetail: {
+      node: components["schemas"]["ExecutionTraceTreeNode"];
+      modelResponses: components["schemas"]["ExecutionTraceModelResponse"][];
+      toolCalls: components["schemas"]["ExecutionTraceToolCall"][];
+      /** @default false */
+      truncated: boolean;
+    };
+    ExecutionTraceSummary: {
+      /** Format: uuid */
+      turnId: string;
+      traceId: string;
+      /** Format: uuid */
+      projectId: string;
+      /** Format: uuid */
+      conversationId: string;
+      targetType: string;
+      /** Format: uuid */
+      targetId: string;
+      targetName: null | string;
+      status: string;
+      /** Format: date-time */
+      startedAtUtc: string;
+      /** Format: date-time */
+      finishedAtUtc: null | string;
+    };
+    ExecutionTraceToolCall: {
+      key: string;
+      name: string;
+      status: string;
+      /** Format: double */
+      durationMs: null | number | string;
+      callId: null | string;
+      arguments: components["schemas"]["ExecutionTraceContent"];
+      response: components["schemas"]["ExecutionTraceContent"];
+      outcome?: null | string;
+      errorCode?: null | string;
+      errorDescription?: null | string;
+    };
+    ExecutionTraceTreeNode: {
+      key: string;
+      parentKey: null | string;
+      kind: string;
+      label: string;
+      detailKey?: null | string;
+      status?: null | string;
+      /** Format: date-time */
+      startedAtUtc?: null | string;
+      /** Format: double */
+      durationMs?: null | number | string;
+      aliases?: null | string[];
+    };
     ExtensionCatalog: {
       serverId: string;
       /** Format: int64 */
@@ -9823,6 +10827,7 @@ export interface components {
       id: string;
       name: string;
       displayName: string;
+      author?: null | string;
       targets: components["schemas"]["ExtensionTarget"];
       currentVersion?: null | string;
       isEnabled: boolean;
@@ -9860,6 +10865,12 @@ export interface components {
       behind: number;
       error?: null | string;
     };
+    FetchRepositoryRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      proxyUrl?: null | string;
+    };
     /**
      * @description 文件在 diff 范围内的改动：unified diff 文字与两侧全文。
      *     A file's change in a diff scope: the unified diff text and the full text of both sides.
@@ -9895,6 +10906,11 @@ export interface components {
       gitStatus?: null | string;
       gitStagedStatus?: null | string;
       gitUnstagedStatus?: null | string;
+    };
+    FileLinkLocationResponse: {
+      /** Format: uuid */
+      directoryId: null | string;
+      path: string;
     };
     FileListResponse: {
       items?: components["schemas"]["FileItem"][];
@@ -10114,6 +11130,15 @@ export interface components {
       command?: null | string;
       arguments?: string[];
       endpoint?: null | string;
+    };
+    MergeBranchRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      target: string;
+      source: string;
+      fastForward: components["schemas"]["RepositoryFastForward"];
+      message?: null | string;
     };
     ModelCreateRequest: {
       name: string;
@@ -10433,6 +11458,15 @@ export interface components {
     };
     PagedResultOfEventSubscriptionResponse: {
       items: components["schemas"]["EventSubscriptionResponse"][];
+      /** Format: int64 */
+      total: number | string;
+      /** Format: int32 */
+      pageIndex: number;
+      /** Format: int32 */
+      pageSize: number;
+    };
+    PagedResultOfExecutionTraceSummary: {
+      items: components["schemas"]["ExecutionTraceSummary"][];
       /** Format: int64 */
       total: number | string;
       /** Format: int32 */
@@ -10847,8 +11881,15 @@ export interface components {
       version: null | number | string;
       items: components["schemas"]["QuickPromptItem"][];
     };
+    RebaseBranchRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      target: string;
+      upstream: string;
+    };
     /**
-     * @description 分支中文件的已提交内容；二进制或超过大小上限时 string? RepositoryBlob.Content 为 null。A file's committed content in a branch;
+     * @description 引用中文件的已提交内容；二进制或超过大小上限时 string? RepositoryBlob.Content 为 null。A file's committed content at a reference;
      *     string? RepositoryBlob.Content is null for binary files or above the size limit.
      */
     RepositoryBlob: {
@@ -10858,6 +11899,35 @@ export interface components {
       isBinary: boolean;
       tooLarge: boolean;
     };
+    /** @description 一个本地分支或远程跟踪分支。A local or remote-tracking branch. */
+    RepositoryBranch: {
+      name: string;
+      head: string;
+      subject: string;
+      /** Format: date-time */
+      committedAt: string;
+      upstream?: null | string;
+      /** Format: int32 */
+      ahead?: null | number;
+      /** Format: int32 */
+      behind?: null | number;
+      upstreamGone: boolean;
+      checkout?: null | string;
+      checkedOutOutsideProject: boolean;
+    };
+    /** @description 仓库中的本地与远程跟踪分支。The local and remote-tracking branches in a repository. */
+    RepositoryBranchList: {
+      defaultBranch: string;
+      local: components["schemas"]["RepositoryBranch"][];
+      remote: components["schemas"]["RepositoryBranch"][];
+    };
+    /** @description 移动分支前后的提交与本次创建的提交。Commits before and after moving a branch, plus commits created by the operation. */
+    RepositoryBranchUpdate: {
+      branch: string;
+      before: string;
+      after: string;
+      created: string[];
+    };
     /**
      * @description 未提交的改动；string RepositoryChange.Status 为 modified、added、deleted、renamed、untracked 或 conflicted。An uncommitted
      *     change; string RepositoryChange.Status is modified, added, deleted, renamed, untracked or conflicted.
@@ -10866,9 +11936,119 @@ export interface components {
       path: string;
       status: string;
     };
+    /** @description Git 提交字段与引用标记。Git commit fields and reference decorations. */
+    RepositoryCommit: {
+      id: string;
+      parents: string[];
+      authorName: string;
+      authorEmail: string;
+      /** Format: date-time */
+      authoredAt: string;
+      committerName: string;
+      committerEmail: string;
+      /** Format: date-time */
+      committedAt: string;
+      subject: string;
+      refs: components["schemas"]["RepositoryRef"][];
+    };
+    /** @description 提交详情及相对第一个父提交的文件改动。Commit details and file changes against its first parent. */
+    RepositoryCommitDetail: {
+      commit: components["schemas"]["RepositoryCommit"];
+      message: string;
+      base?: null | string;
+      files: components["schemas"]["RepositoryCommitFile"][];
+      filesTruncated: boolean;
+    };
+    /** @description 提交中的文件路径、状态与行数统计。A commit file path, status, and line counts. */
+    RepositoryCommitFile: {
+      path: string;
+      oldPath?: null | string;
+      status: components["schemas"]["RepositoryCommitFileStatus"];
+      /** Format: int32 */
+      additions?: null | number;
+      /** Format: int32 */
+      deletions?: null | number;
+    };
     /**
-     * @description 分支的一层目录。string? RepositoryTree.Checkout 为检出该分支的目录（相对 Project 根目录），此时条目来自磁盘；为 null 时条目来自
-     *     提交。One directory level of a branch. string? RepositoryTree.Checkout is the directory where the branch is checked out
+     * @description 提交相对第一个父提交的一个文件改动。A file change against the commit's first parent.
+     * @enum {unknown}
+     */
+    RepositoryCommitFileStatus:
+      | "added"
+      | "modified"
+      | "deleted"
+      | "renamed"
+      | "copied"
+      | "typeChanged";
+    /** @description 两个引用之间的分支对比。A comparison between two references. */
+    RepositoryCompare: {
+      left: components["schemas"]["RepositoryCompareSide"];
+      right: components["schemas"]["RepositoryCompareSide"];
+      mergeBase: null | components["schemas"]["RepositoryMergeBase"];
+    };
+    /** @description 对比一侧相对共同历史的独有提交。Commits unique to one comparison side. */
+    RepositoryCompareCommit: {
+      id: string;
+      parents: string[];
+      authorName: string;
+      authorEmail: string;
+      /** Format: date-time */
+      authoredAt: string;
+      committerName: string;
+      committerEmail: string;
+      /** Format: date-time */
+      committedAt: string;
+      subject: string;
+      refs: components["schemas"]["RepositoryRef"][];
+      equivalent: boolean;
+    };
+    /** @description 分支对比的一侧。One side of a branch comparison. */
+    RepositoryCompareSide: {
+      ref: string;
+      head: string;
+      /** Format: int32 */
+      count: number;
+      commits: components["schemas"]["RepositoryCompareCommit"][];
+      truncated: boolean;
+    };
+    /**
+     * @description Merge 操作的快进策略。The fast-forward policy for a merge.
+     * @enum {unknown}
+     */
+    RepositoryFastForward: "allow" | "never" | "only";
+    /** @description 一个提交文件的 patch。The patch for one commit file. */
+    RepositoryFileDiff: {
+      base?: null | string;
+      isBinary: boolean;
+      tooLarge: boolean;
+      patch?: null | string;
+    };
+    /** @description 固定 HEAD 的一页提交历史。One page of commit history pinned to a HEAD. */
+    RepositoryLog: {
+      head: string;
+      commits: components["schemas"]["RepositoryCommit"][];
+      hasMore: boolean;
+    };
+    /** @description 共同基准提交。The common base commit. */
+    RepositoryMergeBase: {
+      id: string;
+      subject: string;
+      /** Format: date-time */
+      committedAt: string;
+    };
+    /** @description 一个分支或标签引用的名称与类型。The name and kind of a branch or tag reference. */
+    RepositoryRef: {
+      name: string;
+      kind: components["schemas"]["RepositoryRefKind"];
+    };
+    /**
+     * @description 提交上的一个分支或标签引用。A branch or tag reference on a commit.
+     * @enum {unknown}
+     */
+    RepositoryRefKind: "local" | "remote" | "tag";
+    /**
+     * @description 引用的一层目录。string? RepositoryTree.Checkout 为检出该本地分支的目录（相对 Project 根目录），此时条目来自磁盘；为 null 时条目来自
+     *     提交。One directory level of a reference. string? RepositoryTree.Checkout is the directory where the local branch is checked out
      *     (relative to the Project root), and the entries then come from the disk; when null they come from the commit.
      *     空字符串表示项目根目录。An empty string denotes the project root.
      */
@@ -10876,7 +12056,7 @@ export interface components {
       checkout: null | string;
       entries: components["schemas"]["RepositoryTreeEntry"][];
     };
-    /** @description 分支中的一个目录项；路径相对仓库根目录。A directory entry of a branch; the path is relative to the repository. */
+    /** @description 仓库引用中的一个目录项；路径相对仓库根目录。A directory entry of a repository reference; the path is relative to the repository. */
     RepositoryTreeEntry: {
       name: string;
       path: string;
@@ -10922,6 +12102,7 @@ export interface components {
       kind: components["schemas"]["SkillKind"];
       contentPath: string;
       remoteUrl: null | string;
+      sourceDigest: null | string;
       isBuiltIn: boolean;
       agentIds: string[];
       /** Format: date-time */
@@ -10940,12 +12121,6 @@ export interface components {
       repository: string;
       branch: string;
       createBranch: boolean;
-    };
-    SyncRepositoryRequest: {
-      /** Format: uuid */
-      projectId: string;
-      repository: string;
-      proxyUrl?: null | string;
     };
     TaskExecutionStatus: number;
     ToolBlockDefinition:
@@ -11162,17 +12337,8 @@ export interface components {
       ahead?: null | number;
       /** Format: int32 */
       behind?: null | number;
-      branches?: string[];
-      /** @description 远程跟踪分支，例如 `origin/main`。Remote-tracking branches such as `origin/main`. */
-      remoteBranches?: string[];
       /** @description 读取失败的原因；非空时其他状态字段不可信。Why reading failed; other status fields are unreliable when set. */
       error?: null | string;
-    };
-    WorktreeRequest: {
-      /** Format: uuid */
-      projectId: string;
-      feature: string;
-      repository: string;
     };
   };
   responses: never;

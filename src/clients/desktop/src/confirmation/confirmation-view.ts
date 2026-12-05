@@ -1,8 +1,11 @@
+import { CircleX, createElement, Info, TriangleAlert, type IconNode } from "lucide";
+
 import { confirmationOriginName, HOST_ORIGIN_NAME } from "../shared/confirmation-origin";
 import type {
   ConfirmationAnswer,
   ConfirmationOrigin,
   ConfirmationView,
+  MessageBoxContent,
   PermissionApprovalView,
 } from "../shared/contracts";
 
@@ -12,7 +15,14 @@ type ButtonSpec = {
   tone: "primary" | "danger" | "plain";
 };
 
-const MESSAGE_TYPES = { info: "Information", warning: "Warning", error: "Error" } as const;
+const MESSAGE_TYPES: Record<
+  NonNullable<MessageBoxContent["type"]>,
+  { label: string; icon: IconNode }
+> = {
+  info: { label: "Information", icon: Info },
+  warning: { label: "Warning", icon: TriangleAlert },
+  error: { label: "Error", icon: CircleX },
+};
 
 function element<K extends keyof HTMLElementTagNameMap>(
   document: Document,
@@ -32,6 +42,32 @@ function element<K extends keyof HTMLElementTagNameMap>(
  */
 function originSuffix(origin: ConfirmationOrigin): string {
   return origin.kind === "host" ? "" : ` (${origin.extensionName}, ${origin.extensionId})`;
+}
+
+/**
+ * 消息框的正文：消息与详情放在一个框中，与应用生成的标题和来源分开；类型以图标表示。
+ * The message box body: the message and detail sit in a box apart from the app's title and source; the type shows
+ * as an icon.
+ */
+function messageBox(document: Document, content: MessageBoxContent): HTMLElement {
+  const box = element(document, "div", `message-box ${content.type ?? "plain"}`);
+  if (content.type !== null) {
+    const type = MESSAGE_TYPES[content.type];
+    box.append(
+      createElement(type.icon, {
+        class: "message-icon",
+        width: 18,
+        height: 18,
+        role: "img",
+        "aria-label": type.label,
+      }),
+    );
+  }
+  const text = element(document, "div", "message-text");
+  text.append(element(document, "p", "message", content.message));
+  if (content.detail !== null) text.append(element(document, "p", "detail", content.detail));
+  box.append(text);
+  return box;
 }
 
 /** 权限批准的正文：权限说明、网络访问与提示全部由应用生成。The approval body; descriptions, network access and notes all come from the app. */
@@ -122,7 +158,7 @@ export function renderConfirmation(
 ): { cancel: ConfirmationAnswer; focus(): void } {
   const document = container.ownerDocument;
   let title: string;
-  let source: string;
+  let source: string | null;
   let body: HTMLElement[];
   let buttons: ButtonSpec[];
   let cancel: ConfirmationAnswer = false;
@@ -165,17 +201,11 @@ export function renderConfirmation(
       ];
       break;
     case "message":
+      // 标题为来源名称，extension 另外显示 id；宿主的标题已经是 "Agw Desktop"。
+      // The title is the origin's name and an extension also shows its id; the host's title already reads "Agw Desktop".
       title = confirmationOriginName(view.origin);
-      source =
-        view.origin.kind === "host"
-          ? HOST_ORIGIN_NAME
-          : `Message from ${view.origin.extensionName} (${view.origin.extensionId})`;
-      body = [];
-      if (view.type !== null) {
-        body.push(element(document, "p", `message-type ${view.type}`, MESSAGE_TYPES[view.type]));
-      }
-      body.push(element(document, "p", "message", view.message));
-      if (view.detail !== null) body.push(element(document, "p", "detail muted", view.detail));
+      source = view.origin.kind === "host" ? null : `Extension ID ${view.origin.extensionId}`;
+      body = [messageBox(document, view)];
       buttons = view.buttons.map((label, index) => ({
         label,
         answer: index,
@@ -208,10 +238,8 @@ export function renderConfirmation(
   }
 
   const header = element(document, "header");
-  header.append(
-    element(document, "h1", undefined, title),
-    element(document, "p", "source", source),
-  );
+  header.append(element(document, "h1", undefined, title));
+  if (source !== null) header.append(element(document, "p", "source", source));
   const content = element(document, "section", "body");
   content.append(...body);
   const footer = element(document, "footer");

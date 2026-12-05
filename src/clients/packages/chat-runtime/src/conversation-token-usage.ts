@@ -12,6 +12,7 @@ import {
   isTurnStartMessage,
   type ChatEvent,
   type ChatScope,
+  type ConversationSubscription,
 } from "@agw/execution-core";
 import {
   chatHttpClient,
@@ -20,7 +21,12 @@ import {
   type ChatHttpClient,
 } from "./chat-http-client";
 import { getExecutionSessionKey, type ExecutionSessionKey } from "./execution-activity-store";
-import type { ExecutionAttachmentStore } from "./execution-session";
+
+export type ConversationUsageStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
 
 type UsageClient = Pick<ChatHttpClient, "subscribe" | "getConversation" | "getConnectionIdentity">;
 
@@ -67,7 +73,7 @@ type SavedTurn = { turnId: string; usage: TokenUsage; maxSequence: number; finis
  */
 export class ConversationTokenUsageStore {
   private readonly client: UsageClient;
-  private readonly storage: ExecutionAttachmentStore | null;
+  private readonly storage: ConversationUsageStorage | null;
   private readonly conversations = new Map<string, ConversationUsage>();
   /** 对话详情 request 事件的 id 与它的序号。The id of each details request event and its sequence. */
   private readonly detailsRequests = new Map<string, number>();
@@ -80,7 +86,7 @@ export class ConversationTokenUsageStore {
    * 构造时订阅 client；storage 保存未结算 Turn 的推送用量，为 null 时只保存在内存中。
    * Subscribes to the client on construction; storage keeps the pushed usage of unsettled turns, which stays in memory only when it is null.
    */
-  public constructor(client: UsageClient, storage: ExecutionAttachmentStore | null) {
+  public constructor(client: UsageClient, storage: ConversationUsageStorage | null) {
     this.client = client;
     this.storage = storage;
     this.unsubscribes = [
@@ -159,17 +165,17 @@ export class ConversationTokenUsageStore {
   }
 
   /**
-   * hub 调用的结果确认对话没有运行中的执行时记下序号：进程内模式刷新页面后收不到原执行的结束消息，由这里结束统计。
-   * Records the sequence when a hub call's result confirms nothing runs in the conversation: after an in-process reload the original execution's finish never arrives, so this ends the counting.
+   * SubscribeConversation 确认对话空闲时记下序号，并结束该对话的用量统计。
+   * Records the sequence when SubscribeConversation confirms the conversation is idle and ends its usage counting.
    */
   private handleHubResponse(event: ChatEvent<AiMessage>, connection: ChatConnectionIdentity): void {
     const sequence = ++this.sequence;
     if (event.kind !== "response" || event.channel !== "execution" || !event.ok) return;
     const conversation = this.getConversation(toConversationKey(event.scope));
     conversation.connection = connection;
+    const subscription = event.value as Pick<ConversationSubscription, "activeTurnId"> | null;
     const idle =
-      (event.request.method === "FindInProcessExecution" && event.value === null) ||
-      (event.request.method === "RecoverInProcessExecution" && event.value === false);
+      event.request.method === "SubscribeConversation" && subscription?.activeTurnId === null;
     if (!idle) return;
     conversation.idleSequence = sequence;
     this.checkIdleSync(conversation);

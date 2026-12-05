@@ -69,7 +69,9 @@ function turnMessage(
       turnSequence,
       conversationId: "conversation-1",
       streamingScopeId: "turn-1",
-      ...(type === "agw-turn-finished" ? { status: "completed" } : {}),
+      ...(type === "agw-turn-finished"
+        ? { status: "completed" }
+        : { agentId: "flow-1", agentType: "agentflow", agentflowRevision: 1 }),
     },
   };
 }
@@ -91,7 +93,6 @@ function totalText(): string {
 
 test("ChatAside shows the baseline, then pushed usage, then the synced value, and keeps it after a checkpoint resume", async (t) => {
   const hubs = replaceExecutionHub(t, {
-    provider: "InProcess",
     onInvoke: ({ method }) =>
       method === "GetAgentflowCheckpoints"
         ? [
@@ -111,7 +112,7 @@ test("ChatAside shows the baseline, then pushed usage, then the synced value, an
     "GET /api/agents/permission-capabilities": { supportedPermissionModes: ["fullAccess"] },
   });
   configureApiRuntime({ baseUrl: server.baseUrl, token: "token-1" });
-  configureExecutionRuntime({ baseUrl: server.baseUrl, token: "token-1", attachmentStore: null });
+  configureExecutionRuntime({ baseUrl: server.baseUrl, token: "token-1" });
   await chatHttpClient.getConversation(scope);
 
   render(

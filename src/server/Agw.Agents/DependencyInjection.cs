@@ -66,6 +66,7 @@ public static class DependencyInjection
         services.AddScoped<AgentCatalogFacade>();
         services.AddScoped<IAgentCatalogFacade>(provider => provider.GetRequiredService<AgentCatalogFacade>());
         services.AddScoped<IAgentReferenceFacade>(provider => provider.GetRequiredService<AgentCatalogFacade>());
+        services.AddScoped<IAgentTargetNamesFacade>(provider => provider.GetRequiredService<AgentCatalogFacade>());
         services.AddScoped<IAgentProviderCompatibilityFacade>(provider =>
             provider.GetRequiredService<AgentCatalogFacade>()
         );

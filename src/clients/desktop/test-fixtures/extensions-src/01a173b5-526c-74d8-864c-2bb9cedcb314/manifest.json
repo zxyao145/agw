@@ -7,8 +7,15 @@
   "background": "background.js",
   "contributes": {
     "ribbon": [
-      { "id": "open", "title": "Stuck Deactivate", "icon": "Puzzle", "action": { "type": "openMainView", "view": "app" } }
+      {
+        "id": "open",
+        "title": "Stuck Deactivate",
+        "icon": "Puzzle",
+        "action": { "type": "openMainView", "view": "app" }
+      }
     ],
-    "mainViews": [{ "id": "app", "title": "Stuck Deactivate", "icon": "Puzzle", "entry": "index.html" }]
+    "mainViews": [
+      { "id": "app", "title": "Stuck Deactivate", "icon": "Puzzle", "entry": "index.html" }
+    ]
   }
 }

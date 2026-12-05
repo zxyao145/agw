@@ -39,8 +39,9 @@ test("existing message channel delivers every delta without revision negotiation
     },
     async invoke(method: string, ...args: unknown[]) {
       calls.push({ method, args });
-      if (method === "GetExecutionProvider") return "InProcess";
-      if (method === "FindInProcessExecution") return null;
+      if (method === "SubscribeConversation") {
+        return { activeTurnId: null, throughSequence: 0, pendingInteractionIds: [] };
+      }
     },
   };
   t.mock.method(HubConnectionBuilder.prototype, "build", () => connection as never);
@@ -50,7 +51,7 @@ test("existing message channel delivers every delta without revision negotiation
       onStatus: (status) => statuses.push(status),
       onError: (error) => errors.push(error),
     },
-    { baseUrl: "https://agw.test", token: null, attachmentStore: null },
+    { baseUrl: "https://agw.test", token: null },
   );
   try {
     await session.configure({ projectId: "project", conversationId: "conversation" });

@@ -121,6 +121,7 @@ public class AgentsController : ControllerBase
             ExternalAgentKind = request.ExternalAgentKind ?? EngineKind.Maf,
             Extra = request.Extra,
             ResponseSchema = request.ResponseSchema,
+            ReasoningEffort = request.ReasoningEffort,
         };
 
         var created = await _agentAppService.CreateAgentAsync(

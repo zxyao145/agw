@@ -14,5 +14,5 @@
       "@desktop/*": ["./src/*"]
     }
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "browser-tests/**/*.ts", "browser-tests/**/*.mts"]
 }

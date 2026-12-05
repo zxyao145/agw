@@ -1,7 +1,9 @@
 using System.Reflection;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Commands.Abstracts;
 using Agw.Agents.Execution.Inbound.SignalR;
 using Agw.Agents.Execution.Outbound.SignalR;
+using Agw.Agents.Execution.Turns;
 using Agw.Shared.Exceptions;
 using Microsoft.AspNetCore.SignalR;
 
@@ -19,20 +21,23 @@ public class ExecutionHubContractTests
             .ToArray();
 
         Assert.Contains(nameof(ExecutionHub.DispatchCommand), publicMethods);
-        Assert.Contains(nameof(ExecutionHub.GetExecutionProvider), publicMethods);
+        Assert.Contains(nameof(ExecutionHub.SubscribeConversation), publicMethods);
+        Assert.DoesNotContain("GetExecutionProvider", publicMethods);
+        Assert.DoesNotContain("FindInProcessExecution", publicMethods);
+        Assert.DoesNotContain("RecoverInProcessExecution", publicMethods);
         Assert.DoesNotContain("StartExecution", publicMethods);
         Assert.DoesNotContain("AttachExecution", publicMethods);
         Assert.DoesNotContain("InterruptExecution", publicMethods);
     }
 
     [Fact]
-    public void GetExecutionProvider_ReturnsAStringCapability()
+    public void SubscribeConversation_AcceptsResumeAndReturnsSubscription()
     {
-        var method = typeof(ExecutionHub).GetMethod(nameof(ExecutionHub.GetExecutionProvider));
+        var method = typeof(ExecutionHub).GetMethod(nameof(ExecutionHub.SubscribeConversation));
 
         Assert.NotNull(method);
-        Assert.Equal(typeof(Task<string>), method.ReturnType);
-        Assert.Empty(method.GetParameters());
+        Assert.Equal(typeof(Task<ConversationSubscription>), method.ReturnType);
+        Assert.Equal(typeof(ConversationSubscriptionRequest), Assert.Single(method.GetParameters()).ParameterType);
     }
 
     [Fact]
@@ -41,6 +46,19 @@ public class ExecutionHubContractTests
         var parameter = typeof(ExecutionHub).GetMethod(nameof(ExecutionHub.DispatchCommand))!.GetParameters().Single();
 
         Assert.Equal(typeof(AgentRunCommand), parameter.ParameterType);
+    }
+
+    [Fact]
+    public void GetAgentflowNodeStatuses_ExposedOnHub_AcceptsProjectConversationAndTurnIds()
+    {
+        var method = typeof(ExecutionHub).GetMethod(nameof(ExecutionHub.GetAgentflowNodeStatuses));
+
+        Assert.NotNull(method);
+        Assert.Equal(typeof(Task<AgentflowNodeStatusSnapshot>), method.ReturnType);
+        Assert.Equal(
+            [("projectId", typeof(Guid)), ("conversationId", typeof(Guid)), ("turnId", typeof(Guid?))],
+            method.GetParameters().Select(parameter => (parameter.Name, parameter.ParameterType))
+        );
     }
 
     [Fact]

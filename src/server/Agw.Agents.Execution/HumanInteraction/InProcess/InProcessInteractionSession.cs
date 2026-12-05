@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.Outbound;
 using Agw.Shared.Exceptions;
@@ -14,8 +15,8 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
     private readonly Dictionary<string, PendingInteraction> _pending = new(StringComparer.Ordinal);
     private readonly IExecutionMessageSink _sink;
     private readonly InteractionPermissionState _permissions;
-    private readonly Action<int>? _pendingCountChanged;
     private readonly bool _allowInteraction;
+    private readonly ExecutionTelemetry? _telemetry;
     private bool _closed;
     public IInteractionRequestRegistry Requests { get; } = new InteractionRequestRegistry();
     internal InteractionPermissionState PermissionState => _permissions;
@@ -23,21 +24,24 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
     public InProcessInteractionSession(
         IExecutionMessageSink sink,
         AgwPermissionMode? permissionMode = null,
-        Action<int>? pendingCountChanged = null,
         bool allowInteraction = true
     )
-        : this(sink, new InteractionPermissionState(permissionMode), pendingCountChanged, allowInteraction) { }
+        : this(sink, new InteractionPermissionState(permissionMode), telemetry: null, allowInteraction) { }
 
+    /// <param name="telemetry">
+    /// 绑定本会话的执行作用域的链路追踪状态；External Agent 的交互回调不在执行作用域中运行，所以显式传入。
+    /// The tracing state of the execution scope this session is bound to; External Agent interaction callbacks do not run inside the execution scope, so it is passed explicitly.
+    /// </param>
     internal InProcessInteractionSession(
         IExecutionMessageSink sink,
         InteractionPermissionState permissions,
-        Action<int>? pendingCountChanged = null,
+        ExecutionTelemetry? telemetry,
         bool allowInteraction = true
     )
     {
         _sink = sink;
         _permissions = permissions;
-        _pendingCountChanged = pendingCountChanged;
+        _telemetry = telemetry;
         _allowInteraction = allowInteraction;
     }
 
@@ -61,9 +65,9 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
             pending = new PendingInteraction(request, new(TaskCreationOptions.RunContinuationsAsynchronously));
             if (!_pending.TryAdd(request.InteractionId, pending))
                 throw new AgwException(ErrorCodes.InvalidParam, "This interaction is already pending.");
-            _pendingCountChanged?.Invoke(_pending.Count);
         }
 
+        _telemetry?.RecordInteractionRequested(request);
         try
         {
             // A response can arrive while WriteAsync is still running.
@@ -74,6 +78,7 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
                 )
                 .ConfigureAwait(false);
             var response = await pending.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _telemetry?.RecordInteractionsAnswered([request.InteractionId]);
             return new InteractionResolution.Resolved(
                 InteractionRules.ValidateAndNormalize(request, response, _permissions.Current)
             );
@@ -85,7 +90,6 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
                 if (_pending.TryGetValue(request.InteractionId, out var current) && ReferenceEquals(current, pending))
                 {
                     _pending.Remove(request.InteractionId);
-                    _pendingCountChanged?.Invoke(_pending.Count);
                 }
             }
         }
@@ -120,7 +124,6 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
             var decision = InteractionRules.ValidateAndNormalize(pending.Request, response, _permissions.Current);
             _pending.Remove(response.InteractionId);
             pending.Completion.TrySetResult(decision);
-            _pendingCountChanged?.Invoke(_pending.Count);
             return ValueTask.FromResult(true);
         }
     }
@@ -133,8 +136,13 @@ public sealed class InProcessInteractionSession : IInteractionHandler, IHumanInt
             foreach (var pending in _pending.Values)
                 pending.Completion.TrySetCanceled();
             _pending.Clear();
-            _pendingCountChanged?.Invoke(0);
         }
+    }
+
+    internal IReadOnlyList<string> GetPendingInteractionIds()
+    {
+        lock (_sync)
+            return _pending.Keys.ToArray();
     }
 
     private sealed record PendingInteraction(

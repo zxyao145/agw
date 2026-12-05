@@ -16,15 +16,18 @@ import {
   type ChatConnectionIdentity,
   type ChatConversationScope,
 } from "./chat-http-client";
-import { ConversationTokenUsageStore } from "./conversation-token-usage";
-import type { ExecutionAttachmentStore, ExecutionSession } from "./execution-session";
+import {
+  ConversationTokenUsageStore,
+  type ConversationUsageStorage,
+} from "./conversation-token-usage";
+import type { ExecutionSession } from "./execution-session";
 
 const scope = { serverId: "server-1", projectId: "project-1", conversationId: "conversation-1" };
 const setting = { projectId: "project-1", conversationId: "conversation-1" };
 const detailsPath = "/api/projects/project-1/conversations/conversation-1";
 const usageStorageKey = `agw:turn-usage:v1:${JSON.stringify(["server-1", "project-1", "conversation-1"])}`;
 
-type MemoryStorage = ExecutionAttachmentStore & { values: Map<string, string> };
+type MemoryStorage = ConversationUsageStorage & { values: Map<string, string> };
 
 function createStorage(): MemoryStorage {
   const values = new Map<string, string>();
@@ -121,6 +124,10 @@ function turnFinished(turnId: string, turnSequence: number): AiMessage {
   };
 }
 
+function conversationSubscription(activeTurnId: string | null, throughSequence = 0) {
+  return { activeTurnId, throughSequence, pendingInteractionIds: [] };
+}
+
 async function waitUntil(condition: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 500 && !condition(); attempt++) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -152,8 +159,7 @@ type Harness = {
 async function createHarness(
   t: TestContext,
   options: {
-    provider?: TestHubOptions["provider"];
-    storage?: ExecutionAttachmentStore | null;
+    storage?: ConversationUsageStorage | null;
     onInvoke?: TestHubOptions["onInvoke"];
     state?: DetailsState;
     hubs?: TestHubConnection[];
@@ -171,7 +177,6 @@ async function createHarness(
   const hubs =
     options.hubs ??
     replaceExecutionHub(t, {
-      provider: options.provider ?? "InProcess",
       onInvoke: options.onInvoke,
     });
   const storage = options.storage ?? null;
@@ -189,7 +194,7 @@ async function createHarness(
       }) as typeof api.apiGet,
     },
     identity: () => ({ baseUrl: server.baseUrl, token: "token-1" }),
-    execution: () => ({ baseUrl: server.baseUrl, token: "token-1", attachmentStore: storage }),
+    execution: () => ({ baseUrl: server.baseUrl, token: "token-1" }),
   });
   let responses = 0;
   client.subscribe({ kinds: ["response"], channels: ["http"] }, (event) => {
@@ -321,6 +326,7 @@ test("a repeated position counts once and every usage content of a message count
 
 for (const failingSubscriber of ["before", "after"] as const) {
   test(`a failed position is counted once after its replay (failing subscriber ${failingSubscriber} the store)`, async (t) => {
+    let subscriptionCount = 0;
     const failing = { turnSequence: 3 as number | null };
     const subscribeFailing = (client: ChatHttpClient) =>
       client.subscribe({ sources: ["live"] }, (event) => {
@@ -331,9 +337,16 @@ for (const failingSubscriber of ["before", "after"] as const) {
           throw new Error("subscriber failed");
         }
       });
+    const hubs = replaceExecutionHub(t, {
+      onInvoke: ({ method }) => {
+        if (method !== "SubscribeConversation") return;
+        subscriptionCount++;
+        return conversationSubscription(subscriptionCount === 1 ? null : "turn-1", 4);
+      },
+    });
     const h = await createHarness(t, {
-      provider: "Distributed",
       storage: createStorage(),
+      hubs,
       beforeStore: failingSubscriber === "before" ? subscribeFailing : undefined,
     });
     if (failingSubscriber === "after") subscribeFailing(h.client);
@@ -349,7 +362,15 @@ for (const failingSubscriber of ["before", "after"] as const) {
 
     failing.turnSequence = null;
     hub.reconnect();
-    await waitUntil(() => hub.commands("SubscribeTurnCommand").length === 1);
+    await waitUntil(
+      () =>
+        hub.invocations.filter((invocation) => invocation.method === "SubscribeConversation")
+          .length === 2,
+    );
+    const resumeRequest = hub.invocations
+      .filter((invocation) => invocation.method === "SubscribeConversation")
+      .at(-1);
+    assert.deepEqual(resumeRequest?.args[0], { resume: { turnId: "turn-1", cursor: "2" } });
     hub.receive(usageMessage("turn-1", 3, 7));
     hub.receive(usageMessage("turn-1", 4, 11));
 
@@ -359,7 +380,13 @@ for (const failingSubscriber of ["before", "after"] as const) {
 
 test("a reloaded store and session count a saved but unconfirmed position once", async (t) => {
   const storage = createStorage();
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
+  let turnActive = false;
+  const hubs = replaceExecutionHub(t, {
+    onInvoke: ({ method }) =>
+      method === "SubscribeConversation"
+        ? conversationSubscription(turnActive ? "turn-1" : null, turnActive ? 3 : 0)
+        : undefined,
+  });
   const first = await createHarness(t, { storage, hubs });
   first.client.subscribe({ sources: ["live"] }, (event) => {
     if (event.kind === "message" && event.message.additionalProperties?.turnSequence === 3) {
@@ -375,9 +402,13 @@ test("a reloaded store and session count a saved but unconfirmed position once",
   await session.dispose();
 
   const reloaded = await createHarness(t, { storage, hubs, reload: first });
+  turnActive = true;
   await reloaded.openSession();
   const replay = hubs.at(-1)!;
-  assert.equal(replay.commands("SubscribeTurnCommand")[0]!.cursor, "2");
+  const subscribe = replay.invocations.find(
+    (invocation) => invocation.method === "SubscribeConversation",
+  );
+  assert.deepEqual(subscribe?.args[0], { resume: null });
   replay.receive(usageMessage("turn-1", 3, 7));
   replay.receive(usageMessage("turn-1", 4, 11));
 
@@ -429,7 +460,7 @@ test("of two details responses arriving in reverse order the later request wins"
       }) as typeof api.apiGet,
     },
     identity: () => ({ baseUrl: server.baseUrl, token: "token-1" }),
-    execution: () => ({ baseUrl: server.baseUrl, token: "token-1", attachmentStore: null }),
+    execution: () => ({ baseUrl: server.baseUrl, token: "token-1" }),
   });
   const store = new ConversationTokenUsageStore(client, null);
   t.after(() => store.dispose());
@@ -460,7 +491,7 @@ test("failed details and sync requests leave the usage unchanged", async (t) => 
 });
 
 test("a background turn finishing after a server switch sends no details request until its server returns", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const stateA: DetailsState = { total: 100, unsettled: [], fail: false };
   const stateB: DetailsState = { total: 900, unsettled: [], fail: false };
   const serverA = await startApiServer({ [`GET ${detailsPath}`]: detailsRoute(stateA) });
@@ -479,7 +510,7 @@ test("a background turn finishing after a server switch sends no details request
   const client = new ChatHttpClient({
     api: { apiGet: route("apiGet"), apiPut: route("apiPut"), apiDelete: route("apiDelete") },
     identity: () => identity,
-    execution: () => ({ baseUrl: serverA.baseUrl, token: "token-a", attachmentStore: null }),
+    execution: () => ({ baseUrl: serverA.baseUrl, token: "token-a" }),
   });
   const store = new ConversationTokenUsageStore(client, null);
   t.after(() => store.dispose());
@@ -561,9 +592,15 @@ test("a failed settlement sync stops the following syncs", async (t) => {
   assert.equal(h.total(), 105);
 });
 
-test("a reloaded durable turn awaiting approval keeps its pushed usage and counts only new positions", async (t) => {
+test("a reloaded active turn awaiting approval keeps its pushed usage and counts only new positions", async (t) => {
   const storage = createStorage();
-  const hubs = replaceExecutionHub(t, { provider: "Distributed" });
+  let turnActive = false;
+  const hubs = replaceExecutionHub(t, {
+    onInvoke: ({ method }) =>
+      method === "SubscribeConversation"
+        ? conversationSubscription(turnActive ? "turn-t" : null, turnActive ? 3 : 0)
+        : undefined,
+  });
   const state: DetailsState = { total: 100, unsettled: [], fail: false };
   const before = await createHarness(t, { storage, hubs, state });
   const session = await before.openSession();
@@ -579,9 +616,13 @@ test("a reloaded durable turn awaiting approval keeps its pushed usage and count
   state.unsettled = ["turn-t"];
   await after.client.getConversation(scope);
   assert.equal(after.total(), 107);
+  turnActive = true;
   await after.openSession();
   const replay = hubs.at(-1)!;
-  assert.equal(replay.commands("SubscribeTurnCommand")[0]!.cursor, "3");
+  const subscribe = replay.invocations.find(
+    (invocation) => invocation.method === "SubscribeConversation",
+  );
+  assert.deepEqual(subscribe?.args[0], { resume: null });
 
   replay.receive(usageMessage("turn-t", 3, 7));
   replay.receive(usageMessage("turn-t", 5, 2));
@@ -595,15 +636,9 @@ test("a reloaded durable turn awaiting approval keeps its pushed usage and count
   assert.equal(savedTurns(storage), undefined);
 });
 
-test("an in-process reload syncs a restored turn once the previous execution is confirmed idle", async (t) => {
+test("a reloaded turn syncs once SubscribeConversation confirms the conversation is idle", async (t) => {
   const storage = createStorage();
-  let previousRunning = false;
-  const hubs = replaceExecutionHub(t, {
-    provider: "InProcess",
-    onInvoke: ({ method }) => {
-      if (method === "FindInProcessExecution") return previousRunning ? "connection-1" : undefined;
-    },
-  });
+  const hubs = replaceExecutionHub(t);
   const state: DetailsState = { total: 100, unsettled: [], fail: false };
   const before = await createHarness(t, { storage, hubs, state });
   await before.openSession();
@@ -612,7 +647,6 @@ test("an in-process reload syncs a restored turn once the previous execution is 
   hubs[0]!.receive(usageMessage("turn-1", 2, 6));
   before.store.dispose();
 
-  previousRunning = true;
   state.unsettled = ["turn-1"];
   const after = await createHarness(t, { storage, hubs, reload: before });
   await after.client.getConversation(scope);
@@ -626,11 +660,8 @@ test("an in-process reload syncs a restored turn once the previous execution is 
   assert.equal(savedTurns(storage), undefined);
 });
 
-test("an in-process reload without pushed usage syncs the listed turn once the execution is idle", async (t) => {
-  const hubs = replaceExecutionHub(t, {
-    provider: "InProcess",
-    onInvoke: ({ method }) => (method === "FindInProcessExecution" ? "connection-1" : undefined),
-  });
+test("an idle conversation subscription syncs the listed turn without pushed usage", async (t) => {
+  const hubs = replaceExecutionHub(t);
   const state: DetailsState = { total: 100, unsettled: ["turn-1"], fail: false };
   const h = await createHarness(t, { hubs, state, storage: createStorage() });
   await h.client.getConversation(scope);
@@ -645,7 +676,7 @@ test("an in-process reload without pushed usage syncs the listed turn once the e
 });
 
 test("an idle confirmation syncs only a baseline with unsettled turns, in either order, and only once", async (t) => {
-  const hubs = replaceExecutionHub(t, { provider: "InProcess" });
+  const hubs = replaceExecutionHub(t);
   const settledState: DetailsState = { total: 100, unsettled: [], fail: false };
   const settled = await createHarness(t, { hubs, state: settledState });
   await settled.client.getConversation(scope);
@@ -682,7 +713,7 @@ test("an idle confirmation syncs only a baseline with unsettled turns, in either
 });
 
 test("storage failures leave the counting working", async (t) => {
-  const failing: ExecutionAttachmentStore = {
+  const failing: ConversationUsageStorage = {
     getItem: () => {
       throw new Error("storage unavailable");
     },
@@ -755,7 +786,7 @@ test("conversations and servers keep separate usage, and history usage is not co
   const historyClient = new ChatHttpClient({
     api: createBearerApiClient({ baseUrl: history.baseUrl, token: "token-1" }),
     identity: () => ({ baseUrl: history.baseUrl, token: "token-1" }),
-    execution: () => ({ baseUrl: history.baseUrl, token: "token-1", attachmentStore: null }),
+    execution: () => ({ baseUrl: history.baseUrl, token: "token-1" }),
   });
   const historyStore = new ConversationTokenUsageStore(historyClient, null);
   t.after(() => historyStore.dispose());

@@ -13,11 +13,15 @@ The Extension API types, RPC protocol, permissions and browser SDK runtime. Shar
 `workspace.openFile(uri, options?)` opens or activates a cloud file tab in the current Server Profile and Project. It accepts the same `preview` option, also `false` by default. The next preview replaces the current preview. Editing a file keeps its tab open, and opening another file leaves the current file's edits in its own tab.
 
 ```ts
-await api.workspace.openMainView("file", { repository, branch, path }, {
-  key: `${repository}/${branch}/${path}`,
-  title: fileName,
-  preview: true,
-});
+await api.workspace.openMainView(
+  "file",
+  { repository, ref, path },
+  {
+    key: `${repository}/${ref}/${path}`,
+    title: fileName,
+    preview: true,
+  },
+);
 
 await api.workspace.openFile(uri, { preview: true });
 ```

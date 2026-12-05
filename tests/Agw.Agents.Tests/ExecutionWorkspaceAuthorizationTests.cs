@@ -1,15 +1,22 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agentflows.Workflows;
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Turns;
+using Agw.Agents.Execution.Commands;
+using Agw.Agents.Execution.Commands.Abstracts;
+using Agw.Agents.Execution.Commands.Exec;
 using Agw.Agents.Execution.Commands.Setting;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Inbound.Connections;
+using Agw.Agents.Execution.Inbound.SignalR;
+using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Execution.Turns;
@@ -28,6 +35,7 @@ using Agw.Notifications;
 using Agw.Projects;
 using Agw.Projects.Application;
 using Agw.Projects.Contracts.Execution;
+using Agw.Projects.Contracts.History;
 using Agw.Providers;
 using Agw.Providers.Contracts;
 using Agw.Settings;
@@ -49,6 +57,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agw.Agents.Tests;
 
@@ -56,6 +65,162 @@ public sealed class ExecutionWorkspaceAuthorizationTests
 {
     private const string UserId = "workspace-user";
     private const string ForeignUserId = "foreign-workspace-user";
+    private const string NodeStatusConnectionId = "connection";
+
+    [Fact]
+    public async Task GetInProcessAgentflowNodeStatusesAsync_RunningAgentflow_ReturnsSnapshotOnlyToOwnerUntilTurnEnds()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = await WorkspaceAuthorizationFixture.CreateAsync();
+        var seed = await fixture.SeedAsync();
+        var agentflowId = await fixture.SeedAgentflowWithAgentAsync(await fixture.SeedSystemAgentAsync());
+        var sink = new HoldNodeStatusSink();
+        var (connection, context) = CreateNodeStatusConnection(fixture.Services, sink, token);
+        await using var connectionLifetime = connection;
+        var broadcasts = fixture.Services.GetRequiredService<TurnBroadcastRegistry>();
+        var turns = fixture.Services.GetRequiredService<InProcessTurnRegistry>();
+        var turnId = Guid.CreateVersion7();
+        broadcasts.GetOrCreate(turnId, UserId).AddSink(sink);
+        var command = new ExecCommand(AgentRuntimeType.Agentflow, TurnPersistenceTestKit.CreateInput("input"))
+        {
+            AgentId = agentflowId,
+            ConversationId = seed.ConversationId,
+            TurnId = turnId,
+        };
+
+        try
+        {
+            await connection.DispatchAsync(new SettingCommand(seed.Project.Id, seed.ConversationId), token);
+            await connection.DispatchAsync(command, token);
+            await AssertActiveNodeStatusSnapshotAsync(turns, seed, turnId, agentflowId, sink, token);
+        }
+        finally
+        {
+            try
+            {
+                if (context.HasActiveTurn)
+                    await context.InterruptTurnAsync(command.TurnId, reason: null, token);
+            }
+            finally
+            {
+                sink.Continue.TrySetResult();
+            }
+        }
+        await context.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(10), token);
+        Assert.Null(
+            ExecutionHub.ReadInProcessAgentflowNodeStatuses(turns, seed.Project.Id, seed.ConversationId, turnId, UserId)
+        );
+    }
+
+    private static (ExecutionConnection Connection, ExecutionConnectionContext Context) CreateNodeStatusConnection(
+        IServiceProvider rootServices,
+        HoldNodeStatusSink sink,
+        CancellationToken token
+    )
+    {
+        var scope = rootServices.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var context = new ExecutionConnectionContext(
+            UserId,
+            sink,
+            token,
+            services.GetRequiredService<TurnAcceptanceService>(),
+            services.GetRequiredService<IProjectTaskFacade>(),
+            services.GetRequiredService<IProjectConversationAccessFacade>(),
+            services.GetRequiredService<InProcessExecutionCoordinatorFactory>(),
+            durableCoordinator: null
+        );
+        var connection = new ExecutionConnection(
+            NodeStatusConnectionId,
+            UserId,
+            scope,
+            new ExecutionCommandDispatcher([
+                new ExecutionCommandHandlerAdapter<SettingCommand>(new SettingCommandHandler()),
+                new ExecutionCommandHandlerAdapter<ExecCommand>(new ExecCommandHandler()),
+            ]),
+            context,
+            NullLogger.Instance
+        );
+        return (connection, context);
+    }
+
+    private static async Task AssertActiveNodeStatusSnapshotAsync(
+        InProcessTurnRegistry turns,
+        WorkspaceSeed seed,
+        Guid turnId,
+        Guid agentflowId,
+        HoldNodeStatusSink sink,
+        CancellationToken token
+    )
+    {
+        var first = await sink.RunStartedOrTurnFinished.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        Assert.True(
+            AgwMessageClassifier.GetMessageType(first) == AgwMessageTypes.AgentflowTodo,
+            JsonUtil.Serialize(sink.Messages.ToArray())
+        );
+        var snapshot = ExecutionHub.ReadInProcessAgentflowNodeStatuses(
+            turns,
+            seed.Project.Id,
+            seed.ConversationId,
+            turnId,
+            UserId
+        );
+
+        Assert.NotNull(snapshot);
+        Assert.Equal(turnId, snapshot.TurnId);
+        Assert.Equal(agentflowId, snapshot.AgentflowId);
+        Assert.Equal(1, snapshot.AgentflowRevision);
+        Assert.NotNull(snapshot.Todo);
+        Assert.Equal(first.AdditionalProperties![TurnMessageFactory.TurnSequenceKey], snapshot.Todo.ThroughSequence);
+        var run = Assert.Single(snapshot.Todo.ActiveRuns);
+        Assert.Equal(new AgentflowTodoSource("agent", "agent"), run.Source);
+        Assert.Empty(run.Items);
+        Assert.Null(
+            ExecutionHub.ReadInProcessAgentflowNodeStatuses(
+                turns,
+                seed.Project.Id,
+                seed.ConversationId,
+                turnId,
+                ForeignUserId
+            )
+        );
+        Assert.Null(
+            ExecutionHub.ReadInProcessAgentflowNodeStatuses(
+                turns,
+                seed.Project.Id,
+                Guid.CreateVersion7(),
+                turnId,
+                UserId
+            )
+        );
+        Assert.Contains(
+            snapshot.Statuses,
+            status => status.NodeId == "input" && status.Status == AgwAgentflowNodeStatus.Running
+        );
+    }
+
+    private sealed class HoldNodeStatusSink : IExecutionMessageSink
+    {
+        public ConcurrentQueue<AgwMessage> Messages { get; } = new();
+
+        public TaskCompletionSource<AgwMessage> RunStartedOrTurnFinished { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Continue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async ValueTask WriteAsync(AgwMessage message, CancellationToken cancellationToken)
+        {
+            Messages.Enqueue(message);
+            if (
+                AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.AgentflowTodo
+                && Equals(message.AdditionalProperties![AgentflowTodoMessages.PhaseKey], AgentflowTodoMessages.Started)
+                && RunStartedOrTurnFinished.TrySetResult(message)
+            )
+                await Continue.Task.WaitAsync(cancellationToken);
+            else if (AgwMessageClassifier.IsTurnFinished(message))
+                RunStartedOrTurnFinished.TrySetResult(message);
+        }
+    }
 
     [Fact]
     public async Task StartAsync_ForeignWorkspace_RejectsBeforeStartingAgentflow()
@@ -159,26 +324,30 @@ public sealed class ExecutionWorkspaceAuthorizationTests
             var firstHost = await fixture.Coordinator.GetOrCreateHostForTurnAsync(firstRequest, false, token);
             Assert.NotNull(firstHost);
             await AssertCompiledToolCallAsync(firstHost!, "first", token);
+            await fixture.FinishTurnAsync(firstRequest, token);
             await fixture.Coordinator.ReleaseExecutionLeaseAsync(
                 Task.CompletedTask,
                 null,
                 new CancellationTokenSource(),
                 firstRequest.Settings,
                 firstRequest.TurnId,
-                firstCapabilities
+                firstCapabilities,
+                firstRequest.UserId
             );
 
             var secondRequest = await fixture.AcceptAgentTurnAsync(seed, agentId);
             var secondHost = await fixture.Coordinator.GetOrCreateHostForTurnAsync(secondRequest, false, token);
             Assert.Same(firstHost, secondHost);
             await AssertCompiledToolCallAsync(secondHost!, "second", token);
+            await fixture.FinishTurnAsync(secondRequest, token);
             await fixture.Coordinator.ReleaseExecutionLeaseAsync(
                 Task.CompletedTask,
                 null,
                 new CancellationTokenSource(),
                 secondRequest.Settings,
                 secondRequest.TurnId,
-                firstCapabilities
+                firstCapabilities,
+                secondRequest.UserId
             );
 
             var agentflowId = await fixture.SeedAgentflowWithAgentAsync(agentId);
@@ -199,13 +368,15 @@ public sealed class ExecutionWorkspaceAuthorizationTests
                 agentflowCapabilities,
                 token
             );
+            await fixture.FinishTurnAsync(agentflowRequest, token);
             await fixture.Coordinator.ReleaseExecutionLeaseAsync(
                 Task.CompletedTask,
                 null,
                 new CancellationTokenSource(),
                 agentflowRequest.Settings,
                 agentflowRequest.TurnId,
-                agentflowCapabilities
+                agentflowCapabilities,
+                agentflowRequest.UserId
             );
 
             await enablement.SetAsync(extensionId, false, token);
@@ -430,6 +601,7 @@ public sealed class ExecutionWorkspaceAuthorizationTests
                 scoped.GetRequiredService<IAgwFileSystemResolver>(),
                 scoped.GetRequiredService<IProjectWorkspaceAccess>(),
                 scoped.GetRequiredService<TurnBroadcastRegistry>(),
+                scoped.GetRequiredService<InProcessTurnRegistry>(),
                 scoped.GetRequiredService<IServiceScopeFactory>(),
                 gate
             ).Create(_host.Token);
@@ -482,8 +654,7 @@ public sealed class ExecutionWorkspaceAuthorizationTests
                     configuration,
                     new Agw.Agents.Execution.DependencyInjection.RegistrationOptions(
                         AddExecutionTransport: false,
-                        AddDistributedWorker: false,
-                        AddTraceCollector: false
+                        AddDistributedWorker: false
                     )
                 )
                 .AddFiles(configuration)
@@ -534,7 +705,7 @@ public sealed class ExecutionWorkspaceAuthorizationTests
             return new WorkspaceSeed(project, foreign.Workspace, agentflowId, conversationId);
         }
 
-        public async Task<Guid> SeedSystemAgentAsync(Guid extensionId)
+        public async Task<Guid> SeedSystemAgentAsync(Guid? extensionId = null)
         {
             using var user = EnterUser(UserId);
             await using var scope = _services.CreateAsyncScope();
@@ -560,7 +731,7 @@ public sealed class ExecutionWorkspaceAuthorizationTests
                     Id = providerId,
                     Name = "test-provider",
                     ProviderType = ProviderType.OpenAIChatCompletions,
-                    Endpoint = "https://example.test/v1",
+                    Endpoint = extensionId is not null ? "https://example.test/v1" : "http://127.0.0.1:1/v1",
                     CreateBy = UserId,
                     AuthConfigs =
                     [
@@ -593,17 +764,19 @@ public sealed class ExecutionWorkspaceAuthorizationTests
                     DisplayName = "Compiled Extension Agent",
                     Type = AgentType.System,
                     ModelProviderId = modelProviderId,
-                    Tools =
-                    [
-                        new ToolValue
-                        {
-                            Definition = new ExtensionToolDefinition
+                    Tools = extensionId is { } toolExtensionId
+                        ?
+                        [
+                            new ToolValue
                             {
-                                ExtensionId = extensionId,
-                                ToolId = "calendar-lookup",
+                                Definition = new ExtensionToolDefinition
+                                {
+                                    ExtensionId = toolExtensionId,
+                                    ToolId = "calendar-lookup",
+                                },
                             },
-                        },
-                    ],
+                        ]
+                        : [],
                     CreateBy = UserId,
                     CreateTime = now,
                 }
@@ -706,6 +879,14 @@ public sealed class ExecutionWorkspaceAuthorizationTests
 
         public Task<ExecutionRequest> AcceptAgentflowTurnAsync(WorkspaceSeed seed) =>
             AcceptAgentflowTurnAsync(seed, seed.AgentflowId);
+
+        public Task FinishTurnAsync(ExecutionRequest request, CancellationToken cancellationToken) =>
+            new TurnRecord(
+                Services.GetRequiredService<IServiceScopeFactory>(),
+                request.TurnId,
+                request.InputMessageId,
+                writeGuard: null
+            ).FinishAsync(ConversationTurnStatus.Completed, 0, null, cancellationToken);
 
         public async Task<ExecutionRequest> AcceptAgentflowTurnAsync(WorkspaceSeed seed, Guid agentflowId)
         {

@@ -10,7 +10,9 @@ function show(id, text) {
 }
 
 async function run(api) {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(new URL("./app.wasm", import.meta.url)));
+  const { instance } = await WebAssembly.instantiateStreaming(
+    fetch(new URL("./app.wasm", import.meta.url)),
+  );
   const sum = instance.exports.add(2, 40);
   const { extension } = api.context.get();
   const uri = `${extension.storageUri}/wasm.json`;

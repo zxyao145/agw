@@ -1,4 +1,8 @@
-import type { ExecutionStatusEvent, HumanResponseCommandInput } from "@agw/execution-core";
+import type {
+  ConversationSubscription,
+  ExecutionStatusEvent,
+  HumanResponseCommandInput,
+} from "@agw/execution-core";
 import type { AiMessage } from "@agw/api";
 import type { ChatConversationScope, ChatHttpClient } from "@agw/chat-runtime/chat-http-client";
 import type {
@@ -34,6 +38,7 @@ export type NativeExecutionSessionOptions = {
   scope: ChatConversationScope;
   onMessage(message: AiMessage): void;
   onStatus?(status: ExecutionStatusEvent): void;
+  onInteractionsSynced?(result: ConversationSubscription): void;
   onClose?(error: Error): void;
   onReconnecting?(state: ExecutionReconnectState | null): void;
 };
@@ -59,6 +64,7 @@ export class NativeExecutionSession {
     this.session = options.client.createExecutionSession(options.scope, {
       onMessage: (message) => this.handleMessage(message),
       onStatus: (status) => this.options.onStatus?.(status),
+      onInteractionsSynced: (result) => this.options.onInteractionsSynced?.(result),
       onClose: (error) => {
         const normalized = error ?? new Error("Execution connection closed.");
         this.finishTerminal(null, normalized);
@@ -136,6 +142,10 @@ export class NativeExecutionSession {
   public async dispose(): Promise<void> {
     this.finishTerminal(null, new Error("Execution session was disposed."));
     await this.session.dispose();
+  }
+
+  public hasRunningTurn(): boolean {
+    return this.session.hasRunningTurn();
   }
 
   private handleMessage(message: AiMessage): void {

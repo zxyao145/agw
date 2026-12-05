@@ -11,6 +11,9 @@ defineView({
 
   async onUnload() {
     const { storageUri } = connectedApi.context.get().extension;
-    await connectedApi.fs.writeFile(`${storageUri}/view-unload.json`, JSON.stringify({ at: Date.now() }));
+    await connectedApi.fs.writeFile(
+      `${storageUri}/view-unload.json`,
+      JSON.stringify({ at: Date.now() }),
+    );
   },
 });

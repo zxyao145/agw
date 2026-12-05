@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Outbound;
 using Microsoft.Extensions.AI;
 
@@ -93,6 +94,18 @@ public class ResultOnlyMessageSinkTests
                 ["status"] = AgwAgentflowNodeStatus.Running,
             }
         );
+
+        await sink.WriteAsync(message, TestContext.Current.CancellationToken);
+
+        Assert.Empty(inner.Messages);
+    }
+
+    [Fact]
+    public async Task WriteAsync_AgentflowTodoMessage_IsDropped()
+    {
+        var inner = new CapturingSink();
+        var sink = new ResultOnlyMessageSink(inner);
+        var message = AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset);
 
         await sink.WriteAsync(message, TestContext.Current.CancellationToken);
 

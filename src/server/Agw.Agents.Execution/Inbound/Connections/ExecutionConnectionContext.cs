@@ -16,6 +16,7 @@ using Agw.Agents.Execution.Steering;
 using Agw.Agents.Execution.Turns;
 using Agw.Auth.Contracts;
 using Agw.Projects.Contracts.Execution;
+using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.AI;
@@ -27,6 +28,7 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     private const string SetModeAfterTurnActionKey = "set-mode";
 
     private readonly string _userId;
+    private readonly string? _connectionId;
     private readonly IExecutionMessageSink _messageSink;
     private readonly TurnAcceptanceService _acceptance;
     private readonly IProjectTaskFacade _projectTasks;
@@ -36,6 +38,7 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     private readonly InProcessExecutionCoordinator? _inProcess;
     private readonly DurableExecutionAttachment? _attachment;
     private readonly AgentflowCheckpointStore? _checkpointStore;
+    private readonly ConversationBroadcastRegistry? _conversations;
     private InProcessTurnHost? Host => _inProcess?.Host;
     private AgentExecutionTask? _resolvedTask;
     private string? _workspace;
@@ -43,10 +46,9 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     private AgentflowRevisionSnapshot? _targetAgentflowSnapshot;
     private PendingModeChange? _pendingModeChange;
     private Guid? _lastResumeTurnId;
-    private volatile bool _waitingForHuman;
     private readonly ExecutionPermissionService? _permissions;
     private ExecutionSettings? _turnSettings;
-    private TurnBroadcast? _turnBroadcast;
+    private Guid? _subscribedConversationId;
 
     /// <summary>
     /// 创建连接上下文；进程内协调器工厂与 Durable 协调器恰好提供一个，决定本连接的执行方式。
@@ -63,7 +65,9 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         DurableExecutionCoordinator? durableCoordinator,
         AgentflowCheckpointStore? checkpointStore = null,
         IProjectDefaultResolver? projectDefaults = null,
-        ExecutionPermissionService? permissions = null
+        ExecutionPermissionService? permissions = null,
+        string? connectionId = null,
+        ConversationBroadcastRegistry? conversations = null
     )
     {
         _permissions = permissions;
@@ -71,6 +75,8 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             ? throw new AgwException(ErrorCodes.AuthenticationRequired)
             : userId.Trim();
         _messageSink = messageSink;
+        _connectionId = connectionId;
+        _conversations = conversations;
         _acceptance = acceptance;
         _projectTasks = projectTasks;
         _conversationAccess = conversationAccess;
@@ -85,12 +91,12 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         }
         if (durableCoordinator == null)
         {
-            _inProcess = inProcessCoordinators!.Create(hostToken, pendingCount => _waitingForHuman = pendingCount > 0);
+            _inProcess = inProcessCoordinators!.Create(hostToken);
             _coordinator = _inProcess;
         }
         else
         {
-            _attachment = new DurableExecutionAttachment(_userId, messageSink, hostToken, durableCoordinator);
+            _attachment = new DurableExecutionAttachment(_userId, messageSink, durableCoordinator);
             _coordinator = durableCoordinator;
         }
     }
@@ -133,28 +139,16 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     }
 
     /// <summary>
-    /// 连接上最近的进程内 Turn 已写出结束消息，这条连接会把它送达自己的客户端；之后只剩释放与 Turn 后动作。
-    /// The latest in-process turn on this connection has written its finish message, which this connection delivers to its own client; only disposal and after-turn actions remain.
-    /// </summary>
-    internal bool HasWrittenTurnFinish => _turnBroadcast is { IsFinished: true };
-
-    /// <summary>
     /// 仍在运行的 Turn 拒绝新的执行或设置；正在收尾的进程内 Turn 等待空闲。
     /// A running turn rejects a new execution or new settings; an in-process turn that is settling is awaited until idle.
     /// </summary>
-    private async Task EnsureIdleForNewTurnAsync()
+    private async Task EnsureIdleForSettingsAsync()
     {
         var host = Host;
-        if (host?.HasActiveTurn != true && _attachment?.HasActiveTurn != true)
-        {
+        if (host?.HasActiveTurn != true)
             return;
-        }
-
-        if (host?.HasActiveTurn != true || !HasWrittenTurnFinish)
-        {
+        if (host.ActiveTurn?.TurnId is not { } turnId || FindInProcessTurn(turnId)?.Broadcast.IsFinished != true)
             throw new AgwException(ErrorCodes.ExecutionBusy);
-        }
-
         await host.WhenIdleAsync();
     }
 
@@ -170,7 +164,9 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             return;
         }
 
-        await EnsureIdleForNewTurnAsync();
+        await EnsureIdleForSettingsAsync();
+        if (Settings?.ProjectId != settings.ProjectId || Settings?.ConversationId != settings.ConversationId)
+            await UnsubscribeConversationAsync();
         await ReleaseRuntimeAsync();
         Settings = settings.WithPermissionSnapshot(
             settings.PermissionMode,
@@ -211,28 +207,14 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         // 每个 ExecCommand 都检查，缓存的任务不会跳过它。Every ExecCommand is checked, so a cached task never skips it.
         await _conversationAccess.EnsureWritableAsync(conversationId, Settings?.ExtensionId, cancellationToken);
 
-        if (
-            HasActiveTurn
-            && _attachment != null
-            && command.TurnId.HasValue
-            && command.TurnId == _attachment.ActiveTurnId
-        )
-        {
-            await SubscribeTurnAsync(command.TurnId.Value, cursor: null, cancellationToken);
-            return;
-        }
-
-        await EnsureIdleForNewTurnAsync();
-        if (Host is { } idleHost)
-        {
-            await idleHost.WhenIdleAsync();
-        }
-
         if (Settings?.ConversationId == null)
         {
             Settings = (Settings ?? ExecutionSettings.CreateDefault()).WithConversationId(conversationId);
         }
+        await EnsureConversationJoinedAsync(conversationId, cancellationToken);
         await RefreshResolvedTaskAsync(conversationId, cancellationToken);
+        if (command.ResumeCheckpoint != null && command.ResumeGeneration != _resolvedTask?.Generation)
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
         var target = new ExecutionTarget(agentId, command.AgentType);
         var requestedMode =
             command.AgentType == AgentRuntimeType.Agent
@@ -267,27 +249,17 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             await ResumeAcceptedTurnAsync(accepted, cancellationToken);
             return;
         }
+        if (command.ResumeCheckpoint is { } checkpoint)
+            Host?.AgentflowRuntime?.RemoveCheckpointsAfter(checkpoint.BoundarySequence);
 
         // 受理事务已经提交：先写出开始消息，再创建 Runtime。
         // The acceptance transaction has committed: the start message goes out before the Runtime is created.
         _turnSettings = Settings;
-        if (_attachment != null)
-        {
-            await _messageSink.WriteAsync(accepted.Start, CancellationToken.None);
-        }
-        else
-        {
-            _turnBroadcast = accepted.Broadcast!;
-            _turnBroadcast.AddSink(_messageSink);
-            await _turnBroadcast.WriteAsync(accepted.Start, CancellationToken.None);
-        }
+        if (_inProcess != null)
+            await accepted.Broadcast!.WriteAsync(accepted.Start, CancellationToken.None);
         await SendPermissionStatusAsync(starting: true);
         try
         {
-            if (command.ResumeCheckpoint != null && command.ResumeGeneration != request.Task.Generation)
-            {
-                throw new AgwException(ErrorCodes.ConversationSessionConflict);
-            }
             var start = await _coordinator.StartAsync(request, cancellationToken);
             if (!start.Accepted)
             {
@@ -297,17 +269,9 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         catch (Exception exception)
         {
             await _acceptance.ReportStartFailureAsync(accepted, exception);
-            if (_attachment != null)
-            {
-                await _attachment.AttachAsync(request.TurnId, cursor: "1", conversationId, cancellationToken);
-            }
             return;
         }
 
-        if (_attachment != null)
-        {
-            await _attachment.AttachAsync(request.TurnId, cursor: "1", conversationId, cancellationToken);
-        }
         _target = request.Target;
         _targetAgentflowSnapshot = request.AgentflowSnapshot;
         if (requestedMode != null && Host != null)
@@ -325,30 +289,8 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     {
         _target = accepted.Request.Target;
         _targetAgentflowSnapshot = accepted.Request.AgentflowSnapshot;
-        if (_attachment != null)
-        {
-            await _attachment.AttachAsync(
-                accepted.Request.TurnId,
-                cursor: null,
-                accepted.Request.Task.ProjectConversationId,
-                cancellationToken
-            );
-            return;
-        }
-        if (accepted.Broadcast != null)
-        {
-            await accepted.Broadcast.AttachAsync(_messageSink, afterSequence: 0);
-            return;
-        }
-        await _messageSink.WriteAsync(
-            TurnMessageFactory.CreateFinished(
-                accepted.Request.Envelope,
-                TurnAcceptanceService.ToFinishedStatus(accepted.Turn.Status),
-                accepted.Turn.StepCount,
-                accepted.Turn.ErrorCode
-            ),
-            CancellationToken.None
-        );
+        if (_conversations != null)
+            await SubscribeConversationAsync(new ConversationResume(accepted.Request.TurnId, null), cancellationToken);
     }
 
     public async Task SetModeAsync(Guid agentId, string mode, CancellationToken cancellationToken)
@@ -408,30 +350,14 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     {
         using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
         await EnsureWritableAsync(Settings?.ExtensionId, cancellationToken);
-        await InterruptCoreAsync(turnId, reason, cancellationToken);
-    }
-
-    /// <summary>
-    /// 其他连接重连后停止本连接的进程内 Turn：按发出请求的连接的请求方检查本连接的对话。
-    /// Stops this connection's in-process turn for another connection after a reconnect: this connection's conversation is checked against the requester of the connection that asked.
-    /// </summary>
-    internal async Task InterruptForRecoveryAsync(string? requesterExtensionId, CancellationToken cancellationToken)
-    {
-        using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
-        await EnsureWritableAsync(requesterExtensionId, cancellationToken);
-        await InterruptCoreAsync(turnId: null, reason: null, cancellationToken);
-    }
-
-    private async Task InterruptCoreAsync(Guid? turnId, string? reason, CancellationToken cancellationToken)
-    {
         if (_attachment != null)
         {
             await _attachment.InterruptAsync(turnId, reason, ConversationId, cancellationToken);
             return;
         }
 
-        var host = Host;
-        if (host?.HasActiveTurn != true)
+        var target = FindInProcessTurn(turnId);
+        if (target is null || target.Broadcast.IsFinished)
         {
             await SendSystemMessageAsync(reason ?? "No active request is currently running.");
             await _messageSink.WriteAsync(
@@ -441,7 +367,7 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             return;
         }
 
-        host.RequestInterrupt();
+        target.RequestInterrupt();
     }
 
     /// <summary>
@@ -474,8 +400,8 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             return;
         }
 
-        var turn = Host?.ActiveTurn;
-        if (turn is not { IsCompleted: false } || HasWrittenTurnFinish || turn.TurnId != command.TurnId)
+        var target = FindInProcessTurn(command.TurnId);
+        if (target is not { Broadcast.IsFinished: false, ActiveTurn: { IsCompleted: false } turn })
         {
             throw new AgwException(ErrorCodes.SteerNoActiveTurn);
         }
@@ -509,8 +435,8 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             return;
         }
 
-        var host = Host;
-        if (host == null || !await host.TrySubmitHumanResponseAsync(command.Response, cancellationToken))
+        var turn = FindInProcessTurn(command.TurnId)?.ActiveTurn;
+        if (turn == null || !await turn.TrySubmitHumanResponseAsync(command.Response, cancellationToken))
         {
             await SendSystemMessageAsync("No matching interaction is waiting for this response.");
         }
@@ -595,14 +521,9 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         }
         if (_lastResumeTurnId == command.ResumeTurnId)
         {
+            if (_conversations != null)
+                await SubscribeConversationAsync(new ConversationResume(command.ResumeTurnId, null), cancellationToken);
             return;
-        }
-        if (HasActiveTurn)
-        {
-            throw new AgwException(
-                ErrorCodes.DurableExecutionConflict,
-                "Stop the active Agentflow execution before resuming a checkpoint."
-            );
         }
 
         var checkpointStore =
@@ -616,9 +537,31 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             );
         var projectId = await ResolveProjectIdAsync(settings, cancellationToken).ConfigureAwait(false);
         var conversationId = RequireConversationId(settings);
+        if (_inProcess != null)
+            await _acceptance.WaitForPreviousTurnAsync(
+                conversationId,
+                _userId,
+                command.ResumeTurnId,
+                cancellationToken
+            );
+        await EnsureConversationJoinedAsync(conversationId, cancellationToken);
         var contextId =
             await _projectTasks.FindContextIdAsync(projectId, conversationId, cancellationToken).ConfigureAwait(false)
             ?? throw new AgwException(ErrorCodes.ResourceNotFound, "The conversation was not found.");
+
+        var existing = await _acceptance.FindTurnAsync(command.ResumeTurnId, cancellationToken);
+        if (
+            _inProcess != null
+            && existing?.ConversationId == conversationId
+            && existing.TargetType == ConversationTurnTargetType.Agentflow
+            && existing.TargetId == command.AgentflowId
+        )
+        {
+            if (_conversations != null)
+                await SubscribeConversationAsync(new ConversationResume(command.ResumeTurnId, null), cancellationToken);
+            _lastResumeTurnId = command.ResumeTurnId;
+            return;
+        }
 
         async Task ValidateSnapshotAsync(AgentflowRevisionSnapshot snapshot, CancellationToken token)
         {
@@ -640,7 +583,6 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
                     command.CheckpointOccurrenceId,
                     command.ResumeTurnId,
                     projectId,
-                    conversationId,
                     contextId,
                     command.AgentflowId,
                     cancellationToken,
@@ -648,6 +590,16 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
                     ValidateSnapshotAsync
                 )
                 .ConfigureAwait(false);
+            if (_conversations != null)
+            {
+                if (existing?.ConversationId == conversationId)
+                    await SubscribeConversationAsync(
+                        new ConversationResume(command.ResumeTurnId, null),
+                        cancellationToken
+                    );
+                else if (await _acceptance.FindTurnAsync(command.ResumeTurnId, CancellationToken.None) is { } accepted)
+                    await _conversations.TurnAcceptedAsync(_userId, conversationId, accepted, CancellationToken.None);
+            }
             _turnSettings = settings;
             await SendPermissionStatusAsync(starting: true);
             _target = new ExecutionTarget(
@@ -690,7 +642,6 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
                 ValidateSnapshotAsync
             )
             .ConfigureAwait(false);
-        runtime.RemoveCheckpointsAfter(snapshot.BoundarySequence);
         await StartTurnAsync(
                 new ExecCommand(AgentRuntimeType.Agentflow, new AgwUserInput { Contents = [] })
                 {
@@ -710,10 +661,7 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
-        if (_attachment != null)
-        {
-            await _attachment.DisposeAsync();
-        }
+        await UnsubscribeConversationAsync();
         await ReleaseRuntimeAsync();
         _resolvedTask = null;
         _workspace = null;
@@ -721,22 +669,10 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         _pendingModeChange = null;
     }
 
-    internal bool PrepareForDetach()
+    internal async Task<bool> PrepareForDetachAsync()
     {
-        if (_attachment != null)
-        {
-            _attachment.PrepareForDetach();
-            return false;
-        }
-
-        var host = Host;
-        var hasActiveTurn = host?.HasActiveTurn == true;
-        if (hasActiveTurn && _waitingForHuman)
-        {
-            host!.RequestInterrupt();
-        }
-
-        return hasActiveTurn;
+        await UnsubscribeConversationAsync();
+        return Host?.HasActiveTurn == true;
     }
 
     /// <summary>
@@ -744,27 +680,31 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
     /// </summary>
     internal Task WhenIdleAsync() => Host?.WhenIdleAsync() ?? Task.CompletedTask;
 
-    /// <summary>
-    /// 将当前连接附着到属于已配置对话的 durable Turn，并从指定 cursor 继续回放消息。
-    /// Attaches this connection to a durable turn of the configured conversation and continues replaying messages from the cursor.
-    /// </summary>
-    public async Task SubscribeTurnAsync(Guid turnId, string? cursor, CancellationToken cancellationToken)
+    internal async Task<ConversationSubscription> SubscribeConversationAsync(
+        ConversationResume? resume,
+        CancellationToken cancellationToken
+    )
     {
         using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
-        var attachment =
-            _attachment
-            ?? throw new AgwException(
-                ErrorCodes.DurableExecutionUnavailable,
-                "Durable execution services are not configured."
-            );
-        var settings =
-            Settings
-            ?? throw new AgwException(
-                ErrorCodes.InvalidParam,
-                "Execution settings must be configured before subscribing to a turn."
-            );
-        await attachment.AttachAsync(turnId, cursor, RequireConversationId(settings), cancellationToken);
-        if (attachment.PermissionStatus is { } status)
+        if (Settings is not { } settings || _conversations is null || _connectionId is null)
+            throw new AgwException(ErrorCodes.InvalidParam);
+        var conversationId = RequireConversationId(settings);
+        var subscription = await _conversations.SubscribeAsync(
+            _userId,
+            conversationId,
+            _connectionId,
+            _messageSink,
+            resume,
+            TrackTurnAsync,
+            TurnFinishedAsync,
+            cancellationToken
+        );
+        _subscribedConversationId = conversationId;
+        if (
+            subscription.ActiveTurnId is { } activeTurnId
+            && _attachment?.PermissionStatus is { } status
+            && status.TurnId == activeTurnId
+        )
         {
             _turnSettings = settings.WithPermissionSnapshot(
                 status.ActivePermissionMode,
@@ -773,6 +713,56 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             Settings = settings.WithPermissionSnapshot(status.NextPermissionMode, status.NextPermissionVersion);
             await SendPermissionStatusAsync();
         }
+        return subscription;
+    }
+
+    private async Task EnsureConversationJoinedAsync(Guid conversationId, CancellationToken cancellationToken)
+    {
+        if (_conversations is null || _connectionId is null)
+            return;
+        await _conversations.JoinAsync(
+            _userId,
+            conversationId,
+            _connectionId,
+            _messageSink,
+            TrackTurnAsync,
+            TurnFinishedAsync,
+            cancellationToken
+        );
+        _subscribedConversationId = conversationId;
+    }
+
+    private async Task UnsubscribeConversationAsync()
+    {
+        if (_subscribedConversationId is { } conversationId)
+        {
+            await _conversations!.UnsubscribeAsync(_userId, conversationId, _connectionId!, CancellationToken.None);
+            _subscribedConversationId = null;
+        }
+        _attachment?.Clear();
+    }
+
+    private async Task<IReadOnlyList<string>> TrackTurnAsync(Guid turnId, CancellationToken cancellationToken)
+    {
+        if (_attachment is null)
+            return FindInProcessTurn(turnId)?.ActiveTurn?.GetPendingInteractionIds() ?? [];
+        var status = await _attachment.TrackAsync(turnId, RequireConversationId(Settings!), cancellationToken);
+        return status.PendingInteractions.Select(interaction => interaction.InteractionId).ToArray();
+    }
+
+    private Task TurnFinishedAsync(Guid turnId, CancellationToken cancellationToken)
+    {
+        _attachment?.TurnFinished(turnId);
+        return Task.CompletedTask;
+    }
+
+    private InProcessTurnTarget? FindInProcessTurn(Guid? turnId)
+    {
+        if (ConversationId is not { } conversationId)
+            return null;
+        var registry = _acceptance.InProcessTurns;
+        var target = turnId is { } id ? registry.Find(id, _userId) : registry.FindConversation(conversationId, _userId);
+        return target?.ConversationId == conversationId ? target : null;
     }
 
     /// <summary>
@@ -844,7 +834,6 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
 
         _target = null;
         _targetAgentflowSnapshot = null;
-        _waitingForHuman = false;
     }
 
     private Task SendSystemMessageAsync(string message) =>

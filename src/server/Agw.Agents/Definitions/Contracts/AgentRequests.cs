@@ -26,7 +26,8 @@ public record AgentCreateRequest(
     AgentType? Type = null,
     EngineKind? ExternalAgentKind = null,
     string? Extra = null,
-    string? ResponseSchema = null
+    string? ResponseSchema = null,
+    AgentReasoningEffort? ReasoningEffort = null
 )
 {
     [JsonPropertyName("a2aEndpoint")]
@@ -266,6 +267,16 @@ public sealed class AgentUpdateRequest
         }
     }
 
+    public AgentReasoningEffort? ReasoningEffort
+    {
+        get => field;
+        init
+        {
+            field = value;
+            _specifiedFields.Add(AgentUpdateField.ReasoningEffort);
+        }
+    }
+
     [JsonPropertyName("a2aEndpoint")]
     public A2AEndpointRequest? A2AEndpoint
     {
@@ -292,6 +303,7 @@ public sealed class AgentUpdateRequest
             EnableSummary,
             SummaryModelProviderId,
             ResponseSchema,
+            ReasoningEffort,
             _specifiedFields
         )
         {
@@ -340,7 +352,8 @@ public sealed record AgentResponse(
     DateTimeOffset? UpdateTime,
     string? UpdateBy,
     ResultFormat ResultFormat,
-    string? ResponseSchema = null
+    string? ResponseSchema = null,
+    AgentReasoningEffort? ReasoningEffort = null
 )
 {
     [JsonPropertyName("a2aEndpoint")]
@@ -370,7 +383,8 @@ public sealed record AgentResponse(
             agent.UpdateTime,
             agent.UpdateBy,
             AgentResponseSchema.GetResultFormat(agent.ResponseSchema),
-            agent.ResponseSchema
+            agent.ResponseSchema,
+            agent.ReasoningEffort
         )
         {
             A2AEndpoint = agent.A2AEndpoint is { } endpoint ? A2AEndpointDto.FromDomain(endpoint) : null,

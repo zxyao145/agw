@@ -1,3 +1,7 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+using Agw.Files.Abstracts;
+
 namespace Agw.Files.Api.Dtos;
 
 public sealed record CloneRepositoryRequest
@@ -32,6 +36,9 @@ public sealed record DeleteFeatureRequest
 {
     public Guid ProjectId { get; init; }
     public string Feature { get; init; } = "";
+
+    /// <summary>丢弃 worktrees 中未提交的改动。Discards uncommitted changes in the worktrees.</summary>
+    public bool DiscardChanges { get; init; }
 }
 
 public sealed record SwitchWorktreeBranchRequest
@@ -43,22 +50,83 @@ public sealed record SwitchWorktreeBranchRequest
     public bool CreateBranch { get; init; }
 }
 
-public sealed record WorktreeRequest
-{
-    public Guid ProjectId { get; init; }
-    public string Feature { get; init; } = "";
-    public string Repository { get; init; } = "";
-}
-
 public sealed record RootRepositoryRequest
 {
     public Guid ProjectId { get; init; }
     public string Repository { get; init; } = "";
 }
 
-public sealed record SyncRepositoryRequest
+public sealed record FetchRepositoryRequest
 {
-    public Guid ProjectId { get; init; }
-    public string Repository { get; init; } = "";
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
     public string? ProxyUrl { get; init; }
+}
+
+public sealed record CreateBranchRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Name { get; init; }
+
+    [Required]
+    public required string StartPoint { get; init; }
+}
+
+public sealed record MergeBranchRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Target { get; init; }
+
+    [Required]
+    public required string Source { get; init; }
+
+    [JsonConverter(typeof(RepositoryFastForwardJsonConverter))]
+    public required RepositoryFastForward FastForward { get; init; }
+    public string? Message { get; init; }
+}
+
+public sealed record RebaseBranchRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Target { get; init; }
+
+    [Required]
+    public required string Upstream { get; init; }
+}
+
+public sealed record CherryPickRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Target { get; init; }
+
+    [Required]
+    public required string[] Commits { get; init; }
+}
+
+internal sealed class RepositoryFastForwardJsonConverter : JsonStringEnumConverter<RepositoryFastForward>
+{
+    public RepositoryFastForwardJsonConverter()
+        : base(allowIntegerValues: false) { }
 }

@@ -5,6 +5,7 @@ import {
   type AiMessageContent,
 } from "@agw/api";
 import {
+  getMessageStreamingScopeId,
   getStreamingIdentity,
   isResultMessage,
   isUserTurnMessage,
@@ -13,6 +14,7 @@ import {
   STEER_RETURNED_MESSAGE_TYPE,
   TURN_FINISHED_MESSAGE_TYPE,
   TURN_START_MESSAGE_TYPE,
+  type AgentflowTodoRun,
 } from "@agw/execution-core";
 
 import { parseClaudeInitCommands } from "./claude-commands";
@@ -149,6 +151,19 @@ export type TodoPresentationItem = {
   description?: string | null;
   isComplete: boolean;
 };
+
+export type AgentflowTodoState = {
+  turnId: string;
+  throughSequence: number;
+  activeRuns: readonly AgentflowTodoRun[];
+};
+
+/** 返回最近启动且仍在运行的 Agentflow 调用的完整 Todo 快照。Returns the complete Todo snapshot from the newest active Agentflow call. */
+export function getAgentflowTodoItems(
+  state: AgentflowTodoState | null,
+): readonly TodoPresentationItem[] {
+  return state?.activeRuns.at(-1)?.items ?? [];
+}
 
 export type PresentedContent =
   | { type: "markdown"; markdown: string; sourceType: string }
@@ -473,7 +488,6 @@ export function presentMessage(
 function projectTurnScopedTodoSnapshots(messages: readonly AiMessage[]) {
   const byGroupKey = new Map<string, AiMessage>();
   const byIdentity = new Map<string, AiMessage>();
-  const latestItemsByScope = new Map<string, TodoPresentationItem[]>();
   const baselineIdsByScope = new Map<string, ReadonlySet<string>>();
   const seenTodoIds = new Set<string>();
 
@@ -496,7 +510,6 @@ function projectTurnScopedTodoSnapshots(messages: readonly AiMessage[]) {
         const id = getTodoItemIdentity(item);
         if (id !== null) seenTodoIds.add(id);
       }
-      latestItemsByScope.set(scopeId, visibleItems);
     }
     const scopedSnapshot: AiMessage = {
       ...message,
@@ -510,20 +523,21 @@ function projectTurnScopedTodoSnapshots(messages: readonly AiMessage[]) {
     byIdentity.set(getStreamingIdentity(message), scopedSnapshot);
   }
 
-  return { byGroupKey, byIdentity, latestItemsByScope };
+  return { byGroupKey, byIdentity };
 }
 
-export function getCurrentTurnTodoItems(messages: readonly AiMessage[]): TodoPresentationItem[] {
-  const currentScopeId = messages.findLast(
+export function getStandaloneTurnTodoItems(
+  messages: readonly AiMessage[],
+  turnId: string,
+): TodoPresentationItem[] {
+  const snapshot = messages.findLast(
     (message) =>
-      typeof message.streamingScopeId === "string" && message.streamingScopeId.length > 0,
-  )?.streamingScopeId;
-  if (!currentScopeId) return [];
-
-  return (
-    projectTurnScopedTodoSnapshots(prepareVisibleMessages(messages)).latestItemsByScope.get(
-      currentScopeId,
-    ) ?? []
+      (message.additionalProperties?.turnId ?? getMessageStreamingScopeId(message)) === turnId &&
+      message.additionalProperties?.nodeId === undefined &&
+      getToolStatePresentationType(message) === "todo",
+  );
+  return readTodoItems(
+    snapshot?.additionalProperties?.sidebarItems ?? snapshot?.additionalProperties?.items,
   );
 }
 

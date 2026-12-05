@@ -13,6 +13,18 @@ internal sealed record TurnInput(AgwUserInput UserInput)
     public TurnResume? Resume { get; init; }
 
     public AgentflowRevisionSnapshot? AgentflowSnapshot { get; init; }
+
+    /// <summary>
+    /// Turn 根 span 的 traceparent，Segment span 以它为父 span。
+    /// The traceparent of the turn's root span; the segment span uses it as its parent.
+    /// </summary>
+    public string? TraceParent { get; init; }
+
+    /// <summary>
+    /// 本次执行的 Segment 序号：InProcess 为 0，Distributed 为 durable_execution.segment_index。
+    /// This execution's segment index: 0 in process, durable_execution.segment_index when distributed.
+    /// </summary>
+    public int SegmentIndex { get; init; }
 }
 
 /// <summary>

@@ -92,9 +92,10 @@ internal sealed class AgentExecutionFacade : IAgentExecutionFacade, IDurableAgen
     )
     {
         using var userScope = PushExecutionUser(ownerUserId);
+        var cursor = ConversationResume.ParseCursor(string.IsNullOrWhiteSpace(afterCursor) ? null : afterCursor);
         await foreach (
             var entry in DurableCoordinator
-                .ReadAsync(turnId, ownerUserId, DurableExecutionAttachment.ParseCursor(afterCursor), cancellationToken)
+                .ReadAsync(turnId, ownerUserId, cursor, cancellationToken)
                 .ConfigureAwait(false)
         )
         {

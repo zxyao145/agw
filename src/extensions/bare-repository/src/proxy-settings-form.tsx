@@ -2,6 +2,7 @@ import type { ContextProject, ExtensionApi } from "@agw/extension-sdk";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { readProxyUrl, writeProxyUrl } from "./proxy-settings";
+import { Button, InlineAlert, TextField } from "./ui";
 
 export function ProxySettingsForm({
   api,
@@ -56,11 +57,14 @@ export function ProxySettingsForm({
       <p>
         Proxy for HTTPS repositories in {project.name} on {server.name}.
       </p>
-      <p>Used by Clone, Sync and Sync all. The proxy address must be reachable from that Server.</p>
+      <p>
+        Used by Clone, Fetch, Update from remote, Sync and Sync all. The proxy address must be
+        reachable from that Server.
+      </p>
       <form onSubmit={(event) => void save(event)} aria-busy={loading || saving}>
         <fieldset disabled={loading || saving}>
-          <label htmlFor="proxy-url">Proxy URL</label>
-          <input
+          <TextField
+            label="Proxy URL"
             id="proxy-url"
             type="url"
             value={proxyUrl}
@@ -75,16 +79,12 @@ export function ProxySettingsForm({
             HTTP, HTTPS, SOCKS4 and SOCKS5 proxy URLs are supported. Leave empty to use the Server's
             existing Git proxy configuration.
           </p>
-          <button type="submit" className="primary">
+          <Button type="submit" variant="primary">
             {saving ? "Saving…" : "Save"}
-          </button>
+          </Button>
         </fieldset>
       </form>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
       {saved && <p role="status">Saved.</p>}
     </section>
   );

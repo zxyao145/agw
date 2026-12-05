@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -40,10 +41,12 @@ using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Runtime;
 using Agw.Shared.Tooling;
 using Agw.Skills.Application.Facades;
+using Agw.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
@@ -59,7 +62,7 @@ namespace Agw.Agents.Tests;
 /// 受理事务：输入行、Turn 行与 Durable 记录在一个事务中提交，turnId 幂等且只对所属用户与对话可见。
 /// The acceptance transaction: the input row, turn row and durable record commit in one transaction, and turnIds are idempotent and visible only to their owner and conversation.
 /// </summary>
-public sealed class TurnAcceptanceTests : IAsyncLifetime
+public sealed partial class TurnAcceptanceTests : IAsyncLifetime
 {
     private const string UserId = TurnPersistenceTestKit.UserId;
 
@@ -129,14 +132,90 @@ public sealed class TurnAcceptanceTests : IAsyncLifetime
         Assert.Equal(0, record.LeaseEpoch);
         Assert.Null(record.WorkerId);
         Assert.Equal(1, record.LastEventSequence);
-        var start = DurableExecutionEvents.ToEntry(Assert.Single(await _kit.ReadEventsAsync(turnId)));
+        var startRecord = Assert.Single(await _kit.ReadEventsAsync(turnId));
+        Assert.Equal(AgwMessageTypes.TurnStart, startRecord.MessageType);
+        var start = DurableExecutionEvents.ToEntry(startRecord);
         Assert.Equal(1, start.Sequence);
         Assert.True(AgwMessageClassifier.IsTurnStart(start.Message));
         Assert.Equal(
             turnId.ToString("D"),
-            start.Message.AdditionalProperties?[TurnMessageFactory.TurnIdKey]?.ToString()
+            start.Message.AdditionalProperties?[AgwMessageClassifier.TurnIdKey]?.ToString()
         );
         Assert.Equal(ProjectConversationTurnStatus.Accepted, (await _kit.ReadTurnAsync(turnId)).Status);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_NewTurn_CreatesRootSpanAndSavesTraceParent()
+    {
+        var task = await _kit.SeedConversationAsync();
+        var turnId = Guid.CreateVersion7();
+        using var capture = SpanCapture.ForTurn(turnId);
+
+        var accepted = await AcceptAsync(task, turnId);
+
+        var root = Assert.Single(capture.Spans, span => span.OperationName == AgwTelemetry.TurnSpanName);
+        Assert.Equal(default, root.ParentSpanId);
+        Assert.Equal("agent", root.GetTagItem(AgwTelemetry.Attributes.TurnTargetType));
+        Assert.Equal(accepted.Request.Target.AgentId.ToString(), root.GetTagItem(AgwTelemetry.Attributes.TurnTargetId));
+        Assert.Equal(task.ProjectConversationId.ToString(), root.GetTagItem(AgwTelemetry.Attributes.ConversationId));
+        Assert.Equal(task.ProjectId.ToString(), root.GetTagItem(AgwTelemetry.Attributes.ProjectId));
+        Assert.Equal("in_process", root.GetTagItem(AgwTelemetry.Attributes.ExecutionProvider));
+        Assert.Contains("hello", Assert.IsType<string>(root.GetTagItem(AgwTelemetry.Attributes.InputMessages)));
+        var traceParent = AgwTelemetry.FormatTraceParent(root);
+        Assert.Equal(traceParent, (await _kit.ReadTurnAsync(turnId)).TraceParent);
+        Assert.Equal(traceParent, accepted.Request.TraceParent);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_CallerActivityPresent_RootSpanStartsNewTraceWithLink()
+    {
+        var task = await _kit.SeedConversationAsync();
+        var turnId = Guid.CreateVersion7();
+        using var caller = SpanCapture.StartTestRoot();
+        using var capture = SpanCapture.ForTurn(turnId);
+
+        await AcceptAsync(task, turnId);
+
+        var root = Assert.Single(capture.Spans, span => span.OperationName == AgwTelemetry.TurnSpanName);
+        Assert.NotEqual(caller.TraceId, root.TraceId);
+        Assert.Equal(default, root.ParentSpanId);
+        Assert.Contains(root.Links, link => link.Context.SpanId == caller.SpanId);
+        Assert.Same(caller, Activity.Current);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_SameTurnIdResent_KeepsTraceParentAndExportsNoSecondRoot()
+    {
+        var task = await _kit.SeedConversationAsync();
+        var turnId = Guid.CreateVersion7();
+        using var capture = SpanCapture.ForTurn(turnId);
+        await AcceptAsync(task, turnId);
+
+        var resent = await AcceptAsync(task, turnId);
+
+        Assert.False(resent.Created);
+        var root = Assert.Single(capture.Spans, span => span.OperationName == AgwTelemetry.TurnSpanName);
+        Assert.Equal(AgwTelemetry.FormatTraceParent(root), (await _kit.ReadTurnAsync(turnId)).TraceParent);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_Durable_ManifestCarriesTraceParent()
+    {
+        var task = await _kit.SeedConversationAsync();
+        var turnId = Guid.CreateVersion7();
+        using var capture = SpanCapture.ForTurn(turnId);
+
+        await AcceptAsync(task, turnId, durable: _kit.Coordinator);
+
+        var root = Assert.Single(capture.Spans, span => span.OperationName == AgwTelemetry.TurnSpanName);
+        Assert.Equal("distributed", root.GetTagItem(AgwTelemetry.Attributes.ExecutionProvider));
+        var traceParent = (await _kit.ReadTurnAsync(turnId)).TraceParent;
+        Assert.Equal(AgwTelemetry.FormatTraceParent(root), traceParent);
+        var manifest = DurableExecutionJson.DeserializeRequired<DurableExecutionManifest>(
+            (await _kit.ReadExecutionAsync(turnId)).ManifestJson,
+            "durable execution manifest"
+        );
+        Assert.Equal(traceParent, manifest.TraceParent);
     }
 
     [Fact]
@@ -160,6 +239,7 @@ public sealed class TurnAcceptanceTests : IAsyncLifetime
         );
 
         Assert.Equal(1, accepted.Request.Target.AgentflowRevision);
+        Assert.Equal(1, accepted.Start.AdditionalProperties?[AgwMessageClassifier.AgentflowRevisionKey]);
         Assert.Equal(1, turn.Extra.AgentflowRevision);
         Assert.Empty(turn.Extra.AgentflowDependencies!);
         Assert.Equal(turn.Extra.AgentflowRevision, manifest.AgentflowRevision);
@@ -209,6 +289,7 @@ public sealed class TurnAcceptanceTests : IAsyncLifetime
         );
 
         Assert.Equal(2, accepted.Request.Target.AgentflowRevision);
+        Assert.Equal(2, accepted.Start.AdditionalProperties?[AgwMessageClassifier.AgentflowRevisionKey]);
         Assert.Equal(2, turn.Extra.AgentflowRevision);
         Assert.Equal(turn.Extra.AgentflowRevision, manifest.AgentflowRevision);
         Assert.Empty(turn.Extra.AgentflowDependencies!);
@@ -257,6 +338,7 @@ public sealed class TurnAcceptanceTests : IAsyncLifetime
 
         Assert.False(repeated.Created);
         Assert.Equal(1, repeated.Request.Target.AgentflowRevision);
+        Assert.Equal(1, repeated.Start.AdditionalProperties?[AgwMessageClassifier.AgentflowRevisionKey]);
         Assert.Equal(1, (await _kit.ReadTurnAsync(first.Request.TurnId)).Extra.AgentflowRevision);
     }
 

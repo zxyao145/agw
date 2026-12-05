@@ -48,6 +48,9 @@ const ColResizeSplit: ColResizeSplitComponent = ({ children }: ColSplitProps) =>
 
   const [isResizing, setIsResizing] = React.useState(false);
   const resizeRef = React.useRef<HTMLDivElement>(null);
+  // 按下时鼠标与左列右边缘的距离，拖动中保持不变，左列边缘不会跳到鼠标位置。
+  // The pointer's distance from the left column's edge at press time; kept while dragging so the edge does not jump.
+  const grabOffset = React.useRef(0);
   const [panelWidth, setPanelWidth] = React.useState(leftProps?.defaultPanelWidth ?? 320);
   // Handle resize
   React.useEffect(() => {
@@ -57,11 +60,10 @@ const ColResizeSplit: ColResizeSplitComponent = ({ children }: ColSplitProps) =>
       const containerRect = resizeRef.current?.parentElement?.getBoundingClientRect();
       if (!containerRect) return;
 
-      const newWidth = e.clientX - containerRect.left;
+      const newWidth = e.clientX - containerRect.left - grabOffset.current;
       const minWidth = leftProps?.minWidth ?? 200;
-      const maxWidth = leftProps?.maxWidth ?? 600;
+      const maxWidth = leftProps?.maxWidth ?? containerRect.width - 200;
 
-      // Clamp between min 200px and max 600px
       setPanelWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
     };
 
@@ -98,15 +100,19 @@ const ColResizeSplit: ColResizeSplitComponent = ({ children }: ColSplitProps) =>
             >
               {left}
             </div>
-            {/* Resize handle */}
+            {/* 拖拽手柄：显示 1px 的线，两侧各 2px 透明区域也可拖拽。手柄占用布局宽度，Desktop 中 extension 的
+                WebContentsView 按相邻占位区域定位，不会盖住这 5px。
+                Resize handle: a 1px visible line with a 2px transparent grab area on each side. It takes layout
+                width, so Desktop extension WebContentsViews, placed over the neighbouring slots, never cover these 5px. */}
             {leftProps.collapsed ? null : (
               <div
                 className={cn(
-                  "relative z-20 w-px shrink-0 cursor-col-resize flex items-center justify-center bg-primary/10 hover:bg-primary/30 transition-colors group before:absolute before:inset-y-0 before:left-1/2 before:w-[4px] before:-translate-x-1/2",
-                  isResizing && "bg-primary/30",
+                  "group relative z-20 flex w-[5px] shrink-0 cursor-col-resize items-center justify-center before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-primary/10 before:transition-colors hover:before:bg-primary/30",
+                  isResizing && "before:bg-primary/30",
                 )}
                 onMouseDown={(e) => {
                   e.preventDefault();
+                  grabOffset.current = e.clientX - resizeRef.current!.getBoundingClientRect().right;
                   setIsResizing(true);
                 }}
               >

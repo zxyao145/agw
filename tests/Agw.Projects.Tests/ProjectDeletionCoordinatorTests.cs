@@ -83,7 +83,7 @@ public sealed partial class ProjectDeletionCoordinatorTests
             checkpoint => checkpoint.ProjectId == projectId
         );
         Assert.DoesNotContain(
-            await assertContext.AgentflowNodeExecutionTraces.ToListAsync(cancellationToken),
+            await assertContext.Traces.ToListAsync(cancellationToken),
             trace => trace.ProjectId == projectId
         );
         Assert.DoesNotContain(
@@ -182,7 +182,7 @@ public sealed partial class ProjectDeletionCoordinatorTests
             checkpoint => checkpoint.ProjectId == projectId
         );
         Assert.Contains(
-            await assertContext.AgentflowNodeExecutionTraces.ToListAsync(cancellationToken),
+            await assertContext.Traces.ToListAsync(cancellationToken),
             trace => trace.ProjectId == projectId
         );
     }
@@ -547,13 +547,12 @@ public sealed partial class ProjectDeletionCoordinatorTests
                 CreateTime = now,
             }
         );
-        context.AgentflowNodeExecutionTraces.Add(
-            new AgentflowTrace
+        context.Traces.Add(
+            new ExecutionTrace
             {
                 Id = Guid.CreateVersion7(),
                 ProjectId = projectId,
-                ContextId = contextId,
-                TaskId = Guid.CreateVersion7(),
+                LegacyContextId = contextId,
                 AgentflowId = Guid.CreateVersion7(),
                 NodeId = "node-1",
                 NodeKind = AgentflowNodeKind.Agent,

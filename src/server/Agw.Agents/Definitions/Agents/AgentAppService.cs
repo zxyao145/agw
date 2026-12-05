@@ -467,6 +467,7 @@ public class AgentAppService
             EnvironmentVariables = command.EnvironmentVariables,
             EnableSummary = command.EnableSummary,
             SummaryModelProviderId = command.SummaryModelProviderId,
+            ReasoningEffort = command.ReasoningEffort,
             ResponseSchema =
                 !usesRemoteEndpoint && command.IsSpecified(AgentUpdateField.ResponseSchema)
                     ? AgentResponseSchema.Normalize(command.ResponseSchema)

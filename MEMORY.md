@@ -12,6 +12,10 @@ Architecture rules are maintained in [AGENTS.md](AGENTS.md), [Module Organizatio
 - Store the normalized model identifier only in `AdditionalProperties["modelName"]` on every External Agent update and persisted message; never overload `AuthorName` with a model, and use `""` when neither runtime events nor explicit configuration provide a model.
 - Keep External Agent metadata identical across streaming, non-streaming, and history-persistence paths so conversion or replay never changes `AuthorName` or drops `modelName`.
 
+## UI 组件设计
+
+- 所有可点击的 UI 组件（例如按钮、复选框和链接）都使用 `cursor: pointer`。
+
 ## Tooling
 
 - Never create or merge a pull request automatically. Each remote PR action requires an explicit user request for that action.

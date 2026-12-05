@@ -318,7 +318,7 @@ public sealed class HistoryRecordingAgentTests
             Id = "thinking-agent",
             Name = "Thinking agent",
             ModelId = "thinking-model",
-            OpenTelemetrySourceName = "test-source",
+            CaptureMessageContent = true,
             ChatHistoryProvider = history,
             CompactionProvider = new CompactionProvider(new ContextWindowCompactionStrategy(100_000, 10_000)),
         };
@@ -619,7 +619,7 @@ public sealed class HistoryRecordingAgentTests
             Id = "system-agent",
             Name = "System agent",
             ModelId = "test-model",
-            OpenTelemetrySourceName = "test-source",
+            CaptureMessageContent = true,
             ChatHistoryProvider = historyProvider,
         };
 

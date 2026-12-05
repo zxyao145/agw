@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Agw.Infrastructure.Data;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Exceptions;
 using Agw.Testing;
 using Microsoft.EntityFrameworkCore;
 
@@ -85,6 +86,198 @@ public sealed class ConversationTurnStoreTests : IAsyncLifetime
         // Assert
         Assert.False(foreign);
         Assert.False(missing);
+    }
+
+    [Fact]
+    public async Task ListLatestAsync_ConversationHasTurns_ReturnsAllTurnsAtTheGreatestSequence()
+    {
+        // Arrange: the latest sequence has two turns; another conversation and user have later sequences.
+        // 准备：最大序号有两个 Turn，其他会话与用户的序号更大。
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        var otherConversationId = AddConversation(context, "tester");
+        var foreignConversationId = AddConversation(context, "another-user");
+        var firstLatest = AddTurn(context, conversationId, 6, Guid.Parse("01994000-0000-7000-8000-000000000001"));
+        var secondLatest = AddTurn(context, conversationId, 6, Guid.Parse("01994000-0000-7000-8000-000000000002"));
+        AddTurn(context, conversationId, 2, Guid.CreateVersion7());
+        AddTurn(context, otherConversationId, 20, Guid.CreateVersion7());
+        AddTurn(context, foreignConversationId, 30, Guid.CreateVersion7());
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var store = new ConversationTurnStore(context, TimeProvider.System);
+
+        // Act
+        var latest = await store.ListLatestAsync(conversationId, token);
+
+        // Assert
+        Assert.Equal([firstLatest, secondLatest], latest.Select(turn => turn.TurnId));
+    }
+
+    [Fact]
+    public async Task ListLatestAsync_ConversationHasNoTurns_ReturnsEmpty()
+    {
+        // Arrange: a conversation without turns.
+        // 准备：一个没有 Turn 的会话。
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var store = new ConversationTurnStore(context, TimeProvider.System);
+
+        // Act
+        var latest = await store.ListLatestAsync(conversationId, token);
+
+        // Assert
+        Assert.Empty(latest);
+    }
+
+    [Fact]
+    public async Task ListSinceAsync_Marks_ReturnsOwnedTurnsInSequenceAndIdOrder()
+    {
+        // Arrange: marks include two owned conversations and a foreign conversation.
+        // 准备：标记包含两个自有会话和一个其他用户的会话。
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        var otherConversationId = AddConversation(context, "tester");
+        var unmarkedConversationId = AddConversation(context, "tester");
+        var foreignConversationId = AddConversation(context, "another-user");
+        var rewound = AddTurn(context, conversationId, 1, Guid.CreateVersion7());
+        context.ProjectConversationTurns.Local.Single(turn => turn.Id == rewound).StartedAt =
+            DateTimeOffset.UnixEpoch.AddSeconds(1);
+        var firstAtMark = AddTurn(
+            context,
+            conversationId,
+            2,
+            Guid.Parse("01994000-0000-7000-8000-000000000001"),
+            ProjectConversationTurnStatus.Accepted
+        );
+        var secondAtMark = AddTurn(
+            context,
+            conversationId,
+            2,
+            Guid.Parse("01994000-0000-7000-8000-000000000002"),
+            ProjectConversationTurnStatus.Running
+        );
+        var laterInFirst = AddTurn(context, conversationId, 8, Guid.CreateVersion7());
+        var atSecondMark = AddTurn(
+            context,
+            otherConversationId,
+            4,
+            Guid.CreateVersion7(),
+            ProjectConversationTurnStatus.Interrupted
+        );
+        var afterSecondMark = AddTurn(
+            context,
+            otherConversationId,
+            5,
+            Guid.CreateVersion7(),
+            ProjectConversationTurnStatus.Failed
+        );
+        AddTurn(context, unmarkedConversationId, 12, Guid.CreateVersion7());
+        AddTurn(context, foreignConversationId, 3, Guid.CreateVersion7());
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var store = new ConversationTurnStore(context, TimeProvider.System);
+        ConversationTurnMark[] marks =
+        [
+            new(conversationId, 2),
+            new(otherConversationId, 4),
+            new(foreignConversationId, 0),
+        ];
+
+        // Act
+        var since = await store.ListSinceAsync(marks, token);
+
+        // Assert
+        Assert.Equal(
+            [firstAtMark, secondAtMark, atSecondMark, afterSecondMark, laterInFirst],
+            since.Select(turn => turn.TurnId)
+        );
+        var afterRewind = await store.ListSinceAsync(
+            [new ConversationTurnMark(conversationId, 2, DateTimeOffset.UnixEpoch)],
+            token
+        );
+        Assert.Equal([rewound, firstAtMark, secondAtMark, laterInFirst], afterRewind.Select(turn => turn.TurnId));
+    }
+
+    [Fact]
+    public async Task ListSinceAsync_NoMarks_ReturnsEmpty()
+    {
+        // Arrange: an empty set of marks.
+        // 准备：一个空的标记集合。
+        await using var context = new AgwDbContext(_options);
+        var store = new ConversationTurnStore(context, TimeProvider.System);
+
+        // Act
+        var since = await store.ListSinceAsync([], TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Empty(since);
+    }
+
+    [Theory]
+    [InlineData(ProjectConversationTurnStatus.Accepted)]
+    [InlineData(ProjectConversationTurnStatus.Running)]
+    public async Task AcceptAsync_ConversationHasActiveTurn_ThrowsExecutionBusy(ProjectConversationTurnStatus status)
+    {
+        // Arrange: an active turn already belongs to the conversation.
+        // 准备：会话中已经有一个活动 Turn。
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        AddTurn(context, conversationId, 0, Guid.CreateVersion7(), status);
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var store = new ConversationTurnStore(context, TimeProvider.System);
+        var projectId = await context
+            .ProjectConversations.Where(conversation => conversation.Id == conversationId)
+            .Select(conversation => conversation.ProjectId)
+            .SingleAsync(token);
+
+        // Act
+        var exception = await Assert.ThrowsAsync<AgwException>(() =>
+            store.AcceptAsync(
+                new AcceptConversationTurnRequest
+                {
+                    TurnId = Guid.CreateVersion7(),
+                    ProjectId = projectId,
+                    ContextId = conversationId.ToString("N"),
+                    ConversationId = conversationId,
+                    Generation = 0,
+                    TargetId = Guid.CreateVersion7(),
+                    TargetType = ConversationTurnTargetType.Agent,
+                },
+                token
+            )
+        );
+
+        // Assert
+        Assert.Equal(ErrorCodes.ExecutionBusy.Code, exception.Code);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_ConversationHasOnlyTerminalTurns_AcceptsNewTurn()
+    {
+        // Arrange: terminal turns do not block a new acceptance.
+        // 准备：终态 Turn 不会阻止新受理。
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        AddTurn(context, conversationId, 0, Guid.CreateVersion7(), ProjectConversationTurnStatus.Completed);
+        AddTurn(context, conversationId, 2, Guid.CreateVersion7(), ProjectConversationTurnStatus.Failed);
+        AddTurn(context, conversationId, 4, Guid.CreateVersion7(), ProjectConversationTurnStatus.Interrupted);
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+
+        // Act
+        var accepted = await AcceptAgentTurnAsync(context, conversationId, Guid.CreateVersion7(), traceParent: null);
+
+        // Assert
+        Assert.True(accepted.Created);
+        Assert.Equal(ConversationTurnStatus.Accepted, accepted.Turn.Status);
     }
 
     [Fact]
@@ -291,6 +484,123 @@ public sealed class ConversationTurnStoreTests : IAsyncLifetime
             .SingleAsync(token);
 
         Assert.Equal("{\"agentflowRevision\":0}", extra);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_TraceParent_PersistsColumn()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var turnId = Guid.CreateVersion7();
+
+        await AcceptAgentTurnAsync(context, conversationId, turnId, FirstTraceParent);
+
+        Assert.Equal(FirstTraceParent, (await ReadTurnAsync(turnId)).TraceParent);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_SameTurnIdResent_KeepsFirstTraceParent()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var turnId = Guid.CreateVersion7();
+        await AcceptAgentTurnAsync(context, conversationId, turnId, FirstTraceParent);
+
+        var resent = await AcceptAgentTurnAsync(
+            context,
+            conversationId,
+            turnId,
+            "00-1bf8762a27de54ee9559fc322d91420d-c8be7c827a314442-01"
+        );
+
+        Assert.False(resent.Created);
+        Assert.Equal(FirstTraceParent, (await ReadTurnAsync(turnId)).TraceParent);
+    }
+
+    [Fact]
+    public async Task FinishAsync_TraceParentPresent_ReturnsOneTerminalTrace()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var turnId = Guid.CreateVersion7();
+        await AcceptAgentTurnAsync(context, conversationId, turnId, FirstTraceParent);
+        var store = new ConversationTurnStore(context, new TestTimeProvider(Now));
+        var errorCode = ErrorCodes.AgentExecutionFailed.Code.ToString();
+
+        var trace = await store.FinishAsync(turnId, ConversationTurnStatus.Failed, 2, errorCode, Now, token);
+        var repeated = await store.FinishAsync(turnId, ConversationTurnStatus.Completed, 3, null, Now, token);
+
+        Assert.NotNull(trace);
+        Assert.Equal(FirstTraceParent, trace.TraceParent);
+        Assert.Equal(turnId, trace.Identity.TurnId);
+        Assert.Equal(conversationId, trace.Identity.ConversationId);
+        Assert.Equal("tester", trace.Identity.OwnerUserId);
+        Assert.Equal(ConversationTurnStatus.Failed, trace.Status);
+        Assert.Equal(2, trace.StepCount);
+        Assert.Equal(errorCode, trace.ErrorCode);
+        Assert.Null(repeated);
+    }
+
+    [Fact]
+    public async Task FinishAsync_TraceParentEmpty_ReturnsNoTrace()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var conversationId = AddConversation(context, "tester");
+        await context.SaveChangesAsync(token);
+        using var user = EnterUser();
+        var turnId = Guid.CreateVersion7();
+        await AcceptAgentTurnAsync(context, conversationId, turnId, traceParent: null);
+
+        var trace = await new ConversationTurnStore(context, new TestTimeProvider(Now)).FinishAsync(
+            turnId,
+            ConversationTurnStatus.Completed,
+            1,
+            null,
+            Now,
+            token
+        );
+
+        Assert.Null(trace);
+    }
+
+    private const string FirstTraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+    private static async Task<ConversationTurnAcceptance> AcceptAgentTurnAsync(
+        AgwDbContext context,
+        Guid conversationId,
+        Guid turnId,
+        string? traceParent
+    )
+    {
+        var token = TestContext.Current.CancellationToken;
+        var projectId = await context
+            .ProjectConversations.Where(conversation => conversation.Id == conversationId)
+            .Select(conversation => conversation.ProjectId)
+            .SingleAsync(token);
+        return await new ConversationTurnStore(context, TimeProvider.System).AcceptAsync(
+            new AcceptConversationTurnRequest
+            {
+                TurnId = turnId,
+                ProjectId = projectId,
+                ContextId = conversationId.ToString("N"),
+                ConversationId = conversationId,
+                Generation = 0,
+                TargetId = Guid.CreateVersion7(),
+                TargetType = ConversationTurnTargetType.Agent,
+                TraceParent = traceParent,
+            },
+            token
+        );
     }
 
     private static readonly DateTimeOffset Now = new(2026, 10, 24, 8, 0, 0, TimeSpan.Zero);

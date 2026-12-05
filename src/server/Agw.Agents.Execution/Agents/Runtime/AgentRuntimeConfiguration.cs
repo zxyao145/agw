@@ -131,6 +131,7 @@ public sealed class AgentRuntimeConfiguration
             agent.EnableSummary,
             agent.ModelProviderId,
             agent.SummaryModelProviderId,
+            agent.ReasoningEffort,
             agent.UpdateTime,
             agent.CreateTime,
             agent.Tools,

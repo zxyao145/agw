@@ -14,12 +14,30 @@
       { "id": "spin-free", "title": "Spin free" }
     ],
     "ribbon": [
-      { "id": "open", "title": "Sample", "icon": "icon.svg", "action": { "type": "openMainView", "view": "app" } },
-      { "id": "list", "title": "Sample list", "icon": "Hand", "action": { "type": "toggleSidebarView", "view": "list" } }
+      {
+        "id": "open",
+        "title": "Sample",
+        "icon": "icon.svg",
+        "action": { "type": "openMainView", "view": "app" }
+      },
+      {
+        "id": "list",
+        "title": "Sample list",
+        "icon": "Hand",
+        "action": { "type": "toggleSidebarView", "view": "list" }
+      }
     ],
-    "sidebarViews": [{ "id": "list", "title": "Sample list", "icon": "Hand", "entry": "sidebar.html" }],
+    "sidebarViews": [
+      { "id": "list", "title": "Sample list", "icon": "Hand", "entry": "sidebar.html" }
+    ],
     "mainViews": [
-      { "id": "app", "title": "Sample", "icon": "icon.svg", "entry": "index.html", "retainContextWhenHidden": true }
+      {
+        "id": "app",
+        "title": "Sample",
+        "icon": "icon.svg",
+        "entry": "index.html",
+        "retainContextWhenHidden": true
+      }
     ],
     "settings": { "entry": "settings.html" },
     "chat": {

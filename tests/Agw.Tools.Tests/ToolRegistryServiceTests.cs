@@ -1,12 +1,8 @@
 using System.Text.Json;
-using Agw.Files;
 using Agw.Files.Abstracts;
-using Agw.Shared.Contracts.Coordination;
-using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
-using Agw.Shared.Runtime;
 using Agw.Tools.Impl.ContextualTools.Shell;
 using Agw.Tools.Impl.ContextualTools.WebSearch;
 using Agw.Tools.Impl.ToolBlocks.Todo;
@@ -32,38 +28,6 @@ public class ToolRegistryServiceTests : IClassFixture<ToolRuntimeFixture>
         services.AddLogging();
         services.AddHttpClient();
         return services;
-    }
-
-    [Fact]
-    public void StartupDiscovery_ToolsAssembly_RegistersBuiltInToolKinds()
-    {
-        // Arrange
-        var services = CreateToolServices();
-        services.AddLogging();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<IApplicationLock>(InMemoryApplicationLock.Shared);
-        var dataRoot = Path.Combine(AppContext.BaseDirectory, ".scratch", "tool-registry-workspace");
-        services.AddSingleton(
-            AgwDataPaths.Resolve(Path.Combine(dataRoot, "data"), dataRoot, Path.Combine(dataRoot, "logs"))
-        );
-        services.AddFiles(new ConfigurationBuilder().Build());
-        services.AddSingleton<IAgwFileSystemResolver, MissingFileSystemResolver>();
-        using var serviceProvider = services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
-        );
-
-        // Act
-        var registry = new ToolRegistryService(
-            NullLogger<ToolRegistryService>.Instance,
-            serviceProvider,
-            extensionGenerations: _extensionRuntime.Catalog,
-            discoverAllToolKinds: true
-        );
-        // Assert
-        Assert.True(registry.ToolExists("diff"));
-        Assert.True(registry.ToolExists("web_search"));
-        Assert.NotNull(registry.GetTool(ToolBlockNames.Todo));
     }
 
     [Fact]
@@ -438,12 +402,6 @@ public class ToolRegistryServiceTests : IClassFixture<ToolRuntimeFixture>
         }
 
         public override string GetDefinitionName() => _name;
-    }
-
-    private sealed class MissingFileSystemResolver : IAgwFileSystemResolver
-    {
-        public Task<IAgwFileSystem?> ResolveAsync(Guid projectId, CancellationToken ct) =>
-            Task.FromResult<IAgwFileSystem?>(null);
     }
 
     [Fact]

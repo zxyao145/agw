@@ -6,7 +6,7 @@ export const PERMISSION_DESCRIPTIONS: Record<ExtensionPermission, string> = {
   "context.project": "Read the current Project and conversation, and list your Projects.",
   "context.agent": "Read the current Agent or Agentflow, and list available Agents and Agentflows.",
   "project.repositories":
-    "Clone repositories, create worktrees, switch feature branches and merge into default branches in your Projects.",
+    "Clone repositories, create worktrees and branches, browse history, and merge, rebase or cherry-pick between branches in your Projects.",
   "fs.local.read": "Read any file or folder on this computer.",
   "fs.local.write": "Create, change, delete or move any file or folder on this computer.",
   "fs.cloud.read": "Read files in your Projects on the current Server.",

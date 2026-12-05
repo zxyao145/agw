@@ -1,4 +1,8 @@
-import type { ExecutionStatusEvent, HumanResponseCommandInput } from "@agw/execution-core";
+import type {
+  ConversationSubscription,
+  ExecutionStatusEvent,
+  HumanResponseCommandInput,
+} from "@agw/execution-core";
 import { chatHttpClient } from "./chat-http-client";
 import {
   ExecutionSession,
@@ -19,13 +23,23 @@ import {
   type TurnFinishedStatus,
 } from "./execution-session";
 import { createUuidV7, type AiMessage } from "@agw/api";
-import { toExecutionUserInput } from "@agw/chat-core";
+import {
+  applyAgentflowNodeMessage,
+  applyAgentflowNodeStatus,
+  EMPTY_AGENTFLOW_NODE_RUN_STATE,
+  finishAgentflowNodeRun,
+  getStandaloneTurnTodoItems,
+  toExecutionUserInput,
+  type AgentflowTodoState,
+  type AgentflowNodeRunState,
+} from "@agw/chat-core";
 import {
   cloneMessage,
   getMessageStreamingScopeId,
   getSteerDelivered,
   getSteerReturned,
   getTurnIdentity,
+  getTurnPosition,
   isSupersededTurnMessage,
   isTurnStartMessage,
   mergeStreamingMessages,
@@ -108,6 +122,9 @@ type Entry = {
   pendingInteractions: Map<string, AiMessage>;
   reconnectState: ExecutionReconnectState | null;
   activeTurn: ActiveTurnState | null;
+  agentflowNodeRun: AgentflowNodeRunState;
+  agentflowTodoState: AgentflowTodoState | null;
+  lastFinishedTurnId: string | null;
   /** 最近一条 Turn 开始消息中的 turnId；Turn 结束或连接关闭后为空。The turnId of the latest turn start message; empty after the turn ends or the connection closes. */
   observedTurnId: string | null;
   /** 已发给服务端、等待送达的 Steer。Steers sent to the server and waiting for delivery. */
@@ -201,6 +218,10 @@ export class ExecutionSessionManager {
   private readonly supersededTurnListeners = new Set<(key: ExecutionSessionKey) => void>();
   private readonly queueListeners = new Set<() => void>();
   private queueVersion = 0;
+  private readonly agentflowNodeRunListeners = new Set<() => void>();
+  private agentflowNodeRunVersion = 0;
+  private readonly todoStateListeners = new Set<() => void>();
+  private todoStateVersion = 0;
 
   /**
    * 会话列表右侧的执行状态；当前显示的会话与后台会话的 Turn 事件都写入这里。
@@ -228,6 +249,8 @@ export class ExecutionSessionManager {
         {
           onMessage: (message) => this.handleMessage(nextEntry, message),
           onStatus: (status) => this.handleStatus(nextEntry, status),
+          onTurnRestoring: (turnId) => this.prepareRestoredTurn(nextEntry, turnId),
+          onInteractionsSynced: (result) => this.onInteractionsSynced(nextEntry, result),
           onError: (error) => nextEntry.handler?.onError?.(error),
           onClose: (error) => this.handleClose(nextEntry, error),
           onReconnecting: (state) => this.handleReconnecting(nextEntry, state),
@@ -244,6 +267,9 @@ export class ExecutionSessionManager {
         pendingInteractions: new Map(),
         reconnectState: null,
         activeTurn: null,
+        agentflowNodeRun: EMPTY_AGENTFLOW_NODE_RUN_STATE,
+        agentflowTodoState: null,
+        lastFinishedTurnId: null,
         observedTurnId: null,
         steers: [],
         appliedSetting: null,
@@ -307,7 +333,7 @@ export class ExecutionSessionManager {
           throw new Error("Execution session is not available.");
         }
         if (!isSubmittableInput(submission)) {
-          throw new Error("Enter a prompt or add code comments before sending.");
+          throw new Error("Enter a prompt, attach an image, or add code comments before sending.");
         }
         if (attachedEntry.stopping) {
           throw new Error("Please wait for the current execution to stop.");
@@ -338,10 +364,11 @@ export class ExecutionSessionManager {
         if (item.uncertain) {
           throw new Error("This message may have been sent already, so it cannot be edited.");
         }
-        if (!isSubmittableInput({ text, fileCommentCount: item.fileCommentCount })) {
-          throw new Error("Enter a prompt or add code comments before sending.");
+        const updatedItem = { ...item, text };
+        if (!isSubmittableInput(updatedItem)) {
+          throw new Error("Enter a prompt, attach an image, or add code comments before sending.");
         }
-        attachedEntry.queue[index] = { ...item, text };
+        attachedEntry.queue[index] = updatedItem;
         if (attachedEntry.editingItemId === itemId) attachedEntry.editingItemId = null;
         this.emitQueueChange(attachedEntry);
         this.drain(attachedEntry);
@@ -398,11 +425,15 @@ export class ExecutionSessionManager {
           throw new Error("This conversation already has a running task.");
         }
         attachedEntry.activeTurn = null;
+        this.clearAgentflowTodoState(attachedEntry);
         this.activity.turnStarted(key);
         try {
           return await attachedEntry.client.resumeCheckpoint(args);
         } catch (error) {
-          if (!attachedEntry.client.hasRunningTurn()) this.activity.turnFinished(key, "failed");
+          if (!attachedEntry.client.hasRunningTurn()) {
+            this.finishAgentflowNodeRun(attachedEntry);
+            this.activity.turnFinished(key, "failed");
+          }
           throw error;
         }
       },
@@ -449,11 +480,7 @@ export class ExecutionSessionManager {
       },
       dispose: async () => {
         if (this.entries.get(id) !== attachedEntry) return;
-        this.entries.delete(id);
-        this.activity.remove(key);
-        this.queueVersion += 1;
-        this.notifyQueueListeners();
-        await attachedEntry.client.dispose();
+        await this.discard(key);
       },
     };
   }
@@ -474,6 +501,39 @@ export class ExecutionSessionManager {
 
   public getQueueVersion = (): number => this.queueVersion;
 
+  public subscribeAgentflowNodeRuns = (listener: () => void): (() => void) => {
+    this.agentflowNodeRunListeners.add(listener);
+    return () => this.agentflowNodeRunListeners.delete(listener);
+  };
+
+  public getAgentflowNodeRunVersion = (): number => this.agentflowNodeRunVersion;
+
+  /** 没有连接的对话返回空状态。A conversation without a connection has an empty node run state. */
+  public getAgentflowNodeRun(key: ExecutionSessionKey): AgentflowNodeRunState {
+    return (
+      this.entries.get(getExecutionSessionKey(key))?.agentflowNodeRun ??
+      EMPTY_AGENTFLOW_NODE_RUN_STATE
+    );
+  }
+
+  public subscribeTodoStateChanges = (listener: () => void): (() => void) => {
+    this.todoStateListeners.add(listener);
+    return () => this.todoStateListeners.delete(listener);
+  };
+
+  public getTodoStateVersion = (): number => this.todoStateVersion;
+
+  public getAgentflowTodoState(key: ExecutionSessionKey): AgentflowTodoState | null {
+    return this.entries.get(getExecutionSessionKey(key))?.agentflowTodoState ?? null;
+  }
+
+  public getStandaloneTodoItems(
+    key: ExecutionSessionKey,
+  ): ReturnType<typeof getStandaloneTurnTodoItems> {
+    const entry = this.entries.get(getExecutionSessionKey(key));
+    return entry ? this.readStandaloneTodoItems(entry) : [];
+  }
+
   /**
    * 释放已删除会话的连接与队列。
    * Releases the connection and queue of a deleted conversation.
@@ -486,6 +546,9 @@ export class ExecutionSessionManager {
     this.activity.remove(key);
     this.queueVersion += 1;
     this.notifyQueueListeners();
+    if (entry.agentflowNodeRun !== EMPTY_AGENTFLOW_NODE_RUN_STATE)
+      this.notifyAgentflowNodeRunChange();
+    if (entry.agentflowTodoState !== null) this.notifyAgentflowTodoStateChange();
     await entry.client.dispose();
   }
 
@@ -553,25 +616,58 @@ export class ExecutionSessionManager {
   };
 
   private handleStatus(entry: Entry, status: ExecutionStatusEvent): void {
+    if (
+      status.type === "agentflow-node-snapshot" &&
+      !this.canApplyAgentflowNodeSnapshot(entry, status.turnId)
+    ) {
+      return;
+    }
+    this.updateAgentflowNodeRun(entry, applyAgentflowNodeStatus(entry.agentflowNodeRun, status));
+    if (status.type === "agentflow-node-snapshot") {
+      this.applyAgentflowTodoSnapshot(entry, status);
+    } else if (status.type === "agentflow-todo") {
+      this.applyAgentflowTodoEvent(entry, status);
+    }
     entry.handler?.onStatus?.(status);
-    entry.activeTurn?.statuses.push({ ...status });
+    const statuses = entry.activeTurn?.statuses;
+    if (!statuses || status.type === "agentflow-todo") return;
+    if (status.type === "agentflow-node-snapshot") {
+      const previous = statuses.findIndex(
+        (event) => event.type === status.type && event.turnId === status.turnId,
+      );
+      if (previous >= 0) statuses.splice(previous, 1);
+    }
+    statuses.push({ ...status });
   }
 
   private handleMessage(entry: Entry, message: AiMessage): void {
-    this.captureActiveTurnMessage(entry, message);
+    const staleTurnStart = this.isStaleTurnStart(entry, message);
+    const superseded = isSupersededTurnMessage(message);
+    if (!staleTurnStart) {
+      this.updateAgentflowNodeRun(
+        entry,
+        applyAgentflowNodeMessage(entry.agentflowNodeRun, message),
+      );
+      if (!superseded) this.captureActiveTurnMessage(entry, message);
+    }
     const interaction = getPendingInteraction(message);
     // 缺少会话或 Turn 标识、或已被更新 Turn 取代的生命周期消息不更新会话状态，对应会话由快照更新。
     // Lifecycle messages without conversation or turn IDs, or superseded by a newer turn, leave statuses to the next snapshot.
-    const superseded = isSupersededTurnMessage(message);
     const turn = superseded ? null : getTurnIdentity(message);
     // 队列按条目的 turnId 识别自己的 Turn，被取代的消息同样适用。The queue recognizes its own turn by the entry's turnId, superseded messages included.
     const turnId = readTurnId(message);
-    if (isTurnStartMessage(message)) {
+    if (isTurnStartMessage(message) && !staleTurnStart) {
       this.clearPendingInteraction(entry);
       this.activity.turnStarted(entry.key);
       if (turn) this.conversationStatuses.turnStarted(entry.key, turn.conversationId, turn.turnId);
       if (entry.inFlight && turnId === entry.inFlight.item.turnId) entry.inFlight.started = true;
-      if (!superseded && turnId) entry.observedTurnId = turnId;
+      if (!superseded && turnId) {
+        if (entry.agentflowTodoState?.turnId !== turnId && entry.observedTurnId !== turnId) {
+          this.clearAgentflowTodoState(entry);
+        }
+        entry.observedTurnId = turnId;
+        this.notifyAgentflowTodoStateChange();
+      }
     } else if (interaction) {
       entry.pendingInteractions.set(interaction.interactionId, message);
       this.activity.waitingForApproval(entry.key);
@@ -579,10 +675,16 @@ export class ExecutionSessionManager {
       const terminalStatus = getTurnFinishedStatus(message);
       if (terminalStatus) {
         this.clearPendingInteraction(entry);
+        this.clearAgentflowTodoState(entry, turnId);
+        if (turnId !== null && turnId === this.getActiveTurnId(entry)) {
+          entry.lastFinishedTurnId = turnId;
+        }
         const wasActive = this.activity.isActive(entry.key);
         this.activity.turnFinished(entry.key, terminalStatus);
-        entry.activeTurn = null;
         if (turnId === null || turnId === entry.observedTurnId) entry.observedTurnId = null;
+        if (turnId === null || turnId === entry.activeTurn?.streamingScopeId)
+          entry.activeTurn = null;
+        this.notifyAgentflowTodoStateChange();
         if (turn) {
           this.conversationStatuses.turnFinished(
             entry.key,
@@ -609,6 +711,38 @@ export class ExecutionSessionManager {
       entry.pendingMessages.push(message);
       if (entry.pendingMessages.length > 200) entry.pendingMessages.shift();
     }
+  }
+
+  private onInteractionsSynced(entry: Entry, result: ConversationSubscription): void {
+    const pendingIds = new Set(result.pendingInteractionIds);
+    const isRunning = entry.client.hasRunningTurn();
+    for (const [interactionId, message] of entry.pendingInteractions) {
+      const position = getTurnPosition(message);
+      if (
+        (result.activeTurnId === null && !isRunning) ||
+        (position?.turnId === result.activeTurnId &&
+          position.turnSequence <= result.throughSequence &&
+          !pendingIds.has(interactionId))
+      ) {
+        this.clearPendingInteraction(entry, interactionId);
+      }
+    }
+
+    const pendingInteraction = Array.from(entry.pendingInteractions.values()).at(-1);
+    if (pendingInteraction) {
+      if (isRunning) this.activity.turnStarted(entry.key);
+      this.activity.waitingForApproval(entry.key);
+      entry.handler?.onMessage(pendingInteraction);
+    } else if (isRunning) {
+      this.activity.turnStarted(entry.key);
+    } else if (
+      this.activity.isActive(entry.key) ||
+      this.activity.getStatus(entry.key) === "waiting-approval"
+    ) {
+      this.activity.turnFinished(entry.key, "completed");
+    }
+
+    entry.handler?.onInteractionsSynced?.(result);
   }
 
   /**
@@ -849,6 +983,8 @@ export class ExecutionSessionManager {
         entry.appliedSetting = setting;
         if (result.restoredDurableExecution || entry.client.hasRunningTurn()) {
           this.activity.turnStarted(entry.key);
+        } else if (this.getActiveTurnId(entry) !== null) {
+          this.finishRestoredTurn(entry);
         }
       }
       return result;
@@ -870,6 +1006,32 @@ export class ExecutionSessionManager {
 
   private isAttached(entry: Entry): boolean {
     return this.entries.get(getExecutionSessionKey(entry.key)) === entry;
+  }
+
+  private prepareRestoredTurn(entry: Entry, turnId: string): void {
+    if (entry.activeTurn?.streamingScopeId === turnId) return;
+    if (entry.observedTurnId !== turnId) {
+      entry.observedTurnId = null;
+      this.updateAgentflowNodeRun(entry, EMPTY_AGENTFLOW_NODE_RUN_STATE);
+      this.clearAgentflowTodoState(entry);
+      entry.lastFinishedTurnId = null;
+    }
+    entry.activeTurn = {
+      streamingScopeId: turnId,
+      replayable: false,
+      messages: [],
+      statuses: [],
+    };
+    this.notifyAgentflowTodoStateChange();
+  }
+
+  private finishRestoredTurn(entry: Entry): void {
+    entry.lastFinishedTurnId =
+      this.getActiveTurnId(entry) ?? entry.agentflowNodeRun.turnId ?? entry.lastFinishedTurnId;
+    entry.observedTurnId = null;
+    entry.activeTurn = null;
+    this.finishAgentflowNodeRun(entry);
+    this.notifyAgentflowTodoStateChange();
   }
 
   /** 连接上仍有进行中的 Turn。A turn is still running on the connection. */
@@ -908,6 +1070,7 @@ export class ExecutionSessionManager {
     if (inFlight?.item !== item || inFlight.started || entry.client.hasRunningTurn()) return;
     entry.inFlight = null;
     entry.activeTurn = null;
+    this.finishAgentflowNodeRun(entry);
     this.activity.turnFinished(entry.key, "failed");
     const returned: QueuedExecution = {
       ...item,
@@ -946,6 +1109,107 @@ export class ExecutionSessionManager {
     for (const listener of this.queueListeners) listener();
   }
 
+  private finishAgentflowNodeRun(entry: Entry): void {
+    this.updateAgentflowNodeRun(entry, finishAgentflowNodeRun(entry.agentflowNodeRun));
+    this.clearAgentflowTodoState(entry);
+  }
+
+  private applyAgentflowTodoSnapshot(
+    entry: Entry,
+    status: Extract<ExecutionStatusEvent, { type: "agentflow-node-snapshot" }>,
+  ): void {
+    if (!entry.agentflowNodeRun.turnActive || entry.agentflowNodeRun.turnId !== status.turnId)
+      return;
+    const current = entry.agentflowTodoState;
+    if (!status.todo) {
+      if (current?.turnId !== status.turnId) this.clearAgentflowTodoState(entry);
+      return;
+    }
+    if (
+      current?.turnId === status.turnId &&
+      current.throughSequence > status.todo.throughSequence
+    ) {
+      return;
+    }
+    this.updateAgentflowTodoState(entry, {
+      turnId: status.turnId,
+      throughSequence: status.todo.throughSequence,
+      activeRuns: status.todo.activeRuns,
+    });
+  }
+
+  private canApplyAgentflowNodeSnapshot(entry: Entry, turnId: string): boolean {
+    const activeTurnId = this.getActiveTurnId(entry);
+    if (activeTurnId !== null && activeTurnId !== turnId) return false;
+    if (entry.lastFinishedTurnId === turnId) return false;
+    return entry.agentflowNodeRun.turnId !== turnId || entry.agentflowNodeRun.turnActive;
+  }
+
+  private applyAgentflowTodoEvent(
+    entry: Entry,
+    event: Extract<ExecutionStatusEvent, { type: "agentflow-todo" }>,
+  ): void {
+    if (!entry.agentflowNodeRun.turnActive || entry.agentflowNodeRun.turnId !== event.turnId)
+      return;
+    const current = entry.agentflowTodoState;
+    if (current?.turnId === event.turnId && event.turnSequence <= current.throughSequence) return;
+
+    if (event.phase === "reset") {
+      this.updateAgentflowTodoState(entry, {
+        turnId: event.turnId,
+        throughSequence: event.turnSequence,
+        activeRuns: [],
+      });
+      return;
+    }
+
+    if (!event.runId || !event.source) return;
+
+    const activeRuns = current?.turnId === event.turnId ? [...current.activeRuns] : [];
+    const runIndex = activeRuns.findIndex((run) => run.runId === event.runId);
+    if (event.phase === "started") {
+      if (runIndex < 0) activeRuns.push({ runId: event.runId, source: event.source, items: [] });
+    } else if (event.phase === "updated") {
+      if (runIndex >= 0 && event.items)
+        activeRuns[runIndex] = { ...activeRuns[runIndex]!, items: event.items };
+    } else if (runIndex >= 0) {
+      activeRuns.splice(runIndex, 1);
+    }
+
+    this.updateAgentflowTodoState(entry, {
+      turnId: event.turnId,
+      throughSequence: event.turnSequence,
+      activeRuns,
+    });
+  }
+
+  private updateAgentflowTodoState(entry: Entry, state: AgentflowTodoState | null): void {
+    if (state === entry.agentflowTodoState || !this.isAttached(entry)) return;
+    entry.agentflowTodoState = state;
+    this.notifyAgentflowTodoStateChange();
+  }
+
+  private notifyAgentflowTodoStateChange(): void {
+    this.todoStateVersion += 1;
+    for (const listener of this.todoStateListeners) listener();
+  }
+
+  private clearAgentflowTodoState(entry: Entry, turnId?: string | null): void {
+    if (turnId && entry.agentflowTodoState?.turnId !== turnId) return;
+    this.updateAgentflowTodoState(entry, null);
+  }
+
+  private updateAgentflowNodeRun(entry: Entry, state: AgentflowNodeRunState): void {
+    if (state === entry.agentflowNodeRun || !this.isAttached(entry)) return;
+    entry.agentflowNodeRun = state;
+    this.notifyAgentflowNodeRunChange();
+  }
+
+  private notifyAgentflowNodeRunChange(): void {
+    this.agentflowNodeRunVersion += 1;
+    for (const listener of this.agentflowNodeRunListeners) listener();
+  }
+
   private clearPendingInteraction(entry: Entry, interactionId?: string): void {
     if (interactionId === undefined) entry.pendingInteractions.clear();
     else entry.pendingInteractions.delete(interactionId);
@@ -974,6 +1238,25 @@ export class ExecutionSessionManager {
     entry.pendingInteractions.clear();
   }
 
+  private getActiveTurnId(entry: Entry): string | null {
+    const restoredTurnId =
+      entry.activeTurn?.replayable === false ? entry.activeTurn.streamingScopeId : null;
+    return entry.observedTurnId ?? restoredTurnId;
+  }
+
+  private readStandaloneTodoItems(entry: Entry): ReturnType<typeof getStandaloneTurnTodoItems> {
+    const turnId = this.getActiveTurnId(entry);
+    const activeTurn = entry.activeTurn;
+    if (!turnId || !activeTurn || activeTurn.streamingScopeId !== turnId) return [];
+    return getStandaloneTurnTodoItems(activeTurn.messages, turnId);
+  }
+
+  private isStaleTurnStart(entry: Entry, message: AiMessage): boolean {
+    if (!isTurnStartMessage(message)) return false;
+    const turnId = readTurnId(message);
+    return turnId !== null && turnId === entry.lastFinishedTurnId;
+  }
+
   private captureActiveTurnMessage(entry: Entry, message: AiMessage): void {
     const explicitScopeId = getMessageStreamingScopeId(message);
     if (isTurnStartMessage(message) && explicitScopeId) {
@@ -994,6 +1277,13 @@ export class ExecutionSessionManager {
 
     const scopedMessage = scopeStreamingMessage(message, activeTurn.streamingScopeId);
     activeTurn.messages = mergeStreamingMessages(activeTurn.messages, [scopedMessage]);
+    const messageTurnId = readTurnId(message) ?? explicitScopeId;
+    if (
+      message.additionalProperties?.type === "tool-todo-snapshot" &&
+      messageTurnId === this.getActiveTurnId(entry)
+    ) {
+      this.notifyAgentflowTodoStateChange();
+    }
   }
 
   private readActiveTurnSnapshot(entry: Entry): ActiveTurnSnapshot | null {
@@ -1014,11 +1304,14 @@ export class ExecutionSessionManager {
 
   private handleClose(entry: Entry, error?: Error): void {
     entry.reconnectState = null;
+    if (entry.activeTurn?.replayable === false) entry.activeTurn = null;
+    this.finishAgentflowNodeRun(entry);
     // 新连接不带原有设置，必须重新配置后才能发送队列条目。A new connection lacks the old settings and must be configured before sending queue entries.
     entry.appliedSetting = null;
     const wasActive = this.activity.isActive(entry.key);
     this.activity.connectionClosed(entry.key, error);
     this.settleQueueWithUnknownOutcome(entry, wasActive);
+    this.notifyAgentflowTodoStateChange();
     entry.handler?.onClose?.(error);
   }
 
@@ -1044,6 +1337,7 @@ export class ExecutionSessionManager {
       this.activity.turnStarted(entry.key);
       this.resendSteers(entry);
     } else {
+      this.finishRestoredTurn(entry);
       const wasActive = this.activity.isActive(entry.key);
       if (wasActive) {
         this.activity.turnFinished(entry.key, "completed");

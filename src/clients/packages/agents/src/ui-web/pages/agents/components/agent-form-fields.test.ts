@@ -3,7 +3,7 @@ import test from "node:test";
 import { setupDomEnvironment } from "@agw/test-harness";
 
 import type { UseQueryResult } from "@agw/components/query";
-import { AgentType, ExternalAgentKind } from "./types";
+import { AgentType, ExternalAgentKind, type AgentReasoningEffort } from "./types";
 
 const { React, act, fireEvent, render, screen } = await setupDomEnvironment();
 const { AgentFormFields } = await import("./agent-form-fields.tsx");
@@ -25,6 +25,7 @@ type FormState = {
   systemPrompt: string;
   modelProviderId: string;
   summaryModelProviderId: string;
+  reasoningEffort: AgentReasoningEffort | null;
   enableSummary: boolean;
   extra: string;
   responseSchema: string;
@@ -37,6 +38,7 @@ const initialState: FormState = {
   systemPrompt: "",
   modelProviderId: "",
   summaryModelProviderId: "",
+  reasoningEffort: null,
   enableSummary: false,
   extra: "",
   responseSchema: "",
@@ -78,6 +80,9 @@ function Harness({
       setModelProviderId: (value: string) => update({ modelProviderId: value }),
       summaryModelProviderId: state.summaryModelProviderId,
       setSummaryModelProviderId: (value: string) => update({ summaryModelProviderId: value }),
+      reasoningEffort: state.reasoningEffort,
+      setReasoningEffort: (value: AgentReasoningEffort | null) =>
+        update({ reasoningEffort: value }),
       enableSummary: state.enableSummary,
       setEnableSummary: (value: boolean) => update({ enableSummary: value }),
       agentType,
@@ -296,4 +301,37 @@ test("turn summary settings belong to system agents and reveal their model provi
   });
 
   assert.ok(screen.getByRole("combobox", { name: "Summary Model Provider" }));
+});
+
+test("thinking level belongs to system agents and can be cleared", async () => {
+  const external = renderForm({ agentType: AgentType.External });
+  assert.equal(screen.queryByRole("combobox", { name: "Thinking Level" }), null);
+  external.unmount();
+
+  const states: FormState[] = [];
+  renderForm({ onState: (state) => states.push(state) });
+  const select = screen.getByRole("combobox", { name: "Thinking Level" });
+  assert.equal(select.textContent, "Model default");
+
+  await act(async () => {
+    fireEvent.click(select);
+  });
+  for (const level of ["None", "Low", "Medium", "High", "Extra High"]) {
+    assert.ok(screen.getByRole("option", { name: level }));
+  }
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "High" }));
+  });
+  assert.equal(states.at(-1)?.reasoningEffort, "high");
+  assert.equal(select.textContent, "High");
+
+  await act(async () => {
+    fireEvent.click(select);
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+  });
+  assert.equal(states.at(-1)?.reasoningEffort, null);
+  assert.equal(select.textContent, "Model default");
 });

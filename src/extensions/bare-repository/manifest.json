@@ -34,8 +34,22 @@
         "title": "Repository File",
         "icon": "FileCode",
         "entry": "file.html"
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "icon": "GitCommitHorizontal",
+        "entry": "history.html",
+        "retainContextWhenHidden": true
+      },
+      {
+        "id": "compare",
+        "title": "Compare",
+        "icon": "GitCompareArrows",
+        "entry": "compare.html",
+        "retainContextWhenHidden": true
       }
     ]
   },
-  "permissions": ["context.project", "project.repositories"]
+  "permissions": ["context.project", "project.repositories", "clipboard.write"]
 }

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test, { afterEach, before } from "node:test";
 
+import type { WorkspaceView } from "../../extensions/workspace-registry";
 import type { FileTab, TabGroup, WorkspaceTab } from "../../extensions/workspace-tab";
+import { activeTabOf } from "../../extensions/workspace-tabs-store";
+import { createTestTabs } from "../../extensions/workspace-tabs-store.test-helper";
 import type { TabDescribeContext } from "./workspace-tab-bar";
 
 type DomEnvironment = Awaited<ReturnType<typeof import("@agw/test-harness").setupDomEnvironment>>;
@@ -185,6 +188,8 @@ function renderBar() {
       onPin: (id) => pinned.push(id),
       onClose: (ids) => closed.push(ids),
       onMove: (id, index) => moved.push([id, index]),
+      onNewConversation: () => assert.fail("Unexpected New Conversation selection"),
+      onReloadView: () => assert.fail("Unexpected Reload view selection"),
     }),
   );
   const a = environment.screen.getByRole("tab", { name: "a.md" });
@@ -219,6 +224,7 @@ test("the context menu closes tab groups or keeps the preview open", async () =>
   const { b, closed, pinned } = renderBar();
   async function select(label: string) {
     environment.fireEvent.contextMenu(b);
+    assert.equal(environment.screen.queryByRole("menuitem", { name: "New Conversation" }), null);
     environment.fireEvent.click(await environment.screen.findByRole("menuitem", { name: label }));
     await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
   }
@@ -228,6 +234,105 @@ test("the context menu closes tab groups or keeps the preview open", async () =>
   await select("Keep Open");
   assert.deepEqual(closed, [["a", "c"], ["c"], ["a", "b", "c"]]);
   assert.deepEqual(pinned, ["b"]);
+});
+
+test("a registered extension tab reloads its view from the context menu", async () => {
+  const extensionTab = (id: string, viewId: string) =>
+    ({
+      id,
+      kind: "extension",
+      preview: false,
+      viewId,
+      key: null,
+      title: null,
+      sequence: 0,
+      params: null,
+    }) as const;
+  const registered: WorkspaceView = {
+    id: "sample:app",
+    location: "main",
+    title: "Greeting app",
+    icon: { kind: "lucide", name: "Smile" },
+    extensionId: "sample",
+    extensionName: "Sample",
+    entry: "index.html",
+    retainContextWhenHidden: false,
+    failure: null,
+    priority: "default",
+  };
+  const reloaded: string[] = [];
+  const tabs = tabBar.describeTabs(
+    group([
+      extensionTab("app", "sample:app"),
+      extensionTab("gone", "missing:app"),
+      file("a", "a.md"),
+    ]),
+    { ...context, view: (id) => (id === registered.id ? registered : undefined) },
+  );
+  environment.render(
+    environment.React.createElement(tabBar.WorkspaceTabBar, {
+      tabs,
+      activeTabId: "app",
+      onActivate: () => undefined,
+      onPin: () => undefined,
+      onClose: () => undefined,
+      onMove: () => undefined,
+      onNewConversation: () => assert.fail("Unexpected New Conversation selection"),
+      onReloadView: (id) => reloaded.push(id),
+    }),
+  );
+  async function menuItems(name: string) {
+    environment.fireEvent.contextMenu(environment.screen.getByRole("tab", { name }));
+    await environment.screen.findByRole("menu");
+    return environment.screen.getAllByRole("menuitem").map((item) => item.textContent);
+  }
+  async function closeMenu() {
+    environment.fireEvent.keyDown(environment.screen.getByRole("menu"), { key: "Escape" });
+    await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  }
+
+  assert.equal((await menuItems("Greeting app")).at(0), "Reload view");
+  environment.fireEvent.click(environment.screen.getByRole("menuitem", { name: "Reload view" }));
+  await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  assert.deepEqual(reloaded, ["app"]);
+  assert.equal((await menuItems("missing:app")).includes("Reload view"), false);
+  await closeMenu();
+  assert.equal((await menuItems("a.md")).includes("Reload view"), false);
+  await closeMenu();
+});
+
+test("the empty space after the tabs opens a new conversation from its context menu", async (t) => {
+  const store = await createTestTabs(t);
+  store.openConversation("existing", { preview: false });
+  const group = store.getSnapshot().group!;
+  environment.render(
+    environment.React.createElement(tabBar.WorkspaceTabBar, {
+      tabs: tabBar.describeTabs(group, context),
+      activeTabId: group.activeTabId,
+      onActivate: (id) => store.activate(id),
+      onPin: (id) => store.pin(id),
+      onClose: (ids) => void store.close(ids),
+      onMove: (id, index) => store.move(id, index),
+      onNewConversation: () => store.openNewConversation(),
+      onReloadView: () => assert.fail("Unexpected Reload view selection"),
+    }),
+  );
+
+  const list = environment.screen.getByRole("tablist", { name: "Open tabs" });
+  environment.fireEvent.contextMenu(list.lastElementChild!);
+  const item = environment.screen.getByRole("menuitem", { name: "New Conversation" });
+  assert.deepEqual(environment.screen.getAllByRole("menuitem"), [item]);
+  assert.ok(item.classList.contains("cursor-pointer"));
+  assert.ok(!item.classList.contains("cursor-default"));
+  environment.fireEvent.click(item);
+
+  const updated = store.getSnapshot().group!;
+  const active = activeTabOf(updated);
+  assert.equal(updated.tabs.length, group.tabs.length + 1);
+  assert.equal(active?.kind, "chat");
+  assert.equal(active.conversationId, null);
+  assert.ok(group.tabs.every((tab) => tab.id !== active.id));
+  await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
 });
 
 test("arrow keys, Home and End focus tabs; Enter activates and Delete closes", () => {
@@ -278,12 +383,13 @@ test("dragging through another tab keeps the insertion line and leaving the bar 
 test("dropping into the empty space after the tabs moves the tab to the end", () => {
   const { a, c, moved } = renderBar();
   const list = environment.screen.getByRole("tablist");
+  const blank = list.lastElementChild!;
   const data = new Map<string, string>();
   const dataTransfer = { setData: data.set.bind(data) };
   environment.fireEvent.dragStart(a, { dataTransfer });
-  environment.fireEvent.dragOver(list, { dataTransfer });
+  environment.fireEvent.dragOver(blank, { dataTransfer });
   assert.ok(c.closest(".insert-after"));
-  environment.fireEvent.drop(list, { dataTransfer });
+  environment.fireEvent.drop(blank, { dataTransfer });
   assert.deepEqual(moved, [["a", 2]]);
   assert.equal(list.querySelector(".insert-before, .insert-after"), null);
 });

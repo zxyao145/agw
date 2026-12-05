@@ -5,11 +5,29 @@ namespace Agw.Shared.Utils;
 
 public static class ProjectWorkspacePaths
 {
-    public static StringComparer Comparer { get; } =
-        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private static readonly StringComparison Comparison = OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase
+        : StringComparison.Ordinal;
+
+    public static StringComparer Comparer { get; } = StringComparer.FromComparison(Comparison);
 
     public static string Normalize(string path) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(PathUtil.ExpandTilde(path.Trim())));
+
+    public static bool IsSameOrBelow(string path, string directory)
+    {
+        var normalizedPath = Path.TrimEndingDirectorySeparator(path);
+        var normalizedDirectory = Path.TrimEndingDirectorySeparator(directory);
+        if (Comparer.Equals(normalizedPath, normalizedDirectory))
+        {
+            return true;
+        }
+
+        var directoryPrefix = Path.EndsInDirectorySeparator(normalizedDirectory)
+            ? normalizedDirectory
+            : normalizedDirectory + Path.DirectorySeparatorChar;
+        return normalizedPath.StartsWith(directoryPrefix, Comparison);
+    }
 
     public static ProjectWorkspaceSnapshot CreateSnapshot(
         Guid projectId,

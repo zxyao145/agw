@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { AiMessage } from "@agw/api";
-import { createUserMessage } from "@agw/chat-core";
+import { createUserMessage, EMPTY_AGENTFLOW_NODE_RUN_STATE } from "@agw/chat-core";
 import {
   getTurnFinishedStatus,
   type ChatEvent,
@@ -241,6 +241,155 @@ function createTurnFinishedMessage(): AiMessage {
   };
 }
 
+const runningNodeStatus = {
+  type: "agentflow-node-status",
+  nodeId: "a",
+  status: "running",
+} as const;
+
+function attachNodeRun() {
+  let clientHandlers!: ExecutionHubHandlers;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  const handle = manager.attach(sessionKey, { onMessage() {} });
+  return { manager, handle, clientHandlers };
+}
+
+function startNodeRun(clientHandlers: ExecutionHubHandlers): void {
+  clientHandlers.onMessage({
+    messageId: "flow-turn-start",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "agw-turn-start",
+      turnId: "flow-turn",
+      agentId: "flow",
+      agentType: "agentflow",
+      agentflowRevision: 3,
+    },
+  });
+}
+
+test("node run state keeps updating while no Chat is attached", () => {
+  const { manager, handle, clientHandlers } = attachNodeRun();
+  startNodeRun(clientHandlers);
+  handle.detach();
+  const versions: number[] = [];
+  const unsubscribe = manager.subscribeAgentflowNodeRuns(() => {
+    versions.push(manager.getAgentflowNodeRunVersion());
+  });
+  const version = manager.getAgentflowNodeRunVersion();
+  clientHandlers.onStatus?.(runningNodeStatus);
+
+  const run = manager.getAgentflowNodeRun(sessionKey);
+  assert.equal(run.agentflowRevision, 3);
+  assert.deepEqual(run.statusByNodeId, { a: "running" });
+  assert.deepEqual(versions, [version + 1]);
+  unsubscribe();
+});
+
+test("streaming deltas do not bump the node run version", () => {
+  const { manager, clientHandlers } = attachNodeRun();
+  startNodeRun(clientHandlers);
+  const version = manager.getAgentflowNodeRunVersion();
+
+  for (let index = 0; index < 250; index++) {
+    clientHandlers.onMessage({
+      messageId: "assistant",
+      role: "assistant",
+      contents: [{ type: "TextContent", content: String(index) }],
+    });
+  }
+
+  assert.equal(manager.getAgentflowNodeRunVersion(), version);
+});
+
+for (const [event, description] of [
+  ["onReconnected", "a reconnect without a running turn"],
+  ["onClose", "a connection close"],
+] as const) {
+  test(`${description} finishes the node run`, () => {
+    const { manager, clientHandlers } = attachNodeRun();
+    startNodeRun(clientHandlers);
+    clientHandlers.onStatus?.(runningNodeStatus);
+
+    clientHandlers[event]?.();
+
+    const run = manager.getAgentflowNodeRun(sessionKey);
+    assert.equal(run.turnActive, false);
+    assert.deepEqual(run.statusByNodeId, {});
+  });
+}
+
+test("a snapshot status sets the turn when no turn start was seen", () => {
+  const { manager, clientHandlers } = attachNodeRun();
+  clientHandlers.onStatus?.({
+    type: "agentflow-node-snapshot",
+    turnId: "flow-turn",
+    agentflowId: "flow",
+    agentflowRevision: 3,
+    statuses: [runningNodeStatus],
+  });
+
+  const run = manager.getAgentflowNodeRun(sessionKey);
+  assert.equal(run.turnId, "flow-turn");
+  assert.equal(run.agentflowId, "flow");
+  assert.equal(run.agentflowRevision, 3);
+  assert.equal(run.turnActive, true);
+  assert.deepEqual(run.statusByNodeId, { a: "running" });
+});
+
+test("an active Turn retains only the latest cumulative node snapshot", async () => {
+  const { manager, clientHandlers } = attachNodeRun();
+  let turnId = "";
+  const handle = manager.attach(sessionKey, {
+    onMessage() {},
+    onSubmissionStarted: ({ item }) => {
+      turnId = item.turnId;
+    },
+  });
+  await handle.configure({ projectId: "project-1", conversationId: "conversation-1" });
+  assert.equal(handle.submit(createSubmission("run")), "started");
+  assert.ok(turnId);
+
+  const prior: ExecutionStatusEvent = {
+    type: "agentflow-node-snapshot",
+    turnId,
+    agentflowId: "flow",
+    agentflowRevision: 3,
+    statuses: [runningNodeStatus],
+  };
+  const live: ExecutionStatusEvent = {
+    type: "mode-change-failed",
+    agentId: "agent",
+    mode: "review",
+    message: null,
+  };
+  const latest: ExecutionStatusEvent = {
+    ...prior,
+    statuses: [runningNodeStatus, { ...runningNodeStatus, status: "completed" }],
+  };
+  clientHandlers.onStatus?.(prior);
+  clientHandlers.onStatus?.(live);
+  clientHandlers.onStatus?.(latest);
+  clientHandlers.onStatus?.(latest);
+
+  assert.deepEqual(handle.getActiveTurnSnapshot()?.statuses, [live, latest]);
+});
+
+test("discard removes the node run state", async () => {
+  const { manager, clientHandlers } = attachNodeRun();
+  startNodeRun(clientHandlers);
+  const version = manager.getAgentflowNodeRunVersion();
+
+  await manager.discard(sessionKey);
+
+  assert.equal(manager.getAgentflowNodeRun(sessionKey), EMPTY_AGENTFLOW_NODE_RUN_STATE);
+  assert.equal(manager.getAgentflowNodeRunVersion(), version + 1);
+});
+
 test("manager marks a restored durable execution active", async () => {
   const manager = new ExecutionSessionManager(() => ({
     ...createExecutionClient(),
@@ -293,12 +442,19 @@ test("manager restores the complete active turn instead of replaying capped delt
   await first.configure({ projectId: "project-1", conversationId: "conversation-1" });
   assert.equal(first.submit(createSubmission("run")), "started");
   assert.notEqual(turnId, userMessageId);
+  clientHandlers?.onTurnRestoring?.(turnId);
   clientHandlers?.onMessage({
     messageId: "turn-start-1",
     role: "system",
     author: "$agw",
     contents: [],
-    additionalProperties: { type: "agw-turn-start", turnId, streamingScopeId: turnId },
+    additionalProperties: {
+      type: "agw-turn-start",
+      turnId,
+      streamingScopeId: turnId,
+      agentId: "agent-1",
+      agentType: "agent",
+    },
   });
 
   const deltas = Array.from({ length: 250 }, (_, index) => String(index % 10));
@@ -462,7 +618,10 @@ test("manager clears a stale active status when reconnect finds no execution", a
     clientHandlers = handlers;
     return {
       ...createExecutionClient(),
-      configure: async () => ({ restoredDurableExecution: true }),
+      configure: async () => {
+        handlers.onTurnRestoring?.("restored-turn");
+        return { restoredDurableExecution: true };
+      },
       hasRunningTurn: () => activeTurn,
     };
   });
@@ -470,11 +629,28 @@ test("manager clears a stale active status when reconnect finds no execution", a
 
   await handle.configure({ projectId: "project-1", conversationId: "conversation-1" });
   assert.equal(handle.getStatus(), "running");
+  clientHandlers?.onMessage({
+    messageId: "restored-todo",
+    role: "system",
+    author: "$agw",
+    contents: [],
+    additionalProperties: {
+      type: "tool-todo-snapshot",
+      turnId: "restored-turn",
+      toolName: "todos_add",
+      callId: "restored-call",
+      items: [{ id: 1, title: "Restored task", isComplete: false }],
+    },
+  });
+  assert.deepEqual(manager.getStandaloneTodoItems(sessionKey), [
+    { id: 1, title: "Restored task", isComplete: false },
+  ]);
 
   activeTurn = false;
   clientHandlers?.onReconnected?.();
 
   assert.equal(handle.getStatus(), "idle");
+  assert.deepEqual(manager.getStandaloneTodoItems(sessionKey), []);
 });
 
 test("manager replays an unresolved question interaction when chat reattaches", async () => {
@@ -498,6 +674,89 @@ test("manager replays an unresolved question interaction when chat reattaches", 
   await Promise.resolve();
 
   assert.deepEqual(replayed, [interaction]);
+});
+
+test("manager syncs pending interactions through the server sequence", async () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  const received: AiMessage[] = [];
+  const syncResults: unknown[] = [];
+  const handle = manager.attach(sessionKey, {
+    onMessage: (message) => received.push(message),
+    onInteractionsSynced: (result) => syncResults.push(result),
+  });
+  const withPosition = (message: AiMessage, turnSequence: number): AiMessage => ({
+    ...message,
+    additionalProperties: { ...message.additionalProperties, turnId: "turn-1", turnSequence },
+  });
+  const answered = withPosition(createQuestionInteraction("answered"), 2);
+  const pending = withPosition(createQuestionInteraction("pending"), 6);
+
+  clientHandlers?.onMessage(answered);
+  clientHandlers?.onMessage(pending);
+  clientHandlers?.onInteractionsSynced?.({
+    activeTurnId: "turn-1",
+    throughSequence: 4,
+    pendingInteractionIds: ["pending"],
+  });
+
+  assert.equal(received.at(-1), pending);
+  assert.equal(handle.getStatus(), "waiting-approval");
+  assert.deepEqual(syncResults, [
+    { activeTurnId: "turn-1", throughSequence: 4, pendingInteractionIds: ["pending"] },
+  ]);
+
+  handle.detach();
+  const replayed: AiMessage[] = [];
+  manager.attach(sessionKey, { onMessage: (message) => replayed.push(message) });
+  await Promise.resolve();
+
+  assert.deepEqual(replayed, [pending]);
+});
+
+test("manager preserves a next-turn interaction while syncing the prior turn", async () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  const handle = manager.attach(sessionKey, { onMessage: () => undefined });
+  const pending: AiMessage = {
+    ...createQuestionInteraction("next-turn-interaction"),
+    additionalProperties: {
+      ...createQuestionInteraction("next-turn-interaction").additionalProperties,
+      turnId: "next-turn",
+      turnSequence: 1,
+    },
+  };
+  clientHandlers?.onMessage({
+    messageId: "next-turn-start",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "agw-turn-start",
+      turnId: "next-turn",
+      turnSequence: 1,
+      agentId: "agent-1",
+      agentType: "agent",
+    },
+  });
+  clientHandlers?.onMessage(pending);
+  clientHandlers?.onInteractionsSynced?.({
+    activeTurnId: "prior-turn",
+    throughSequence: 9,
+    pendingInteractionIds: [],
+  });
+
+  handle.detach();
+  const replayed: AiMessage[] = [];
+  manager.attach(sessionKey, { onMessage: (message) => replayed.push(message) });
+  await Promise.resolve();
+
+  assert.deepEqual(replayed, [pending]);
 });
 
 test("manager clears the replayed question interaction after a response is submitted", async () => {
@@ -588,7 +847,12 @@ function createTurnStartMessage(): AiMessage {
     role: "system",
     author: "$agw",
     contents: [],
-    additionalProperties: { type: "agw-turn-start" },
+    additionalProperties: {
+      type: "agw-turn-start",
+      turnId: "turn-1",
+      agentId: "agent-1",
+      agentType: "agent",
+    },
   };
 }
 
@@ -716,6 +980,7 @@ function createTurnLifecycleMessage(
       type,
       turnId,
       conversationId: "conversation-1",
+      ...(type === "agw-turn-start" ? { agentId: "agent-1", agentType: "agent" } : {}),
       ...(status ? { status } : {}),
     },
   };
@@ -1019,9 +1284,13 @@ test("queue waits for configuration before sending the first entry", async () =>
   assert.deepEqual(harness.executed.map(harness.text), ["draft"]);
 });
 
-test("queue rejects blank text and image-only input but accepts code comments", async () => {
-  const harness = createQueueHarness();
-  const handle = harness.manager.attach(sessionKey, { onMessage: () => undefined });
+test("queue accepts and edits image-only input, accepts code comments, and rejects empty input", (t) => {
+  const manager = new ExecutionSessionManager(
+    (handlers) =>
+      new ExecutionSession(handlers, { ...getExecutionRuntime(), baseUrl: "http://127.0.0.1" }),
+  );
+  const handle = manager.attach(sessionKey, { onMessage: () => undefined });
+  t.after(() => handle.dispose());
   const image = {
     id: "image-1",
     name: "a.png",
@@ -1031,13 +1300,22 @@ test("queue rejects blank text and image-only input but accepts code comments", 
   };
 
   assert.throws(() => handle.submit(createSubmission("   ")), /Enter a prompt/);
-  assert.throws(
-    () => handle.submit(createSubmission("", { attachments: [image] })),
-    /Enter a prompt/,
-  );
+  assert.equal(handle.submit(createSubmission("", { attachments: [image] })), "queued");
   assert.equal(handle.submit(createSubmission("", { fileCommentCount: 1 })), "queued");
-  assert.equal(handle.submit(createSubmission("look", { attachments: [image] })), "queued");
-  assert.equal(handle.getQueue().items.length, 2);
+  const item = handle.getQueue().items[0]!;
+  handle.updateQueuedItem(item.id, "look");
+  handle.updateQueuedItem(item.id, "");
+  assert.deepEqual(
+    handle.getQueue().items.map(({ text, attachments, fileCommentCount }) => ({
+      text,
+      attachments,
+      fileCommentCount,
+    })),
+    [
+      { text: "", attachments: [image], fileCommentCount: 0 },
+      { text: "", attachments: [], fileCommentCount: 1 },
+    ],
+  );
 });
 
 test("queue edits keep order, images and comments, and wait while the head is edited", async () => {
@@ -1136,8 +1414,11 @@ test("a confirmed start rejection keeps the entry editable at the head and pause
   // Arrange
   let reject = true;
   const harness = createQueueHarness({
-    execute: async () => {
-      if (reject) throw new ExecutionStartRejectedError(new Error("HubException: 4090021: busy"));
+    execute: async (request) => {
+      if (reject) {
+        harness.handlers.onTurnRestoring?.(request.turnId!);
+        throw new ExecutionStartRejectedError(new Error("HubException: 4090021: busy"));
+      }
     },
   });
   const returned: string[] = [];
@@ -1163,11 +1444,22 @@ test("a confirmed start rejection keeps the entry editable at the head and pause
   assert.equal(handle.getQueue().paused, true);
   assert.deepEqual(returned, ["first"]);
   assert.deepEqual(removedMessages, [head.id]);
+  await handle.configure({
+    projectId: "project-1",
+    conversationId: "conversation-1",
+    resultOnly: true,
+  });
   handle.updateQueuedItem(head.id, "first, edited");
   reject = false;
   handle.resumeQueue();
-  assert.equal(harness.text(harness.executed.at(-1)), "first, edited");
-  assert.equal(harness.executed.at(-1)!.turnId, head.turnId);
+  const retry = harness.executed.at(-1)!;
+  assert.equal(harness.text(retry), "first, edited");
+  assert.equal(retry.turnId, head.turnId);
+  harness.start(retry);
+  assert.equal(
+    harness.manager.conversationStatuses.getStatuses(sessionKey).get(sessionKey.conversationId),
+    "running",
+  );
 });
 
 test("stop clears the queue before interrupting and rejects new entries until the turn ends", async () => {
@@ -1528,18 +1820,17 @@ test("a failed finish keeps the next entry queued until its replayed finish succ
   let failFinish = true;
   let replayFinish: (() => void) | null = null;
   const hubs = replaceExecutionHub(t, {
-    provider: "Distributed",
-    onInvoke: ({ args }) => {
+    onInvoke: ({ method, args }) => {
       // 服务端在恢复订阅时补发结束消息。The server replays the finish message while resubscribing.
-      if ((args[0] as { type?: string } | undefined)?.type === "SubscribeTurnCommand")
-        replayFinish?.();
+      const request = args[0] as { resume?: { turnId: string } | null } | undefined;
+      if (method === "SubscribeConversation" && request?.resume?.turnId) replayFinish?.();
     },
   });
   const manager = new ExecutionSessionManager(
     (handlers) =>
       new ExecutionSession(
         handlers,
-        { baseUrl: "https://agw.test", token: null, attachmentStore: null },
+        { baseUrl: "https://agw.test", token: null },
         {
           request: () => () => undefined,
           message(message) {
@@ -1587,9 +1878,9 @@ test("a failed finish keeps the next entry queued until its replayed finish succ
 });
 
 test("the default factory creates each session through chatHttpClient with the session key as scope", async (t) => {
-  replaceExecutionHub(t, { provider: "InProcess" });
+  replaceExecutionHub(t);
   const previousRuntime = getExecutionRuntime();
-  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null, attachmentStore: null });
+  configureExecutionRuntime({ baseUrl: "https://agw.test", token: null });
   const events: ChatEvent[] = [];
   const unsubscribe = chatHttpClient.subscribe({ channels: ["execution"] }, (event) =>
     events.push(event),
@@ -1930,12 +2221,13 @@ test("a Steer that ends neither delivered nor returned when the turn finishes re
   assert.equal(harness.executed.length, 1);
 });
 
-test("steer mode without a known turnId degrades to the queue", async () => {
+test("steer mode queues input when recovery has not replayed a turn start", async () => {
   // Arrange: a restored execution runs but no start message or queue entry names its turn.
   const harness = createQueueHarness();
   const handle = harness.manager.attach(sessionKey, { onMessage: () => undefined });
   harness.setActive(true);
   await handle.configure({ projectId: "project-1", conversationId: "conversation-1" });
+  harness.handlers.onTurnRestoring?.("restored-turn");
 
   // Act
   const result = handle.submit(createSubmission("no turn known"), "steer");
@@ -2000,4 +2292,324 @@ test("a stopping conversation rejects a Steer like any other submission", async 
     () => handle.submit(createSubmission("too early"), "steer"),
     /wait for the current/,
   );
+});
+
+test("manager tracks the newest active Agentflow Todo run and ignores replayed events", () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  manager.attach(sessionKey, { onMessage: () => undefined });
+  const state = () => manager.getAgentflowTodoState(sessionKey);
+  const item = (title: string) => ({ id: 1, title, isComplete: false });
+  const event = (
+    turnSequence: number,
+    phase: "started" | "updated" | "ended" | "reset",
+    runId?: string,
+    title?: string,
+  ): ExecutionStatusEvent => ({
+    type: "agentflow-todo",
+    turnId: "turn-1",
+    turnSequence,
+    phase,
+    ...(phase === "reset"
+      ? {}
+      : {
+          runId,
+          source: { nodeId: runId === "run-a" ? "node-a" : "node-b", nodePath: runId ?? "" },
+          ...(phase === "updated" ? { items: [item(title ?? "")] } : {}),
+        }),
+  });
+
+  clientHandlers?.onStatus?.({
+    type: "agentflow-node-snapshot",
+    turnId: "turn-1",
+    agentflowId: "flow-1",
+    agentflowRevision: 1,
+    statuses: [],
+    todo: {
+      throughSequence: 3,
+      activeRuns: [
+        {
+          runId: "run-a",
+          source: { nodeId: "node-a", nodePath: "node-a" },
+          items: [item("A task")],
+        },
+      ],
+    },
+  });
+  const initialSnapshot = state();
+
+  clientHandlers?.onStatus?.(event(4, "started", "run-b"));
+  const afterSecondRunStarted = state();
+  clientHandlers?.onStatus?.(event(5, "updated", "run-a", "A updated"));
+  clientHandlers?.onStatus?.(event(6, "updated", "run-b", "B task"));
+  const latestRunUpdated = state();
+  clientHandlers?.onStatus?.(event(6, "updated", "run-a", "stale replay"));
+  const supersededStart = createTurnLifecycleMessage("agw-turn-start", "previous-turn");
+  clientHandlers?.onMessage({
+    ...supersededStart,
+    additionalProperties: { ...supersededStart.additionalProperties, superseded: true },
+  });
+  const afterReplay = state();
+  clientHandlers?.onStatus?.(event(7, "ended", "run-b"));
+  const afterLatestRunEnded = state();
+
+  clientHandlers?.onMessage(createTurnLifecycleMessage("agw-turn-finished", "turn-1", "completed"));
+  const afterTurnFinished = state();
+  clientHandlers?.onStatus?.(event(8, "updated", "run-a", "late"));
+
+  assert.deepEqual(
+    initialSnapshot?.activeRuns.map((run) => run.runId),
+    ["run-a"],
+  );
+  assert.deepEqual(
+    afterSecondRunStarted?.activeRuns.map((run) => [run.runId, run.items]),
+    [
+      ["run-a", [item("A task")]],
+      ["run-b", []],
+    ],
+  );
+  assert.deepEqual(latestRunUpdated?.activeRuns[1]?.items, [item("B task")]);
+  assert.equal(afterReplay, latestRunUpdated);
+  assert.deepEqual(afterLatestRunEnded?.activeRuns, [
+    {
+      runId: "run-a",
+      source: { nodeId: "node-a", nodePath: "node-a" },
+      items: [item("A updated")],
+    },
+  ]);
+  assert.equal(afterTurnFinished, null);
+  assert.equal(state(), null);
+});
+
+test("manager applies a Todo reset and preserves a newer live state over an older recovery snapshot", () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  manager.attach(sessionKey, { onMessage: () => undefined });
+  const state = () => manager.getAgentflowTodoState(sessionKey);
+
+  clientHandlers?.onStatus?.({
+    type: "agentflow-node-snapshot",
+    turnId: "turn-2",
+    agentflowId: "flow-1",
+    agentflowRevision: 1,
+    statuses: [],
+  });
+  clientHandlers?.onStatus?.({
+    type: "agentflow-todo",
+    turnId: "turn-2",
+    turnSequence: 8,
+    phase: "started",
+    runId: "run-1",
+    source: { nodeId: "node-1", nodePath: "node-1" },
+  });
+  clientHandlers?.onStatus?.({
+    type: "agentflow-todo",
+    turnId: "turn-2",
+    turnSequence: 9,
+    phase: "reset",
+  });
+  const resetState = state();
+  clientHandlers?.onStatus?.({
+    type: "agentflow-node-snapshot",
+    turnId: "turn-2",
+    agentflowId: "flow-1",
+    agentflowRevision: 1,
+    statuses: [],
+    todo: {
+      throughSequence: 8,
+      activeRuns: [
+        {
+          runId: "run-1",
+          source: { nodeId: "node-1", nodePath: "node-1" },
+          items: [],
+        },
+      ],
+    },
+  });
+
+  assert.deepEqual(resetState?.activeRuns, []);
+  assert.equal(resetState?.throughSequence, 9);
+  assert.equal(state(), resetState);
+});
+
+test("manager preserves live Todo when a recovery snapshot has no Todo sequence", () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  manager.attach(sessionKey, { onMessage: () => undefined });
+  clientHandlers?.onStatus?.({
+    type: "agentflow-node-snapshot",
+    turnId: "turn-legacy",
+    agentflowId: "flow-1",
+    agentflowRevision: 1,
+    statuses: [],
+    todo: {
+      throughSequence: 4,
+      activeRuns: [
+        {
+          runId: "run-1",
+          source: { nodeId: "node-1", nodePath: "node-1" },
+          items: [{ id: 1, title: "Current task", isComplete: false }],
+        },
+      ],
+    },
+  });
+  const withTodo = manager.getAgentflowTodoState(sessionKey);
+  assert.ok(withTodo);
+
+  clientHandlers?.onStatus?.({
+    type: "agentflow-node-snapshot",
+    turnId: "turn-legacy",
+    agentflowId: "flow-1",
+    agentflowRevision: 1,
+    statuses: [],
+  });
+
+  assert.equal(manager.getAgentflowTodoState(sessionKey), withTodo);
+});
+
+test("manager keeps restored Todo across a duplicate turn start and rejects a late finished-turn snapshot", () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  manager.attach(sessionKey, { onMessage: () => undefined });
+  const turnStart: AiMessage = {
+    ...createTurnLifecycleMessage("agw-turn-start", "turn-3"),
+    additionalProperties: {
+      type: "agw-turn-start",
+      turnId: "turn-3",
+      conversationId: "conversation-1",
+      agentId: "flow-1",
+      agentType: "agentflow",
+      agentflowRevision: 1,
+    },
+  };
+  clientHandlers?.onMessage(turnStart);
+  clientHandlers?.onStatus?.({
+    type: "agentflow-node-snapshot",
+    turnId: "turn-3",
+    agentflowId: "flow-1",
+    agentflowRevision: 1,
+    statuses: [],
+    todo: {
+      throughSequence: 4,
+      activeRuns: [
+        {
+          runId: "run-1",
+          source: { nodeId: "node-1", nodePath: "node-1" },
+          items: [{ id: 1, title: "Restored task", isComplete: false }],
+        },
+      ],
+    },
+  });
+  const restored = manager.getAgentflowTodoState(sessionKey);
+
+  clientHandlers?.onMessage(turnStart);
+  const afterDuplicateStart = manager.getAgentflowTodoState(sessionKey);
+  clientHandlers?.onMessage(createTurnLifecycleMessage("agw-turn-finished", "turn-3", "completed"));
+  clientHandlers?.onStatus?.({
+    type: "agentflow-node-snapshot",
+    turnId: "turn-3",
+    agentflowId: "flow-1",
+    agentflowRevision: 1,
+    statuses: [{ type: "agentflow-node-status", nodeId: "node-1", status: "running" }],
+    todo: {
+      throughSequence: 5,
+      activeRuns: [
+        {
+          runId: "run-1",
+          source: { nodeId: "node-1", nodePath: "node-1" },
+          items: [{ id: 1, title: "Late task", isComplete: false }],
+        },
+      ],
+    },
+  });
+
+  assert.equal(afterDuplicateStart, restored);
+  assert.equal(manager.getAgentflowTodoState(sessionKey), null);
+  assert.equal(manager.getAgentflowNodeRun(sessionKey).turnActive, false);
+});
+
+test("manager selects standalone Todo from live messages in the observed turn", () => {
+  let clientHandlers: ExecutionHubHandlers | undefined;
+  const manager = new ExecutionSessionManager((handlers) => {
+    clientHandlers = handlers;
+    return createExecutionClient();
+  });
+  manager.attach(sessionKey, { onMessage: () => undefined });
+  let notifications = 0;
+  manager.subscribeTodoStateChanges(() => notifications++);
+  const turnId = "standalone-turn";
+  clientHandlers?.onMessage({
+    messageId: "turn-start",
+    role: "system",
+    author: "$agw",
+    contents: [],
+    streamingScopeId: turnId,
+    additionalProperties: {
+      type: "agw-turn-start",
+      turnId,
+      conversationId: "conversation-1",
+      agentId: "agent-1",
+      agentType: "agent",
+    },
+  });
+  const afterStart = notifications;
+  clientHandlers?.onMessage({
+    messageId: "assistant-delta",
+    role: "assistant",
+    author: "agent-1",
+    contents: [{ type: "TextContent", content: "Working" }],
+    additionalProperties: { turnId },
+  });
+  const afterText = notifications;
+  clientHandlers?.onMessage({
+    messageId: "todo-snapshot",
+    role: "system",
+    author: "$agw",
+    contents: [],
+    additionalProperties: {
+      type: "tool-todo-snapshot",
+      turnId,
+      toolName: "todos_add",
+      callId: "call-1",
+      items: [{ id: 1, title: "Current turn", isComplete: false }],
+    },
+  });
+  const todoItems = manager.getStandaloneTodoItems(sessionKey);
+  const afterTodo = notifications;
+
+  clientHandlers?.onMessage({
+    messageId: "old-todo-snapshot",
+    role: "system",
+    author: "$agw",
+    contents: [],
+    additionalProperties: {
+      type: "tool-todo-snapshot",
+      turnId: "old-turn",
+      toolName: "todos_add",
+      callId: "call-old",
+      items: [{ id: 2, title: "Old turn", isComplete: false }],
+    },
+  });
+
+  assert.equal(afterStart, 1);
+  assert.equal(afterText, afterStart);
+  assert.deepEqual(todoItems, [{ id: 1, title: "Current turn", isComplete: false }]);
+  assert.equal(afterTodo, afterStart + 1);
+  assert.deepEqual(manager.getStandaloneTodoItems(sessionKey), todoItems);
+  assert.equal(notifications, afterTodo);
+
+  clientHandlers?.onMessage(createTurnLifecycleMessage("agw-turn-finished", turnId, "completed"));
+  assert.deepEqual(manager.getStandaloneTodoItems(sessionKey), []);
 });

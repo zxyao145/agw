@@ -4,26 +4,32 @@ import type { FileParams } from "./view";
 
 const titleSegments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function fileTabTitle(path: string): string {
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  if (name.length <= MAX_EXTENSION_TAB_TITLE_LENGTH) return name;
+export function boundedTitle(title: string): string {
+  if (title.length <= MAX_EXTENSION_TAB_TITLE_LENGTH) return title;
 
   let prefix = "";
-  for (const { segment } of titleSegments.segment(name)) {
+  for (const { segment } of titleSegments.segment(title)) {
     if (prefix.length + segment.length >= MAX_EXTENSION_TAB_TITLE_LENGTH) break;
     prefix += segment;
   }
   return `${prefix}…`;
 }
 
+export async function tabKey(identity: readonly string[]): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(identity)),
+  );
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function repositoryFileTabOptions(
-  { repository, branch, path }: FileParams,
+  { repository, ref, path }: FileParams,
   preview: boolean,
 ): Promise<Required<OpenMainViewOptions>> {
-  const identity = new TextEncoder().encode(JSON.stringify([repository, branch, path]));
-  const digest = await crypto.subtle.digest("SHA-256", identity);
-  const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
-    "",
-  );
-  return { key, title: fileTabTitle(path), preview };
+  return {
+    key: await tabKey([repository, ref, path]),
+    title: boundedTitle(path.slice(path.lastIndexOf("/") + 1)),
+    preview,
+  };
 }

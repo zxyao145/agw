@@ -351,7 +351,7 @@ namespace Agw.Migrations.Postgres.Migrations
                     b.ToTable("agentflow_revision", (string)null);
                 });
 
-            modelBuilder.Entity("Agw.Shared.Data.Entities.Agentflows.AgentflowTrace", b =>
+            modelBuilder.Entity("Agw.Shared.Data.Entities.Agentflows.ExecutionTrace", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -367,19 +367,21 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("agent_name");
 
-                    b.Property<Guid>("AgentflowId")
+                    b.Property<Guid?>("AgentflowId")
                         .HasColumnType("uuid")
                         .HasColumnName("agentflow_id");
 
-                    b.Property<string>("ContextId")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasColumnName("context_id");
+                    b.Property<Guid?>("ConversationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("conversation_id");
 
-                    b.Property<long>("DurationMilliseconds")
+                    b.Property<long?>("DurationMilliseconds")
                         .HasColumnType("bigint")
                         .HasColumnName("duration_milliseconds");
+
+                    b.Property<DateTimeOffset?>("EndTimeUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("end_time_utc");
 
                     b.Property<string>("Error")
                         .HasColumnType("text")
@@ -393,18 +395,24 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasDefaultValueSql("'{}'");
 
                     b.Property<string>("Input")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("input");
 
+                    b.Property<string>("LegacyContextId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("legacy_context_id");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
                     b.Property<string>("NodeId")
-                        .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("node_id");
 
                     b.Property<string>("NodeKind")
-                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("node_kind");
@@ -414,32 +422,66 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("node_name");
 
+                    b.Property<string>("ParentSpanId")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("parent_span_id");
+
+                    b.Property<string>("PayloadJson")
+                        .HasColumnType("text")
+                        .HasColumnName("payload");
+
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid")
                         .HasColumnName("project_id");
+
+                    b.Property<string>("Source")
+                        .HasColumnType("text")
+                        .HasColumnName("source");
+
+                    b.Property<string>("SpanId")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("span_id");
 
                     b.Property<DateTimeOffset>("StartTimeUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("start_time_utc");
 
-                    b.Property<int>("Status")
+                    b.Property<int?>("Status")
                         .HasColumnType("integer")
                         .HasColumnName("status");
 
-                    b.Property<Guid>("TaskId")
+                    b.Property<int?>("StatusCode")
+                        .HasColumnType("integer")
+                        .HasColumnName("status_code");
+
+                    b.Property<string>("TraceId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("trace_id");
+
+                    b.Property<Guid?>("TurnId")
                         .HasColumnType("uuid")
-                        .HasColumnName("task_id");
+                        .HasColumnName("turn_id");
 
                     b.HasKey("Id")
-                        .HasName("pk_agentflow_trace");
+                        .HasName("pk_trace");
+
+                    b.HasIndex("ProjectId", "ConversationId")
+                        .HasDatabaseName("ix_trace_project_id_conversation_id");
+
+                    b.HasIndex("TraceId", "SpanId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_trace_trace_id_span_id");
 
                     b.HasIndex("AgentflowId", "NodeId", "StartTimeUtc")
-                        .HasDatabaseName("ix_agentflow_trace_agentflow_id_node_id_start_time_utc");
+                        .HasDatabaseName("ix_trace_agentflow_id_node_id_start_time_utc");
 
-                    b.HasIndex("ProjectId", "ContextId", "TaskId", "StartTimeUtc")
-                        .HasDatabaseName("ix_agentflow_trace_project_id_context_id_task_id_start_time_utc");
+                    b.HasIndex("ProjectId", "LegacyContextId", "StartTimeUtc")
+                        .HasDatabaseName("ix_trace_project_id_legacy_context_id_start_time_utc");
 
-                    b.ToTable("agentflow_trace", (string)null);
+                    b.ToTable("trace", (string)null);
                 });
 
             modelBuilder.Entity("Agw.Shared.Data.Entities.Agents.Agent", b =>
@@ -503,6 +545,11 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
+
+                    b.Property<string>("ReasoningEffort")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("reasoning_effort");
 
                     b.Property<string>("ResponseSchema")
                         .HasColumnType("text")
@@ -2034,6 +2081,10 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("lease_epoch");
 
+                    b.Property<string>("MessageType")
+                        .HasColumnType("text")
+                        .HasColumnName("message_type");
+
                     b.Property<string>("PayloadJson")
                         .IsRequired()
                         .HasColumnType("text")
@@ -2065,6 +2116,9 @@ namespace Agw.Migrations.Postgres.Migrations
                     b.HasIndex("TurnId", "TurnSequence")
                         .IsUnique()
                         .HasDatabaseName("ix_execution_stream_entry_turn_id_turn_sequence");
+
+                    b.HasIndex("TurnId", "MessageType", "TurnSequence")
+                        .HasDatabaseName("ix_execution_stream_entry_turn_id_message_type_turn_sequence");
 
                     b.ToTable("execution_stream_entry", (string)null);
                 });
@@ -3360,6 +3414,11 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("task_id");
 
+                    b.Property<string>("TraceParent")
+                        .HasMaxLength(55)
+                        .HasColumnType("character varying(55)")
+                        .HasColumnName("trace_parent");
+
                     b.Property<DateTimeOffset?>("UsageSettlesAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("usage_settles_at");
@@ -3799,6 +3858,13 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasMaxLength(1024)
                         .HasColumnType("character varying(1024)")
                         .HasColumnName("description");
+
+                    b.Property<string>("Extra")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasColumnName("extra")
+                        .HasDefaultValueSql("'{}'");
 
                     b.Property<int>("Kind")
                         .HasColumnType("integer")

@@ -1,7 +1,11 @@
+using System.Diagnostics;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Runtimes.InProcess;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
+using Agw.Testing;
 
 namespace Agw.Agents.Tests;
 
@@ -32,12 +36,41 @@ public class InProcessInteractionSessionTests
     }
 
     [Fact]
+    public async Task ResolveAsync_AnsweredWithTelemetry_RecordsRequestedAndAnsweredEvents()
+    {
+        using var root = SpanCapture.StartTestRoot();
+        var telemetry = new ExecutionTelemetry(parent: null, Guid.CreateVersion7().ToString("D"));
+        telemetry.BeginInvocation(root, captureMessageContent: true);
+        var sink = new InteractionTestSink();
+        var session = new InProcessInteractionSession(sink, new InteractionPermissionState(null), telemetry);
+        sink.OnWrite = async (message, token) =>
+            Assert.True(
+                await session.TrySubmitAsync(
+                    InteractionTestData.Decision(InteractionTestData.Read(message), true),
+                    token
+                )
+            );
+        var request = InteractionTestData.Gate("gate");
+
+        await session.ResolveAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [AgwTelemetry.Events.HumanInteractionRequested, AgwTelemetry.Events.HumanInteractionAnswered],
+            root.Events.Select(item => item.Name)
+        );
+        Assert.All(
+            root.Events,
+            item => Assert.Equal([request.InteractionId], EventTag(item, AgwTelemetry.Attributes.InteractionIds))
+        );
+        Assert.Equal(["workflow-gate"], EventTag(root.Events.First(), AgwTelemetry.Attributes.InteractionKinds));
+    }
+
+    [Fact]
     public async Task ResolveAsync_PublicationFails_RemovesPendingRequest()
     {
-        var waiting = 0;
         var failure = new IOException("send failed");
         var sink = new InteractionTestSink { OnWrite = (_, _) => ValueTask.FromException(failure) };
-        var session = new InProcessInteractionSession(sink, pendingCountChanged: count => waiting = count);
+        var session = new InProcessInteractionSession(sink);
         var request = InteractionTestData.Gate("gate");
         Assert.Same(
             failure,
@@ -45,7 +78,7 @@ public class InProcessInteractionSessionTests
                 await session.ResolveAsync(request, TestContext.Current.CancellationToken)
             )
         );
-        Assert.Equal(0, waiting);
+        Assert.Empty(session.GetPendingInteractionIds());
         Assert.False(
             await session.TrySubmitAsync(
                 InteractionTestData.Decision(request, true),
@@ -57,11 +90,7 @@ public class InProcessInteractionSessionTests
     [Fact]
     public async Task ResolveAsync_CancelledRequest_LeavesOtherWaitersAvailable()
     {
-        var waiting = 0;
-        var session = new InProcessInteractionSession(
-            new InteractionTestSink(),
-            pendingCountChanged: count => waiting = count
-        );
+        var session = new InProcessInteractionSession(new InteractionTestSink());
         using var cancellation = new CancellationTokenSource();
         var first = session.ResolveAsync(InteractionTestData.Gate("first"), cancellation.Token).AsTask();
         var second = session
@@ -69,7 +98,7 @@ public class InProcessInteractionSessionTests
             .AsTask();
         await cancellation.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
-        Assert.Equal(1, waiting);
+        Assert.Equal(["second"], session.GetPendingInteractionIds());
         Assert.True(
             await session.TrySubmitAsync(
                 InteractionTestData.Decision(InteractionTestData.Gate("second"), false),
@@ -77,7 +106,7 @@ public class InProcessInteractionSessionTests
             )
         );
         await second;
-        Assert.Equal(0, waiting);
+        Assert.Empty(session.GetPendingInteractionIds());
     }
 
     [Fact]
@@ -122,13 +151,8 @@ public class InProcessInteractionSessionTests
     [Fact]
     public async Task ResolveAsync_InteractionDisallowed_DeclinesToolApprovalWithoutPublishing()
     {
-        var waiting = -1;
         var sink = new InteractionTestSink();
-        var session = new InProcessInteractionSession(
-            sink,
-            pendingCountChanged: count => waiting = count,
-            allowInteraction: false
-        );
+        var session = new InProcessInteractionSession(sink, allowInteraction: false);
 
         var result = await session.ResolveAsync(
             InteractionTestData.Tool("tool"),
@@ -141,7 +165,7 @@ public class InProcessInteractionSessionTests
         Assert.False(decision.Approved);
         Assert.Equal(ApprovalScope.Once, decision.Scope);
         Assert.Empty(sink.Messages);
-        Assert.Equal(-1, waiting);
+        Assert.Empty(session.GetPendingInteractionIds());
     }
 
     [Fact]
@@ -199,4 +223,7 @@ public class InProcessInteractionSessionTests
         Assert.True(response.Cancelled);
         Assert.Empty(sink.Messages);
     }
+
+    private static string[] EventTag(ActivityEvent item, string key) =>
+        Assert.IsType<string[]>(item.Tags.Single(tag => tag.Key == key).Value);
 }

@@ -71,6 +71,13 @@ public sealed record DurableExecutionManifest
     public string? StreamingScopeId { get; init; }
 
     /// <summary>
+    /// Turn 根 span 的 W3C traceparent；每个 Segment span 以它为父 span。
+    /// The W3C traceparent of the turn's root span; every segment span uses it as its parent.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TraceParent { get; init; }
+
+    /// <summary>
     /// 获取创建当前分支的历史 Agentflow checkpoint occurrence。
     /// </summary>
     public Guid? ResumeCheckpointOccurrenceId { get; init; }

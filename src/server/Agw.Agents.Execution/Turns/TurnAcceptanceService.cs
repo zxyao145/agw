@@ -1,20 +1,25 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agents.Composition;
+using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Messaging;
 using Agw.Agents.Execution.Runtimes;
 using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Runtimes.Durable;
+using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Extensions.Contracts;
 using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Contracts.History;
 using Agw.Projects.Contracts.Runtime;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Runtime;
 using Agw.Shared.Utils;
+using Microsoft.Extensions.Options;
 
 namespace Agw.Agents.Execution.Turns;
 
@@ -37,11 +42,13 @@ internal sealed class TurnAcceptanceService
     private readonly ITurnAcceptanceWriter _writer;
     private readonly IConversationTurnStore _turns;
     private readonly TurnBroadcastRegistry _broadcasts;
+    private readonly ConversationBroadcastRegistry? _conversations;
     private readonly TimeProvider _timeProvider;
     private readonly IExtensionCapabilityCatalog _extensionCapabilityCatalog;
     private readonly IExtensionExecutionSelectionResolver _extensionSelectionResolver;
     private readonly ExecutionPermissionService? _permissions;
     private readonly DurableExecutionCoordinator? _durable;
+    private readonly bool _captureMessageContent;
 
     public TurnAcceptanceService(
         IProjectTaskFacade projectTasks,
@@ -49,11 +56,14 @@ internal sealed class TurnAcceptanceService
         ITurnAcceptanceWriter writer,
         IConversationTurnStore turns,
         TurnBroadcastRegistry broadcasts,
+        InProcessTurnRegistry inProcessTurns,
         TimeProvider timeProvider,
         IExtensionCapabilityCatalog extensionCapabilityCatalog,
         IExtensionExecutionSelectionResolver extensionSelectionResolver,
+        IOptions<AgwTelemetryOptions> telemetryOptions,
         ExecutionPermissionService? permissions = null,
-        DurableExecutionCoordinator? durable = null
+        DurableExecutionCoordinator? durable = null,
+        ConversationBroadcastRegistry? conversations = null
     )
     {
         _projectTasks = projectTasks;
@@ -61,19 +71,46 @@ internal sealed class TurnAcceptanceService
         _writer = writer;
         _turns = turns;
         _broadcasts = broadcasts;
+        InProcessTurns = inProcessTurns;
+        _conversations = conversations;
         _timeProvider = timeProvider;
         _extensionCapabilityCatalog = extensionCapabilityCatalog;
         _extensionSelectionResolver = extensionSelectionResolver;
         _permissions = permissions;
         _durable = durable;
+        _captureMessageContent = telemetryOptions.Value.CaptureMessageContent;
     }
+
+    internal InProcessTurnRegistry InProcessTurns { get; }
+
+    internal Task<ConversationTurnSnapshot?> FindTurnAsync(Guid turnId, CancellationToken cancellationToken) =>
+        _turns.GetAsync(turnId, cancellationToken);
 
     public async Task<AcceptedTurn> AcceptAsync(TurnAcceptanceRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateRequest(request);
         var resolved = await ResolveAcceptanceAsync(request, cancellationToken).ConfigureAwait(false);
+        if (_durable == null)
+            await WaitForPreviousTurnAsync(request.ConversationId, request.UserId, resolved.TurnId, cancellationToken);
         return await AcceptResolvedAsync(request, resolved, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task WaitForPreviousTurnAsync(
+        Guid conversationId,
+        string userId,
+        Guid? turnId,
+        CancellationToken cancellationToken
+    )
+    {
+        var target = InProcessTurns.FindConversation(conversationId, userId);
+        if (target is null || target.Broadcast.TurnId == turnId)
+            return;
+        if (turnId is { } id && (await _turns.GetAsync(id, cancellationToken))?.ConversationId == conversationId)
+            return;
+        if (!target.Broadcast.IsFinished)
+            throw new AgwException(ErrorCodes.ExecutionBusy);
+        await target.Released.WaitAsync(cancellationToken);
     }
 
     private async Task<ResolvedTurnAcceptance> ResolveAcceptanceAsync(
@@ -105,6 +142,19 @@ internal sealed class TurnAcceptanceService
     )
     {
         var state = new PreparedRegistrationState();
+        var caller = Activity.Current;
+        // 根 span 开始新的 trace；只有新受理的 Turn 结束并导出它，重发同一 turnId 时丢弃。
+        // The root span begins a new trace; only a newly accepted turn stops and exports it, a resent turnId discards it.
+        var root = ExecutionActivities.StartTurnRoot(
+            resolved.Task,
+            resolved.TurnId,
+            request.Target,
+            resolved.Input.Contents.Count > 0 ? Guid.Parse(resolved.Input.MessageId) : null,
+            _durable == null ? ExecutionProvider.InProcess : ExecutionProvider.Distributed
+        );
+        if (root != null && _captureMessageContent)
+            root.SetTag(AgwTelemetry.Attributes.InputMessages, GenAIMessageSerializer.Serialize(resolved.Input));
+        resolved = resolved with { TraceParent = AgwTelemetry.FormatTraceParent(root) };
         try
         {
             var write = CreateAcceptanceWrite(
@@ -112,6 +162,7 @@ internal sealed class TurnAcceptanceService
                 resolved.Task,
                 resolved.TurnId,
                 resolved.Input,
+                resolved.TraceParent,
                 (snapshot, token) => RegisterAsync(request, resolved, state, snapshot, token)
             );
             var result = await _writer.AcceptAsync(write, cancellationToken).ConfigureAwait(false);
@@ -121,16 +172,40 @@ internal sealed class TurnAcceptanceService
                 return CreateReplay(request, resolved.Task, resolved.WorkspaceSnapshot, result.Turn);
             }
 
+            if (root != null)
+            {
+                new ExecutionTraceActivityIdentity
+                {
+                    ProjectId = resolved.Task.ProjectId,
+                    ConversationId = result.Turn.ConversationId,
+                    TurnId = resolved.TurnId,
+                    Generation = resolved.Task.Generation,
+                    OwnerUserId = request.UserId,
+                }.AttachTo(root);
+                root.Stop();
+            }
+
             var registration = state.Prepared ?? throw new AgwException(ErrorCodes.AgentExecutionFailed);
             if (_durable != null)
                 await state.ReleaseAsync().ConfigureAwait(false);
             else
                 state.Detach();
 
-            return CreateAcceptedTurn(registration, result, request.UserId, resolved.TurnId);
+            var accepted = CreateAcceptedTurn(registration, result, request.UserId, resolved.TurnId);
+            if (_durable == null)
+                InProcessTurns.Register(resolved.Task.ProjectId, result.Turn.ConversationId, accepted.Broadcast!);
+            if (_conversations != null)
+                await _conversations.TurnAcceptedAsync(
+                    request.UserId,
+                    result.Turn.ConversationId,
+                    result.Turn,
+                    CancellationToken.None
+                );
+            return accepted;
         }
         finally
         {
+            Activity.Current = caller;
             await state.ReleaseAsync().ConfigureAwait(false);
         }
     }
@@ -153,12 +228,14 @@ internal sealed class TurnAcceptanceService
         AgentExecutionTask task,
         Guid turnId,
         AgwUserInput input,
+        string? traceParent,
         Func<AgentflowRevisionSnapshot?, CancellationToken, Task<TurnAcceptanceRegistration>> register
     ) =>
         new()
         {
             RequestedAgentflowRevision = request.RequestedAgentflowRevision,
             PinnedSnapshot = request.ResumeCheckpoint?.RevisionSnapshot,
+            InProcessCheckpointOccurrenceId = request.ResumeCheckpoint?.OccurrenceId,
             Turn = new AcceptConversationTurnRequest
             {
                 TurnId = turnId,
@@ -173,6 +250,7 @@ internal sealed class TurnAcceptanceService
                         ? ConversationTurnTargetType.Agentflow
                         : ConversationTurnTargetType.Agent,
                 Input = input.Contents.Count == 0 ? null : CreateInputRow(input, request.Target),
+                TraceParent = traceParent,
             },
             Register = register,
         };
@@ -349,7 +427,8 @@ internal sealed class TurnAcceptanceService
             request.ConversationId,
             request.Target.AgentId,
             request.Target.AgentType,
-            resolved.TurnId.ToString("D")
+            resolved.TurnId.ToString("D"),
+            snapshot?.RootRevision ?? 0
         );
         var settings = request.Settings.WithExtensionCapabilities(extensionPins, extensionCapabilities);
         var executionRequest = new ExecutionRequest(
@@ -369,6 +448,7 @@ internal sealed class TurnAcceptanceService
             ExtensionPins = extensionPins,
             Envelope = envelope,
             InputMessageId = resolved.Input.Contents.Count > 0 ? Guid.Parse(resolved.Input.MessageId) : null,
+            TraceParent = resolved.TraceParent,
         };
         return executionRequest;
     }
@@ -418,7 +498,8 @@ internal sealed class TurnAcceptanceService
             existing.ConversationId,
             existing.TargetId,
             target.AgentType,
-            existing.TurnId.ToString("D")
+            existing.TurnId.ToString("D"),
+            existing.AgentflowRevision
         );
         var replay = new ExecutionRequest(
             existing.TurnId,
@@ -453,7 +534,14 @@ internal sealed class TurnAcceptanceService
             return;
         }
 
-        await ReportInProcessStartFailureAsync(accepted, failure).ConfigureAwait(false);
+        try
+        {
+            await ReportInProcessStartFailureAsync(accepted, failure).ConfigureAwait(false);
+        }
+        finally
+        {
+            InProcessTurns.Release(accepted.Request.TurnId, accepted.Request.UserId);
+        }
     }
 
     private async Task ReportInProcessStartFailureAsync(AcceptedTurn accepted, Exception failure)
@@ -466,7 +554,7 @@ internal sealed class TurnAcceptanceService
         {
             // 执行没有开始，用量从结束时间起结算。
             // Execution never started, so usage settles at the finish time.
-            await _turns
+            var trace = await _turns
                 .FinishAsync(
                     accepted.Request.TurnId,
                     ConversationTurnStatus.Failed,
@@ -476,6 +564,7 @@ internal sealed class TurnAcceptanceService
                     CancellationToken.None
                 )
                 .ConfigureAwait(false);
+            ExecutionActivities.RecordFinished(trace);
         }
         finally
         {
@@ -602,6 +691,7 @@ internal sealed class TurnAcceptanceService
         public required ProjectRuntimeSnapshot Project { get; init; }
         public required ProjectWorkspaceSnapshot WorkspaceSnapshot { get; init; }
         public required AgwUserInput Input { get; init; }
+        public string? TraceParent { get; init; }
     }
 
     private sealed record ExecutionReplayRequest(ExecutionRequest Request, TurnEnvelope Envelope);

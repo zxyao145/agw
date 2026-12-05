@@ -17,6 +17,11 @@ let ExtensionHost: typeof import("../../extensions/extension-host").ExtensionHos
 before(async () => {
   const { setupDomEnvironment } = await import("@agw/test-harness");
   environment = await setupDomEnvironment();
+  // Radix ContextMenu 用 DOMRect 定位菜单。Radix ContextMenu positions the menu with DOMRect.
+  Object.defineProperty(globalThis, "DOMRect", {
+    configurable: true,
+    value: environment.window.DOMRect,
+  });
   ({ Ribbon } = await import("./ribbon"));
   ({ TooltipProvider } = await import("./components.test-helper"));
   ({ ExtensionHost } = await import("../../extensions/extension-host"));
@@ -57,6 +62,8 @@ function renderRibbon(options: {
   activeSidebarViewId: string;
   activeMainViewId?: string | null;
   selected: WorkspaceEntry[];
+  entries?: WorkspaceEntry[];
+  reloaded?: string[];
 }) {
   const { createElement } = environment.React;
   return environment.render(
@@ -64,12 +71,14 @@ function renderRibbon(options: {
       TooltipProvider,
       null,
       createElement(Ribbon, {
-        entries,
+        entries: options.entries ?? entries,
         sidebarVisible: options.sidebarVisible,
         activeSidebarViewId: options.activeSidebarViewId,
         activeMainViewId:
           options.activeMainViewId === undefined ? BUILT_IN_VIEWS.chat : options.activeMainViewId,
         onSelect: (entry: WorkspaceEntry) => options.selected.push(entry),
+        onReloadSidebarView: (viewId: string) =>
+          options.reloaded ? options.reloaded.push(viewId) : assert.fail("Unexpected Reload view"),
       }),
     ) as Parameters<DomEnvironment["render"]>[0],
   );
@@ -110,6 +119,7 @@ test("Jobs opens a tab and is highlighted when active; full views hide the sideb
           if (action.type === "openMainView") workspace.openMainView(action.view);
           if (action.type === "toggleSidebarView") workspace.toggleSidebarView(action.view);
         },
+        onReloadSidebarView: () => assert.fail("Unexpected Reload view"),
       }),
     );
   };
@@ -156,6 +166,51 @@ test("empty tabs do not highlight a main-view Ribbon item", () => {
     environment.screen.getByRole("button", { name: "Open (Sample)" }).getAttribute("aria-pressed"),
     "false",
   );
+});
+
+test("an extension sidebar item reloads its view from the context menu while the view shows", async () => {
+  const sidebar: WorkspaceEntry = {
+    id: "sample:repositories",
+    extensionId: "sample",
+    extensionName: "Sample",
+    title: "Repositories",
+    icon: { kind: "lucide", name: "GitBranch" },
+    action: { type: "toggleSidebarView", view: "sample:explorer" },
+  };
+  const reloaded: string[] = [];
+  async function openMenu(name: string) {
+    environment.fireEvent.contextMenu(environment.screen.getByRole("button", { name }));
+    return environment.screen.findByRole("menuitem", { name: "Reload view" });
+  }
+
+  const shown = renderRibbon({
+    sidebarVisible: true,
+    activeSidebarViewId: "sample:explorer",
+    selected: [],
+    entries: [...entries, sidebar],
+    reloaded,
+  });
+  environment.fireEvent.click(await openMenu("Repositories (Sample)"));
+  await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  assert.deepEqual(reloaded, ["sample:explorer"]);
+  // 内置项与打开主区视图的 extension 项没有菜单。Built-in items and main-view extension items have no menu.
+  for (const name of ["Files", "Open (Sample)"]) {
+    environment.fireEvent.contextMenu(environment.screen.getByRole("button", { name }));
+    assert.equal(environment.screen.queryByRole("menu"), null);
+  }
+  shown.unmount();
+
+  renderRibbon({
+    sidebarVisible: true,
+    activeSidebarViewId: "agw.files",
+    selected: [],
+    entries: [...entries, sidebar],
+    reloaded,
+  });
+  const hidden = await openMenu("Repositories (Sample)");
+  assert.equal(hidden.getAttribute("aria-disabled"), "true");
+  environment.fireEvent.click(hidden);
+  assert.deepEqual(reloaded, ["sample:explorer"]);
 });
 
 test("the item of the shown sidebar view is highlighted", () => {

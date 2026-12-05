@@ -95,6 +95,8 @@ public sealed class AgentflowCheckpointStoreTests : IDisposable
         Assert.Equal(2, availability.Count);
         Assert.All(availability, checkpoint => Assert.True(checkpoint.Available));
 
+        await database.FinishTurnAsync(fixture.SourceTurnId, cancellationToken);
+
         var restored = await store.PrepareInProcessResumeAsync(
             first.Snapshot.OccurrenceId,
             fixture.ProjectId,
@@ -105,6 +107,23 @@ public sealed class AgentflowCheckpointStoreTests : IDisposable
         );
 
         Assert.Equal(first.Snapshot.BoundarySequence, restored.BoundarySequence);
+        var competingTurn = await database.AcceptInProcessTurnAsync(fixture, null, cancellationToken);
+        var busy = await Assert.ThrowsAsync<AgwException>(() =>
+            database.AcceptInProcessTurnAsync(fixture, restored, cancellationToken)
+        );
+        Assert.Equal(ErrorCodes.ExecutionBusy.Code, busy.Code);
+        await using (var beforeResume = database.CreateContext())
+        {
+            Assert.Equal(2, await beforeResume.AgentflowCheckpoints.CountAsync(cancellationToken));
+            Assert.True(
+                await beforeResume.ProjectConversationChatHistories.AnyAsync(
+                    history => history.ConversationSequence > restored.BoundarySequence,
+                    cancellationToken
+                )
+            );
+        }
+        await database.FinishTurnAsync(competingTurn, cancellationToken);
+        await database.AcceptInProcessTurnAsync(fixture, restored, cancellationToken);
         await using var context = database.CreateContext();
         Assert.Equal(
             [0L, first.Snapshot.BoundarySequence],
@@ -365,6 +384,7 @@ public sealed class AgentflowCheckpointStoreTests : IDisposable
         Assert.NotNull(recorded);
         await database.AppendHistoryAsync(fixture, sequence: 2, "must remain");
         await database.PublishRevisionAsync(fixture.AgentflowId, revision: 2);
+        await database.FinishTurnAsync(fixture.SourceTurnId, cancellationToken);
 
         var restored = await store.PrepareInProcessResumeAsync(
             recorded.Snapshot.OccurrenceId,
@@ -376,6 +396,7 @@ public sealed class AgentflowCheckpointStoreTests : IDisposable
         );
 
         Assert.Equal(1, restored.RevisionSnapshot.RootRevision);
+        await database.AcceptInProcessTurnAsync(fixture, restored, cancellationToken);
         await using var context = database.CreateContext();
         Assert.Equal(2, await context.ProjectConversationChatHistories.CountAsync(cancellationToken));
         Assert.Equal(1, await context.AgentflowCheckpoints.CountAsync(cancellationToken));
@@ -416,6 +437,41 @@ public sealed class AgentflowCheckpointStoreTests : IDisposable
         Assert.Equal(acceptedSnapshot.Dependencies, restored.RevisionSnapshot.Dependencies);
         Assert.Equal(acceptedSnapshot.Dependencies, retry.RevisionSnapshot.Dependencies);
         await database.AssertResumedDependencySnapshotAsync(resumeTurnId, acceptedSnapshot, cancellationToken);
+    }
+
+    [Fact]
+    public async Task DistributedResume_StartEvent_CarriesSourceRevision()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var database = await TestDatabase.CreateAsync();
+        var fixture = await database.SeedAsync();
+        var store = database.CreateStore();
+        var recorded = await database.RecordDurableCheckpointAsync(
+            store,
+            fixture,
+            CreateRevisionSnapshot(),
+            cancellationToken
+        );
+        Assert.NotNull(recorded);
+        await database.PublishRevisionAsync(fixture.AgentflowId, revision: 2);
+
+        var resumeTurnId = Guid.CreateVersion7();
+        await database.ResumeDistributedAsync(
+            store,
+            fixture,
+            recorded.Snapshot.OccurrenceId,
+            resumeTurnId,
+            cancellationToken
+        );
+
+        await using var context = database.CreateContext();
+        var record = await context.DurableExecutionEvents.SingleAsync(
+            item => item.TurnId == resumeTurnId && item.TurnSequence == 1,
+            cancellationToken
+        );
+        Assert.Equal(AgwMessageTypes.TurnStart, record.MessageType);
+        var message = DurableExecutionEvents.ToEntry(record).Message;
+        Assert.Equal("1", message.AdditionalProperties![AgwMessageClassifier.AgentflowRevisionKey]?.ToString());
     }
 
     [Theory]
@@ -1351,12 +1407,62 @@ public sealed class AgentflowCheckpointStoreTests : IDisposable
                 }
             );
             await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            if (status == DurableExecutionStatus.Completed)
+                await FinishTurnAsync(turnId, TestContext.Current.CancellationToken);
+        }
+
+        public async Task FinishTurnAsync(Guid turnId, CancellationToken cancellationToken)
+        {
+            await using var context = CreateContext();
+            await new ConversationTurnStore(context, TimeProvider.System).FinishAsync(
+                turnId,
+                ConversationTurnStatus.Completed,
+                stepCount: 1,
+                errorCode: null,
+                TimeProvider.System.GetUtcNow(),
+                cancellationToken
+            );
         }
 
         public async ValueTask DisposeAsync()
         {
             await _serviceProvider.DisposeAsync();
             await _connection.DisposeAsync();
+        }
+
+        public async Task<Guid> AcceptInProcessTurnAsync(
+            Fixture fixture,
+            AgentflowCheckpointSnapshot? checkpoint,
+            CancellationToken cancellationToken
+        )
+        {
+            var turnId = Guid.CreateVersion7();
+            var writer = new TurnAcceptanceWriter(
+                _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+                new InMemoryApplicationLock(),
+                TimeProvider.System
+            );
+            await writer.AcceptAsync(
+                new TurnAcceptanceWrite
+                {
+                    Turn = new AcceptConversationTurnRequest
+                    {
+                        TurnId = turnId,
+                        ProjectId = fixture.ProjectId,
+                        ConversationId = fixture.ConversationId,
+                        ContextId = fixture.ContextId,
+                        Generation = 0,
+                        TaskId = fixture.TaskId,
+                        TargetId = fixture.AgentflowId,
+                        TargetType = ConversationTurnTargetType.Agentflow,
+                    },
+                    PinnedSnapshot = checkpoint?.RevisionSnapshot,
+                    InProcessCheckpointOccurrenceId = checkpoint?.OccurrenceId,
+                    Register = static (_, _) => Task.FromResult(new TurnAcceptanceRegistration([], null)),
+                },
+                cancellationToken
+            );
+            return turnId;
         }
     }
 

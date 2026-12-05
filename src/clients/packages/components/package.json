@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./date-time": "./src/lib/date-time.ts",
     "./query": "./src/ui-web/query.ts",
     "./ui-tokens.css": "./src/ui-tokens/tokens.css",
     "./typography.css": "./src/ui-tokens/typography.css"
@@ -34,7 +35,7 @@
     "date-fns": "4.4.0",
     "radix-ui": "catalog:",
     "react-day-picker": "10.0.1",
-    "react-resizable-panels": "4.13.1",
+    "react-resizable-panels": "catalog:",
     "tailwind-merge": "3.7.0",
     "vaul": "1.1.2"
   },

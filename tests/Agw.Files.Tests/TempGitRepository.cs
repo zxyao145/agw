@@ -57,7 +57,7 @@ internal sealed class TempGitRepository : IDisposable
         Git("commit", "--quiet", "-m", "test fixture");
     }
 
-    public void Git(params string[] arguments)
+    public string Git(params string[] arguments)
     {
         var startInfo = new ProcessStartInfo("git")
         {
@@ -79,6 +79,7 @@ internal sealed class TempGitRepository : IDisposable
             process.ExitCode == 0,
             $"git {string.Join(' ', arguments)} failed: {standardError}{standardOutput}"
         );
+        return standardOutput;
     }
 
     public void Dispose()

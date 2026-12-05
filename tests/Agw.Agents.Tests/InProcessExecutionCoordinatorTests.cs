@@ -78,6 +78,7 @@ public partial class ExecutionCommandHandlerTests
             await CreateExecCommand(Guid.CreateVersion7()),
             TestContext.Current.CancellationToken
         );
+        await sink.WaitForFirstTurnFinishedAsync();
 
         // Assert: the start message, the error and one failed finish, with the turn row failed.
         Assert.False(context.HasActiveTurn);
@@ -135,15 +136,16 @@ public partial class ExecutionCommandHandlerTests
         var token = TestContext.Current.CancellationToken;
         Runtimes.RequestsApproval = true;
         var sink = new CapturingSink();
-        await using var coordinator = _kit.CreateFactory(_agents.ContextFactory, _persistence)
-            .Create(token, pendingCount => PendingCounts.Add(pendingCount));
+        await using var coordinator = _kit.CreateFactory(_agents.ContextFactory, _persistence).Create(token);
         using var user = PushUser("user-id");
         var accepted = await AcceptAsync(CreateTask("interactive"), _agents.Add(Guid.CreateVersion7()), sink: sink);
 
         // Act
         await coordinator.StartAsync(accepted.Request, token);
         var published = await WaitForInteractionAsync(sink, token);
-        var submitted = await coordinator.Host!.TrySubmitHumanResponseAsync(
+        var active = coordinator.Host!.ActiveTurn!;
+        Assert.Equal([published.InteractionId], active.GetPendingInteractionIds());
+        var submitted = await active.TrySubmitHumanResponseAsync(
             new ToolApprovalDecision
             {
                 InteractionId = published.InteractionId,
@@ -158,7 +160,7 @@ public partial class ExecutionCommandHandlerTests
         Assert.True(submitted);
         Assert.IsType<ToolApprovalInteraction>(published);
         Assert.Equal(2, Runtimes.TurnContexts.Count);
-        Assert.Equal([1, 0], PendingCounts);
+        Assert.Empty(active.GetPendingInteractionIds());
         var finished = Assert.Single(sink.Messages, AgwMessageClassifier.IsTurnFinished);
         Assert.Equal("completed", finished.AdditionalProperties!["status"]);
         // 进程内输出按写出顺序连续编号，开始消息为 1。
@@ -173,8 +175,6 @@ public partial class ExecutionCommandHandlerTests
             message => Assert.Equal(accepted.Request.TurnId.ToString("D"), message.AdditionalProperties!["turnId"])
         );
     }
-
-    private List<int> PendingCounts { get; } = [];
 
     private static async Task<InteractionRequest> WaitForInteractionAsync(
         CapturingSink sink,
