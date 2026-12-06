@@ -327,6 +327,123 @@ test("History_MoreCommitsToLoad_ShowsNoStatusTextAndKeepsTheListBorder", async (
   assert.deepEqual(errors, []);
 });
 
+test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", async (t) => {
+  const { page, errors, git, beforeRequest, newer } = await openRepository(t, "history");
+  const root = git("rev-parse", "A");
+  const author = `Author${"LongName".repeat(14)}`;
+  const message = "Commit subject\n\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8";
+  git("switch", "A");
+  git("commit", "--allow-empty", `--author=${author} <author@agw.local>`, "-m", message);
+  const longCommit = git("rev-parse", "HEAD");
+  git("tag", "long-message", longCommit);
+  git("merge", "--no-ff", "-m", "Merge topic", "B");
+  const merge = git("rev-parse", "HEAD");
+  git("switch", "main");
+  await page.reload();
+
+  const selectCommit = (id: string) => page.locator(`[data-commit-id="${id}"]`).click();
+  await selectCommit(longCommit);
+  const details = page.getByRole("region", { name: "Commit details" });
+  const header = details.locator(".history-detail-header");
+  const paragraph = header.locator(".history-detail-message");
+  const showMore = header.getByRole("button", { name: "Show more" });
+  await showMore.waitFor();
+  const identity = header.locator(".history-detail-identity");
+  const hash = header.locator(".history-full-hash code");
+  assert.equal(await hash.textContent(), longCommit);
+  assert.equal(await paragraph.textContent(), "Commit subject\n\nLine 3\nLine 4\nLine 5\nLine 6");
+  assert.equal(await header.getByText("Commit subject", { exact: false }).count(), 1);
+  assert.equal(await identity.getByText("Author", { exact: true }).count(), 1);
+  assert.equal(await identity.getByText(author, { exact: true }).count(), 1);
+  assert.equal(await identity.getByText("Committer", { exact: true }).count(), 1);
+  assert.equal(await identity.getByText("Agw Tests", { exact: true }).count(), 1);
+  assert.equal(await header.getByText("long-message", { exact: true }).count(), 1);
+  assert.equal(await showMore.getAttribute("aria-controls"), await paragraph.getAttribute("id"));
+  assert.equal(await showMore.getAttribute("aria-expanded"), "false");
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await header.getByRole("button", { name: "Copy commit hash" }).press("Enter");
+  await page.waitForFunction(
+    async (id) => (await navigator.clipboard.readText()) === id,
+    longCommit,
+  );
+  await page.locator(`[data-commit-id="${longCommit}"]`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy message" }).click();
+  await page.waitForFunction(
+    async (value) => (await navigator.clipboard.readText()) === value,
+    message,
+  );
+  await showMore.press("Enter");
+  assert.equal(await paragraph.textContent(), message);
+  const showLess = header.getByRole("button", { name: "Show less" });
+  assert.equal(await showLess.getAttribute("aria-expanded"), "true");
+  await showLess.press("Enter");
+  assert.equal(await showMore.getAttribute("aria-expanded"), "false");
+
+  await page.addStyleTag({ url: "/__agw/theme-defaults.css" });
+  const messageColors = [];
+  for (const [width, dark] of [
+    [1100, false],
+    [340, true],
+  ] as const) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.evaluate(
+      (enabled) => document.documentElement.classList.toggle("dark", enabled),
+      dark,
+    );
+    await showMore.press("Space");
+    assert.equal(await showLess.evaluate((button) => getComputedStyle(button).outlineWidth), "2px");
+    await showLess.press("Space");
+    messageColors.push(await paragraph.evaluate((element) => getComputedStyle(element).color));
+    assert.equal(
+      await header.evaluate((element, narrow) => {
+        const authors = element.querySelector(".history-detail-authors")!;
+        const hash = element.querySelector(".history-full-hash")!;
+        const message = element.querySelector(".history-detail-message")!;
+        const authorsRect = authors.getBoundingClientRect();
+        const hashRect = hash.getBoundingClientRect();
+        return (
+          Boolean(authors.compareDocumentPosition(hash) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          Boolean(hash.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          (narrow ? authorsRect.bottom <= hashRect.top : authorsRect.top === hashRect.top) &&
+          Math.max(authorsRect.bottom, hashRect.bottom) <= message.getBoundingClientRect().top &&
+          element.scrollWidth === element.clientWidth
+        );
+      }, width === 340),
+      true,
+    );
+  }
+  assert.notEqual(messageColors[0], messageColors[1]);
+  await showMore.press("Enter");
+
+  const pending = Promise.withResolvers<void>();
+  beforeRequest(({ method, input }) => {
+    if (method === "repositories.commit" && input.commit === merge) return pending.promise;
+  });
+  try {
+    await selectCommit(merge);
+    assert.equal(await hash.textContent(), merge);
+    assert.equal(await paragraph.textContent(), "Merge topic");
+    assert.equal(await header.locator(".history-parents").count(), 0);
+    assert.equal(await details.getByText("Loading commit…").isVisible(), true);
+  } finally {
+    pending.resolve();
+  }
+  await header.getByRole("button", { name: newer.slice(0, 7) }).waitFor();
+  assert.equal(await header.locator(".history-parents button").count(), 2);
+  await header.getByRole("button", { name: longCommit.slice(0, 7) }).click();
+  await showMore.waitFor();
+  assert.equal(await showMore.getAttribute("aria-expanded"), "false");
+  await header.getByRole("button", { name: root.slice(0, 7) }).click();
+  await details.getByTestId("history-file").waitFor();
+  assert.equal(await header.locator(".history-parents").count(), 0);
+  await details.getByRole("tab", { name: "File tree" }).click();
+  await details.getByRole("button", { name: "README.md", exact: true }).waitFor();
+  await page.locator(`[data-commit-id="${merge}"]`).click({ modifiers: ["ControlOrMeta"] });
+  await page.getByRole("button", { name: "Copy hashes" }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 /** 表头各列与第一行各单元格的左右边界。The left and right edges of the header columns and the first row's cells. */
 async function historyColumns(page: Page) {
   // 页面中执行的函数不能定义具名函数：tsx 会插入页面中不存在的 `__name`。

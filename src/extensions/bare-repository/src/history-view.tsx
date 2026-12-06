@@ -22,6 +22,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -393,10 +394,12 @@ function HistoryPage({
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [activeCommitId, setActiveCommitId] = useState("");
   const selectionAnchor = useRef("");
-  const [detail, setDetail] = useState<RepositoryCommitDetail | null>(null);
+  const [loadedDetail, setDetail] = useState<RepositoryCommitDetail | null>(null);
+  const detail = loadedDetail?.commit.id === activeCommitId ? loadedDetail : null;
   const [detailError, setDetailError] = useState("");
   const [detailTab, setDetailTab] = useState<DetailTab>("changes");
   const [messageExpanded, setMessageExpanded] = useState(false);
+  const messageId = useId();
   const [fileFilter, setFileFilter] = useState("");
   const [selectedFilePath, setSelectedFilePath] = useState("");
   const [diff, setDiff] = useState<RepositoryFileDiff | null>(null);
@@ -547,6 +550,13 @@ function HistoryPage({
       (detail?.commit.id === activeCommitId ? detail.commit : null),
     [activeCommitId, commits, detail],
   );
+  const headerCommit = detail?.commit ?? activeCommit;
+  const messageLines = detail?.message ? detail.message.split(/\r?\n/u) : null;
+  const message = messageLines
+    ? messageLines.slice(0, messageExpanded ? undefined : 6).join("\n")
+    : detail
+      ? "No commit message."
+      : headerCommit?.subject;
   const selectedCommits = useMemo(
     () => commits.filter((commit) => selectedIds.has(commit.id)),
     [commits, selectedIds],
@@ -1060,7 +1070,7 @@ function HistoryPage({
       </section>
     ) : !activeCommitId ? (
       <EmptyState title="Select a commit to see its changes" />
-    ) : !activeCommit ? (
+    ) : !headerCommit ? (
       detailError ? (
         <InlineAlert tone="error">{detailError}</InlineAlert>
       ) : (
@@ -1069,88 +1079,89 @@ function HistoryPage({
         </div>
       )
     ) : (
-      <section className="history-detail">
+      <section className="history-detail" aria-label="Commit details">
         <header className="history-detail-header">
-          <div className="history-detail-title">
-            <h2>{detail?.commit.subject ?? activeCommit.subject}</h2>
-            <CommitRefs commit={detail?.commit ?? activeCommit} branches={branches} />
-          </div>
-          {detail && (
-            <div className="history-detail-meta">
-              <p>
-                {detail.message
-                  .split(/\r?\n/u)
-                  .slice(0, messageExpanded ? undefined : 6)
-                  .join("\n")}
-              </p>
-              {detail.message.split(/\r?\n/u).length > 6 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setMessageExpanded((value) => !value)}
+          <div className="history-detail-identity">
+            <div className="history-detail-authors">
+              <div>
+                <Avatar name={headerCommit.authorName} email={headerCommit.authorEmail} />
+                <span>Author</span>
+                <strong>{headerCommit.authorName}</strong>
+                <time
+                  dateTime={headerCommit.authoredAt}
+                  title={formatCommitDateTooltip(headerCommit.authoredAt)}
                 >
-                  {messageExpanded ? "Show less" : "Show more"}
-                </Button>
-              )}
-              <div className="history-detail-authors">
-                <span>
-                  <Avatar name={detail.commit.authorName} email={detail.commit.authorEmail} />
-                  {detail.commit.authorName}
-                  <time title={formatCommitDateTooltip(detail.commit.authoredAt)}>
-                    {formatCommitDate(detail.commit.authoredAt)}
-                  </time>
-                </span>
-                {(detail.commit.committerName !== detail.commit.authorName ||
-                  detail.commit.committedAt !== detail.commit.authoredAt) && (
-                  <span>
-                    <Avatar
-                      name={detail.commit.committerName}
-                      email={detail.commit.committerEmail}
-                    />
-                    {detail.commit.committerName}
-                    <time title={formatCommitDateTooltip(detail.commit.committedAt)}>
-                      {formatCommitDate(detail.commit.committedAt)}
-                    </time>
-                  </span>
-                )}
+                  {formatCommitDate(headerCommit.authoredAt)}
+                </time>
               </div>
-              <span className="history-full-hash">
-                <code>{detail.commit.id}</code>
-                <IconButton
-                  aria-label="Copy commit hash"
-                  tooltip="Copy commit hash"
-                  onClick={() => copyText(api, detail.commit.id, "Commit hash copied.")}
-                >
-                  <Copy size={14} />
-                </IconButton>
-              </span>
-              {detail.commit.parents.length > 0 && (
-                <div className="history-parents">
-                  <span>Parents</span>
-                  {detail.commit.parents.map((parent) => (
-                    <Button
-                      key={parent}
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        if (commits.some((commit) => commit.id === parent)) {
-                          selectOnlyCommit(parent);
-                          return;
-                        }
-                        void openHistory(
-                          api,
-                          { repository: params.repository, ref: parent, commit: parent },
-                          false,
-                        );
-                      }}
-                    >
-                      <code>{parent.slice(0, 7)}</code>
-                    </Button>
-                  ))}
+              {(headerCommit.committerName !== headerCommit.authorName ||
+                headerCommit.committedAt !== headerCommit.authoredAt) && (
+                <div>
+                  <Avatar name={headerCommit.committerName} email={headerCommit.committerEmail} />
+                  <span>Committer</span>
+                  <strong>{headerCommit.committerName}</strong>
+                  <time
+                    dateTime={headerCommit.committedAt}
+                    title={formatCommitDateTooltip(headerCommit.committedAt)}
+                  >
+                    {formatCommitDate(headerCommit.committedAt)}
+                  </time>
                 </div>
               )}
             </div>
+            <span className="history-full-hash">
+              <code>{headerCommit.id}</code>
+              <IconButton
+                aria-label="Copy commit hash"
+                tooltip="Copy commit hash"
+                onClick={() => copyText(api, headerCommit.id, "Commit hash copied.")}
+              >
+                <Copy size={14} />
+              </IconButton>
+            </span>
+          </div>
+          <p id={messageId} className="history-detail-message">
+            {message}
+          </p>
+          {messageLines && messageLines.length > 6 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={messageExpanded}
+              aria-controls={messageId}
+              onClick={() => setMessageExpanded((value) => !value)}
+            >
+              {messageExpanded ? "Show less" : "Show more"}
+            </Button>
           )}
+          <div className="history-detail-refs">
+            <CommitRefs commit={headerCommit} branches={branches} />
+            {detail && detail.commit.parents.length > 0 && (
+              <div className="history-parents">
+                <span>Parents</span>
+                {detail.commit.parents.map((parent) => (
+                  <Button
+                    key={parent}
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      if (commits.some((commit) => commit.id === parent)) {
+                        selectOnlyCommit(parent);
+                        return;
+                      }
+                      void openHistory(
+                        api,
+                        { repository: params.repository, ref: parent, commit: parent },
+                        false,
+                      );
+                    }}
+                  >
+                    <code>{parent.slice(0, 7)}</code>
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
         </header>
         {detailError && <InlineAlert tone="error">{detailError}</InlineAlert>}
         {!detail && !detailError ? (
