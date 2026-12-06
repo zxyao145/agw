@@ -1,6 +1,7 @@
 import type { SupportLanguage } from "prettier";
 import * as React from "react";
 
+import { getDocumentFormattingProviders } from "./monaco-services.js";
 import { monaco } from "./setup";
 
 type Prettier = {
@@ -102,17 +103,36 @@ export function useDocumentFormatting(
     return () => registration.dispose();
   }, [prettier, prettierFormats, languageId, fileName]);
 
-  const canFormat = enabled && editor !== null && (languageId === JSON_LANGUAGE || prettierFormats);
+  const formatEligible = enabled && (languageId === JSON_LANGUAGE || prettierFormats);
   React.useEffect(() => {
-    if (!canFormat || editor === null) {
+    if (!formatEligible || editor === null) {
       reportFormat(null);
       return;
     }
-    reportFormat(() => {
-      const action = editor.getAction("editor.action.formatDocument");
-      if (!action) throw new Error("The Format Document action is not available.");
+    const action = editor.getAction("editor.action.formatDocument");
+    if (!action) throw new Error("The Format Document action is not available.");
+    const format = () => {
       void action.run();
-    });
-    return () => reportFormat(null);
-  }, [canFormat, editor]);
+    };
+    const providers = getDocumentFormattingProviders();
+    let available: boolean | undefined;
+    const update = () => {
+      const model = editor.getModel();
+      const ready = model !== null && providers.has(model);
+      if (ready === available) return;
+      available = ready;
+      reportFormat(ready ? format : null);
+    };
+    // JSON 格式化器按需注册。Monaco registers the JSON formatter on demand.
+    const subscriptions = [
+      providers.onDidChange(update),
+      editor.onDidChangeModel(update),
+      editor.onDidChangeModelLanguage(update),
+    ];
+    update();
+    return () => {
+      for (const subscription of subscriptions) subscription.dispose();
+      reportFormat(null);
+    };
+  }, [formatEligible, editor]);
 }

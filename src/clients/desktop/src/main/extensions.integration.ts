@@ -2005,13 +2005,8 @@ async function execution(): Promise<void> {
   );
   assert.match(result.text, /Echo: integration hello/u);
   // 刷新后列表最上方是最新的对话。After the refresh the newest conversation is at the top of the list.
-  await untilHost(
-    `document.querySelectorAll('.agw-left-sidebar[data-view-id="agw.conversations"] div.cursor-pointer').length > 0`,
-    "the conversation in the list",
-  );
-  await evalHost(
-    `document.querySelector('.agw-left-sidebar[data-view-id="agw.conversations"] div.cursor-pointer').click(); true`,
-  );
+  await untilHost(`${CONVERSATION_ITEMS}.length > 0`, "the conversation in the list");
+  await evalHost(`${CONVERSATION_ITEMS}[0].click(); true`);
   await waitForConversation(result.conversationId);
   await untilHost(
     `document.querySelector('${ACTIVE_WORKSPACE}')?.textContent.includes("Echo: integration hello")`,
@@ -2504,7 +2499,7 @@ const CHAT_MARKDOWN = [
   "[^n]: Footnote text.",
 ].join("\n");
 
-const CONVERSATION_ITEMS = `[...document.querySelectorAll('.agw-left-sidebar[data-view-id="agw.conversations"] div.cursor-pointer')]`;
+const CONVERSATION_ITEMS = `[...document.querySelectorAll('.agw-left-sidebar[data-view-id="agw.conversations"] button[data-conversation-row]')]`;
 const MARKDOWN_CONVERSATION = `${CONVERSATION_ITEMS}.find((item) => item.textContent.includes("Markdown check"))`;
 const MARKDOWN_REPLY = `[...document.querySelectorAll('${ACTIVE_WORKSPACE} .msg-content')].find((element) => element.textContent.includes("Echo: Markdown check"))`;
 
@@ -7823,11 +7818,11 @@ async function sidebarThemes(): Promise<void> {
   const title = `[...${leftSidebar}.querySelectorAll("h2")].find((heading) => heading.textContent === "Conversations")`;
   assert.equal(await hostStyle(title, "color"), white);
   await untilHost(`${CONVERSATION_ITEMS}.length >= 2`, "two conversations");
-  const activeConversation = `${CONVERSATION_ITEMS}.find((item) => item.classList.contains("bg-accent"))`;
-  const idleConversation = `${CONVERSATION_ITEMS}.find((item) => !item.classList.contains("bg-accent"))`;
+  const activeConversation = `${CONVERSATION_ITEMS}.find((item) => item.getAttribute("aria-current") === "true")?.parentElement`;
+  const idleConversation = `${CONVERSATION_ITEMS}.find((item) => item.getAttribute("aria-current") !== "true")?.parentElement`;
   await evalHost(`${MARKDOWN_CONVERSATION}.click(); true`);
   await untilHost(
-    `${MARKDOWN_CONVERSATION}?.classList.contains("bg-accent")`,
+    `${MARKDOWN_CONVERSATION}?.getAttribute("aria-current") === "true"`,
     "the open conversation in the list",
   );
   await untilTransitionsEnd();
@@ -10736,6 +10731,7 @@ type WorkspaceTabsFixture = {
   chatTab: string;
   conversationId: string;
   secondProject: string;
+  secondProjectPreviewTab: string;
 };
 
 const WORKSPACE_TAB_IDS = `[...document.querySelectorAll('${WORKSPACE_TABS} [role="tab"]')].map((tab) => tab.dataset.tabId)`;
@@ -11007,10 +11003,19 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   pass(
     "workspace tabs replace previews, keep independent editors and project state, confirm closure and retain the first conversation",
   );
-  return { firstFile, secondFile, chatTab, conversationId, secondProject };
+  return {
+    firstFile,
+    secondFile,
+    chatTab,
+    conversationId,
+    secondProject,
+    secondProjectPreviewTab: betaTab,
+  };
 }
 
 async function workspaceTabsRestore(fixture: WorkspaceTabsFixture): Promise<void> {
+  const activeFileTab = `document.querySelector('${workspaceTab(fixture.secondFile)}')`;
+  await selectedWorkspaceTab("agw.file", activeFileTab);
   const tabOrder = await evalHost<string[]>(WORKSPACE_TAB_IDS);
   await until(async () => {
     const group = await storedWorkspaceTabs();
@@ -11029,10 +11034,7 @@ async function workspaceTabsRestore(fixture: WorkspaceTabsFixture): Promise<void
     "the renderer to reload",
     60_000,
   );
-  await selectedWorkspaceTab(
-    "agw.file",
-    `document.querySelector('${workspaceTab(fixture.secondFile)}')`,
-  );
+  await selectedWorkspaceTab("agw.file", activeFileTab);
   const active = await mixedShowing(
     `Boolean(${mixedBlock("Body beta.", "p")})`,
     "the restored active Markdown page",
@@ -11066,6 +11068,217 @@ async function workspaceTabsRestore(fixture: WorkspaceTabsFixture): Promise<void
   await clickHost(`button[aria-label="Close ${fixture.secondProject}"]`);
   await hostSend("DELETE", `/api/projects/${fixture.secondProject}`);
   await showSidebarView("agw.conversations", "agw.ribbon.conversations");
+}
+
+async function desktopConversationRangeDeletion(
+  projectId: string,
+  filePreviewTabId: string,
+): Promise<void> {
+  // 在 Desktop 的隔离项目中验证会话范围删除与标签清理。
+  // Verify conversation range deletion and tab cleanup in an isolated Desktop project.
+  const prefix = `issue-274-${Date.now()}`;
+  const titles = ["alpha", "bravo", "charlie", "outside"].map((name) => `${prefix}-${name}`);
+  const conversationTabIds = new Map<string, string>();
+  const rowSelector = (title: string) =>
+    `.agw-left-sidebar[data-view-id="agw.conversations"] button[data-conversation-row][aria-label=${JSON.stringify(title)}]`;
+  const tabForTitle = (title: string) => workspaceTabWithTitle(title);
+  const previewForTitle = (title: string) =>
+    `(${tabForTitle(title)})?.classList.contains("is-preview") ?? false`;
+  const projectConversations = async () =>
+    (
+      await hostApi<{ items: ConversationSummaryDto[] }>(
+        `/api/projects/${projectId}/conversations?pageIndex=1&pageSize=50`,
+      )
+    ).items;
+  const selectedCount = `document.querySelector('.agw-left-sidebar[data-view-id="agw.conversations"] [role="status"]')?.textContent.trim()`;
+  const doubleClickRow = async (title: string) => {
+    const dispatched = await evalHost<boolean>(`(() => {
+      const row = document.querySelector(${JSON.stringify(rowSelector(title))});
+      if (!row) return false;
+      row.click();
+      row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+      row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+      return true;
+    })()`);
+    assert.equal(dispatched, true, `The row for ${title} should be available`);
+  };
+  const shiftClickRow = async (title: string) => {
+    const dispatched = await evalHost<boolean>(`(() => {
+      const row = document.querySelector(${JSON.stringify(rowSelector(title))});
+      if (!row) return false;
+      row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+      return true;
+    })()`);
+    assert.equal(dispatched, true, `The row for ${title} should be available`);
+  };
+
+  await clickHostElement(projectTabLink(projectId));
+  await untilWorkspaceProject(projectId);
+  await showSidebarView("agw.conversations", "agw.ribbon.conversations");
+  assert.deepEqual(await projectConversations(), []);
+
+  for (const title of titles) {
+    const tabId = await openNewConversation();
+    await selectHostTarget("Echo");
+    await hostSendAndWait(title);
+    const conversationId = await until(
+      () => evalHost<string | null>(ACTIVE_CONVERSATION_ID),
+      `the ${title} conversation id`,
+    );
+    const saved = await until(
+      async () =>
+        (await projectConversations()).find((item) => item.conversationId === conversationId) ??
+        null,
+      `the ${title} conversation to be saved`,
+    );
+    assert.equal(saved.title, title);
+    await closeWorkspaceTab(tabId);
+    await untilHost(`!document.querySelector('${workspaceTab(tabId)}')`, `${title} tab to close`);
+  }
+
+  await untilHost(
+    `${CONVERSATION_ITEMS}.length === ${titles.length}`,
+    "the four isolated conversations in the list",
+  );
+  const conversations = await projectConversations();
+  const byTitle = new Map(conversations.map((item) => [item.title, item]));
+  const displayedTitles = await evalHost<string[]>(
+    `${CONVERSATION_ITEMS}.map((row) => row.getAttribute("aria-label"))`,
+  );
+  const ordered = displayedTitles.map((title) => byTitle.get(title)!);
+  const anchor = ordered[0]!;
+  const firstEndpoint = ordered[1]!;
+  const lastEndpoint = ordered[2]!;
+  const survivor = ordered[3]!;
+  await untilHost(
+    `document.querySelector('${workspaceTab(filePreviewTabId)}')?.classList.contains("is-preview")`,
+    "the repository file preview before opening a conversation",
+  );
+
+  await clickHost(rowSelector(anchor.title));
+  await waitForConversation(anchor.conversationId);
+  await untilHost(
+    `${previewForTitle(anchor.title)} === true`,
+    "a single click to open a conversation preview",
+  );
+  await untilHost(
+    `!document.querySelector('${workspaceTab(filePreviewTabId)}')`,
+    "the previous file preview to be replaced",
+  );
+  await doubleClickRow(anchor.title);
+  const anchorTabId = await selectedWorkspaceTab("agw.chat", tabForTitle(anchor.title));
+  const retainedTabIds = (await evalHost<string[]>(WORKSPACE_TAB_IDS)).filter(
+    (id) => id !== anchorTabId,
+  );
+  conversationTabIds.set(anchor.title, anchorTabId);
+  await untilHost(
+    `${previewForTitle(anchor.title)} === false`,
+    "a double click to pin the conversation tab",
+  );
+
+  for (const conversation of ordered.slice(1)) {
+    await doubleClickRow(conversation.title);
+    const tabId = await selectedWorkspaceTab("agw.chat", tabForTitle(conversation.title));
+    conversationTabIds.set(conversation.title, tabId);
+    await untilHost(
+      `${previewForTitle(conversation.title)} === false`,
+      `${conversation.title} tab to pin`,
+    );
+  }
+
+  await clickHost(rowSelector(anchor.title));
+  await waitForConversation(anchor.conversationId);
+  await shiftClickRow(firstEndpoint.title);
+  await untilHost(`${selectedCount} === "2 conversations selected"`, "the first selected range");
+  assert.equal(await evalHost<string | null>(ACTIVE_CONVERSATION_ID), anchor.conversationId);
+
+  await clickHostElement(projectTabLink(config.projectId));
+  await untilWorkspaceProject(config.projectId);
+  await clickHostElement(projectTabLink(projectId));
+  await untilWorkspaceProject(projectId);
+  await showSidebarView("agw.conversations", "agw.ribbon.conversations");
+  await untilHost(
+    `${selectedCount} === "0 conversations selected"`,
+    "selection to reset after a project switch",
+  );
+
+  await clickHost(rowSelector(anchor.title));
+  await waitForConversation(anchor.conversationId);
+  await shiftClickRow(lastEndpoint.title);
+  await untilHost(
+    `${selectedCount} === "3 conversations selected"`,
+    "the range containing the active tab",
+  );
+  assert.equal(await evalHost<string | null>(ACTIVE_CONVERSATION_ID), anchor.conversationId);
+  assert.equal(
+    await evalHost<string | null>(
+      `document.querySelector(${JSON.stringify(rowSelector(anchor.title))})?.getAttribute("aria-current") ?? null`,
+    ),
+    "true",
+  );
+
+  const selected = ordered.slice(0, 3);
+  const selectedTabIds = selected.map((item) => conversationTabIds.get(item.title)!);
+  const survivorTabId = conversationTabIds.get(survivor.title)!;
+  const menuOpened = await evalHost<boolean>(`(() => {
+    const row = document.querySelector(${JSON.stringify(rowSelector(anchor.title))});
+    if (!row) return false;
+    const bounds = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: bounds.left + 8,
+      clientY: bounds.top + 8,
+    }));
+    return true;
+  })()`);
+  assert.equal(menuOpened, true);
+  await untilHost(`Boolean(${OPEN_CONTEXT_MENU})`, "the selected conversation context menu");
+  await clickText(`Delete ${selected.length} conversations`, OPEN_CONTEXT_MENU);
+  await untilHost(
+    `Boolean(${OPEN_DIALOG}) && ${OPEN_DIALOG}.textContent.includes("Delete ${selected.length} conversations")`,
+    "the range deletion confirmation",
+  );
+  await clickText("Delete", OPEN_DIALOG);
+
+  await until(async () => {
+    const remainingIds = new Set((await projectConversations()).map((item) => item.conversationId));
+    return selected.every((item) => !remainingIds.has(item.conversationId)) ? true : null;
+  }, "the selected conversations to be deleted");
+  await untilHost(
+    selected
+      .map((item) => `!document.querySelector(${JSON.stringify(rowSelector(item.title))})`)
+      .join(" && "),
+    "the selected conversation rows to leave the list",
+  );
+  await untilHost(
+    selectedTabIds
+      .map((id) => `!document.querySelector(${JSON.stringify(workspaceTab(id))})`)
+      .concat(`Boolean(document.querySelector(${JSON.stringify(workspaceTab(survivorTabId))}))`)
+      .join(" && "),
+    "the matching tabs to close and the outside tab to remain",
+  );
+  assert.deepEqual(
+    (await projectConversations())
+      .filter((item) => titles.includes(item.title))
+      .map((item) => item.conversationId),
+    [survivor.conversationId],
+  );
+  for (const id of retainedTabIds) {
+    assert.equal(
+      await evalHost<boolean>(
+        `Boolean(document.querySelector(${JSON.stringify(workspaceTab(id))}))`,
+      ),
+      true,
+    );
+  }
+
+  await clickHostElement(projectTabLink(config.projectId));
+  await untilWorkspaceProject(config.projectId);
+  pass(
+    "conversation rows preview and pin correctly, reset selection on project switch, and delete only the selected tabs",
+  );
 }
 
 async function hostReloads(): Promise<void> {
@@ -11878,6 +12091,10 @@ async function run(): Promise<void> {
   await bundledDefaults();
   await sidebarFocusAndSnapshotSize();
   const workspaceTabsFixture = await workspaceTabs();
+  await desktopConversationRangeDeletion(
+    workspaceTabsFixture.secondProject,
+    workspaceTabsFixture.secondProjectPreviewTab,
+  );
   await workspaceTabsRestore(workspaceTabsFixture);
   await bareRepositoryWorkflow();
   await enableSample();
