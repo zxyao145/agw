@@ -283,23 +283,27 @@
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
 }
-.history-detail-title {
+.history-detail-identity,
+.history-detail-refs {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.history-detail-title h2 {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.history-detail-identity {
+  align-items: flex-start;
+  column-gap: 16px;
 }
-.history-detail-meta > p {
+.history-detail-refs:not(:empty) {
+  margin-top: 4px;
+}
+.history-detail-message {
   margin: 8px 0 2px;
   color: var(--foreground);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.history-detail-authors,
-.history-detail-authors > span,
+.history-detail-authors > div,
 .history-full-hash,
 .history-parents {
   display: flex;
@@ -308,20 +312,30 @@
   min-width: 0;
 }
 .history-detail-authors {
-  flex-wrap: wrap;
-  margin-top: 8px;
+  display: grid;
+  flex: 1 1 260px;
+  min-width: 0;
+  gap: 4px;
   color: var(--muted-foreground);
   font-size: 12px;
 }
-.history-detail-authors time {
-  margin-left: 4px;
+.history-detail-authors > div {
+  flex-wrap: wrap;
+}
+.history-detail-authors strong {
+  min-width: 0;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
 }
 .history-full-hash {
-  margin-top: 6px;
+  max-width: 100%;
   font-size: 12px;
 }
 .history-full-hash code {
   overflow-wrap: anywhere;
+}
+.history-full-hash .ui-icon-button {
+  flex: none;
 }
 .history-parents {
   flex-wrap: wrap;
