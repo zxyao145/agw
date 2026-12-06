@@ -193,7 +193,7 @@ function ExecutionTraceListContent({ variant = "page" }: ExecutionTraceListProps
         {isDashboard ? (
           <h2 className="text-base font-semibold text-light">Execution traces</h2>
         ) : (
-          <h1 className="text-xl font-semibold text-light">Execution traces</h1>
+          <h1 className="text-xl font-semibold text-light">Trace</h1>
         )}
         {isDashboard ? (
           <Button variant="outline" size="sm" asChild>
