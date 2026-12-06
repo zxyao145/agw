@@ -623,11 +623,9 @@ function ScopedConversationList({
                   <div
                     className={cn(
                       "group relative rounded-md transition-colors",
-                      isSelected
-                        ? "bg-primary/15 ring-1 ring-inset ring-primary/35"
-                        : isActive
-                          ? "bg-accent text-accent-foreground"
-                          : "hover:bg-accent/80 hover:text-accent-foreground",
+                      isActive || isSelected
+                        ? "bg-accent text-accent-foreground"
+                        : "hover:bg-accent/80 hover:text-accent-foreground",
                     )}
                   >
                     <button
