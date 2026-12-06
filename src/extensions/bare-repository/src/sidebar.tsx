@@ -98,6 +98,7 @@ type BranchAction = {
   disabled?: boolean;
   disabledReason?: string;
   icon?: React.ReactNode;
+  destructive?: boolean;
 };
 type SidebarDialog =
   | { kind: "clone" }
@@ -220,12 +221,16 @@ function menuItems(actions: readonly BranchAction[], context: boolean) {
       onSelect: action.run,
     };
     return context ? (
-      <ContextMenu.Item {...common} key={`context-${action.label}`}>
+      <ContextMenu.Item
+        {...common}
+        destructive={action.destructive}
+        key={`context-${action.label}`}
+      >
         {action.icon}
         {action.label}
       </ContextMenu.Item>
     ) : (
-      <Menu.Item {...common} key={`menu-${action.label}`}>
+      <Menu.Item {...common} destructive={action.destructive} key={`menu-${action.label}`}>
         {action.icon}
         {action.label}
       </Menu.Item>
@@ -375,6 +380,7 @@ function RepositorySidebar({
   const [selection, setSelection] = useState<SidebarSelection | null>(() =>
     readSidebarSelection(project.id),
   );
+  const selectionRef = useRef(selection);
   const [tab, setTab] = useState("branches");
   const [filter, setFilter] = useState("");
   const [tree, setTree] = useState<ReadonlyMap<string, RepositoryTreeEntry[]>>(new Map());
@@ -536,6 +542,7 @@ function RepositorySidebar({
 
   function select(repository: string, branch: string) {
     const value = { repository, branch };
+    selectionRef.current = value;
     setSelection(value);
     saveSidebarSelection(project.id, value);
   }
@@ -543,7 +550,11 @@ function RepositorySidebar({
   useEffect(
     () =>
       listenForRefsChanged(api, project.id, (repository, branchToSelect) => {
-        if (branchToSelect) setSelection({ repository, branch: branchToSelect });
+        if (branchToSelect) {
+          const value = { repository, branch: branchToSelect };
+          selectionRef.current = value;
+          setSelection(value);
+        }
         void refresh();
       }),
     [api, project.id, refresh],
@@ -697,6 +708,45 @@ function RepositorySidebar({
     );
   }
 
+  async function deleteBranch(row: BranchRowData) {
+    if (!repo || row.kind !== "local") return;
+    const repository = repo.name;
+    const name = row.branch.name;
+    const gen = branchesGeneration.current;
+    setBusy(true);
+    setError("");
+    try {
+      const confirmed = await api.dialog.showMessageBox({
+        type: "warning",
+        message: `Delete branch "${name}"?`,
+        buttons: ["Cancel", "Delete branch"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (confirmed !== 1) return;
+      const value = await api.repositories.deleteBranch({
+        projectId: project.id,
+        repository,
+        name,
+      });
+      if (gen === branchesGeneration.current) {
+        branchesGeneration.current += 1;
+        setBranchList(value);
+      }
+      api.ui.notify({ type: "success", message: `Branch ${name} deleted.` });
+      broadcastRefsChanged(api, project.id, repository);
+      if (selectionRef.current?.repository === repository && selectionRef.current.branch === name) {
+        const fallbackBranch =
+          value.local.find((branch) => branch.checkout === repo.path)?.name ?? value.defaultBranch;
+        select(repository, fallbackBranch);
+      }
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function actionsFor(row: BranchRowData): BranchAction[] {
     if (!repo || !branchList) return [];
     if (row.detached) {
@@ -729,10 +779,7 @@ function RepositorySidebar({
             },
           ]),
       {
-        label:
-          row.kind === "remote"
-            ? `Merge ${row.branch.name} into…`
-            : `Merge into ${row.branch.name}…`,
+        label: "Merge into",
         icon: <GitMerge size={14} />,
         run: () => void showDialog("merge", row),
       },
@@ -740,13 +787,13 @@ function RepositorySidebar({
         ? []
         : [
             {
-              label: `Rebase ${row.branch.name} onto…`,
+              label: "Rebase",
               icon: <GitBranch size={14} />,
               run: () => void showDialog("rebase", row),
             },
           ]),
       {
-        label: `New branch from ${row.branch.name}…`,
+        label: "New branch",
         icon: <Plus size={14} />,
         run: () => void showDialog("new-branch", row),
       },
@@ -761,7 +808,7 @@ function RepositorySidebar({
         .repositories.find((item) => item.name === repo.name)!;
       actions.push(
         {
-          label: `Merge into ${repo.defaultBranch}…`,
+          label: "Merge into default branch",
           icon: <GitMerge size={14} />,
           disabled: feature.ahead === 0,
           disabledReason:
@@ -787,7 +834,7 @@ function RepositorySidebar({
     }
     if (isMainCheckout && row.branch.name !== repo.defaultBranch) {
       actions.push({
-        label: `Restore ${repo.defaultBranch}`,
+        label: "Restore default branch",
         icon: <Undo2 size={14} />,
         disabled: repo.dirty,
         disabledReason: repo.dirty ? "Commit or stash the changes first." : undefined,
@@ -801,6 +848,19 @@ function RepositorySidebar({
             `${repo.name} is back on ${repo.defaultBranch}.`,
             [repo.name],
           ),
+      });
+    }
+    if (
+      row.kind === "local" &&
+      row.branch.name !== branchList.defaultBranch &&
+      !row.branch.checkedOutOutsideProject
+    ) {
+      actions.push({
+        label: "Delete",
+        icon: <Trash2 size={14} />,
+        destructive: true,
+        disabled: busy,
+        run: () => void deleteBranch(row),
       });
     }
     return actions;

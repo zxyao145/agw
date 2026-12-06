@@ -38,6 +38,8 @@ public interface IRepositoryBranchOperations
         CancellationToken ct
     );
 
+    Task<RepositoryBranchList> DeleteBranchAsync(string root, string repository, string name, CancellationToken ct);
+
     Task<RepositoryBranchList> FetchAsync(string root, string repository, string? proxyUrl, CancellationToken ct);
 
     Task<RepositoryBranchUpdate> MergeAsync(

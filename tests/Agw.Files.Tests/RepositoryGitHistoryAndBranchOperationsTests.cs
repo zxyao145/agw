@@ -385,6 +385,64 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
     }
 
     [Fact]
+    public async Task DeleteBranchAsync_MergedLocalBranch_RemovesOnlyTheLocalRef()
+    {
+        using var repository = CreateRepository();
+        var head = Head(repository);
+        repository.Git("branch", "topic/merged");
+        repository.Git("update-ref", "refs/remotes/origin/topic/merged", head);
+
+        var branches = await CreateServices()
+            .BranchOperations.DeleteBranchAsync(repository.Path, RepositoryName(repository), "topic/merged", Token);
+
+        Assert.Equal("main", Assert.Single(branches.Local).Name);
+        Assert.Equal("origin/topic/merged", Assert.Single(branches.Remote).Name);
+        Assert.Equal(head, Head(repository));
+    }
+
+    [Fact]
+    public async Task DeleteBranchAsync_BranchNameWithDifferentCase_PreservesLocalRef()
+    {
+        using var repository = CreateRepository();
+        var operations = CreateServices().BranchOperations;
+        var head = Head(repository);
+        repository.Git("branch", "topic");
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            operations.DeleteBranchAsync(repository.Path, RepositoryName(repository), "TOPIC", Token)
+        );
+
+        Assert.Equal(ErrorCodes.ResourceNotFound.Code, error.Code);
+        Assert.Equal(head, repository.Git("rev-parse", "refs/heads/topic").Trim());
+    }
+
+    [Fact]
+    public async Task DeleteBranchAsync_ProtectedBranches_PreservesDefaultCheckedOutAndUnmergedRefs()
+    {
+        using var repository = CreateRepository();
+        var operations = CreateServices().BranchOperations;
+        var head = Head(repository);
+        repository.Git("update-ref", "refs/remotes/origin/main", head);
+        repository.Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+        repository.Git("switch", "-c", "unmerged");
+        repository.Write("unmerged.txt", "Unmerged change\n");
+        Commit(repository, "Unmerged commit");
+        var unmerged = Head(repository);
+        repository.Git("switch", "-c", "current", "main");
+        repository.Git("worktree", "add", "-b", "checked-out", repository.GetPath(".worktrees/checked-out"));
+
+        foreach (var (branch, commit) in new[] { ("main", head), ("checked-out", head), ("unmerged", unmerged) })
+        {
+            var error = await Assert.ThrowsAsync<AgwException>(() =>
+                operations.DeleteBranchAsync(repository.Path, RepositoryName(repository), branch, Token)
+            );
+
+            Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, error.Code);
+            Assert.Equal(commit, repository.Git("rev-parse", $"refs/heads/{branch}").Trim());
+        }
+    }
+
+    [Fact]
     public async Task MergeAsync_UncheckedOutTarget_CreatesMergeCommitWithoutChangingCurrentWorktree()
     {
         using var repository = CreateRepository();
