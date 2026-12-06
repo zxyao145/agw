@@ -684,6 +684,12 @@ async function beforeEnabling(): Promise<void> {
     `Boolean(document.querySelector('.agw-ribbon [data-entry-id="${EXTENSION_IDS.bareRepository}:repositories"]'))`,
     "the bundled repository extension ribbon entry",
   );
+  assert.equal(
+    await evalHost<string | null>(
+      `document.querySelector('.agw-ribbon [data-entry-id="${EXTENSION_IDS.bareRepository}:repositories"]')?.getAttribute("aria-label") ?? null`,
+    ),
+    "Git",
+  );
   const entries = await evalHost<string[]>(
     `[...document.querySelectorAll('.agw-ribbon [data-entry-id]')].map((item) => item.dataset.entryId)`,
   );
@@ -756,6 +762,12 @@ async function bareRepositoryWorkflow(): Promise<void> {
   await until(
     () => evalFrame<boolean>(sidebar, 'Boolean(document.querySelector(".sidebar-empty button"))'),
     "the empty repository sidebar",
+  );
+  assert.equal(
+    await evalHost<string | null>(
+      `document.querySelector('.agw-left-sidebar[data-view-id="${EXTENSION_IDS.bareRepository}:explorer"]')?.getAttribute("aria-label") ?? null`,
+    ),
+    "Repositories",
   );
   let frame!: FrameHandle;
   const seed = resolve(".scratch/extension-tests/repository-seed");
@@ -874,6 +886,28 @@ async function bareRepositoryWorkflow(): Promise<void> {
           "Boolean(document.querySelector('[role=\"dialog\"] input[name=url]'))",
         ),
       "the clone dialog opened from the sidebar",
+    );
+    const managerView = `${EXTENSION_IDS.bareRepository}:repositories`;
+    const managerTab = await selectedWorkspaceTab(managerView);
+    assert.equal(
+      await evalHost<string | null>(
+        `document.querySelector('${workspaceTab(managerTab)} .agw-workspace-tab-title')?.textContent ?? null`,
+      ),
+      "Git",
+    );
+    assert.equal(
+      await evalHost<string | null>(
+        `document.querySelector('.agw-main-workspace')?.getAttribute("aria-label") ?? null`,
+      ),
+      "Git",
+    );
+    assert.equal(await evalFrame<string>(frame, "document.title"), "Git");
+    assert.equal(
+      await evalFrame<string | null>(
+        frame,
+        'document.querySelector("h1")?.textContent.trim() ?? null',
+      ),
+      "Git",
     );
     await fill({ url, name: "module-alpha" });
     await submitDialog("module-alpha cloned through the extension");
@@ -1014,8 +1048,6 @@ async function bareRepositoryWorkflow(): Promise<void> {
         `${value} selected`,
       );
     };
-    const managerView = `${EXTENSION_IDS.bareRepository}:repositories`;
-    const managerTab = await selectedWorkspaceTab(managerView);
     const manage = async () => {
       await activateWorkspaceTab(managerTab, managerView);
       frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
@@ -1453,6 +1485,13 @@ async function bundledDefaults(): Promise<void> {
   await untilStatus(EXTENSION_IDS.markdown, "Active");
   await untilStatus(EXTENSION_IDS.excalidraw, "Active");
   await untilStatus(EXTENSION_IDS.imageViewer, "Active");
+  await untilStatus(EXTENSION_IDS.bareRepository, "Active");
+  assert.deepEqual(
+    await evalHost<(string | null)[]>(
+      `[...document.querySelectorAll('[data-extension-id="${EXTENSION_IDS.bareRepository}"]')].map((card) => card.querySelector("h2")?.textContent ?? null)`,
+    ),
+    ["Git"],
+  );
   await assertBundledIconsUseTextColor();
   assert.equal(await evalHost<boolean>(`Boolean(${OPEN_DIALOG})`), false);
   const settings = await readJson<SettingsFile>(join(config.userData, "settings.json"));

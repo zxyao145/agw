@@ -568,7 +568,7 @@ export function ProjectWorkspace({
     <main aria-busy={busy}>
       <header className="top">
         <div>
-          <h1>Bare Repository</h1>
+          <h1>Git</h1>
           <p>{project.name}</p>
         </div>
         <div className="actions">

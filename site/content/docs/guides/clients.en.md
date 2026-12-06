@@ -23,7 +23,7 @@ Prerequisite: an initialized Server. Clients do not replace the Server-side mode
 
 Desktop centers on Chat; Projects and other administration routes live in Settings. Its workspace combines a Ribbon (`Conversations`, `Files`, `Jobs`, `Events`, `Notifications`, and extension entries), a collapsible left sidebar, and Main Workspace tabs (`Cmd/Ctrl+W` closes the active tab, `Ctrl+Tab` and `Ctrl+Shift+Tab` switch tabs), plus a per-Project **Floating Chat** panel.
 
-Desktop manages themes under **Settings → Appearance** (Light, Dark, System, and installed theme extensions) and extensions under **Settings → Extensions**. It bundles **Markdown** (**Mixed**, **Preview**, and **Code**), **Excalidraw**, **Image Viewer**, **Bare Repository**, **Soft Theme**, and **Warm Minimalism Theme**, and can install custom `.zip` or folder extensions as well as Server-published Desktop views.
+Desktop manages themes under **Settings → Appearance** (Light, Dark, System, and installed theme extensions) and extensions under **Settings → Extensions**. It bundles **Markdown** (**Mixed**, **Preview**, and **Code**), **Excalidraw**, **Image Viewer**, **Git**, **Soft Theme**, and **Warm Minimalism Theme**, and can install custom `.zip` or folder extensions as well as Server-published Desktop views.
 
 Each Server profile uses an isolated cache. Changing its URL or API Key discards the old connection’s cache so data from different Servers does not get mixed.
 

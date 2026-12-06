@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { writeFile } from "node:fs/promises";
 import { DEFAULT_APPEARANCE } from "../../shared/appearance";
 import type { AppearanceSettings } from "../../shared/contracts";
 import { createScratchDirectory } from "../scratch-directory.test-helper";
+import { declaredGrants, readExtensionDirectory } from "../extensions/extension-catalog";
 import { extensionInstanceId } from "../extensions/extension-instance";
 import { DesktopSettingsStore, type SecretCodec } from "./settings-store";
 
@@ -19,6 +21,7 @@ const codec: SecretCodec = {
 const THEME_EXTENSION_ID = "01a173b5-526c-74d8-864c-26b0968892f6";
 const SOFT_THEME = `${THEME_EXTENSION_ID}:soft`;
 const SERVER_THEME = `${extensionInstanceId({ serverId: "server-a", userId: "user-a" }, THEME_EXTENSION_ID)}:soft`;
+const BARE_REPOSITORY_EXTENSION_ID = "019a3c78-3400-70a0-8000-92e2e6c877bd";
 
 test("settings store persists the default close behavior and local profile", async () => {
   const directory = await mkdtemp(join(tmpdir(), "agw-desktop-settings-"));
@@ -521,6 +524,66 @@ test("uninstalling a bundled extension records it and keeps it from coming back"
     const saved = await store.load();
     assert.deepEqual(saved.extensions, {});
     assert.deepEqual(saved.removedBundledExtensions, ["viewer"]);
+  } finally {
+    await scratch.dispose();
+  }
+});
+
+test("upgrading the bundled Git name preserves prior extension states by manifest id", async () => {
+  const scratch = await createScratchDirectory("settings-bundled-git-upgrade");
+  try {
+    const bundledDirectory = fileURLToPath(
+      new URL("../../../../../extensions/bare-repository/", import.meta.url),
+    );
+    const bundled = await readExtensionDirectory(
+      bundledDirectory,
+      "0.1.0",
+      BARE_REPOSITORY_EXTENSION_ID,
+    );
+    assert.equal(bundled.validation, "valid");
+    assert.equal(bundled.manifest?.id, BARE_REPOSITORY_EXTENSION_ID);
+    assert.equal(bundled.manifest?.name, "Git");
+    if (!bundled.manifest) throw new Error("The bundled Git manifest was not loaded.");
+    const declared = new Map([[BARE_REPOSITORY_EXTENSION_ID, declaredGrants(bundled.manifest)]]);
+    const settingsFile = join(scratch.path, "settings.json");
+
+    for (const enabled of [true, false]) {
+      await writeFile(
+        settingsFile,
+        JSON.stringify({
+          extensions: {
+            [BARE_REPOSITORY_EXTENSION_ID]: {
+              enabled,
+              grantedPermissions: [],
+              grantedHostPermissions: [],
+              lastActivatedVersion: "1.0.0",
+            },
+          },
+          removedBundledExtensions: [],
+        }),
+      );
+      const store = new DesktopSettingsStore(scratch.path, "client", codec);
+      await store.applyBundledExtensions(declared);
+      const settings = await store.load();
+      const extension = settings.extensions[BARE_REPOSITORY_EXTENSION_ID];
+      assert.equal(extension?.enabled, enabled);
+      assert.deepEqual(extension?.grantedPermissions, bundled.manifest.permissions);
+      assert.equal(extension?.lastActivatedVersion, "1.0.0");
+      assert.deepEqual(settings.removedBundledExtensions, []);
+    }
+
+    await writeFile(
+      settingsFile,
+      JSON.stringify({
+        extensions: {},
+        removedBundledExtensions: [BARE_REPOSITORY_EXTENSION_ID],
+      }),
+    );
+    const removedStore = new DesktopSettingsStore(scratch.path, "client", codec);
+    await removedStore.applyBundledExtensions(declared);
+    const removedSettings = await removedStore.load();
+    assert.equal(removedSettings.extensions[BARE_REPOSITORY_EXTENSION_ID], undefined);
+    assert.deepEqual(removedSettings.removedBundledExtensions, [BARE_REPOSITORY_EXTENSION_ID]);
   } finally {
     await scratch.dispose();
   }

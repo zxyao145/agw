@@ -23,7 +23,7 @@ translationKey: docs/guides/clients
 
 Desktop 以 Chat 为主界面，Projects 和其他管理入口在 Settings 中。主界面由 Ribbon（包含 `Conversations`、`Files`、`Jobs`、`Events`、`Notifications` 与扩展入口）、可折叠左侧栏和主工作区标签页组成（支持 `Cmd/Ctrl+W` 关闭当前标签页、`Ctrl+Tab` 与 `Ctrl+Shift+Tab` 切换标签页），每个 Project 还拥有独立的 **Floating Chat** 悬浮对话面板。
 
-Desktop 在 **Settings → Appearance** 中切换亮暗模式与主题扩展，在 **Settings → Extensions** 中管理扩展。应用内置了 **Markdown**（**Mixed**、**Preview** 与 **Code**）、**Excalidraw**、**Image Viewer**、**Bare Repository**、**Soft Theme** 和 **Warm Minimalism Theme**，同时支持从文件夹、`.zip` 包或已连接的 Server 安装扩展。
+Desktop 在 **Settings → Appearance** 中切换亮暗模式与主题扩展，在 **Settings → Extensions** 中管理扩展。应用内置了 **Markdown**（**Mixed**、**Preview** 与 **Code**）、**Excalidraw**、**Image Viewer**、**Git**、**Soft Theme** 和 **Warm Minimalism Theme**，同时支持从文件夹、`.zip` 包或已连接的 Server 安装扩展。
 
 Server profile 切换使用独立缓存，修改地址或 API Key 后，会清除旧连接使用的缓存，避免混入其他 Server 的数据。
 

@@ -1,6 +1,6 @@
-# Bare Repository
+# Git
 
-Open a Project in Desktop and select **Bare Repository** from the ribbon to show the **Repositories** sidebar. Repository operations run on that Project's Server and require the `project.repositories` extension permission. Git authentication and commit identity use the Server's existing Git configuration. The Project must use a local file system on the Server.
+Open a Project in Desktop and select **Git** from the ribbon to show the **Repositories** sidebar. Repository operations run on that Project's Server and require the `project.repositories` extension permission. Git authentication and commit identity use the Server's existing Git configuration. The Project must use a local file system on the Server.
 
 Creating merge commits, cherry-picking, and replaying commits during a rebase require Git 2.40 or later on the Server.
 

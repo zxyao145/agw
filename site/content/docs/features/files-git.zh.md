@@ -19,7 +19,7 @@ Agent 修改代码后，需要确认它改了哪些文件、每处改动是否�
 
 选中文件后，右侧在 Monaco diff 编辑器中左右对照显示改动前后的内容。Staged 分组对比 `HEAD → Staged`，Unstaged 分组对比 `Staged → Working Tree`。在 Diff 模式下，点击标题栏右侧的文件切换按钮，可以在 diff 与完整文件视图之间切换（使用与关闭 Diff 时相同的查看器和 **Source** 视图）。关闭 Diff 开关后，文件树显示完整目录，右侧在 **Source** 中显示文件当前内容：Web 为只读视图，Desktop 支持直接编辑（`Cmd/Ctrl+S` 保存，**More** 菜单或状态栏提供格式化、自动换行与编码切换）。
 
-Desktop 还内置了常用文件查看器与仓库管理扩展：**Markdown**（**Mixed** 块编辑、**Preview** 与 **Code** 视图，支持 Mermaid 图表、标题大纲与查找替换）、**Excalidraw**（`*.excalidraw`）、**Image Viewer**，以及用于管理项目 Git 主检出、特性 worktree、分支文件树和仓库代理设置的 **Bare Repository** 侧边栏。
+Desktop 还内置了常用文件查看器与仓库管理扩展：**Markdown**（**Mixed** 块编辑、**Preview** 与 **Code** 视图，支持 Mermaid 图表、标题大纲与查找替换）、**Excalidraw**（`*.excalidraw`）、**Image Viewer**，以及用于管理项目 Git 主检出、特性 worktree、分支文件树和仓库代理设置的 **Git** 扩展的 **Repositories** 侧栏。
 
 | 操作 | 入口 | 效果 |
 | --- | --- | --- |

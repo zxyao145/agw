@@ -49,7 +49,10 @@ function RibbonButton({
   onSelect(entry: WorkspaceEntry): void;
   onReloadSidebarView(viewId: string): void;
 }) {
-  const label = entry.extensionName ? `${entry.title} (${entry.extensionName})` : entry.title;
+  const label =
+    entry.extensionName && entry.extensionName !== entry.title
+      ? `${entry.title} (${entry.extensionName})`
+      : entry.title;
   const button = (
     <button
       type="button"

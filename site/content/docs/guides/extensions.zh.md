@@ -17,7 +17,7 @@ Desktop 随安装包内置了一组常用扩展，首次启动时默认启用，
 | **Markdown** | 打开 `*.md` / `*.markdown` 与文本文件，提供 **Mixed**（分块编辑）、**Preview**（只读渲染）与 **Code**（Monaco 代码编辑与格式化）三种视图，支持 Mermaid 图表渲染与文件编码切换 |
 | **Excalidraw** | 在文件标签页中打开、编辑并保存 `*.excalidraw` 绘图文件 |
 | **Image Viewer** | 查看 PNG、APNG、JPEG、GIF、WebP、AVIF、BMP、ICO 与 SVG 图片，支持缩放、拖拽平移与像素/文件大小显示 |
-| **Bare Repository** | 在 Ribbon 增加 **Repositories** 侧边栏与管理视图，按目录约定管理主分支检出与功能 worktree，浏览任意分支和未提交变更 |
+| **Git** | 在 Ribbon 增加 **Repositories** 侧边栏与 **Git** 管理视图，按目录约定管理主分支检出与功能 worktree，浏览任意分支和未提交变更 |
 | **Soft Theme** | 提供柔和色调的浅色与深色主题 |
 | **Warm Minimalism Theme** | 提供暖色调浅色与深色主题及工作区背景样式 |
 

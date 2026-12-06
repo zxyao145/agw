@@ -11,7 +11,7 @@ const VIEWS: Record<string, ConfirmationView> = {
     origin: {
       kind: "extension",
       extensionId: "019a3c78-3400-70a0-8000-92e2e6c877bd",
-      extensionName: "Bare Repository",
+      extensionName: "Git",
     },
     type: "warning",
     message: "Delete agentflow-node-result-handoff?",
