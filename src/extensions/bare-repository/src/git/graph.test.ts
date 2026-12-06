@@ -50,6 +50,13 @@ test("GraphCommits_MergeCommit_JoinsWaitingLanesAndAddsUnseenParent", () => {
       { from: 1, to: 0, color: 3, half: "top" },
     ],
   );
+  assert.deepEqual(
+    result.rows[0].segments.filter(({ half }) => half === "bottom"),
+    [
+      { from: 0, to: 1, color: 4, half: "bottom" },
+      { from: 0, to: 0, color: 2, half: "bottom" },
+    ],
+  );
   assert.deepEqual(result.state.lanes, ["main", "feature"]);
   assert.deepEqual(result.state.colors, [2, 4]);
   assert.equal(result.state.nextColor, 5);
@@ -76,11 +83,12 @@ test("GraphCommits_OctopusMerge_KeepsEveryParentOnItsOwnLane", () => {
   assert.equal(result.rows[0].isMerge, true);
   assert.deepEqual(result.state.lanes, ["main", "first", "second", "third"]);
   assert.deepEqual(
-    result.rows[0].segments.filter(({ from, to, half }) => half === "bottom" && from !== to),
+    result.rows[0].segments.filter(({ half }) => half === "bottom"),
     [
       { from: 0, to: 1, color: 1, half: "bottom" },
       { from: 0, to: 2, color: 2, half: "bottom" },
       { from: 0, to: 3, color: 3, half: "bottom" },
+      { from: 0, to: 0, color: 0, half: "bottom" },
     ],
   );
 });
