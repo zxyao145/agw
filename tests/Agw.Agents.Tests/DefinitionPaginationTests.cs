@@ -148,11 +148,73 @@ public class DefinitionPaginationTests
 
         // Act
         var selectable = await service.ListAgentsForCurrentUserAsync();
-        var managed = await service.ListAgentPageForCurrentUserAsync(1, 10, cancellationToken);
+        var managed = await service.ListAgentPageForCurrentUserAsync(1, 10, cancellationToken: cancellationToken);
 
         // Assert
         Assert.Equal(enabledAgent.Id, Assert.Single(selectable).Id);
         Assert.Equal(2, managed.Total);
+    }
+
+    [Fact]
+    public async Task ListAgentPageForCurrentUserAsync_WithKeyword_FiltersOwnedAgentsBeforePagination()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var database = await TestDatabase.CreateAsync(cancellationToken);
+        var now = new DateTimeOffset(2026, 7, 16, 8, 0, 0, TimeSpan.Zero);
+        var byName = new Agent
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "code-reviewer",
+            DisplayName = "Code Quality",
+            CreateBy = "tester",
+            CreateTime = now.AddMinutes(-1),
+        };
+        var byDisplayName = new Agent
+        {
+            Id = Guid.CreateVersion7(),
+            Name = "documents",
+            DisplayName = "Document Review",
+            Enable = false,
+            CreateBy = "tester",
+            CreateTime = now.AddMinutes(-2),
+        };
+        database.Context.Agents.AddRange(
+            byName,
+            byDisplayName,
+            new Agent
+            {
+                Id = Guid.CreateVersion7(),
+                Name = "other-reviewer",
+                DisplayName = "Other Reviewer",
+                CreateBy = "other-user",
+                CreateTime = now,
+            }
+        );
+        database.Context.Agents.AddRange(
+            Enumerable
+                .Range(1, 10)
+                .Select(index => new Agent
+                {
+                    Id = Guid.CreateVersion7(),
+                    Name = $"planner-{index}",
+                    DisplayName = "Planner",
+                    Description = "Review",
+                    CreateBy = "tester",
+                    CreateTime = now,
+                })
+        );
+        await database.Context.SaveChangesAsync(cancellationToken);
+        var service = CreateAgentAppService(database.Context);
+
+        var firstPage = await service.ListAgentPageForCurrentUserAsync(1, 10, " ReViEW ", cancellationToken);
+        var noMatches = await service.ListAgentPageForCurrentUserAsync(1, 10, "%", cancellationToken);
+        var cleared = await service.ListAgentPageForCurrentUserAsync(1, 10, " ", cancellationToken);
+
+        Assert.Equal(2, firstPage.Total);
+        Assert.Equal([byName.Id, byDisplayName.Id], firstPage.Items.Select(agent => agent.Id));
+        Assert.Equal(0, noMatches.Total);
+        Assert.Empty(noMatches.Items);
+        Assert.Equal(12, cleared.Total);
     }
 
     [Fact]

@@ -1,12 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@agw/components/query";
+import { useMutation, useQuery, useQueryClient } from "@agw/components/query";
 import { toast } from "sonner";
 
 import { apiDelete, apiGet, apiPost, apiPut } from "@agw/api";
 import { PaginatedTable } from "@agw/components";
-import { Button } from "@agw/components";
+import { Button, Input } from "@agw/components";
 import { DEFAULT_PAGE_SIZE, getClampedPageIndex, type PagedResult } from "@agw/components";
 
 import {
@@ -50,18 +50,22 @@ export default function AgentsPage() {
   const queryClient = useQueryClient();
   const [pageIndex, setPageIndex] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(DEFAULT_PAGE_SIZE);
+  const [searchInput, setSearchInput] = React.useState("");
+  const keyword = searchInput.trim();
   const [pendingEnabledAgentIds, setPendingEnabledAgentIds] = React.useState<Set<string>>(
     () => new Set(),
   );
 
   const agentsQuery = useQuery({
-    queryKey: ["agents", "paged", pageIndex, pageSize],
-    queryFn: async () => {
+    queryKey: ["agents", "paged", keyword, pageIndex, pageSize],
+    queryFn: async ({ signal }) => {
       return (await apiGet("/api/agents/paged", {
-        params: { query: { pageIndex, pageSize } },
+        params: { query: { pageIndex, pageSize, keyword: keyword || undefined } },
+        signal,
       })) as unknown as PagedResult<AgentDto>;
     },
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === keyword ? previousData : undefined,
   });
 
   const total = Number(agentsQuery.data?.total ?? 0);
@@ -167,6 +171,12 @@ export default function AgentsPage() {
   const [editEnvironmentVariables, setEditEnvironmentVariables] = React.useState<
     AgentEnvironmentVariableEntry[]
   >([]);
+
+  const selectableAgentsQuery = useQuery({
+    queryKey: ["agents"],
+    queryFn: () => apiGet("/api/agents"),
+    enabled: createOpen || editOpen,
+  });
 
   // Delete dialog state
   const [deleteOpen, setDeleteOpen] = React.useState(false);
@@ -467,6 +477,18 @@ export default function AgentsPage() {
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Input
+            type="search"
+            aria-label="Search agents"
+            placeholder="Search by name or display name"
+            className="sm:w-64 [&::-webkit-search-cancel-button]:cursor-pointer"
+            value={searchInput}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setSearchInput(value);
+              if (value.trim() !== keyword) setPageIndex(1);
+            }}
+          />
           <Button
             variant="outline"
             onClick={() => agentsQuery.refetch()}
@@ -523,7 +545,7 @@ export default function AgentsPage() {
             selectedConnectionIds={selectedConnectionIds}
             tools={tools}
             setTools={setTools}
-            agentOptions={(agentsQuery.data?.items ?? []).filter((agent) => agent.enable)}
+            agentOptions={selectableAgentsQuery.data ?? []}
             modelProvidersQuery={modelProvidersQuery}
             skillsQuery={skillsQuery}
             toolsQuery={toolsQuery}
@@ -551,6 +573,7 @@ export default function AgentsPage() {
         <AgentsTable
           embedded
           agentsQuery={agentsQuery}
+          isFiltered={Boolean(keyword)}
           onEdit={handleEdit}
           onCopy={handleCopy}
           onDelete={handleDelete}
@@ -613,7 +636,7 @@ export default function AgentsPage() {
         selectedConnectionIds={editSelectedConnectionIds}
         tools={editTools}
         setTools={setEditTools}
-        agentOptions={(agentsQuery.data?.items ?? []).filter((agent) => agent.enable)}
+        agentOptions={selectableAgentsQuery.data ?? []}
         modelProvidersQuery={modelProvidersQuery}
         skillsQuery={skillsQuery}
         toolsQuery={toolsQuery}

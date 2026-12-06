@@ -2254,6 +2254,7 @@ export interface paths {
         query?: {
           pageIndex?: number;
           pageSize?: number;
+          keyword?: string;
         };
         header?: never;
         path?: never;

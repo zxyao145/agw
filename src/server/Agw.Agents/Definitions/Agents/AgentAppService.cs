@@ -98,11 +98,22 @@ public class AgentAppService
     public async Task<PagedResult<Agent>> ListAgentPageForCurrentUserAsync(
         int pageIndex,
         int pageSize,
+        string? keyword = null,
         CancellationToken cancellationToken = default
     )
     {
+        var query = CreateAgentQuery(_userInfoService.RequiredUserId);
+        var searchTerm = keyword?.Trim();
+        if (!string.IsNullOrEmpty(searchTerm))
+        {
+            query = query.Where(agent =>
+                agent.Name.ToLower().Contains(EF.Parameter(searchTerm).ToLower())
+                || agent.DisplayName.ToLower().Contains(EF.Parameter(searchTerm).ToLower())
+            );
+        }
+
         var page = await UpdatedTimePagination.ToPagedResultAsync(
-            CreateAgentQuery(_userInfoService.RequiredUserId),
+            query,
             agent => agent.Id,
             pageIndex,
             pageSize,

@@ -2,6 +2,9 @@ server:
   http_listen_port: 3200
 
 distributor:
+  # 保留端到端测试使用的完整 JSON span attributes。
+  # Preserve complete JSON span attributes for end-to-end tests.
+  max_attribute_bytes: 0
   receivers:
     otlp:
       protocols:

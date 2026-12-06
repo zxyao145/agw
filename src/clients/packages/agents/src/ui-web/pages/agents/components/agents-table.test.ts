@@ -6,7 +6,7 @@ import type { UseQueryResult } from "@agw/components/query";
 import type { PagedResult } from "@agw/components";
 import type { AgentDto } from "./types";
 
-const { React, act, fireEvent, render, screen, waitFor } = await setupDomEnvironment();
+const { React, fireEvent, render, screen } = await setupDomEnvironment();
 const { AgentsTable } = await import("./agents-table.tsx");
 const { TooltipProvider } = await import("@agw/components");
 
@@ -123,13 +123,10 @@ test("an external agent row names its kind", () => {
   assert.match(screen.getByText(/External ·/).textContent ?? "", /External · Unknown/);
 });
 
-test("empty description and instructions fall back to a dash", () => {
-  const view = renderTable({
-    agentsQuery: queryOf({ items: [agent({ description: "", systemPrompt: "" })] }),
-  });
+test("an empty description falls back to a dash", () => {
+  renderTable({ agentsQuery: queryOf({ items: [agent({ description: "" })] }) });
 
-  assert.equal(view.container.querySelectorAll("td span.text-muted-foreground").length >= 2, true);
-  assert.equal(screen.queryByText("You review code."), null);
+  assert.ok(screen.getByText("-", { selector: "td" }));
 });
 
 test("an A2A agent row names its kind", () => {
@@ -144,33 +141,38 @@ test("an ACP agent row names its kind", () => {
   assert.ok(screen.getByText("External · ACP"));
 });
 
-test("instructions are truncated in the cell and shown in full on hover", async () => {
-  renderTable({ agentsQuery: queryOf({ items: [agent({ systemPrompt: "Review every diff." })] }) });
-  const trigger = screen.getByText("Review every diff.");
+test("the catalog omits the instructions column and prompt text", () => {
+  renderTable();
 
-  await act(async () => {
-    fireEvent.focus(trigger);
-  });
-
-  await waitFor(() => {
-    assert.match(screen.getByRole("tooltip").textContent ?? "", /Review every diff\./);
-  });
+  assert.equal(screen.queryByRole("columnheader", { name: "Instructions" }), null);
+  assert.equal(screen.queryByText("You review code."), null);
 });
 
-test("tool names beyond the first two are summarized by count", () => {
+test("the Tools column shows only the configured tool count, including zero", () => {
   const view = renderTable({
     agentsQuery: queryOf({
       items: [
         agent({
-          tools: ["read_file", "write_file", "command_execution", "search"].map((name) => ({
-            definition: { name },
-          })),
-        } as Partial<AgentDto>),
+          tools: [
+            { kind: "tool", definition: { name: "diff", options: {} } },
+            { kind: "tool", definition: { name: "web_search", options: {} } },
+            { kind: "tool", definition: { name: "web_fetch", options: {} } },
+            { kind: "toolBlock", definition: { name: "file-readonly-access", options: {} } },
+          ],
+        }),
+        agent({ id: "11111111-1111-1111-1111-000000000002" }),
       ],
     }),
   });
 
-  assert.match(view.container.textContent ?? "", /read_file, write_file \+2 more/);
+  const toolsColumn = screen
+    .getAllByRole("columnheader")
+    .indexOf(screen.getByRole("columnheader", { name: "Tools" }));
+  const rows = view.container.querySelectorAll<HTMLTableRowElement>("tbody tr");
+  assert.deepEqual(
+    Array.from(rows, (row) => row.cells[toolsColumn]?.textContent),
+    ["4", "0"],
+  );
 });
 
 test("the enabled switch reports its new state", () => {

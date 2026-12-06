@@ -67,6 +67,7 @@ export function graphCommits(commits: readonly GraphCommit[], current?: GraphSta
     }
 
     lanes[lane] = commit.parents[0] ?? null;
+    const continuingLanes = [...lanes];
     for (const parent of commit.parents.slice(1)) {
       const waitingLane = lanes.indexOf(parent);
       if (waitingLane >= 0) {
@@ -91,8 +92,8 @@ export function graphCommits(commits: readonly GraphCommit[], current?: GraphSta
       segments.push({ from: lane, to: parentLane, color: parentColor, half: "bottom" });
     }
 
-    for (let column = 0; column < lanes.length; column++) {
-      if (lanes[column] !== null)
+    for (let column = 0; column < continuingLanes.length; column++) {
+      if (continuingLanes[column] !== null)
         segments.push({ from: column, to: column, color: colors[column] ?? color, half: "bottom" });
     }
 

@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Cloud,
   CloudDownload,
+  Copy,
   Download,
   File,
   Folder,
@@ -799,6 +800,7 @@ function RepositorySidebar({
       },
       {
         label: "Copy branch name",
+        icon: <Copy size={14} />,
         run: () => void copyText(api, row.branch.name, `Copied ${row.branch.name}.`),
       },
     ];
