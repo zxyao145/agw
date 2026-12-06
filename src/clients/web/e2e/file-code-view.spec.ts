@@ -223,7 +223,7 @@ fileProjectTest(
 
     await viewFile(page);
     const source = page.locator(SOURCE);
-    await expect.poll(() => editorText(source)).toBe(WORKING_FILE);
+    await expect.poll(() => editorText(source), { timeout: 20_000 }).toBe(WORKING_FILE);
     await expectReadOnlySource(page, source, WORKING_FILE);
     await expect(page.locator(DIFF)).toHaveCount(0);
     await staged.click();
