@@ -17,7 +17,7 @@ Desktop ships with bundled extensions enabled on first run. You can disable or u
 | **Markdown** | Opens `*.md`, `*.markdown`, and text files with **Mixed** (block editor), **Preview** (read-only rendering), and **Code** (Monaco editor with formatting), including Mermaid diagram rendering and text encoding switching |
 | **Excalidraw** | Opens, edits, and saves `*.excalidraw` drawings inside file tabs |
 | **Image Viewer** | Displays PNG, APNG, JPEG, GIF, WebP, AVIF, BMP, ICO, and SVG images with zoom, drag-to-pan, and pixel/file size details |
-| **Bare Repository** | Adds a **Repositories** sidebar and main view to manage default-branch checkouts and feature worktrees, browse branches, and inspect uncommitted changes |
+| **Git** | Adds a **Repositories** sidebar and **Git** main view to manage default-branch checkouts and feature worktrees, browse branches, and inspect uncommitted changes |
 | **Soft Theme** | Provides soft light and dark themes |
 | **Warm Minimalism Theme** | Provides warm light and dark themes with a workspace backdrop |
 

@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "019a3c78-3400-70a0-8000-92e2e6c877bd",
-  "name": "Bare Repository",
+  "name": "Git",
   "version": "1.0.0",
   "description": "Develop features across repositories using default-branch checkouts and feature worktrees.",
   "author": "Agw",
@@ -9,7 +9,7 @@
     "ribbon": [
       {
         "id": "repositories",
-        "title": "Bare Repository",
+        "title": "Git",
         "icon": "GitBranch",
         "action": { "type": "toggleSidebarView", "view": "explorer" }
       }
@@ -25,7 +25,7 @@
     "mainViews": [
       {
         "id": "repositories",
-        "title": "Bare Repository",
+        "title": "Git",
         "icon": "GitBranch",
         "entry": "index.html"
       },

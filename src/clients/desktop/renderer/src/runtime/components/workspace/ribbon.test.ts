@@ -95,6 +95,27 @@ test("clicking an item runs its action", () => {
   );
 });
 
+test("an extension item omits the extension suffix when its title already matches", () => {
+  const git: WorkspaceEntry = {
+    id: "git:repositories",
+    extensionId: "git",
+    extensionName: "Git",
+    title: "Git",
+    icon: { kind: "lucide", name: "GitBranch" },
+    action: { type: "toggleSidebarView", view: "git:explorer" },
+  };
+  renderRibbon({
+    sidebarVisible: true,
+    activeSidebarViewId: "git:explorer",
+    selected: [],
+    entries: [git],
+  });
+  assert.equal(
+    environment.screen.getByRole("button", { name: "Git" }).getAttribute("aria-label"),
+    "Git",
+  );
+});
+
 test("Jobs opens a tab and is highlighted when active; full views hide the sidebar", async (t) => {
   const host = new ExtensionHost({
     bridge: null,
