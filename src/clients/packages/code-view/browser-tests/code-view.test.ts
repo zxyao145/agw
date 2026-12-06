@@ -290,9 +290,17 @@ test("CodeViewer_Editable_FormatsTypeScriptWithPrettierAndJsonWithItsServiceAndR
     {},
     { text: "function add(a:number,b:number){\nreturn a+b}\n", eol: "\n", name: "app.ts" },
   );
-  const formatAvailable = async () =>
-    (await calls(page)).some((call) => call[0] === "format" && call[1] === true) &&
-    (await page.evaluate(() => window.fixture.format !== null));
+  const formatAvailable = async () => {
+    const events = await calls(page);
+    assert.deepEqual(
+      events.filter((call) => call[0] === "error"),
+      [],
+    );
+    return (
+      events.some((call) => call[0] === "format" && call[1] === true) &&
+      (await page.evaluate(() => window.fixture.format !== null))
+    );
+  };
   await until(formatAvailable, "Prettier formatting");
   await page.evaluate(() => window.fixture.format!());
   await until(
@@ -301,8 +309,24 @@ test("CodeViewer_Editable_FormatsTypeScriptWithPrettierAndJsonWithItsServiceAndR
     "the Prettier output",
   );
 
-  await page.evaluate(() => (window.fixture.calls = []));
-  await load(page, '{"a":1}', "\n", "config.json");
+  const jsonMode = /\/assets\/jsonMode-[^/]+\.js$/u;
+  const resumeJsonMode = Promise.withResolvers<void>();
+  await page.route(jsonMode, async (route) => {
+    await resumeJsonMode.promise;
+    await route.continue();
+  });
+  try {
+    await page.evaluate(() => (window.fixture.calls = []));
+    await Promise.all([page.waitForRequest(jsonMode), load(page, '{"a":1}', "\n", "config.json")]);
+    await page.locator(STATUS_BAR).getByRole("button", { name: "JSON", exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(() => window.fixture.format === null),
+      true,
+      "Format stays unavailable while Monaco loads the JSON language service",
+    );
+  } finally {
+    resumeJsonMode.resolve();
+  }
   await until(formatAvailable, "JSON formatting");
   await page.evaluate(() => window.fixture.format!());
   await until(async () => (await modelValue(page)) === '{\n    "a": 1\n}', "the JSON output");
