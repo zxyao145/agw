@@ -603,7 +603,7 @@ async function assertInvalidatedRequests(window: BrowserWindow, chatTabId: strin
   if (!(await evalHost<boolean>(`Boolean(document.querySelector('${sidebar}'))`))) {
     await click('.agw-ribbon [data-entry-id="agw.ribbon.conversations"]');
   }
-  const item = `${sidebar} div.cursor-pointer`;
+  const item = `${sidebar} button[data-conversation-row]`;
   await untilHost(
     `document.querySelectorAll('${item}').length === 1`,
     "the saved conversation in the sidebar",

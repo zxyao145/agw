@@ -15,7 +15,7 @@ import type {
 } from "@agw/projects";
 import { Chat } from "../../components/message/chat";
 import type { ChatMessageActionArgs } from "../../components/message/chat-extension-types";
-import { ConversationList } from "@agw/projects";
+import { ConversationList, type ConversationRangeSelection } from "@agw/projects";
 import { Button, formatFriendlyLocalDateTime2 } from "@agw/components";
 import {
   Dialog,
@@ -301,6 +301,7 @@ function ProjectRequiredState() {
 export type ChatConversationSidebarProps = {
   keepDraftOnClear?: { draftId: string };
   currentConversationId: string | null;
+  rangeSelection?: React.ComponentProps<typeof ConversationList>["rangeSelection"];
   onConversationSelect(conversation: ConversationSummary, options: { pinned: boolean }): void;
   onNewConversation(): void;
   onAllConversationsDeleted(): void;
@@ -313,6 +314,7 @@ export type ChatConversationSidebarProps = {
 export function ChatConversationSidebar({
   keepDraftOnClear,
   currentConversationId: conversationId,
+  rangeSelection,
   onConversationSelect,
   onNewConversation,
   onAllConversationsDeleted,
@@ -326,8 +328,10 @@ export function ChatConversationSidebar({
 
   return (
     <ConversationList
+      serverId={executionServerId}
       projectId={selectedProjectId ?? ""}
       currentConversationId={conversationId}
+      rangeSelection={rangeSelection}
       refreshSignal={workspace.conversationListRefreshSignal}
       conversationStatuses={conversationStatuses}
       currentConversationTurnId={
@@ -596,30 +600,41 @@ type WebSession = {
   initialHistory?: Awaited<ReturnType<typeof readSessionHistory>>;
 };
 
+const EMPTY_RANGE_SELECTION: ConversationRangeSelection = {
+  anchorId: null,
+  selectedIds: new Set(),
+};
+
 function useSidebarNavigation(
   projectId: string | null,
   instance: number,
   setSession: React.Dispatch<React.SetStateAction<WebSession>>,
 ) {
   const { serverId } = useExecutionPlatform();
-  const request = React.useRef<AbortController | null>(null);
+  const request = React.useRef<{ controller: AbortController; conversationId: string } | null>(
+    null,
+  );
   const [pending, setPending] = React.useState(false);
-  const cancel = React.useCallback(() => {
-    request.current?.abort();
+  const cancel = React.useCallback((conversationId?: string) => {
+    if (conversationId !== undefined && request.current?.conversationId !== conversationId) return;
+    request.current?.controller.abort();
     request.current = null;
     setPending(false);
   }, []);
   React.useEffect(() => {
     setPending(false);
-    return () => request.current?.abort();
+    return () => {
+      request.current?.controller.abort();
+      request.current = null;
+    };
   }, [serverId, projectId, instance]);
   async function open(conversation: ConversationSummary, options?: { pinned: boolean }) {
     if (!projectId || options?.pinned) return;
-    request.current?.abort();
+    request.current?.controller.abort();
     const controller = new AbortController();
-    request.current = controller;
-    setPending(true);
     const { conversationId } = conversation;
+    request.current = { controller, conversationId };
+    setPending(true);
     try {
       const initialHistory = await readSessionHistory(
         { serverId, projectId, conversationId },
@@ -655,7 +670,17 @@ function ChatWorkspaceLayout({
   const project = useChatProject();
   const { dependencyErrorMessage, isReconnecting, projects, selectedProjectId, selectProject } =
     project;
+  const { serverId } = useExecutionPlatform();
   const router = useRouter();
+  const selectionScope = JSON.stringify([serverId, selectedProjectId]);
+  const [previousSelectionScope, setPreviousSelectionScope] = React.useState(selectionScope);
+  const rangeSelection = React.useState(EMPTY_RANGE_SELECTION);
+  const [, setRangeSelection] = rangeSelection;
+  if (selectionScope !== previousSelectionScope) {
+    setPreviousSelectionScope(selectionScope);
+    setRangeSelection(EMPTY_RANGE_SELECTION);
+  }
+
   const search = useSearchParams();
   const queryProjectId = search.get("projectId");
   const queryConversationId = search.get("conversationId");
@@ -757,24 +782,53 @@ function ChatWorkspaceLayout({
     [syncRoute],
   );
 
-  function newConversation() {
+  function resetConversation() {
     sidebarNavigation.cancel();
     setSession((current) => ({ conversationId: null, instance: current.instance + 1 }));
     syncRoute(null);
+  }
+
+  function newConversation() {
+    resetConversation();
     setIsDrawerOpen(false);
   }
+  const deletionHandlersRef = React.useRef<{
+    serverId: string;
+    projectId: string | null;
+    deleteConversation(id: string): void;
+    clearConversations(): void;
+  } | null>(null);
+  React.useLayoutEffect(() => {
+    deletionHandlersRef.current = {
+      serverId,
+      projectId: selectedProjectId,
+      deleteConversation: (id) => {
+        if (id === conversationId) resetConversation();
+        else sidebarNavigation.cancel(id);
+      },
+      clearConversations: newConversation,
+    };
+    return () => {
+      deletionHandlersRef.current = null;
+    };
+  });
+  const getCurrentDeletionHandlers = () => {
+    const handlers = deletionHandlersRef.current;
+    return handlers?.serverId === serverId && handlers.projectId === selectedProjectId
+      ? handlers
+      : null;
+  };
   const conversationSidebar = (
     <ChatConversationSidebar
       keepDraftOnClear={{ draftId: "web" }}
       currentConversationId={conversationId}
+      rangeSelection={rangeSelection}
       onConversationSelect={(next, options) => {
         void sidebarNavigation.open(next, options);
       }}
       onNewConversation={newConversation}
-      onConversationDeleted={(id) => {
-        if (id === conversationId) newConversation();
-      }}
-      onAllConversationsDeleted={newConversation}
+      onConversationDeleted={(id) => getCurrentDeletionHandlers()?.deleteConversation(id)}
+      onAllConversationsDeleted={() => getCurrentDeletionHandlers()?.clearConversations()}
     />
   );
   const filesSidebar = (
