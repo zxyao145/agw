@@ -20,6 +20,31 @@ internal sealed class TaskPilotGitHubClient
     public Task<JsonElement> GetPullAsync(string repo, int number, string authorization, CancellationToken ct) =>
         SendAsync(HttpMethod.Get, RepoPath(repo) + $"/pulls/{number}", authorization, null, ct);
 
+    public async Task<string> GetMergeCommitShaAsync(JsonElement pull, string authorization, CancellationToken ct)
+    {
+        var result = await SendAsync(
+            HttpMethod.Post,
+            "graphql",
+            authorization,
+            new JsonObject
+            {
+                ["query"] = "query($id:ID!){node(id:$id){... on PullRequest{merged mergeCommit{oid}}}}",
+                ["variables"] = new JsonObject { ["id"] = pull.GetProperty("node_id").GetString() },
+            },
+            ct
+        );
+        if (
+            result.TryGetProperty("errors", out _)
+            || result.GetProperty("data").GetProperty("node") is not { ValueKind: JsonValueKind.Object } node
+            || !node.TryGetProperty("merged", out var merged)
+            || merged.ValueKind != JsonValueKind.True
+            || node.GetProperty("mergeCommit") is not { ValueKind: JsonValueKind.Object } commit
+            || commit.GetProperty("oid").GetString() is not { Length: > 0 } sha
+        )
+            throw new AgwException(ErrorCodes.InvalidParam, "GitHub did not confirm the pull request merge commit.");
+        return sha;
+    }
+
     public async Task<string> GetBranchShaAsync(string repo, string branch, string authorization, CancellationToken ct)
     {
         var result = await SendAsync(

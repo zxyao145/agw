@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Threading.Channels;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Configuration;
+using Agw.Agents.Execution.Messaging;
 using Agw.Agents.Execution.Turns;
 using Agw.Auth.Contracts;
 using Agw.Shared.Data.Entities.Agents;
@@ -377,11 +378,6 @@ internal sealed class BackgroundExecutionHost : BackgroundService
     )
     {
         var usage = messages.SelectMany(message => message.Contents).OfType<AgwUsageContent>().ToArray();
-        var text = messages
-            .Where(message => message.Role == AiRole.Assistant)
-            .SelectMany(message => message.Contents.OfType<AgwTextContent>())
-            .Select(content => content.Content)
-            .LastOrDefault(content => !string.IsNullOrWhiteSpace(content));
         var lastError = messages
             .SelectMany(message => message.Contents)
             .OfType<AgwErrorContent>()
@@ -392,12 +388,45 @@ internal sealed class BackgroundExecutionHost : BackgroundService
             TurnId = turnId,
             OwnerUserId = ownerUserId,
             State = state,
-            ResultText = text,
+            ResultText = ReadResultText(messages),
             Error = error ?? lastError,
             InputTokens = usage.Sum(content => content.Content.InputTokenCount ?? 0),
             OutputTokens = usage.Sum(content => content.Content.OutputTokenCount ?? 0),
             CompletedAt = _timeProvider.GetUtcNow(),
         };
+    }
+
+    internal static string? ReadResultText(IReadOnlyList<AgwMessage> messages)
+    {
+        for (var last = messages.Count - 1; last >= 0; last--)
+        {
+            var message = messages[last];
+            if (message.Role != AiRole.Assistant || LastText(message) is not { } text)
+                continue;
+
+            var first = last;
+            if (StreamingMessageMerger.CanMerge(message))
+            {
+                while (first > 0 && StreamingMessageMerger.CanMerge(message, messages[first - 1]))
+                    first--;
+            }
+
+            if (first == last)
+                return text;
+
+            var merged = StreamingMessageMerger.Own(messages[first]);
+            for (var index = first + 1; index <= last; index++)
+                merged = StreamingMessageMerger.Merge(merged, messages[index]);
+            return LastText(merged);
+        }
+
+        return null;
+
+        static string? LastText(AgwMessage message) =>
+            message
+                .Contents.OfType<AgwTextContent>()
+                .Select(content => content.Content)
+                .LastOrDefault(content => !string.IsNullOrWhiteSpace(content));
     }
 
     private static IDisposable PushUser(string userId) =>

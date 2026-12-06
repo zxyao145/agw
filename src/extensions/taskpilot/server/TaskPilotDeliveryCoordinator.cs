@@ -276,7 +276,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
         }
         if (merged)
         {
-            delivery.MergeSha = pull.Payload.GetProperty("merge_commit_sha").GetString();
+            delivery.MergeSha ??= await _github.GetMergeCommitShaAsync(pull.Payload, pull.Authorization, ct);
             if (
                 delivery.Stage
                 is not (
@@ -612,15 +612,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
             Transition(db, delivery, DeliveryStage.Preflight, "HeadChanged");
             return AdvanceProgress.Wait;
         }
-        var merged = await _github.GetPullAsync(
-            delivery.Repository,
-            delivery.PullRequestNumber,
-            pull.Authorization,
-            ct
-        );
-        if (!merged.GetProperty("merged").GetBoolean())
-            throw new AgwException(ErrorCodes.InvalidParam, "GitHub did not confirm the merge.");
-        delivery.MergeSha = merged.GetProperty("merge_commit_sha").GetString();
+        delivery.MergeSha = await _github.GetMergeCommitShaAsync(pull.Payload, pull.Authorization, ct);
         Transition(db, delivery, DeliveryStage.ShipWait, "Merged");
         return AdvanceProgress.Continue;
     }

@@ -16,6 +16,14 @@
   "desktop": {
     "apiVersion": 1,
     "contributes": {
+      "ribbon": [
+        {
+          "id": "taskpilot",
+          "title": "TaskPilot",
+          "icon": "ListTodo",
+          "action": { "type": "openMainView", "view": "main" }
+        }
+      ],
       "mainViews": [
         { "id": "main", "title": "TaskPilot", "icon": "ListTodo", "entry": "desktop/main.html" }
       ]
