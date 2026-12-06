@@ -46,8 +46,11 @@ export type AgentflowCanvasViewProps = {
   agentflows: AgentflowDto[];
   currentAgentflowId: string | null;
   emptyCanvas: boolean;
-  menuOpen: boolean;
-  menuPosition: AgentflowPosition | null;
+  menuRequest: {
+    id: number;
+    anchor: AgentflowPosition;
+    portalContainer: HTMLElement | null;
+  } | null;
   onSearchTextChange(searchText: string): void;
   onDrop(event: React.DragEvent<HTMLDivElement>): void;
   onConnect(connection: import("reactflow").Connection): void;
@@ -88,8 +91,7 @@ export function AgentflowCanvasView({
   agentflows,
   currentAgentflowId,
   emptyCanvas,
-  menuOpen,
-  menuPosition,
+  menuRequest,
   onSearchTextChange,
   onDrop,
   onConnect,
@@ -274,14 +276,17 @@ export function AgentflowCanvasView({
             </div>
           </div>
         ) : null}
-        {menuOpen && menuPosition ? (
+        {menuRequest ? (
           <AgentflowNodeMenu
+            key={menuRequest.id}
             agents={agents}
             agentflows={agentflows}
             currentAgentflowId={currentAgentflowId}
-            open={menuOpen}
+            open
+            dismissOnOutsidePointerDown
             onOpenChange={onMenuOpenChange}
-            anchorStyle={{ left: menuPosition.x, top: menuPosition.y }}
+            anchorStyle={{ left: menuRequest.anchor.x, top: menuRequest.anchor.y }}
+            portalContainer={menuRequest.portalContainer}
             onSelect={onSelectMenuNode}
           />
         ) : null}

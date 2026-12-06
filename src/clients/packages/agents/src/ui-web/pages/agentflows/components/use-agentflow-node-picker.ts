@@ -29,7 +29,13 @@ type PickerTarget =
   | { kind: "insert"; edgeId: string }
   | { kind: "connect"; source: string };
 
-type Request = { target: PickerTarget; position: AgentflowPosition; anchor: AgentflowPosition };
+type Request = {
+  id: number;
+  target: PickerTarget;
+  position: AgentflowPosition;
+  anchor: AgentflowPosition;
+  portalContainer: HTMLElement | null;
+};
 type ArrangeDocument = ReturnType<typeof useAgentflowArrangement>["arrange"];
 
 type NodePickerOptions = {
@@ -48,14 +54,18 @@ export function useAgentflowNodePicker({
   const store = useAgentflowEditorStoreApi();
   const flow = useReactFlow();
   const [request, setRequest] = React.useState<Request | null>(null);
+  const nextRequestId = React.useRef(0);
   const open = React.useCallback(
     (target: PickerTarget, position: AgentflowPosition) => {
       const screen = flow.flowToScreenPosition(position);
-      const bounds = canvasRef.current!.getBoundingClientRect();
+      const canvas = canvasRef.current!;
+      const bounds = canvas.getBoundingClientRect();
       setRequest({
+        id: nextRequestId.current++,
         target,
         position,
         anchor: { x: screen.x - bounds.left, y: screen.y - bounds.top },
+        portalContainer: canvas.closest<HTMLElement>('[data-slot="dialog-content"]'),
       });
     },
     [canvasRef, flow],
@@ -71,13 +81,17 @@ export function useAgentflowNodePicker({
     }),
     [open],
   );
+  const onMenuOpenChange = React.useCallback(
+    (open: boolean) => {
+      if (!open) setRequest((current) => (current === request ? null : current));
+    },
+    [request],
+  );
   return {
     ...commands,
     menuOpen: request !== null,
-    menuPosition: request?.anchor ?? null,
-    onMenuOpenChange: (open: boolean) => {
-      if (!open) commands.close();
-    },
+    menuRequest: request,
+    onMenuOpenChange,
     onSelectMenuNode: async (kind: AgentflowNodeKind, reference?: NodeReference) => {
       const state = store.getState();
       if (!request || state.isSaving) return;
@@ -89,7 +103,6 @@ export function useAgentflowNodePicker({
       );
       await addPickedNode(state, target, node, { liveNodes, arrange });
       state.selectNodes([node.nodeId]);
-      commands.close();
     },
   };
 }

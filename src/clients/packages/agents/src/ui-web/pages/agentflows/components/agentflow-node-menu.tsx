@@ -18,6 +18,8 @@ type AgentflowNodeMenuProps = {
   open?: boolean;
   onOpenChange?(open: boolean): void;
   anchorStyle?: React.CSSProperties;
+  portalContainer?: HTMLElement | null;
+  dismissOnOutsidePointerDown?: boolean;
 };
 
 export function AgentflowNodeMenu({
@@ -30,11 +32,27 @@ export function AgentflowNodeMenu({
   open,
   onOpenChange,
   anchorStyle,
+  portalContainer,
+  dismissOnOutsidePointerDown = false,
 }: AgentflowNodeMenuProps) {
   const [query, setQuery] = React.useState("");
   const [internalOpen, setInternalOpen] = React.useState(false);
   const isOpen = open ?? internalOpen;
   const setOpen = onOpenChange ?? setInternalOpen;
+  const contentRef = React.useCallback(
+    (content: HTMLDivElement | null) => {
+      if (!dismissOnOutsidePointerDown || !isOpen || !content) return;
+      const { ownerDocument } = content;
+      const dismiss = (event: PointerEvent) => {
+        if (event.isPrimary && event.button === 0 && !event.composedPath().includes(content)) {
+          setOpen(false);
+        }
+      };
+      ownerDocument.addEventListener("pointerdown", dismiss, true);
+      return () => ownerDocument.removeEventListener("pointerdown", dismiss, true);
+    },
+    [dismissOnOutsidePointerDown, isOpen, setOpen],
+  );
   const visibleAgents = agents.filter(
     (agent) =>
       agent.enable &&
@@ -75,7 +93,13 @@ export function AgentflowNodeMenu({
           style={anchorStyle}
         />
       ) : null}
-      <PopoverContent side={anchorStyle ? "right" : "bottom"} align="start" className="w-80 p-2">
+      <PopoverContent
+        ref={contentRef}
+        portalContainer={portalContainer}
+        side={anchorStyle ? "right" : "bottom"}
+        align="start"
+        className="w-80 p-2"
+      >
         <Input
           autoFocus
           value={query}

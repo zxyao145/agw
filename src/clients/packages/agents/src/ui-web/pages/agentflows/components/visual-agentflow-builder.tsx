@@ -119,8 +119,7 @@ function useBuilderCanvas(lookups: CanvasLookups, actionsRef: BuilderActionsRef)
     ...connections,
     ...selection,
     ...overlays.view,
-    menuOpen: picker.menuOpen,
-    menuPosition: picker.menuPosition,
+    menuRequest: picker.menuRequest,
     onMenuOpenChange: picker.onMenuOpenChange,
     onSelectMenuNode: picker.onSelectMenuNode,
   };
