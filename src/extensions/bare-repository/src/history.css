@@ -67,16 +67,26 @@
   border-bottom: 1px solid var(--border);
   outline: none;
 }
+.history-commit-columns {
+  --history-column-gap: 8px;
+  --history-column-padding: 10px;
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(min-content, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
+  overflow-x: auto;
+}
 /* 表头与各行使用同一组列宽变量。The header and the rows share the column width variables. */
 .history-list-head,
 .history-commit-row {
   display: grid;
   grid-template-columns:
-    var(--history-graph-width) minmax(0, 1fr) var(--history-author-width)
+    var(--history-graph-width) minmax(var(--history-description-min-width), 1fr) var(--history-author-width)
     var(--history-date-width) var(--history-commit-width);
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
+  gap: var(--history-column-gap);
+  padding: 0 var(--history-column-padding);
 }
 /* 表头与列表预留相同的滚动条宽度，各列左右对齐。The header reserves the list's scrollbar gutter so columns line up. */
 .history-list-head {
@@ -141,7 +151,7 @@
   background: var(--primary);
 }
 .history-commit-virtual-list {
-  flex: 1;
+  grid-row: 3;
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
@@ -189,7 +199,6 @@
 }
 .history-commit-subject,
 .history-commit-author-name,
-.history-commit-row time,
 .history-commit-hash code {
   min-width: 0;
   overflow: hidden;
@@ -203,9 +212,11 @@
 .history-commit-author .ui-avatar {
   flex: none;
 }
-.history-commit-row time {
+.history-commit-row .history-date-column {
   color: var(--muted-foreground);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .history-commit-hash {
   gap: 4px;
@@ -598,17 +609,4 @@
 }
 .rotate-180 {
   transform: rotate(90deg);
-}
-
-@media (max-width: 850px) {
-  .history-list-head,
-  .history-commit-row {
-    grid-template-columns:
-      var(--history-graph-width) minmax(0, 1fr) var(--history-author-width)
-      var(--history-commit-width);
-  }
-  .history-list-head span:nth-child(4),
-  .history-commit-row > :nth-child(4) {
-    display: none;
-  }
 }

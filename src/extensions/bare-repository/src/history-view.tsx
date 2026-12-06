@@ -58,7 +58,7 @@ import {
 import { graphCommits, type GraphState } from "./git/graph";
 import { GraphView, graphColumnWidth } from "./git/graph-view";
 import { highlightLines } from "./git/highlight";
-import { formatCommitDate, formatCommitDateTooltip } from "./git/time";
+import { formatCommitDate, formatCommitDateTooltip, formatHistoryListDate } from "./git/time";
 import {
   DEFAULT_HISTORY_COLUMN_WIDTHS,
   MIN_DESCRIPTION_WIDTH,
@@ -840,6 +840,7 @@ function HistoryPage({
     "--history-author-width": `${columnWidths.author}px`,
     "--history-date-width": `${columnWidths.date}px`,
     "--history-commit-width": `${columnWidths.commit}px`,
+    "--history-description-min-width": `${MIN_DESCRIPTION_WIDTH}px`,
   } as CSSProperties;
   const descriptionRoom = () =>
     Math.max(0, descriptionHead.current!.getBoundingClientRect().width - MIN_DESCRIPTION_WIDTH);
@@ -876,135 +877,139 @@ function HistoryPage({
       style={columnStyle}
       onKeyDown={handleListKeyDown}
     >
-      <div className="history-list-head">
-        <span className="history-column">
-          <span className="history-column-title">Graph</span>
-          {resizeHandle("graph", "Graph", "end")}
-        </span>
-        <span className="history-column" ref={descriptionHead}>
-          <span className="history-column-title">Description</span>
-        </span>
-        <span className="history-column">
-          {resizeHandle("author", "Author", "start")}
-          <span className="history-column-title">Author</span>
-        </span>
-        <span className="history-column">
-          {resizeHandle("date", "Date", "start")}
-          <span className="history-column-title">Date</span>
-        </span>
-        <span className="history-column">
-          {resizeHandle("commit", "Commit", "start")}
-          <span className="history-column-title">Commit</span>
-        </span>
-      </div>
-      {loading && commits.length === 0 ? (
-        <div className="history-loading">
-          <Spinner label="Loading history" /> Loading commits…
+      <div className="history-commit-columns">
+        <div className="history-list-head">
+          <span className="history-column">
+            <span className="history-column-title">Graph</span>
+            {resizeHandle("graph", "Graph", "end")}
+          </span>
+          <span className="history-column" ref={descriptionHead}>
+            <span className="history-column-title">Description</span>
+          </span>
+          <span className="history-column">
+            {resizeHandle("author", "Author", "start")}
+            <span className="history-column-title">Author</span>
+          </span>
+          <span className="history-column history-date-column">
+            {resizeHandle("date", "Date", "start")}
+            <span className="history-column-title">Date</span>
+          </span>
+          <span className="history-column">
+            {resizeHandle("commit", "Commit", "start")}
+            <span className="history-column-title">Commit</span>
+          </span>
         </div>
-      ) : null}
-      <VirtualList
-        items={commits}
-        getItemKey={(commit) => commit.id}
-        estimateSize={30}
-        label="Commit history"
-        endReachedThreshold={30}
-        onEndReached={loadMore}
-        className="history-commit-virtual-list"
-        renderItem={(commit, index) => {
-          const graph = graphRows[index];
-          if (!graph) return null;
-          return (
-            <ContextMenu.Root key={commit.id}>
-              <ContextMenu.Trigger asChild>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={selectedIds.has(commit.id)}
-                  className={`history-commit-row${selectedIds.has(commit.id) ? " selected" : ""}`}
-                  data-testid="history-commit"
-                  data-commit-id={commit.id}
-                  onClick={(event) => selectCommit(commit, index, event)}
-                  onContextMenu={() => {
-                    if (!selectedIds.has(commit.id)) selectOnlyCommit(commit.id);
-                  }}
-                  onKeyDown={(event) => {
-                    if (
-                      event.target === event.currentTarget &&
-                      (event.key === "Enter" || event.key === " ")
-                    ) {
-                      event.preventDefault();
-                      selectOnlyCommit(commit.id);
-                    }
-                  }}
-                >
-                  <GraphView row={graph} columns={graphColumns} visibleWidth={graphWidth} />
-                  <span className="history-commit-description">
-                    <CommitRefs commit={commit} branches={branches} />
-                    <span className="history-commit-subject" title={commit.subject}>
-                      {commit.subject}
+        {loading && commits.length === 0 ? (
+          <div className="history-loading">
+            <Spinner label="Loading history" /> Loading commits…
+          </div>
+        ) : null}
+        <VirtualList
+          items={commits}
+          getItemKey={(commit) => commit.id}
+          estimateSize={30}
+          label="Commit history"
+          endReachedThreshold={30}
+          onEndReached={loadMore}
+          className="history-commit-virtual-list"
+          renderItem={(commit, index) => {
+            const graph = graphRows[index];
+            if (!graph) return null;
+            return (
+              <ContextMenu.Root key={commit.id}>
+                <ContextMenu.Trigger asChild>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selectedIds.has(commit.id)}
+                    className={`history-commit-row${selectedIds.has(commit.id) ? " selected" : ""}`}
+                    data-testid="history-commit"
+                    data-commit-id={commit.id}
+                    onClick={(event) => selectCommit(commit, index, event)}
+                    onContextMenu={() => {
+                      if (!selectedIds.has(commit.id)) selectOnlyCommit(commit.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.target === event.currentTarget &&
+                        (event.key === "Enter" || event.key === " ")
+                      ) {
+                        event.preventDefault();
+                        selectOnlyCommit(commit.id);
+                      }
+                    }}
+                  >
+                    <GraphView row={graph} columns={graphColumns} visibleWidth={graphWidth} />
+                    <span className="history-commit-description">
+                      <CommitRefs commit={commit} branches={branches} />
+                      <span className="history-commit-subject" title={commit.subject}>
+                        {commit.subject}
+                      </span>
                     </span>
-                  </span>
-                  <span className="history-commit-author">
-                    <Avatar name={commit.authorName} email={commit.authorEmail} />
-                    <span className="history-commit-author-name">{commit.authorName}</span>
-                  </span>
-                  <Tooltip content={formatCommitDateTooltip(commit.committedAt)}>
-                    <time dateTime={commit.committedAt}>
-                      {formatCommitDate(commit.committedAt)}
-                    </time>
-                  </Tooltip>
-                  <span className="history-commit-hash">
-                    <code>{commit.id.slice(0, 7)}</code>
-                    <IconButton
-                      aria-label="Copy commit hash"
-                      tooltip="Copy commit hash"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        copyText(api, commit.id, "Commit hash copied.");
-                      }}
-                    >
-                      <Copy size={13} />
-                    </IconButton>
-                  </span>
-                </div>
-              </ContextMenu.Trigger>
-              <ContextMenu.Content>
-                <ContextMenu.Item
-                  disabled={
-                    !branches ||
-                    (selectedIds.has(commit.id) ? mergeSelected : commit.parents.length > 1)
-                  }
-                  disabledReason={
-                    !branches
-                      ? "Branch information is unavailable."
-                      : (selectedIds.has(commit.id) ? mergeSelected : commit.parents.length > 1)
-                        ? "Merge commits cannot be cherry-picked."
-                        : undefined
-                  }
-                  onSelect={() => setCherryPickOpen(true)}
-                >
-                  Cherry-pick to…
-                </ContextMenu.Item>
-                <ContextMenu.Item
-                  onSelect={() => {
-                    setNewBranchStart(commit.id);
-                    setNewBranchOpen(true);
-                  }}
-                >
-                  New branch from this commit…
-                </ContextMenu.Item>
-                <ContextMenu.Separator />
-                <ContextMenu.Item onSelect={() => copyText(api, commit.id, "Commit hash copied.")}>
-                  Copy commit hash
-                </ContextMenu.Item>
-                <ContextMenu.Item onSelect={() => copyCommitMessage(commit.id)}>
-                  Copy message
-                </ContextMenu.Item>
-              </ContextMenu.Content>
-            </ContextMenu.Root>
-          );
-        }}
-      />
+                    <span className="history-commit-author">
+                      <Avatar name={commit.authorName} email={commit.authorEmail} />
+                      <span className="history-commit-author-name">{commit.authorName}</span>
+                    </span>
+                    <Tooltip content={formatCommitDateTooltip(commit.committedAt)}>
+                      <time className="history-date-column" dateTime={commit.committedAt}>
+                        {formatHistoryListDate(commit.committedAt)}
+                      </time>
+                    </Tooltip>
+                    <span className="history-commit-hash">
+                      <code>{commit.id.slice(0, 7)}</code>
+                      <IconButton
+                        aria-label="Copy commit hash"
+                        tooltip="Copy commit hash"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          copyText(api, commit.id, "Commit hash copied.");
+                        }}
+                      >
+                        <Copy size={13} />
+                      </IconButton>
+                    </span>
+                  </div>
+                </ContextMenu.Trigger>
+                <ContextMenu.Content>
+                  <ContextMenu.Item
+                    disabled={
+                      !branches ||
+                      (selectedIds.has(commit.id) ? mergeSelected : commit.parents.length > 1)
+                    }
+                    disabledReason={
+                      !branches
+                        ? "Branch information is unavailable."
+                        : (selectedIds.has(commit.id) ? mergeSelected : commit.parents.length > 1)
+                          ? "Merge commits cannot be cherry-picked."
+                          : undefined
+                    }
+                    onSelect={() => setCherryPickOpen(true)}
+                  >
+                    Cherry-pick to…
+                  </ContextMenu.Item>
+                  <ContextMenu.Item
+                    onSelect={() => {
+                      setNewBranchStart(commit.id);
+                      setNewBranchOpen(true);
+                    }}
+                  >
+                    New branch from this commit…
+                  </ContextMenu.Item>
+                  <ContextMenu.Separator />
+                  <ContextMenu.Item
+                    onSelect={() => copyText(api, commit.id, "Commit hash copied.")}
+                  >
+                    Copy commit hash
+                  </ContextMenu.Item>
+                  <ContextMenu.Item onSelect={() => copyCommitMessage(commit.id)}>
+                    Copy message
+                  </ContextMenu.Item>
+                </ContextMenu.Content>
+              </ContextMenu.Root>
+            );
+          }}
+        />
+      </div>
       <div className="history-list-end" role="status">
         {loadingMore ? (
           <>

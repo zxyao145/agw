@@ -53,6 +53,17 @@ export function formatCommitDateTooltip(value: string): string {
   }).format(new Date(value));
 }
 
+export function formatHistoryListDate(value: string): string {
+  const date = new Date(value);
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  const seconds = String(date.getSeconds()).padStart(2, "0");
+  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+}
+
 /** 格式化 Compare 列表日期。Formats the local date and time used in Compare lists. */
 export function formatCompareDate(value: string): string {
   const date = new Date(value);
