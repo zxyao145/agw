@@ -44,6 +44,14 @@ import {
 } from "./dialogs";
 import { readProxyUrl } from "./proxy-settings";
 import { copyText } from "./git/copy";
+import { buildChangesTree, changesTreeRows } from "./git/changes-tree";
+import {
+  CHANGE_STATUS_LETTERS,
+  changeKey,
+  ChangesModeButtons,
+  ChangesTree,
+  type ChangesMode,
+} from "./ui/changes-tree";
 import {
   MergeDialog,
   NewBranchDialog,
@@ -76,15 +84,6 @@ import {
   Tabs,
 } from "./ui";
 import "./ui/styles.css";
-
-const STATUS_LETTERS: Record<RepositoryChange["status"], string> = {
-  modified: "M",
-  added: "A",
-  deleted: "D",
-  renamed: "R",
-  untracked: "U",
-  conflicted: "!",
-};
 
 type BranchRowData = {
   branch: RepositoryBranch;
@@ -388,10 +387,14 @@ function RepositorySidebar({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [checkout, setCheckout] = useState<string | null>(null);
   const [changes, setChanges] = useState<RepositoryChange[]>([]);
+  const [changesMode, setChangesMode] = useState<ChangesMode>("list");
+  const [collapsedChanges, setCollapsedChanges] = useState<ReadonlySet<string>>(new Set());
+  const changesTree = useMemo(() => buildChangesTree(changes), [changes]);
   const [selectedPath, setSelectedPath] = useState("");
   const [dialog, setDialog] = useState<SidebarDialog | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const generation = useRef(0);
+  const changesRequests = useRef({ issued: 0, handled: 0 });
   // 分支列表只随仓库变化，单独计数，选择分支时不丢弃分支列表的结果。
   // The branch list depends only on the repository, so selecting a branch keeps its results.
   const branchesGeneration = useRef(0);
@@ -485,18 +488,25 @@ function RepositorySidebar({
   const loadChanges = useCallback(async () => {
     if (!repo || !branch) return;
     const gen = generation.current;
+    const requests = changesRequests.current;
+    const requestId = ++requests.issued;
+    const acceptResponse = () => {
+      if (gen !== generation.current || requestId <= requests.handled) return false;
+      requests.handled = requestId;
+      return true;
+    };
     try {
       const value = await api.repositories.changes({
         projectId: project.id,
         repository: repo.name,
         branch,
       });
-      if (gen === generation.current) {
+      if (acceptResponse()) {
         setChanges(value);
         setChangesError("");
       }
     } catch (caught) {
-      if (gen === generation.current) setChangesError(errorMessage(caught));
+      if (acceptResponse()) setChangesError(errorMessage(caught));
     }
   }, [api, project.id, repo?.name, branch]);
 
@@ -527,12 +537,25 @@ function RepositorySidebar({
     setExpanded(new Set());
     setCheckout(null);
     setChanges([]);
+    setCollapsedChanges(new Set());
     setTreeError("");
     setChangesError("");
     setSelectedPath("");
     void loadDirectory("", gen);
     void loadChanges();
   }, [repo?.name, branch, loadDirectory, loadChanges]);
+
+  useEffect(() => {
+    setCollapsedChanges((previous) => {
+      if (previous.size === 0) return previous;
+      const paths = new Set(
+        changesTreeRows(changesTree).flatMap(({ node }) =>
+          node.kind === "directory" && previous.has(node.path) ? [node.path] : [],
+        ),
+      );
+      return paths.size === previous.size ? previous : paths;
+    });
+  }, [changesTree]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -1098,40 +1121,59 @@ function RepositorySidebar({
                 </span>
               </div>
               {tab === "changes" ? (
-                <ul className="changes" aria-label="Uncommitted changes">
-                  {changesError ? (
-                    <li>
-                      <InlineAlert tone="error">{changesError}</InlineAlert>
-                    </li>
-                  ) : changes.length === 0 ? (
-                    <li className="hint">No uncommitted changes.</li>
+                <>
+                  <ChangesModeButtons mode={changesMode} onChange={setChangesMode} />
+                  {changesMode === "tree" && !changesError && changes.length > 0 ? (
+                    <ChangesTree
+                      key={JSON.stringify([repo.name, branch])}
+                      nodes={changesTree}
+                      collapsed={collapsedChanges}
+                      label="Uncommitted changes"
+                      selectedPath={selectedPath}
+                      isDisabled={(change) => change.status === "deleted"}
+                      onCollapsedChange={setCollapsedChanges}
+                      onOpen={(change) => void openFile(change.path, false)}
+                      onPin={(change) => void openFile(change.path, true)}
+                    />
                   ) : (
-                    changes.map((change) => (
-                      <li key={change.path}>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="tree-item"
-                          aria-current={selectedPath === change.path ? "true" : undefined}
-                          disabled={change.status === "deleted"}
-                          title={
-                            change.status === "deleted" ? `${change.path} (deleted)` : change.path
-                          }
-                          onClick={() => void openFile(change.path, false)}
-                          onDoubleClick={() => void openFile(change.path, true)}
-                        >
-                          <span className={`status ${change.status}`}>
-                            {STATUS_LETTERS[change.status]}
-                          </span>
-                          <span className="name">{change.path.split("/").at(-1)}</span>
-                          <span className="dir">
-                            {change.path.split("/").slice(0, -1).join("/")}
-                          </span>
-                        </Button>
-                      </li>
-                    ))
+                    <ul className="changes" aria-label="Uncommitted changes">
+                      {changesError ? (
+                        <li>
+                          <InlineAlert tone="error">{changesError}</InlineAlert>
+                        </li>
+                      ) : changes.length === 0 ? (
+                        <li className="hint">No uncommitted changes.</li>
+                      ) : (
+                        changes.map((change) => (
+                          <li key={changeKey(change)}>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="tree-item"
+                              aria-current={selectedPath === change.path ? "true" : undefined}
+                              disabled={change.status === "deleted"}
+                              title={
+                                change.status === "deleted"
+                                  ? `${change.path} (deleted)`
+                                  : change.path
+                              }
+                              onClick={() => void openFile(change.path, false)}
+                              onDoubleClick={() => void openFile(change.path, true)}
+                            >
+                              <span className={`status ${change.status}`}>
+                                {CHANGE_STATUS_LETTERS[change.status]}
+                              </span>
+                              <span className="name">{change.path.split("/").at(-1)}</span>
+                              <span className="dir">
+                                {change.path.split("/").slice(0, -1).join("/")}
+                              </span>
+                            </Button>
+                          </li>
+                        ))
+                      )}
+                    </ul>
                   )}
-                </ul>
+                </>
               ) : (
                 <div className="tree" role="tree" aria-label="Files">
                   {treeError && (
@@ -1368,7 +1410,7 @@ function TreeLevel({
               )}
               <span className={`name${status ? ` ${status}` : ""}`}>{entry.name}</span>
               {status && !entry.isDirectory && (
-                <span className={`status ${status}`}>{STATUS_LETTERS[status]}</span>
+                <span className={`status ${status}`}>{CHANGE_STATUS_LETTERS[status]}</span>
               )}
               {status && entry.isDirectory && <i className={`dot ${status}`} />}
             </Button>

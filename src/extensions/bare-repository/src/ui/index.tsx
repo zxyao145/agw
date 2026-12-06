@@ -904,7 +904,7 @@ export function SplitPane({
   orientation?: "horizontal" | "vertical";
   first: React.ReactNode;
   second: React.ReactNode;
-  firstMinSize?: number;
+  firstMinSize?: React.ComponentProps<typeof Panel>["minSize"];
   secondMinSize?: number;
   firstDefaultSize?: number;
   className?: string;

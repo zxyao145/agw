@@ -381,6 +381,9 @@
   margin: 8px;
   width: calc(100% - 16px);
 }
+.history-file-list .changes-mode {
+  margin-top: 0;
+}
 .history-file-list .ui-virtual-list {
   flex: 1;
   min-height: 0;

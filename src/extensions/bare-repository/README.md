@@ -8,7 +8,7 @@ Creating merge commits, cherry-picking, and replaying commits during a rebase re
 
 Pick a repository. The **Branches** tab shows worktrees, local branches, and remote-tracking branches, with upstream and checkout information. Select a branch to open its history in a preview tab, or double-click to pin the tab. Use a branch's menu to compare it, update it from a remote branch, or create a branch from it.
 
-- **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. The Changes tab lists the uncommitted changes, refreshed every few seconds while the sidebar is visible.
+- **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. The **Changes** tab shows uncommitted changes in **List** or **Tree** view and refreshes every few seconds while the sidebar is visible.
 - **Other branches** are read-only. The Files tab shows the committed tree, and selecting a file opens its committed content in the read-only **Repository File** view. Binary files and files over 2 MiB are not shown.
 - **Detached HEAD worktrees** are listed with their location and cannot be selected. The menu of a feature worktree offers **Delete feature**, which works like the management view's **Delete feature**.
 
@@ -16,7 +16,7 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 
 ## History and Compare
 
-**History** shows the commit graph, authors, dates, branch names, and tags. Drag the boundaries between the column headers (or focus one and use the arrow keys) to resize Graph, Author, Date and Commit; Description takes the remaining width, and double-clicking a boundary restores that column's default width. The widths are kept in the view's local storage. Select a commit for its full message and changed files, with unified or split diffs. The **File tree** tab browses the snapshot at that commit. Select multiple commits to cherry-pick them onto a local branch.
+**History** shows the commit graph, authors, dates, branch names, and tags. Drag the boundaries between the column headers (or focus one and use the arrow keys) to resize Graph, Author, Date and Commit; Description takes the remaining width, and double-clicking a boundary restores that column's default width. The widths are kept in the view's local storage. Select a commit for its full message and changed files, with unified or split diffs. In **Changes**, switch between **List** and **Tree** to view the files changed by the commit. The **File tree** tab browses the full snapshot at that commit. Select multiple commits to cherry-pick them onto a local branch.
 
 **Compare** shows the common ancestor and the commits unique to each reference. Equivalent patches are marked with `=`. Select commits from one side to open them in History or cherry-pick them onto the other side when it is a local branch.
 
