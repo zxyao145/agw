@@ -16,6 +16,7 @@ const toolSpanId = "0000000000000003";
 const segmentSpanId = "0000000000000005";
 const startedAt = "2026-11-28T10:20:08.000Z";
 const partialTraceTitle = "Trace data is partial.";
+const toolResult = JSON.stringify({ details: "x".repeat(3_072) });
 
 const test = standaloneHostTest.extend({
   standaloneServerArgs: [
@@ -97,6 +98,14 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
       return detail.traceDataState;
     })
     .toBe("available");
+  const stepDetail = await readApiResult(
+    await page.request.get(
+      `${origin}/api/execution-traces/node?turnId=${turnId}&detailKey=step:${stepSpanId}`,
+    ),
+  );
+  expect(stepDetail).toMatchObject({
+    toolCalls: [{ response: { recorded: true, value: toolResult } }],
+  });
   const listSearch = new URLSearchParams({
     conversationId,
     targetType: "agent",
@@ -316,7 +325,7 @@ function tempoTrace(traceId: string, includeFinishSpan: boolean) {
                 spanId: toolSpanId,
                 parentSpanId: stepSpanId,
                 name: "execute_tool inspect_order",
-                attributes: [attribute("gen_ai.tool.call.result", '{"ok":true}')],
+                attributes: [attribute("gen_ai.tool.call.result", toolResult)],
               },
               ...(includeFinishSpan
                 ? [

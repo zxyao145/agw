@@ -58,6 +58,7 @@ boundaries:
 web:
   - *web_packages
   - *server_source
+  - .github/workflows/e2e/**
 
 installers: &installers
   - *workspace
