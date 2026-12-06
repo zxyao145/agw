@@ -1457,6 +1457,77 @@ main.sidebar {
   white-space: nowrap;
 }
 
+.changes-mode {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 6px 8px;
+}
+
+.changes-tree {
+  flex: 1;
+  overflow-x: hidden;
+  container: changes-tree / inline-size;
+}
+
+.changes-tree-row {
+  height: 28px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.changes-tree-row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  box-shadow: inset 2px 0 var(--primary);
+}
+
+.changes-tree:focus-visible {
+  outline: none;
+}
+
+.changes-tree:focus-visible .changes-tree-row[data-active="true"] {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.changes-tree-row[aria-disabled="true"] {
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+.changes-tree-count {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.changes-tree-row > .status + .changes-tree-count {
+  margin-inline-start: 0;
+}
+
+@container changes-tree (max-width: 140px) {
+  .changes-tree-row {
+    --changes-tree-indent-limit: 20%;
+    gap: 3px;
+    padding-inline-end: 6px;
+  }
+
+  .changes-tree-row > :is(.changes-tree-icon, .chevron-space, .changes-tree-count) {
+    display: none;
+  }
+
+  .changes-tree-row > .name {
+    flex: 1;
+  }
+
+  .changes-tree-chevron {
+    order: 1;
+  }
+}
+
 .status {
   width: 14px;
   flex: none;

@@ -5,7 +5,6 @@ import type {
   RepositoryBranchList,
   RepositoryCommit,
   RepositoryCommitDetail,
-  RepositoryCommitFile,
   RepositoryFileDiff,
   RepositoryTreeEntry,
 } from "@agw/extension-sdk";
@@ -47,6 +46,13 @@ import {
 } from "./ui";
 import { CodeLines, renderHighlightedLine } from "./git/code-lines";
 import { copyText } from "./git/copy";
+import { buildChangesTree, changesTreeRows } from "./git/changes-tree";
+import {
+  CHANGE_STATUS_LETTERS,
+  ChangesModeButtons,
+  ChangesTree,
+  type ChangesMode,
+} from "./ui/changes-tree";
 import {
   splitDiffRows,
   unifiedDiffRows,
@@ -87,14 +93,7 @@ type DetailTab = "changes" | "tree";
 
 const PAGE_SIZE = 200;
 const EMPTY_GRAPH: GraphState = { lanes: [], colors: [], nextColor: 0 };
-const FILE_STATUS: Record<RepositoryCommitFile["status"], string> = {
-  added: "A",
-  modified: "M",
-  deleted: "D",
-  renamed: "R",
-  copied: "C",
-  typeChanged: "T",
-};
+const NO_COLLAPSED_CHANGES: ReadonlySet<string> = new Set();
 
 function isHistoryParams(value: unknown): value is HistoryParams {
   const params = value as Partial<HistoryParams> | null;
@@ -398,6 +397,11 @@ function HistoryPage({
   const [detailTab, setDetailTab] = useState<DetailTab>("changes");
   const [messageExpanded, setMessageExpanded] = useState(false);
   const [fileFilter, setFileFilter] = useState("");
+  const [changesMode, setChangesMode] = useState<ChangesMode>("list");
+  const [collapsedChanges, setCollapsedChanges] =
+    useState<ReadonlySet<string>>(NO_COLLAPSED_CHANGES);
+  const [collapsedFilteredChanges, setCollapsedFilteredChanges] =
+    useState<ReadonlySet<string>>(NO_COLLAPSED_CHANGES);
   const [selectedFilePath, setSelectedFilePath] = useState("");
   const [diff, setDiff] = useState<RepositoryFileDiff | null>(null);
   const [diffError, setDiffError] = useState("");
@@ -562,6 +566,8 @@ function HistoryPage({
     setDetail(null);
     setDetailError("");
     setMessageExpanded(false);
+    setCollapsedChanges(NO_COLLAPSED_CHANGES);
+    setCollapsedFilteredChanges(NO_COLLAPSED_CHANGES);
     setSelectedFilePath("");
     void api.repositories
       .commit({ projectId: project.id, repository: params.repository, commit: activeCommitId })
@@ -674,6 +680,19 @@ function HistoryPage({
         file.path.toLocaleLowerCase().includes(fileFilter.toLocaleLowerCase()),
       ) ?? [],
     [detail, fileFilter],
+  );
+  const changesTree = useMemo(
+    () => (changesMode === "tree" ? buildChangesTree(filteredFiles) : []),
+    [changesMode, filteredFiles],
+  );
+  const navigationFiles = useMemo(
+    () =>
+      changesMode === "tree"
+        ? changesTreeRows(changesTree).flatMap(({ node }) =>
+            node.kind === "file" ? [node.file] : [],
+          )
+        : (detail?.files ?? []),
+    [changesMode, changesTree, detail],
   );
   const diffRows = useMemo<Array<UnifiedDiffRow | SplitDiffRow>>(() => {
     if (!diff?.patch) return [];
@@ -1019,7 +1038,19 @@ function HistoryPage({
     </section>
   );
 
-  const selectedIndex = detail?.files.findIndex((file) => file.path === selectedFilePath) ?? -1;
+  const selectedIndex = navigationFiles.findIndex((file) => file.path === selectedFilePath);
+  const updateCollapsedChanges = fileFilter ? setCollapsedFilteredChanges : setCollapsedChanges;
+  function selectAdjacentFile(offset: number) {
+    const file = navigationFiles[selectedIndex + offset];
+    if (!file) return;
+    if (changesMode === "tree") {
+      updateCollapsedChanges((previous) => {
+        const paths = new Set([...previous].filter((path) => !file.path.startsWith(`${path}/`)));
+        return paths.size === previous.size ? previous : paths;
+      });
+    }
+    setSelectedFilePath(file.path);
+  }
   const detailPane =
     selectedIds.size > 1 ? (
       <section className="history-multi-selection">
@@ -1173,7 +1204,7 @@ function HistoryPage({
                   id={`history-files:${params.repository}`}
                   orientation="horizontal"
                   firstDefaultSize={30}
-                  firstMinSize={18}
+                  firstMinSize="72px"
                   secondMinSize={25}
                   className="history-file-split"
                   first={
@@ -1182,35 +1213,54 @@ function HistoryPage({
                         aria-label="Filter changed files"
                         placeholder="Filter files"
                         value={fileFilter}
-                        onChange={(event) => setFileFilter(event.target.value)}
+                        onChange={(event) => {
+                          setFileFilter(event.target.value);
+                          setCollapsedFilteredChanges(NO_COLLAPSED_CHANGES);
+                        }}
                       />
-                      <VirtualList
-                        items={filteredFiles}
-                        getItemKey={(file) => file.path}
-                        estimateSize={34}
-                        label="Changed files"
-                        renderItem={(file) => (
-                          <button
-                            className={`history-file-item${file.path === selectedFilePath ? " selected" : ""}`}
-                            data-testid="history-file"
-                            data-path={file.path}
-                            onClick={() => setSelectedFilePath(file.path)}
-                          >
-                            <span className={`status status-${file.status}`}>
-                              {FILE_STATUS[file.status]}
-                            </span>
-                            <span className="history-file-name" title={file.path.split("/").at(-1)}>
-                              {file.path.split("/").at(-1)}
-                            </span>
-                            <span className="history-file-directory">
-                              {file.path.split("/").slice(0, -1).join("/")}
-                            </span>
-                            <span className="history-file-count">
-                              +{file.additions ?? "—"} −{file.deletions ?? "—"}
-                            </span>
-                          </button>
-                        )}
-                      />
+                      <ChangesModeButtons mode={changesMode} onChange={setChangesMode} />
+                      {changesMode === "tree" ? (
+                        <ChangesTree
+                          key={detail.commit.id}
+                          nodes={changesTree}
+                          collapsed={fileFilter ? collapsedFilteredChanges : collapsedChanges}
+                          label="Changed files"
+                          selectedPath={selectedFilePath}
+                          onCollapsedChange={updateCollapsedChanges}
+                          onOpen={(file) => setSelectedFilePath(file.path)}
+                        />
+                      ) : (
+                        <VirtualList
+                          items={filteredFiles}
+                          getItemKey={(file) => file.path}
+                          estimateSize={34}
+                          label="Changed files"
+                          renderItem={(file) => (
+                            <button
+                              className={`history-file-item${file.path === selectedFilePath ? " selected" : ""}`}
+                              data-testid="history-file"
+                              data-path={file.path}
+                              onClick={() => setSelectedFilePath(file.path)}
+                            >
+                              <span className={`status status-${file.status}`}>
+                                {CHANGE_STATUS_LETTERS[file.status]}
+                              </span>
+                              <span
+                                className="history-file-name"
+                                title={file.path.split("/").at(-1)}
+                              >
+                                {file.path.split("/").at(-1)}
+                              </span>
+                              <span className="history-file-directory">
+                                {file.path.split("/").slice(0, -1).join("/")}
+                              </span>
+                              <span className="history-file-count">
+                                +{file.additions ?? "—"} −{file.deletions ?? "—"}
+                              </span>
+                            </button>
+                          )}
+                        />
+                      )}
                     </aside>
                   }
                   second={
@@ -1252,21 +1302,17 @@ function HistoryPage({
                             aria-label="Previous file"
                             tooltip="Previous file"
                             disabled={selectedIndex <= 0}
-                            onClick={() => {
-                              const file = detail.files[selectedIndex - 1];
-                              if (file) setSelectedFilePath(file.path);
-                            }}
+                            onClick={() => selectAdjacentFile(-1)}
                           >
                             <ChevronDown className="rotate-180" size={14} />
                           </IconButton>
                           <IconButton
                             aria-label="Next file"
                             tooltip="Next file"
-                            disabled={selectedIndex < 0 || selectedIndex >= detail.files.length - 1}
-                            onClick={() => {
-                              const file = detail.files[selectedIndex + 1];
-                              if (file) setSelectedFilePath(file.path);
-                            }}
+                            disabled={
+                              selectedIndex < 0 || selectedIndex >= navigationFiles.length - 1
+                            }
+                            onClick={() => selectAdjacentFile(1)}
                           >
                             <ChevronDown size={14} />
                           </IconButton>

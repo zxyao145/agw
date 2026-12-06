@@ -130,6 +130,9 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
     );
     const rpcRequests: RepositoryRequest[] = [];
     let beforeRequest: ((request: RepositoryRequest) => Promise<void> | void) | undefined;
+    let afterRequest:
+      | ((request: RepositoryRequest, response: unknown) => Promise<void> | void)
+      | undefined;
     let messageBoxResponse: number | undefined;
     await page.exposeFunction(
       "requestRepositoryFixture",
@@ -171,11 +174,13 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
         const route = openApi.paths[path as keyof typeof openApi.paths];
         assert.ok(route, path);
         const url = `${host.origin}${path}`;
-        return readApiResult(
+        const result = await readApiResult(
           "get" in route
             ? await page.request.get(url, { params: input as Record<string, string> })
             : await page.request.post(url, { data: input, headers }),
         );
+        await afterRequest?.(request, result);
+        return result;
       },
     );
     const params = new URLSearchParams({
@@ -196,6 +201,9 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
       requests,
       beforeRequest(handler: typeof beforeRequest) {
         beforeRequest = handler;
+      },
+      afterRequest(handler: typeof afterRequest) {
+        afterRequest = handler;
       },
       answerMessageBoxes(response: number) {
         messageBoxResponse = response;

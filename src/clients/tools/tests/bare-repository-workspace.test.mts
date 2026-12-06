@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
@@ -576,6 +576,463 @@ test("Sidebar_FileOpenedDuringPoll_OpensTheSelectedFile", { timeout: 20_000 }, a
   assert.equal(await opened.promise, `agw-cloud://local/${projectId}/workspace/project/README.md`);
   assert.deepEqual(errors, []);
 });
+
+test(
+  "Sidebar_ChangesTree_PreservesFileActionsAndDirectoryStateAcrossPolls",
+  { timeout: 35_000 },
+  async (t) => {
+    const { page, workspace, projectId, git, beforeRequest, rpcRequests, errors } =
+      await openRepository(t, "sidebar");
+    const checkout = resolve(workspace, "project");
+    await Promise.all(
+      ["alpha/deep", "beta", "many"].map((path) =>
+        mkdir(resolve(checkout, path), { recursive: true }),
+      ),
+    );
+    const paths = [
+      "alpha/deep/same.txt",
+      "beta/same.txt",
+      "z-root.txt",
+      ...Array.from({ length: 100 }, (_, index) => `many/file${index}.txt`),
+    ];
+    await Promise.all(paths.map((path) => writeFile(resolve(checkout, path), `${path}\n`)));
+    git("rm", "README.md");
+    await page.reload();
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    const view = page.getByRole("group", { name: "Changes view" });
+    const list = view.getByRole("button", { name: "List" });
+    const treeButton = view.getByRole("button", { name: "Tree" });
+    await page
+      .getByRole("list", { name: "Uncommitted changes" })
+      .getByRole("button", { name: /z-root\.txt/u })
+      .waitFor();
+    assert.equal(await list.getAttribute("aria-pressed"), "true");
+    await treeButton.press("Enter");
+    assert.equal(await treeButton.evaluate((button) => button === document.activeElement), true);
+
+    const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+    const alpha = tree.getByRole("treeitem", { name: "alpha/deep (1 file)" });
+    const file = tree.getByRole("treeitem", { name: "alpha/deep/same.txt (Untracked)" });
+    const activePath = () =>
+      tree.evaluate(
+        (element) =>
+          document.getElementById(element.getAttribute("aria-activedescendant")!)?.dataset.path,
+      );
+    await alpha.waitFor();
+    await tree.press("Home");
+    assert.equal(await activePath(), "alpha");
+    await tree.press("ArrowRight");
+    assert.equal(await activePath(), "alpha/deep/same.txt");
+    await tree.press("ArrowLeft");
+    await tree.press("ArrowLeft");
+    assert.equal(await activePath(), "alpha");
+    assert.equal(await alpha.getAttribute("aria-expanded"), "false");
+    const beta = tree.getByRole("treeitem", { name: "beta (1 file)" });
+    await beta.click();
+
+    await tree.press("End");
+    assert.equal(await activePath(), "z-root.txt");
+    assert.ok(await tree.evaluate((element) => element.scrollTop > 0));
+    await tree.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await alpha.waitFor();
+    assert.equal(await activePath(), "z-root.txt");
+    await tree.press("ArrowUp");
+    const deleted = tree.getByRole("treeitem", { name: "README.md (Deleted)" });
+    assert.equal(await activePath(), "README.md");
+    assert.equal(await deleted.getAttribute("aria-disabled"), "true");
+    await tree.press("Enter");
+    await deleted.dblclick({ force: true });
+    assert.equal(
+      rpcRequests.some(({ method }) => method === "workspace.openFile"),
+      false,
+    );
+    assert.equal(
+      rpcRequests.some(({ method, input }) => method === "repositories.tree" && input.path !== ""),
+      false,
+    );
+
+    const opened = Promise.withResolvers<Record<string, unknown>>();
+    const pinned = Promise.withResolvers<Record<string, unknown>>();
+    beforeRequest(({ method, input }) => {
+      if (method !== "workspace.openFile") return;
+      if ((input.options as { preview: boolean }).preview) opened.resolve(input);
+      else pinned.resolve(input);
+    });
+    await tree.press("Home");
+    await tree.press("ArrowRight");
+    await tree.press("ArrowRight");
+    await tree.press("Enter");
+    const uri = `agw-cloud://local/${projectId}/workspace/project/alpha/deep/same.txt`;
+    assert.equal((await opened.promise).uri, uri);
+    await file.dblclick();
+    assert.equal((await pinned.promise).uri, uri);
+    assert.equal(await file.getAttribute("aria-selected"), "true");
+
+    await list.click();
+    await treeButton.click();
+    assert.equal(await file.getAttribute("aria-selected"), "true");
+    const longName = `another-${"name".repeat(25)}.txt`;
+    await writeFile(resolve(checkout, "beta", longName), "Another\n");
+    const updated = tree.getByRole("treeitem", { name: "beta (2 files)" });
+    await updated.waitFor();
+    assert.equal(await updated.getAttribute("aria-expanded"), "false");
+    const longFile = tree.getByRole("treeitem", { name: `beta/${longName} (Untracked)` });
+    assert.equal(await longFile.count(), 0);
+    await page.addStyleTag({ url: "/__agw/theme-defaults.css" });
+    await page.setViewportSize({ width: 280, height: 600 });
+    await updated.click();
+    await longFile.waitFor();
+    assert.equal(await longFile.getAttribute("title"), `beta/${longName}`);
+    assert.equal(
+      await longFile
+        .locator(".name")
+        .evaluate((element) => element.scrollWidth > element.clientWidth),
+      true,
+    );
+    await treeButton.press("Tab");
+    await tree.press("ArrowRight");
+    assert.equal(await activePath(), `beta/${longName}`);
+    const status = longFile.locator(".status");
+    const lightColor = await status.evaluate((element) => getComputedStyle(element).color);
+    assert.equal(
+      await longFile.evaluate((element) => getComputedStyle(element).outlineWidth),
+      "2px",
+    );
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    assert.notEqual(
+      await status.evaluate((element) => getComputedStyle(element).color),
+      lightColor,
+    );
+    assert.equal(
+      await longFile.evaluate((element) => getComputedStyle(element).outlineWidth),
+      "2px",
+    );
+    assert.deepEqual(errors, []);
+  },
+);
+
+test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000 }, async (t) => {
+  const { page, workspace, projectId, git, beforeRequest, rpcRequests, errors } =
+    await openRepository(t, "sidebar");
+  git("rm", "README.md");
+  await writeFile(resolve(workspace, "project/README.md"), "Recreated\n");
+  await page.reload();
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  const modes = page.getByRole("group", { name: "Changes view" });
+  await modes.getByRole("button", { name: "Tree" }).click();
+  const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+  const deleted = tree.getByRole("treeitem", { name: "README.md (Deleted)" });
+  const recreated = tree.getByRole("treeitem", { name: "README.md (Untracked)" });
+  await recreated.waitFor();
+  assert.equal(await deleted.getAttribute("aria-disabled"), "true");
+  await tree.press("Home");
+  assert.equal(await tree.getAttribute("aria-activedescendant"), await deleted.getAttribute("id"));
+  await tree.press("Enter");
+  assert.ok(rpcRequests.every(({ method }) => method !== "workspace.openFile"));
+
+  const opened = Promise.withResolvers<unknown>();
+  beforeRequest(({ method, input }) => {
+    if (method === "workspace.openFile") opened.resolve(input.uri);
+  });
+  await tree.press("ArrowDown");
+  assert.equal(
+    await tree.getAttribute("aria-activedescendant"),
+    await recreated.getAttribute("id"),
+  );
+  await tree.press("Enter");
+  assert.equal(await opened.promise, `agw-cloud://local/${projectId}/workspace/project/README.md`);
+  await modes.getByRole("button", { name: "List" }).click();
+  await modes.getByRole("button", { name: "Tree" }).click();
+  await recreated.waitFor();
+  assert.equal(await recreated.getAttribute("aria-selected"), "true");
+  assert.equal(
+    await tree.getAttribute("aria-activedescendant"),
+    await recreated.getAttribute("id"),
+  );
+  assert.deepEqual(errors, []);
+});
+
+test(
+  "Sidebar_ChangesTree_KeepsKeyboardFocusWhenGitStatusChanges",
+  { timeout: 20_000 },
+  async (t) => {
+    const { page, workspace, projectId, git, beforeRequest, errors } = await openRepository(
+      t,
+      "sidebar",
+    );
+    const checkout = resolve(workspace, "project");
+    await writeFile(resolve(checkout, "first.txt"), "First\n");
+    await writeFile(resolve(checkout, "target.txt"), "Target\n");
+    await page.reload();
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    await page.getByRole("button", { name: "Tree", exact: true }).click();
+    const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+    const untracked = tree.getByRole("treeitem", { name: "target.txt (Untracked)" });
+    await untracked.waitFor();
+    await tree.press("Home");
+    await tree.press("ArrowDown");
+    assert.equal(
+      await tree.getAttribute("aria-activedescendant"),
+      await untracked.getAttribute("id"),
+    );
+
+    git("add", "target.txt");
+    const staged = tree.getByRole("treeitem", { name: "target.txt (Added)" });
+    await staged.waitFor();
+    assert.equal(await tree.getAttribute("aria-activedescendant"), await staged.getAttribute("id"));
+    const opened = Promise.withResolvers<unknown>();
+    beforeRequest(({ method, input }) => {
+      if (method === "workspace.openFile") opened.resolve(input.uri);
+    });
+    await tree.press("Enter");
+    assert.equal(
+      await opened.promise,
+      `agw-cloud://local/${projectId}/workspace/project/target.txt`,
+    );
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "Sidebar_ChangesTree_ShowsSlowResponseWhileNextPollIsPending",
+  { timeout: 25_000 },
+  async (t) => {
+    const { page, workspace, afterRequest, errors } = await openRepository(t, "sidebar");
+    const checkout = resolve(workspace, "project");
+    await writeFile(resolve(checkout, "initial.txt"), "Initial\n");
+    await page.reload();
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    await page.getByRole("button", { name: "Tree", exact: true }).click();
+    const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+    await tree.getByRole("treeitem", { name: "initial.txt (Untracked)" }).waitFor();
+
+    const captured = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
+    const release = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
+    let received = 0;
+    afterRequest(async ({ method }, response) => {
+      if (method !== "repositories.changes") return;
+      const changes = response as { path: string }[];
+      if (!changes.some(({ path }) => path === "during-poll.txt")) return;
+      const index = received++;
+      captured[index]?.resolve();
+      await (release[index] ?? release[1]).promise;
+    });
+    try {
+      await writeFile(resolve(checkout, "during-poll.txt"), "During poll\n");
+      await captured[0].promise;
+      await captured[1].promise;
+      release[0].resolve();
+      await tree
+        .getByRole("treeitem", { name: "during-poll.txt (Untracked)" })
+        .waitFor({ timeout: 3000 });
+    } finally {
+      for (const pending of release) pending.resolve();
+    }
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "Sidebar_ChangesTree_DelayedResponseKeepsNewerChangesAndCollapsedDirectory",
+  { timeout: 25_000 },
+  async (t) => {
+    const { page, workspace, afterRequest, errors } = await openRepository(t, "sidebar");
+    const checkout = resolve(workspace, "project");
+    const beta = resolve(checkout, "beta");
+    const parked = resolve(workspace, "beta-away");
+    await mkdir(beta);
+    await writeFile(resolve(beta, "original.txt"), "Original\n");
+    await page.reload();
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    await page.getByRole("button", { name: "Tree", exact: true }).click();
+    const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+    await tree.getByRole("treeitem", { name: "beta (1 file)" }).click();
+    const refresh = async () => {
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Refresh", exact: true }).click();
+    };
+    const staleCaptured = Promise.withResolvers<void>();
+    const releaseStale = Promise.withResolvers<void>();
+    afterRequest(async ({ method }, response) => {
+      if (method !== "repositories.changes" || (response as unknown[]).length > 0) return;
+      staleCaptured.resolve();
+      await releaseStale.promise;
+    });
+    try {
+      await rename(beta, parked);
+      await refresh();
+      await staleCaptured.promise;
+      await rename(parked, beta);
+      await writeFile(resolve(beta, "second.txt"), "Second\n");
+      await refresh();
+      const newest = tree.getByRole("treeitem", { name: "beta (2 files)" });
+      await newest.waitFor();
+      assert.equal(await newest.getAttribute("aria-expanded"), "false");
+    } finally {
+      releaseStale.resolve();
+    }
+    await writeFile(resolve(beta, "third.txt"), "Third\n");
+    const next = tree.getByRole("treeitem", { name: "beta (3 files)" });
+    await next.waitFor();
+    assert.equal(await next.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(errors, []);
+  },
+);
+
+test("History_ChangesModes_RemainClickableInNarrowFilePanel", async (t) => {
+  const { page, git, errors } = await openRepository(t, "history");
+  await page.setViewportSize({ width: 340, height: 600 });
+  const commit = page.locator(`[data-commit-id="${git("rev-parse", "A")}"]`);
+  const group = page.getByRole("group", { name: "Changes view" });
+  const list = group.getByRole("button", { name: "List" });
+  const button = group.getByRole("button", { name: "Tree" });
+  for (const [first, expectedWidth] of [
+    [20, 72],
+    [30, 101],
+  ] as const) {
+    await page.evaluate(
+      (size) =>
+        localStorage.setItem(
+          "bare-repository:split-pane:history-files:project",
+          JSON.stringify({ first: size, second: 100 - size }),
+        ),
+      first,
+    );
+    await page.reload();
+    await commit.click();
+    await button.click();
+    const name = page
+      .getByRole("tree", { name: "Changed files" })
+      .getByTestId("history-file")
+      .locator(".name");
+    assert.equal(await name.textContent(), "README.md");
+    const pane = (await page.locator(".history-file-list").boundingBox())!;
+    const listBox = (await list.boundingBox())!;
+    const treeBox = (await button.boundingBox())!;
+    assert.ok(Math.abs(pane.width - expectedWidth) <= 1, JSON.stringify(pane));
+    assert.ok(treeBox.y >= listBox.y + listBox.height, JSON.stringify({ listBox, treeBox }));
+    for (const box of [listBox, treeBox])
+      assert.ok(box.x >= pane.x && box.x + box.width <= pane.x + pane.width);
+    const nameBox = await name.boundingBox();
+    assert.ok(
+      nameBox && nameBox.width >= 24 && nameBox.x + nameBox.width <= pane.x + pane.width,
+      JSON.stringify(nameBox),
+    );
+    await list.click();
+    await page.getByRole("list", { name: "Changed files" }).getByTestId("history-file").waitFor();
+  }
+  assert.deepEqual(errors, []);
+});
+
+test(
+  "History_ChangesTree_FiltersAndNavigatesChangesWithTheExistingDiff",
+  { timeout: 20_000 },
+  async (t) => {
+    const { page, git, workspace, beforeRequest, rpcRequests, errors } = await openRepository(
+      t,
+      "history",
+    );
+    const checkout = resolve(workspace, "project");
+    git("switch", "A");
+    await Promise.all(
+      ["alpha/nested", "beta"].map((path) => mkdir(resolve(checkout, path), { recursive: true })),
+    );
+    for (const path of ["alpha/original.txt", "beta/same.txt", "deleted.txt", "z-root.txt"])
+      await writeFile(resolve(checkout, path), `${path}\n`);
+    git("add", ".");
+    git("commit", "-m", "Base for changes tree");
+    const base = git("rev-parse", "HEAD");
+    git("mv", "alpha/original.txt", "alpha/nested/same.txt");
+    git("rm", "deleted.txt");
+    await writeFile(resolve(checkout, "beta/same.txt"), "Updated in beta\n");
+    await writeFile(resolve(checkout, "z-root.txt"), "Updated at the root\n");
+    git("add", ".");
+    git("commit", "-m", "Test changes tree");
+    const changed = git("rev-parse", "HEAD");
+    git("switch", "main");
+    await page.reload();
+
+    const select = (id: string) => page.locator(`[data-commit-id="${id}"]`).click();
+    const renameDiffRequested = Promise.withResolvers<unknown>();
+    beforeRequest(({ method, input }) => {
+      if (method === "repositories.commit-diff" && input.path === "alpha/nested/same.txt") {
+        renameDiffRequested.resolve(input.oldPath);
+      }
+    });
+    await select(changed);
+    const view = page.getByRole("group", { name: "Changes view" });
+    assert.equal(
+      await view.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
+      "true",
+    );
+    await view.getByRole("button", { name: "Tree" }).click();
+    const tree = page.getByRole("tree", { name: "Changed files", exact: true });
+    const alpha = tree.getByRole("treeitem", { name: "alpha/nested (1 file)" });
+    const beta = tree.getByRole("treeitem", { name: "beta (1 file)" });
+    const renamed = tree
+      .getByTestId("history-file")
+      .and(tree.locator('[data-path="alpha/nested/same.txt"]'));
+    const previous = page.getByRole("button", { name: "Previous file" });
+    const next = page.getByRole("button", { name: "Next file" });
+    await renamed.click();
+    await page.getByText("alpha/original.txt → alpha/nested/same.txt").waitFor();
+    assert.equal(await renameDiffRequested.promise, "alpha/original.txt");
+    assert.equal(await previous.isDisabled(), true);
+    const rootTreeRequests = rpcRequests.filter(
+      ({ method }) => method === "repositories.tree",
+    ).length;
+    await beta.click();
+    await next.click();
+    assert.equal(await beta.getAttribute("aria-expanded"), "true");
+    await page
+      .getByRole("list", { name: "Diff for beta/same.txt" })
+      .getByText("Updated in beta")
+      .waitFor();
+    await next.click();
+    assert.equal(
+      await page.getByRole("button", { name: "Open file", exact: true }).isDisabled(),
+      true,
+    );
+    await previous.click();
+    assert.equal(
+      await tree.locator('[data-path="beta/same.txt"]').getAttribute("aria-selected"),
+      "true",
+    );
+
+    await alpha.click();
+    const filter = page.getByRole("textbox", { name: "Filter changed files" });
+    await filter.fill("z-root");
+    assert.equal(await tree.getByTestId("history-file").count(), 1);
+    assert.equal(await tree.getByRole("treeitem", { name: /alpha/u }).count(), 0);
+    assert.equal(await previous.isDisabled(), true);
+    assert.equal(await next.isDisabled(), true);
+    await filter.fill("same.txt");
+    assert.equal(await tree.getByTestId("history-file").count(), 2);
+    assert.equal(await alpha.getAttribute("aria-expanded"), "true");
+    await filter.clear();
+    assert.equal(await alpha.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      rpcRequests.filter(({ method }) => method === "repositories.tree").length,
+      rootTreeRequests,
+    );
+    await page.getByRole("tab", { name: "File tree" }).click();
+    await page
+      .getByRole("tree", { name: "Files at this commit" })
+      .getByRole("button", { name: "README.md", exact: true })
+      .waitFor();
+    await page.getByRole("tab", { name: "Changes" }).click();
+    assert.equal(await alpha.getAttribute("aria-expanded"), "false");
+    await select(base);
+    await tree.getByRole("treeitem", { name: "alpha (1 file)" }).waitFor();
+    assert.equal(
+      await tree.getByRole("treeitem", { name: "alpha (1 file)" }).getAttribute("aria-expanded"),
+      "true",
+    );
+    assert.deepEqual(errors, []);
+  },
+);
 
 test("Sidebar_SelectBranch_KeepsTheBranchListWithoutLoadingIt", { timeout: 20_000 }, async (t) => {
   const { page, rpcRequests, beforeRequest, errors } = await openRepository(t, "sidebar");
