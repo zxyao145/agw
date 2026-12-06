@@ -43,10 +43,16 @@ public class AgentsController : ControllerBase
     public async Task<IActionResult> ListPagedAsync(
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] string? keyword = null,
         CancellationToken cancellationToken = default
     )
     {
-        var page = await _agentAppService.ListAgentPageForCurrentUserAsync(pageIndex, pageSize, cancellationToken);
+        var page = await _agentAppService.ListAgentPageForCurrentUserAsync(
+            pageIndex,
+            pageSize,
+            keyword,
+            cancellationToken
+        );
         return ApiResult.Ok(
             new PagedResult<AgentResponse>
             {

@@ -15,6 +15,7 @@ import { Switch } from "@agw/components";
 interface AgentsTableProps {
   embedded?: boolean;
   agentsQuery: UseQueryResult<PagedResult<AgentDto>, Error>;
+  isFiltered?: boolean;
   onEdit: (agent: AgentDto) => void;
   onCopy: (agent: AgentDto) => void;
   onDelete: (agent: AgentDto) => void;
@@ -27,6 +28,7 @@ interface AgentsTableProps {
 export function AgentsTable({
   embedded = false,
   agentsQuery,
+  isFiltered = false,
   onEdit,
   onCopy,
   onDelete,
@@ -52,7 +54,9 @@ export function AgentsTable({
     <StaticTable embedded={embedded} isEmpty={agents.length === 0}>
       <Empty>
         <div className="text-sm text-muted-foreground">
-          No agents found. Create one to get started.
+          {isFiltered
+            ? "No agents match your search."
+            : "No agents found. Create one to get started."}
         </div>
       </Empty>
 
@@ -62,7 +66,6 @@ export function AgentsTable({
           <TableHead className="min-w-40">Display Name</TableHead>
           <TableHead>Type</TableHead>
           <TableHead>Description</TableHead>
-          <TableHead>Instructions</TableHead>
           <TableHead>Tools</TableHead>
           <TableHead>Enabled</TableHead>
           <TableHead>Updated</TableHead>
@@ -71,7 +74,6 @@ export function AgentsTable({
       </TableHeader>
       <TableBody>
         {agents.map((agent) => {
-          const toolNames = agent.tools.map((value) => value.definition.name);
           const isCopyDisabled = isCopying;
           const externalAgentName =
             agent.externalAgentKind === ExternalAgentKind.ClaudeCode
@@ -105,35 +107,7 @@ export function AgentsTable({
                 </span>
               </TableCell>
               <TableCell className="max-w-xs truncate">{agent.description || "-"}</TableCell>
-              <TableCell className="max-w-xs">
-                {agent.systemPrompt ? (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="block truncate" tabIndex={0}>
-                        {agent.systemPrompt}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent
-                      side="top"
-                      className="max-h-80 max-w-[min(40rem,calc(100vw-2rem))] overflow-y-auto agw-scrollbar whitespace-pre-wrap break-words text-left"
-                    >
-                      {agent.systemPrompt}
-                    </TooltipContent>
-                  </Tooltip>
-                ) : (
-                  <span className="text-muted-foreground">-</span>
-                )}
-              </TableCell>
-              <TableCell className="max-w-xs">
-                {toolNames.length > 0 ? (
-                  <span>
-                    {toolNames.slice(0, 2).join(", ")}
-                    {toolNames.length > 2 && ` +${toolNames.length - 2} more`}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">-</span>
-                )}
-              </TableCell>
+              <TableCell>{agent.tools.length}</TableCell>
               <TableCell>
                 <Switch
                   className="cursor-pointer"

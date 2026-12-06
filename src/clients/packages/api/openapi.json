@@ -2017,6 +2017,13 @@
               "format": "int32",
               "default": 20
             }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
