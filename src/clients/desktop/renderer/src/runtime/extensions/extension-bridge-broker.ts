@@ -917,6 +917,7 @@ export class ExtensionBridgeBroker {
             "restore",
             "fetch",
             "create-branch",
+            "delete-branch",
             "merge",
             "rebase",
             "cherry-pick",

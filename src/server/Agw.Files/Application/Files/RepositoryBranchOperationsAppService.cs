@@ -35,6 +35,13 @@ public sealed class RepositoryBranchOperationsAppService
             ct
         );
 
+    public async Task<RepositoryBranchList> DeleteBranchAsync(
+        Guid projectId,
+        string repository,
+        string name,
+        CancellationToken ct
+    ) => await _operations.DeleteBranchAsync(await _resolver.ResolveAsync(projectId, ct), repository, name, ct);
+
     public async Task<RepositoryBranchUpdate> MergeAsync(
         Guid projectId,
         string repository,

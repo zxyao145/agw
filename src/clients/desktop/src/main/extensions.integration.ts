@@ -1169,7 +1169,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
     const trunkStatus = git(main, "status", "--porcelain");
     await clickInFrame(sidebar, tab("Branches"));
     await sidebarMenu("More", "Refresh");
-    await sidebarMenu("Actions for A", "Merge into A…");
+    await sidebarMenu("Actions for A", "Merge into");
     await clickInFrame(sidebar, button("From"));
     await clickInFrame(
       sidebar,

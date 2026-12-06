@@ -633,9 +633,49 @@ test("MergeDialog_LocalSource_SubmitsTargetSourceModeAndMessage", async (t) => {
 test("Sidebar_FeatureWithoutCommitsAhead_DisablesMergeIntoDefaultBranch", async (t) => {
   const { page, errors } = await openRepository(t, "sidebar-feature");
   await page.locator('[data-branch="261130-feature"]').click({ button: "right" });
-  const merge = page.getByRole("menuitem", { name: "Merge into main…" });
+  const merge = page.getByRole("menuitem", { name: "Merge into default branch", exact: true });
   assert.equal(await merge.isDisabled(), true);
   assert.equal(await merge.getAttribute("title"), "No commits ahead of main.");
+  assert.equal(await page.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_LocalBranch_UsesShortMenuLabelsAndDeletesAfterConfirmation", async (t) => {
+  const { page, errors, rpcRequests, projectId, git, answerMessageBoxes } = await openRepository(
+    t,
+    "sidebar",
+  );
+  const row = page.locator('[data-branch="A"]');
+  const deleteBranch = page.getByRole("menuitem", { name: "Delete", exact: true });
+  await row.click();
+  await page.locator('[data-branch="A"][aria-current="true"]').waitFor();
+  await row.click({ button: "right" });
+  for (const name of ["Merge into", "Rebase", "New branch"])
+    await page.getByRole("menuitem", { name, exact: true }).waitFor();
+
+  answerMessageBoxes(0);
+  await deleteBranch.click();
+  await page.getByRole("menu").waitFor({ state: "hidden" });
+  await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+  assert.equal(rpcRequests.filter(({ method }) => method === "dialog.showMessageBox").length, 1);
+  assert.equal(git("branch", "--list", "A"), "A");
+
+  await row.click({ button: "right" });
+  answerMessageBoxes(1);
+  await deleteBranch.click();
+  await row.waitFor({ state: "detached" });
+  await page.locator('[data-branch="main"][aria-current="true"]').waitFor();
+  assert.equal(git("branch", "--list", "A"), "");
+  assert.equal(git("branch", "--show-current"), "main");
+  assert.deepEqual(
+    rpcRequests.filter(({ method }) => method === "repositories.delete-branch"),
+    [
+      {
+        method: "repositories.delete-branch",
+        input: { projectId, repository: "project", name: "A" },
+      },
+    ],
+  );
   assert.deepEqual(errors, []);
 });
 
