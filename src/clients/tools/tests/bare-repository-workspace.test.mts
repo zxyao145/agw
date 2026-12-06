@@ -389,7 +389,7 @@ test(
     assertColumnsAligned(initial);
     assert.deepEqual(
       initial.head.slice(2).map((column) => column.width),
-      [170, 110, 100],
+      [170, 152, 100],
     );
     assert.equal(initial.hashTruncated, false);
 
@@ -424,6 +424,101 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test("History_DateColumn_ShowsCommitSecondsAndRemainsVisibleWhenScrolled", async (t) => {
+  const { page, errors, git } = await openRepository(t, "history");
+  git("switch", "A");
+  for (let index = 0; index < 45; index += 1)
+    git("commit", "--allow-empty", "--date=2024-01-02T03:04:05+08:00", "-m", `Date ${index}`);
+  const id = git("rev-parse", "HEAD");
+  const committedAt = git("show", "-s", "--format=%cI", id);
+  const authoredAt = git("show", "-s", "--format=%aI", id);
+  git("switch", "main");
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "bare-repository:history:columns",
+      JSON.stringify({
+        graph: 48,
+        author: 190,
+        date: 110,
+        commit: 104,
+      }),
+    ),
+  );
+  await page.reload();
+
+  const list = page.locator(".history-commit-list");
+  const row = list.locator(`[data-commit-id="${id}"]`);
+  const date = row.locator("time.history-date-column");
+  await date.waitFor();
+  const expected = await page.evaluate(
+    (value) =>
+      new Intl.DateTimeFormat("sv-SE", {
+        dateStyle: "short",
+        timeStyle: "medium",
+        hourCycle: "h23",
+      }).format(new Date(value)),
+    committedAt,
+  );
+  assert.notEqual(Date.parse(authoredAt), Date.parse(committedAt));
+  assert.equal(Date.parse((await date.getAttribute("datetime"))!), Date.parse(committedAt));
+  assert.match(expected, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/u);
+  assert.equal(await date.textContent(), expected);
+
+  const stored = await historyColumns(page);
+  assertColumnsAligned(stored);
+  assert.deepEqual(
+    [0, 2, 3, 4].map((column) => stored.head[column]!.width),
+    [48, 190, 144, 104],
+  );
+  const separator = page.getByRole("separator", { name: "Resize Date column" });
+  await separator.press("ArrowRight");
+  assert.equal(await separator.getAttribute("aria-valuenow"), "144");
+  await separator.press("ArrowLeft");
+  await separator.press("ArrowLeft");
+  assert.equal(await separator.getAttribute("aria-valuenow"), "160");
+  await separator.dblclick();
+  assert.equal(await separator.getAttribute("aria-valuenow"), "152");
+
+  await page.reload();
+  await date.waitFor();
+  assert.equal(await separator.getAttribute("aria-valuenow"), "152");
+  await page.setViewportSize({ width: 340, height: 600 });
+  const status = list.getByRole("status").filter({ hasText: "End of history" });
+  await status.waitFor();
+  const horizontal = await list.locator(".history-commit-columns").evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+    return element.scrollLeft;
+  });
+  assert.ok(horizontal > 0);
+  assertColumnsAligned(await historyColumns(page));
+  assert.equal(
+    await status.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const text = range.getBoundingClientRect();
+      return text.width > 0 && text.left >= 0 && text.right <= innerWidth;
+    }),
+    true,
+  );
+  assert.equal(
+    await date.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return (
+        element.scrollWidth === element.clientWidth && rect.left >= 0 && rect.right <= innerWidth
+      );
+    }),
+    true,
+  );
+  const virtualList = list.locator(".history-commit-virtual-list");
+  await virtualList.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  const firstCommit = list.locator(`[data-commit-id="${git("rev-list", "--max-parents=0", "A")}"]`);
+  await firstCommit.click();
+  assert.equal(await firstCommit.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(errors, []);
+});
 
 test("History_Toolbar_StaysOneRowAndTheEmptyDetailIsAPlainHint", async (t) => {
   const { page, errors } = await openRepository(t, "history");

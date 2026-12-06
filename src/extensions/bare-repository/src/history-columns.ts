@@ -13,14 +13,14 @@ export type HistoryColumnWidths = {
 export const DEFAULT_HISTORY_COLUMN_WIDTHS: HistoryColumnWidths = {
   graph: null,
   author: 170,
-  date: 110,
+  date: 152,
   commit: 100,
 };
 
 export const MIN_HISTORY_COLUMN_WIDTHS: Record<HistoryColumn, number> = {
   graph: 28,
   author: 72,
-  date: 64,
+  date: 144,
   commit: 72,
 };
 
@@ -38,7 +38,9 @@ const widthsSchema = z.object({
 
 export function readHistoryColumnWidths(): HistoryColumnWidths {
   const stored = localStorage.getItem(STORAGE_KEY);
-  return stored === null ? DEFAULT_HISTORY_COLUMN_WIDTHS : widthsSchema.parse(JSON.parse(stored));
+  if (stored === null) return DEFAULT_HISTORY_COLUMN_WIDTHS;
+  const widths = widthsSchema.parse(JSON.parse(stored));
+  return { ...widths, date: Math.max(widths.date, MIN_HISTORY_COLUMN_WIDTHS.date) };
 }
 
 export function saveHistoryColumnWidths(widths: HistoryColumnWidths): void {
