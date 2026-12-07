@@ -135,7 +135,6 @@ function ChatSettingsDialog({
         <Button
           variant="ghost"
           size="sm"
-          className="cursor-pointer"
           aria-label="Open chat settings"
           disabled={!selectedProjectId}
         >
@@ -935,7 +934,6 @@ function ChatWorkspaceLayout({
       </TabsList>
       <Button
         variant="ghost"
-        className="cursor-pointer"
         size="sm"
         onClick={handleSidebarToggle}
         title={sidebarToggleTitle}

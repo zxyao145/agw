@@ -20,6 +20,20 @@ standaloneHostTest(
     const notice = page.getByText(adjustmentNotice, { exact: true });
     const submit = dialog.getByRole("button", { name: "Create Job" });
 
+    await expect(instructions).toHaveCSS("cursor", "text");
+    await dialog.getByRole("button", { name: "Advanced", exact: true }).click();
+    const enabled = dialog.getByRole("switch");
+    const enabledLabel = dialog.getByText("Enabled", { exact: true });
+    const schedulerLabel = dialog.getByText("Allow this job to be picked up by the scheduler");
+    await expect(enabled).toHaveCSS("cursor", "pointer");
+    await expect(enabledLabel).toHaveCSS("cursor", "pointer");
+    await expect(schedulerLabel).toHaveCSS("cursor", "pointer");
+    await expect(enabled).toBeChecked();
+    await enabledLabel.click();
+    await expect(enabled).not.toBeChecked();
+    await schedulerLabel.click();
+    await expect(enabled).toBeChecked();
+
     await expect(interval).toHaveValue("00:01:00");
     await interval.fill("00:00:30");
     await instructions.focus();
@@ -173,7 +187,9 @@ async function openCreateDialogWithAgent(page: Page, origin: string) {
 
 async function selectInterval(page: Page, dialog: Locator) {
   await dialog.getByLabel("Schedule Type").click();
-  await page.getByRole("option", { name: "Interval", exact: true }).click();
+  const option = page.getByRole("option", { name: "Interval", exact: true });
+  await expect(option).toHaveCSS("cursor", "pointer");
+  await option.click();
   return dialog.getByLabel("Interval", { exact: true });
 }
 

@@ -96,7 +96,12 @@ agentflowTest.describe("Agentflow editor", () => {
       const header = dialog.locator('[data-slot="dialog-header"]');
       const name = flowNameInput(dialog);
       const menu = toolbarAction(dialog, "More options");
+      const undo = toolbarAction(dialog, "Undo");
       await expect(header).toHaveCSS("-webkit-app-region", "none");
+      await expect(menu).toHaveCSS("cursor", "pointer");
+      await expect(menu.locator("svg")).toHaveCSS("cursor", "pointer");
+      await expect(undo).toBeDisabled();
+      await expect(undo).not.toHaveCSS("cursor", "pointer");
 
       await page.evaluate(() => {
         document.documentElement.dataset.agwDesktop = "true";
@@ -108,8 +113,12 @@ agentflowTest.describe("Agentflow editor", () => {
       await expect(menu).toHaveCSS("-webkit-app-region", "no-drag");
       await name.fill("Renamed Agentflow");
       await expect(name).toHaveValue("Renamed Agentflow");
-      await menu.click();
-      await expect(page.getByRole("menuitem", { name: "Templates", exact: true })).toBeVisible();
+      await menu.focus();
+      await expect(menu).toBeFocused();
+      await menu.press("Enter");
+      const templates = page.getByRole("menuitem", { name: "Templates", exact: true });
+      await expect(templates).toBeFocused();
+      await expect(templates).toHaveCSS("cursor", "pointer");
     },
   );
 
@@ -393,7 +402,19 @@ agentflowTest.describe("Agentflow editor", () => {
       const exported = await page.getByRole("textbox", { name: "Agentflow JSON" }).inputValue();
       const nextEditor = await openEditor(page);
       await openMore(page, nextEditor, "Import");
-      await page.getByRole("textbox", { name: "Agentflow JSON" }).fill(exported);
+      const fileInput = page.getByLabel("Choose Agentflow JSON file");
+      await expect(fileInput).toHaveCSS("cursor", "pointer");
+      expect(
+        await fileInput.evaluate(
+          (input) => getComputedStyle(input, "::file-selector-button").cursor,
+        ),
+      ).toBe("pointer");
+      await fileInput.setInputFiles({
+        name: "exported.agentflow.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(exported),
+      });
+      await expect(page.getByRole("textbox", { name: "Agentflow JSON" })).toHaveValue(exported);
       await page.getByRole("button", { name: "Import definition", exact: true }).click();
       await flowNameInput(nextEditor).fill("Imported flow");
       const write = page.waitForResponse(

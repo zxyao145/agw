@@ -61,7 +61,9 @@ export function PluginInstallationDialog({
             </div>
             <div className="flex items-center justify-between rounded-lg border px-4 py-3">
               <div>
-                <Label htmlFor="installation-enabled">Integration setup enabled</Label>
+                <Label htmlFor="installation-enabled" className="cursor-pointer">
+                  Integration setup enabled
+                </Label>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Disabling it makes your configured integrations from this definition unavailable.
                 </p>
