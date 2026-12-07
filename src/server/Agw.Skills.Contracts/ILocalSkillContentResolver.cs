@@ -3,8 +3,17 @@ namespace Agw.Skills.Contracts;
 public interface ILocalSkillContentResolver
 {
     /// <summary>
-    /// <para>返回 Local Skill 当前内容目录的路径。</para>
-    /// <para>Returns the path of the local skill's current content directory.</para>
+    /// <para>获取 Local Skill 当前内容目录的使用权。</para>
+    /// <para>Acquires a lease on the Local Skill's current content directory.</para>
     /// </summary>
-    Task<string?> ResolveDirectoryAsync(Guid skillId, CancellationToken cancellationToken = default);
+    Task<ILocalSkillDirectoryLease?> AcquireDirectoryAsync(Guid skillId, CancellationToken cancellationToken = default);
+}
+
+public interface ILocalSkillDirectoryLease : IAsyncDisposable
+{
+    /// <summary>
+    /// <para>获取由此内容租用保留的目录路径。</para>
+    /// <para>Gets the directory path kept by this content lease.</para>
+    /// </summary>
+    string Path { get; }
 }

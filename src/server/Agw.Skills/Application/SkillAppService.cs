@@ -129,44 +129,66 @@ public class SkillAppService
         return new SkillDetails(skill, agentIds, IsBuiltIn(skill));
     }
 
-    public async Task<string?> ResolveLocalDirectoryAsync(Guid skillId, CancellationToken cancellationToken = default)
+    public async Task<ILocalSkillDirectoryLease?> AcquireLocalDirectoryAsync(
+        Guid skillId,
+        CancellationToken cancellationToken = default
+    )
     {
-        await using var mutation = new ApplicationLockScope(
-            await _applicationLock.AcquireAsync(SkillMutationLock.GetResourceName(skillId), cancellationToken),
-            cancellationToken
-        );
-        var ownerUserId = ResolveOwnerUserId();
-        var skill = await _dbContext
-            .Skills.AsNoTracking()
-            .SingleOrDefaultAsync(
-                item => item.Id == skillId && item.Kind == SkillKind.Local && item.CreateBy == ownerUserId,
-                mutation.Token
+        ILocalSkillDirectoryLease? contentLease = null;
+        try
+        {
+            await using var mutation = new ApplicationLockScope(
+                await _applicationLock.AcquireAsync(SkillMutationLock.GetResourceName(skillId), cancellationToken),
+                cancellationToken
             );
-        if (skill == null)
+            var ownerUserId = ResolveOwnerUserId();
+            var skill = await _dbContext
+                .Skills.AsNoTracking()
+                .SingleOrDefaultAsync(
+                    item => item.Id == skillId && item.Kind == SkillKind.Local && item.CreateBy == ownerUserId,
+                    mutation.Token
+                );
+            if (skill == null)
+            {
+                return null;
+            }
+
+            var location = GetSkillContentLocation(skill);
+            if (IsDirectContentDirectory(location.Directory))
+            {
+                SkillDirectoryReplacement.Recover(location.Directory, skill.Extra.ContentRevision);
+            }
+
+            if (!Directory.Exists(location.Directory))
+            {
+                return null;
+            }
+
+            if (Path.GetFileName(location.Directory) != skill.Name)
+            {
+                location = await NormalizeLocalDirectoryAsync(skill, location.Directory, ownerUserId, mutation.Token);
+                if (location == null)
+                {
+                    return null;
+                }
+            }
+
+            contentLease = await _contentRetirement.AcquireAsync(location, mutation.Token).ConfigureAwait(false);
+        }
+        catch
         {
-            return null;
+            if (contentLease != null)
+            {
+                await contentLease.DisposeAsync().ConfigureAwait(false);
+            }
+
+            throw;
         }
 
-        var directory = GetSkillAbsolutePath(skill);
-        if (IsDirectContentDirectory(directory))
-        {
-            SkillDirectoryReplacement.Recover(directory, skill.Extra.ContentRevision);
-        }
-
-        if (!Directory.Exists(directory))
-        {
-            return null;
-        }
-
-        if (Path.GetFileName(directory) != skill.Name)
-        {
-            return await NormalizeLocalDirectoryAsync(skill, directory, ownerUserId, mutation.Token);
-        }
-
-        return directory;
+        return contentLease;
     }
 
-    private async Task<string?> NormalizeLocalDirectoryAsync(
+    private async Task<SkillContentLocation?> NormalizeLocalDirectoryAsync(
         Skill skillSnapshot,
         string originalDirectory,
         string ownerUserId,
@@ -207,9 +229,8 @@ public class SkillAppService
             await RestoreLocalSkillAsync(skill, original, originalDirectory, backupPath: null, exception);
             throw;
         }
-        var directory = GetSkillAbsolutePath(skill);
-        await RetireDirectoryIfDifferentAsync(originalDirectory, directory).ConfigureAwait(false);
-        return directory;
+        await RetireDirectoryIfDifferentAsync(originalDirectory, GetSkillAbsolutePath(skill)).ConfigureAwait(false);
+        return GetSkillContentLocation(skill);
     }
 
     public async Task<SkillDetails> CreateAsync(
@@ -956,6 +977,8 @@ public class SkillAppService
             if (!isReferenced && !File.Exists(markerPath))
             {
                 SkillDirectoryReplacement.Recover(targetDirectory, committedRevision: null);
+                // 回收记录已移除但尚未退役的目录，保留仍有租约的文件。
+                // Retire unreferenced content while preserving files that are still leased.
                 await _contentRetirement.RetireAsync(location, cancellationToken);
             }
 

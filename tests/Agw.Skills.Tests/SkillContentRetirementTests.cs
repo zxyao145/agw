@@ -6,6 +6,7 @@ using Agw.Infrastructure.Configuration;
 using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Data.Interceptors;
 using Agw.Infrastructure.Skills;
+using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
 using Agw.Shared.Data.Abstractions;
 using Agw.Shared.Data.Entities.Skills;
@@ -20,6 +21,7 @@ using Agw.Skills.Infrastructure.Remote;
 using Medallion.Threading.Postgres;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -30,49 +32,7 @@ namespace Agw.Skills.Tests;
 public class SkillContentRetirementTests
 {
     [Fact]
-    public async Task UpdateAsync_ResolvedDirectory_DeletesOldDirectoryImmediately()
-    {
-        using var userScope = PushTestUser();
-        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
-        var created = await fixture.CreateSkillAsync();
-        var oldDirectory = Assert.IsType<string>(
-            await fixture.Service.ResolveLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
-        );
-        Assert.True(Directory.Exists(oldDirectory));
-
-        await fixture.Service.UpdateAsync(
-            created.Skill.Id,
-            "test-skill",
-            "description",
-            CreateArchive("Updated instructions"),
-            fixture.User.RequiredUserId,
-            cancellationToken: fixture.CancellationToken
-        );
-
-        Assert.False(Directory.Exists(oldDirectory));
-        Assert.False(File.Exists(oldDirectory + ".retired"));
-    }
-
-    [Fact]
-    public async Task DeleteAsync_ResolvedDirectory_DeletesDirectoryImmediately()
-    {
-        using var userScope = PushTestUser();
-        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
-        var created = await fixture.CreateSkillAsync();
-        var directory = Assert.IsType<string>(
-            await fixture.Service.ResolveLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
-        );
-        Assert.True(Directory.Exists(directory));
-
-        fixture.Context.ChangeTracker.Clear();
-        Assert.True(await fixture.Service.DeleteAsync(created.Skill.Id, fixture.CancellationToken));
-
-        Assert.False(Directory.Exists(directory));
-        Assert.False(File.Exists(directory + ".retired"));
-    }
-
-    [Fact]
-    public async Task ResolveLocalDirectoryAsync_AfterUpdate_ReturnsNewDirectory()
+    public async Task UpdateAsync_NoLease_DeletesOldDirectory()
     {
         using var userScope = PushTestUser();
         await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
@@ -88,16 +48,171 @@ public class SkillContentRetirementTests
             cancellationToken: fixture.CancellationToken
         );
 
-        var directory = Assert.IsType<string>(
-            await fixture.Service.ResolveLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
-        );
-
-        Assert.NotEqual(oldDirectory, directory);
-        Assert.True(Directory.Exists(directory));
+        Assert.False(Directory.Exists(oldDirectory));
+        Assert.False(File.Exists(oldDirectory + ".retired"));
     }
 
     [Fact]
-    public async Task SweepAsync_RetiredDirectory_DeletesDirectoryAndMarker()
+    public async Task UpdateAsync_LeaseHeld_KeepsOldDirectoryUntilReturned()
+    {
+        using var userScope = PushTestUser();
+        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
+        var created = await fixture.CreateSkillAsync();
+        var lease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
+        );
+        var oldDirectory = lease.Path;
+
+        await fixture.Service.UpdateAsync(
+            created.Skill.Id,
+            "test-skill",
+            "description",
+            CreateArchive("Updated instructions"),
+            fixture.User.RequiredUserId,
+            cancellationToken: fixture.CancellationToken
+        );
+
+        Assert.Equal(
+            "---\nname: test-skill\ndescription: description\n---\nInstructions",
+            (await File.ReadAllTextAsync(Path.Combine(oldDirectory, "SKILL.md"), fixture.CancellationToken)).Replace(
+                "\r\n",
+                "\n"
+            )
+        );
+        Assert.True(File.Exists(oldDirectory + ".retired"));
+
+        await lease.DisposeAsync();
+
+        Assert.False(Directory.Exists(oldDirectory));
+        Assert.False(File.Exists(oldDirectory + ".retired"));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_TwoLeases_LastReturnDeletes()
+    {
+        using var userScope = PushTestUser();
+        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
+        var created = await fixture.CreateSkillAsync();
+        var firstLease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
+        );
+        var secondLease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
+        );
+        var oldDirectory = firstLease.Path;
+
+        await fixture.Service.UpdateAsync(
+            created.Skill.Id,
+            "test-skill",
+            "description",
+            CreateArchive("Updated instructions"),
+            fixture.User.RequiredUserId,
+            cancellationToken: fixture.CancellationToken
+        );
+
+        await firstLease.DisposeAsync();
+        Assert.True(Directory.Exists(oldDirectory));
+        Assert.True(File.Exists(oldDirectory + ".retired"));
+
+        await secondLease.DisposeAsync();
+
+        Assert.False(Directory.Exists(oldDirectory));
+        Assert.False(File.Exists(oldDirectory + ".retired"));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_LeaseHeld_KeepsDirectoryUntilReturned()
+    {
+        using var userScope = PushTestUser();
+        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
+        var created = await fixture.CreateSkillAsync();
+        var lease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
+        );
+        var directory = lease.Path;
+
+        fixture.Context.ChangeTracker.Clear();
+        Assert.True(await fixture.Service.DeleteAsync(created.Skill.Id, fixture.CancellationToken));
+
+        Assert.True(Directory.Exists(directory));
+        Assert.True(File.Exists(directory + ".retired"));
+
+        await lease.DisposeAsync();
+
+        Assert.False(Directory.Exists(directory));
+        Assert.False(File.Exists(directory + ".retired"));
+    }
+
+    [Fact]
+    public async Task AcquireLocalDirectoryAsync_AfterUpdate_ReturnsNewDirectory()
+    {
+        using var userScope = PushTestUser();
+        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
+        var created = await fixture.CreateSkillAsync();
+        var oldDirectory = Path.Combine(fixture.Paths.Root, created.Skill.ContentPath);
+
+        await fixture.Service.UpdateAsync(
+            created.Skill.Id,
+            "test-skill",
+            "description",
+            CreateArchive("Updated instructions"),
+            fixture.User.RequiredUserId,
+            cancellationToken: fixture.CancellationToken
+        );
+
+        await using var lease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
+        );
+
+        Assert.NotEqual(oldDirectory, lease.Path);
+        Assert.True(Directory.Exists(lease.Path));
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    public async Task RetireAsync_LeaseInAnotherHost_RespectsConfiguredLock(
+        bool? readerUsesDistributedContentLock,
+        bool? writerUsesDistributedContentLock,
+        bool retainsDirectory
+    )
+    {
+        using var userScope = PushTestUser();
+        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
+        var created = await fixture.CreateSkillAsync();
+        var contentPath = created.Skill.ContentPath;
+        var location = new SkillContentLocation(contentPath, Path.Combine(fixture.Paths.Root, contentPath));
+        var marker = location.Directory + ".retired";
+        var applicationLock = new InMemoryApplicationLock();
+        await using var readerHost = CreateContentHost(
+            fixture.Paths,
+            applicationLock,
+            readerUsesDistributedContentLock
+        );
+        await using var writerHost = CreateContentHost(
+            fixture.Paths,
+            applicationLock,
+            writerUsesDistributedContentLock
+        );
+        var reader = readerHost.GetRequiredService<ISkillContentRetirement>();
+        var writer = writerHost.GetRequiredService<ISkillContentRetirement>();
+
+        await using (await reader.AcquireAsync(location, fixture.CancellationToken))
+        {
+            await writer.RetireAsync(location, fixture.CancellationToken);
+
+            Assert.Equal(retainsDirectory, Directory.Exists(location.Directory));
+            Assert.Equal(retainsDirectory, File.Exists(marker));
+        }
+
+        Assert.False(Directory.Exists(location.Directory));
+        Assert.False(File.Exists(marker));
+    }
+
+    [Fact]
+    public async Task SweepAsync_RetiredWithoutLease_DeletesDirectoryAndMarker()
     {
         using var userScope = PushTestUser();
         await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
@@ -226,6 +341,29 @@ public class SkillContentRetirementTests
     }
 
     [Fact]
+    public async Task SweepAsync_RetiredWithLease_KeepsDirectory()
+    {
+        using var userScope = PushTestUser();
+        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
+        var created = await fixture.CreateSkillAsync();
+        var lease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
+        );
+        var marker = lease.Path + ".retired";
+        await File.WriteAllTextAsync(marker, string.Empty, fixture.CancellationToken);
+
+        await fixture.ContentRetirement.SweepAsync(fixture.CancellationToken);
+
+        Assert.True(Directory.Exists(lease.Path));
+        Assert.True(File.Exists(marker));
+
+        await lease.DisposeAsync();
+
+        Assert.False(Directory.Exists(lease.Path));
+        Assert.False(File.Exists(marker));
+    }
+
+    [Fact]
     public async Task RetireAsync_LegacyContentPath_KeepsSkillsRoot()
     {
         using var userScope = PushTestUser();
@@ -281,6 +419,25 @@ public class SkillContentRetirementTests
                 new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "skill-content-retirement-test")], "Test")
             )
         );
+
+    private static ServiceProvider CreateContentHost(
+        AgwDataPaths paths,
+        IApplicationLock applicationLock,
+        bool? rollingUpdateDistributedLock
+    )
+    {
+        var configuration = new ConfigurationManager();
+        if (rollingUpdateDistributedLock.HasValue)
+        {
+            configuration["Skill:RollingUpdateDistributedLock"] = rollingUpdateDistributedLock.Value.ToString();
+        }
+        return new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(paths)
+            .AddSingleton(applicationLock)
+            .AddSkills(configuration)
+            .BuildServiceProvider();
+    }
 
     private static async Task<SkillContentFixture> CreateFixtureAsync(CancellationToken cancellationToken)
     {

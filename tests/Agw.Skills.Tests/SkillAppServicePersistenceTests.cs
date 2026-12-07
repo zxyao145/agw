@@ -44,7 +44,7 @@ public class SkillAppServicePersistenceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ResolveDirectoryAsync_LegacyLayout_PreservesResourcesAndLoadsSkill(bool versioned)
+    public async Task AcquireDirectoryAsync_LegacyLayout_PreservesResourcesAndLoadsSkill(bool versioned)
     {
         var token = TestContext.Current.CancellationToken;
         using var userScope = UserInfoUtil.Push(
@@ -86,14 +86,24 @@ public class SkillAppServicePersistenceTests
             using var services = CreateProductionServiceProvider();
             var service = CreateProductionSkillService(context, paths, new UserInfoService(), services);
             ILocalSkillContentResolver resolver = new LocalSkillContentFacade(service);
-            var resolved = Assert.IsType<string>(await resolver.ResolveDirectoryAsync(skillId, token));
+            var lease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+                await resolver.AcquireDirectoryAsync(skillId, token)
+            );
+            var resolved = lease.Path;
 
             Assert.Equal(
                 "Reference content",
                 await File.ReadAllTextAsync(Path.Combine(resolved, "reference.md"), token)
             );
             Assert.False(Directory.Exists(directory));
-            Assert.Equal(resolved, await resolver.ResolveDirectoryAsync(skillId, token));
+            await using (
+                var repeatedLease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+                    await resolver.AcquireDirectoryAsync(skillId, token)
+                )
+            )
+            {
+                Assert.Equal(resolved, repeatedLease.Path);
+            }
             using var source = new AgentFileSkillsSource(resolved);
             using var client = new OpenAI.Chat.ChatClient("test-model", "test-key").AsIChatClient();
             var skills = await source.GetSkillsAsync(
@@ -104,6 +114,7 @@ public class SkillAppServicePersistenceTests
             context.ChangeTracker.Clear();
             Assert.Equal(resolved, Path.Combine(root, (await context.Skills.SingleAsync(token)).ContentPath));
             context.ChangeTracker.Clear();
+            await lease.DisposeAsync();
             Assert.True(await service.DeleteAsync(skillId, token));
             Assert.Empty(Directory.EnumerateDirectories(paths.SkillsDirectory));
         }
@@ -114,7 +125,7 @@ public class SkillAppServicePersistenceTests
     }
 
     [Fact]
-    public async Task ResolveDirectoryAsync_LongLivedContextAfterLegacyMigrationAndArchiveUpdate_UsesCurrentPath()
+    public async Task AcquireDirectoryAsync_LongLivedContextAfterLegacyMigrationAndArchiveUpdate_UsesCurrentPath()
     {
         var token = TestContext.Current.CancellationToken;
         using var userScope = UserInfoUtil.Push(
@@ -165,9 +176,13 @@ public class SkillAppServicePersistenceTests
             var resolverService = CreateProductionSkillService(resolverContext, paths, user, services);
             var updateService = CreateProductionSkillService(updateContext, paths, user, services);
             ILocalSkillContentResolver resolver = new LocalSkillContentFacade(resolverService);
-            var migratedPath = Assert.IsType<string>(await resolver.ResolveDirectoryAsync(skillId, token));
+            var migrationLease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+                await resolver.AcquireDirectoryAsync(skillId, token)
+            );
+            var migratedPath = migrationLease.Path;
             Assert.NotEqual(oldDirectory, migratedPath);
             Assert.False(Directory.Exists(oldDirectory));
+            await migrationLease.DisposeAsync();
 
             var updated = Assert.IsType<SkillDetails>(
                 await updateService.UpdateAsync(
@@ -181,7 +196,10 @@ public class SkillAppServicePersistenceTests
             );
             Assert.False(Directory.Exists(migratedPath));
 
-            var resolvedPath = Assert.IsType<string>(await resolver.ResolveDirectoryAsync(skillId, token));
+            await using var currentLease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+                await resolver.AcquireDirectoryAsync(skillId, token)
+            );
+            var resolvedPath = currentLease.Path;
 
             Assert.Equal(Path.Combine(paths.Root, updated.Skill.ContentPath), resolvedPath);
             Assert.True(Directory.Exists(resolvedPath));
@@ -197,7 +215,7 @@ public class SkillAppServicePersistenceTests
     }
 
     [Fact]
-    public async Task ResolveDirectoryAsync_LegacyMigrationDatabaseFailure_PreservesOriginalDirectoryAndMetadata()
+    public async Task AcquireDirectoryAsync_LegacyMigrationDatabaseFailure_PreservesOriginalDirectoryAndMetadata()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var userScope = UserInfoUtil.Push(
@@ -252,7 +270,7 @@ public class SkillAppServicePersistenceTests
             ILocalSkillContentResolver resolver = new LocalSkillContentFacade(service);
 
             await Assert.ThrowsAsync<DbUpdateException>(() =>
-                resolver.ResolveDirectoryAsync(skillId, cancellationToken)
+                resolver.AcquireDirectoryAsync(skillId, cancellationToken)
             );
 
             context.ChangeTracker.Clear();
@@ -279,7 +297,7 @@ public class SkillAppServicePersistenceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ResolveDirectoryAsync_MissingContentDirectory_ReturnsNull(bool legacyLayout)
+    public async Task AcquireDirectoryAsync_MissingContentDirectory_ReturnsNull(bool legacyLayout)
     {
         var token = TestContext.Current.CancellationToken;
         using var userScope = UserInfoUtil.Push(
@@ -318,7 +336,7 @@ public class SkillAppServicePersistenceTests
             var service = CreateProductionSkillService(context, paths, user, services);
             ILocalSkillContentResolver resolver = new LocalSkillContentFacade(service);
 
-            Assert.Null(await resolver.ResolveDirectoryAsync(skillId, token));
+            Assert.Null(await resolver.AcquireDirectoryAsync(skillId, token));
         }
         finally
         {
@@ -1174,7 +1192,7 @@ public class SkillAppServicePersistenceTests
     }
 
     [Fact]
-    public async Task ResolveDirectoryAsync_ConcurrentDelete_ReturnsNullAfterDeleteGetsMutationLock()
+    public async Task AcquireDirectoryAsync_ConcurrentDelete_ReturnsNullAfterDeleteGetsMutationLock()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var userScope = UserInfoUtil.Push(
@@ -1228,7 +1246,7 @@ public class SkillAppServicePersistenceTests
             var resolveService = CreateProductionSkillService(resolveContext, paths, user, services);
             ILocalSkillContentResolver resolver = new LocalSkillContentFacade(resolveService);
             Task<bool> deleteTask;
-            Task<string?> resolveTask;
+            Task<ILocalSkillDirectoryLease?> resolveTask;
             bool deleteWasBlocked;
             bool resolveWasBlocked;
 
@@ -1241,7 +1259,7 @@ public class SkillAppServicePersistenceTests
             {
                 deleteTask = deleteService.DeleteAsync(skillId, cancellationToken);
                 await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
-                resolveTask = resolver.ResolveDirectoryAsync(skillId, cancellationToken);
+                resolveTask = resolver.AcquireDirectoryAsync(skillId, cancellationToken);
                 await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
                 deleteWasBlocked = !deleteTask.IsCompleted;
                 resolveWasBlocked = !resolveTask.IsCompleted;
@@ -1490,8 +1508,8 @@ public class SkillAppServicePersistenceTests
         var directory = Path.Combine(fixture.Paths.Root, contentPath);
         var oldResource = Path.Combine(directory, "old-resource.txt");
         await File.WriteAllTextAsync(oldResource, "old resource", fixture.CancellationToken);
-        var resolvedPath = Assert.IsType<string>(
-            await fixture.Service.ResolveLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
+        await using var lease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
         );
 
         var updated = await fixture.Service.UpdateAsync(
@@ -1509,7 +1527,7 @@ public class SkillAppServicePersistenceTests
         Assert.False(File.Exists(oldResource));
         Assert.Contains(
             "Updated instructions",
-            await File.ReadAllTextAsync(Path.Combine(resolvedPath, "SKILL.md"), fixture.CancellationToken)
+            await File.ReadAllTextAsync(Path.Combine(lease.Path, "SKILL.md"), fixture.CancellationToken)
         );
         Assert.Equal(directory, Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(directory)!)));
     }
@@ -1535,13 +1553,13 @@ public class SkillAppServicePersistenceTests
         Assert.NotEqual(first.Skill.ContentPath, second.Skill.ContentPath);
         Assert.True(File.Exists(Path.Combine(fixture.Paths.Root, first.Skill.ContentPath, "SKILL.md")));
         Assert.True(File.Exists(Path.Combine(fixture.Paths.Root, second.Skill.ContentPath, "SKILL.md")));
-        Assert.Null(await fixture.Service.ResolveLocalDirectoryAsync(first.Skill.Id, fixture.CancellationToken));
+        Assert.Null(await fixture.Service.AcquireLocalDirectoryAsync(first.Skill.Id, fixture.CancellationToken));
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CreateAsync_DirectModeDeletedName_ReusesDirectory(bool deleteThrowsAfterCommit)
+    public async Task CreateAsync_DirectModeDeletedNameWithLease_UsesPathAfterRetirement(bool deleteThrowsAfterCommit)
     {
         using var userScope = PushSkillExtraTestUser();
         var postSaveFailure = new ThrowAfterSaveInterceptor();
@@ -1553,8 +1571,8 @@ public class SkillAppServicePersistenceTests
         );
         var previous = await CreateLocalSkillAsync(fixture);
         var previousPath = previous.Skill.ContentPath;
-        var previousDirectory = Assert.IsType<string>(
-            await fixture.Service.ResolveLocalDirectoryAsync(previous.Skill.Id, fixture.CancellationToken)
+        await using var lease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(previous.Skill.Id, fixture.CancellationToken)
         );
         fixture.Context.ChangeTracker.Clear();
         if (deleteThrowsAfterCommit)
@@ -1569,13 +1587,17 @@ public class SkillAppServicePersistenceTests
         else
         {
             Assert.True(await fixture.Service.DeleteAsync(previous.Skill.Id, fixture.CancellationToken));
-            Assert.False(Directory.Exists(previousDirectory));
         }
 
+        var exception = await Assert.ThrowsAsync<AgwException>(() => CreateLocalSkillAsync(fixture));
+        Assert.Equal(ErrorCodes.SkillAlreadyExists.Code, exception.Code);
+        Assert.True(Directory.Exists(lease.Path));
+
+        await lease.DisposeAsync();
         var recreated = await CreateLocalSkillAsync(fixture);
         Assert.Equal(previousPath, recreated.Skill.ContentPath);
         Assert.NotEqual(previous.Skill.Id, recreated.Skill.Id);
-        Assert.True(File.Exists(Path.Combine(previousDirectory, "SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(lease.Path, "SKILL.md")));
     }
 
     [Theory]
@@ -1592,10 +1614,10 @@ public class SkillAppServicePersistenceTests
         var created = await CreateLocalSkillAsync(fixture);
         using var alternateServices = CreateProductionServiceProvider(!initiallyRolling);
         var service = CreateProductionSkillService(fixture.Context, fixture.Paths, fixture.User, alternateServices);
-        var previousDirectory = Assert.IsType<string>(
-            await service.ResolveLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
+        await using var previousLease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
         );
-        Assert.Equal(Path.Combine(fixture.Paths.Root, created.Skill.ContentPath), previousDirectory);
+        Assert.Equal(Path.Combine(fixture.Paths.Root, created.Skill.ContentPath), previousLease.Path);
 
         var updated = await service.UpdateAsync(
             created.Skill.Id,
@@ -1613,7 +1635,7 @@ public class SkillAppServicePersistenceTests
         var versionedPath = initiallyRolling ? created.Skill.ContentPath : newPath;
         var version = versionedPath["skills/test-skill-".Length..^"/test-skill".Length];
         Assert.Equal(7, Guid.ParseExact(version, "N").Version);
-        Assert.False(Directory.Exists(previousDirectory));
+        Assert.True(Directory.Exists(previousLease.Path));
         Assert.Contains(
             "Updated instructions",
             await File.ReadAllTextAsync(
@@ -1621,6 +1643,9 @@ public class SkillAppServicePersistenceTests
                 fixture.CancellationToken
             )
         );
+
+        await previousLease.DisposeAsync();
+        Assert.False(Directory.Exists(previousLease.Path));
     }
 
     [Theory]
@@ -1684,7 +1709,7 @@ public class SkillAppServicePersistenceTests
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task ResolveLocalDirectoryAsync_InterruptedDirectUpdate_RecoversCommittedFiles(
+    public async Task AcquireLocalDirectoryAsync_InterruptedDirectUpdate_RecoversCommittedFiles(
         bool committed,
         bool replacementPublished
     )
@@ -1715,12 +1740,11 @@ public class SkillAppServicePersistenceTests
             await fixture.Context.SaveChangesAsync(fixture.CancellationToken);
         }
 
-        var resolvedPath = await fixture.Service.ResolveLocalDirectoryAsync(
-            created.Skill.Id,
-            fixture.CancellationToken
+        await using var lease = Assert.IsAssignableFrom<ILocalSkillDirectoryLease>(
+            await fixture.Service.AcquireLocalDirectoryAsync(created.Skill.Id, fixture.CancellationToken)
         );
 
-        Assert.Equal(directory, resolvedPath);
+        Assert.Equal(directory, lease.Path);
         Assert.Equal(
             committed ? replacement : original,
             await File.ReadAllTextAsync(markdown, fixture.CancellationToken)

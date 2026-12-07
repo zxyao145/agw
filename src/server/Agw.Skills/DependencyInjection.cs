@@ -1,3 +1,6 @@
+using Agw.Shared.Contracts.Coordination;
+using Agw.Shared.Coordination;
+using Agw.Shared.Runtime;
 using Agw.Skills.Application;
 using Agw.Skills.Application.Content;
 using Agw.Skills.Application.Facades;
@@ -12,6 +15,8 @@ using Agw.Skills.Infrastructure.Content;
 using Agw.Skills.Infrastructure.Remote;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Agw.Skills;
 
@@ -27,7 +32,16 @@ public static class DependencyInjection
         services.AddScoped<ISkillReferenceFacade, SkillReferenceFacade>();
         services.AddSingleton<IRemoteSkillClient, RemoteSkillHttpClient>();
         services.AddSingleton<IRemoteSkillContentResolver, RemoteSkillContentResolver>();
-        services.AddSingleton<ISkillContentRetirement, SkillContentRetirement>();
+        services.AddSingleton<ISkillContentRetirement>(provider =>
+        {
+            var options = provider.GetRequiredService<IOptions<SkillOptions>>().Value;
+            return new SkillContentRetirement(
+                provider.GetRequiredService<AgwDataPaths>(),
+                provider.GetRequiredService<IApplicationLock>(),
+                provider.GetRequiredService<ILogger<SkillContentRetirement>>(),
+                options.RollingUpdateDistributedLock ? null : new InMemoryApplicationLock()
+            );
+        });
         services.AddHostedService<SkillContentSweepService>();
         services.AddHttpClient(
             RemoteSkillHttpClient.HttpClientName,
