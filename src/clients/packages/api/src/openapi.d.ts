@@ -8848,6 +8848,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/files/repositories/remove-worktree": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["RemoveWorktreeRequest"];
+          "text/json": components["schemas"]["RemoveWorktreeRequest"];
+          "application/*+json": components["schemas"]["RemoveWorktreeRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -12505,6 +12581,13 @@ export interface components {
       behind?: null | number;
       /** @description 读取失败的原因；非空时其他状态字段不可信。Why reading failed; other status fields are unreliable when set. */
       error?: null | string;
+    };
+    RemoveWorktreeRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      /** @description 相对项目根目录的 worktree 路径。The project-relative worktree path. */
+      checkout: string;
     };
   };
   responses: never;

@@ -199,6 +199,8 @@ export interface RepositoryWorkspaceApi {
     /** 丢弃 worktrees 中未提交的改动。Discard uncommitted changes in the worktrees. */
     discardChanges?: boolean;
   }): Promise<RepositoryWorkspaceState>;
+  /** 移除指定的 worktree，保留分支。Removes the specified worktree and keeps its branch. */
+  removeWorktree(input: RepositoryInput & { checkout: string }): Promise<RepositoryWorkspaceState>;
   switchBranch(input: {
     projectId: string;
     feature: string;

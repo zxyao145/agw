@@ -1363,6 +1363,26 @@ test("Sidebar_BranchActionsInNarrowView_StaysInsideTheView", async (t) => {
   assert.deepEqual(errors, []);
 });
 
+test("Sidebar_LinkedWorktreeOutsideFeatureDirectory_RemovesWorktreeAndKeepsBranch", async (t) => {
+  const { page, errors, git, workspace, answerMessageBoxes } = await openRepository(t, "sidebar");
+  const checkout = ".worktree/alternate";
+  git("worktree", "add", resolve(workspace, checkout), "A");
+  await page.reload();
+  const worktree = page.getByRole("region", { name: "Worktrees" }).locator('[data-branch="A"]');
+  await worktree.click({ button: "right" });
+  answerMessageBoxes(1);
+  await page.getByRole("menuitem", { name: "Remove worktree…" }).click();
+
+  await worktree.waitFor({ state: "detached" });
+  await page
+    .getByRole("region", { name: "Local", exact: true })
+    .locator('[data-branch="A"]')
+    .waitFor();
+  assert.equal(git("branch", "--list", "A"), "A");
+  assert.doesNotMatch(git("worktree", "list", "--porcelain"), /\.worktree\/alternate/u);
+  assert.deepEqual(errors, []);
+});
+
 test("Sidebar_DetachedFeatureWorktree_DeletesTheFeatureAfterConfirmation", async (t) => {
   const { page, errors, rpcRequests, projectId, git, answerMessageBoxes } = await openRepository(
     t,

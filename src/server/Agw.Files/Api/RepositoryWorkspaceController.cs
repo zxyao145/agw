@@ -93,6 +93,13 @@ public sealed class RepositoryWorkspaceController : ControllerBase
     ) =>
         ApiResult.Ok(await _service.DeleteFeatureAsync(request.ProjectId, request.Feature, request.DiscardChanges, ct));
 
+    [HttpPost("remove-worktree")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RemoveWorktreeAsync(
+        [FromBody] RemoveWorktreeRequest request,
+        CancellationToken ct
+    ) => ApiResult.Ok(await _service.RemoveWorktreeAsync(request.ProjectId, request.Repository, request.Checkout, ct));
+
     [HttpPost("switch")]
     [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]
     public async Task<IActionResult> SwitchAsync(

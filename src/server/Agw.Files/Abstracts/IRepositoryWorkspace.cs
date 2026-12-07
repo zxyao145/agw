@@ -110,6 +110,8 @@ public interface IRepositoryWorkspace
     /// </summary>
     Task DeleteFeatureAsync(string root, string feature, CancellationToken ct, bool discardChanges = false);
 
+    Task RemoveWorktreeAsync(string root, string repository, string checkout, CancellationToken ct);
+
     Task SwitchBranchAsync(
         string root,
         string feature,

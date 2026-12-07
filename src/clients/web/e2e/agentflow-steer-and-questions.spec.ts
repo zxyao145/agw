@@ -32,7 +32,7 @@ agentflowTest(
   "Chat saves node mode and permission choices before the first turn",
   async ({ page, standaloneHost, requestToken }) => {
     const { origin, root } = standaloneHost;
-    const project = await readApiResult<{ id: string }>(
+    const project = await readApiResult<{ id: string; name: string }>(
       await page.request.post(`${origin}/api/projects`, {
         headers: { "X-CSRF-TOKEN": requestToken },
         data: { name: "Node settings project", workspace: root },
@@ -81,6 +81,7 @@ agentflowTest(
         expect.objectContaining({ id: flow.id, name: "Node settings flow" }),
       ]),
     );
+    await expect(page.getByRole("combobox", { name: "Select project" })).toHaveText(project.name);
     const target = page.getByRole("combobox", { name: "Select target" });
     await target.click();
     const flowOption = page.getByRole("option", { name: "Node settings flow", exact: true });

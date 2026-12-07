@@ -771,12 +771,48 @@ function RepositorySidebar({
     }
   }
 
+  async function removeWorktree(repository: string, checkout: string) {
+    try {
+      const decision = await api.dialog.showMessageBox({
+        type: "warning",
+        message: `Remove worktree ${checkout}?`,
+        detail:
+          "This removes the worktree directory. Local branches are kept. Commit or stash any changes before removing it.",
+        buttons: ["Cancel", "Remove worktree"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (decision !== 1 || !active.current) return;
+      await runWorkspace(
+        () => api.repositories.removeWorktree({ projectId: project.id, repository, checkout }),
+        `Removed worktree ${checkout}.`,
+        [repository],
+      );
+    } catch (caught) {
+      if (active.current) setError(errorMessage(caught));
+    }
+  }
+
   function actionsFor(row: BranchRowData): BranchAction[] {
     if (!repo || !branchList) return [];
+    const checkout = row.location;
+    const removeAction: BranchAction[] =
+      row.kind === "worktree" && checkout && checkout !== repo.path
+        ? [
+            {
+              label: "Remove worktree…",
+              icon: <Trash2 size={14} />,
+              disabled: busy,
+              destructive: true,
+              run: () => void removeWorktree(repo.name, checkout),
+            },
+          ]
+        : [];
     if (row.detached) {
-      if (!row.feature) return [];
+      if (!row.feature) return removeAction;
       const feature = state!.features.find((item) => item.name === row.feature)!;
       return [
+        ...removeAction,
         {
           label: "Delete feature…",
           icon: <Trash2 size={14} />,
@@ -888,6 +924,7 @@ function RepositorySidebar({
         run: () => void deleteBranch(row),
       });
     }
+    actions.push(...removeAction);
     return actions;
   }
 
