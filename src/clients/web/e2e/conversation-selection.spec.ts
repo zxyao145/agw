@@ -10,6 +10,92 @@ import { readApiResult, standaloneHostTest as test } from "./standalone-host";
 type ProjectConversation = { conversationId: string; title: string };
 type ConversationPage = { items: ProjectConversation[]; total: number };
 
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`current and range-selected conversations share the highlight in ${colorScheme} mode`, async ({
+    page,
+    standaloneHost,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    const { projectId } = await createConversationFixture(page, standaloneHost, [
+      "Highlight conversation one",
+      "Highlight conversation two",
+      "Highlight conversation three",
+      "Highlight conversation four",
+    ]);
+    await proxyExecutionHub(page, standaloneHost.origin);
+    const { items } = await getConversations(page, standaloneHost.origin, projectId);
+    expect(items).toHaveLength(4);
+    const [outside, endpoint, , anchor] = items;
+    const outsideButton = conversationButton(page, outside!.title);
+    const endpointButton = conversationButton(page, endpoint!.title);
+    const anchorButton = conversationButton(page, anchor!.title);
+    const rangeButtons = items
+      .slice(1)
+      .map((conversation) => conversationButton(page, conversation.title));
+    const transparent = "rgba(0, 0, 0, 0)";
+
+    await page.goto(`/chat/?projectId=${projectId}`);
+    await expect(page.locator(`html.${colorScheme}`)).toBeVisible();
+    const heading = page.getByRole("heading", { name: "Conversations", exact: true });
+    await anchorButton.click();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("conversationId"))
+      .toBe(anchor!.conversationId);
+    await expect(anchorButton).toHaveAttribute("aria-current", "true");
+    await heading.hover();
+    const activeBackground = await anchorButton.locator("..").evaluate(async (element) => {
+      await Promise.all(element.getAnimations().map((animation) => animation.finished));
+      return getComputedStyle(element).backgroundColor;
+    });
+    expect(activeBackground).not.toBe(transparent);
+    const currentUrl = page.url();
+
+    async function expectHighlightedRange() {
+      await expect(selectionStatus(page)).toHaveText("3 conversations selected");
+      await expect(page).toHaveURL(currentUrl);
+      await expect(anchorButton).toHaveAttribute("aria-current", "true");
+      for (const button of rangeButtons) {
+        await expect(button).toHaveAccessibleDescription("Selected");
+        await expect(button.locator("svg.lucide-check")).toBeVisible();
+        const row = button.locator("..");
+        await expect(row).toHaveCSS("background-color", activeBackground);
+        await expect(row).toHaveCSS("box-shadow", "none");
+        await expect(row).toHaveCSS("border-width", "0px");
+      }
+      await expect(outsideButton).toHaveAccessibleDescription("");
+      await expect(outsideButton.locator("..")).toHaveCSS("background-color", transparent);
+    }
+
+    await endpointButton.click({ modifiers: ["Shift"] });
+    await heading.hover();
+    await expectHighlightedRange();
+
+    await anchorButton.click();
+    await expect(selectionStatus(page)).toHaveText("0 conversations selected");
+    await heading.hover();
+    await endpointButton.press("Shift+Enter");
+    await expectHighlightedRange();
+    await expect(endpointButton).toBeFocused();
+    await expect(endpointButton).toHaveCSS("outline-style", "solid");
+    await expect(endpointButton).toHaveCSS("outline-width", "2px");
+
+    await outsideButton.click();
+    await heading.hover();
+    await expect(selectionStatus(page)).toHaveText("0 conversations selected");
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("conversationId"))
+      .toBe(outside!.conversationId);
+    await expect(outsideButton).toHaveAttribute("aria-current", "true");
+    await expect(outsideButton.locator("..")).toHaveCSS("background-color", activeBackground);
+    for (const button of rangeButtons) {
+      await expect(button).toHaveAccessibleDescription("");
+      await expect(button.locator("..")).toHaveCSS("background-color", transparent);
+    }
+  });
+}
+
 test("conversation ranges keep the current route and delete only selected conversations", async ({
   page,
   standaloneHost,
