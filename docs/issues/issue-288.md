@@ -2,6 +2,7 @@
 
 - Issue: [zxyao145/agw#288](https://github.com/zxyao145/agw/issues/288)
 - Design baseline: `main` at `5a36b3a986bb68e3d262c81fd345dfd610c37b85`
+- Status: [PR #292](https://github.com/zxyao145/agw/pull/292) implemented the shared fix below. The [follow-up plan](#follow-up-markdown-task-checkbox-label) is the remaining work identified on current `main`.
 - Scope: AGW's Web and Electron Desktop interfaces, including shared DOM components. Check first-party embedded views separately because they do not inherit the host stylesheet. Expo native, the public Hugo sites, and third-party widget internals are outside this change.
 
 ## Expected behavior
@@ -19,3 +20,19 @@ An enabled control that performs an action or navigates shows `cursor: pointer` 
 - Extend Web Playwright coverage using the existing [Agentflow editor](../../src/clients/web/e2e/agentflow-editor.spec.ts) and [Jobs interval](../../src/clients/web/e2e/jobs-interval.spec.ts) fixtures. Assert computed cursor values (`toHaveCSS("cursor", "pointer")`) on an enabled button, a portaled menu item, a schedule option, and the Enabled switch and its label. Use the editor's initial disabled Undo button as a negative assertion and verify the Jobs instructions input retains a text cursor. Click the toggle label and use the keyboard on a representative control to verify activation and focus still work. Keep existing viewport constraints and test fixtures.
 - In Web and Electron, check a real navigation link, a checkbox and its label, a normal and a disabled menu item, and an icon-only button. In Electron, also check a Project picker row, an editor text area, and a chat split resize handle. The checkbox in the uninstall dialog can be exercised and the dialog cancelled without uninstalling anything. Verify the cursor over both an icon/text child and the surrounding hit area; for disabled items that already have `pointer-events: none`, also verify what the user sees over the visible row, not just its computed style. In any modified embedded view, smoke-test the changed controls and the view's drag/resize behavior.
 - From the repository root, run `dotnet build src/server/Agw.Standalone.Host` for the existing Web e2e fixtures. From `src`, install Chromium with `pnpm --filter @agw/web exec playwright install chromium` if needed, then run `pnpm --filter @agw/web test:e2e agentflow-editor.spec.ts jobs-interval.spec.ts` and `pnpm --filter @agw/components lint`. For the Desktop smoke check, use `pnpm dev:desktop` from `src`.
+
+## Follow-up: Markdown task checkbox label
+
+**Baseline:** `main` at `d6dfa117fd20df7ed741439f780056845f323500` contains PR #292 (merge `ddd55f62`). GitHub reports that PR's Web browser suites and Desktop tests passed. The issue is still open. Keep the merged defaults and tests; do not reimplement the shared fix.
+
+**Remaining gap found in source review:** In Electron's Markdown **Mixed** editor, [`ListItemView`](../../src/extensions/markdown/src/editor/list-item-view.ts) wraps each editable task checkbox in `label.task-checkbox`. The label is line-height tall and its entire box activates the checkbox, but [`edit.css`](../../src/extensions/markdown/src/editor/edit.css) sets `cursor: pointer` only on the smaller `input`. The label area above or below the input is clickable without the pointer. This view loads its own stylesheet in [`editor/main.tsx`](../../src/extensions/markdown/src/editor/main.tsx), so changing the host tokens will not fix it. The separate [Preview renderer](../../src/extensions/markdown/src/preview/markdown-pipeline.ts) deliberately disables task checkboxes.
+
+### Implementation
+
+- In `src/extensions/markdown/src/editor/edit.css`, leave the existing sizing and accent-color rules alone. Move the cursor declaration into a rule for `.edit-content .task-checkbox:has(> input:enabled)` and `.edit-content .task-checkbox > input:enabled`. This covers the label and checkbox without giving disabled controls or adjacent editable text a pointer. Leave `ListItemView`, click and focus handling, and Preview unchanged.
+- Extend `textEditorMarkdown()` in [`extensions.integration.ts`](../../src/clients/desktop/src/main/extensions.integration.ts). It already opens `notes/edit.md` and verifies that toggling `open task` saves exactly one `[x]` change. Before its existing click, use `evalFrame` to assert that `getComputedStyle(...).cursor` is `pointer` on both the task label and its input. The label assertion should fail before the CSS change. In the existing Preview check, assert that the checkbox is disabled and does not compute to `pointer`.
+
+### Verification and acceptance
+
+- In a disposable project, open a copy of [the task-list fixture](../../src/extensions/markdown/test-inputs/tasks.md) in Desktop **Mixed**. Hover the checkbox and the strip of its label just above or below it; both must show the pointer. Clicking the strip must toggle the checkbox once. Adjacent task text must remain selectable and must not show the pointer. In **Preview**, the same task checkbox must stay disabled, with no pointer.
+- From `src`, run `pnpm --filter @agw/extension-markdown build` and `pnpm --filter @agw/extension-markdown test`. Run `pnpm --filter @agw/desktop test:extensions` only after getting explicit confirmation, as required by `AGENTS.md` before each run. No local browser run was performed when preparing this plan.
