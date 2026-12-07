@@ -18,6 +18,48 @@ function toolbarAction(dialog: Locator, name: string) {
   return dialog.getByRole("button", { name, exact: true });
 }
 
+function canvasPicker(page: Page) {
+  return page.locator('[data-slot="popover-content"]').filter({
+    has: page.getByRole("textbox", { name: "Search nodes", exact: true }),
+  });
+}
+
+async function clickEmptyPane(dialog: Locator, button: "left" | "right" = "left") {
+  const pane = dialog.locator(".react-flow__pane");
+  const position = await pane.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const fractions = [0.1, 0.3, 0.5, 0.7, 0.9];
+    const points = fractions.flatMap((row) =>
+      fractions.map((column) => ({ x: width * column, y: height * row })),
+    );
+    return points.find(({ x, y }) => document.elementFromPoint(left + x, top + y) === element);
+  });
+  expect(position, "An unobstructed canvas position").toBeDefined();
+  await pane.click({ position: position!, button });
+}
+
+async function expectCleanCanvas(dialog: Locator, nodes: number, edges: number) {
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".react-flow__node")).toHaveCount(nodes);
+  await expect(dialog.locator(".react-flow__edge")).toHaveCount(edges);
+  await expect(dialog.getByText("Unsaved changes", { exact: true })).toHaveCount(0);
+  await expect(toolbarAction(dialog, "Undo")).toBeDisabled();
+}
+
+async function openSourcePickerFlow(
+  page: Page,
+  origin: string,
+  requestToken: string,
+  agentId: string,
+) {
+  const definition = sequentialDefinition(agentId);
+  const flow = await createFlow(page, origin, requestToken, "Source picker flow", {
+    nodes: definition.nodes.slice(0, 2),
+    edges: definition.edges.slice(0, 1),
+  });
+  return openEditor(page, flow.name);
+}
+
 async function selectPanel(dialog: Locator, label: string) {
   await dialog.getByRole("button", { name: label, exact: true }).click();
 }
@@ -582,6 +624,44 @@ agentflowTest.describe("Agentflow editor", () => {
     },
   );
 
+  for (const target of ["Pane", "Node", "Name"] as const) {
+    agentflowTest(
+      `AgentflowEditor_ClickOutsideSourcePicker_DismissesAndReaches${target}`,
+      async ({ page, standaloneHost, requestToken, agentIds }) => {
+        const dialog = await openSourcePickerFlow(
+          page,
+          standaloneHost.origin,
+          requestToken,
+          agentIds[0],
+        );
+        const draft = canvasNode(dialog, "Draft");
+        const input = canvasNode(dialog, "Input");
+        const name = dialog.getByRole("textbox", { name: "Agentflow name", exact: true });
+        const picker = canvasPicker(page);
+
+        await draft.click();
+        await expect(draft).toHaveClass(/\bselected\b/);
+        await draft.locator(".react-flow__handle.source").click();
+        await expect(picker).toBeVisible();
+
+        if (target === "Pane") await clickEmptyPane(dialog);
+        if (target === "Node") await input.click();
+        if (target === "Name") await name.click();
+
+        await expect(picker).toBeHidden();
+        if (target === "Pane") {
+          await expect(dialog.locator(".react-flow__node.selected")).toHaveCount(0);
+        }
+        if (target === "Node") {
+          await expect(input).toHaveClass(/\bselected\b/);
+          await expect(draft).not.toHaveClass(/\bselected\b/);
+        }
+        if (target === "Name") await expect(name).toBeFocused();
+        await expectCleanCanvas(dialog, 2, 1);
+      },
+    );
+  }
+
   agentflowTest(
     "AgentflowEditor_ClickSourceHandle_OpensNodePickerBesideHandle",
     async ({ page, standaloneHost, requestToken, agentIds }) => {
@@ -601,9 +681,7 @@ agentflowTest.describe("Agentflow editor", () => {
       });
 
       await handle.click();
-      const picker = page.locator('[data-slot="popover-content"]').filter({
-        has: page.getByRole("textbox", { name: "Search nodes", exact: true }),
-      });
+      const picker = canvasPicker(page);
       await expect(picker).toBeVisible();
       await expect
         .poll(() =>
@@ -619,6 +697,92 @@ agentflowTest.describe("Agentflow editor", () => {
       await picker.getByRole("button", { name: /Clear Messages/ }).click();
       await expect(canvasNode(dialog, "Clear Messages")).toBeVisible();
       await expect(dialog.locator(".react-flow__edge")).toHaveCount(2);
+    },
+  );
+
+  agentflowTest(
+    "AgentflowEditor_SourcePickerSearchAndScroll_StaysOpenUntilEscape",
+    async ({ page, standaloneHost, requestToken, agentIds }) => {
+      const dialog = await openSourcePickerFlow(
+        page,
+        standaloneHost.origin,
+        requestToken,
+        agentIds[0],
+      );
+      const handle = canvasNode(dialog, "Draft").locator(".react-flow__handle.source");
+      const picker = canvasPicker(page);
+      const search = picker.getByRole("textbox", { name: "Search nodes", exact: true });
+      const results = picker.locator(".overflow-y-auto");
+
+      await handle.click();
+      await search.click();
+      await expect(search).toBeFocused();
+      await results.hover();
+      await page.mouse.wheel(0, 300);
+      await expect.poll(() => results.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await search.pressSequentially("Clear Messages");
+      await expect(picker.getByRole("button")).toHaveCount(1);
+      await expect(picker.getByRole("button", { name: /Clear Messages/ })).toBeVisible();
+
+      await page.keyboard.press("Escape");
+      await expect(picker).toBeHidden();
+      await expectCleanCanvas(dialog, 2, 1);
+      await handle.click();
+      await expect(search).toHaveValue("");
+    },
+  );
+
+  agentflowTest(
+    "AgentflowEditor_ClickAnotherSourceHandle_ResetsPickerAndConnectsFromNewSource",
+    async ({ page, standaloneHost, requestToken, agentIds }) => {
+      const dialog = await openSourcePickerFlow(
+        page,
+        standaloneHost.origin,
+        requestToken,
+        agentIds[0],
+      );
+      const picker = canvasPicker(page);
+      const search = picker.getByRole("textbox", { name: "Search nodes", exact: true });
+
+      await canvasNode(dialog, "Draft").locator(".react-flow__handle.source").click();
+      await search.fill("Human Gate");
+      await expect(picker.getByRole("button", { name: /Human Gate/ })).toBeVisible();
+
+      await canvasNode(dialog, "Input").locator(".react-flow__handle.source").click();
+      await expect(search).toHaveValue("");
+      await picker.getByRole("button", { name: /Clear Messages/ }).click();
+
+      await expect(picker).toBeHidden();
+      const added = canvasNode(dialog, "Clear Messages");
+      await expect(added).toBeVisible();
+      const addedId = await added.getAttribute("data-id");
+      await expect(dialog.locator(".react-flow__node")).toHaveCount(3);
+      await expect(dialog.locator(".react-flow__edge")).toHaveCount(2);
+      await expect(
+        dialog
+          .locator(".react-flow__edge")
+          .and(dialog.getByLabel(`Edge from input to ${addedId}`, { exact: true })),
+      ).toHaveCount(1);
+    },
+  );
+
+  agentflowTest(
+    "AgentflowEditor_ClickOutsideAddPicker_CancelsWithoutChangingCanvas",
+    async ({ page, standaloneHost, requestToken, agentIds }) => {
+      const dialog = await openSourcePickerFlow(
+        page,
+        standaloneHost.origin,
+        requestToken,
+        agentIds[0],
+      );
+      const picker = canvasPicker(page);
+      await clickEmptyPane(dialog, "right");
+      await page.getByRole("menuitem", { name: "Add a node here", exact: true }).click();
+      await expect(picker).toBeVisible();
+
+      await clickEmptyPane(dialog);
+      await expect(picker).toBeHidden();
+      await expectCleanCanvas(dialog, 2, 1);
     },
   );
 
@@ -662,18 +826,22 @@ agentflowTest.describe("Agentflow editor", () => {
         edgeClickPoint,
       );
       expect(hitEdge).toBe(true);
-      await page.mouse.click(edgeClickPoint.x, edgeClickPoint.y, { button: "right" });
-      await page
-        .getByRole("menu")
-        .getByRole("menuitem", { name: "Insert a node", exact: true })
-        .click();
-      const nodeSearches = page.getByRole("textbox", { name: "Search nodes" });
-      await expect(nodeSearches).toHaveCount(2);
-      await nodeSearches.last().fill("Clear Messages");
-      await page
-        .getByRole("button", { name: "Clear Messages Continues with empty input." })
-        .last()
-        .click();
+      const openInsertPicker = async () => {
+        await page.mouse.click(edgeClickPoint.x, edgeClickPoint.y, { button: "right" });
+        await page.getByRole("menuitem", { name: "Insert a node", exact: true }).click();
+      };
+      const picker = canvasPicker(page);
+      await openInsertPicker();
+      await expect(picker).toBeVisible();
+      await clickEmptyPane(dialog);
+      await expect(picker).toBeHidden();
+      await expectCleanCanvas(dialog, 3, 2);
+
+      await openInsertPicker();
+      await picker
+        .getByRole("textbox", { name: "Search nodes", exact: true })
+        .fill("Clear Messages");
+      await picker.getByRole("button", { name: /Clear Messages/ }).click();
 
       const inserted = canvasNode(dialog, "Clear Messages");
       await expect(inserted).toBeVisible();
