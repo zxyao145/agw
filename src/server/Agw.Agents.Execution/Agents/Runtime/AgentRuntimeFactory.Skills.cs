@@ -50,7 +50,7 @@ public partial class AgentRuntimeFactory
             .Cast<IAgentSkillRegistration>()
             .DistinctBy(registration => registration.Id)
             .ToArray();
-        var userSkillPaths = await ResolveLocalSkillPathsAsync(skills, capabilities, cancellationToken);
+        var userSkillPaths = await ResolveLocalSkillPathsAsync(skills, cancellationToken);
         var remoteSkills =
             _remoteSkillContentResolver == null
                 ? []
@@ -186,7 +186,6 @@ public partial class AgentRuntimeFactory
 
     private async Task<string[]> ResolveLocalSkillPathsAsync(
         IReadOnlyList<SkillReferenceSnapshot> skills,
-        AgentCapabilityComposition capabilities,
         CancellationToken cancellationToken
     )
     {
@@ -197,11 +196,10 @@ public partial class AgentRuntimeFactory
             )
         )
         {
-            var lease = await _localSkillContentResolver.AcquireDirectoryAsync(skill.Id, cancellationToken);
-            if (lease != null)
+            var path = await _localSkillContentResolver.ResolveDirectoryAsync(skill.Id, cancellationToken);
+            if (path != null)
             {
-                capabilities.Own(lease);
-                paths.Add(lease.Path);
+                paths.Add(path);
             }
         }
         return paths.ToArray();

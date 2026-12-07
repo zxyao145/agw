@@ -1,7 +1,6 @@
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Runtime;
 using Agw.Skills.Application.Content;
-using Agw.Skills.Contracts;
 using Microsoft.Extensions.Logging;
 
 namespace Agw.Skills.Infrastructure.Content;
@@ -23,17 +22,6 @@ public sealed class SkillContentRetirement : ISkillContentRetirement
         _paths = paths;
         _applicationLock = applicationLock;
         _logger = logger;
-    }
-
-    public async Task<ILocalSkillDirectoryLease> AcquireAsync(
-        SkillContentLocation location,
-        CancellationToken cancellationToken
-    )
-    {
-        var lease = await _applicationLock
-            .AcquireSharedAsync(GetLockResourceName(location), cancellationToken)
-            .ConfigureAwait(false);
-        return new ContentLease(this, location, lease);
     }
 
     public async Task RetireAsync(SkillContentLocation location, CancellationToken cancellationToken)
@@ -237,32 +225,4 @@ public sealed class SkillContentRetirement : ISkillContentRetirement
 
     private static string GetLockResourceName(SkillContentLocation location) =>
         LockResourcePrefix + location.ContentPath.Replace('\\', '/');
-
-    private sealed class ContentLease : ILocalSkillDirectoryLease
-    {
-        private readonly SkillContentRetirement _owner;
-        private readonly SkillContentLocation _location;
-        private IApplicationLockLease? _lease;
-
-        public ContentLease(SkillContentRetirement owner, SkillContentLocation location, IApplicationLockLease lease)
-        {
-            _owner = owner;
-            _location = location;
-            _lease = lease;
-        }
-
-        public string Path => _location.Directory;
-
-        public async ValueTask DisposeAsync()
-        {
-            var lease = Interlocked.Exchange(ref _lease, null);
-            if (lease == null)
-            {
-                return;
-            }
-
-            await lease.DisposeAsync().ConfigureAwait(false);
-            await _owner.TryDeleteRetiredAsync(_location, CancellationToken.None).ConfigureAwait(false);
-        }
-    }
 }

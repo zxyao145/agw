@@ -1086,15 +1086,10 @@ public class AgentRuntimeFactorySystemCompositionTests
             var resolveMethod = typeof(AgentRuntimeFactory).GetMethod(
                 "ResolveLocalSkillPathsAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic,
-                [
-                    typeof(IReadOnlyList<SkillReferenceSnapshot>),
-                    typeof(AgentCapabilityComposition),
-                    typeof(CancellationToken),
-                ]
+                [typeof(IReadOnlyList<SkillReferenceSnapshot>), typeof(CancellationToken)]
             );
             Assert.NotNull(resolveMethod);
 
-            await using var capabilities = AgwAgentTestHost.Capabilities();
             var lease = await InMemoryApplicationLock.Shared.AcquireAsync(
                 SkillMutationLock.GetResourceName(skillId),
                 cancellationToken
@@ -1118,7 +1113,6 @@ public class AgentRuntimeFactorySystemCompositionTests
                                     contentPath
                                 ),
                             },
-                            capabilities,
                             cancelled.Token,
                         ]
                     )
@@ -1138,7 +1132,7 @@ public class AgentRuntimeFactorySystemCompositionTests
     }
 
     [Fact]
-    public async Task CreateRuntimeAsync_LocalSkillUpdated_OldDirectoryKeptUntilRuntimeDisposed()
+    public async Task CreateRuntimeAsync_LocalSkillUpdated_OldDirectoryDeletedWhileRuntimeIsActive()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var userScope = ExternalAgentHarness.EnterUser();
@@ -1214,6 +1208,7 @@ public class AgentRuntimeFactorySystemCompositionTests
         );
         var paths = harness.Services.GetRequiredService<AgwDataPaths>();
         var oldDirectory = Path.Combine(paths.Root, created.Skill.ContentPath);
+        Assert.True(Directory.Exists(oldDirectory));
         await service.UpdateAsync(
             created.Skill.Id,
             "local-skill",
@@ -1223,8 +1218,6 @@ public class AgentRuntimeFactorySystemCompositionTests
             cancellationToken: cancellationToken
         );
 
-        Assert.True(Directory.Exists(oldDirectory));
-        await runtime.DisposeAsync();
         Assert.False(Directory.Exists(oldDirectory));
     }
 
