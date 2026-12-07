@@ -62,6 +62,13 @@ public sealed class RepositoryWorkspaceAppService
         CancellationToken ct
     ) => RunAsync(projectId, root => _workspace.DeleteFeatureAsync(root, feature, ct, discardChanges), ct);
 
+    public Task<RepositoryWorkspaceState> RemoveWorktreeAsync(
+        Guid projectId,
+        string repository,
+        string checkout,
+        CancellationToken ct
+    ) => RunAsync(projectId, root => _workspace.RemoveWorktreeAsync(root, repository, checkout, ct), ct);
+
     public Task<RepositoryWorkspaceState> SwitchBranchAsync(
         Guid projectId,
         string feature,

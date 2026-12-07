@@ -256,6 +256,7 @@ export function createExtensionApi(
       clone: (input, options) => call("repositories.clone", input, options?.signal),
       createFeature: (input) => call("repositories.feature", input),
       deleteFeature: (input) => call("repositories.delete-feature", input),
+      removeWorktree: (input) => call("repositories.remove-worktree", input),
       switchBranch: (input) => call("repositories.switch", input),
       fetch: (input, options) => call("repositories.fetch", input, options?.signal),
       createBranch: (input) => call("repositories.create-branch", input),

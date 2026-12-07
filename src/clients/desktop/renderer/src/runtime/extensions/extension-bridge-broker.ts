@@ -913,6 +913,7 @@ export class ExtensionBridgeBroker {
             "clone",
             "feature",
             "delete-feature",
+            "remove-worktree",
             "switch",
             "restore",
             "fetch",

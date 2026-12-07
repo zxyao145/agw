@@ -12,6 +12,8 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 - **Other branches** are read-only. The Files tab shows the committed tree, and selecting a file opens its committed content in the read-only **Repository File** view. Binary files and files over 2 MiB are not shown.
 - **Detached HEAD worktrees** are listed with their location and cannot be selected. The menu of a feature worktree offers **Delete feature**, which works like the management view's **Delete feature**.
 
+**Delete** in a local branch's menu removes the branch after confirmation if Git considers it merged. Git protects checked-out branches, and the extension protects the default branch. **Remove worktree** removes a clean linked worktree from the Project and keeps its branch. It also works for detached feature worktrees.
+
 **Fetch** refreshes remote-tracking branches. The **New** menu offers **New branch**, **New feature**, and **Clone repository**. **Manage repositories** and **Proxy settings** are in the **More** menu.
 
 ## History and Compare
