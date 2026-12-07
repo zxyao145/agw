@@ -468,6 +468,7 @@ test("repository operations require their approved permission before reaching th
         repositories: ["alpha"],
       }),
     () => api.repositories.deleteFeature({ projectId: PROJECT, feature }),
+    () => api.repositories.removeWorktree({ ...input, checkout: `.worktrees/${feature}/alpha` }),
     () => api.repositories.switchBranch({ ...input, feature, branch: "other" }),
     () => api.repositories.fetch(input),
     () => api.repositories.createBranch({ ...input, name: "feature", startPoint: "main" }),

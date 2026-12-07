@@ -253,6 +253,29 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         Directory.Delete(directory);
     }
 
+    public async Task RemoveWorktreeAsync(string root, string repository, string checkout, CancellationToken ct)
+    {
+        await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
+        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
+        var worktree = RepositoryLayout.SafePath(root, checkout);
+        if (checkout.Length == 0 || PathComparer.Equals(worktree, main))
+            throw Conflict("Cannot remove the main checkout.");
+        if (!File.Exists(RepositoryLayout.SafePath(worktree, ".git")))
+            throw new AgwException(ErrorCodes.ResourceNotFound, $"No linked worktree at {checkout}.");
+        await RepositoryLayout.RequireSameRepositoryAsync(_git, main, worktree, lease.Token);
+        await RequireRemovableWorktreeAsync(worktree, discardChanges: false, lease.Token);
+        await _git.RunCheckedAsync(main, ["worktree", "remove", "--", worktree], lease.Token);
+
+        var parent = Path.GetDirectoryName(worktree)!;
+        var features = Path.Combine(Path.GetFullPath(root), RepositoryLayout.WorktreesDirectory);
+        if (
+            PathComparer.Equals(Path.GetDirectoryName(parent), features)
+            && Directory.Exists(parent)
+            && !Directory.EnumerateFileSystemEntries(parent).Any()
+        )
+            Directory.Delete(parent);
+    }
+
     private async Task RequireRemovableWorktreeAsync(string worktree, bool discardChanges, CancellationToken ct)
     {
         if (!discardChanges)
@@ -273,7 +296,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 throw Conflict($"Commit or stash local changes before deleting this worktree: {worktree}.");
         }
         if (await RepositoryLayout.HasGitPathAsync(_git, worktree, "locked", ct))
-            throw Conflict($"Unlock this worktree before deleting its feature: {worktree}.");
+            throw Conflict($"Unlock this worktree before removing it: {worktree}.");
         var submodules = (
             await _git.RunCheckedAsync(worktree, ["submodule", "foreach", "--quiet", "echo initialized"], ct)
         ).Trim();

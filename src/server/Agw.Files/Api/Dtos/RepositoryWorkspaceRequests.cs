@@ -41,6 +41,18 @@ public sealed record DeleteFeatureRequest
     public bool DiscardChanges { get; init; }
 }
 
+public sealed record RemoveWorktreeRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    /// <summary>相对项目根目录的 worktree 路径。The project-relative worktree path.</summary>
+    [Required]
+    public required string Checkout { get; init; }
+}
+
 public sealed record SwitchWorktreeBranchRequest
 {
     public Guid ProjectId { get; init; }
