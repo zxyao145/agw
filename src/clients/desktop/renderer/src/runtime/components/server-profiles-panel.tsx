@@ -349,7 +349,12 @@ export function ServerProfilesPanel() {
                       }
                     />
                   </div>
-                  <label className="flex items-start gap-2 rounded-xl border bg-muted/25 p-3 text-sm text-muted-foreground">
+                  <label
+                    className={
+                      "flex cursor-pointer items-start gap-2 rounded-xl border " +
+                      "bg-muted/25 p-3 text-sm text-muted-foreground"
+                    }
+                  >
                     <input
                       type="checkbox"
                       className="mt-0.5"

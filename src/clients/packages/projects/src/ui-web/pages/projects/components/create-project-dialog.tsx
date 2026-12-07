@@ -108,7 +108,6 @@ export function CreateProjectDialog({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="cursor-pointer"
                     disabled={createProjectMutation.isPending}
                   >
                     Cancel
@@ -118,7 +117,6 @@ export function CreateProjectDialog({
                   type="button"
                   size="sm"
                   onClick={handleCreate}
-                  className="cursor-pointer"
                   disabled={
                     !normalizedName ||
                     Boolean(environmentVariablesError) ||

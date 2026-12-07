@@ -165,7 +165,7 @@ export function DesktopProjectPicker({
                 setCreateMode(true);
               }}
               className={cn(
-                "cursor-pointer grid size-7 place-items-center rounded-lg text-muted-foreground outline-none transition-colors",
+                "grid size-7 place-items-center rounded-lg text-muted-foreground outline-none transition-colors",
                 "hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40",
                 "disabled:pointer-events-none disabled:opacity-50",
                 createMode && "bg-primary/10 text-primary",

@@ -415,7 +415,6 @@ export default function McpToolServersPage() {
                           type="button"
                           variant="ghost"
                           size="icon-sm"
-                          className="cursor-pointer"
                           onClick={() => connectMutation.mutate(server.id)}
                           disabled={connectMutation.isPending}
                           title="Connect and list tools"
@@ -437,7 +436,7 @@ export default function McpToolServersPage() {
                           size="icon-sm"
                           onClick={() => onDelete(server)}
                           disabled={deleteMutation.isPending}
-                          className="cursor-pointer text-destructive hover:text-destructive hover:bg-destructive/10"
+                          className="text-destructive hover:text-destructive hover:bg-destructive/10"
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -555,7 +554,9 @@ function McpToolServerDialog({
               checked={form.enabled}
               onCheckedChange={(checked) => setForm((prev) => ({ ...prev, enabled: checked }))}
             />
-            <Label htmlFor={`${mode}-enabled`}>Enabled</Label>
+            <Label htmlFor={`${mode}-enabled`} className="cursor-pointer">
+              Enabled
+            </Label>
           </div>
 
           {isStdio ? (

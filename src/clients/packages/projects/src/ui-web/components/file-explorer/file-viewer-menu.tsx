@@ -38,9 +38,7 @@ export function FileViewerMenuEntries({
       {entries.map((entry) =>
         entry.menu ? (
           <DropdownMenuSub key={entry.id}>
-            <DropdownMenuSubTrigger className="cursor-pointer" disabled={entry.disabled}>
-              {entry.label}
-            </DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger disabled={entry.disabled}>{entry.label}</DropdownMenuSubTrigger>
             <DropdownMenuPortal>
               <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto agw-scrollbar">
                 <FileViewerMenuEntries entries={entry.menu} onSelect={onSelect} />
@@ -50,7 +48,6 @@ export function FileViewerMenuEntries({
         ) : entry.checked !== undefined ? (
           <DropdownMenuCheckboxItem
             key={entry.id}
-            className="cursor-pointer"
             checked={entry.checked}
             disabled={entry.disabled}
             onSelect={() => onSelect(entry.id)}
@@ -60,7 +57,6 @@ export function FileViewerMenuEntries({
         ) : (
           <DropdownMenuItem
             key={entry.id}
-            className="cursor-pointer"
             disabled={entry.disabled}
             onSelect={() => onSelect(entry.id)}
           >

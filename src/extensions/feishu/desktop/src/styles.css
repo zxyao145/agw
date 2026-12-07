@@ -41,6 +41,10 @@ button.secondary {
   border-color: #c9d4df;
 }
 
+select:enabled {
+  cursor: pointer;
+}
+
 .feishu-page {
   max-width: 1040px;
   margin: 0 auto;

@@ -362,7 +362,6 @@ export default function ProjectsPage() {
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          className="cursor-pointer"
                           onClick={() => handleCopyProject(project)}
                           disabled={project.type !== 0 || copyProjectMutation.isPending}
                           title={
@@ -384,7 +383,7 @@ export default function ProjectsPage() {
                               ? "Built-in projects cannot be deleted"
                               : "Delete project"
                           }
-                          className="cursor-pointer text-destructive hover:text-destructive hover:bg-destructive/10"
+                          className="text-destructive hover:text-destructive hover:bg-destructive/10"
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>
