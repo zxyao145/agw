@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Agw.Agents.Execution.Runtimes.Durable.Contracts;
 using Agw.Shared.Data.Entities.Agentflows;
@@ -16,13 +17,13 @@ public partial class AgentflowTurnExecutorTests
     public async Task Execute_NodeHandoffs_PublishesDistinctInputsBeforeDownstreamOutput(bool durable, bool fanOut)
     {
         // Arrange: all three nodes deliberately reuse the same Agent definition and response ID.
-        var agents = new List<ScriptedAgent>();
+        var agents = new ConcurrentQueue<ScriptedAgent>();
         var fixture = CreateCharacterizationFixture(
             [AgentflowNodeKind.Agent, AgentflowNodeKind.Agent, AgentflowNodeKind.Agent, AgentflowNodeKind.Output],
             _ =>
             {
                 var agent = new ScriptedAgent(["result"]);
-                agents.Add(agent);
+                agents.Enqueue(agent);
                 return agent;
             }
         );

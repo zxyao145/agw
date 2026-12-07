@@ -1439,7 +1439,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
         var dataRoot = Path.Combine(Directory.GetCurrentDirectory(), ".scratch", "agentflow-tests");
         executionServices.AddSingleton(AgwDataPaths.Resolve(dataRoot, Directory.GetCurrentDirectory()));
         executionServices.AddFiles(new ConfigurationBuilder().Build());
-        executionServices.AddSingleton<IAgentsDbContext>(AgentflowNodeModeDatabase.Context);
+        executionServices.AddScoped<IAgentsDbContext>(_ => AgentflowNodeModeDatabase.CreateContext());
         executionServices.AddScoped<IAgentflowNodeModeRequestStore, AgentflowNodeModeRequestStore>();
         executionServices.AddScoped<IAgentRuntimeFactory>(_ => agentRuntimeFactory);
         if (historyStore != null)
