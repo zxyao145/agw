@@ -55,6 +55,7 @@ internal static class CloudEventDraftMapper
             Tags = tags,
             Summary = Display(display?.Summary, attributes),
             Link = Display(display?.Link, attributes),
+            TraceParent = message.Extensions.GetValueOrDefault(EventMessageExtensions.TraceParent)?.Value,
         };
     }
 

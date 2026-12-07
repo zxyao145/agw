@@ -31,7 +31,7 @@ public sealed class EventSourceListTests
     }
 
     [Fact]
-    public async Task ListOptionsAsync_NewUser_ReturnsBuiltInSourcesWithoutDuplicates()
+    public async Task ListOptionsAsync_NewUser_ReturnsPublisherSourcesWithoutDuplicates()
     {
         await using var host = await ModuleCompositionTestHost.CreateAsync();
         using var user = PushUser("owner");
@@ -41,7 +41,7 @@ public sealed class EventSourceListTests
         var first = await service.ListOptionsAsync(TestContext.Current.CancellationToken);
         var second = await service.ListOptionsAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(2, first.Count);
+        Assert.Equal(3, first.Count);
         Assert.Equal(first.Select(source => source.Id), second.Select(source => source.Id));
         Assert.Contains(
             first,
@@ -54,6 +54,31 @@ public sealed class EventSourceListTests
             first,
             source => source.Name == EventBuiltInSources.Notifications && source.Kind == EventSourceKind.Publisher
         );
+        Assert.Contains(
+            first,
+            source =>
+                source.Name == EventUserSources.Custom
+                && source.Kind == EventSourceKind.Publisher
+                && source.ManagedBy == EventManagedBy.User
+                && source.EventTypes.Count == 0
+        );
+    }
+
+    [Fact]
+    public async Task ListAsync_NewUser_ListsCustomPublisherSourceBeforeFirstPublish()
+    {
+        await using var host = await ModuleCompositionTestHost.CreateAsync();
+        using var user = PushUser("owner");
+        await using var scope = host.Services.CreateAsyncScope();
+
+        var page = await scope
+            .ServiceProvider.GetRequiredService<EventSourceAppService>()
+            .ListAsync(1, 20, TestContext.Current.CancellationToken);
+
+        var source = Assert.Single(page.Items, item => item.Name == EventUserSources.Custom);
+        Assert.Equal(EventSourceKind.Publisher, source.Kind);
+        Assert.Equal(EventManagedBy.User, source.ManagedBy);
+        Assert.Equal(EventUserSources.CustomManagedKey, source.ManagedKey);
     }
 
     [Fact]
@@ -256,12 +281,12 @@ public sealed class EventSourceListTests
         for (var pageIndex = 1; pageIndex <= 3; pageIndex++)
         {
             var page = await service.ListAsync(pageIndex, 10, ct);
-            Assert.Equal(25, page.Total);
-            Assert.Equal(pageIndex == 3 ? 5 : 10, page.Items.Count);
+            Assert.Equal(26, page.Total);
+            Assert.Equal(pageIndex == 3 ? 6 : 10, page.Items.Count);
             ids.AddRange(page.Items.Select(row => row.Id));
         }
         Assert.Equal(alpha.Concat(beta).Select(row => row.Id), ids.Take(23));
-        Assert.Equal(25, ids.Count);
+        Assert.Equal(26, ids.Count);
     }
 
     [Fact]
@@ -299,7 +324,7 @@ public sealed class EventSourceListTests
             sources.Select(row => (row.Id, row.Name)),
             options.Where(option => option.Kind == EventSourceKind.Timer).Select(option => (option.Id, option.Name))
         );
-        Assert.Equal(103, options.Count);
+        Assert.Equal(104, options.Count);
     }
 
     private static EventSource NewSource(string name, DateTimeOffset? deletedAt = null)

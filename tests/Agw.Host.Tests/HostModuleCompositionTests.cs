@@ -8,6 +8,7 @@ using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Auth.Extensions;
 using Agw.ControlPlane.Host;
 using Agw.DataPlane.Host;
+using Agw.Events;
 using Agw.Extensions;
 using Agw.Files;
 using Agw.Host.Data;
@@ -162,6 +163,7 @@ public sealed class HostModuleCompositionTests
             services.AddHybridCache();
             services
                 .AddTools(configuration)
+                .AddEvents(runWorkers: false)
                 .AddNotifications(configuration, runWorkers: false)
                 .AddAgents(configuration)
                 .AddAgentExecution(

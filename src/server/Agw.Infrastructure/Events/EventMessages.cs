@@ -26,6 +26,7 @@ public static class EventMessages
         }
         if (locator is not null)
             extensions.Add(locator, new(CloudEventAttributeKind.String, (locatorId ?? record.Id).ToString()));
+        EventMessageExtensions.SetEventMetadata(extensions, record.ChainId, record.Hops, record.TraceParent);
         return new CloudEventEnvelope
         {
             Id = record.CeId,

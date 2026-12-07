@@ -1031,7 +1031,8 @@ dotnet test tests/Agw.Events.Tests/Agw.Events.Tests.csproj
 
 A2A 调用 `IAgentExecutionFacade.ExecuteStreamingAsync`，将统一执行事件映射为 A2A 协议事件。Events 投递 worker 通过 `IBackgroundExecutionFacade` 提交执行，并通过执行完成事件更新投递和运行尝试。
 
-- Job 订阅以 `FullAccess` 执行，人工交互策略为 `Reject`。新建会话记录 `kind = event:timer` 和触发事件的 `relate_id`。
+- Job 订阅以 `FullAccess` 执行。新建会话记录 `kind = event:timer` 和触发事件的 `relate_id`。
+- 事件订阅触发的 Agentflow 可以通过 `ask_user_question` 在原会话等待回答。收到回答后继续同一个 Turn，执行进入终态时发布 `agw.execution.completed`。
 - 执行权限随请求传入 InProcess Agent 或 Agentflow，并保存在 durable manifest 中供 worker 恢复使用。普通工具审批收到 `always-tool` 响应后继续执行。无人值守执行遇到 `ask_user_question` 或 HumanGate 时返回失败。
 - `FullAccess` 对 Codex 映射为 `SandboxMode = DangerFullAccess` 和 `ApprovalPolicy = Never`，对 Claude Code 映射为 `bypassPermissions`。工作目录和用户资源归属限制继续适用。
 - Agents 模块根据 `Execution:Provider` 选择运行方式。`IDurableAgentExecutionFacade` 提供 durable 执行的恢复和中断入口。

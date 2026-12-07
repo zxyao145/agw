@@ -22,6 +22,8 @@ public sealed record AgentExecutionContext : IExecutionIdentity
 
     public required Guid TurnId { get; init; }
 
+    public Guid? ParentEventId { get; init; }
+
     /// <summary>
     /// 本轮的目标 Agent 或 Agentflow。
     /// The Agent or Agentflow targeted by this turn.

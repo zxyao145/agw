@@ -24,6 +24,13 @@ import { deleteEdge } from "./agentflow-clipboard";
 import { describeAgentflowEdge } from "./agentflow-condition";
 import { AgentflowConditionEditor } from "./agentflow-condition-editor";
 import { createId, removeMember, type NodeReference } from "./agentflow-document";
+import { AgentflowModelField } from "./agentflow-model-field";
+import { AgentflowPublishEventsFields } from "./agentflow-publish-events-fields";
+import {
+  createPublishEventsConfig,
+  type PublishEventsConfig,
+  type PublishEventsField,
+} from "./agentflow-publish-events";
 import {
   clearSwitchDefault,
   getRegularOutgoingEdges,
@@ -628,6 +635,8 @@ function NodeTypeFields(props: NodeFieldsProps) {
       return <CheckpointField node={node} onChange={onChange} onBlur={commitHistoryGroup} />;
     case "output":
       return <OutputFields {...props} node={node} />;
+    case "publishEvents":
+      return <PublishEventsNodeFields {...props} node={node} />;
     case "concurrentBlock":
     case "handoffBlock":
     case "groupChatBlock":
@@ -924,7 +933,9 @@ function OutputFields({
       </Field>
       {node.enableSummary ? (
         <>
-          <SummaryModelField
+          <AgentflowModelField
+            id={`summary-model-${node.nodeId}`}
+            label="Summary model"
             value={node.summaryModelProviderId}
             models={modelProviders}
             onChange={updateModel}
@@ -942,32 +953,50 @@ function OutputFields({
   );
 }
 
-function SummaryModelField({
-  value,
-  models,
-  label = "Summary model",
+function PublishEventsNodeFields({
+  node,
+  modelProviders,
   onChange,
-}: {
-  value: string | null;
-  models: ModelProviderDto[];
-  label?: string;
-  onChange(value: string | null): void;
-}) {
+  commitHistoryGroup,
+}: NodeFieldsProps & { node: Extract<AgentflowNode, { kind: "publishEvents" }> }) {
+  const setDraftProblem = useAgentflowEditorStore((state) => state.setDraftProblem);
+  const onDraftProblemChange = React.useCallback(
+    (field: PublishEventsField, message: string | null) => {
+      setDraftProblem(
+        `publish-events:${node.nodeId}:${field}`,
+        message
+          ? {
+              code: "publish-events-json-invalid",
+              message: `Publish Events ${field}: ${message}`,
+              nodeId: node.nodeId,
+              edgeId: null,
+            }
+          : null,
+      );
+    },
+    [node.nodeId, setDraftProblem],
+  );
+  const defaults = createPublishEventsConfig();
+  const config: PublishEventsConfig = {
+    fixedFields: node.fixedFields ?? defaults.fixedFields,
+    generatedFields: node.generatedFields ?? defaults.generatedFields,
+    modelProviderId: node.modelProviderId,
+    instructions: node.instructions,
+  };
   return (
-    <Field label={label}>
-      <select
-        className="h-9 rounded-md border border-input bg-background px-2"
-        value={value ?? ""}
-        onChange={(event) => onChange(event.target.value || null)}
-      >
-        <option value="">Select a model</option>
-        {models.map((provider) => (
-          <option key={provider.id} value={provider.id}>
-            {provider.modelName}
-          </option>
-        ))}
-      </select>
-    </Field>
+    <AgentflowPublishEventsFields
+      config={config}
+      modelProviders={modelProviders}
+      nodeId={node.nodeId}
+      onChange={(nextConfig, group) =>
+        onChange(
+          (current) => (current.kind === "publishEvents" ? { ...current, ...nextConfig } : current),
+          group,
+        )
+      }
+      onDraftProblemChange={onDraftProblemChange}
+      commitHistoryGroup={commitHistoryGroup}
+    />
   );
 }
 
@@ -1094,9 +1123,10 @@ function MagenticFields({
     );
   return (
     <>
-      <SummaryModelField
+      <AgentflowModelField
+        id={`manager-model-${node.nodeId}`}
         label="Manager model"
-        value={node.managerModelProviderId ?? null}
+        value={node.managerModelProviderId}
         models={modelProviders}
         onChange={(managerModelProviderId) =>
           patch({ managerModelProviderId }, `manager-model-${node.nodeId}`)

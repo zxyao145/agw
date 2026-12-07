@@ -29,6 +29,7 @@ test("describeNode gives the second line for every kind", () => {
     [createNode("humanGate", { x: 0, y: 0 }), "Continue"],
     [createNode("checkpointMarker", { x: 0, y: 0 }), "Checkpoint"],
     [createNode("output", { x: 0, y: 0 }), "Returns the incoming messages"],
+    [createNode("publishEvents", { x: 0, y: 0 }), "Event type required"],
     [createNode("concurrentBlock", { x: 0, y: 0 }), "0 members"],
     [createNode("handoffBlock", { x: 0, y: 0 }), "0 members"],
     [createNode("groupChatBlock", { x: 0, y: 0 }), "0 members"],

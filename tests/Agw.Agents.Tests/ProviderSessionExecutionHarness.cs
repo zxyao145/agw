@@ -13,6 +13,7 @@ using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Execution.Turns;
 using Agw.Agents.ExternalAgents.Codex;
 using Agw.Auth.Extensions;
+using Agw.Events;
 using Agw.Files;
 using Agw.Files.Abstracts;
 using Agw.Infrastructure;
@@ -188,6 +189,7 @@ internal sealed class ProviderSessionExecutionHarness : IAsyncDisposable
         services.AddScoped<IEntityAuditUserIdProvider, AuditUserIdProvider>();
         services
             .AddTools(configuration)
+            .AddEvents(runWorkers: false)
             .AddNotifications(configuration, runWorkers: false)
             .AddAgents(configuration)
             .AddAgentExecution(

@@ -43,6 +43,13 @@ public sealed class ExecutionContextFactory
             Generation = request.Task.Generation,
             WorkspaceSnapshot = request.WorkspaceSnapshot,
             TurnId = request.TurnId,
+            ParentEventId = await _db
+                .BackgroundExecutions.Where(execution =>
+                    execution.Id == request.TurnId && execution.CreateBy == request.UserId
+                )
+                .Select(execution => execution.ParentEventId)
+                .SingleOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false),
             TurnTargetId = request.TargetId,
             RuntimeType = request.RuntimeType,
             AgentId = agentId,

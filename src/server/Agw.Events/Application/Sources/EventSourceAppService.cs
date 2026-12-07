@@ -60,7 +60,7 @@ public sealed class EventSourceAppService
         CancellationToken cancellationToken
     )
     {
-        await _publisherSources.EnsureAllBuiltInAsync(cancellationToken);
+        await _publisherSources.EnsureDefaultSourcesAsync(cancellationToken);
         return await EventPaging.ToPagedResultAsync(
             QuerySources(),
             pageIndex,
@@ -72,7 +72,7 @@ public sealed class EventSourceAppService
 
     public async Task<IReadOnlyList<EventSourceOption>> ListOptionsAsync(CancellationToken cancellationToken)
     {
-        await _publisherSources.EnsureAllBuiltInAsync(cancellationToken);
+        await _publisherSources.EnsureDefaultSourcesAsync(cancellationToken);
         var sources = await QuerySources().ToArrayAsync(cancellationToken);
         return sources
             .Select(source => new EventSourceOption

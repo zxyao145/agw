@@ -169,6 +169,88 @@ public sealed class AgentflowDefinitionDomainServiceTests
     }
 
     [Fact]
+    public async Task ValidateAsync_PublishEventsGeneratedFieldsWithoutModel_ReportsProblem()
+    {
+        using var database = new TestAgentDatabase();
+        var userInfo = new TestUserInfoService();
+        var definition = CreateDefinition(
+            new AgentflowNode
+            {
+                NodeId = "publish",
+                Kind = AgentflowNodeKind.PublishEvents,
+                Name = "Publish events",
+                ConfigJson = AgentflowDefinitionJson.WriteOptions(
+                    new PublishEventsOptions(new PublishEventsFixedFields { Type = "demo.created" }, ["subject"], null)
+                ),
+            }
+        );
+
+        var problems = await CreateService(database.Context, userInfo)
+            .ValidateAsync(null, "flow", definition, TestContext.Current.CancellationToken);
+
+        Assert.Contains(
+            problems,
+            problem => problem.Code == "publish-events-model-missing" && problem.NodeId == "publish"
+        );
+    }
+
+    [Fact]
+    public async Task ValidateAsync_PublishEventsFixedOnlyWithoutModel_DoesNotRequireModel()
+    {
+        using var database = new TestAgentDatabase();
+        var userInfo = new TestUserInfoService();
+        var definition = CreateDefinition(
+            new AgentflowNode
+            {
+                NodeId = "publish",
+                Kind = AgentflowNodeKind.PublishEvents,
+                Name = "Publish events",
+                ConfigJson = AgentflowDefinitionJson.WriteOptions(
+                    new PublishEventsOptions(new PublishEventsFixedFields { Type = "demo.created" }, [], null)
+                ),
+            }
+        );
+
+        var problems = await CreateService(database.Context, userInfo)
+            .ValidateAsync(null, "flow", definition, TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(
+            problems,
+            problem => problem.Code.StartsWith("publish-events-model-", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task ValidateAsync_PublishEventsUnavailableModel_ReportsProblem()
+    {
+        using var database = new TestAgentDatabase();
+        var userInfo = new TestUserInfoService();
+        var definition = CreateDefinition(
+            new AgentflowNode
+            {
+                NodeId = "publish",
+                Kind = AgentflowNodeKind.PublishEvents,
+                Name = "Publish events",
+                ConfigJson = AgentflowDefinitionJson.WriteOptions(
+                    new PublishEventsOptions(
+                        new PublishEventsFixedFields { Type = "demo.created" },
+                        ["subject"],
+                        Guid.CreateVersion7()
+                    )
+                ),
+            }
+        );
+
+        var problems = await CreateService(database.Context, userInfo)
+            .ValidateAsync(null, "flow", definition, TestContext.Current.CancellationToken);
+
+        Assert.Contains(
+            problems,
+            problem => problem.Code == "publish-events-model-invalid" && problem.NodeId == "publish"
+        );
+    }
+
+    [Fact]
     public async Task ValidateAsync_MagenticManagerModelInvisible_ReportsProblem()
     {
         using var database = new TestAgentDatabase();

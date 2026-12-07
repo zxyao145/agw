@@ -203,7 +203,7 @@ internal sealed class AgentExecutionFacade : IAgentExecutionFacade, IDurableAgen
             task.ProjectConversationId,
             permissionMode: MapPermissionMode(request.PermissionMode),
             resume: request.Resume,
-            humanInteractionPolicy: HumanInteractionPolicy.Reject,
+            humanInteractionPolicy: request.HumanInteractionPolicy,
             toolPolicy: request.ToolPolicy
         );
         return await _acceptance
@@ -271,7 +271,10 @@ internal sealed class AgentExecutionFacade : IAgentExecutionFacade, IDurableAgen
                 );
             }
 
-            if (IsHumanInteraction(message))
+            if (
+                accepted.Request.Settings.HumanInteractionPolicy == HumanInteractionPolicy.Reject
+                && IsHumanInteraction(message)
+            )
             {
                 if (_durableCoordinator != null)
                 {

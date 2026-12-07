@@ -12,7 +12,7 @@ import {
   useAgentflowEditorStoreApi,
   type AgentflowEditorState,
 } from "./agentflow-editor-store";
-import { hasPassedValidation } from "./agentflow-problems";
+import { hasPassedValidation, includeDraftProblems } from "./agentflow-problems";
 import { createAgentflowDefinition } from "./agentflow-transfer";
 
 const AGENTFLOW_DEFINITION_INVALID_CODE = 4000080;
@@ -106,7 +106,12 @@ async function saveRevision(state: AgentflowEditorState, options: SaveRevisionOp
 
 function canSaveOrRun(state: AgentflowEditorState): boolean {
   if (state.isSaving) return false;
-  if (hasPassedValidation(state.problems, getAgentflowDocumentFingerprint(state.document)))
+  if (
+    hasPassedValidation(
+      includeDraftProblems(state.problems, state.draftProblems),
+      getAgentflowDocumentFingerprint(state.document),
+    )
+  )
     return true;
   state.showPanel("problems");
   return false;

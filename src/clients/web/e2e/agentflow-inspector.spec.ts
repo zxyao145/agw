@@ -289,14 +289,15 @@ agentflowTest(
 );
 
 agentflowTest(
-  "AgentflowInspector_ConfiguresMagenticManagerModel",
+  "AgentflowInspector_SearchesAndSavesManagerAndSummaryModels",
   async ({ page, standaloneHost, requestToken, agentIds }) => {
     const headers = { "X-CSRF-TOKEN": requestToken };
+    const providerName = "Magentic manager provider";
     const { id: providerId } = await readApiResult<{ id: string }>(
       await page.request.post(`${standaloneHost.origin}/api/providers`, {
         headers,
         data: {
-          name: "Magentic manager provider",
+          name: providerName,
           providerType: "OllamaNative",
           endpoint: "http://127.0.0.1:11434",
           authConfigs: [],
@@ -324,10 +325,10 @@ agentflowTest(
           },
         }),
       );
-      return modelProviderId;
+      return { id: modelProviderId, label: `${modelName}(${providerName})` };
     };
-    const initialModelProviderId = await createModelProvider("magentic-manager-initial");
-    const selectedModelProviderId = await createModelProvider("magentic-manager-selected");
+    const initialModelProvider = await createModelProvider("magentic-manager-initial");
+    const selectedModelProvider = await createModelProvider("magentic-manager-selected");
 
     const definition = sequentialDefinition(agentIds[0]);
     definition.nodes[1] = {
@@ -357,7 +358,7 @@ agentflowTest(
       maxStalls: null,
       maxResets: null,
       requirePlanSignoff: null,
-      managerModelProviderId: initialModelProviderId,
+      managerModelProviderId: initialModelProvider.id,
       managerInstructions: "Initial manager instructions.",
     };
     definition.edges = [
@@ -375,11 +376,30 @@ agentflowTest(
     const dialog = await openEditor(page, "Magentic manager model");
     await canvasNode(dialog, "Manager team").getByText("Manager team", { exact: true }).click();
     const managerModel = dialog.getByRole("combobox", { name: "Manager model", exact: true });
-    await expect(managerModel).toHaveValue(initialModelProviderId);
-    await managerModel.selectOption(selectedModelProviderId);
+    await expect(managerModel).toHaveText(initialModelProvider.label);
+    await managerModel.click();
+    const search = page.getByLabel("Search models or providers...", { exact: true });
+    const initialOption = page.getByRole("option", {
+      name: initialModelProvider.label,
+      exact: true,
+    });
+    await search.fill("manager-selected");
+    await expect(initialOption).toHaveCount(0);
+    await page.getByRole("option", { name: selectedModelProvider.label, exact: true }).click();
+    await expect(managerModel).toHaveText(selectedModelProvider.label);
     await dialog
       .getByRole("textbox", { name: "Manager instructions", exact: true })
       .fill("Select the next step and coordinate the reviewers.");
+
+    await canvasNode(dialog, "Output").click();
+    await dialog.getByRole("switch", { name: "Write a summary", exact: true }).click();
+    const summaryModel = dialog.getByRole("combobox", { name: "Summary model", exact: true });
+    await expect(summaryModel).toHaveText("Select a model");
+    await summaryModel.click();
+    await search.fill(providerName);
+    await initialOption.click();
+    await expect(summaryModel).toHaveText(initialModelProvider.label);
+
     const save = dialog.getByRole("button", { name: "Save", exact: true });
     await expect(save).toBeEnabled();
 
@@ -399,8 +419,177 @@ agentflowTest(
     const manager = saved.definition.nodes.find((node) => node.nodeId === "manager-team");
 
     expect(manager).toMatchObject({
-      managerModelProviderId: selectedModelProviderId,
+      managerModelProviderId: selectedModelProvider.id,
       managerInstructions: "Select the next step and coordinate the reviewers.",
     });
+    expect(saved.definition.nodes.find((node) => node.nodeId === "output")).toMatchObject({
+      enableSummary: true,
+      summaryModelProviderId: initialModelProvider.id,
+    });
+  },
+);
+
+agentflowTest(
+  "AgentflowInspector_PublishEvents_RejectsInvalidJsonAndSavesFixedAndGeneratedFields",
+  async ({ page, standaloneHost, requestToken, agentIds }) => {
+    const headers = { "X-CSRF-TOKEN": requestToken };
+    const providerName = "Publish Events model provider";
+    const modelName = "publish-events-model";
+    const { id: providerId } = await readApiResult<{ id: string }>(
+      await page.request.post(`${standaloneHost.origin}/api/providers`, {
+        headers,
+        data: {
+          name: providerName,
+          providerType: "OllamaNative",
+          endpoint: "http://127.0.0.1:11434",
+          authConfigs: [],
+        },
+      }),
+    );
+    const { id: modelId } = await readApiResult<{ id: string }>(
+      await page.request.post(`${standaloneHost.origin}/api/models`, {
+        headers,
+        data: { name: modelName, maxContextWindowTokens: 8192, maxOutputTokens: 512 },
+      }),
+    );
+    const { id: modelProviderId } = await readApiResult<{ id: string }>(
+      await page.request.post(`${standaloneHost.origin}/api/model-providers`, {
+        headers,
+        data: {
+          providerId,
+          modelId,
+          inputPrice: 0,
+          outputPrice: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          rpsLimit: 0,
+        },
+      }),
+    );
+
+    const definition = sequentialDefinition(agentIds[0]);
+    definition.nodes[1] = {
+      nodeId: "publish",
+      kind: "publishEvents",
+      name: "Publish Events",
+      routingStrategy: "direct",
+      position: { x: 400, y: 80 },
+      fixedFields: { type: "com.example.created", data: {} },
+      generatedFields: [],
+      modelProviderId: null,
+      instructions: null,
+    };
+    definition.edges = [
+      graphEdge("to-publish", "input", "publish"),
+      graphEdge("publish-to-output", "publish", "output"),
+    ];
+    const flow = await createFlow(
+      page,
+      standaloneHost.origin,
+      requestToken,
+      "Publish Events inspector",
+      definition,
+    );
+    const dialog = await openEditor(page, "Publish Events inspector");
+    await canvasNode(dialog, "Publish Events").click();
+    const inspector = dialog.locator("aside").filter({ hasText: "Outgoing" });
+    const data = inspector.getByRole("textbox", { name: "Fixed Data JSON" });
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    const run = dialog.getByRole("button", { name: "Run", exact: true }).first();
+    const waitForSavedRevision = () =>
+      page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          response.request().method() === "POST" && url.pathname === "/api/agentflows/revisions"
+        );
+      });
+    const readSavedPublishNode = async (
+      response: Awaited<ReturnType<typeof waitForSavedRevision>>,
+    ) => {
+      const { latestRevision } = await readApiResult<{ latestRevision: number }>(response);
+      const saved = await readFlow(page, standaloneHost.origin, flow.id, latestRevision);
+      return saved.definition.nodes.find((node) => node.nodeId === "publish");
+    };
+
+    await data.fill('[1, "two"]');
+    await data.blur();
+    await expect(save).toBeEnabled();
+    const fixedSavePromise = waitForSavedRevision();
+    await save.click();
+    const fixedNode = await readSavedPublishNode(await fixedSavePromise);
+    expect(fixedNode?.fixedFields).toMatchObject({
+      type: "com.example.created",
+      data: [1, "two"],
+    });
+    expect(fixedNode?.generatedFields).toEqual([]);
+    await expect(run).toBeEnabled();
+
+    await data.fill("[3]");
+    await data.blur();
+    await data.fill("{");
+    await expect(inspector.getByRole("alert")).toHaveText("Enter valid JSON.");
+    await expect(save).toBeDisabled();
+    await expect(run).toBeDisabled();
+
+    const undo = dialog.getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect(data).toHaveValue(JSON.stringify([1, "two"], null, 2));
+    await expect(inspector.getByRole("alert")).toHaveCount(0);
+    await expect(run).toBeEnabled();
+
+    await data.fill('[1, "corrected"]');
+    await data.blur();
+    await expect(save).toBeEnabled();
+    const correctedSavePromise = waitForSavedRevision();
+    await save.click();
+    const correctedNode = await readSavedPublishNode(await correctedSavePromise);
+    expect(correctedNode?.fixedFields).toMatchObject({ data: [1, "corrected"] });
+
+    await inspector.getByLabel("Subject mode").selectOption("generated");
+    const generationModel = inspector.getByRole("combobox", {
+      name: "Generation model",
+      exact: true,
+    });
+    await generationModel.press("Enter");
+    const search = page.getByLabel("Search models or providers...", { exact: true });
+    await expect(search).toBeFocused();
+    await search.fill(providerName);
+    const modelLabel = `${modelName}(${providerName})`;
+    await expect(page.getByRole("option", { name: modelLabel, exact: true })).toBeVisible();
+    await search.press("ArrowDown");
+    await search.press("Enter");
+    await expect(generationModel).toHaveText(modelLabel);
+    await inspector
+      .getByRole("textbox", { name: "Instructions", exact: true })
+      .fill("Generate the event subject.");
+    await expect(save).toBeEnabled();
+    const generatedSavePromise = waitForSavedRevision();
+    await save.click();
+    const generatedNode = await readSavedPublishNode(await generatedSavePromise);
+    expect(generatedNode).toMatchObject({
+      generatedFields: ["subject"],
+      modelProviderId,
+      instructions: "Generate the event subject.",
+    });
+
+    await inspector.getByLabel("Subject mode").selectOption("fixed");
+    await expect(generationModel).toHaveCount(0);
+    await expect(inspector.getByRole("textbox", { name: "Instructions", exact: true })).toHaveCount(
+      0,
+    );
+    await expect(save).toBeEnabled();
+    const fixedOnlySavePromise = waitForSavedRevision();
+    await save.click();
+    const fixedOnlyNode = await readSavedPublishNode(await fixedOnlySavePromise);
+    expect(fixedOnlyNode?.generatedFields).toEqual([]);
+    expect(fixedOnlyNode?.modelProviderId ?? null).toBeNull();
+    expect(fixedOnlyNode?.instructions ?? null).toBeNull();
+
+    await inspector.getByLabel("Subject mode").selectOption("generated");
+    await expect(generationModel).toHaveText("Select a model");
+    await expect(inspector.getByRole("textbox", { name: "Instructions", exact: true })).toHaveValue(
+      "",
+    );
   },
 );

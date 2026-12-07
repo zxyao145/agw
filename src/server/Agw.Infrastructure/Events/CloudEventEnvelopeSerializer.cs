@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Mime;
 using System.Text;
 using System.Text.Json;
@@ -38,6 +39,9 @@ public sealed class CloudEventEnvelopeSerializer : ICloudEventEnvelopeSerializer
             ["tags"] = CloudEventAttributeKind.String,
             ["agweventid"] = CloudEventAttributeKind.String,
             ["agwdeliveryid"] = CloudEventAttributeKind.String,
+            [EventMessageExtensions.ChainId] = CloudEventAttributeKind.String,
+            [EventMessageExtensions.Hops] = CloudEventAttributeKind.Integer,
+            [EventMessageExtensions.TraceParent] = CloudEventAttributeKind.String,
         };
 
     private readonly int _maxPayloadBytes;
@@ -79,7 +83,12 @@ public sealed class CloudEventEnvelopeSerializer : ICloudEventEnvelopeSerializer
 
         _extensionAttributes = kinds.ToDictionary(
             static pair => pair.Key,
-            static pair => CloudEventAttribute.CreateExtension(pair.Key, GetSdkAttributeType(pair.Value)),
+            static pair =>
+                CloudEventAttribute.CreateExtension(
+                    pair.Key,
+                    GetSdkAttributeType(pair.Value),
+                    pair.Key == EventMessageExtensions.TraceParent ? ValidateTraceParent : null
+                ),
             StringComparer.Ordinal
         );
         _extensionAttributeList = _extensionAttributes.Values.ToArray();
@@ -462,6 +471,12 @@ public sealed class CloudEventEnvelopeSerializer : ICloudEventEnvelopeSerializer
             var value when value == CloudEventAttributeType.Timestamp => CloudEventAttributeKind.Timestamp,
             _ => throw InvalidParam(),
         };
+
+    private static void ValidateTraceParent(object value)
+    {
+        if (!ActivityContext.TryParse((string)value, null, out _))
+            throw InvalidParam();
+    }
 
     private static void ValidateExtensionName(string name)
     {

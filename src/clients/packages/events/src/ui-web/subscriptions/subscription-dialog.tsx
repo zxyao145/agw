@@ -11,7 +11,11 @@ import { useQuery } from "@agw/components/query";
 
 import { EventEditorFooter } from "../form-fields";
 import { isUserManaged } from "../managed-record";
-import { getEventTypeOptions, isAllowedEventType } from "./event-type-options";
+import {
+  allowsCustomEventTypes,
+  getEventTypeOptions,
+  isAllowedEventType,
+} from "./event-type-options";
 import {
   SubscriptionEventFields,
   SubscriptionInstructionsField,
@@ -115,11 +119,15 @@ function useSubscriptionChoices(open: boolean, form: SubscriptionFormState) {
     enabled: open,
   });
   const types = getEventTypeOptions(sources.data ?? [], form.sourceIds);
-  const invalidTypes = form.eventTypes.filter((type) => !isAllowedEventType(type, types));
+  const allowCustomTypes = allowsCustomEventTypes(sources.data ?? [], form.sourceIds);
+  const invalidTypes = form.eventTypes.filter(
+    (type) => !isAllowedEventType(type, types, allowCustomTypes),
+  );
   const targets = isAgentflow ? agentflows : agents;
   return {
     sources,
     types,
+    allowCustomTypes,
     invalidTypes,
     targets,
     projects,
@@ -174,6 +182,7 @@ function SubscriptionEditor({
         sourceLoading={choices.sources.isPending}
         sourceError={choices.sources.isError}
         types={choices.types}
+        allowCustomTypes={choices.allowCustomTypes}
         invalidTypes={choices.invalidTypes}
       />
       <SubscriptionTargetFields

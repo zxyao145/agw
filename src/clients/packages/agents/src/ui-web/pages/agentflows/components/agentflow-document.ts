@@ -10,6 +10,7 @@ import {
 } from "../../../../types/agentflow";
 import { getNewEdgeRouting } from "./agentflow-edge-routing";
 import { AGENTFLOW_NODE_SIZE } from "./agentflow-canvas-geometry";
+import { createPublishEventsConfig } from "./agentflow-publish-events";
 
 export type AgentflowEditorDocument = {
   name: string;
@@ -114,6 +115,8 @@ export function createNode(
         summaryModelProviderId: null,
         instructions: null,
       };
+    case "publishEvents":
+      return { ...shared, kind, ...createPublishEventsConfig() };
     case "concurrentBlock":
       return { ...shared, kind, instructions: "", members: [] };
     case "handoffBlock":

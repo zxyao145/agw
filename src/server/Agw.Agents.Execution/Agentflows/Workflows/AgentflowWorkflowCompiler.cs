@@ -6,6 +6,7 @@ using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Agentflows.Observability;
+using Agw.Agents.Execution.Agentflows.Publishing;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Workflows.Builders;
 using Agw.Agents.Execution.Agents.Sessions;
@@ -17,6 +18,7 @@ using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Exceptions;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 using MafAgentResponse = Microsoft.Agents.AI.AgentResponse;
@@ -239,7 +241,8 @@ public sealed class AgentflowWorkflowCompiler
         AgentflowExecutionTraceContext? executionTraceContext = null,
         AgentflowSummaryContext? summaryContext = null,
         IReadOnlyDictionary<string, AIAgent>? magenticManagerAgents = null,
-        string? workflowPath = null
+        string? workflowPath = null,
+        IServiceScopeFactory? publishEventsServices = null
     )
     {
         if (orderedNodes.Count == 0)
@@ -272,7 +275,9 @@ public sealed class AgentflowWorkflowCompiler
                 sessionScope,
                 executionTraceContext,
                 summaryContext,
-                magenticManagerAgents
+                magenticManagerAgents,
+                publishEventsServices,
+                workflowPath
             );
             if (binding != null)
             {
@@ -391,7 +396,9 @@ public sealed class AgentflowWorkflowCompiler
         AgentflowAgentSessionScope? sessionScope,
         AgentflowExecutionTraceContext? executionTraceContext,
         AgentflowSummaryContext? summaryContext,
-        IReadOnlyDictionary<string, AIAgent> magenticManagerAgents
+        IReadOnlyDictionary<string, AIAgent> magenticManagerAgents,
+        IServiceScopeFactory? publishEventsServices,
+        string? workflowPath
     )
     {
         var blockBuildContext = IsBlockNode(node.Kind)
@@ -434,6 +441,12 @@ public sealed class AgentflowWorkflowCompiler
                 messages => AgentflowMessageTransforms.ApplyInstructions(messages, node.Instructions)
             ),
             AgentflowNodeKind.ClearMessages => BindChatProtocolTransform(node.NodeId, _ => []),
+            AgentflowNodeKind.PublishEvents => new AgentflowPublishEventsExecutor(
+                node,
+                AgentflowNodePathRules.Append(workflowPath, node.NodeId),
+                AgentflowDefinitionJson.ReadOptions<PublishEventsOptions>(node),
+                publishEventsServices
+            ),
             AgentflowNodeKind.CheckpointMarker => BindCheckpointInput(node.NodeId),
             AgentflowNodeKind.Input => new InputPassthroughAgent(node.NodeId, node.Name).BindAsExecutor(
                 AgentHostOptions

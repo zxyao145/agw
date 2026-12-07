@@ -4,6 +4,7 @@ using System.Text;
 using Agw.Agents;
 using Agw.Auth.Contracts;
 using Agw.Auth.Extensions;
+using Agw.Events;
 using Agw.Files.Abstracts;
 using Agw.Files.Application.Files;
 using Agw.Files.Infrastructure.Git;
@@ -71,6 +72,7 @@ public sealed class ProjectWorkspaceRecreationTests : IAsyncDisposable
         services.AddScoped<IEntityAuditUserIdProvider, AuditUserIdProvider>();
         services
             .AddTools(configuration)
+            .AddEvents(runWorkers: false)
             .AddNotifications(configuration, runWorkers: false)
             .AddAgents(configuration)
             .AddFiles(configuration)

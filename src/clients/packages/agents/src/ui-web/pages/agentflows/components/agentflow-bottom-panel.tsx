@@ -5,6 +5,7 @@ import { Button, ResizablePanel } from "@agw/components";
 import { Check, ChevronDown, ChevronUp, CircleAlert, Play, Plus } from "lucide-react";
 
 import type { AgentflowProblem, AgentflowRevisionDto } from "../../../../types/agentflow";
+import { includeDraftProblems } from "./agentflow-problems";
 import { useAgentflowEditorStore } from "./agentflow-editor-store";
 
 type AgentflowBottomPanelProps = {
@@ -36,7 +37,9 @@ type WorkspacePanelProps = Omit<
 
 export function AgentflowWorkspaceBottomPanel(props: WorkspacePanelProps) {
   const { panelRef, onResize, defaultSize } = useBottomPanelSize();
-  const problems = useAgentflowEditorStore((state) => state.problems);
+  const problemState = useAgentflowEditorStore((state) => state.problems);
+  const draftProblems = useAgentflowEditorStore((state) => state.draftProblems);
+  const problems = includeDraftProblems(problemState, draftProblems);
   const agentflowId = useAgentflowEditorStore((state) => state.agentflowId);
   const publishedRevision = useAgentflowEditorStore((state) => state.publishedRevision);
   return (

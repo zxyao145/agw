@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agw.Agents.Contracts.Messages;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Shared.Exceptions;
+using Agw.Shared.Tooling;
 using Agw.Shared.Utils;
 
 namespace Agw.Agents.Tests;
@@ -136,6 +137,51 @@ public class InteractionRulesTests
                 InteractionTestData.Input("input"),
             }
         )
+        {
+            var error = await Assert.ThrowsAsync<AgwException>(async () =>
+                await handler.ResolveAsync(request, TestContext.Current.CancellationToken)
+            );
+            Assert.Equal(ErrorCodes.AgentExecutionFailed.Code, error.Code);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AskUserQuestionPolicy_PendsBuiltInQuestion()
+    {
+        var handler = new PendingInteractionHandler(
+            HumanInteractionPolicy.AllowAskUserQuestion,
+            new InteractionRequestRegistry()
+        );
+        var request = InteractionTestData.Input("question");
+
+        var resolution = await handler.ResolveAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Same(request, Assert.IsType<InteractionResolution.Pending>(resolution).Request);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AskUserQuestionPolicy_RejectsOtherInteractions()
+    {
+        var handler = new PendingInteractionHandler(
+            HumanInteractionPolicy.AllowAskUserQuestion,
+            new InteractionRequestRegistry()
+        );
+        var input = InteractionTestData.Input("input");
+        InteractionRequest[] requests =
+        [
+            InteractionTestData.Tool("approval", ToolDefinitionNames.AskUserQuestion),
+            InteractionTestData.Gate("gate"),
+            input with
+            {
+                InputKind = "reply",
+            },
+            input with
+            {
+                Source = input.Source with { ToolName = "request_user_input" },
+            },
+        ];
+
+        foreach (var request in requests)
         {
             var error = await Assert.ThrowsAsync<AgwException>(async () =>
                 await handler.ResolveAsync(request, TestContext.Current.CancellationToken)

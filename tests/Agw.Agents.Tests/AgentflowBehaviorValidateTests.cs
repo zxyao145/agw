@@ -82,6 +82,101 @@ public sealed class AgentflowBehaviorValidateTests
     }
 
     [Fact]
+    public void Validate_PublishEventsRunner_AllowsInputPublishEventsOutput()
+    {
+        var definition = CreatePublishEventsDefinition(
+            new PublishEventsOptions(new PublishEventsFixedFields { Type = "demo.created" }, [], null)
+        );
+
+        var problems = AgentflowBehavior.Validate("Review", definition);
+
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Validate_PublishEvents_RequiresTypeFixedOrGenerated()
+    {
+        var definition = CreatePublishEventsDefinition(new PublishEventsOptions(new(), [], null));
+
+        var problem = Assert.Single(AgentflowBehavior.Validate("Review", definition));
+
+        Assert.Equal("publish-events-type-required", problem.Code);
+        Assert.Equal("agent", problem.NodeId);
+    }
+
+    [Theory]
+    [InlineData("*")]
+    [InlineData("demo.*")]
+    [InlineData("agw.execution.completed")]
+    public void Validate_PublishEvents_FixedTypeMustBeExactAndExternal(string type)
+    {
+        var definition = CreatePublishEventsDefinition(
+            new PublishEventsOptions(new PublishEventsFixedFields { Type = type }, [], null)
+        );
+
+        var problem = Assert.Single(AgentflowBehavior.Validate("Review", definition));
+
+        Assert.Equal("publish-events-type-invalid", problem.Code);
+        Assert.Equal("agent", problem.NodeId);
+    }
+
+    [Fact]
+    public void Validate_PublishEvents_FixedAndGeneratedFieldsMustBeDisjoint()
+    {
+        var definition = CreatePublishEventsDefinition(
+            new PublishEventsOptions(new PublishEventsFixedFields { Type = "demo.created" }, ["type"], null)
+        );
+
+        var problem = Assert.Single(AgentflowBehavior.Validate("Review", definition));
+
+        Assert.Equal("publish-events-fields-overlap", problem.Code);
+    }
+
+    [Fact]
+    public void Validate_PublishEvents_RejectsUnknownGeneratedFields()
+    {
+        var definition = CreatePublishEventsDefinition(
+            new PublishEventsOptions(new PublishEventsFixedFields { Type = "demo.created" }, ["title"], null)
+        );
+
+        var problem = Assert.Single(AgentflowBehavior.Validate("Review", definition));
+
+        Assert.Equal("publish-events-fields-invalid", problem.Code);
+    }
+
+    [Fact]
+    public void Validate_PublishEvents_RejectsInvalidFixedTags()
+    {
+        var definition = CreatePublishEventsDefinition(
+            new PublishEventsOptions(
+                new PublishEventsFixedFields { Type = "demo.created", Tags = ["has,comma"] },
+                [],
+                null
+            )
+        );
+
+        var problem = Assert.Single(AgentflowBehavior.Validate("Review", definition));
+
+        Assert.Equal("publish-events-fixed-fields-invalid", problem.Code);
+    }
+
+    [Fact]
+    public void Validate_PublishEvents_EnforcesConfigJsonLimit()
+    {
+        var definition = CreatePublishEventsDefinition(
+            new PublishEventsOptions(
+                new PublishEventsFixedFields { Type = "demo.created", Summary = new string('x', 16000) },
+                [],
+                null
+            )
+        );
+
+        var problem = Assert.Single(AgentflowBehavior.Validate("Review", definition));
+
+        Assert.Equal("publish-events-config-too-large", problem.Code);
+    }
+
+    [Fact]
     public void Validate_CycleLeavingThroughChoice_ReportsNothing()
     {
         var gate = CreateNode("gate", AgentflowNodeKind.HumanGate, AgentflowRoutingStrategy.Choice);
@@ -237,6 +332,15 @@ public sealed class AgentflowBehaviorValidateTests
         return AgentflowDefinitionMapper.FromEntities(nodes, edges, []);
     }
 
+    private static AgentflowDefinition CreatePublishEventsDefinition(PublishEventsOptions options)
+    {
+        var definition = CreateValidDefinition();
+        var runner = definition.Nodes.Single(node => node.Kind == AgentflowNodeKind.Agent);
+        runner.Kind = AgentflowNodeKind.PublishEvents;
+        runner.ConfigJson = AgentflowDefinitionJson.WriteOptions(options);
+        return AgentflowDefinitionMapper.FromEntities(definition.Nodes, definition.Edges, definition.Members);
+    }
+
     private static (
         string Name,
         AgentflowDefinition Definition,
@@ -281,7 +385,7 @@ public sealed class AgentflowBehaviorValidateTests
             case "runner-required":
                 nodes.Remove(agent);
                 edges = [CreateEdge("input-output", "input", "output")];
-                message = "Add an Agent, a Workflow, or a Block with members.";
+                message = "Add an Agent, a Workflow, a Publish Events node, or a Block with members.";
                 break;
             case "node-unreachable":
                 nodes.Add(CreateNode("unused", AgentflowNodeKind.CheckpointMarker));

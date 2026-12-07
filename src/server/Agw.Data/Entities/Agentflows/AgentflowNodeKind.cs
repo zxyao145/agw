@@ -14,4 +14,5 @@ public enum AgentflowNodeKind
     Output = 9,
     Input = 10,
     ClearMessages = 11,
+    PublishEvents = 12,
 }

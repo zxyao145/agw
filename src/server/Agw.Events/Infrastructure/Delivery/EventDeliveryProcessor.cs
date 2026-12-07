@@ -214,7 +214,11 @@ public sealed class EventDeliveryProcessor
             .EventSubscriptions.AsNoTracking()
             .SingleOrDefaultAsync(row => row.Id == identity.SubscriptionId, cancellationToken)
             .ConfigureAwait(false);
-        return new DeliveryContext(eventRecord, subscription, transportDelivery.Message);
+        return new DeliveryContext(
+            eventRecord,
+            subscription,
+            CreateHandlerMessage(transportDelivery.Message, eventRecord)
+        );
     }
 
     private async Task<DeliveryAttemptPlan?> PrepareDeliveryAttemptAsync(
@@ -447,7 +451,7 @@ public sealed class EventDeliveryProcessor
             await ExecuteExtensionHandlerAsync(
                     identity,
                     context.EventRecord,
-                    WithoutDeliveryLocator(context.Message),
+                    context.Message,
                     context.Subscription ?? throw new AgwException(ErrorCodes.InvalidParam),
                     attempt,
                     plan.GenerationLease,
@@ -1076,17 +1080,17 @@ public sealed class EventDeliveryProcessor
         }
     }
 
-    private static CloudEventEnvelope WithoutDeliveryLocator(CloudEventEnvelope message) =>
-        message with
-        {
-            Extensions = message
-                .Extensions.Where(pair => pair.Key != DeliveryLocator)
-                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
-        };
-
-    private AgwUserInput CreateAgentInput(EventSubscription subscription, CloudEventEnvelope message, Guid turnId)
+    private static CloudEventEnvelope CreateHandlerMessage(CloudEventEnvelope message, EventRecord record)
     {
-        var envelope = WithoutDeliveryLocator(message);
+        var extensions = message
+            .Extensions.Where(pair => pair.Key != DeliveryLocator)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        EventMessageExtensions.SetEventMetadata(extensions, record.ChainId, record.Hops, record.TraceParent);
+        return message with { Extensions = extensions };
+    }
+
+    private AgwUserInput CreateAgentInput(EventSubscription subscription, CloudEventEnvelope envelope, Guid turnId)
+    {
         string? binaryInfo = null;
         if (envelope.Data is { Kind: CloudEventDataKind.Binary, Binary: { } binary })
         {

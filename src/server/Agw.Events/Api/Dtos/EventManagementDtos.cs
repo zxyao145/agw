@@ -1,10 +1,17 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agw.Events.Contracts;
+using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Entities.Events;
 
 namespace Agw.Events.Api.Dtos;
 
 public sealed record EventIdRequest(Guid Id);
+
+public sealed record PublishEventsRequest(
+    [property: MaxLength(IUserEventPublisher.MaxBatchSize)] UserEventPublishItem[] Events
+);
 
 public sealed record EventSubscriptionDeleteRequest(Guid Id, long Version);
 
@@ -68,6 +75,16 @@ public sealed record CloudEventResponse
     [JsonPropertyName("tags")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Tags { get; init; }
+
+    [JsonPropertyName(EventMessageExtensions.ChainId)]
+    public required Guid ChainId { get; init; }
+
+    [JsonPropertyName(EventMessageExtensions.Hops)]
+    public required int Hops { get; init; }
+
+    [JsonPropertyName(EventMessageExtensions.TraceParent)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TraceParent { get; init; }
 }
 
 public sealed record EventListQuery

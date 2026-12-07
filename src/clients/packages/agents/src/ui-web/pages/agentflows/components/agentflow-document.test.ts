@@ -16,6 +16,7 @@ import {
   searchNodes,
   type AgentflowEditorDocument,
 } from "./agentflow-document";
+import { createPublishEventsConfig } from "./agentflow-publish-events";
 
 test("an empty document has only the Input node", () => {
   const document = createEmptyDocument();
@@ -147,6 +148,19 @@ test("a new Magentic Team stores manager configuration on the block", () => {
   assert.equal(withMember.nodes[0].managerModelProviderId, null);
   assert.equal(withMember.nodes[0].managerInstructions, null);
   assert.equal(withMember.nodes[0].members[0].name, "Agent");
+});
+
+test("a new Publish Events node starts with a fixed type and omitted optional fields", () => {
+  const node = createNode("publishEvents", { x: 0, y: 0 });
+  if (node.kind !== "publishEvents") assert.fail("Expected a Publish Events node");
+  const defaults = createPublishEventsConfig();
+
+  assert.deepEqual(
+    { fixedFields: node.fixedFields, generatedFields: node.generatedFields },
+    defaults,
+  );
+  assert.equal(node.modelProviderId, undefined);
+  assert.equal(node.instructions, undefined);
 });
 
 test("removing a Magentic participant keeps the block manager configuration", () => {

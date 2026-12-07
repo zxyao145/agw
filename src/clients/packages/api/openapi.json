@@ -652,6 +652,35 @@
         }
       }
     },
+    "/api/events/publish": {
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishEventsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfIReadOnlyListOfEventPublishResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events/subscriptions/list": {
       "get": {
         "tags": [
@@ -11993,6 +12022,9 @@
           },
           {
             "$ref": "#/components/schemas/AgentflowNodeDtoAgentflowMagenticBlockNodeDto"
+          },
+          {
+            "$ref": "#/components/schemas/AgentflowNodeDtoAgentflowPublishEventsNodeDto"
           }
         ],
         "discriminator": {
@@ -12009,7 +12041,8 @@
             "concurrentBlock": "#/components/schemas/AgentflowNodeDtoAgentflowConcurrentBlockNodeDto",
             "handoffBlock": "#/components/schemas/AgentflowNodeDtoAgentflowHandoffBlockNodeDto",
             "groupChatBlock": "#/components/schemas/AgentflowNodeDtoAgentflowGroupChatBlockNodeDto",
-            "magenticBlock": "#/components/schemas/AgentflowNodeDtoAgentflowMagenticBlockNodeDto"
+            "magenticBlock": "#/components/schemas/AgentflowNodeDtoAgentflowMagenticBlockNodeDto",
+            "publishEvents": "#/components/schemas/AgentflowNodeDtoAgentflowPublishEventsNodeDto"
           }
         }
       },
@@ -12575,6 +12608,70 @@
           }
         }
       },
+      "AgentflowNodeDtoAgentflowPublishEventsNodeDto": {
+        "required": [
+          "nodeId",
+          "name",
+          "position",
+          "routingStrategy",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "publishEvents"
+            ],
+            "type": "string"
+          },
+          "fixedFields": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentflowPublishEventsFixedFieldsDto"
+              }
+            ]
+          },
+          "generatedFields": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "modelProviderId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "instructions": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "position": {
+            "$ref": "#/components/schemas/AgentflowPositionDto"
+          },
+          "routingStrategy": {
+            "$ref": "#/components/schemas/AgentflowRoutingStrategy"
+          }
+        }
+      },
       "AgentflowNodeDtoAgentflowWorkflowAsAgentNodeDto": {
         "required": [
           "relateId",
@@ -12735,6 +12832,53 @@
           }
         },
         "description": "定义中的一项问题；NodeId 与 EdgeId 至多一个有值。\nOne problem in a definition; at most one of NodeId and EdgeId is set."
+      },
+      "AgentflowPublishEventsFixedFieldsDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "scope": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "subject": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "tags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "summary": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "link": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/JsonElement"
+          }
+        }
       },
       "AgentflowPublishRequest": {
         "required": [
@@ -15412,6 +15556,37 @@
           }
         }
       },
+      "ApiResultOfIReadOnlyListOfEventPublishResult": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EventPublishResult"
+            }
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ApiResultOfIReadOnlyListOfProviderSessionResponse": {
         "required": [
           "code",
@@ -17538,7 +17713,9 @@
           "specversion",
           "id",
           "source",
-          "type"
+          "type",
+          "chainid",
+          "hops"
         ],
         "type": "object",
         "properties": {
@@ -17609,6 +17786,20 @@
             "items": {
               "type": "string"
             }
+          },
+          "chainid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hops": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "traceparent": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -18417,6 +18608,22 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "EventPublishResult": {
+        "required": [
+          "eventId",
+          "duplicate"
+        ],
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "duplicate": {
+            "type": "boolean"
           }
         }
       },
@@ -23633,6 +23840,21 @@
           }
         }
       },
+      "PublishEventsRequest": {
+        "required": [
+          "events"
+        ],
+        "type": "object",
+        "properties": {
+          "events": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserEventPublishItem"
+            }
+          }
+        }
+      },
       "QuickPromptItem": {
         "required": [
           "id",
@@ -24791,6 +25013,9 @@
             "$ref": "#/components/schemas/ToolDefinitionGitCloneToolDefinition"
           },
           {
+            "$ref": "#/components/schemas/ToolDefinitionPublishEventsToolDefinition"
+          },
+          {
             "$ref": "#/components/schemas/ToolDefinitionRunShellToolDefinition"
           },
           {
@@ -24809,6 +25034,7 @@
             "ask_user_question": "#/components/schemas/ToolDefinitionAskUserQuestionToolDefinition",
             "diff": "#/components/schemas/ToolDefinitionDiffToolDefinition",
             "git_clone": "#/components/schemas/ToolDefinitionGitCloneToolDefinition",
+            "publish_events": "#/components/schemas/ToolDefinitionPublishEventsToolDefinition",
             "run_shell": "#/components/schemas/ToolDefinitionRunShellToolDefinition",
             "web_fetch": "#/components/schemas/ToolDefinitionWebFetchToolDefinition",
             "web_search": "#/components/schemas/ToolDefinitionWebSearchToolDefinition",
@@ -24881,6 +25107,23 @@
           "name": {
             "enum": [
               "git_clone"
+            ],
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/EmptyToolOptions"
+          }
+        }
+      },
+      "ToolDefinitionPublishEventsToolDefinition": {
+        "required": [
+          "options",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "enum": [
+              "publish_events"
             ],
             "type": "string"
           },
@@ -25205,6 +25448,59 @@
               ],
               "format": "int64"
             }
+          }
+        }
+      },
+      "UserEventPublishItem": {
+        "required": [
+          "type"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "type": "string"
+          },
+          "scope": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "subject": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "summary": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "link": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "tags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "$ref": "#/components/schemas/JsonElement"
           }
         }
       },

@@ -405,7 +405,7 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
             {
                 var guidance =
                     runtime.AsksUserQuestions
-                    && settings.HumanInteractionPolicy == HumanInteractionPolicy.Allow
+                    && settings.HumanInteractionPolicy != HumanInteractionPolicy.Reject
                     && !(settings.ResultOnly && runtime.EmitsTurnResult)
                         ? $"""
                             You are the "{Name}" step of a workflow. Your final reply is passed to the next step, and the user cannot reply to it.
@@ -442,7 +442,7 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
                                         ActivationIndex = node.ActivationIndex,
                                         SegmentIndex = registry.SegmentIndex,
                                         Steerable =
-                                            settings.HumanInteractionPolicy != HumanInteractionPolicy.Reject
+                                            settings.HumanInteractionPolicy == HumanInteractionPolicy.Allow
                                             && !(settings.ResultOnly && runtime.EmitsTurnResult)
                                             && Agw.Agents.Definitions.Contracts.ExecutionInputCapabilities.ForEngine(
                                                 runtime.EngineKind,

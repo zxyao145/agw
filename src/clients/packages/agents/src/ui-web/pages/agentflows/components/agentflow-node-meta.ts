@@ -9,6 +9,7 @@ import {
   MessagesSquare,
   Network,
   PenLine,
+  Send,
   Split,
   UserCheck,
   Workflow,
@@ -88,6 +89,13 @@ export const AGENTFLOW_NODE_META: Record<AgentflowNodeKind, AgentflowNodeMeta> =
     icon: LogOut,
     group: "steps",
   },
+  publishEvents: {
+    kind: "publishEvents",
+    label: AGENTFLOW_NODE_LABELS.publishEvents,
+    description: "Publishes events to the Event Center.",
+    icon: Send,
+    group: "steps",
+  },
   concurrentBlock: {
     kind: "concurrentBlock",
     label: AGENTFLOW_NODE_LABELS.concurrentBlock,
@@ -155,6 +163,12 @@ export function describeNode(node: AgentflowNode, lookups: AgentflowNodeLookups)
         (item) => item.id === node.summaryModelProviderId,
       );
       return provider ? `Summary by ${provider.modelName}` : "Summary enabled";
+    }
+    case "publishEvents": {
+      if ((node.generatedFields?.length ?? 0) > 0)
+        return `${node.generatedFields?.length ?? 0} generated fields`;
+      const type = node.fixedFields?.type?.trim();
+      return type ? `Publishes ${type}` : "Event type required";
     }
     case "concurrentBlock":
     case "handoffBlock":

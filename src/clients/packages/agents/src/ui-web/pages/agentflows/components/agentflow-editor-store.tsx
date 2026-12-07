@@ -6,7 +6,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 
 import type { AiMessage } from "@agw/api";
 import type { ExecutionStatusEvent } from "@agw/execution-core";
-import type { AgentflowNode } from "../../../../types/agentflow";
+import type { AgentflowNode, AgentflowProblem } from "../../../../types/agentflow";
 import { EMPTY_PROBLEMS_STATE, type AgentflowProblemsState } from "./agentflow-problems";
 import {
   EMPTY_RUN_STATE,
@@ -38,6 +38,7 @@ export type AgentflowEditorState = {
   selectedMember: { nodeId: string; memberId: string } | null;
   clipboard: AgentflowClipboard | null;
   problems: AgentflowProblemsState;
+  draftProblems: Record<string, AgentflowProblem>;
   runState: AgentflowRunState;
   panelTab: "problems" | "run" | "versions";
   panelExpanded: boolean;
@@ -65,6 +66,7 @@ export type AgentflowEditorState = {
   clearSelection(): void;
   setClipboard(clipboard: AgentflowClipboard | null): void;
   setProblems(problems: AgentflowProblemsState): void;
+  setDraftProblem(key: string, problem: AgentflowProblem | null): void;
   applyRunStatus(status: ExecutionStatusEvent): void;
   applyRunMessage(message: AiMessage): void;
   resetRunState(): void;
@@ -163,6 +165,7 @@ export function createAgentflowEditorStore(initial: {
     selectedMember: null,
     clipboard: null,
     problems: EMPTY_PROBLEMS_STATE,
+    draftProblems: {},
     runState: EMPTY_RUN_STATE,
     panelTab: "problems",
     panelExpanded: false,
@@ -264,6 +267,7 @@ export function createAgentflowEditorStore(initial: {
         selectedNodeIds: [],
         selectedEdgeId: null,
         selectedMember: null,
+        draftProblems: {},
       }));
     },
     setBaseRevision: (baseRevision) => set({ baseRevision }),
@@ -303,6 +307,14 @@ export function createAgentflowEditorStore(initial: {
     clearSelection: () => set({ selectedNodeIds: [], selectedEdgeId: null, selectedMember: null }),
     setClipboard: (clipboard) => set({ clipboard }),
     setProblems: (problems) => set({ problems }),
+    setDraftProblem: (key, problem) =>
+      set((state) => {
+        if (problem) return { draftProblems: { ...state.draftProblems, [key]: problem } };
+        if (!Object.hasOwn(state.draftProblems, key)) return state;
+        const draftProblems = { ...state.draftProblems };
+        delete draftProblems[key];
+        return { draftProblems };
+      }),
     applyRunStatus: (status) =>
       set((state) => ({ runState: applyAgentflowRunStatus(state.runState, status) })),
     applyRunMessage: (message) =>

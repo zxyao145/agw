@@ -1,5 +1,7 @@
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Contracts.Catalog;
+using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.ExternalAgents;
 using Agw.Auth.Contracts;
 using Agw.Providers.Contracts;
@@ -227,6 +229,27 @@ public sealed class AgentCatalogFacade
                         && node.SummaryModelProviderId.HasValue
                         && ids.Contains(node.SummaryModelProviderId.Value),
                     cancellationToken
+                )
+            )
+            {
+                return true;
+            }
+
+            var publishEventsConfigs = await _dbContext
+                .AgentflowNodes.AsNoTracking()
+                .Where(node =>
+                    agentflowIds.Contains(node.AgentflowId)
+                    && node.AgentflowRevision == revisionGroup
+                    && node.Kind == AgentflowNodeKind.PublishEvents
+                )
+                .Select(node => node.ConfigJson)
+                .ToArrayAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (
+                publishEventsConfigs.Any(configJson =>
+                    AgentflowDefinitionJson.ReadOptions<PublishEventsOptions>(configJson)
+                        is { GeneratedFields.Count: > 0, ModelProviderId: { } id }
+                    && ids.Contains(id)
                 )
             )
             {

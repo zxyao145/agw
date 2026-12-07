@@ -41,6 +41,8 @@ public sealed class AgwToolParameterSchemaAttribute : Attribute
     /// </summary>
     public int MaxLength { get; set; }
 
+    public int MaxItems { get; set; }
+
     /// <summary>
     /// Gets or sets the regex pattern for string validation.
     /// </summary>
