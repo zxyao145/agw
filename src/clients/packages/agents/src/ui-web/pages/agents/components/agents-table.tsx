@@ -110,7 +110,6 @@ export function AgentsTable({
               <TableCell>{agent.tools.length}</TableCell>
               <TableCell>
                 <Switch
-                  className="cursor-pointer"
                   checked={agent.enable}
                   onCheckedChange={(enable) => onEnabledChange(agent, enable)}
                   disabled={pendingEnabledAgentIds.has(agent.id)}
@@ -146,7 +145,6 @@ export function AgentsTable({
                         >
                           <Button
                             variant="ghost"
-                            className={isCopyDisabled ? undefined : "cursor-pointer"}
                             size="sm"
                             onClick={() => onCopy(agent)}
                             disabled={isCopyDisabled}

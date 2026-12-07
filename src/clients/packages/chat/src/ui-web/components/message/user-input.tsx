@@ -439,7 +439,7 @@ function SplitSendButton({
                     role="menuitemradio"
                     aria-checked={selected}
                     disabled={blockedReason !== null}
-                    className="cursor-pointer items-start gap-3 rounded-lg px-3 py-2"
+                    className="items-start gap-3 rounded-lg px-3 py-2"
                     onSelect={() => {
                       if (entry.mode !== preferredMode) onPreferredModeChange(entry.mode);
                     }}
@@ -467,7 +467,7 @@ function SplitSendButton({
           ) : null}
           <DropdownMenuItem
             disabled={alternateBlockedReason !== null}
-            className="cursor-pointer gap-3 rounded-lg px-3 py-2"
+            className="gap-3 rounded-lg px-3 py-2"
             onSelect={() => onSend(alternateMode)}
           >
             <kbd className="shrink-0 rounded border bg-muted px-1 font-mono text-11 text-muted-foreground">

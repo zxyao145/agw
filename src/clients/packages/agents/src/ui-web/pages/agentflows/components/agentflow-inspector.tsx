@@ -568,7 +568,7 @@ function InspectorShell({
 
 function Field({ label, children }: React.PropsWithChildren<{ label: string }>) {
   return (
-    <label className="grid gap-1.5 text-xs font-medium">
+    <label className="grid gap-1.5 text-xs font-medium has-[>button[role=switch]:enabled]:cursor-pointer">
       {label}
       {children}
     </label>

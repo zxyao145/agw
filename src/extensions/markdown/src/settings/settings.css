@@ -50,6 +50,7 @@ body {
   min-width: 192px;
 }
 
+.settings-page select,
 .settings-page button {
   cursor: pointer;
 }

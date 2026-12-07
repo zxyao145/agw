@@ -97,7 +97,6 @@ export function AgentflowsTable({
               </TableCell>
               <TableCell>
                 <Switch
-                  className="cursor-pointer"
                   checked={agentflow.enable}
                   onCheckedChange={(enable) => onEnabledChange(agentflow, enable)}
                   disabled={pendingEnabledAgentflowIds.has(agentflow.id)}
@@ -112,7 +111,6 @@ export function AgentflowsTable({
                   <ButtonGroup>
                     <Button
                       variant="ghost"
-                      className="cursor-pointer"
                       size="icon-sm"
                       onClick={() => onExecute(agentflow)}
                       disabled={!agentflow.enable || agentflow.publishedRevision === 0}
@@ -131,7 +129,6 @@ export function AgentflowsTable({
                     </Button>
                     <Button
                       variant="ghost"
-                      className="cursor-pointer"
                       size="icon-sm"
                       onClick={() => onCopy(agentflow)}
                       disabled={isCopying}
@@ -155,7 +152,7 @@ export function AgentflowsTable({
                       onClick={() => onDelete(agentflow)}
                       disabled={deleteMutation.isPending}
                       title="Delete agentflow"
-                      className="cursor-pointer text-destructive hover:text-destructive hover:bg-destructive/10"
+                      className="text-destructive hover:text-destructive hover:bg-destructive/10"
                     >
                       <Trash2 className="w-4 h-4" />
                     </Button>

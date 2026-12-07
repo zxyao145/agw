@@ -493,7 +493,7 @@ export default function SkillsPage({ localSkills }: { localSkills?: LocalSkillsS
                             size="icon-sm"
                             onClick={() => handleDelete(skill)}
                             disabled={deleteMutation.isPending}
-                            className="cursor-pointer text-destructive hover:text-destructive hover:bg-destructive/10"
+                            className="text-destructive hover:text-destructive hover:bg-destructive/10"
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>
@@ -667,7 +667,7 @@ function SkillDialog({
           {form.kind === "Local" ? (
             <>
               <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor={`${mode}-skill-archive`}>
+                <Label htmlFor={`${mode}-skill-archive`} className="cursor-pointer">
                   Archive {mode === "create" ? "(Required)" : "(Optional)"}
                 </Label>
                 <p className="text-xs text-muted-foreground">

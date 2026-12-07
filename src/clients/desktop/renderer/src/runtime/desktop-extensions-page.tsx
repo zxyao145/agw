@@ -312,7 +312,9 @@ function UninstallDialog({
             checked={deleteData}
             onCheckedChange={(checked) => setDeleteData(checked === true)}
           />
-          <Label htmlFor="extension-delete-data">Also delete extension data</Label>
+          <Label htmlFor="extension-delete-data" className="cursor-pointer">
+            Also delete extension data
+          </Label>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>

@@ -473,7 +473,6 @@ export default function JobsPage({ onViewLogs }: { onViewLogs?: (jobId: string) 
                 </TableCell>
                 <TableCell>
                   <Switch
-                    className="cursor-pointer"
                     checked={job.enabled}
                     onCheckedChange={(isEnabled) => toggleJobEnabled(job, isEnabled)}
                     disabled={pendingEnabledJobIds.has(job.id)}
@@ -548,7 +547,7 @@ export default function JobsPage({ onViewLogs }: { onViewLogs?: (jobId: string) 
                         size="icon-sm"
                         onClick={() => openDeleteDialog(job)}
                         disabled={deleteMutation.isPending}
-                        className="cursor-pointer text-destructive hover:text-destructive hover:bg-destructive/10"
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10"
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -936,7 +935,9 @@ function JobDialog({
               </div>
 
               <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor={`${mode}-enabled`}>Enabled</Label>
+                <Label htmlFor={`${mode}-enabled`} className="cursor-pointer">
+                  Enabled
+                </Label>
                 <div className="flex min-h-9 items-center rounded-md border px-3">
                   <Switch
                     id={`${mode}-enabled`}
@@ -948,7 +949,10 @@ function JobDialog({
                       }))
                     }
                   />
-                  <Label htmlFor={`${mode}-enabled`} className="ml-3 text-sm font-normal">
+                  <Label
+                    htmlFor={`${mode}-enabled`}
+                    className="ml-3 cursor-pointer text-sm font-normal"
+                  >
                     Allow this job to be picked up by the scheduler
                   </Label>
                 </div>

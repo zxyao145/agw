@@ -395,7 +395,7 @@ function DesktopAboutSection() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
-            <label className="flex gap-3 rounded-xl border p-3 text-sm">
+            <label className="flex cursor-pointer gap-3 rounded-xl border p-3 text-sm">
               <input
                 type="radio"
                 name="server-data"
@@ -408,7 +408,7 @@ function DesktopAboutSection() {
                 <span className="text-muted-foreground">Recommended for future reinstalls.</span>
               </span>
             </label>
-            <label className="flex gap-3 rounded-xl border border-destructive/30 p-3 text-sm">
+            <label className="flex cursor-pointer gap-3 rounded-xl border border-destructive/30 p-3 text-sm">
               <input
                 type="radio"
                 name="server-data"
