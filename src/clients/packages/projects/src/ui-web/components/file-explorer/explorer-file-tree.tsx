@@ -18,7 +18,7 @@ import {
   Trash2,
   RotateCcw,
 } from "lucide-react";
-import { cn } from "@agw/components";
+import { cn, useTextSelectionGesture } from "@agw/components";
 import {
   deleteFile,
   listFiles,
@@ -47,6 +47,7 @@ import {
   ContextMenuTrigger,
 } from "@agw/components";
 import { toast } from "sonner";
+import { handleFileTreeKey, useFileTreeKeyboard } from "./file-tree-keyboard";
 import { formatFileCount } from "./git-change-tree";
 import {
   FileItemType,
@@ -144,6 +145,7 @@ function FileTreeNode({
   refreshSignal,
 }: FileTreeNodeProps) {
   const { directoryId } = useProjectFileScope();
+  const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
   const [isExpanded, setIsExpanded] = React.useState(
     defaultExpanded && item.type === FileItemType.Directory && (item.children?.length ?? 0) > 0,
   );
@@ -345,6 +347,13 @@ function FileTreeNode({
       aria-label={isSelectable ? item.name : undefined}
       aria-selected={isSelectable && isFile ? isSelected : undefined}
       aria-expanded={isSelectable && !isFile ? isExpanded : undefined}
+      tabIndex={isSelectable ? -1 : undefined}
+      className={
+        isSelectable
+          ? "outline-none focus-visible:[&>[data-slot=context-menu-trigger]]:ring-2 focus-visible:[&>[data-slot=context-menu-trigger]]:ring-inset focus-visible:[&>[data-slot=context-menu-trigger]]:ring-ring"
+          : undefined
+      }
+      onKeyDown={isSelectable ? (event) => handleFileTreeKey(event, handleClick) : undefined}
     >
       {/* Avoid stacking Radix pointer locks with the delete dialog when this node unmounts. */}
       <ContextMenu modal={false}>
@@ -356,9 +365,18 @@ function FileTreeNode({
               isSelected && "bg-accent text-accent-foreground",
             )}
             style={{ paddingLeft: `${level * 12 + 8}px` }}
-            onClick={handleClick}
+            {...pointerHandlers}
+            onClick={(event) => {
+              if (preventSelectionClick(event)) return;
+              handleClick();
+            }}
             onDoubleClick={
-              isFile ? () => onFileSelect(item.path, item.gitScope, { pinned: true }) : undefined
+              isFile
+                ? (event) => {
+                    if (preventSelectionClick(event)) return;
+                    onFileSelect(item.path, item.gitScope, { pinned: true });
+                  }
+                : undefined
             }
           >
             {item.type === FileItemType.Directory && (
@@ -374,9 +392,10 @@ function FileTreeNode({
 
             <span
               className={cn(
-                "text-sm truncate flex-1",
+                "select-text text-sm truncate flex-1",
                 item.gitStatus === GitStatus.Deleted && "line-through text-muted-foreground",
               )}
+              data-selectable-text
             >
               {item.name}
             </span>
@@ -563,8 +582,14 @@ export function ExplorerFileTree({
   refreshSignal?: number;
 }) {
   const selection = useFileTreeSelection(selectedPath, onFileSelect);
+  const keyboard = useFileTreeKeyboard(selectedPath !== undefined);
   return (
-    <div className="file-tree" role={selectedPath === undefined ? undefined : "tree"}>
+    <div
+      className="file-tree"
+      role={selectedPath === undefined ? undefined : "tree"}
+      aria-label={selectedPath === undefined ? undefined : "Files"}
+      {...keyboard}
+    >
       {rootItems.map((item: FileItem) => (
         <FileTreeNode
           projectId={projectId}
@@ -610,6 +635,7 @@ function GitChangeGroupSection({
   contextMenuItems?: readonly ExtensionMenuItem<ExplorerContextMenuArgs>[];
 }) {
   const [isExpanded, setIsExpanded] = React.useState(true);
+  const keyboard = useFileTreeKeyboard(selectedPath !== undefined && isExpanded);
   React.useEffect(() => {
     if (revealPath) setIsExpanded(true);
   }, [revealPath]);
@@ -634,6 +660,7 @@ function GitChangeGroupSection({
         className="ml-4"
         role={selectedPath === undefined ? undefined : "tree"}
         aria-label={selectedPath === undefined ? undefined : group.label}
+        {...keyboard}
       >
         {group.items.map((item) => (
           <FileTreeNode
@@ -671,6 +698,7 @@ export function ExplorerGitChangeTree({
   groups,
   onFileSelect,
   selectedPath,
+  selectedDiffScope,
   onFileDeleted,
   onFileReset,
   onGitScopeChanged,
@@ -680,6 +708,7 @@ export function ExplorerGitChangeTree({
   groups: GitChangeGroup[];
   onFileSelect: FileTreeSelectionHandler;
   selectedPath?: string | null;
+  selectedDiffScope?: GitDiffScope | null;
   onFileDeleted: (filePath: string) => void;
   onFileReset: (filePath: string) => void;
   onGitScopeChanged: (path: string, targetScope: GitDiffScope) => void;
@@ -692,13 +721,18 @@ export function ExplorerGitChangeTree({
   });
   const selectedGroup = React.useMemo(() => {
     if (!selectedPath) return undefined;
+    if (selectedDiffScope !== undefined) {
+      return groups.find(
+        (group) => group.scope === selectedDiffScope && containsFile(group.items, selectedPath),
+      );
+    }
     const matching = groups.filter((group) => containsFile(group.items, selectedPath));
     return (
       matching.find(
         (group) => lastClicked?.path === selectedPath && group.scope === lastClicked.scope,
       ) ?? matching[0]
     );
-  }, [groups, lastClicked, selectedPath]);
+  }, [groups, lastClicked, selectedDiffScope, selectedPath]);
 
   return (
     <div className="file-tree space-y-1">

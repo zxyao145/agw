@@ -48,48 +48,55 @@ const ColResizeSplit: ColResizeSplitComponent = ({ children }: ColSplitProps) =>
 
   const [isResizing, setIsResizing] = React.useState(false);
   const resizeRef = React.useRef<HTMLDivElement>(null);
-  // 按下时鼠标与左列右边缘的距离，拖动中保持不变，左列边缘不会跳到鼠标位置。
-  // The pointer's distance from the left column's edge at press time; kept while dragging so the edge does not jump.
-  const grabOffset = React.useRef(0);
+  const activePointer = React.useRef<{
+    pointerId: number;
+    handle: HTMLDivElement;
+    grabOffset: number;
+  } | null>(null);
+  const isMounted = React.useRef(false);
   const [panelWidth, setPanelWidth] = React.useState(leftProps?.defaultPanelWidth ?? 320);
-  // Handle resize
-  React.useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isResizing) return;
+  const finishResize = React.useCallback((pointerId?: number) => {
+    const session = activePointer.current;
+    if (!session || (pointerId !== undefined && session.pointerId !== pointerId)) return;
 
-      const containerRect = resizeRef.current?.parentElement?.getBoundingClientRect();
-      if (!containerRect) return;
-
-      const newWidth = e.clientX - containerRect.left - grabOffset.current;
-      const minWidth = leftProps?.minWidth ?? 200;
-      const maxWidth = leftProps?.maxWidth ?? containerRect.width - 200;
-
-      setPanelWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
-    };
-
-    const handleMouseUp = () => {
-      setIsResizing(false);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-
-    if (isResizing) {
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
-      document.addEventListener("mousemove", handleMouseMove);
-      document.addEventListener("mouseup", handleMouseUp);
+    activePointer.current = null;
+    if (isMounted.current) setIsResizing(false);
+    if (session.handle.hasPointerCapture(session.pointerId)) {
+      session.handle.releasePointerCapture(session.pointerId);
     }
+  }, []);
 
+  const canResize = Boolean(left) && !leftProps.collapsed;
+
+  React.useLayoutEffect(() => {
+    isMounted.current = true;
     return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
+      isMounted.current = false;
+      finishResize();
     };
-  }, [isResizing]);
+  }, [finishResize]);
+
+  React.useLayoutEffect(() => {
+    if (!canResize) finishResize();
+  }, [canResize, finishResize]);
+
+  React.useEffect(() => {
+    if (!isResizing) return;
+
+    const handleWindowBlur = () => finishResize();
+    window.addEventListener("blur", handleWindowBlur);
+    return () => window.removeEventListener("blur", handleWindowBlur);
+  }, [finishResize, isResizing]);
 
   return (
     // 作为横向 flex 子项时 min-w-0 让宽度不被内容撑大（例如源码视图中的长行）。
     // As a flex item in a row, min-w-0 keeps content (such as long source lines) from widening it.
-    <div className="flex flex-col flex-1 min-w-0 min-h-0 h-full">
+    <div
+      className={cn(
+        "flex flex-col flex-1 min-w-0 min-h-0 h-full",
+        isResizing && "cursor-col-resize select-none",
+      )}
+    >
       <div className="w-full flex flex-1 flex-row min-h-0 h-full">
         {left && (
           <>
@@ -106,15 +113,51 @@ const ColResizeSplit: ColResizeSplitComponent = ({ children }: ColSplitProps) =>
                 width, so Desktop extension WebContentsViews, placed over the neighbouring slots, never cover these 5px. */}
             {leftProps.collapsed ? null : (
               <div
+                data-testid="split-resize-handle"
                 className={cn(
-                  "group relative z-20 flex w-[5px] shrink-0 cursor-col-resize items-center justify-center before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-primary/10 before:transition-colors hover:before:bg-primary/30",
+                  "group relative z-20 flex w-[5px] shrink-0 cursor-col-resize select-none touch-none items-center justify-center before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-primary/10 before:transition-colors hover:before:bg-primary/30",
                   isResizing && "before:bg-primary/30",
                 )}
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
+                  if (
+                    activePointer.current ||
+                    !e.isPrimary ||
+                    (e.pointerType === "mouse" && e.button !== 0)
+                  )
+                    return;
+
+                  const leftElement = resizeRef.current;
+                  const container = leftElement?.parentElement;
+                  if (!leftElement || !container) return;
+
+                  const grabOffset = e.clientX - leftElement.getBoundingClientRect().right;
+                  const handle = e.currentTarget;
+                  handle.setPointerCapture(e.pointerId);
+                  if (!handle.hasPointerCapture(e.pointerId)) return;
+
+                  activePointer.current = { pointerId: e.pointerId, handle, grabOffset };
                   e.preventDefault();
-                  grabOffset.current = e.clientX - resizeRef.current!.getBoundingClientRect().right;
                   setIsResizing(true);
                 }}
+                onPointerMove={(e) => {
+                  const session = activePointer.current;
+                  if (!session || session.pointerId !== e.pointerId) return;
+
+                  const container = resizeRef.current?.parentElement;
+                  if (!container) {
+                    finishResize(e.pointerId);
+                    return;
+                  }
+
+                  const containerRect = container.getBoundingClientRect();
+                  const newWidth = e.clientX - containerRect.left - session.grabOffset;
+                  const minWidth = leftProps?.minWidth ?? 200;
+                  const maxWidth = leftProps?.maxWidth ?? containerRect.width - 200;
+                  setPanelWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
+                }}
+                onPointerUp={(e) => finishResize(e.pointerId)}
+                onPointerCancel={(e) => finishResize(e.pointerId)}
+                onLostPointerCapture={(e) => finishResize(e.pointerId)}
               >
                 <GripVertical className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
               </div>

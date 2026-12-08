@@ -201,7 +201,7 @@ function EditorHeader({
 }) {
   const isSaving = useAgentflowEditorStore((state) => state.isSaving);
   return (
-    <DialogHeader data-window-drag="true" className="shrink-0 border-b px-4 py-2">
+    <DialogHeader className="shrink-0 border-b px-4 py-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <DialogTitle className="sr-only">
           {editing ? "Edit Agentflow" : "Create Agentflow"}
@@ -261,7 +261,10 @@ function RevisionLabels() {
     })),
   );
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+    <div
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground select-text"
+      data-selectable-text
+    >
       {baseRevision > 0 ? <span>v{baseRevision}</span> : null}
       <span>{publishedRevision > 0 ? `Published v${publishedRevision}` : "Not published"}</span>
       {isDirty ? (

@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { mockChatApi, projectId } from "./chat-api";
@@ -10,6 +13,7 @@ import {
   WORKING_FILE,
 } from "./standalone-file-project";
 import { fetchFromStandaloneHost, readApiResult } from "./standalone-host";
+import { dragSelectText, dragSelectTextPrefix } from "./text-selection-helpers";
 
 const SOURCE = '[data-code-view="source"]';
 const DIFF = '[data-code-view="diff"]';
@@ -169,6 +173,13 @@ async function openProjectDiff(page: Page, id: string) {
   await page.getByRole("switch", { name: "Diff" }).click();
 }
 
+async function openProjectFiles(page: Page, id: string) {
+  await page.goto(`/chat/?projectId=${id}`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("tab", { name: "Files" }).click();
+  const tree = page.locator(".file-tree").first();
+  await expect(tree.getByText("calc.ts", { exact: true })).toBeVisible();
+}
+
 function changedFile(page: Page, group: "Staged" | "Unstaged", name: string) {
   return page
     .getByRole("button", { name: new RegExp(`^${group} `) })
@@ -196,6 +207,199 @@ function viewChanges(page: Page) {
 function expectModifiedText(page: Page, text: string) {
   return expect.poll(() => editorText(page.locator(DIFF).locator(".editor.modified"))).toBe(text);
 }
+
+async function grantClipboardPermissions(page: Page) {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: new URL(page.url()).origin,
+  });
+}
+
+async function expectSelectedText(page: Page, text: string) {
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe(text);
+}
+
+async function expectCopiedText(page: Page, text: string) {
+  await expectSelectedText(page, text);
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+}
+
+fileProjectTest(
+  "FileHeader visible path can be selected and copied",
+  async ({ page, fileProject }) => {
+    await openProjectFiles(page, fileProject.id);
+    await page.getByText("calc.ts", { exact: true }).first().click();
+    await grantClipboardPermissions(page);
+    const filePath = page
+      .getByRole("tabpanel", { name: "Files" })
+      .locator("p.text-xs.text-muted-foreground.truncate");
+    await expect(filePath).toContainText("calc.ts");
+    const path = await filePath.textContent();
+    if (!path) throw new Error("The FileHeader path is empty.");
+    const visiblePrefix = path.slice(0, 20);
+    await dragSelectTextPrefix(page, filePath, visiblePrefix.length);
+    await expectCopiedText(page, visiblePrefix);
+  },
+);
+
+fileProjectTest(
+  "file name selection preserves the open file and its selected tree item",
+  async ({ page, fileProject }) => {
+    await openProjectFiles(page, fileProject.id);
+    await grantClipboardPermissions(page);
+    const tree = page.getByRole("tree").first();
+    const calc = tree.getByRole("treeitem", { name: "calc.ts", exact: true });
+    const guide = tree.getByRole("treeitem", { name: "guide.ts", exact: true });
+    const guideName = guide.getByText("guide.ts", { exact: true });
+
+    await calc.getByText("calc.ts", { exact: true }).click();
+    await expect.poll(() => editorText(page.locator(SOURCE))).toBe(WORKING_FILE);
+    await expect(calc).toHaveAttribute("aria-selected", "true");
+    await expect(guide).toHaveAttribute("aria-selected", "false");
+
+    const fileName = page.locator("span.text-sm.font-medium.truncate");
+    await expect(fileName).toHaveText("calc.ts");
+    await dragSelectText(page, fileName);
+    await expectCopiedText(page, "calc.ts");
+
+    await dragSelectText(page, guideName, true);
+    await expectSelectedText(page, "guide.ts");
+    await expect(fileName).toHaveText("calc.ts");
+    await expect(calc).toHaveAttribute("aria-selected", "true");
+    await expect(guide).toHaveAttribute("aria-selected", "false");
+
+    await guideName.click();
+    await expect.poll(() => editorText(page.locator(SOURCE))).toBe(GUIDE_FILE);
+    await expect(fileName).toHaveText("guide.ts");
+    await expect(calc).toHaveAttribute("aria-selected", "false");
+    await expect(guide).toHaveAttribute("aria-selected", "true");
+  },
+);
+
+fileProjectTest(
+  "directory name selection preserves the closed folder and selected file",
+  async ({ page, fileProject, standaloneHost }) => {
+    const nestedDirectory = resolve(standaloneHost.root, "workspace", "selection-folder");
+    await mkdir(nestedDirectory, { recursive: true });
+    await writeFile(resolve(nestedDirectory, "nested.ts"), "export const nested = true;\n");
+
+    await openProjectFiles(page, fileProject.id);
+    const tree = page.getByRole("tree").first();
+    const guide = tree.getByRole("treeitem", { name: "guide.ts", exact: true });
+    const folder = tree.getByRole("treeitem", { name: "selection-folder", exact: true });
+    const folderName = folder.getByText("selection-folder", { exact: true });
+    const nestedFile = tree.getByRole("treeitem", { name: "nested.ts", exact: true });
+
+    await guide.getByText("guide.ts", { exact: true }).click();
+    await expect.poll(() => editorText(page.locator(SOURCE))).toBe(GUIDE_FILE);
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await expect(nestedFile).toHaveCount(0);
+
+    await dragSelectText(page, folderName, true);
+    await expectSelectedText(page, "selection-folder");
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await expect(nestedFile).toHaveCount(0);
+    await expect(guide).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("span.text-sm.font-medium.truncate")).toHaveText("guide.ts");
+
+    await folderName.locator("..").click({ position: { x: 22, y: 12 } });
+    await expect(folder).toHaveAttribute("aria-expanded", "true");
+    await expect(nestedFile).toBeVisible();
+  },
+);
+
+fileProjectTest(
+  "file status badge can be selected and copied in the changes tree",
+  async ({ page, fileProject }) => {
+    await openProjectDiff(page, fileProject.id);
+    await grantClipboardPermissions(page);
+    const changedCalc = changedFile(page, "Unstaged", "calc.ts");
+    await changedCalc.click();
+    await expectModifiedText(page, WORKING_FILE);
+
+    const statusBadge = changedCalc.locator("..").getByText("M", { exact: true });
+    await expect(statusBadge).toBeVisible();
+    await dragSelectText(page, statusBadge);
+    await expectCopiedText(page, "M");
+    await expect(page.locator("span.text-sm.font-medium.truncate")).toHaveText("calc.ts");
+    await expectModifiedText(page, WORKING_FILE);
+  },
+);
+
+fileProjectTest(
+  "Files tree can be entered and navigated with the keyboard",
+  async ({ page, fileProject, standaloneHost }) => {
+    const directory = resolve(standaloneHost.root, "workspace", "keyboard-folder");
+    await mkdir(directory, { recursive: true });
+    const source = "export const nested = true;\n";
+    await writeFile(resolve(directory, "nested.ts"), source);
+    await openProjectFiles(page, fileProject.id);
+    const tree = page.getByRole("tree", { name: "Files" });
+    const folder = tree.getByRole("treeitem", { name: "keyboard-folder" });
+    const nested = tree.getByRole("treeitem", { name: "nested.ts" });
+    const diffSwitch = page.getByRole("switch", { name: "Diff" });
+    await diffSwitch.press("Tab");
+    await expect(tree.getByRole("treeitem").first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(folder).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(folder).toHaveAttribute("aria-expanded", "true");
+    await expect(nested).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(nested).toBeFocused();
+    await expect(nested).toHaveAttribute("aria-selected", "false");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => editorText(page.locator(SOURCE))).toBe(source);
+    await expect(nested).toHaveAttribute("aria-selected", "true");
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(diffSwitch).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(nested).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(folder).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("End");
+    await expect(tree.getByRole("treeitem", { name: "guide.ts" })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(tree.getByRole("treeitem", { name: "calc.ts" })).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(tree.getByRole("treeitem").first()).toBeFocused();
+    await expect(tree.locator('[role="treeitem"][tabindex="0"]')).toHaveCount(1);
+  },
+);
+
+fileProjectTest(
+  "the Unstaged change stays selected when the Files tab is reopened",
+  async ({ page, fileProject }) => {
+    await openProjectFiles(page, fileProject.id);
+    await page.getByRole("treeitem", { name: "calc.ts" }).getByText("calc.ts").click();
+    await expect.poll(() => editorText(page.locator(SOURCE))).toBe(WORKING_FILE);
+    await page.getByRole("switch", { name: "Diff" }).click();
+
+    const staged = page
+      .getByRole("tree", { name: "Staged", exact: true })
+      .getByRole("treeitem", { name: "calc.ts" });
+    const unstaged = page
+      .getByRole("tree", { name: "Unstaged", exact: true })
+      .getByRole("treeitem", { name: "calc.ts" });
+    await expect(staged).toHaveAttribute("aria-selected", "false");
+    await expect(unstaged).toHaveAttribute("aria-selected", "false");
+
+    await unstaged.getByText("calc.ts", { exact: true }).click();
+    await expectModifiedText(page, WORKING_FILE);
+    await expect(unstaged).toHaveAttribute("aria-selected", "true");
+    await expect(staged).toHaveAttribute("aria-selected", "false");
+
+    await page.getByRole("tab", { name: "Chat", exact: true }).click();
+    await expect(unstaged).toHaveCount(0);
+    await page.getByRole("tab", { name: "Files", exact: true }).click();
+    await expectModifiedText(page, WORKING_FILE);
+    await expect(unstaged).toHaveAttribute("aria-selected", "true");
+    await expect(staged).toHaveAttribute("aria-selected", "false");
+  },
+);
 
 fileProjectTest(
   "ChatFilePane_DiffMode_ShowsWorkingFileAndReadsEachScopeOnce",

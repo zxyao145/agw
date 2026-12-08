@@ -702,6 +702,31 @@ function saveStatusText(page: Page) {
   );
 }
 
+async function selectAndCopyText(page: Page, target: Locator, expected: string) {
+  await target.hover();
+  const bounds = await target.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const rect = range.getBoundingClientRect();
+    return { startX: rect.left + 0.5, endX: rect.right - 0.5, y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.move(bounds.startX, bounds.y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.endX, bounds.y, { steps: 8 });
+  await page.mouse.up();
+  await until(
+    async () => (await page.evaluate(() => window.getSelection()?.toString() ?? "")) === expected,
+    `selection of ${expected}`,
+  );
+  assert.equal(await page.evaluate(() => window.getSelection()?.toString() ?? ""), expected);
+  await page.keyboard.press("ControlOrMeta+c");
+  await until(
+    async () => (await page.evaluate(() => navigator.clipboard.readText())) === expected,
+    `copy of ${expected}`,
+  );
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+}
+
 test("FileContent_ReadOnlySourceWithoutViewers_MoreMenuTogglesWordWrap", async (t) => {
   const longLine = `const text = "${"word ".repeat(120)}";`;
   const { page, done } = await open(t, { selectedFile: "src/long.ts", fileContent: longLine });
@@ -767,6 +792,25 @@ test("FileContent_EditableSource_ShowsSaveStatusEncodingAndFormatsAndSavesFromMo
     (await calls(page)).filter((call) => call[0] === "save" || call[0] === "reload"),
     [["save"], ["reload"]],
   );
+  done();
+});
+
+test("FileContent_FileHeaderPathAndSavedStatus_CanBeSelectedAndCopied", async (t) => {
+  const { page, done } = await open(t, {
+    selectedFile: "src/app.ts",
+    fileContent: UNFORMATTED,
+    editable: CLEAN,
+  });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: new URL(page.url()).origin,
+  });
+  await page.locator(STATUS_BAR).waitFor();
+  await selectAndCopyText(
+    page,
+    page.locator("p.text-xs.text-muted-foreground.truncate"),
+    "src/app.ts",
+  );
+  await selectAndCopyText(page, page.locator('[data-file-save-status="saved"]'), "Saved");
   done();
 });
 

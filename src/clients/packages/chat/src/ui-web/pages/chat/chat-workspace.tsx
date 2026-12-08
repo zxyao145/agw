@@ -371,7 +371,11 @@ export function ChatConversationSidebar({
 }
 
 export type ChatFilesSidebarProps = {
-  selectedFile?: { directoryId: string | null; path: string } | null;
+  selectedFile?: {
+    directoryId: string | null;
+    path: string;
+    diffScope?: GitDiffScope | null;
+  } | null;
   onFileSelected(path: string, scope: GitDiffScope | undefined, options: { pinned: boolean }): void;
   onFileDeleted?(path: string): void;
   onFileGitScopeChanged?(path: string, scope: GitDiffScope): void;
@@ -393,6 +397,9 @@ export function ChatFilesSidebar({
     return <ProjectRequiredState />;
   }
 
+  const selectedInDirectory =
+    selectedFile?.directoryId === (selectedDirectory?.id ?? null) ? selectedFile : null;
+
   return (
     <Explorer
       key={`${selectedProjectId}:${selectedDirectory?.id ?? "primary"}:${resolvedWorkspace}`}
@@ -405,12 +412,9 @@ export function ChatFilesSidebar({
       recursiveMode={workspace.recursiveMode}
       onOnlyDiffChange={workspace.setOnlyDiff}
       selectedFilePath={
-        selectedFile && selectedFile.directoryId === (selectedDirectory?.id ?? null)
-          ? selectedFile.path
-          : selectedFile === undefined
-            ? undefined
-            : null
+        selectedFile === undefined ? undefined : (selectedInDirectory?.path ?? null)
       }
+      selectedDiffScope={selectedInDirectory?.diffScope}
       onFileDeleted={(path) => onFileDeleted?.(path)}
       onFileSelected={onFileSelected}
       onFileReseted={(path) => {
@@ -832,6 +836,7 @@ function ChatWorkspaceLayout({
   );
   const filesSidebar = (
     <ChatFilesSidebar
+      selectedFile={file}
       onFileSelected={(path, scope) => {
         const diffScope = scope ?? null;
         setFile((current) =>

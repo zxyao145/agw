@@ -1,4 +1,5 @@
 export * from "./hooks/use-mobile";
+export * from "./hooks/use-text-selection-gesture";
 export * from "./lib/cn";
 export * from "./lib/date-time";
 export * from "./lib/pagination";

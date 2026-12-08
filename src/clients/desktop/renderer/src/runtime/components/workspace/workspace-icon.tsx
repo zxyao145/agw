@@ -32,6 +32,7 @@ export function WorkspaceIconView({
         src={icon.src}
         alt=""
         aria-hidden="true"
+        draggable={false}
         className={cn("size-4 object-contain", className)}
       />
     );
