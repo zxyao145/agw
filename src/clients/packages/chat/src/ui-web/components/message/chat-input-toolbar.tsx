@@ -161,7 +161,7 @@ export function ChatInputToolbar({
           {supportsAgentMode ? (
             <DropdownMenuItem
               disabled={isTransitioning}
-              className="min-h-11 cursor-pointer rounded-xl px-2.5"
+              className="min-h-11 rounded-xl px-2.5"
               onSelect={() => onAgentModeChange(agentMode === "plan" ? "execute" : "plan")}
             >
               <Lightbulb className="size-4" />
@@ -187,7 +187,7 @@ export function ChatInputToolbar({
                   <DropdownMenuItem
                     key={node.nodePath}
                     disabled={isTransitioning || !onNodeModeChange}
-                    className="min-h-10 cursor-pointer rounded-xl px-2.5"
+                    className="min-h-10 rounded-xl px-2.5"
                     onSelect={() => onNodeModeChange?.(node.nodePath, node.agentId, nextMode)}
                   >
                     <Lightbulb className="size-4" />
@@ -281,7 +281,7 @@ export function ChatInputToolbar({
         <SelectTrigger
           size="sm"
           className={cn(
-            "data-[size=sm]:h-7 w-auto max-w-52 cursor-pointer gap-1 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 rounded-full hover:bg-muted focus-within:bg-muted",
+            "data-[size=sm]:h-7 w-auto max-w-52 gap-1 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 rounded-full hover:bg-muted focus-within:bg-muted",
             permissionMode === "fullAccess" &&
               "text-orange-600 hover:text-orange-600 dark:text-orange-400 dark:hover:text-orange-400",
           )}
@@ -340,7 +340,7 @@ export function ChatInputToolbar({
       {supportsAgentMode && agentMode === "plan" ? (
         <>
           <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-5" />
-          <div className="cursor-pointer group flex h-7 items-center gap-1.5 rounded-full px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted focus-within:bg-muted">
+          <div className="group flex h-7 items-center gap-1.5 rounded-full px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted focus-within:bg-muted">
             <span className="relative size-4 shrink-0">
               <Brain className="absolute inset-0 size-4 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0" />
               <button
@@ -388,7 +388,7 @@ function NodePermissionModeMenu({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-7 cursor-pointer rounded-full px-2 text-xs"
+          className="h-7 rounded-full px-2 text-xs"
           disabled={disabled}
           aria-label="Node permission modes"
         >
@@ -431,7 +431,7 @@ function NodePermissionModeMenu({
                     role="menuitemradio"
                     aria-checked={!current}
                     disabled={disabled || !onChange}
-                    className="cursor-pointer gap-2 rounded-lg px-2.5"
+                    className="gap-2 rounded-lg px-2.5"
                     onSelect={() => onChange?.(agentflowId, node.nodePath, node.agentId, null)}
                   >
                     <span className="min-w-0 flex-1">
@@ -445,7 +445,7 @@ function NodePermissionModeMenu({
                       role="menuitemradio"
                       aria-checked={current?.permissionMode === mode}
                       disabled={disabled || !onChange}
-                      className="cursor-pointer gap-2 rounded-lg px-2.5"
+                      className="gap-2 rounded-lg px-2.5"
                       onSelect={() => onChange?.(agentflowId, node.nodePath, node.agentId, mode)}
                     >
                       <span className="min-w-0 flex-1">{permissionLabels[mode]}</span>
@@ -488,7 +488,7 @@ function CapabilityGroup({
         <DropdownMenuItem
           key={`${item.kind}:${item.text}`}
           disabled={disabled}
-          className="min-h-10 cursor-pointer rounded-xl px-2.5"
+          className="min-h-10 rounded-xl px-2.5"
           onSelect={() => onSelect(item.text)}
         >
           <Icon className="size-4" />

@@ -103,7 +103,9 @@ export function ConnectionDialog({
               </div>
             </div>
             <div className="flex items-center justify-between rounded-lg border px-4 py-3">
-              <Label htmlFor="connection-enabled">Integration enabled</Label>
+              <Label htmlFor="connection-enabled" className="cursor-pointer">
+                Integration enabled
+              </Label>
               <Switch
                 id="connection-enabled"
                 checked={editor.enabled}

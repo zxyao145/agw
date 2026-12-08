@@ -550,6 +550,58 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
         }
     }
 
+    [Fact]
+    public async Task RemoveWorktreeAsync_MultiRepositoryFeature_RemovesOnlyTheSelectedWorktree()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha", "beta"], false, Token);
+        var alpha = fixture.Worktree(Feature, "alpha");
+        var beta = fixture.Worktree(Feature, "beta");
+        var commit = await WorkspaceFixture.GitAsync(alpha, "rev-parse", "HEAD");
+
+        await fixture.Service.RemoveWorktreeAsync(fixture.Root, "alpha", $".worktrees/{Feature}/alpha", Token);
+
+        Assert.False(Directory.Exists(alpha));
+        Assert.True(Directory.Exists(beta));
+        var feature = Assert.Single((await fixture.ReadAsync()).Features);
+        Assert.Equal("beta", Assert.Single(feature.Repositories).Name);
+        var local = Assert.Single(
+            (await fixture.History.ListBranchesAsync(fixture.Root, "alpha", Token)).Local,
+            branch => branch.Name == Feature
+        );
+        Assert.Equal(commit, local.Head);
+        Assert.Null(local.Checkout);
+
+        await fixture.Service.RemoveWorktreeAsync(fixture.Root, "beta", $".worktrees/{Feature}/beta", Token);
+
+        Assert.Empty((await fixture.ReadAsync()).Features);
+    }
+
+    [Fact]
+    public async Task RemoveWorktreeAsync_MainCheckoutWrongRepositoryAndDirtyWorktree_PreservesFiles()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["beta"], false, Token);
+        var relative = $".worktrees/{Feature}/beta";
+        var draft = Path.Combine(fixture.Worktree(Feature, "beta"), "draft.txt");
+        await File.WriteAllTextAsync(draft, "uncommitted", Token);
+
+        foreach (var (repository, checkout) in new[] { ("alpha", "alpha"), ("alpha", relative), ("beta", relative) })
+        {
+            var exception = await Assert.ThrowsAsync<AgwException>(() =>
+                fixture.Service.RemoveWorktreeAsync(fixture.Root, repository, checkout, Token)
+            );
+            Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, exception.Code);
+        }
+
+        Assert.True(Directory.Exists(Path.Combine(fixture.Root, "alpha", ".git")));
+        Assert.Equal("uncommitted", await File.ReadAllTextAsync(draft, Token));
+    }
+
     [Theory]
     [InlineData("README.md")]
     [InlineData("untracked.txt")]

@@ -153,8 +153,8 @@ function SourceTypeModeField({ form, update }: SourceFieldsProps) {
           key={typeMode}
           className={
             typeMode === "declared"
-              ? "mr-4 inline-flex items-center gap-2 text-sm"
-              : "inline-flex items-center gap-2 text-sm"
+              ? "mr-4 inline-flex cursor-pointer items-center gap-2 text-sm"
+              : "inline-flex cursor-pointer items-center gap-2 text-sm"
           }
         >
           <input

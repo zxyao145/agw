@@ -182,7 +182,7 @@ export function ToolsPanel({
                       <div className="flex flex-wrap items-center gap-2">
                         <Label
                           htmlFor={`${idPrefix}tool-block-${item.name}`}
-                          className="font-medium"
+                          className={cn("font-medium", !disabled && "cursor-pointer")}
                         >
                           {item.displayName || item.name}
                         </Label>
@@ -249,7 +249,10 @@ export function ToolsPanel({
                           return (
                             <Label
                               key={agent.id}
-                              className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/40"
+                              className={cn(
+                                "flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/40",
+                                !disabled && "cursor-pointer",
+                              )}
                             >
                               <Checkbox
                                 checked={allowedAgentIds.includes(agent.id)}

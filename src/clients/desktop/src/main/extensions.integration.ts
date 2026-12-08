@@ -5140,10 +5140,21 @@ async function textEditorMarkdown(): Promise<void> {
   pass("the / menu turns an empty paragraph into Heading 2, saved as a ## line");
 
   // 5：点击任务项的复选框。Clicking a task item's checkbox.
-  await clickInFrame(
-    mixed,
-    `[...document.querySelectorAll(".ProseMirror li.task-item")].find((item) => item.textContent.includes("open task"))?.querySelector('input[type="checkbox"]')`,
+  const mixedTaskCheckbox = `[...document.querySelectorAll(".ProseMirror li.task-item")].find((item) => item.textContent.includes("open task"))?.querySelector('input[type="checkbox"]')`;
+  assert.deepEqual(
+    await evalFrame(
+      mixed,
+      `(() => {
+        const checkbox = ${mixedTaskCheckbox};
+        return {
+          label: getComputedStyle(checkbox.parentElement).cursor,
+          checkbox: getComputedStyle(checkbox).cursor,
+        };
+      })()`,
+    ),
+    { label: "pointer", checkbox: "pointer" },
   );
+  await clickInFrame(mixed, mixedTaskCheckbox);
   await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved marker for the checkbox");
   saveIn(mixed);
   await untilHost(`!${unsavedIn(MIXED_VIEWER)}`, "the unsaved marker to clear");
@@ -5167,14 +5178,23 @@ async function textEditorMarkdown(): Promise<void> {
       preview,
       `(() => {
         const article = document.querySelector("article.markdown-body");
+        const checkbox = [...article.querySelectorAll("li")].find((item) => item.textContent.includes("open task")).querySelector('input[type="checkbox"]');
         return {
           typed: article.textContent.includes("at the end. Typed in Mixed."),
           href: [...article.querySelectorAll("a")].find((link) => link.textContent === "reference link")?.getAttribute("href") ?? null,
-          openTask: [...article.querySelectorAll("li")].find((item) => item.textContent.includes("open task"))?.querySelector("input")?.checked ?? null,
+          openTask: checkbox.checked,
+          taskDisabled: checkbox.disabled,
+          taskHasPointer: getComputedStyle(checkbox).cursor === "pointer",
         };
       })()`,
     ),
-    { typed: true, href: "https://example.com/first-v2", openTask: true },
+    {
+      typed: true,
+      href: "https://example.com/first-v2",
+      openTask: true,
+      taskDisabled: true,
+      taskHasPointer: false,
+    },
   );
   pass("Preview shows the content saved in Mixed, with the link pointing to the new address");
 

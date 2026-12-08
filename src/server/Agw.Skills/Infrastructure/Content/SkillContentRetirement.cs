@@ -1,4 +1,5 @@
 using Agw.Shared.Contracts.Coordination;
+using Agw.Shared.Coordination;
 using Agw.Shared.Runtime;
 using Agw.Skills.Application.Content;
 using Agw.Skills.Contracts;
@@ -13,16 +14,19 @@ public sealed class SkillContentRetirement : ISkillContentRetirement
     private readonly AgwDataPaths _paths;
     private readonly IApplicationLock _applicationLock;
     private readonly ILogger<SkillContentRetirement> _logger;
+    private readonly InMemoryApplicationLock? _localContentLock;
 
     public SkillContentRetirement(
         AgwDataPaths paths,
         IApplicationLock applicationLock,
-        ILogger<SkillContentRetirement> logger
+        ILogger<SkillContentRetirement> logger,
+        InMemoryApplicationLock? localContentLock = null
     )
     {
         _paths = paths;
         _applicationLock = applicationLock;
         _logger = logger;
+        _localContentLock = localContentLock;
     }
 
     public async Task<ILocalSkillDirectoryLease> AcquireAsync(
@@ -30,7 +34,7 @@ public sealed class SkillContentRetirement : ISkillContentRetirement
         CancellationToken cancellationToken
     )
     {
-        var lease = await _applicationLock
+        var lease = await (_localContentLock ?? _applicationLock)
             .AcquireSharedAsync(GetLockResourceName(location), cancellationToken)
             .ConfigureAwait(false);
         return new ContentLease(this, location, lease);
@@ -193,16 +197,24 @@ public sealed class SkillContentRetirement : ISkillContentRetirement
             return;
         }
 
-        var lease = await _applicationLock
-            .TryAcquireExclusiveAsync(GetLockResourceName(location), cancellationToken)
-            .ConfigureAwait(false);
-        if (lease == null)
+        var resourceName = GetLockResourceName(location);
+        await using var localLease =
+            _localContentLock == null
+                ? null
+                : await _localContentLock
+                    .TryAcquireExclusiveAsync(resourceName, cancellationToken)
+                    .ConfigureAwait(false);
+        if (_localContentLock != null && localLease == null)
         {
             return;
         }
 
-        await using var exclusiveLease = lease;
-        if (!File.Exists(markerPath))
+        // 清理目录始终使用配置的锁提供方，协调多个 Host 对共享目录的删除操作。
+        // Coordinate deletion from shared storage through the configured lock provider.
+        await using var exclusiveLease = await _applicationLock
+            .TryAcquireExclusiveAsync(resourceName, cancellationToken)
+            .ConfigureAwait(false);
+        if (exclusiveLease == null || !File.Exists(markerPath))
         {
             return;
         }

@@ -118,7 +118,7 @@ export function ModelsTable({ models, isLoading, isError, error }: ModelsTablePr
                           if (!ok) return;
                           deleteModelMutation.mutate(model.id);
                         }}
-                        className="cursor-pointer text-destructive hover:text-destructive hover:bg-destructive/10"
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10"
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>

@@ -325,8 +325,8 @@ Agent 的进程内执行继续由 `Agents/Runtime` 中的 RuntimeService 驱动�
 
 Definition Agent 的 Skill provider 明确把 Skill 内容与 Project Workspace 分开：模型通过 `load_skill`、`read_skill_resource` 和 `run_skill_script` 访问 Skill，不应使用 Shell 或 Project 文件工具寻找 Skill 文件。只读的 load/read Tool 自动批准；脚本执行仍受 Tool 审批策略控制。Local Skill 只发现 `.py`、`.js` 和 `.cs` 脚本，`Agw.Skills.Execution.LocalSkillScriptRunner` 在 Skill 根目录内校验路径，以无 Shell 的 `ArgumentList` 传递字符串参数，并使用 30 秒超时。Plugin Skill 不允许执行脚本。
 
-构建 Agent 时会获取 Local Skill 内容目录的租约，并在 Agent 释放时归还。更新或删除 Skill 后，旧目录会在最后一个内容租约归还时删除。
-Agent construction acquires a content lease for each Local Skill directory and returns it when the Agent is disposed. After a Skill is updated or deleted, its old directory is deleted when the last content lease is returned.
+构建 Agent 时会获取 Local Skill 内容目录的租约，并在 Agent 释放时归还。默认使用进程内租约，更新或删除 Skill 后，同一 Host 会等相关租约归还后再清理旧目录。共享 Skill 目录的 Host 可以设置 `Skill:RollingUpdateDistributedLock=true`，通过配置的 PostgreSQL 分布式锁保护其他进程中的读取。清理旧目录时会通过配置的锁提供方短时持有独占锁。
+Agent construction acquires a content lease for each Local Skill directory and returns it when the Agent is disposed. With the default in-process leases, cleanup after an update or deletion waits for the applicable leases in the same Host. Set `Skill:RollingUpdateDistributedLock=true` on Hosts that share a Skills directory to protect readers across processes through the configured PostgreSQL distributed lock. Cleanup briefly acquires an exclusive lock through the configured provider.
 
 `AgentflowRuntime` 保存 Agentflow id、task、settings 和 `AgentflowRuntimeService`。每个 Agentflow turn 都会创建新的 `InProcessInteractionSession`，workflow 本身由 `AgentflowWorkflowCompiler` 生成。
 

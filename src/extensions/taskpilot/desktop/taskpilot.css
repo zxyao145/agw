@@ -94,6 +94,13 @@ input[type="radio"] {
   accent-color: var(--tp-primary);
 }
 
+select:enabled,
+input:is([type="checkbox"], [type="radio"]):enabled,
+.tp-switch:has(> input:enabled),
+.tp-option:has(> input:enabled) {
+  cursor: pointer;
+}
+
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
@@ -601,7 +608,6 @@ textarea:focus-visible {
   border: 1px solid var(--tp-border);
   border-radius: 7px;
   background: var(--tp-panel);
-  cursor: pointer;
 }
 
 .tp-option span {

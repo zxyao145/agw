@@ -6,6 +6,7 @@ using Agw.Infrastructure.Configuration;
 using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Data.Interceptors;
 using Agw.Infrastructure.Skills;
+using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
 using Agw.Shared.Data.Abstractions;
 using Agw.Shared.Data.Entities.Skills;
@@ -20,6 +21,7 @@ using Agw.Skills.Infrastructure.Remote;
 using Medallion.Threading.Postgres;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -164,6 +166,49 @@ public class SkillContentRetirementTests
 
         Assert.NotEqual(oldDirectory, lease.Path);
         Assert.True(Directory.Exists(lease.Path));
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    public async Task RetireAsync_LeaseInAnotherHost_RespectsConfiguredLock(
+        bool? readerUsesDistributedContentLock,
+        bool? writerUsesDistributedContentLock,
+        bool retainsDirectory
+    )
+    {
+        using var userScope = PushTestUser();
+        await using var fixture = await CreateFixtureAsync(TestContext.Current.CancellationToken);
+        var created = await fixture.CreateSkillAsync();
+        var contentPath = created.Skill.ContentPath;
+        var location = new SkillContentLocation(contentPath, Path.Combine(fixture.Paths.Root, contentPath));
+        var marker = location.Directory + ".retired";
+        var applicationLock = new InMemoryApplicationLock();
+        await using var readerHost = CreateContentHost(
+            fixture.Paths,
+            applicationLock,
+            readerUsesDistributedContentLock
+        );
+        await using var writerHost = CreateContentHost(
+            fixture.Paths,
+            applicationLock,
+            writerUsesDistributedContentLock
+        );
+        var reader = readerHost.GetRequiredService<ISkillContentRetirement>();
+        var writer = writerHost.GetRequiredService<ISkillContentRetirement>();
+
+        await using (await reader.AcquireAsync(location, fixture.CancellationToken))
+        {
+            await writer.RetireAsync(location, fixture.CancellationToken);
+
+            Assert.Equal(retainsDirectory, Directory.Exists(location.Directory));
+            Assert.Equal(retainsDirectory, File.Exists(marker));
+        }
+
+        Assert.False(Directory.Exists(location.Directory));
+        Assert.False(File.Exists(marker));
     }
 
     [Fact]
@@ -374,6 +419,25 @@ public class SkillContentRetirementTests
                 new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "skill-content-retirement-test")], "Test")
             )
         );
+
+    private static ServiceProvider CreateContentHost(
+        AgwDataPaths paths,
+        IApplicationLock applicationLock,
+        bool? rollingUpdateDistributedLock
+    )
+    {
+        var configuration = new ConfigurationManager();
+        if (rollingUpdateDistributedLock.HasValue)
+        {
+            configuration["Skill:RollingUpdateDistributedLock"] = rollingUpdateDistributedLock.Value.ToString();
+        }
+        return new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(paths)
+            .AddSingleton(applicationLock)
+            .AddSkills(configuration)
+            .BuildServiceProvider();
+    }
 
     private static async Task<SkillContentFixture> CreateFixtureAsync(CancellationToken cancellationToken)
     {

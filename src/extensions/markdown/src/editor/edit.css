@@ -149,6 +149,10 @@ body {
   height: 1em;
   margin: 0;
   accent-color: var(--sidebar-primary);
+}
+
+.edit-content .task-checkbox:has(> input:enabled),
+.edit-content .task-checkbox > input:enabled {
   cursor: pointer;
 }
 

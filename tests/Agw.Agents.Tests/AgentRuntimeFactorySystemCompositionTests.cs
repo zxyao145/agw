@@ -1138,7 +1138,7 @@ public class AgentRuntimeFactorySystemCompositionTests
     }
 
     [Fact]
-    public async Task CreateRuntimeAsync_LocalSkillUpdated_OldDirectoryKeptUntilRuntimeDisposed()
+    public async Task CreateRuntimeAsync_LocalSkillUpdated_ReadsResourceFromEachRuntimeVersion()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var userScope = ExternalAgentHarness.EnterUser();
@@ -1162,7 +1162,7 @@ public class AgentRuntimeFactorySystemCompositionTests
                 Description = "Description",
                 Kind = SkillKind.Local,
             },
-            CreateLocalSkillArchive("Original instructions"),
+            CreateLocalSkillArchive("Version 1"),
             userId,
             cancellationToken: cancellationToken
         );
@@ -1199,42 +1199,75 @@ public class AgentRuntimeFactorySystemCompositionTests
         });
 
         var factory = harness.Services.GetRequiredService<AgentRuntimeFactory>();
+        var task = new AgentExecutionTask
+        {
+            ProjectId = harness.ProjectId,
+            ProjectConversationId = harness.ConversationId,
+            ContextId = ExternalAgentHarness.ContextId,
+        };
+        var settings = new ExecutionSettings(harness.ProjectId, harness.ConversationId);
         await using var runtime = Assert.IsType<AgentRuntime>(
-            await factory.CreateRuntimeAsync(
-                agentId,
-                new AgentExecutionTask
-                {
-                    ProjectId = harness.ProjectId,
-                    ProjectConversationId = harness.ConversationId,
-                    ContextId = ExternalAgentHarness.ContextId,
-                },
-                new ExecutionSettings(harness.ProjectId, harness.ConversationId),
-                cancellationToken
-            )
+            await factory.CreateRuntimeAsync(agentId, task, settings, cancellationToken)
         );
+        var oldResourceReader = await DiscoverSkillResourceReaderAsync(runtime, cancellationToken);
         var paths = harness.Services.GetRequiredService<AgwDataPaths>();
         var oldDirectory = Path.Combine(paths.Root, created.Skill.ContentPath);
         await service.UpdateAsync(
             created.Skill.Id,
             "local-skill",
             "Description",
-            CreateLocalSkillArchive("Updated instructions"),
+            CreateLocalSkillArchive("Version 2"),
             userId,
             cancellationToken: cancellationToken
         );
 
-        Assert.True(Directory.Exists(oldDirectory));
+        var arguments = new AIFunctionArguments
+        {
+            Services = harness.Services,
+            ["skillName"] = "local-skill",
+            ["resourceName"] = "references/example.md",
+        };
+        Assert.Equal("Version 1", (await oldResourceReader.InvokeAsync(arguments, cancellationToken))?.ToString());
+
+        await using var updatedRuntime = Assert.IsType<AgentRuntime>(
+            await factory.CreateRuntimeAsync(agentId, task, settings, cancellationToken)
+        );
+        var newResourceReader = await DiscoverSkillResourceReaderAsync(updatedRuntime, cancellationToken);
+        Assert.Equal("Version 2", (await newResourceReader.InvokeAsync(arguments, cancellationToken))?.ToString());
+
         await runtime.DisposeAsync();
         Assert.False(Directory.Exists(oldDirectory));
     }
 
-    private static IFormFile CreateLocalSkillArchive(string instructions)
+    private static async Task<AIFunction> DiscoverSkillResourceReaderAsync(
+        AgentRuntime runtime,
+        CancellationToken cancellationToken
+    )
+    {
+        var provider = FindInObjectGraph<AgentSkillsProvider>(runtime.Agent);
+        var context = await provider.InvokingAsync(
+            new AIContextProvider.InvokingContext(runtime.Agent, runtime.Session, new AIContext()),
+            cancellationToken
+        );
+        return Assert.Single(
+            context.Tools!.OfType<AIFunction>(),
+            tool => tool.Name == AgentSkillsProvider.ReadSkillResourceToolName
+        );
+    }
+
+    private static IFormFile CreateLocalSkillArchive(string referenceContent)
     {
         var stream = new MemoryStream();
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
-        using (var writer = new StreamWriter(zip.CreateEntry("SKILL.md").Open()))
         {
-            writer.Write($"---\nname: local-skill\ndescription: Description\n---\n{instructions}");
+            using (var writer = new StreamWriter(zip.CreateEntry("SKILL.md").Open()))
+            {
+                writer.Write("---\nname: local-skill\ndescription: Description\n---\nRead references/example.md.");
+            }
+            using (var writer = new StreamWriter(zip.CreateEntry("references/example.md").Open()))
+            {
+                writer.Write(referenceContent);
+            }
         }
         stream.Position = 0;
         return new FormFile(stream, 0, stream.Length, "Archive", "local-skill.zip");

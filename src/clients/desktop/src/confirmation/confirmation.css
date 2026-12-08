@@ -239,6 +239,10 @@ button {
     border-color 120ms ease;
 }
 
+button:enabled {
+  cursor: pointer;
+}
+
 button:hover:not(:disabled) {
   background: var(--button-hover);
 }
