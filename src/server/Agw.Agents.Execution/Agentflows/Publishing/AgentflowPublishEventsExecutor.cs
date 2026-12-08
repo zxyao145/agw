@@ -1,11 +1,16 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Unicode;
 using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Definitions.Domain.ValueObjects;
+using Agw.Agents.Execution.Agentflows.Workflows;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Persistence.Durable;
+using Agw.Agents.Execution.Summaries;
 using Agw.Events.Contracts;
+using Agw.Events.Contracts.Transport;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Exceptions;
 using Microsoft.Agents.AI.Workflows;
@@ -16,17 +21,26 @@ namespace Agw.Agents.Execution.Agentflows.Publishing;
 
 internal sealed class AgentflowPublishEventsExecutor : ChatProtocolExecutor
 {
+    private static readonly JsonSerializerOptions ResultJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
+    };
+
     private readonly string _nodePath;
+    private readonly string? _nodeName;
     private readonly string? _instructions;
     private readonly PublishEventsOptions _options;
     private readonly IServiceScopeFactory? _services;
+    private readonly AgentflowAgentSessionScope? _sessionScope;
     private readonly PublishEventsResponseSchema? _responseSchema;
 
     public AgentflowPublishEventsExecutor(
         AgentflowNode node,
         string nodePath,
         PublishEventsOptions options,
-        IServiceScopeFactory? services
+        IServiceScopeFactory? services,
+        AgentflowAgentSessionScope? sessionScope
     )
         : base(
             node.NodeId,
@@ -35,9 +49,11 @@ internal sealed class AgentflowPublishEventsExecutor : ChatProtocolExecutor
         )
     {
         _nodePath = nodePath;
+        _nodeName = node.Name;
         _instructions = node.Instructions;
         _options = options;
         _services = services;
+        _sessionScope = sessionScope;
         _responseSchema =
             options.GeneratedFields.Count == 0 ? null : PublishEventsResponseSchema.Create(options.GeneratedFields);
     }
@@ -87,12 +103,40 @@ internal sealed class AgentflowPublishEventsExecutor : ChatProtocolExecutor
             generated = PublishEventsResponseParser.Parse(response, _responseSchema!);
         }
 
-        var events = CreateEvents(generated, execution.Context.TurnId, activationIndex, segmentIndex);
-        if (events.Count > 0)
+        var activationIdentity =
+            $"{execution.Context.TurnId:N}:{_nodePath.Length}:{_nodePath}:{segmentIndex}:{activationIndex}";
+        var events = CreateEvents(generated, activationIdentity);
+        await using var publishScope = services.CreateAsyncScope();
+        var publisher =
+            events.Count > 0 ? publishScope.ServiceProvider.GetRequiredService<IUserEventPublisher>() : null;
+
+        if (_sessionScope?.StatusObserver is { } observer)
         {
-            await using var publishScope = services.CreateAsyncScope();
-            await publishScope
-                .ServiceProvider.GetRequiredService<IUserEventPublisher>()
+            var published = publisher is null
+                ? []
+                : await publisher
+                    .PublishCloudEventsAsync(events, execution.Context.ParentEventId, cancellationToken)
+                    .ConfigureAwait(false);
+            var serializer = publishScope.ServiceProvider.GetRequiredService<ICloudEventEnvelopeSerializer>();
+            var cloudEvents = published.Select(item =>
+                JsonSerializer.Deserialize<JsonElement>(serializer.Serialize(item))
+            );
+            var json = JsonSerializer.Serialize(cloudEvents, ResultJsonOptions);
+            var result = AgentTurnSummaryService.CreateResultMessage($"```json\n{json}\n```", ResultFormat.Markdown);
+            var resultHash = SHA256.HashData(Encoding.UTF8.GetBytes($"{activationIdentity}:result"));
+            result.MessageId = new Guid(resultHash.AsSpan(0, 16)).ToString("D");
+            var properties = result.AdditionalProperties!;
+            properties[AgwMessageClassifier.NodeIdKey] = Id;
+            properties[AgwMessageClassifier.NodePathKey] = _nodePath;
+            if (!string.IsNullOrWhiteSpace(_nodeName))
+                properties["nodeName"] = _nodeName.Trim();
+
+            await _sessionScope.PersistMessagesAsync([result], cancellationToken).ConfigureAwait(false);
+            await observer(result.ToAiMessage()!, cancellationToken).ConfigureAwait(false);
+        }
+        else if (publisher is not null)
+        {
+            await publisher
                 .PublishAsync(events, execution.Context.ParentEventId, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -102,9 +146,7 @@ internal sealed class AgentflowPublishEventsExecutor : ChatProtocolExecutor
 
     private IReadOnlyList<UserEventPublishItem> CreateEvents(
         IReadOnlyList<PublishEventsGeneratedFields> generated,
-        Guid turnId,
-        int activationIndex,
-        int segmentIndex
+        string activationIdentity
     )
     {
         var count = _options.GeneratedFields.Count == 0 ? 1 : generated.Count;
@@ -119,7 +161,9 @@ internal sealed class AgentflowPublishEventsExecutor : ChatProtocolExecutor
             events.Add(
                 new UserEventPublishItem
                 {
-                    Id = CreateEventId(turnId, index, activationIndex, segmentIndex),
+                    Id = Convert.ToHexStringLower(
+                        SHA256.HashData(Encoding.UTF8.GetBytes($"{activationIdentity}:{index}"))
+                    ),
                     Type = type,
                     Scope = fields.Scope ?? generatedFields?.Scope,
                     Subject = fields.Subject ?? generatedFields?.Subject,
@@ -133,11 +177,5 @@ internal sealed class AgentflowPublishEventsExecutor : ChatProtocolExecutor
             );
         }
         return events;
-    }
-
-    private string CreateEventId(Guid turnId, int index, int activationIndex, int segmentIndex)
-    {
-        var identity = $"{turnId:N}:{_nodePath.Length}:{_nodePath}:{segmentIndex}:{activationIndex}:{index}";
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agw.Shared.Contracts.Events;
 
 namespace Agw.Events.Contracts;
 
@@ -8,6 +9,12 @@ public interface IUserEventPublisher
     const int MaxBatchSize = 20;
 
     Task<IReadOnlyList<EventPublishResult>> PublishAsync(
+        IReadOnlyList<UserEventPublishItem> events,
+        Guid? parentEventId,
+        CancellationToken cancellationToken
+    );
+
+    Task<IReadOnlyList<CloudEventEnvelope>> PublishCloudEventsAsync(
         IReadOnlyList<UserEventPublishItem> events,
         Guid? parentEventId,
         CancellationToken cancellationToken

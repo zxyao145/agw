@@ -993,7 +993,7 @@ internal sealed class AgentflowNodeScopedAgent : DelegatingAIAgent
     private Task PersistToolBlockMessagesAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken)
     {
         AddNodeAttribution(messages);
-        return _sessionScope?.PersistToolBlockMessagesAsync(messages, cancellationToken) ?? Task.CompletedTask;
+        return _sessionScope?.PersistMessagesAsync(messages, cancellationToken) ?? Task.CompletedTask;
     }
 
     private (string NodeId, string NodePath) ResolveNodeAttribution(string? nodeId, string? nodePath)

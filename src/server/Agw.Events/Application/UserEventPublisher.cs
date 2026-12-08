@@ -1,9 +1,11 @@
 using System.Text.Json;
 using Agw.Auth.Contracts;
+using Agw.Events.Application.Delivery;
 using Agw.Events.Application.Persistence;
 using Agw.Events.Contracts;
 using Agw.Shared.Contracts.Events;
 using Agw.Shared.Exceptions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agw.Events.Application;
@@ -15,6 +17,30 @@ public sealed class UserEventPublisher : IUserEventPublisher
     public UserEventPublisher(IServiceScopeFactory scopeFactory)
     {
         _scopeFactory = scopeFactory;
+    }
+
+    public async Task<IReadOnlyList<CloudEventEnvelope>> PublishCloudEventsAsync(
+        IReadOnlyList<UserEventPublishItem> events,
+        Guid? parentEventId,
+        CancellationToken cancellationToken
+    )
+    {
+        var receipts = await PublishAsync(events, parentEventId, cancellationToken);
+        if (receipts.Count == 0)
+            return [];
+
+        var eventIds = receipts.Select(receipt => receipt.EventId).ToArray();
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var cloudEvents = await scope
+            .ServiceProvider.GetRequiredService<IEventsDbContext>()
+            .Events.AsNoTracking()
+            .Where(record => eventIds.Contains(record.Id))
+            .ToDictionaryAsync(
+                record => record.Id,
+                record => EventDeliveryMessageFactory.Create(record, deliveryId: null),
+                cancellationToken
+            );
+        return eventIds.Select(id => cloudEvents[id]).ToArray();
     }
 
     public async Task<IReadOnlyList<EventPublishResult>> PublishAsync(

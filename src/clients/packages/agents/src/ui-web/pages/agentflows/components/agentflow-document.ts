@@ -174,17 +174,7 @@ export function insertNodeOnEdge(
   const edge = document.edges.find((item) => item.edgeId === edgeId);
   if (!edge) return document;
 
-  const firstEdge: AgentflowEdge = edge.isFanInBarrier
-    ? {
-        ...edge,
-        targetNodeId: node.nodeId,
-        isFanInBarrier: false,
-        isSwitchDefault: false,
-        switchCaseOrder: 0,
-        choiceId: null,
-        conditions: [],
-      }
-    : { ...edge, targetNodeId: node.nodeId };
+  const firstEdge: AgentflowEdge = { ...edge, targetNodeId: node.nodeId, isFanInBarrier: false };
   const createdEdge = createEdge(
     { ...document, nodes: [...document.nodes, node] },
     node.nodeId,

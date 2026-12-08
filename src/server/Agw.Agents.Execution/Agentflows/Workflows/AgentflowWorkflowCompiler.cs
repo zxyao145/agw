@@ -141,7 +141,7 @@ internal sealed class AgentflowAgentSessionScope
             ?? Task.CompletedTask;
     }
 
-    public Task PersistToolBlockMessagesAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken)
+    public Task PersistMessagesAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken)
     {
         return ConversationHistoryWriter == null || messages.Count == 0
             ? Task.CompletedTask
@@ -445,7 +445,8 @@ public sealed class AgentflowWorkflowCompiler
                 node,
                 AgentflowNodePathRules.Append(workflowPath, node.NodeId),
                 AgentflowDefinitionJson.ReadOptions<PublishEventsOptions>(node),
-                publishEventsServices
+                publishEventsServices,
+                sessionScope
             ),
             AgentflowNodeKind.CheckpointMarker => BindCheckpointInput(node.NodeId),
             AgentflowNodeKind.Input => new InputPassthroughAgent(node.NodeId, node.Name).BindAsExecutor(
@@ -531,16 +532,34 @@ public sealed class AgentflowWorkflowCompiler
         IReadOnlyList<HashSet<string>> cyclicComponents
     )
     {
-        var routableEdges = edges.Where(edge => !edge.IsFanInBarrier).ToList();
-        AddDirectRuntimeEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
-        AddMultiRouteEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
-        AddSwitchRuntimeEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, cyclicComponents);
-        AddFanInBarrierEdges(
-            builder,
-            edges,
-            new FanInBindings(nodeMap, bindings, sourceOutputBindings),
-            cyclicComponents
+        var routableEdges = edges
+            .Where(edge =>
+                !edge.IsFanInBarrier || edge.IsSwitchDefault || AgentflowDefinitionJson.ReadConditions(edge).Count > 0
+            )
+            .ToList();
+        var fanInBindings = new FanInBindings(
+            nodeMap,
+            bindings,
+            sourceOutputBindings,
+            routableEdges
+                .Where(edge => edge.IsFanInBarrier)
+                .Select(edge => edge.EdgeId)
+                .ToHashSet(StringComparer.Ordinal)
         );
+        AddFanInBarrierEdges(builder, edges, fanInBindings, cyclicComponents);
+        AddDirectRuntimeEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, BindRoute);
+        AddMultiRouteEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, BindRoute);
+        AddSwitchRuntimeEdges(builder, routableEdges, nodeMap, bindings, sourceOutputBindings, BindRoute);
+
+        ExecutorBinding BindRoute(AgentflowEdge edge)
+        {
+            if (edge.IsFanInBarrier)
+                return fanInBindings.RoutedBridges[edge.EdgeId];
+
+            var bridge = BindEdgeRoutingBridge(edge, nodeMap, cyclicComponents);
+            builder.AddEdge(bridge, bindings[edge.TargetNodeId], edge.Label ?? edge.EdgeId, idempotent: true);
+            return bridge;
+        }
     }
 
     private void AddDirectRuntimeEdges(
@@ -549,7 +568,7 @@ public sealed class AgentflowWorkflowCompiler
         IReadOnlyDictionary<string, AgentflowNode> nodeMap,
         IReadOnlyDictionary<string, ExecutorBinding> bindings,
         IReadOnlyDictionary<string, ExecutorBinding> sourceOutputBindings,
-        IReadOnlyList<HashSet<string>> cyclicComponents
+        Func<AgentflowEdge, ExecutorBinding> bindRoute
     )
     {
         foreach (
@@ -559,13 +578,12 @@ public sealed class AgentflowWorkflowCompiler
         )
         {
             var source = GetSourceBinding(edge.SourceNodeId, bindings, sourceOutputBindings);
-            var bridge = BindEdgeRoutingBridge(edge, nodeMap, cyclicComponents);
+            var bridge = bindRoute(edge);
             var condition = BuildEdgeCondition(edge, nodeMap[edge.SourceNodeId]);
             if (condition is null)
                 builder.AddEdge(source, bridge, edge.Label ?? edge.EdgeId, idempotent: true);
             else
                 builder.AddEdge(source, bridge, condition, edge.Label ?? edge.EdgeId, idempotent: true);
-            builder.AddEdge(bridge, bindings[edge.TargetNodeId], edge.Label ?? edge.EdgeId, idempotent: true);
         }
     }
 
@@ -575,7 +593,7 @@ public sealed class AgentflowWorkflowCompiler
         IReadOnlyDictionary<string, AgentflowNode> nodeMap,
         IReadOnlyDictionary<string, ExecutorBinding> bindings,
         IReadOnlyDictionary<string, ExecutorBinding> sourceOutputBindings,
-        IReadOnlyList<HashSet<string>> cyclicComponents
+        Func<AgentflowEdge, ExecutorBinding> bindRoute
     )
     {
         foreach (
@@ -588,15 +606,7 @@ public sealed class AgentflowWorkflowCompiler
                 .GroupBy(edge => edge.SourceNodeId)
         )
         {
-            AddTypedFanOutEdges(
-                builder,
-                group.Key,
-                group.ToList(),
-                nodeMap,
-                bindings,
-                sourceOutputBindings,
-                cyclicComponents
-            );
+            AddTypedFanOutEdges(builder, group.Key, group.ToList(), nodeMap, bindings, sourceOutputBindings, bindRoute);
         }
     }
 
@@ -606,7 +616,7 @@ public sealed class AgentflowWorkflowCompiler
         IReadOnlyDictionary<string, AgentflowNode> nodeMap,
         IReadOnlyDictionary<string, ExecutorBinding> bindings,
         IReadOnlyDictionary<string, ExecutorBinding> sourceOutputBindings,
-        IReadOnlyList<HashSet<string>> cyclicComponents
+        Func<AgentflowEdge, ExecutorBinding> bindRoute
     )
     {
         foreach (
@@ -615,15 +625,7 @@ public sealed class AgentflowWorkflowCompiler
                 .GroupBy(edge => edge.SourceNodeId)
         )
         {
-            AddTypedSwitchEdges(
-                builder,
-                group.Key,
-                group.ToList(),
-                nodeMap,
-                bindings,
-                sourceOutputBindings,
-                cyclicComponents
-            );
+            AddTypedSwitchEdges(builder, group.Key, group.ToList(), nodeMap, bindings, sourceOutputBindings, bindRoute);
         }
     }
 
@@ -650,7 +652,12 @@ public sealed class AgentflowWorkflowCompiler
         var barrierEdges = group
             .OrderBy(edge => edge.EdgeId, StringComparer.Ordinal)
             .GroupBy(edge => edge.SourceNodeId, StringComparer.Ordinal)
-            .Select(sourceGroup => sourceGroup.First())
+            .SelectMany(sourceGroup =>
+                sourceGroup
+                    .Where(edge => !bindings.RoutedEdgeIds.Contains(edge.EdgeId))
+                    .Take(1)
+                    .Concat(sourceGroup.Where(edge => bindings.RoutedEdgeIds.Contains(edge.EdgeId)))
+            )
             .ToList();
         var cyclicComponent = cyclicComponents.SingleOrDefault(component => component.Contains(group.Key));
         var reusableInputEdges =
@@ -687,19 +694,15 @@ public sealed class AgentflowWorkflowCompiler
         IReadOnlyDictionary<string, AgentflowNode> nodeMap,
         IReadOnlyDictionary<string, ExecutorBinding> bindings,
         IReadOnlyDictionary<string, ExecutorBinding> sourceOutputBindings,
-        IReadOnlyList<HashSet<string>> cyclicComponents
+        Func<AgentflowEdge, ExecutorBinding> bindRoute
     )
     {
         var orderedEdges = edges.OrderBy(edge => edge.EdgeId, StringComparer.Ordinal).ToList();
-        var bridges = orderedEdges.ToDictionary(
-            edge => edge.EdgeId,
-            edge => BindEdgeRoutingBridge(edge, nodeMap, cyclicComponents),
-            StringComparer.Ordinal
-        );
+        var bridges = orderedEdges.Select(bindRoute).ToList();
         var conditions = orderedEdges.Select(edge => BuildEdgeCondition(edge, nodeMap[sourceNodeId])).ToList();
         builder.AddFanOutEdge<List<ChatMessage>>(
             GetSourceBinding(sourceNodeId, bindings, sourceOutputBindings),
-            orderedEdges.Select(edge => bridges[edge.EdgeId]).ToList(),
+            bridges,
             (messages, targetCount) =>
                 messages == null
                     ? []
@@ -708,15 +711,6 @@ public sealed class AgentflowWorkflowCompiler
                         .Where(index => conditions[index]?.Invoke(messages) ?? true),
             orderedEdges[0].Label ?? orderedEdges[0].EdgeId
         );
-        foreach (var edge in orderedEdges)
-        {
-            builder.AddEdge(
-                bridges[edge.EdgeId],
-                bindings[edge.TargetNodeId],
-                edge.Label ?? edge.EdgeId,
-                idempotent: true
-            );
-        }
     }
 
     private void AddTypedSwitchEdges(
@@ -726,17 +720,13 @@ public sealed class AgentflowWorkflowCompiler
         IReadOnlyDictionary<string, AgentflowNode> nodeMap,
         IReadOnlyDictionary<string, ExecutorBinding> bindings,
         IReadOnlyDictionary<string, ExecutorBinding> sourceOutputBindings,
-        IReadOnlyList<HashSet<string>> cyclicComponents
+        Func<AgentflowEdge, ExecutorBinding> bindRoute
     )
     {
         var cases = edges.Where(edge => !edge.IsSwitchDefault).OrderBy(edge => edge.SwitchCaseOrder).ToList();
         var defaultEdge = edges.SingleOrDefault(edge => edge.IsSwitchDefault);
         var switchEdges = defaultEdge is null ? cases : [.. cases, defaultEdge];
-        var bridges = switchEdges.ToDictionary(
-            edge => edge.EdgeId,
-            edge => BindEdgeRoutingBridge(edge, nodeMap, cyclicComponents),
-            StringComparer.Ordinal
-        );
+        var bridges = switchEdges.ToDictionary(edge => edge.EdgeId, bindRoute, StringComparer.Ordinal);
 
         builder.AddSwitch(
             GetSourceBinding(sourceNodeId, bindings, sourceOutputBindings),
@@ -752,15 +742,6 @@ public sealed class AgentflowWorkflowCompiler
                     switchBuilder.WithDefault(bridges[defaultEdge.EdgeId]);
             }
         );
-        foreach (var edge in switchEdges)
-        {
-            builder.AddEdge(
-                bridges[edge.EdgeId],
-                bindings[edge.TargetNodeId],
-                edge.Label ?? edge.EdgeId,
-                idempotent: true
-            );
-        }
     }
 
     private Func<List<ChatMessage>?, bool>? BuildEdgeCondition(AgentflowEdge edge, AgentflowNode source)
@@ -794,7 +775,10 @@ public sealed class AgentflowWorkflowCompiler
         FanInBindings bindings
     )
     {
-        var repeatedSourceNodeIds = repeatedEdges.Select(edge => edge.SourceNodeId).ToList();
+        var repeatedSourceNodeIds = repeatedEdges
+            .Select(edge => edge.SourceNodeId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         ExecutorBinding barrier = new LoopBarrierExecutor(
             $"{targetNodeId}.{LoopBarrierSuffix}",
             repeatedSourceNodeIds,
@@ -806,14 +790,21 @@ public sealed class AgentflowWorkflowCompiler
 
         foreach (var (edge, reuseAcrossIterations) in barrierEdges)
         {
-            var source = GetSourceBinding(edge.SourceNodeId, bindings.NodeBindings, bindings.SourceOutputBindings);
             var bridge = BindLoopBarrierSource(
                 $"{edge.EdgeId}.{LoopBarrierSourceSuffix}",
                 bindings.Nodes[edge.SourceNodeId],
                 reuseAcrossIterations
             );
             var label = edge.Label ?? edge.EdgeId;
-            builder.AddEdge(source, bridge, label, idempotent: true);
+            if (bindings.RoutedEdgeIds.Contains(edge.EdgeId))
+                bindings.RoutedBridges.Add(edge.EdgeId, bridge);
+            else
+                builder.AddEdge(
+                    GetSourceBinding(edge.SourceNodeId, bindings.NodeBindings, bindings.SourceOutputBindings),
+                    bridge,
+                    label,
+                    idempotent: true
+                );
             builder.AddEdge(bridge, barrier, label, idempotent: true);
         }
 
@@ -825,8 +816,12 @@ public sealed class AgentflowWorkflowCompiler
     private sealed record FanInBindings(
         IReadOnlyDictionary<string, AgentflowNode> Nodes,
         IReadOnlyDictionary<string, ExecutorBinding> NodeBindings,
-        IReadOnlyDictionary<string, ExecutorBinding> SourceOutputBindings
-    );
+        IReadOnlyDictionary<string, ExecutorBinding> SourceOutputBindings,
+        IReadOnlySet<string> RoutedEdgeIds
+    )
+    {
+        public Dictionary<string, ExecutorBinding> RoutedBridges { get; } = new(StringComparer.Ordinal);
+    }
 
     private static ExecutorBinding BindEdgeRoutingBridge(
         AgentflowEdge edge,

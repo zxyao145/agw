@@ -487,7 +487,13 @@ public sealed class AgentflowBehavior
             }
 
             var sourceEdges = group.ToArray();
-            var outgoing = group.Where(edge => !edge.IsFanInBarrier).ToArray();
+            var outgoing = sourceEdges
+                .Where(edge =>
+                    !edge.IsFanInBarrier
+                    || edge.IsSwitchDefault
+                    || edgeConditions.GetValueOrDefault(edge.EdgeId, []).Count > 0
+                )
+                .ToArray();
             ValidateSwitchRules(source, outgoing, nodesById, edgeConditions, problems);
             ValidateChoiceRules(source, outgoing, choicesByNode, nodesById, problems);
             foreach (var edge in sourceEdges)
@@ -647,15 +653,18 @@ public sealed class AgentflowBehavior
     {
         var rules = edgeConditions.GetValueOrDefault(edge.EdgeId, []);
         var invalidRoutingFields =
-            edge.IsFanInBarrier && (edge.IsSwitchDefault || edge.SwitchCaseOrder != 0 || edge.ChoiceId is not null)
+            edge.IsFanInBarrier && edge.ChoiceId is not null
             || edge.IsSwitchDefault
                 && (source.RoutingStrategy != AgentflowRoutingStrategy.Switch || edge.SwitchCaseOrder != 0)
-            || edge.SwitchCaseOrder != 0 && source.RoutingStrategy != AgentflowRoutingStrategy.Switch
+            || edge.SwitchCaseOrder != 0
+                && (
+                    source.RoutingStrategy != AgentflowRoutingStrategy.Switch
+                    || (edge.IsFanInBarrier && rules.Count == 0)
+                )
             || edge.ChoiceId is not null && source.Kind != AgentflowNodeKind.HumanGate;
         var invalidRules = rules.Any(rule => !IsValidCondition(rule));
         var conditionsDisallowed =
-            (edge.IsSwitchDefault || edge.IsFanInBarrier || source.Kind == AgentflowNodeKind.HumanGate)
-            && rules.Count > 0;
+            (edge.IsSwitchDefault || source.Kind == AgentflowNodeKind.HumanGate) && rules.Count > 0;
         if (invalidRoutingFields)
         {
             AddRoutingProblem(edge, source, nodesById, invalidRoutingEdges, problems);

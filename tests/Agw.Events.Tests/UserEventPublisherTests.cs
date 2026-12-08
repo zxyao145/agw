@@ -11,9 +11,11 @@ using Agw.Infrastructure.Events;
 using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Entities.Events;
 using Agw.Shared.Exceptions;
+using Agw.Testing;
 using Agw.Tests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace Agw.Events.Tests;
@@ -199,6 +201,47 @@ public sealed class UserEventPublisherTests
         var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
         Assert.Single(await db.Events.ToArrayAsync(cancellationToken));
         Assert.Single(await db.EventOutbox.ToArrayAsync(cancellationToken));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishCloudEventsAsync_DuplicateInBatchAndRetry_ReturnsOriginalEvent(bool usePostgres)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var database = usePostgres ? await PostgresEventTestDatabase.CreateAsync(cancellationToken) : null;
+        var timeProvider = new TestTimeProvider(new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero).AddTicks(7));
+        await using var host = await ModuleCompositionTestHost.CreateAsync(
+            outboxEnabled: true,
+            settings: database?.HostSettings,
+            configureServices: services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(timeProvider))
+        );
+        using var user = PushUser("owner");
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var publisher = services.GetRequiredService<IUserEventPublisher>();
+        var original = new UserEventPublishItem
+        {
+            Id = "same-id",
+            Type = "demo.created",
+            Subject = "Initial event",
+        };
+        var changed = original with { Type = "demo.changed", Subject = "Attempted replacement" };
+
+        var batch = await publisher.PublishCloudEventsAsync([original, changed], null, cancellationToken);
+        var retried = await publisher.PublishCloudEventsAsync([changed], null, cancellationToken);
+
+        Assert.Equal(2, batch.Count);
+        Assert.Equal(original.Subject, batch[0].Subject);
+        var serializer = services.GetRequiredService<ICloudEventEnvelopeSerializer>();
+        var encoded = serializer.Serialize(batch[0]);
+        Assert.Equal(encoded, serializer.Serialize(batch[1]));
+        Assert.Equal(encoded, serializer.Serialize(Assert.Single(retried)));
+        var stored = await services
+            .GetRequiredService<AgwDbContext>()
+            .Events.AsNoTracking()
+            .SingleAsync(cancellationToken);
+        Assert.Equal(stored.CeTime, batch[0].Time);
     }
 
     [Fact]

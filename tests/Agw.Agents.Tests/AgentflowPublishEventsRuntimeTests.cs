@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Text.Json;
 using Agw.Agents.Application.Persistence;
@@ -5,12 +6,18 @@ using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Publishing;
+using Agw.Agents.Execution.Agentflows.Runtime;
+using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agentflows.Workflows;
 using Agw.Agents.Execution.Agents.Middleware.ModelInput;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
+using Agw.Agents.Execution.Persistence.Durable;
+using Agw.Agents.Execution.Runtimes;
+using Agw.Agents.Execution.Turns;
 using Agw.Events.Contracts;
 using Agw.Infrastructure.Data;
+using Agw.Projects.Application.History;
 using Agw.Providers.Contracts;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Agentflows;
@@ -190,6 +197,188 @@ public sealed class AgentflowPublishEventsRuntimeTests
         using var data = JsonDocument.Parse(published.CeData!);
         Assert.True(data.RootElement.GetProperty("ok").GetBoolean());
         Assert.Equal(1, data.RootElement.GetProperty("attempt").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(null, 1, true)]
+    [InlineData("""{"events":[]}""", 0, false)]
+    [InlineData(
+        """{"events":[{"subject":"first","data":null},{"subject":"second","data":{"attempts":[1,true]}}]}""",
+        2,
+        false
+    )]
+    public async Task Execute_PublishedBatch_StreamsAndPersistsCloudEvents(
+        string? recordedResponse,
+        int expectedCount,
+        bool useTrace
+    )
+    {
+        using var user = PushUser();
+        await using var host = await ModuleCompositionTestHost.CreateAsync(outboxEnabled: true);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var context = CreateContext(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), null);
+        await using var services = host.Services.CreateAsyncScope();
+        var db = services.ServiceProvider.GetRequiredService<AgwDbContext>();
+        db.Projects.Add(
+            new Project
+            {
+                Id = context.ProjectId,
+                Name = "Event results",
+                Workspace = AppContext.BaseDirectory,
+            }
+        );
+        db.ProjectConversations.Add(
+            new ProjectConversation
+            {
+                Id = context.ProjectConversationId,
+                ProjectId = context.ProjectId,
+                ContextId = context.ContextId,
+                Title = "Event results",
+            }
+        );
+        var flowId = context.TurnTargetId;
+        db.Agentflows.Add(
+            new Agentflow
+            {
+                Id = flowId,
+                Name = "Event results",
+                LatestRevision = 1,
+                PublishedRevision = 1,
+            }
+        );
+        db.AgentflowRevisions.Add(new AgentflowRevision { AgentflowId = flowId, Revision = 1 });
+        var publish = Node("publish", AgentflowNodeKind.PublishEvents, flowId);
+        publish.Name = "Publish Events";
+        publish.ConfigJson = AgentflowDefinitionJson.WriteOptions(
+            new PublishEventsOptions(
+                new PublishEventsFixedFields
+                {
+                    Type = "build.finished",
+                    Scope = "release",
+                    Summary = "发布完成",
+                },
+                recordedResponse is null ? [] : ["subject", "data"],
+                recordedResponse is null ? null : await SeedOllamaProviderAsync(db, cancellationToken)
+            )
+        );
+        db.AgentflowNodes.AddRange(
+            Node("input", AgentflowNodeKind.Input, flowId),
+            publish,
+            Node("clear", AgentflowNodeKind.ClearMessages, flowId)
+        );
+        db.AgentflowEdges.AddRange(
+            Edge("input-publish", "input", "publish", flowId),
+            Edge("publish-clear", "publish", "clear", flowId)
+        );
+        await db.SaveChangesAsync(cancellationToken);
+
+        var durable = recordedResponse is null
+            ? default
+            : await SeedDurableGuardAsync(host.Services, context, cancellationToken);
+        using var ownership = durable.Ownership;
+        var execution = CreateWorkflowExecutionScope(context, durable.Guard);
+        if (recordedResponse is not null)
+        {
+            var call = RecordedFlowModelCall.BeginForNodePath(
+                CreateWorkflowExecutionScope(context, durable.Guard),
+                "publish"
+            );
+            Assert.NotNull(call);
+            await call.RecordAsync(recordedResponse, cancellationToken);
+        }
+
+        await using var runtime = AgentflowRuntimeFactory.CreateRuntime(
+            flowId,
+            new AgentExecutionTask
+            {
+                TaskId = execution.ExecutionId,
+                ProjectId = context.ProjectId,
+                ProjectConversationId = context.ProjectConversationId,
+                ContextId = context.ContextId,
+            },
+            new ExecutionSettings(context.ProjectId, context.ProjectConversationId),
+            deferHumanInteractions: false
+        );
+        var input = new TurnInput(AgentflowRuntimeFactory.CreateUserInput("Publish the events."))
+        {
+            AgentflowSnapshot = new AgentflowRevisionSnapshot(1, []),
+        };
+        var turns = services.ServiceProvider.GetRequiredService<AgentflowTurnExecutor>();
+        using var publishActivity = useTrace
+            ? new Activity("publish-events").SetIdFormat(ActivityIdFormat.W3C).Start()
+            : null;
+        var messages = await turns
+            .RunAsync(execution, runtime, input, cancellationToken)
+            .ToListAsync(cancellationToken);
+        publishActivity?.Stop();
+
+        var published = await db.Events.AsNoTracking().ToListAsync(cancellationToken);
+        Assert.Equal(expectedCount, published.Count);
+        var result = Assert.Single(messages, AgwMessageClassifier.IsResult);
+        Assert.Equal(AiRole.Assistant, result.Role);
+        Assert.Equal("markdown", result.AdditionalProperties?[AgwMessageClassifier.ResultFormatKey]);
+        Assert.Equal("publish", result.AdditionalProperties?[AgwMessageClassifier.NodeIdKey]);
+        var text = Assert.IsType<AgwTextContent>(Assert.Single(result.Contents)).Content;
+        Assert.NotNull(text);
+        const string openingFence = "```json\n";
+        const string closingFence = "\n```";
+        Assert.StartsWith(openingFence, text);
+        Assert.EndsWith(closingFence, text);
+        using var json = JsonDocument.Parse(text[openingFence.Length..^closingFence.Length]);
+        var events = json.RootElement.EnumerateArray().ToArray();
+        Assert.Equal(expectedCount, events.Length);
+        if (expectedCount == 2)
+            Assert.Equal(["first", "second"], events.Select(item => item.GetProperty("subject").GetString()));
+        foreach (var item in events)
+        {
+            var persisted = Assert.Single(published, evt => evt.CeId == item.GetProperty("id").GetString());
+            Assert.Equal("1.0", item.GetProperty("specversion").GetString());
+            Assert.Equal(persisted.CeSource, item.GetProperty("source").GetString());
+            Assert.Equal(persisted.CeTime, item.GetProperty("time").GetDateTimeOffset());
+            Assert.Equal(persisted.Type, item.GetProperty("type").GetString());
+            Assert.Equal(persisted.Scope, item.GetProperty("scope").GetString());
+            Assert.Equal(persisted.ChainId, item.GetProperty("chainid").GetGuid());
+            Assert.Equal(persisted.Hops, item.GetProperty("hops").GetInt32());
+            if (publishActivity is not null)
+            {
+                Assert.True(ActivityContext.TryParse(persisted.TraceParent, null, out var trace));
+                Assert.Equal(publishActivity.TraceId, trace.TraceId);
+            }
+            if (persisted.TraceParent is null)
+                Assert.False(item.TryGetProperty("traceparent", out _));
+            else
+                Assert.Equal(persisted.TraceParent, item.GetProperty("traceparent").GetString());
+            Assert.False(item.TryGetProperty("agweventid", out _));
+            if (persisted.CeData is { } data)
+            {
+                using var persistedData = JsonDocument.Parse(data);
+                Assert.True(JsonElement.DeepEquals(persistedData.RootElement, item.GetProperty("data")));
+            }
+            else
+            {
+                Assert.False(item.TryGetProperty("data", out _));
+            }
+        }
+
+        using var retryActivity = new Activity("retry-publish-events").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var retried = await turns
+            .RunAsync(CreateWorkflowExecutionScope(context, durable.Guard), runtime, input, cancellationToken)
+            .ToListAsync(cancellationToken);
+        var retriedResult = Assert.Single(retried, AgwMessageClassifier.IsResult);
+        Assert.Equal(result.MessageId, retriedResult.MessageId);
+        Assert.Equal(text, Assert.IsType<AgwTextContent>(Assert.Single(retriedResult.Contents)).Content);
+        Assert.Equal(expectedCount, await db.Events.CountAsync(cancellationToken));
+
+        var history = await db
+            .ProjectConversationChatHistories.AsNoTracking()
+            .SingleAsync(
+                item => item.TurnId == context.TurnId && item.Purpose == ConversationMessagePurpose.Result,
+                cancellationToken
+            );
+        Assert.Equal(result.MessageId, history.Id.ToString());
+        var savedResult = Assert.IsType<ChatMessage>(history.ToChatMessage());
+        Assert.Equal(text, savedResult.Text);
+        Assert.Equal("markdown", savedResult.AdditionalProperties?[AgwMessageClassifier.ResultFormatKey]?.ToString());
     }
 
     [Fact(
@@ -458,16 +647,7 @@ public sealed class AgentflowPublishEventsRuntimeTests
         IExecutionWriteGuard? writeGuard = null
     )
     {
-        var execution = writeGuard is null
-            ? ExecutionTestScopes.Scope(context)
-            : ExecutionScope.Create(
-                context,
-                Guid.CreateVersion7(),
-                new InteractionTestSink(),
-                new InMemoryPendingInteractionSet(context.PermissionMode),
-                writeGuard: writeGuard
-            );
-        execution.Executions = new AgentExecutionRegistry(NullLogger<AgentExecutionRegistry>.Instance);
+        var execution = CreateWorkflowExecutionScope(context, writeGuard);
         using var pushed = execution.Push();
         await using var run = await InProcessExecution.RunStreamingAsync(
             workflow,
@@ -479,6 +659,24 @@ public sealed class AgentflowPublishEventsRuntimeTests
         await foreach (var workflowEvent in run.WatchStreamAsync(cancellationToken))
             events.Add(workflowEvent);
         return events;
+    }
+
+    private static ExecutionScope CreateWorkflowExecutionScope(
+        AgentExecutionContext context,
+        IExecutionWriteGuard? writeGuard
+    )
+    {
+        var execution = writeGuard is null
+            ? ExecutionTestScopes.Scope(context)
+            : ExecutionScope.Create(
+                context,
+                Guid.CreateVersion7(),
+                new InteractionTestSink(),
+                new InMemoryPendingInteractionSet(context.PermissionMode),
+                writeGuard: writeGuard
+            );
+        execution.Executions = new AgentExecutionRegistry(NullLogger<AgentExecutionRegistry>.Instance);
+        return execution;
     }
 
     private static void AssertForwarded(IReadOnlyList<WorkflowEvent> events, string expectedText)

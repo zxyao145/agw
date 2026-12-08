@@ -282,18 +282,22 @@ test("inserting a node keeps the edge fields on the first edge", () => {
   assert.equal(next.edges[1].targetNodeId, output.nodeId);
 });
 
-test("inserting on a waiting edge keeps the wait on the second edge", () => {
+test("inserting on a conditional wait keeps the condition on the first edge and Wait on the second", () => {
   const document = createEmptyDocument();
   const agent = createNode("agent", { x: 200, y: 0 });
   const output = createNode("output", { x: 500, y: 0 });
   const graph = { ...document, nodes: [...document.nodes, agent, output] };
-  const edge = { ...createEdge(graph, "input", output.nodeId), isFanInBarrier: true };
+  const edge = {
+    ...createEdge(graph, "input", output.nodeId),
+    isFanInBarrier: true,
+    conditions: [{ field: "contains" as const, value: "yes", path: "" }],
+  };
   const next = insertNodeOnEdge({ ...graph, edges: [edge] }, edge.edgeId, agent);
 
   assert.equal(next.edges[0].isFanInBarrier, false);
   assert.equal(next.edges[1].isFanInBarrier, true);
-  assert.deepEqual(next.edges[0].conditions, []);
-  assert.equal(next.edges[0].choiceId, null);
+  assert.deepEqual(next.edges[0].conditions, edge.conditions);
+  assert.deepEqual(next.edges[1].conditions, []);
 });
 
 test("retargeting changes only the edge target", () => {

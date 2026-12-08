@@ -35,8 +35,10 @@ import {
   clearSwitchDefault,
   getRegularOutgoingEdges,
   getSwitchCases,
+  isUnconditionalWait,
   removeGateChoice,
   reorderSwitchCase,
+  setEdgeConditions,
   setFanInBarrier,
   setRoutingStrategy,
   setSwitchDefault,
@@ -489,14 +491,14 @@ function ConnectionRouting({
           aria-label="Wait"
         />
       </Field>
-      {!edge.isFanInBarrier && !edge.isSwitchDefault && source?.kind !== "humanGate" ? (
+      {!edge.isSwitchDefault && source?.kind !== "humanGate" ? (
         <EdgeConditions
           edge={edge}
           sourceProducesResult={Boolean(sourceAgent?.enableSummary && sourceAgent.responseSchema)}
           responseSchema={sourceAgent?.responseSchema}
         />
       ) : null}
-      {!edge.isFanInBarrier && edge.isSwitchDefault ? (
+      {edge.isSwitchDefault ? (
         <p className="text-xs text-muted-foreground">Else runs when no other branch matches.</p>
       ) : null}
     </>
@@ -1334,7 +1336,7 @@ function OutgoingSection(props: OutgoingSectionProps) {
   const orderedEdges = isBranch
     ? getSwitchCases(edges, node.nodeId)
     : getRegularOutgoingEdges(edges, node.nodeId);
-  const defaults = edges.filter((edge) => edge.isSwitchDefault && !edge.isFanInBarrier);
+  const defaults = edges.filter((edge) => edge.isSwitchDefault);
   return (
     <section className="space-y-3 border-t pt-3">
       <OutgoingHeading />
@@ -1512,12 +1514,7 @@ function EdgeConditions({
       responseSchema={responseSchema}
       onChange={(conditions, textField) =>
         updateDocument(
-          (current) => ({
-            ...current,
-            edges: current.edges.map((item) =>
-              item.edgeId === edge.edgeId ? { ...item, conditions } : item,
-            ),
-          }),
+          (current) => setEdgeConditions(current, edge.edgeId, conditions),
           textField ? { group: `conditions-${edge.edgeId}-${textField}` } : "atomic",
         )
       }
@@ -1620,23 +1617,21 @@ function WaitingOutgoingRows({
   onSelectEdge(edgeId: string): void;
   onRemoveEdge(edgeId: string): void;
 }) {
-  return edges
-    .filter((edge) => edge.isFanInBarrier)
-    .map((edge) => {
-      const target = edgeTargetName(document, edge);
-      return (
-        <div key={edge.edgeId} className="space-y-1 rounded-md border p-2">
-          <OutgoingEdgeLine
-            edge={edge}
-            target={target}
-            onSelect={onSelectEdge}
-            onRemove={onRemoveEdge}
-            prefix={<span>Wait</span>}
-          />
-          <p className="text-xs text-muted-foreground">{target} waits for this node.</p>
-        </div>
-      );
-    });
+  return edges.filter(isUnconditionalWait).map((edge) => {
+    const target = edgeTargetName(document, edge);
+    return (
+      <div key={edge.edgeId} className="space-y-1 rounded-md border p-2">
+        <OutgoingEdgeLine
+          edge={edge}
+          target={target}
+          onSelect={onSelectEdge}
+          onRemove={onRemoveEdge}
+          prefix={<span>Wait</span>}
+        />
+        <p className="text-xs text-muted-foreground">{target} waits for this node.</p>
+      </div>
+    );
+  });
 }
 
 function OutgoingEdgeLine({
@@ -1656,6 +1651,9 @@ function OutgoingEdgeLine({
   return (
     <div className="flex items-center gap-1 text-xs">
       {prefix}
+      {edge.isFanInBarrier && !isUnconditionalWait(edge) ? (
+        <span className="text-muted-foreground">Wait</span>
+      ) : null}
       <button
         type="button"
         className="min-w-0 flex-1 truncate text-left font-medium"
@@ -1720,7 +1718,7 @@ function IncomingSection({
         );
       })}
       <p className="text-xs text-muted-foreground">
-        With Wait on, this node starts only after every waited-for node has finished.
+        Wait connections start this node once all their inputs arrive.
       </p>
     </section>
   );
@@ -1731,7 +1729,7 @@ function getEdgeSummary(
   source?: AgentflowNode,
   target?: AgentflowNode,
 ): string {
-  if (edge.isFanInBarrier)
+  if (isUnconditionalWait(edge))
     return `${target?.name ?? "This node"} waits for ${source?.name ?? "the source"} to finish.`;
   if (source?.kind === "humanGate") {
     const choice = source.choices.find((item) => item.choiceId === edge.choiceId);

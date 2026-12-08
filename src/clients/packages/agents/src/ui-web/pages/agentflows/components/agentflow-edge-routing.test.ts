@@ -9,9 +9,11 @@ import {
 } from "./agentflow-document";
 import {
   clearSwitchDefault,
+  getSwitchCases,
   removeGateChoice,
   reorderSwitchCase,
   renumberSwitchCases,
+  setEdgeConditions,
   setFanInBarrier,
   setRoutingStrategy,
   setSwitchDefault,
@@ -85,28 +87,56 @@ test("making a branch the Else clears its conditions", () => {
   assert.equal(previousDefault.switchCaseOrder, 1);
 });
 
-test("turning Wait on clears conditions, choice and branch fields", () => {
+test("turning Wait on keeps a condition and its position among branches", () => {
   const document = createSwitchDocument();
-  const next = setFanInBarrier(document, document.edges[0].edgeId, true);
-  const waiting = next.edges[0];
+  const [first, second] = document.edges;
+  const next = setFanInBarrier(document, second.edgeId, true);
 
-  assert.equal(waiting.isFanInBarrier, true);
-  assert.deepEqual(waiting.conditions, []);
-  assert.equal(waiting.choiceId, null);
-  assert.equal(waiting.isSwitchDefault, false);
-  assert.equal(waiting.switchCaseOrder, 0);
+  assert.deepEqual(next.edges[1], { ...second, isFanInBarrier: true });
+  assert.deepEqual(getSwitchCases(next.edges, first.sourceNodeId), [first, next.edges[1]]);
 });
 
-test("turning Wait off appends a branch before Else", () => {
+test("turning Wait off keeps the original branch", () => {
+  const document = createSwitchDocument();
+  const edge = document.edges[1];
+  const waiting = setFanInBarrier(document, edge.edgeId, true);
+
+  assert.deepEqual(setFanInBarrier(waiting, edge.edgeId, false), document);
+});
+
+test("turning Wait off on an unconditional wait appends a branch before Else", () => {
   const document = createSwitchDocument();
   const [first, second, elseEdge] = document.edges;
-  const waiting = setFanInBarrier(document, first.edgeId, true);
+  const waiting = {
+    ...document,
+    edges: [{ ...first, isFanInBarrier: true, conditions: [] }, second, elseEdge],
+  };
   const restored = setFanInBarrier(waiting, first.edgeId, false);
 
   assert.equal(restored.edges[0].isFanInBarrier, false);
   assert.equal(restored.edges[0].switchCaseOrder, second.switchCaseOrder + 1);
   assert.deepEqual(restored.edges[1], second);
   assert.deepEqual(restored.edges[2], elseEdge);
+});
+
+test("adding a condition to an unconditional wait assigns a branch position", () => {
+  const document = createSwitchDocument();
+  const [first, second] = document.edges;
+  const waiting = setFanInBarrier(
+    setEdgeConditions(document, first.edgeId, []),
+    first.edgeId,
+    true,
+  );
+
+  const conditional = setEdgeConditions(waiting, first.edgeId, first.conditions);
+
+  assert.equal(conditional.edges[0].isFanInBarrier, true);
+  assert.equal(conditional.edges[0].switchCaseOrder, second.switchCaseOrder + 1);
+  assert.deepEqual(getSwitchCases(conditional.edges, first.sourceNodeId), [
+    second,
+    conditional.edges[0],
+  ]);
+  assert.deepEqual(setEdgeConditions(conditional, first.edgeId, []), waiting);
 });
 
 test("turning Wait off assigns a Human Gate edge to an available choice", () => {
