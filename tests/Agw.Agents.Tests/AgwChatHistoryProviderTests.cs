@@ -9,6 +9,7 @@ using Agw.Infrastructure.Data.Interceptors;
 using Agw.Projects.Application.History;
 using Agw.Projects.Application.Persistence;
 using Agw.Shared;
+using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Extensions;
@@ -96,7 +97,7 @@ public sealed class AgwChatHistoryProviderTests : IDisposable
 
         var inputRows = (await fixture.ReadAsync()).Where(row => row.GetText() == "original request");
         Assert.Equal(
-            scopes.Select(scope => $"{scope}|{HistoryRecording.GetNodeInputRowId(scope, inputId)}").Order(),
+            scopes.Select(scope => $"{scope}|{ConversationHistoryMessageId.ForNodeInput(scope, inputId)}").Order(),
             inputRows.Select(row => $"{row.HistoryScope}|{row.Id}").Order()
         );
     }
@@ -111,8 +112,17 @@ public sealed class AgwChatHistoryProviderTests : IDisposable
         await using var fixture = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.Immediate);
         var cancellationToken = TestContext.Current.CancellationToken;
         const string scope = "agentflow:flow:node:coding";
+        const string instructions = "Process the event.";
+        const string eventReference = "Reference event data follows.\n{\"type\":\"code/commit\"}";
         var inputId = Guid.CreateVersion7();
-        var input = new ChatMessage(ChatRole.User, "original request") { MessageId = inputId.ToString("D") };
+        var nodeInput = new ChatMessage(ChatRole.User, instructions + eventReference)
+        {
+            MessageId = inputId.ToString("D"),
+        };
+        var input = new ChatMessage(ChatRole.User, [new TextContent(instructions), new TextContent(eventReference)])
+        {
+            MessageId = inputId.ToString("D"),
+        };
         var history = fixture.CreateProvider();
         var agent = new HistoryNotifyingAgent(historyProvider: null);
         var session = await agent.CreateSessionAsync(cancellationToken);
@@ -122,18 +132,25 @@ public sealed class AgwChatHistoryProviderTests : IDisposable
             history,
             agent,
             session,
-            [input],
+            [nodeInput],
             [new ChatMessage(ChatRole.Assistant, "first answer")]
         );
-        Assert.Contains(await fixture.ReadAsync(), row => row.Id == HistoryRecording.GetNodeInputRowId(scope, inputId));
+        Assert.Contains(
+            await fixture.ReadAsync(),
+            row => row.Id == ConversationHistoryMessageId.ForNodeInput(scope, inputId)
+        );
 
         var messages = await history.InvokingAsync(
-            new ChatHistoryProvider.InvokingContext(agent, session, [input.Clone()]),
+            new ChatHistoryProvider.InvokingContext(agent, session, [input]),
             cancellationToken
         );
         await history.InvokedAsync(new ChatHistoryProvider.InvokedContext(agent, session, [], []), cancellationToken);
 
-        Assert.Equal(["first answer", "original request"], messages.Select(message => message.Text));
+        Assert.Equal(["first answer", instructions + eventReference], messages.Select(message => message.Text));
+        Assert.Equal(
+            [instructions, eventReference],
+            messages.Last().Contents.OfType<TextContent>().Select(content => content.Text)
+        );
     }
 
     [Fact]

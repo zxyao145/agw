@@ -1,11 +1,10 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Agw.Agents.Execution.Context;
 using Agw.Projects.Contracts.History;
+using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Exceptions;
-using Agw.Shared.Utils;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -142,7 +141,9 @@ internal sealed class HistoryRecording
             persisted.Contents = contents;
             persisted.RawRepresentation = null;
             if (isAcceptedInput)
-                persisted.MessageId = GetNodeInputRowId(_scope.HistoryScope!, acceptedInput!.Value).ToString("D");
+                persisted.MessageId = ConversationHistoryMessageId
+                    .ForNodeInput(_scope.HistoryScope!, acceptedInput!.Value)
+                    .ToString("D");
             await PutAsync(persisted, stepIndex, cancellationToken).ConfigureAwait(false);
         }
     }
@@ -190,27 +191,11 @@ internal sealed class HistoryRecording
             .Order(StringComparer.Ordinal);
         stable.MessageId =
             ExecutionScope.Current?.Context.TurnId is { } turnId
-                ? CreateDeterministicGuid($"{turnId:N}:{string.Join(',', callIds)}").ToString("D")
+                ? ConversationHistoryMessageId.FromStableKey($"{turnId:N}:{string.Join(',', callIds)}").ToString("D")
             : Guid.TryParse(message.MessageId, out _) ? message.MessageId
             : Guid.CreateVersion7().ToString("D");
         await WriteAsync(stable, stepIndex, replaceStreamed: true, cancellationToken).ConfigureAwait(false);
         return stable;
-    }
-
-    /// <summary>
-    /// 节点作用域中受理输入副本的行 Id：由作用域与输入消息 ID 生成，每个作用域各有一行。
-    /// The row Id of the accepted input's copy in a node scope: generated from the scope and the input message ID, one row per scope.
-    /// </summary>
-    internal static Guid GetNodeInputRowId(string historyScope, Guid inputMessageId) =>
-        CreateDeterministicGuid($"{historyScope}:{inputMessageId:N}");
-
-    private static Guid CreateDeterministicGuid(string value)
-    {
-        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-        Sha256Util.HashUtf8(value, hash);
-        hash[7] = (byte)((hash[7] & 0x0F) | 0x50);
-        hash[8] = (byte)((hash[8] & 0x3F) | 0x80);
-        return new Guid(hash[..16], bigEndian: true);
     }
 
     /// <summary>

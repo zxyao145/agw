@@ -3,6 +3,7 @@ using System.Text.Json;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Turns;
 using Agw.Projects.Contracts.History;
+using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Utils;
 using Agw.Tools.Runtime;
@@ -145,7 +146,7 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
             // 节点作用域中受理输入的副本使用按作用域生成的行 Id；请求带着这条输入时，历史中的副本同样不再重复。
             // The node-scope copy of the accepted input uses a row Id generated from the scope; when the request carries that input, the history copy is left out as well.
             if (id == acceptedInput && state.HistoryScope is { } historyScope)
-                requestRows.TryAdd(HistoryRecording.GetNodeInputRowId(historyScope, id), message);
+                requestRows.TryAdd(ConversationHistoryMessageId.ForNodeInput(historyScope, id), message);
         }
         var messages = ReadModelHistory(_recordings.GetValueOrDefault(session), entries, requestRows);
 
