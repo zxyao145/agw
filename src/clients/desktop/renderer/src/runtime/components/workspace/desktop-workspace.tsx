@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { apiGet, getApiErrorMessage } from "@agw/api";
+import { getApiErrorMessage } from "@agw/api";
 import {
   buildChatHref,
   ChatProjectProvider,
@@ -15,7 +15,6 @@ import {
   type ChatMessageActionArgs,
   type ExtensionMenuItem,
 } from "@agw/chat";
-import { useQuery } from "@agw/components/query";
 import { NotificationsLiveSync, useNotificationsUnreadCount } from "@agw/notifications";
 import {
   fileViewerFileType,
@@ -59,7 +58,6 @@ import { MainWorkspace, type MainWorkspaceProps } from "./main-workspace";
 import { Ribbon } from "./ribbon";
 import { WorkspaceIconView } from "./workspace-icon";
 
-type AgentflowDto = { id: string; name: string; description?: string | null };
 type ChatProjectModel = ReturnType<typeof useChatProject>;
 type WorkspaceRuntime = {
   host: ExtensionHost;
@@ -210,18 +208,14 @@ function useWorkspaceSelection(
     () => host.context.connectionKey,
     () => null,
   );
-  const agentflows = useQuery({
-    queryKey: ["agentflows"],
-    queryFn: async () => (await apiGet("/api/agentflows")) as AgentflowDto[],
-  });
   const target = visibleSelection?.target;
   const conversationId = visibleSelection?.conversationId ?? null;
-  const { selectedProject, agents } = project;
+  const { selectedProject, agents, agentflows } = project;
   // 当前 Project 与可见会话共同提供 extension context。The current Project and visible session supply the extension context.
   React.useEffect(() => {
     if (!connectionKey) return;
     const agent = agents?.find((item) => item.id === target?.id);
-    const agentflow = agentflows.data?.find((item) => item.id === target?.id);
+    const agentflow = agentflows?.find((item) => item.id === target?.id);
     host.context.setSelection(connectionKey, {
       project: selectedProject ? toContextProject(serverId, selectedProject) : null,
       conversation: conversationId ? { id: conversationId } : null,
@@ -232,16 +226,7 @@ function useWorkspaceSelection(
             ? toContextTarget("agentflow", agentflow)
             : null,
     });
-  }, [
-    host,
-    connectionKey,
-    serverId,
-    selectedProject,
-    conversationId,
-    target,
-    agents,
-    agentflows.data,
-  ]);
+  }, [host, connectionKey, serverId, selectedProject, conversationId, target, agents, agentflows]);
   return (id: string, selection: ChatSelection) => setChatSelection({ id, selection });
 }
 

@@ -143,6 +143,7 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
   await expect(page).toHaveURL(new RegExp(`[?&]node=tool%3A${toolSpanId}(?:&|$)`));
   await expect(page.getByRole("heading", { name: "inspect_order" })).toBeVisible();
   await expect(page.getByText("Content not recorded", { exact: true })).toBeVisible();
+  await expect(page.getByText("Hide full content", { exact: true })).toHaveCSS("cursor", "pointer");
   await page.reload();
   await expect(page.getByRole("heading", { name: "inspect_order" })).toBeVisible();
 
@@ -152,7 +153,9 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
       "true",
     );
     await expect(tool).toBeHidden();
-    await page.getByRole("tab", { name: "Steps" }).press("Enter");
+    const steps = page.getByRole("tab", { name: "Steps" });
+    await expect(steps).toHaveCSS("cursor", "pointer");
+    await steps.press("Enter");
   }
   await expect(tool).toHaveAttribute("aria-current", "true");
   await page.getByRole("link", { name: "Back to traces" }).press("Enter");
