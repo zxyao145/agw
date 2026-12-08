@@ -206,17 +206,18 @@ function FullWorkspaceView({ workspace }: { workspace: MainWorkspaceProps }) {
           <EventsPage />
         </div>
       );
-    case BUILT_IN_VIEWS.notifications:
+    case BUILT_IN_VIEWS.notifications: {
+      const request = workspaceLayout.openRequests[BUILT_IN_VIEWS.notifications];
       return (
         <NotificationsPage
+          key={request?.sequence}
           desktopBridge={typeof window === "undefined" ? null : window.agwDesktop}
           serverId={scope?.serverId ?? host.context.snapshot().server.id}
-          initialNotificationId={notificationIdFromRequest(
-            workspaceLayout.openRequests[BUILT_IN_VIEWS.notifications]?.params,
-          )}
+          initialNotificationId={notificationIdFromRequest(request?.params)}
           liveUpdatesEnabled={false}
         />
       );
+    }
     default:
       return null;
   }
