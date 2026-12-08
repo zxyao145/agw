@@ -3,8 +3,8 @@ namespace Agw.Skills.Contracts;
 public interface ILocalSkillContentResolver
 {
     /// <summary>
-    /// <para>获取 Local Skill 当前内容目录的使用权，并在归还前保留该目录。</para>
-    /// <para>Acquires a lease on the Local Skill's current content directory and keeps it present until return.</para>
+    /// <para>获取 Local Skill 当前内容目录的使用权。</para>
+    /// <para>Acquires a lease on the Local Skill's current content directory.</para>
     /// </summary>
     Task<ILocalSkillDirectoryLease?> AcquireDirectoryAsync(Guid skillId, CancellationToken cancellationToken = default);
 }
