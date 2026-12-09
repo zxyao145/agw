@@ -217,7 +217,7 @@ agentflowTest(
 );
 
 agentflowTest(
-  "AgentflowInspector_BranchWithWaitAndElse_OpensConnectionsWithoutConditionForms",
+  "AgentflowInspector_BranchWithWaitAndElse_EditsWaitConditionAndShowsElseFallback",
   async ({ page, standaloneHost, requestToken, agentIds }) => {
     const definition = sequentialDefinition(agentIds[0]);
     definition.nodes[1].routingStrategy = "switch";
@@ -279,7 +279,11 @@ agentflowTest(
     await inspector.getByRole("button", { name: "Wait target", exact: true }).click();
     const connection = dialog.locator("aside").filter({ hasText: "Label on the canvas" });
     await expect(connection.getByPlaceholder("wait", { exact: true })).toBeVisible();
-    await expect(connection.getByRole("button", { name: "Add condition" })).toHaveCount(0);
+    await connection.getByRole("button", { name: "Add condition", exact: true }).click();
+    await connection.getByRole("textbox", { name: "Condition value", exact: true }).fill("ready");
+    await expect(
+      connection.getByPlaceholder('else if contains "ready" · wait', { exact: true }),
+    ).toBeVisible();
     await connection.getByRole("button", { name: "Draft", exact: true }).click();
     await inspector.getByRole("button", { name: "Output", exact: true }).click();
     await expect(connection.getByPlaceholder("else", { exact: true })).toBeVisible();

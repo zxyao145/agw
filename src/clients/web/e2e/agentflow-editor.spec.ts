@@ -95,6 +95,7 @@ agentflowTest.describe("Agentflow editor", () => {
       const dialog = await openEditor(page);
       const header = dialog.locator('[data-slot="dialog-header"]');
       const name = flowNameInput(dialog);
+      const revisionLabels = dialog.locator("[data-selectable-text]");
       const menu = toolbarAction(dialog, "More options");
       const undo = toolbarAction(dialog, "Undo");
       await expect(header).toHaveCSS("-webkit-app-region", "none");
@@ -109,8 +110,16 @@ agentflowTest.describe("Agentflow editor", () => {
       });
 
       await expect(header).toHaveCSS("-webkit-app-region", "drag");
+      await expect(dialog).toHaveCSS("--tw-enter-scale", "1");
       await expect(name).toHaveCSS("-webkit-app-region", "no-drag");
+      await expect(revisionLabels).toHaveCSS("-webkit-app-region", "no-drag");
       await expect(menu).toHaveCSS("-webkit-app-region", "no-drag");
+      for (const platform of ["win32", "linux"]) {
+        await page.evaluate((value) => {
+          document.documentElement.dataset.agwPlatform = value;
+        }, platform);
+        await expect(header).toHaveCSS("padding-right", "146px");
+      }
       await name.fill("Renamed Agentflow");
       await expect(name).toHaveValue("Renamed Agentflow");
       await menu.focus();

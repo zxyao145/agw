@@ -2,6 +2,8 @@
 @import "@agw/components/ui-tokens.css";
 
 @source "../../src/ui-web/pages/chat/components";
+@source "../../../components/src/ui-web/shadcn/dialog.tsx";
+@source "../../../components/src/ui-web/shadcn/label.tsx";
 @source "./";
 
 body {

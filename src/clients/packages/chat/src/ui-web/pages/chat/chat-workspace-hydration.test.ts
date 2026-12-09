@@ -696,12 +696,13 @@ async function checkConversationSession(kind: string, strictMode = false) {
           openToExtensions: false,
         };
         await React.act(async () => observed.explorer!.onFileSelected("docs/guide.md"));
-        assert.equal(observed.explorer!.selectedFilePath, undefined);
+        assert.equal(observed.explorer!.selectedFilePath, "docs/guide.md");
         await React.act(async () => observed.explorer!.onFileDeleted("docs"));
         assert.equal(observed.file!.selectedFile, "docs/guide.md");
         assert.deepEqual(observed.project!.comments, [comment]);
         await React.act(async () => observed.explorer!.onFileDeleted("docs/guide.md"));
         assert.equal(observed.file!.selectedFile, null);
+        assert.equal(observed.explorer!.selectedFilePath, null);
         await React.act(async () => observed.selectTab!("chat"));
         await React.act(async () => observed.selectConversation!(second));
         assert.equal(observed.input!.isTransitioning, true);

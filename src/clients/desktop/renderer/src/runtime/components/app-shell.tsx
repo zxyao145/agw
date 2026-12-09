@@ -38,6 +38,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  useTextSelectionGesture,
 } from "@agw/components";
 import { Popover, PopoverContent, PopoverTrigger } from "@agw/components";
 import { buildChatHref, useExecutionActivity } from "@agw/chat";
@@ -148,6 +149,7 @@ function ChatShell({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const desktop = useDesktopRuntime();
   const activity = useExecutionActivity();
+  const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
   const [serverPickerOpen, setServerPickerOpen] = React.useState(false);
   const extensionHost = useExtensionRuntime()?.host ?? null;
   const layoutStore = extensionHost?.layout ?? null;
@@ -338,13 +340,21 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                   className={cn("agw-project-tab", activeProjectId === projectId && "is-active")}
                 >
                   <Link
+                    {...pointerHandlers}
                     href={buildChatHref("/desktop/chat", {
                       projectId,
                       conversationId: null,
                     })}
+                    draggable={false}
+                    onClick={(event) => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                      preventSelectionClick(event);
+                    }}
                   >
                     <StatusDot status={status} />
-                    <span>{projectById.get(projectId)?.name ?? projectId}</span>
+                    <span className="select-text" data-selectable-text>
+                      {projectById.get(projectId)?.name ?? projectId}
+                    </span>
                   </Link>
                   {projectId !== DEFAULT_PROJECT_ID ? (
                     <button
@@ -413,12 +423,14 @@ function ChatShell({ children }: { children: React.ReactNode }) {
         <Popover open={serverPickerOpen} onOpenChange={setServerPickerOpen}>
           <PopoverTrigger asChild>
             <button
+              {...pointerHandlers}
               type="button"
               className="agw-server-pill agw-titlebar-control"
               aria-label="Switch server"
+              onClick={preventSelectionClick}
             >
               <span className={cn("agw-server-state", desktop.status === "ready" && "is-online")} />
-              <span className="max-w-32 truncate">
+              <span className="max-w-32 truncate select-text" data-selectable-text>
                 {desktop.activeProfile?.name ?? "Localhost"}
               </span>
               <ChevronDown className="size-3 text-muted-foreground" />
