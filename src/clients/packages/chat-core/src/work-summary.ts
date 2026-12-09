@@ -19,7 +19,7 @@ function getTurnId(message: AiMessage): string | null {
   return typeof turnId === "string" && turnId.length > 0 ? turnId : null;
 }
 
-function getHistoryMessageKey(message: AiMessage): string {
+export function getHistoryMessageKey(message: AiMessage): string {
   return JSON.stringify([
     getTurnId(message) ?? getMessageStreamingScopeId(message) ?? null,
     message.additionalProperties?.producerScopeId ?? null,

@@ -16,11 +16,10 @@ import { useQueries, useQuery, useQueryClient } from "@agw/components/query";
 import { toast } from "sonner";
 
 import {
-  buildConversationRenderModel,
+  createConversationRenderModelBuilder,
   EMPTY_AGENTFLOW_NODE_RUN_STATE,
   getAgentflowTodoItems,
   getSecretQuestionNames,
-  getUnloadedWorkSummaryKeys,
   isReplyRequest,
   prepareConversationHistory,
   updateAutoScrollState,
@@ -791,23 +790,17 @@ export function Chat({
   const asideAgentflow = selectAsideAgentflow(nodeRun, target, agentflows.data ?? []);
   const checkpointResumeDisabled =
     isExecuting || isTransitioning || isHydratingSession || isRestoringExecution || showReconnect;
-  const isCurrentTurnActive =
-    checkpointResumeDisabled || reconnectState !== null || activeStreamingScopeRef.current !== null;
-  const renderItems = React.useMemo(
-    () =>
-      buildConversationRenderModel(messages, {
-        isCurrentTurnActive,
-        activeAgentId: target?.type === "agent" ? target.id : null,
-        agentResultFormats,
-        collapseToolRuns: true,
-        historyTurns,
-        pendingInteractions,
-        checkpointAvailability,
-      }),
-    [
-      isCurrentTurnActive,
+  const renderOptions = React.useMemo(
+    () => ({
+      activeAgentId: target?.type === "agent" ? target.id : null,
+      agentResultFormats,
+      collapseToolRuns: true,
+      historyTurns,
+      pendingInteractions,
       checkpointAvailability,
-      messages,
+    }),
+    [
+      checkpointAvailability,
       historyTurns,
       pendingInteractions,
       agentResultFormats,
@@ -815,15 +808,16 @@ export function Chat({
       target?.type,
     ],
   );
+  const buildRenderModel = React.useMemo(createConversationRenderModelBuilder, []);
+  const { items: renderItems, unloadedWorkSummaryKeys } = React.useMemo(
+    () => buildRenderModel(messages, renderOptions),
+    [buildRenderModel, messages, renderOptions],
+  );
   // 已载入且没有任何消息的对话只显示输入框：对话列只包住输入框，并在聊天区域中垂直居中。
   // A loaded conversation without any message shows only the composer: the column wraps just the composer and is
   // vertically centered in the chat area.
   const isEmptyConversation =
     renderItems.length === 0 && !hasOlderMessages && !isHydratingSession && !isRestoringExecution;
-  const unloadedWorkSummaryKeys = React.useMemo(
-    () => getUnloadedWorkSummaryKeys(renderItems, messages),
-    [renderItems, messages],
-  );
   const shouldAutoLoadOlderMessages =
     unloadedWorkSummaryKeys.length === 0 ||
     unloadedWorkSummaryKeys.some((key) => expandedWorkSummaryKeys.has(key));

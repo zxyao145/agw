@@ -5,6 +5,7 @@ import type { AiMessage } from "@agw/api";
 import { scopeMessagesByUserTurn } from "@agw/execution-core";
 import {
   buildConversationRenderModel,
+  createConversationRenderModelBuilder,
   formatToolContent,
   formatToolResultContent,
   getAgentflowTodoItems,
@@ -12,6 +13,7 @@ import {
   isSupportedImageDataUrl,
   prepareVisibleMessages,
 } from "./conversation-render-model";
+import { getUnloadedWorkSummaryKeys } from "./work-summary";
 
 function message(
   messageId: string,
@@ -28,6 +30,91 @@ function message(
     additionalProperties,
   };
 }
+
+test("streaming updates reuse completed turns and retain their history and Todo state", () => {
+  const input = {
+    ...message("input-1", "user", "Start", { turnId: "first" }),
+    streamingScopeId: "first",
+  };
+  const result = {
+    ...message("result-1", "assistant", "Finished", {
+      type: "result",
+      turnId: "first",
+      hasPrecedingProcessMessages: true,
+    }),
+    streamingScopeId: "first",
+  };
+  const existingTodo = { id: 1, title: "Done", isComplete: true };
+  const todo = (scope: string, items: unknown[]) => ({
+    ...message(`todo-${scope}`, "system", "", { type: "tool-todo-snapshot", turnId: scope, items }),
+    streamingScopeId: scope,
+  });
+  const earlier = todo("first", [existingTodo]);
+  const currentInput = { ...message("input-2", "user", "Continue"), streamingScopeId: "second" };
+  const activeTodo = todo("second", [existingTodo, { id: 2, title: "Next", isComplete: false }]);
+  const activeMessages = [currentInput, activeTodo];
+  const options = {
+    collapseToolRuns: true,
+    historyTurns: [
+      { turnId: "first", input, results: [result], hasProcessMessages: true, status: "completed" },
+    ],
+  };
+  const build = createConversationRenderModelBuilder();
+  const initial = build([earlier, result, ...activeMessages], options);
+  const delta = { ...message("live", "assistant", "Working"), streamingScopeId: "second" };
+  const messages = [earlier, result, ...activeMessages, delta];
+  const updated = build(messages, options);
+  const expectedItems = buildConversationRenderModel(messages, options);
+
+  assert.deepEqual(updated.items, expectedItems);
+  assert.deepEqual(
+    updated.unloadedWorkSummaryKeys,
+    getUnloadedWorkSummaryKeys(expectedItems, messages),
+  );
+  assert.strictEqual(updated.items[0], initial.items[0]);
+
+  const withOlderInput = [input, ...messages];
+  const paged = build(withOlderInput, options);
+  assert.deepEqual(paged.items, buildConversationRenderModel(withOlderInput, options));
+  assert.deepEqual(paged.unloadedWorkSummaryKeys, []);
+
+  const replayedResult = {
+    ...result,
+    contents: [{ type: "TextContent", content: "Replayed result" }],
+  };
+  const replayed = [input, earlier, replayedResult, ...activeMessages, delta];
+  assert.deepEqual(build(replayed, options).items, buildConversationRenderModel(replayed, options));
+});
+
+test("a tool result linked to an earlier turn updates the earlier tool row", () => {
+  const oldInput = message("input-1", "user", "Begin");
+  const oldCall = {
+    ...message("call", "assistant", ""),
+    contents: [
+      {
+        type: "FunctionCallContent",
+        content: {},
+        additionalProperties: { callId: "read", toolName: "read_file" },
+      },
+    ],
+  };
+  const currentInput = { ...message("input-2", "user", "Continue"), streamingScopeId: "user-2" };
+  const lateResult = {
+    ...message("result", "tool", ""),
+    streamingScopeId: "user-2",
+    contents: [
+      { type: "FunctionResultContent", content: "Read", additionalProperties: { callId: "read" } },
+    ],
+  };
+  const options = { collapseToolRuns: true };
+  const build = createConversationRenderModelBuilder();
+  const messages = [oldInput, oldCall, currentInput];
+  build(messages, options);
+  const nextMessages = [...messages, lateResult];
+  const result = build(nextMessages, options);
+  assert.deepEqual(result.items, buildConversationRenderModel(nextMessages, options));
+  assert.equal(result.items.find((item) => item.type === "tool-accordion")?.status, "complete");
+});
 
 function claudeSystemMessage(
   messageId: string,
