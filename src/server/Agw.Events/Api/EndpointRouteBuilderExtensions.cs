@@ -2,6 +2,7 @@ using Agw.Events.Api.Dtos;
 using Agw.Events.Application;
 using Agw.Events.Application.Delivery;
 using Agw.Events.Application.Persistence;
+using Agw.Events.Contracts;
 using Agw.Shared.Contracts.Pagination;
 using Agw.Shared.Data.Entities.Events;
 using Bens.Results;
@@ -16,6 +17,13 @@ public static class EndpointRouteBuilderExtensions
     public static IEndpointRouteBuilder MapEventsApi(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("api/events").WithTags("Events").RequireAuthorization();
+        group
+            .MapPost(
+                "publish",
+                async (PublishEventsRequest request, IUserEventPublisher publisher, CancellationToken ct) =>
+                    ApiResult.Ok(await publisher.PublishAsync(request.Events, null, ct))
+            )
+            .Produces<ApiResult<IReadOnlyList<EventPublishResult>>>();
         group
             .MapGet(
                 "subscriptions/list",
@@ -168,7 +176,7 @@ public static class EndpointRouteBuilderExtensions
         {
             Id = view.Id,
             SourceId = view.SourceId,
-            CloudEvent = CloudEventResponseMapper.From(view.CloudEvent),
+            CloudEvent = CloudEventResponseMapper.From(view.CloudEvent, view.ChainId, view.Hops),
             Summary = view.CloudEvent.Summary,
             Link = view.CloudEvent.Link,
             ParentEventId = view.CloudEvent.ParentEventId,

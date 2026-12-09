@@ -2,6 +2,7 @@
   <ItemGroup>
     <Compile Include="../ManualTimeProvider.cs" Link="ManualTimeProvider.cs" />
     <Compile Include="../IsolatedTestConnections.cs" Link="IsolatedTestConnections.cs" />
+    <Compile Include="../ModuleCompositionTestHost.cs" Link="ModuleCompositionTestHost.cs" />
     <Compile Include="../RecordingHttpClientFactory.cs" Link="RecordingHttpClientFactory.cs" />
     <Compile Include="../TestFileSystems.cs" Link="TestFileSystems.cs" />
     <Compile Include="../SpanCapture.cs" Link="SpanCapture.cs" />

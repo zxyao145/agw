@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Agw.Events.Contracts;
 using Agw.Events.Contracts.Transport;
 using Agw.Infrastructure.Data;
@@ -18,8 +19,11 @@ public sealed partial class EventStagingTests
         using var user = PushUser("owner");
         await using var host = await StagingHost.CreateAsync(true);
         Guid eventId;
+        string traceParent;
         await using (var scope = host.Services.CreateAsyncScope())
         {
+            using var activity = new Activity("publish-event").SetIdFormat(ActivityIdFormat.W3C).Start();
+            traceParent = Assert.IsType<string>(activity.Id);
             eventId = (
                 await scope
                     .ServiceProvider.GetRequiredService<IEventStaging>()
@@ -33,7 +37,11 @@ public sealed partial class EventStagingTests
             await scope
                 .ServiceProvider.GetRequiredService<EventRecordRecovery>()
                 .RecoverDueRetriesAsync(TestContext.Current.CancellationToken);
-        Assert.Equal("recover-outbox", (await host.ReadAcceptedAsync()).Message.Id);
+        var accepted = (await host.ReadAcceptedAsync()).Message;
+        Assert.Equal("recover-outbox", accepted.Id);
+        Assert.Equal(eventId.ToString("D"), accepted.Extensions["chainid"].Value);
+        Assert.Equal("0", accepted.Extensions["hops"].Value);
+        Assert.Equal(traceParent, accepted.Extensions["traceparent"].Value);
         await using (var scope = host.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
@@ -112,13 +120,24 @@ public sealed partial class EventStagingTests
         var now = TimeProvider.System.GetUtcNow();
         Guid deliveryId;
         Guid dispatchId;
+        var chainId = Guid.CreateVersion7();
+        string traceParent;
         await using (var scope = host.Services.CreateAsyncScope())
         {
+            using var activity = new Activity("publish-retry-event").SetIdFormat(ActivityIdFormat.W3C).Start();
+            traceParent = Assert.IsType<string>(activity.Id);
             var services = scope.ServiceProvider;
             var staging = services.GetRequiredService<IEventStaging>();
             var db = services.GetRequiredService<AgwDbContext>();
             var eventId = (
-                await staging.StageAsync(Request("retry-scan"), TestContext.Current.CancellationToken)
+                await staging.StageAsync(
+                    Request("retry-scan") with
+                    {
+                        ChainId = chainId,
+                        Hops = 2,
+                    },
+                    TestContext.Current.CancellationToken
+                )
             ).EventId;
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
             var record = await db.Events.SingleAsync(row => row.Id == eventId, TestContext.Current.CancellationToken);
@@ -202,6 +221,9 @@ public sealed partial class EventStagingTests
 
         var deliveryMessage = await host.ReadTransportDeliveryAsync(EventTopics.Delivery);
         Assert.Equal(deliveryId.ToString("D"), deliveryMessage.Message.Extensions["agwdeliveryid"].Value);
+        Assert.Equal(chainId.ToString("D"), deliveryMessage.Message.Extensions["chainid"].Value);
+        Assert.Equal("2", deliveryMessage.Message.Extensions["hops"].Value);
+        Assert.Equal(traceParent, deliveryMessage.Message.Extensions["traceparent"].Value);
         var dispatchMessage = await host.ReadTransportDeliveryAsync(EventTopics.NotificationDispatch);
         Assert.Contains(dispatchId.ToString("D"), dispatchMessage.Message.Id);
     }

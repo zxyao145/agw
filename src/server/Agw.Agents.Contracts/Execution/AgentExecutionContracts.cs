@@ -23,6 +23,7 @@ public enum HumanInteractionPolicy
 {
     Allow = 0,
     Reject = 1,
+    AllowAskUserQuestion = 2,
 }
 
 public enum AgentExecutionPermissionMode

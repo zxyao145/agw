@@ -1544,6 +1544,10 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("tags_json");
 
+                    b.Property<string>("TraceParent")
+                        .HasColumnType("text")
+                        .HasColumnName("trace_parent");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasColumnType("text")

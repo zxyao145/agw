@@ -56,6 +56,16 @@ public sealed class AgwOpenApiSchemaTransformer : IOpenApiSchemaTransformer
             foreach (var property in context.JsonTypeInfo.Properties)
             {
                 var propertyType = property.PropertyType;
+                if (
+                    !property.IsRequired
+                    && property.AttributeProvider is MemberInfo member
+                    && member.GetCustomAttribute<JsonIgnoreAttribute>()?.Condition
+                        == JsonIgnoreCondition.WhenWritingDefault
+                )
+                {
+                    schema.Required?.Remove(property.Name);
+                    continue;
+                }
                 if ((propertyType.IsValueType || propertyType == typeof(string)) && !property.IsGetNullable)
                 {
                     schema.Required ??= new HashSet<string>();

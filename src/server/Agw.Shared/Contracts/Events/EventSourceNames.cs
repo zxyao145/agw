@@ -11,6 +11,7 @@ public static partial class EventSourceNames
     public const string WebhookPrefix = "webhook.";
     public const string HttpPollPrefix = "http.";
     public const string ExtensionNamePrefix = "ext.";
+    public const string UserPublisherPrefix = "user.";
     public const int MaxLength = 200;
 
     public static int MaxJobNameLength => MaxLength - JobTimerPrefix.Length;
@@ -20,6 +21,7 @@ public static partial class EventSourceNames
         {
             (EventSourceKind.Publisher, EventManagedBy.Agw) => AgwPrefix,
             (EventSourceKind.Publisher, _) when EventManagedBy.IsExtension(managedBy) => ExtensionNamePrefix,
+            (EventSourceKind.Publisher, EventManagedBy.User) => UserPublisherPrefix,
             (EventSourceKind.Timer, EventManagedBy.Job) => JobTimerPrefix,
             (EventSourceKind.Timer, EventManagedBy.User) => TimerPrefix,
             (EventSourceKind.Webhook, EventManagedBy.User) => WebhookPrefix,

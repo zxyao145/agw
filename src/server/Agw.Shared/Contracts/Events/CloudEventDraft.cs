@@ -27,4 +27,6 @@ public sealed record CloudEventDraft
     public string? Link { get; init; }
 
     public Guid? ParentEventId { get; init; }
+
+    public string? TraceParent { get; init; }
 }

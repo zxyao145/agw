@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agw.Projects.Application.Persistence;
+using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Data.Entities.Projects;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
@@ -46,7 +47,6 @@ internal static class ConversationInputCopyFilter
 
     private static bool IsCandidate(ProjectConversationChatHistory record) =>
         record.Purpose == ConversationMessagePurpose.Message
-        && record.StepIndex == 0
         && record.TurnId.HasValue
         && record.HistoryScope?.StartsWith("agentflow:", StringComparison.Ordinal) == true
         && record.HistoryScope.Contains(":node:", StringComparison.Ordinal)
@@ -55,6 +55,12 @@ internal static class ConversationInputCopyFilter
     private static bool IsCopy(ProjectConversationChatHistory record, ProjectConversationChatHistory input)
     {
         if (input.Purpose != ConversationMessagePurpose.Input || input.TurnId != record.TurnId)
+            return false;
+
+        if (record.Id == ConversationHistoryMessageId.ForNodeInput(record.HistoryScope!, input.Id))
+            return true;
+
+        if (record.StepIndex != 0)
             return false;
 
         var message = record.ToChatMessage();

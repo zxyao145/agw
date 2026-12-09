@@ -32,6 +32,7 @@ public static class EventDeliveryMessageFactory
                 new CloudEventAttributeValue(CloudEventAttributeKind.String, deliveryId.Value.ToString("D"))
             );
         }
+        EventMessageExtensions.SetEventMetadata(extensions, record.ChainId, record.Hops, record.TraceParent);
 
         return new CloudEventEnvelope
         {

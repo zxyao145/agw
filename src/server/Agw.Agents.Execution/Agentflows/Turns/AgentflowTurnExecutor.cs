@@ -803,7 +803,10 @@ public sealed class AgentflowTurnExecutor
                             break;
                         }
 
-                        if (request is WorkflowGateInteraction)
+                        if (
+                            request is WorkflowGateInteraction
+                            || runtime.Settings.HumanInteractionPolicy == HumanInteractionPolicy.AllowAskUserQuestion
+                        )
                             InteractionRules.RequireInteractiveExecution(
                                 request,
                                 runtime.Settings.HumanInteractionPolicy

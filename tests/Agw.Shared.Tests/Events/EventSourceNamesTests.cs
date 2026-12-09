@@ -13,6 +13,7 @@ public sealed class EventSourceNamesTests
     [InlineData("ext.taskpilot", EventSourceKind.Provider, "user")]
     [InlineData("ext.taskpilot-2", EventSourceKind.Publisher, "ext:019a4c17-5f00-7a80-8b3d-2b732f48a101")]
     [InlineData("agw.execution", EventSourceKind.Publisher, "agw")]
+    [InlineData("user.custom", EventSourceKind.Publisher, "user")]
     public void Validate_ValidName_DoesNotThrow(string name, EventSourceKind kind, string managedBy) =>
         EventSourceNames.Validate(name, kind, managedBy);
 
@@ -25,6 +26,7 @@ public sealed class EventSourceNamesTests
     [InlineData("http.demo", EventSourceKind.Webhook, "user")]
     [InlineData("agw.timer.daily", EventSourceKind.Timer, "user")]
     [InlineData("agw.custom", EventSourceKind.Publisher, "agw")]
+    [InlineData("user.custom", EventSourceKind.Publisher, "agw")]
     [InlineData("ext.demo", EventSourceKind.Webhook, "user")]
     public void Validate_InvalidName_ThrowsInvalidParam(string name, EventSourceKind kind, string managedBy)
     {
@@ -46,7 +48,7 @@ public sealed class EventSourceNamesTests
     [Fact]
     public void PrefixFor_InvalidManager_ThrowsInvalidParam()
     {
-        var error = Assert.Throws<AgwException>(() => EventSourceNames.PrefixFor(EventSourceKind.Publisher, "user"));
+        var error = Assert.Throws<AgwException>(() => EventSourceNames.PrefixFor(EventSourceKind.Publisher, "invalid"));
 
         Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
     }

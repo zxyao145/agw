@@ -13,6 +13,7 @@ using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Execution.Turns;
 using Agw.Agents.Tests.A2A;
 using Agw.Auth.Extensions;
+using Agw.Events;
 using Agw.Files;
 using Agw.Host.Data;
 using Agw.Infrastructure;
@@ -152,6 +153,7 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
         services.AddScoped<IEntityAuditUserIdProvider, EntityAuditUserIdProvider>();
         services
             .AddTools(configuration)
+            .AddEvents(runWorkers: false)
             .AddNotifications(configuration, runWorkers: false)
             .AddAgents(configuration)
             .AddAgentExecution(

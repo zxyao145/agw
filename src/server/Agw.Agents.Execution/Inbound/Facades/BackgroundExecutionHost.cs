@@ -251,6 +251,11 @@ internal sealed class BackgroundExecutionHost : BackgroundService
 
             if (outcome.State == AgentExecutionState.WaitingForHuman)
             {
+                if (BackgroundExecutionFacade.GetHumanInteractionPolicy(execution) != HumanInteractionPolicy.Reject)
+                {
+                    return;
+                }
+
                 await durable
                     .InterruptAsync(
                         execution.Id,

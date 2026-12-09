@@ -247,6 +247,12 @@ public sealed class AgentflowDefinitionDomainService
             )
             .ToArray();
         var magenticBlocks = definition.Nodes.Where(node => node.Kind == AgentflowNodeKind.MagenticBlock).ToArray();
+        var publishEvents = definition
+            .Nodes.Where(node => node.Kind == AgentflowNodeKind.PublishEvents)
+            .Select(node =>
+                (Node: node, Options: definition.NodeOptions.GetValueOrDefault(node.NodeId) as PublishEventsOptions)
+            )
+            .ToArray();
         var managerModels = magenticBlocks
             .Select(node =>
                 (
@@ -260,6 +266,11 @@ public sealed class AgentflowDefinitionDomainService
         var modelProviderIds = summaryOutputs
             .Select(output => output.SummaryModelProviderId)
             .Concat(managerModels.Select(manager => manager.ModelProviderId))
+            .Concat(
+                publishEvents
+                    .Where(publish => publish.Options is { GeneratedFields.Count: > 0 })
+                    .Select(publish => publish.Options?.ModelProviderId)
+            )
             .Where(id => id.HasValue && id.Value != Guid.Empty)
             .Select(id => id!.Value)
             .Distinct()
@@ -300,6 +311,42 @@ public sealed class AgentflowDefinitionDomainService
                         "block-manager-invalid",
                         $"{AgentflowBehavior.NodeName(manager.Node)} needs a manager model.",
                         manager.Node.NodeId,
+                        null
+                    )
+                );
+            }
+        }
+
+        foreach (var publishEvent in publishEvents)
+        {
+            var options = publishEvent.Options;
+            if (options is not { GeneratedFields.Count: > 0 })
+                continue;
+
+            var modelProviderId = options?.ModelProviderId;
+            if (modelProviderId is not { } requiredId || requiredId == Guid.Empty)
+            {
+                problems.Add(
+                    new AgentflowProblem(
+                        "publish-events-model-missing",
+                        $"{AgentflowBehavior.NodeName(publishEvent.Node)} needs a generation model.",
+                        publishEvent.Node.NodeId,
+                        null
+                    )
+                );
+                continue;
+            }
+
+            if (
+                modelProviderId is { } configuredId
+                && (configuredId == Guid.Empty || !visibleModelProviderIds.Contains(configuredId))
+            )
+            {
+                problems.Add(
+                    new AgentflowProblem(
+                        "publish-events-model-invalid",
+                        $"{AgentflowBehavior.NodeName(publishEvent.Node)} uses an unavailable generation model.",
+                        publishEvent.Node.NodeId,
                         null
                     )
                 );

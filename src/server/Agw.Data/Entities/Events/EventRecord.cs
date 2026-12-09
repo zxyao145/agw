@@ -51,6 +51,8 @@ public class EventRecord : BaseEntity
 
     public int Hops { get; set; }
 
+    public string? TraceParent { get; set; }
+
     public EventDispatchState DispatchState { get; set; }
 
     public int MatchedCount { get; set; }

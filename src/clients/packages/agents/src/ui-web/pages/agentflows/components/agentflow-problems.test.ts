@@ -5,6 +5,7 @@ import {
   createProblemsChecker,
   EMPTY_PROBLEMS_STATE,
   hasPassedValidation,
+  includeDraftProblems,
 } from "./agentflow-problems";
 import { createEmptyDocument } from "./agentflow-document";
 
@@ -44,6 +45,26 @@ test("a stale result does not enable Save", () => {
     hasPassedValidation({ ...EMPTY_PROBLEMS_STATE, fingerprint: "old" }, "current"),
     false,
   );
+});
+
+test("an invalid editor draft blocks an otherwise passed validation", () => {
+  const problem = {
+    code: "publish-events-json-invalid",
+    message: "Publish Events data: Enter valid JSON.",
+    nodeId: "publish-events",
+    edgeId: null,
+  };
+  const state = {
+    ...EMPTY_PROBLEMS_STATE,
+    fingerprint: "current",
+    status: "idle" as const,
+  };
+
+  assert.equal(hasPassedValidation(state, "current"), true);
+  const withDraft = includeDraftProblems(state, { "publish-events:data": problem });
+  assert.equal(withDraft.problems.length, 1);
+  assert.equal(hasPassedValidation(withDraft, "current"), false);
+  assert.equal(includeDraftProblems(state, {}), state);
 });
 
 test("a failed request reports the error and keeps prior problems", async () => {

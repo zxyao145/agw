@@ -344,6 +344,24 @@ test("structured Result renders JSON as literal text without a Markdown code blo
   assert.equal(view.container.textContent?.includes("小结"), false);
 });
 
+test("a Markdown Result renders published CloudEvents as a JSON code block", () => {
+  const code = '[{"specversion":"1.0","chainid":"0194b9d6-ebd0-71bf-be37-f0407ba93544","hops":1}]';
+  const view = renderResult({
+    messageId: "publish-events-result",
+    role: "assistant",
+    author: "$agw-server",
+    additionalProperties: { type: "result", resultFormat: "markdown" },
+    contents: [{ type: "TextContent", content: ["```json", code, "```"].join("\n") }],
+  })!;
+
+  assert.equal(
+    view.container.querySelector(".msg-content-md-code-block code")?.textContent?.trimEnd(),
+    code,
+  );
+  assert.ok(screen.getByText("json"));
+  assert.ok(screen.getByRole("button", { name: "Copy code" }));
+});
+
 test("Claude Code native Result renders indented JSON without an Agw resultFormat marker", () => {
   const view = renderResult({
     messageId: "claude-result",

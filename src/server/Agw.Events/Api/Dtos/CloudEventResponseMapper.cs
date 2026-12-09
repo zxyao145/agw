@@ -7,7 +7,7 @@ namespace Agw.Events.Api.Dtos;
 
 public static class CloudEventResponseMapper
 {
-    public static CloudEventResponse From(EventCloudEvent cloudEvent) =>
+    public static CloudEventResponse From(EventCloudEvent cloudEvent, Guid chainId, int hops) =>
         new()
         {
             SpecVersion = "1.0",
@@ -24,6 +24,9 @@ public static class CloudEventResponseMapper
                 : null,
             Scope = cloudEvent.Scope,
             Tags = cloudEvent.Tags,
+            ChainId = chainId,
+            Hops = hops,
+            TraceParent = cloudEvent.TraceParent,
         };
 
     private static JsonElement? ReadData(CloudEventData? data) =>

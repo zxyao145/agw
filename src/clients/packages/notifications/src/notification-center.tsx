@@ -2,7 +2,20 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Bell, Check, ExternalLink, RotateCcw } from "lucide-react";
+import {
+  ArrowLeft,
+  Bell,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleHelp,
+  ExternalLink,
+  Inbox,
+  ListFilter,
+  RotateCcw,
+  Search,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -16,14 +29,22 @@ import {
 import {
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  Input,
   Label,
+  RadioGroup,
+  RadioGroupItem,
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
   Textarea,
+  cn,
   formatLocalDateTime,
+  parseApiDateTime,
+  useResizablePanelLayout,
 } from "@agw/components";
 import { useMutation, useQuery, useQueryClient } from "@agw/components/query";
 
@@ -51,6 +72,7 @@ export type NotificationBridge = {
 
 const allNotificationsKey = ["notifications", false] as const;
 const unreadNotificationsKey = ["notifications", true] as const;
+const previewDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
 function stateLabel(state: number): string {
   return ["Open", "Answered", "Resolved", "Closed"][state] ?? `State ${state}`;
@@ -145,6 +167,75 @@ export function NotificationsUnreadCount() {
   );
 }
 
+const notificationPanelStorage = {
+  getItem: (key: string) =>
+    typeof window === "undefined" ? null : window.localStorage.getItem(key),
+  setItem: (key: string, value: string) => window.localStorage.setItem(key, value),
+};
+
+function NotificationPanels({ children }: { children: [React.ReactNode, React.ReactNode] }) {
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const { defaultLayout, onLayoutChanged } = useResizablePanelLayout({
+    id: "agw-notifications",
+    onlySaveAfterUserInteractions: true,
+    storage: notificationPanelStorage,
+  });
+  const [canResize, setCanResize] = React.useState(false);
+  const [list, details] = children;
+
+  React.useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const updateLayout = () => {
+      const layout = getComputedStyle(container).getPropertyValue("--notification-panels");
+      setCanResize(layout.trim() === "resizable");
+    };
+    updateLayout();
+    const observer = new ResizeObserver(updateLayout);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={containerRef} className="min-h-0 flex-1 @2xl:[--notification-panels:resizable]">
+      {canResize ? (
+        <ResizablePanelGroup
+          orientation="horizontal"
+          defaultLayout={defaultLayout}
+          onLayoutChanged={onLayoutChanged}
+          resizeTargetMinimumSize={{ fine: 5, coarse: 20 }}
+        >
+          <ResizablePanel
+            id="notification-list"
+            defaultSize="37.5%"
+            minSize="16rem"
+            className="flex"
+            style={{ overflow: "hidden" }}
+          >
+            {list}
+          </ResizablePanel>
+          <ResizableHandle
+            aria-label="Resize notification panels"
+            className="mx-[2px] cursor-col-resize bg-transparent before:absolute before:-inset-x-[2px] before:inset-y-0 data-[separator=active]:bg-primary"
+          />
+          <ResizablePanel
+            id="notification-details"
+            minSize="20rem"
+            className="flex"
+            style={{ overflow: "hidden" }}
+          >
+            {details}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      ) : (
+        <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-2 @2xl:grid-cols-[minmax(16rem,3fr)_minmax(0,5fr)]">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function NotificationsPage({
   desktopBridge,
   serverId,
@@ -158,16 +249,20 @@ export function NotificationsPage({
 }) {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = React.useState(initialNotificationId ?? null);
+  const [unreadOnly, setUnreadOnly] = React.useState(false);
+  const [searchText, setSearchText] = React.useState("");
+  const [readingOrder, setReadingOrder] = React.useState<ReadonlyMap<string, number>>();
   const [selectedOption, setSelectedOption] = React.useState<string>("");
   const [answerText, setAnswerText] = React.useState("");
+  const searchRef = React.useRef<HTMLInputElement>(null);
+  const backButtonRef = React.useRef<HTMLButtonElement>(null);
+  const selectedRowRef = React.useRef<HTMLButtonElement>(null);
+  const hasSelection = selectedId !== null;
   const notificationsQuery = useQuery({
     queryKey: allNotificationsKey,
     queryFn: () => apiGet("/api/notifications/list", { params: { query: { unreadOnly: false } } }),
   });
-  const unreadQuery = useQuery({
-    queryKey: unreadNotificationsKey,
-    queryFn: () => apiGet("/api/notifications/list", { params: { query: { unreadOnly: true } } }),
-  });
+  const unreadCount = useNotificationsUnreadCount();
   const detailQuery = useQuery({
     queryKey: ["notification", selectedId],
     enabled: Boolean(selectedId),
@@ -175,11 +270,23 @@ export function NotificationsPage({
   });
   const notification = detailQuery.data;
   const question = notification?.question;
+  const relatedLink = internalLink(notification?.link ?? null);
   useNotificationsLiveUpdates(liveUpdatesEnabled, desktopBridge, serverId);
 
   React.useEffect(() => {
     setSelectedId(initialNotificationId ?? null);
+    setReadingOrder(undefined);
   }, [initialNotificationId]);
+
+  React.useEffect(() => {
+    if (hasSelection && searchRef.current?.getClientRects().length === 0) {
+      backButtonRef.current?.focus();
+    }
+  }, [hasSelection]);
+
+  React.useEffect(() => {
+    selectedRowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
 
   React.useEffect(() => {
     setSelectedOption(
@@ -193,9 +300,9 @@ export function NotificationsPage({
   const readMutation = useMutation({
     mutationFn: (notificationId: string) =>
       apiPost("/api/notifications/read", { body: { notificationId } }),
-    onSuccess: async () => {
+    onSuccess: async (_, notificationId) => {
       await queryClient.invalidateQueries({ queryKey: ["notifications"] });
-      await queryClient.invalidateQueries({ queryKey: ["notification", selectedId] });
+      await queryClient.invalidateQueries({ queryKey: ["notification", notificationId] });
     },
     onError: (error) =>
       toast.error(`Unable to mark notification as read: ${getApiErrorMessage(error)}`),
@@ -203,33 +310,60 @@ export function NotificationsPage({
   const answerMutation = useMutation({
     mutationFn: (request: NotificationAnswerRequest) =>
       apiPost("/api/notifications/answer", { body: request }),
-    onSuccess: async () => {
+    onSuccess: async (_, { notificationId }) => {
       toast.success("Answer submitted");
       await queryClient.invalidateQueries({ queryKey: ["notifications"] });
-      await queryClient.invalidateQueries({ queryKey: ["notification", selectedId] });
+      await queryClient.invalidateQueries({ queryKey: ["notification", notificationId] });
     },
-    onError: async (error) => {
+    onError: async (error, { notificationId }) => {
       toast.error(`Unable to submit answer: ${getApiErrorMessage(error)}`);
-      await queryClient.invalidateQueries({ queryKey: ["notification", selectedId] });
+      await queryClient.invalidateQueries({ queryKey: ["notification", notificationId] });
     },
   });
   const retryMutation = useMutation({
-    mutationFn: (dispatchId: string) =>
+    mutationFn: ({ dispatchId }: { notificationId: string; dispatchId: string }) =>
       apiPost("/api/notifications/dispatches/retry", { body: { dispatchId } }),
-    onSuccess: async () => {
+    onSuccess: async (_, { notificationId }) => {
       toast.success("Notification delivery queued");
-      await queryClient.invalidateQueries({ queryKey: ["notification", selectedId] });
+      await queryClient.invalidateQueries({ queryKey: ["notification", notificationId] });
     },
     onError: (error) =>
       toast.error(`Unable to retry notification delivery: ${getApiErrorMessage(error)}`),
   });
 
-  const items = notificationsQuery.data ?? [];
-  const unreadCount = unreadQuery.data?.length ?? 0;
+  const search = searchText.trim().toLowerCase();
+  const notifications = notificationsQuery.data ?? [];
+  const items = notifications.filter(
+    (item) =>
+      (!unreadOnly || item.readAt === null || item.id === selectedId) &&
+      (item.title.toLowerCase().includes(search) || item.text.toLowerCase().includes(search)),
+  );
+  if (hasSelection && readingOrder) {
+    items.sort(
+      (left, right) => (readingOrder.get(left.id) ?? -1) - (readingOrder.get(right.id) ?? -1),
+    );
+  }
+  const selectedIndex = items.findIndex((item) => item.id === selectedId);
+  const previousItem = items[selectedIndex - 1];
+  const nextItem = selectedIndex >= 0 ? items[selectedIndex + 1] : undefined;
 
   const selectNotification = (item: NotificationListItem) => {
+    if (!hasSelection || !readingOrder) {
+      setReadingOrder(new Map(notifications.map((entry, index) => [entry.id, index])));
+    }
     setSelectedId(item.id);
     if (item.readAt === null) readMutation.mutate(item.id);
+  };
+
+  const selectInbox = (onlyUnread: boolean) => {
+    if (onlyUnread === unreadOnly) return;
+    setUnreadOnly(onlyUnread);
+    setSelectedId(null);
+  };
+
+  const closeNotification = () => {
+    setSelectedId(null);
+    window.requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
   };
 
   const submitAnswer = () => {
@@ -241,136 +375,262 @@ export function NotificationsPage({
   };
 
   return (
-    <section className="flex w-full max-w-7xl flex-col gap-5 p-4 sm:p-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Bell className="size-5 text-primary" />
-            <h1 className="text-xl font-semibold">Notifications</h1>
-            <Badge variant="secondary">{unreadCount} unread</Badge>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Updates and questions addressed to your account.
-          </p>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={notificationsQuery.isFetching}
-          onClick={() => void queryClient.invalidateQueries({ queryKey: ["notifications"] })}
+    <section
+      aria-label="Notifications"
+      className="@container flex min-h-0 min-w-0 flex-1 flex-col p-4"
+    >
+      <NotificationPanels>
+        <section
+          aria-label="Notification list"
+          className={cn(
+            "min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card text-card-foreground",
+            hasSelection ? "hidden @2xl:flex" : "flex",
+          )}
         >
-          <RotateCcw className="size-4" />
-          Refresh
-        </Button>
-      </header>
+          <header className="shrink-0 space-y-2 border-b p-3">
+            <h1 className="flex items-center gap-2 text-base font-semibold">
+              <Bell className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Notifications
+            </h1>
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  ref={searchRef}
+                  type="search"
+                  className="h-8 pl-8"
+                  aria-label="Search notifications"
+                  placeholder="Search notifications"
+                  value={searchText}
+                  onChange={(event) => setSearchText(event.target.value)}
+                />
+              </div>
+              <Select
+                value={unreadOnly ? "unread" : "inbox"}
+                onValueChange={(value) => selectInbox(value === "unread")}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="size-8 shrink-0 justify-center bg-background p-0 hover:bg-accent data-[filtered=true]:bg-muted/70 data-[state=open]:bg-muted/70 [&>svg:last-child]:hidden"
+                  data-filtered={unreadOnly}
+                  aria-label={`Filter notifications (${unreadOnly ? "Unread" : "Inbox"})`}
+                  title="Filter notifications"
+                >
+                  <ListFilter aria-hidden="true" />
+                </SelectTrigger>
+                <SelectContent position="popper" align="end" className="min-w-36">
+                  <SelectItem value="inbox">
+                    <Inbox aria-hidden="true" />
+                    Inbox
+                  </SelectItem>
+                  <SelectItem value="unread">
+                    <Bell aria-hidden="true" />
+                    Unread
+                    <Badge variant="secondary" className="tabular-nums">
+                      {unreadCount}
+                    </Badge>
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="outline"
+                aria-label="Refresh notifications"
+                title="Refresh notifications"
+                disabled={notificationsQuery.isFetching}
+                onClick={() => void queryClient.invalidateQueries({ queryKey: ["notifications"] })}
+              >
+                <RotateCcw aria-hidden="true" />
+              </Button>
+            </div>
+          </header>
 
-      <div className="grid min-h-[32rem] gap-4 xl:grid-cols-[minmax(17rem,0.8fr)_minmax(0,1.7fr)]">
-        <Card className="min-h-0 overflow-hidden">
-          <CardHeader className="border-b py-4">
-            <CardTitle className="text-base">Inbox</CardTitle>
-            <CardDescription>{items.length} notifications</CardDescription>
-          </CardHeader>
-          <CardContent className="max-h-[38rem] overflow-y-auto p-0">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
             {notificationsQuery.isPending ? (
-              <p className="p-5 text-sm text-muted-foreground" role="status">
+              <p className="p-2 text-sm text-muted-foreground" role="status">
                 Loading notifications…
               </p>
             ) : notificationsQuery.isError ? (
-              <p className="p-5 text-sm text-destructive" role="alert">
+              <p className="p-2 text-sm text-destructive" role="alert">
                 {getApiErrorMessage(notificationsQuery.error)}
               </p>
             ) : items.length === 0 ? (
-              <p className="p-5 text-sm text-muted-foreground">You’re all caught up.</p>
+              <p className="p-2 text-sm text-muted-foreground" role="status">
+                {search ? "No matching notifications." : "You’re all caught up."}
+              </p>
             ) : (
-              <ul className="divide-y">
-                {items.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      className={`w-full px-4 py-3 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring ${selectedId === item.id ? "bg-muted/70" : ""}`}
-                      aria-current={selectedId === item.id ? "true" : undefined}
-                      onClick={() => selectNotification(item)}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <span className="flex min-w-0 items-center gap-2">
-                          {item.readAt === null ? (
+              <ul className="space-y-1">
+                {items.map((item) => {
+                  const selected = item.id === selectedId;
+                  const unread = item.readAt === null;
+                  const questionItem = isQuestion(item);
+                  const Icon = questionItem ? CircleHelp : Bell;
+                  const date = parseApiDateTime(item.changedAt);
+                  return (
+                    <li key={item.id}>
+                      <Button
+                        ref={selected ? selectedRowRef : undefined}
+                        type="button"
+                        variant="ghost"
+                        className="h-auto w-full items-start justify-start whitespace-normal px-2 py-2 text-left font-normal hover:bg-muted/60 aria-[current=true]:bg-muted/70"
+                        aria-current={selected ? "true" : undefined}
+                        aria-label={unread ? `${item.title}, unread` : item.title}
+                        onClick={() => selectNotification(item)}
+                      >
+                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+                          <Icon aria-hidden="true" />
+                        </span>
+                        <span className="grid min-w-0 flex-1 gap-1">
+                          <span className="flex min-w-0 items-center gap-2">
                             <span
-                              className="size-2 shrink-0 rounded-full bg-primary"
-                              aria-label="Unread"
-                            />
-                          ) : null}
-                          <span className="truncate text-sm font-medium">{item.title}</span>
+                              className={cn(
+                                "flex-1 truncate",
+                                unread ? "font-semibold" : "font-medium",
+                              )}
+                            >
+                              {item.title}
+                            </span>
+                            <time
+                              className="max-w-20 shrink-0 truncate text-xs text-muted-foreground tabular-nums"
+                              dateTime={item.changedAt}
+                              title={formatLocalDateTime(item.changedAt)}
+                            >
+                              {date ? previewDate.format(date) : item.changedAt}
+                            </time>
+                            {unread ? (
+                              <span
+                                className="size-2 shrink-0 rounded-full bg-primary"
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                          </span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {item.text}
+                          </span>
+                          <span className="flex items-center gap-2">
+                            <Badge variant={questionItem ? "default" : "secondary"}>
+                              {questionItem ? "Question" : "Notice"}
+                            </Badge>
+                            <span className="text-xs text-muted-foreground">
+                              {stateLabel(item.state)}
+                            </span>
+                          </span>
                         </span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">
-                          {formatLocalDateTime(item.changedAt)}
-                        </span>
-                      </div>
-                      <p className="mt-1 line-clamp-2 pl-4 text-xs text-muted-foreground">
-                        {item.text}
-                      </p>
-                      <div className="mt-2 flex items-center gap-2 pl-4">
-                        <Badge variant={isQuestion(item) ? "default" : "secondary"}>
-                          {isQuestion(item) ? "Question" : "Notice"}
-                        </Badge>
-                        <span className="text-[11px] text-muted-foreground">
-                          {stateLabel(item.state)}
-                        </span>
-                      </div>
-                    </button>
-                  </li>
-                ))}
+                      </Button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
 
-        <Card className="min-h-0 overflow-hidden">
-          {!selectedId ? (
-            <div className="grid min-h-[24rem] place-items-center p-8 text-center">
-              <div className="max-w-sm space-y-2">
-                <Bell className="mx-auto size-8 text-muted-foreground" />
-                <h2 className="font-medium">Select a notification</h2>
-                <p className="text-sm text-muted-foreground">
-                  Details, answers, and channel delivery progress will appear here.
-                </p>
+        <section
+          aria-label="Notification details"
+          className={cn(
+            "min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card text-card-foreground",
+            hasSelection ? "flex" : "hidden @2xl:flex",
+          )}
+        >
+          {hasSelection ? (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+              <Button
+                ref={backButtonRef}
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="text-xs @2xl:size-8 @2xl:p-0"
+                aria-label="Back to notifications"
+                title="Back to notifications"
+                onClick={closeNotification}
+              >
+                <ArrowLeft className="@2xl:hidden" aria-hidden="true" />
+                <X className="hidden @2xl:block" aria-hidden="true" />
+                <span className="@2xl:hidden">Back</span>
+              </Button>
+              <div className="flex items-center gap-1">
+                {selectedIndex >= 0 ? (
+                  <span
+                    className="mr-1 whitespace-nowrap text-xs text-muted-foreground tabular-nums"
+                    aria-live="polite"
+                  >
+                    {selectedIndex + 1} of {items.length}
+                  </span>
+                ) : null}
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Previous notification"
+                  title="Previous notification"
+                  disabled={!previousItem}
+                  onClick={() => previousItem && selectNotification(previousItem)}
+                >
+                  <ChevronLeft aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Next notification"
+                  title="Next notification"
+                  disabled={!nextItem}
+                  onClick={() => nextItem && selectNotification(nextItem)}
+                >
+                  <ChevronRight aria-hidden="true" />
+                </Button>
               </div>
             </div>
-          ) : detailQuery.isPending ? (
-            <p className="p-6 text-sm text-muted-foreground" role="status">
-              Loading details…
-            </p>
-          ) : detailQuery.isError ? (
-            <p className="p-6 text-sm text-destructive" role="alert">
-              {getApiErrorMessage(detailQuery.error)}
-            </p>
-          ) : notification ? (
-            <div className="max-h-[42rem] overflow-y-auto">
-              <CardHeader className="border-b">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={isQuestion(notification) ? "default" : "secondary"}>
-                    {isQuestion(notification) ? "Question" : "Notice"}
-                  </Badge>
-                  <Badge variant="outline">{stateLabel(notification.state)}</Badge>
-                  {notification.readAt ? (
-                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                      <Check className="size-3" /> Read
-                    </span>
-                  ) : null}
-                </div>
-                <CardTitle className="break-words text-lg">{notification.title}</CardTitle>
-                <CardDescription>
-                  Updated {formatLocalDateTime(notification.changedAt)}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6 p-5">
-                <p className="whitespace-pre-wrap break-words text-sm leading-6">
+          ) : null}
+
+          <div key={selectedId} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {!hasSelection ? (
+              <div className="flex h-full items-center justify-center gap-3 p-4 text-muted-foreground">
+                <Bell className="size-5" aria-hidden="true" />
+                <p className="text-sm">Select a notification</p>
+              </div>
+            ) : detailQuery.isPending ? (
+              <p className="p-4 text-sm text-muted-foreground" role="status">
+                Loading details…
+              </p>
+            ) : detailQuery.isError ? (
+              <p className="p-4 text-sm text-destructive" role="alert">
+                {getApiErrorMessage(detailQuery.error)}
+              </p>
+            ) : notification ? (
+              <article className="mx-auto max-w-3xl space-y-4 p-4">
+                <header className="space-y-2 border-b pb-4">
+                  <h2 className="text-lg font-semibold wrap-anywhere">{notification.title}</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={isQuestion(notification) ? "default" : "secondary"}>
+                      {isQuestion(notification) ? "Question" : "Notice"}
+                    </Badge>
+                    <Badge variant="outline">{stateLabel(notification.state)}</Badge>
+                    {notification.readAt ? (
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Check className="size-3" aria-hidden="true" /> Read
+                      </span>
+                    ) : null}
+                    <time
+                      className="text-xs text-muted-foreground tabular-nums"
+                      dateTime={notification.changedAt}
+                    >
+                      Updated {formatLocalDateTime(notification.changedAt)}
+                    </time>
+                  </div>
+                </header>
+
+                <p className="text-sm leading-6 wrap-anywhere whitespace-pre-wrap">
                   {notification.text}
                 </p>
-                {internalLink(notification.link) ? (
+                {relatedLink ? (
                   <Button asChild variant="outline" size="sm">
-                    <Link href={internalLink(notification.link)!}>
-                      <ExternalLink className="size-4" />
+                    <Link href={relatedLink}>
+                      <ExternalLink className="size-4" aria-hidden="true" />
                       Open related item
                     </Link>
                   </Button>
@@ -378,7 +638,7 @@ export function NotificationsPage({
 
                 {isQuestion(notification) && question ? (
                   <section
-                    className="space-y-3 rounded-lg border bg-muted/20 p-4"
+                    className="space-y-3 border-t bg-muted/20 p-3"
                     aria-labelledby="notification-answer-title"
                   >
                     <div>
@@ -403,7 +663,7 @@ export function NotificationsPage({
                             <span className="font-medium">Details:</span> {question.answerText}
                           </p>
                         ) : null}
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-xs text-muted-foreground tabular-nums">
                           Answered {formatLocalDateTime(question.answeredAt)}
                           {question.answeredVia ? ` via ${question.answeredVia}` : ""}
                         </p>
@@ -411,25 +671,32 @@ export function NotificationsPage({
                     ) : notification.state === 0 ? (
                       <div className="space-y-4">
                         {question.options.length > 0 ? (
-                          <fieldset className="space-y-2">
-                            <legend className="text-sm font-medium">Choose an option</legend>
-                            {question.options.map((option, index) => (
-                              <label
-                                key={`${index}:${option.value}`}
-                                className="flex cursor-pointer items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm focus-within:ring-2 focus-within:ring-ring"
-                              >
-                                <input
-                                  type="radio"
-                                  name="notification-answer-option"
-                                  value={String(index)}
-                                  checked={selectedOption === String(index)}
-                                  onChange={(event) => setSelectedOption(event.target.value)}
-                                  className="accent-primary"
-                                />
-                                <span>{option.label}</span>
-                              </label>
-                            ))}
-                          </fieldset>
+                          <div className="space-y-2">
+                            <p id="notification-answer-options" className="text-sm font-medium">
+                              Choose an option
+                            </p>
+                            <RadioGroup
+                              className="gap-2"
+                              aria-labelledby="notification-answer-options"
+                              name="notification-answer-option"
+                              value={selectedOption}
+                              onValueChange={setSelectedOption}
+                            >
+                              {question.options.map((option, index) => (
+                                <Label
+                                  key={`${index}:${option.value}`}
+                                  htmlFor={`notification-answer-option-${index}`}
+                                  className="cursor-pointer rounded-md border bg-background px-3 py-2 font-normal"
+                                >
+                                  <RadioGroupItem
+                                    id={`notification-answer-option-${index}`}
+                                    value={String(index)}
+                                  />
+                                  <span className="leading-5 wrap-anywhere">{option.label}</span>
+                                </Label>
+                              ))}
+                            </RadioGroup>
+                          </div>
                         ) : null}
                         {question.allowText ? (
                           <div className="space-y-2">
@@ -461,7 +728,10 @@ export function NotificationsPage({
                   </section>
                 ) : null}
 
-                <section className="space-y-3" aria-labelledby="notification-delivery-title">
+                <section
+                  className="space-y-3 border-t pt-4"
+                  aria-labelledby="notification-delivery-title"
+                >
                   <div>
                     <h2 id="notification-delivery-title" className="text-sm font-semibold">
                       Delivery
@@ -473,9 +743,9 @@ export function NotificationsPage({
                   {notification.dispatches.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No channel delivery records.</p>
                   ) : (
-                    <ul className="space-y-2">
+                    <ul className="divide-y border-y">
                       {notification.dispatches.map((dispatch) => (
-                        <li key={dispatch.id} className="rounded-md border px-3 py-2">
+                        <li key={dispatch.id} className="py-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="truncate text-sm font-medium">
@@ -498,7 +768,12 @@ export function NotificationsPage({
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                onClick={() => retryMutation.mutate(dispatch.id)}
+                                onClick={() =>
+                                  retryMutation.mutate({
+                                    dispatchId: dispatch.id,
+                                    notificationId: notification.id,
+                                  })
+                                }
                                 disabled={retryMutation.isPending}
                               >
                                 <RotateCcw className="size-3.5" />
@@ -506,7 +781,7 @@ export function NotificationsPage({
                               </Button>
                             ) : null}
                           </div>
-                          <p className="mt-1 text-xs text-muted-foreground">
+                          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                             Version {dispatch.sentVersion} sent · {dispatch.attempt} attempts
                           </p>
                           {dispatch.lastError ? (
@@ -519,11 +794,11 @@ export function NotificationsPage({
                     </ul>
                   )}
                 </section>
-              </CardContent>
-            </div>
-          ) : null}
-        </Card>
-      </div>
+              </article>
+            ) : null}
+          </div>
+        </section>
+      </NotificationPanels>
     </section>
   );
 }

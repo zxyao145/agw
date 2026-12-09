@@ -141,3 +141,28 @@ test("saving freezes edits while a request is active", () => {
   store.getState().setSaving(false);
   assert.equal(selectCanRedo(store.getState()), false);
 });
+
+test("draft validation problems clear by key and on document load", () => {
+  const store = createStore();
+  const problem = {
+    code: "publish-events-json-invalid",
+    message: "Publish Events data: Enter valid JSON.",
+    nodeId: "publish-events",
+    edgeId: null,
+  };
+
+  store.getState().setDraftProblem("publish-events:data", problem);
+  assert.deepEqual(Object.values(store.getState().draftProblems), [problem]);
+  store.getState().setDraftProblem("publish-events:data", null);
+  assert.deepEqual(store.getState().draftProblems, {});
+
+  store.getState().setDraftProblem("publish-events:data", problem);
+  const current = store.getState();
+  store.getState().loadDocument({
+    document: current.document,
+    agentflowId: current.agentflowId ?? "flow-1",
+    baseRevision: current.baseRevision,
+    publishedRevision: current.publishedRevision,
+  });
+  assert.deepEqual(store.getState().draftProblems, {});
+});

@@ -3,7 +3,7 @@ import type {
   AgentflowEdge,
   AgentflowNode,
 } from "../../../../types/agentflow";
-import { getRegularOutgoingEdges } from "./agentflow-edge-routing";
+import { getRegularOutgoingEdges, isUnconditionalWait } from "./agentflow-edge-routing";
 
 export type AgentflowConditionField = AgentflowConditionRule["field"];
 
@@ -57,27 +57,28 @@ export function describeAgentflowEdge(
   nodes: AgentflowNode[],
   edges: AgentflowEdge[],
 ): string {
-  if (edge.isFanInBarrier) return "wait";
+  if (isUnconditionalWait(edge)) return "wait";
 
   const source = nodes.find((node) => node.nodeId === edge.sourceNodeId);
   if (!source) return "";
+  const wait = edge.isFanInBarrier ? " · wait" : "";
 
   if (source.kind === "humanGate") {
     return source.choices.find((choice) => choice.choiceId === edge.choiceId)?.label ?? "";
   }
 
   if (source.routingStrategy === "switch") {
-    if (edge.isSwitchDefault) return "else";
+    if (edge.isSwitchDefault) return `else${wait}`;
 
     const hasPreviousBranch = getRegularOutgoingEdges(edges, edge.sourceNodeId).some(
       (candidate) => candidate.switchCaseOrder < edge.switchCaseOrder,
     );
     const prefix = hasPreviousBranch ? "else if" : "if";
-    return `${prefix} ${describeConditions(edge.conditions)}`;
+    return `${prefix} ${describeConditions(edge.conditions)}${wait}`;
   }
 
   const condition = describeConditions(edge.conditions);
-  return condition ? `when ${condition}` : "";
+  return condition ? `when ${condition}${wait}` : "";
 }
 
 function describeCondition(rule: AgentflowConditionRule): string {

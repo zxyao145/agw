@@ -11,6 +11,7 @@ export const AGENTFLOW_NODE_LABELS: Record<AgentflowNodeKind, string> = {
   humanGate: "Human Gate",
   checkpointMarker: "Checkpoint",
   output: "Output",
+  publishEvents: "Publish Events",
   concurrentBlock: "Concurrent Block",
   handoffBlock: "Handoff Group",
   groupChatBlock: "GroupChat Room",

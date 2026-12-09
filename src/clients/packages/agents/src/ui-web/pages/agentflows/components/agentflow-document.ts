@@ -10,6 +10,7 @@ import {
 } from "../../../../types/agentflow";
 import { getNewEdgeRouting } from "./agentflow-edge-routing";
 import { AGENTFLOW_NODE_SIZE } from "./agentflow-canvas-geometry";
+import { createPublishEventsConfig } from "./agentflow-publish-events";
 
 export type AgentflowEditorDocument = {
   name: string;
@@ -114,6 +115,8 @@ export function createNode(
         summaryModelProviderId: null,
         instructions: null,
       };
+    case "publishEvents":
+      return { ...shared, kind, ...createPublishEventsConfig() };
     case "concurrentBlock":
       return { ...shared, kind, instructions: "", members: [] };
     case "handoffBlock":
@@ -171,17 +174,7 @@ export function insertNodeOnEdge(
   const edge = document.edges.find((item) => item.edgeId === edgeId);
   if (!edge) return document;
 
-  const firstEdge: AgentflowEdge = edge.isFanInBarrier
-    ? {
-        ...edge,
-        targetNodeId: node.nodeId,
-        isFanInBarrier: false,
-        isSwitchDefault: false,
-        switchCaseOrder: 0,
-        choiceId: null,
-        conditions: [],
-      }
-    : { ...edge, targetNodeId: node.nodeId };
+  const firstEdge: AgentflowEdge = { ...edge, targetNodeId: node.nodeId, isFanInBarrier: false };
   const createdEdge = createEdge(
     { ...document, nodes: [...document.nodes, node] },
     node.nodeId,

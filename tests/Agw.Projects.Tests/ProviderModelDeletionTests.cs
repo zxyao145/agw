@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Definitions.Facades;
 using Agw.Auth.Application;
 using Agw.Infrastructure.Data;
@@ -92,6 +94,7 @@ public sealed class ProviderModelDeletionTests : IDisposable
     [InlineData("agent-model")]
     [InlineData("agent-summary")]
     [InlineData("agentflow-summary")]
+    [InlineData("agentflow-publish-events")]
     public async Task DeleteProviderAsync_ReferencedRelation_ThrowsAndKeepsProviderAndRelation(string usage)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -672,7 +675,7 @@ public sealed class ProviderModelDeletionTests : IDisposable
 
     private static void AddReference(AgwDbContext dbContext, Guid relationId, string usage)
     {
-        if (usage == "agentflow-summary")
+        if (usage is "agentflow-summary" or "agentflow-publish-events")
         {
             var agentflowId = Guid.CreateVersion7();
             dbContext.Agentflows.Add(
@@ -699,8 +702,14 @@ public sealed class ProviderModelDeletionTests : IDisposable
                     AgentflowId = agentflowId,
                     AgentflowRevision = 1,
                     NodeId = "output",
-                    Kind = AgentflowNodeKind.Output,
-                    SummaryModelProviderId = relationId,
+                    Kind = usage == "agentflow-summary" ? AgentflowNodeKind.Output : AgentflowNodeKind.PublishEvents,
+                    SummaryModelProviderId = usage == "agentflow-summary" ? relationId : null,
+                    ConfigJson =
+                        usage == "agentflow-publish-events"
+                            ? AgentflowDefinitionJson.WriteOptions(
+                                new PublishEventsOptions(new PublishEventsFixedFields(), ["subject"], relationId)
+                            )
+                            : AgentflowDefinitionJson.EmptyOptions,
                     CreateBy = "tester",
                 }
             );

@@ -31,6 +31,8 @@ const events: EventResponse[] = Array.from({ length: 45 }, (_, index) => ({
     source: "/paging",
     type: "paging.test",
     subject: `Event ${index + 1}`,
+    chainid: "chain-1",
+    hops: 0,
   },
 }));
 const deliveries: EventDeliveryResponse[] = events.slice(0, 2).flatMap((event) =>
@@ -62,6 +64,13 @@ const sourceOptions = [
     kind: 0,
     managedBy: "job",
     eventTypes: ["job.timer.fired"],
+  },
+  {
+    id: "user-custom",
+    name: "user.custom",
+    kind: 4,
+    managedBy: "user",
+    eventTypes: [],
   },
   ...Array.from({ length: 120 }, (_, index) => ({
     id: `option-${index + 1}`,
@@ -527,6 +536,19 @@ test("a user Timer source shows only supported actions", async (context) => {
   assert.ok(screen.getByRole("button", { name: "Disable" }));
 });
 
+test("the user.custom Publisher is read only", async (context) => {
+  await renderPage(context, {
+    sources: [{ ...newSource(1), name: "user.custom", kind: 4 }],
+  });
+  await switchTab("Sources");
+  await screen.findByText("user.custom");
+  assert.ok(screen.getByText("Read only"));
+  assert.equal(screen.queryByRole("button", { name: "Enable" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Disable" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Edit" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Delete user.custom" }), null);
+});
+
 test("provider selection fills the extension name and offers named configurations", async (context) => {
   await renderPage(context, { sources: [] });
   await switchTab("Sources");
@@ -630,6 +652,57 @@ test("subscription form sends selected sources, types and scope conditions", asy
   assert.deepEqual(request.filter, {
     and: [{ in: [{ var: "scope" }, ["proj1", "proj2"]] }, { in: [{ var: "subject" }, ["review"]] }],
   });
+});
+
+test("user.custom allows custom nonreserved subscription event types", async (context) => {
+  const { lastPost } = await renderPage(context, { subscriptions: [] });
+  await switchTab("Subscriptions");
+  await clickButton("Add subscription");
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Custom event" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Sources" }));
+  });
+  const sources = await screen.findByRole("listbox", { name: "Sources" });
+  await act(async () => {
+    fireEvent.click(within(sources).getByRole("option", { name: "user.custom" }));
+    fireEvent.keyDown(screen.getByLabelText("Search sources"), { key: "Escape" });
+  });
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("Event types"), {
+      target: { value: "customer.order.created" },
+    });
+  });
+  await clickButton("Add type");
+  assert.ok(screen.getByText("customer.order.created"));
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("Event types"), {
+      target: { value: "agw.execution.completed" },
+    });
+  });
+  assert.equal(
+    (screen.getByRole("button", { name: "Add type" }) as HTMLButtonElement).disabled,
+    true,
+  );
+  assert.ok(screen.getByText("Enter a valid event type allowed by a selected source."));
+  await act(async () => {
+    fireEvent.keyDown(screen.getByLabelText("Target type"), { key: "Enter" });
+  });
+  await screen.findByRole("option", { name: "Extension handler" });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "Extension handler" }));
+  });
+  await screen.findByLabelText("Handler extension ID");
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("Handler extension ID"), {
+      target: { value: "extension-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Handler ID"), { target: { value: "handler" } });
+  });
+  await clickButton("Save subscription");
+  await waitFor(() => assert.ok(lastPost("/api/events/subscriptions/create")));
+  const request = lastPost("/api/events/subscriptions/create") as Record<string, unknown>;
+  assert.deepEqual(request.sourceIds, ["user-custom"]);
+  assert.deepEqual(request.eventTypes, ["customer.order.created"]);
 });
 
 test("unsupported subscription filters are shown read only and can be cleared", async (context) => {

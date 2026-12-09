@@ -340,6 +340,7 @@ public sealed class EventManagementAppService
                 Summary = row.Summary,
                 Link = row.Link,
                 ParentEventId = row.ParentEventId,
+                TraceParent = row.TraceParent,
             },
         };
 

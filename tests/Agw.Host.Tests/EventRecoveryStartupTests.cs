@@ -99,6 +99,86 @@ public sealed class EventRecoveryStartupTests
             ]
         );
 
+    [Fact]
+    public async Task PublishEvents_PostedBatch_ReturnsOrderedReceiptsAndReadableCloudEvents()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "test-data", $"publish-events-{Guid.CreateVersion7():N}");
+        var data = Path.Combine(root, "data");
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var server = StartSourceServer(root, data);
+            await server.WaitUntilReadyAsync(Path.Combine(data, "runtime", "server.json"));
+            using var client = server.CreateClient();
+            using var antiforgery = await client.GetAsync("/api/auth/antiforgery", CancellationToken);
+            client.DefaultRequestHeaders.Add(
+                "X-CSRF-TOKEN",
+                (await ReadDataAsync(antiforgery)).GetProperty("requestToken").GetString()
+            );
+            using var empty = await client.PostAsJsonAsync(
+                "/api/events/publish",
+                new { events = Array.Empty<object>() },
+                CancellationToken
+            );
+            Assert.Equal(0, (await ReadDataAsync(empty)).GetArrayLength());
+            var maximumBatch = Enumerable
+                .Range(0, 20)
+                .Select(index => new { id = $"limit-{index}", type = "report.ready" });
+            using var maximum = await client.PostAsJsonAsync(
+                "/api/events/publish",
+                new { events = maximumBatch },
+                CancellationToken
+            );
+            Assert.Equal(20, (await ReadDataAsync(maximum)).GetArrayLength());
+            var batch = new
+            {
+                events = new[]
+                {
+                    new
+                    {
+                        id = "first",
+                        type = "report.ready",
+                        scope = "release",
+                        data = new { count = 3 },
+                    },
+                    new
+                    {
+                        id = "second",
+                        type = "build.completed",
+                        scope = "release",
+                        data = new { count = 5 },
+                    },
+                },
+            };
+            using var published = await client.PostAsJsonAsync("/api/events/publish", batch, CancellationToken);
+            var receipts = await ReadDataAsync(published);
+            using var retried = await client.PostAsJsonAsync("/api/events/publish", batch, CancellationToken);
+            var repeated = await ReadDataAsync(retried);
+
+            Assert.Equal(2, receipts.GetArrayLength());
+            for (var i = 0; i < receipts.GetArrayLength(); i++)
+            {
+                var id = receipts[i].GetProperty("eventId").GetGuid();
+                Assert.False(receipts[i].GetProperty("duplicate").GetBoolean());
+                Assert.Equal(id, repeated[i].GetProperty("eventId").GetGuid());
+                Assert.True(repeated[i].GetProperty("duplicate").GetBoolean());
+                using var response = await client.GetAsync($"/api/events/get?id={id:D}", CancellationToken);
+                var cloudEvent = (await ReadDataAsync(response)).GetProperty("cloudEvent");
+                Assert.Equal("1.0", cloudEvent.GetProperty("specversion").GetString());
+                Assert.Equal(batch.events[i].type, cloudEvent.GetProperty("type").GetString());
+                Assert.Equal("release", cloudEvent.GetProperty("scope").GetString());
+                Assert.Equal(
+                    batch.events[i].data.count,
+                    cloudEvent.GetProperty("data").GetProperty("count").GetInt32()
+                );
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

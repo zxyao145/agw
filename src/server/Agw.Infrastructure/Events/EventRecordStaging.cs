@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Agw.Auth.Contracts;
 using Agw.Events.Application.Persistence;
@@ -7,6 +8,7 @@ using Agw.Events.Observability;
 using Agw.Infrastructure.Data;
 using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Entities.Events;
+using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -64,6 +66,9 @@ public sealed class EventRecordStaging : IEventRecordStaging
             ? await _db.Events.SingleOrDefaultAsync(row => row.Id == parentId, cancellationToken)
                 ?? throw new AgwException(ErrorCodes.ResourceNotFound)
             : null;
+        var activityTraceParent = Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity
+            ? AgwTelemetry.FormatTraceParent(activity)
+            : null;
         var id = Guid.CreateVersion7();
         var record = new EventRecord
         {
@@ -87,6 +92,7 @@ public sealed class EventRecordStaging : IEventRecordStaging
             ParentEventId = draft.ParentEventId,
             ChainId = parent?.ChainId ?? lineage?.ChainId ?? id,
             Hops = parent is null ? lineage?.Hops ?? 0 : parent.Hops + (lineage?.InheritParentHops == true ? 0 : 1),
+            TraceParent = draft.TraceParent ?? activityTraceParent ?? parent?.TraceParent,
             DispatchState = EventDispatchState.Pending,
             RecoverAfter = _timeProvider.GetUtcNow() + _options.Outbox.StaleAfter,
         };

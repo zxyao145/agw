@@ -14,9 +14,18 @@ import {
 
 test("an exported document can be imported without changes", () => {
   const document = { ...createEmptyDocument(), name: "Example", description: "Send a result" };
+  const publishEvents = {
+    ...createNode("publishEvents", { x: 240, y: 80 }),
+    fixedFields: { type: "orders.created", data: [1, "value"] },
+    generatedFields: ["subject"],
+    modelProviderId: "model-provider",
+    instructions: "Create order event details.",
+  };
   const output = createNode("output", { x: 400, y: 80 });
+  document.nodes.push(publishEvents);
   document.nodes.push(output);
-  document.edges.push(createEdge(document, "input", output.nodeId));
+  document.edges.push(createEdge(document, "input", publishEvents.nodeId));
+  document.edges.push(createEdge(document, publishEvents.nodeId, output.nodeId));
   const transfer = createAgentflowTransfer(document);
   assert.deepEqual(createEditorDocument(transfer, createAgentflowDefinition(document)), document);
   assert.deepEqual(parseAgentflowTransfer(JSON.stringify(transfer)), { ok: true, transfer });

@@ -9,6 +9,7 @@ import { AGENTFLOW_NODE_SIZE, estimateAgentflowNodeHeight } from "./agentflow-ca
 import type { FlowEdge, FlowNode } from "./agentflow-canvas-view";
 import { isValidConnection, type NodeReference } from "./agentflow-document";
 import { routeAgentflowEdges } from "./agentflow-edge-path";
+import { includeDraftProblems } from "./agentflow-problems";
 import { useAgentflowEditorStore } from "./agentflow-editor-store";
 import type { AgentflowNodeCardData } from "./agentflow-node-card";
 import { getNodeRunStatus } from "./agentflow-run-state";
@@ -28,7 +29,20 @@ type CanvasGraphProps = {
 };
 
 export function useAgentflowCanvasGraph(props: CanvasGraphProps) {
-  const state = useAgentflowEditorStore(useShallow(selectCanvasGraph));
+  const selection = useAgentflowEditorStore(useShallow(selectCanvasGraph));
+  const problems = React.useMemo(
+    () => includeDraftProblems(selection.problemState, selection.draftProblems).problems,
+    [selection.problemState, selection.draftProblems],
+  );
+  const state: CanvasGraphState = {
+    document: selection.document,
+    agentflowId: selection.agentflowId,
+    problems,
+    selectedNodeIds: selection.selectedNodeIds,
+    selectedEdgeId: selection.selectedEdgeId,
+    runState: selection.runState,
+    selectMember: selection.selectMember,
+  };
   const nodes = useCanvasNodes(state, props);
   const routes = useCanvasRoutes(nodes, state.document, props.measuredNodes);
   const edges = useCanvasEdges(state, props, routes);
@@ -39,7 +53,8 @@ function selectCanvasGraph(state: import("./agentflow-editor-store").AgentflowEd
   return {
     document: state.document,
     agentflowId: state.agentflowId,
-    problems: state.problems.problems,
+    problemState: state.problems,
+    draftProblems: state.draftProblems,
     selectedNodeIds: state.selectedNodeIds,
     selectedEdgeId: state.selectedEdgeId,
     runState: state.runState,
@@ -47,7 +62,12 @@ function selectCanvasGraph(state: import("./agentflow-editor-store").AgentflowEd
   };
 }
 
-type CanvasGraphState = ReturnType<typeof selectCanvasGraph>;
+type CanvasGraphState = Omit<
+  ReturnType<typeof selectCanvasGraph>,
+  "problemState" | "draftProblems"
+> & {
+  problems: ReturnType<typeof includeDraftProblems>["problems"];
+};
 
 function useCanvasNodes(state: CanvasGraphState, props: CanvasGraphProps) {
   const { document, agentflowId, selectedNodeIds, problems, runState, selectMember } = state;

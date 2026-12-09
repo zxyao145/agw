@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Shared.Data.Entities.Agentflows;
@@ -162,6 +163,7 @@ public static class AgentflowDefinitionMapper
             AgentflowNodeKind.HumanGate => AgentflowDefinitionJson.ReadOptions<HumanGateOptions>(node),
             AgentflowNodeKind.CheckpointMarker => AgentflowDefinitionJson.ReadOptions<CheckpointMarkerOptions>(node),
             AgentflowNodeKind.Output => AgentflowDefinitionJson.ReadOptions<OutputOptions>(node),
+            AgentflowNodeKind.PublishEvents => AgentflowDefinitionJson.ReadOptions<PublishEventsOptions>(node),
             AgentflowNodeKind.HandoffBlock => AgentflowDefinitionJson.ReadOptions<HandoffBlockOptions>(node),
             AgentflowNodeKind.GroupChatBlock => AgentflowDefinitionJson.ReadOptions<GroupChatBlockOptions>(node),
             AgentflowNodeKind.MagenticBlock => AgentflowDefinitionJson.ReadOptions<MagenticBlockOptions>(node),
@@ -202,6 +204,7 @@ public static class AgentflowDefinitionMapper
                 AgentflowDefinitionJson.WriteOptions(new CheckpointMarkerOptions(checkpoint.CheckpointName))
             ),
             AgentflowOutputNodeDto output => MapOutputNode(output),
+            AgentflowPublishEventsNodeDto publishEvents => MapPublishEventsNode(publishEvents),
             AgentflowConcurrentBlockNodeDto block => CreateNode(
                 block,
                 AgentflowNodeKind.ConcurrentBlock,
@@ -242,6 +245,36 @@ public static class AgentflowDefinitionMapper
             instructions: output.Instructions,
             summaryModelProviderId: output.SummaryModelProviderId
         );
+
+    private static AgentflowNode MapPublishEventsNode(AgentflowPublishEventsNodeDto publishEvents)
+    {
+        var fixedFields = publishEvents.FixedFields;
+        var hasGeneratedFields = publishEvents.GeneratedFields.Count > 0;
+        return CreateNode(
+            publishEvents,
+            AgentflowNodeKind.PublishEvents,
+            AgentflowDefinitionJson.WriteOptions(
+                new PublishEventsOptions(
+                    new PublishEventsFixedFields
+                    {
+                        Type = fixedFields?.Type,
+                        Scope = fixedFields?.Scope,
+                        Subject = fixedFields?.Subject,
+                        Tags = fixedFields?.Tags,
+                        Summary = fixedFields?.Summary,
+                        Link = fixedFields?.Link,
+                        DataJson =
+                            fixedFields is null || fixedFields.Data.ValueKind == JsonValueKind.Undefined
+                                ? null
+                                : fixedFields.Data.GetRawText(),
+                    },
+                    publishEvents.GeneratedFields,
+                    hasGeneratedFields ? publishEvents.ModelProviderId : null
+                )
+            ),
+            instructions: hasGeneratedFields ? publishEvents.Instructions : null
+        );
+    }
 
     private static AgentflowNode MapHandoffBlockNode(AgentflowHandoffBlockNodeDto block) =>
         CreateNode(
@@ -400,6 +433,11 @@ public static class AgentflowDefinitionMapper
                 options as CheckpointMarkerOptions
             ),
             AgentflowNodeKind.Output => MapOutput(node, position, options as OutputOptions),
+            AgentflowNodeKind.PublishEvents when options is PublishEventsOptions publishEvents => MapPublishEvents(
+                node,
+                position,
+                publishEvents
+            ),
             AgentflowNodeKind.ConcurrentBlock
             or AgentflowNodeKind.HandoffBlock
             or AgentflowNodeKind.GroupChatBlock
@@ -421,6 +459,36 @@ public static class AgentflowDefinitionMapper
         AgentflowPositionDto position,
         CheckpointMarkerOptions? options
     ) => new(node.NodeId, node.Name, position, node.RoutingStrategy, options?.CheckpointName);
+
+    private static AgentflowPublishEventsNodeDto MapPublishEvents(
+        AgentflowNode node,
+        AgentflowPositionDto position,
+        PublishEventsOptions options
+    )
+    {
+        var hasGeneratedFields = options.GeneratedFields.Count > 0;
+        return new AgentflowPublishEventsNodeDto(
+            node.NodeId,
+            node.Name,
+            position,
+            node.RoutingStrategy,
+            new AgentflowPublishEventsFixedFieldsDto
+            {
+                Type = options.FixedFields.Type,
+                Scope = options.FixedFields.Scope,
+                Subject = options.FixedFields.Subject,
+                Tags = options.FixedFields.Tags,
+                Summary = options.FixedFields.Summary,
+                Link = options.FixedFields.Link,
+                Data = options.FixedFields.DataJson is { } dataJson
+                    ? JsonDocument.Parse(dataJson).RootElement.Clone()
+                    : default,
+            },
+            options.GeneratedFields,
+            hasGeneratedFields ? options.ModelProviderId : null,
+            hasGeneratedFields ? node.Instructions : null
+        );
+    }
 
     private static AgentflowNodeDto MapBlockNode(
         AgentflowNode node,

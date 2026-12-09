@@ -128,6 +128,11 @@ public sealed partial class EventStagingTests
             var delivery = await host.ReadAcceptedAsync();
             Assert.Equal("event-1", delivery.Message.Id);
             Assert.Equal(first.EventId.ToString(), delivery.Message.Extensions["agweventid"].Value);
+            Assert.Equal(first.EventId.ToString("D"), delivery.Message.Extensions["chainid"].Value);
+            Assert.Equal(
+                new CloudEventAttributeValue(CloudEventAttributeKind.Integer, "0"),
+                delivery.Message.Extensions["hops"]
+            );
         }
     }
 

@@ -16,6 +16,16 @@ export const EMPTY_PROBLEMS_STATE: AgentflowProblemsState = {
   error: null,
 };
 
+export function includeDraftProblems(
+  state: AgentflowProblemsState,
+  draftProblems: Readonly<Record<string, AgentflowProblem>>,
+): AgentflowProblemsState {
+  const draftEntries = Object.values(draftProblems);
+  return draftEntries.length > 0
+    ? { ...state, problems: [...state.problems, ...draftEntries] }
+    : state;
+}
+
 export type ProblemsChecker = {
   check(
     request: { agentflowId: string | null; document: AgentflowEditorDocument; fingerprint: string },

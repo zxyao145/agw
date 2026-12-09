@@ -1321,6 +1321,10 @@ public sealed class EventDeliveryIntegrationTests
             Type = "transport.first",
             DataContentType = "application/json",
             Data = JsonData("{\"value\":\"first\"}"),
+            Extensions = new Dictionary<string, CloudEventAttributeValue>
+            {
+                ["agwdeliveryid"] = new(CloudEventAttributeKind.String, deliveryId.ToString("D")),
+            },
         };
         db.ChangeTracker.Clear();
         await services
@@ -1361,6 +1365,9 @@ public sealed class EventDeliveryIntegrationTests
         var originalReference = Assert.IsType<AgwTextContent>(originalRequest.Input.Contents[1]).Content;
         Assert.Contains("transport.first", originalReference);
         Assert.Contains("first", originalReference);
+        Assert.Contains($"\"chainid\":\"{eventId:D}\"", originalReference);
+        Assert.Contains("\"hops\":0", originalReference);
+        Assert.DoesNotContain("agwdeliveryid", originalReference);
 
         var subscription = await db.EventSubscriptions.SingleAsync(
             row => row.Id == subscriptionId,

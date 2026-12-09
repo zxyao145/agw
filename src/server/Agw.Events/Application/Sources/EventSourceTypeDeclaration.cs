@@ -32,6 +32,10 @@ public static class EventSourceTypeDeclaration
                 null
             ),
             EventSourceKind.Publisher
+                when source.ManagedBy == EventManagedBy.User
+                    && source.Name == EventUserSources.Custom
+                    && source.ManagedKey == EventUserSources.CustomManagedKey => ([], null),
+            EventSourceKind.Publisher
                 when extension is not null
                     && source.ManagedBy == EventManagedBy.ForExtension(extension.GenerationId.ExtensionId) => (
                 extension.EventPermissions.Publish,

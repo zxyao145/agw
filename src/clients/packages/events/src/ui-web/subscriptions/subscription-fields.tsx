@@ -62,6 +62,7 @@ type EventFieldsProps = SubscriptionFieldsProps & {
   sourceLoading: boolean;
   sourceError: boolean;
   types: readonly string[];
+  allowCustomTypes: boolean;
   invalidTypes: readonly string[];
 };
 
@@ -121,6 +122,7 @@ function SubscriptionEventTypes({
   update,
   open,
   types,
+  allowCustomTypes,
   invalidTypes,
 }: EventFieldsProps) {
   const [draft, setDraft] = React.useState("");
@@ -128,7 +130,7 @@ function SubscriptionEventTypes({
     if (!open) setDraft("");
   }, [open]);
   const type = draft.trim();
-  const allowed = isAllowedEventType(type, types);
+  const allowed = isAllowedEventType(type, types, allowCustomTypes);
   const add = () => {
     if (allowed && !form.eventTypes.includes(type)) {
       update({ eventTypes: [...form.eventTypes, type] });
@@ -197,7 +199,7 @@ function EventTypeInput({
       </datalist>
       {draft && !allowed ? (
         <p role="alert" className="text-xs text-destructive">
-          Type must match a selected source declaration.
+          Enter a valid event type allowed by a selected source.
         </p>
       ) : null}
     </>

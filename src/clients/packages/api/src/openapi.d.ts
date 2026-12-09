@@ -895,6 +895,45 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/events/publish": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["PublishEventsRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ApiResultOfIReadOnlyListOfEventPublishResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/events/subscriptions/list": {
     parameters: {
       query?: never;
@@ -9168,7 +9207,8 @@ export interface components {
       | components["schemas"]["AgentflowNodeDtoAgentflowConcurrentBlockNodeDto"]
       | components["schemas"]["AgentflowNodeDtoAgentflowHandoffBlockNodeDto"]
       | components["schemas"]["AgentflowNodeDtoAgentflowGroupChatBlockNodeDto"]
-      | components["schemas"]["AgentflowNodeDtoAgentflowMagenticBlockNodeDto"];
+      | components["schemas"]["AgentflowNodeDtoAgentflowMagenticBlockNodeDto"]
+      | components["schemas"]["AgentflowNodeDtoAgentflowPublishEventsNodeDto"];
     AgentflowNodeDtoAgentflowAgentNodeDto: {
       /** @enum {string} */
       kind: "agent";
@@ -9295,6 +9335,19 @@ export interface components {
       position: components["schemas"]["AgentflowPositionDto"];
       routingStrategy: components["schemas"]["AgentflowRoutingStrategy"];
     };
+    AgentflowNodeDtoAgentflowPublishEventsNodeDto: {
+      /** @enum {string} */
+      kind: "publishEvents";
+      fixedFields?: null | components["schemas"]["AgentflowPublishEventsFixedFieldsDto"];
+      generatedFields?: null | string[];
+      /** Format: uuid */
+      modelProviderId?: null | string;
+      instructions?: null | string;
+      nodeId: string;
+      name: null | string;
+      position: components["schemas"]["AgentflowPositionDto"];
+      routingStrategy: components["schemas"]["AgentflowRoutingStrategy"];
+    };
     AgentflowNodeDtoAgentflowWorkflowAsAgentNodeDto: {
       /** @enum {string} */
       kind: "workflowAsAgent";
@@ -9336,6 +9389,15 @@ export interface components {
       message: string;
       nodeId: null | string;
       edgeId: null | string;
+    };
+    AgentflowPublishEventsFixedFieldsDto: {
+      type?: null | string;
+      scope?: null | string;
+      subject?: null | string;
+      tags?: null | string[];
+      summary?: null | string;
+      link?: null | string;
+      data?: components["schemas"]["JsonElement"];
     };
     AgentflowPublishRequest: {
       /** Format: uuid */
@@ -9970,6 +10032,13 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfIReadOnlyListOfEventPublishResult: {
+      data?: null | components["schemas"]["EventPublishResult"][];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfIReadOnlyListOfProviderSessionResponse: {
       data?: null | components["schemas"]["ProviderSessionResponse"][];
       /** Format: int32 */
@@ -10457,6 +10526,11 @@ export interface components {
       data_base64?: null | string;
       scope?: null | string;
       tags?: null | string[];
+      /** Format: uuid */
+      chainid: string;
+      /** Format: int32 */
+      hops: number;
+      traceparent?: null | string;
     };
     ConnectionCreateRequest: {
       pluginId: string;
@@ -10722,6 +10796,11 @@ export interface components {
     EventIdRequest: {
       /** Format: uuid */
       id: string;
+    };
+    EventPublishResult: {
+      /** Format: uuid */
+      eventId: string;
+      duplicate: boolean;
     };
     EventRepublishRequest: {
       topic: string;
@@ -12087,6 +12166,9 @@ export interface components {
         [key: string]: number;
       };
     };
+    PublishEventsRequest: {
+      events: components["schemas"]["UserEventPublishItem"][];
+    };
     QuickPromptItem: {
       id: string;
       label: string;
@@ -12420,6 +12502,7 @@ export interface components {
       | components["schemas"]["ToolDefinitionAskUserQuestionToolDefinition"]
       | components["schemas"]["ToolDefinitionDiffToolDefinition"]
       | components["schemas"]["ToolDefinitionGitCloneToolDefinition"]
+      | components["schemas"]["ToolDefinitionPublishEventsToolDefinition"]
       | components["schemas"]["ToolDefinitionRunShellToolDefinition"]
       | components["schemas"]["ToolDefinitionWebFetchToolDefinition"]
       | components["schemas"]["ToolDefinitionWebSearchToolDefinition"]
@@ -12444,6 +12527,11 @@ export interface components {
     ToolDefinitionGitCloneToolDefinition: {
       /** @enum {string} */
       name: "git_clone";
+      options: components["schemas"]["EmptyToolOptions"];
+    };
+    ToolDefinitionPublishEventsToolDefinition: {
+      /** @enum {string} */
+      name: "publish_events";
       options: components["schemas"]["EmptyToolOptions"];
     };
     ToolDefinitionRunShellToolDefinition: {
@@ -12524,6 +12612,16 @@ export interface components {
       additionalCounts?: null | {
         [key: string]: number | string;
       };
+    };
+    UserEventPublishItem: {
+      id?: null | string;
+      type: string;
+      scope?: null | string;
+      subject?: null | string;
+      summary?: null | string;
+      link?: null | string;
+      tags?: null | string[];
+      data?: components["schemas"]["JsonElement"];
     };
     UserMemoryCreateRequest: {
       name: string;
