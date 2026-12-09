@@ -1054,7 +1054,11 @@ void app
         await syncDesktopNotificationStream();
       },
     });
-    daemonManager = new DaemonManager(process.platform, serverExecutablePath());
+    daemonManager = new DaemonManager(
+      process.platform,
+      serverExecutablePath(),
+      packageMetadata.appVersion,
+    );
     // 用户确认与权限批准在独立的 modal 窗口中显示，主题不会作用于它们。Confirmations and permission approvals
     // show in separate modal windows that themes never reach.
     confirmationService = new ConfirmationService({

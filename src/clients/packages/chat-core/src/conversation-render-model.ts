@@ -8,6 +8,7 @@ import {
   getMessageStreamingScopeId,
   getStreamingIdentity,
   isResultMessage,
+  isSteerUserMessage,
   isUserTurnMessage,
   processMessages,
   STEER_DELIVERED_MESSAGE_TYPE,
@@ -40,7 +41,12 @@ import {
 import { isSystemInjectedMessage } from "./message-source";
 import { parseMessageProposedPlan, type ProposedPlanPresentation } from "./proposed-plan";
 import { formatStructuredResult, normalizeStructuredResult } from "./structured-result";
-import { collapseCompletedWork, includeHistoryTurnAnchors } from "./work-summary";
+import {
+  collapseCompletedWork,
+  getHistoryMessageKey,
+  getUnloadedWorkSummaryKeys,
+  includeHistoryTurnAnchors,
+} from "./work-summary";
 
 const HIDDEN_CONTROL_TYPES = new Set([
   TURN_START_MESSAGE_TYPE,
@@ -486,7 +492,10 @@ export function presentMessage(
   };
 }
 
-function projectTurnScopedTodoSnapshots(messages: readonly AiMessage[]) {
+function projectTurnScopedTodoSnapshots(
+  messages: readonly AiMessage[],
+  earlierTodoIds?: ReadonlySet<string>,
+) {
   const byGroupKey = new Map<string, AiMessage>();
   const byIdentity = new Map<string, AiMessage>();
   const baselineIdsByScope = new Map<string, ReadonlySet<string>>();
@@ -505,7 +514,7 @@ function projectTurnScopedTodoSnapshots(messages: readonly AiMessage[]) {
       }
       visibleItems = snapshotItems.filter((item) => {
         const id = getTodoItemIdentity(item);
-        return id === null || !baselineIds.has(id);
+        return id === null || (!baselineIds.has(id) && !earlierTodoIds?.has(id));
       });
       for (const item of snapshotItems) {
         const id = getTodoItemIdentity(item);
@@ -524,7 +533,7 @@ function projectTurnScopedTodoSnapshots(messages: readonly AiMessage[]) {
     byIdentity.set(getStreamingIdentity(message), scopedSnapshot);
   }
 
-  return { byGroupKey, byIdentity };
+  return { byGroupKey, byIdentity, seenTodoIds };
 }
 
 export function getStandaloneTurnTodoItems(
@@ -546,20 +555,43 @@ export function buildConversationRenderModel(
   messages: readonly AiMessage[],
   options: BuildConversationRenderModelOptions = {},
 ): ConversationRenderItem[] {
-  const visibleMessages = prepareVisibleMessages(
-    includeHistoryTurnAnchors(messages, options.historyTurns ?? []),
-  );
+  return projectConversation(visibleConversationMessages(messages, options), options).items;
+}
+
+function visibleConversationMessages(
+  messages: readonly AiMessage[],
+  options: BuildConversationRenderModelOptions,
+): AiMessage[] {
+  return prepareVisibleMessages(includeHistoryTurnAnchors(messages, options.historyTurns ?? []));
+}
+
+type ConversationProjection = {
+  items: ConversationRenderItem[];
+  occurrences: ReadonlyMap<string, number>;
+  seenTodoIds: ReadonlySet<string>;
+  embeddedInteractionIds: ReadonlySet<string>;
+};
+
+function projectConversation(
+  visibleMessages: AiMessage[],
+  options: BuildConversationRenderModelOptions,
+  prefix?: ConversationProjection,
+  appendUnmatchedInteractions = true,
+): ConversationProjection {
   const hiddenSystemToolKeys = getHiddenSystemToolKeys(visibleMessages);
   const processed = processMessages(visibleMessages);
-  const { byGroupKey: todoSnapshotsByGroupKey, byIdentity: todoSnapshotsByIdentity } =
-    projectTurnScopedTodoSnapshots(visibleMessages);
+  const {
+    byGroupKey: todoSnapshotsByGroupKey,
+    byIdentity: todoSnapshotsByIdentity,
+    seenTodoIds,
+  } = projectTurnScopedTodoSnapshots(visibleMessages, prefix?.seenTodoIds);
   const consumedTodoSnapshotKeys = new Set<string>();
   const availability = new Map(
     (options.checkpointAvailability ?? []).map((item) => [item.occurrenceId, item]),
   );
   const occurrences = new Map<string, number>();
   const items: ConversationMessageRenderItem[] = [];
-  const embeddedInteractionIds = new Set<string>();
+  const embeddedInteractionIds = new Set(prefix?.embeddedInteractionIds);
   const agentResultFormats = new Map(
     (options.agentResultFormats ?? []).map(
       (agent) => [agent.id.toLowerCase(), agent.resultFormat ?? "markdown"] as const,
@@ -568,7 +600,7 @@ export function buildConversationRenderModel(
   let resultAgentId = options.activeAgentId ?? null;
 
   const uniqueKey = (base: string) => {
-    const occurrence = occurrences.get(base) ?? 0;
+    const occurrence = occurrences.get(base) ?? prefix?.occurrences.get(base) ?? 0;
     occurrences.set(base, occurrence + 1);
     return `${base}:${occurrence}`;
   };
@@ -738,7 +770,9 @@ export function buildConversationRenderModel(
     });
   }
 
-  for (const interaction of options.pendingInteractions ?? []) {
+  for (const interaction of appendUnmatchedInteractions
+    ? (options.pendingInteractions ?? [])
+    : []) {
     if (isReplyRequest(interaction)) continue;
     if (embeddedInteractionIds.has(interaction.interactionId)) continue;
     embeddedInteractionIds.add(interaction.interactionId);
@@ -751,9 +785,114 @@ export function buildConversationRenderModel(
       embedded: false,
     });
   }
-  return collapseCompletedWork(
-    options.collapseToolRuns ? collapseConsecutiveToolItems(items) : items,
-  );
+  return {
+    items: collapseCompletedWork(
+      options.collapseToolRuns ? collapseConsecutiveToolItems(items) : items,
+    ),
+    occurrences,
+    seenTodoIds,
+    embeddedInteractionIds,
+  };
+}
+
+function getProjectionDependencies(
+  messages: readonly AiMessage[],
+  visibleMessages: readonly AiMessage[],
+): Set<string> {
+  const dependencies = new Set<string>();
+  for (const message of messages) {
+    const turnId = message.additionalProperties?.turnId;
+    if (typeof turnId === "string") dependencies.add(`turn:${turnId}`);
+    dependencies.add(`history:${getHistoryMessageKey(message)}`);
+  }
+  for (const message of visibleMessages) {
+    if (message.streamingScopeId) dependencies.add(`scope:${message.streamingScopeId}`);
+    dependencies.add(`history:${getHistoryMessageKey(message)}`);
+    if (getToolStatePresentationType(message) === "todo") {
+      dependencies.add(`todo:${getStreamingIdentity(message)}`);
+      const callId = message.additionalProperties?.callId;
+      if (typeof callId === "string") dependencies.add(`tool:${callId}`);
+    }
+    for (const content of message.contents) {
+      if (
+        content.type !== MessageContentType.FunctionCallContent &&
+        content.type !== MessageContentType.FunctionResultContent
+      )
+        continue;
+      const callId = content.additionalProperties?.callId;
+      if (typeof callId === "string") dependencies.add(`tool:${callId}`);
+    }
+  }
+  return dependencies;
+}
+
+/** 复用当前 Turn 之前的渲染结果。Reuses rendered rows before the current turn. */
+export function createConversationRenderModelBuilder() {
+  let cached:
+    | {
+        options: BuildConversationRenderModelOptions;
+        messages: readonly AiMessage[];
+        dependencies: ReadonlySet<string>;
+        projection: ConversationProjection;
+        unloadedWorkSummaryKeys: string[];
+      }
+    | undefined;
+
+  return (messages: readonly AiMessage[], options: BuildConversationRenderModelOptions) => {
+    const buildAll = () => {
+      const items = buildConversationRenderModel(messages, options);
+      return { items, unloadedWorkSummaryKeys: getUnloadedWorkSummaryKeys(items, messages) };
+    };
+
+    const start = messages.findLastIndex(
+      (message) => isUserTurnMessage(message) && !isSteerUserMessage(message),
+    );
+    if (start < 1) {
+      cached = undefined;
+      return buildAll();
+    }
+
+    const tail = messages.slice(start);
+    const visibleTail = visibleConversationMessages(tail, options);
+    if (!visibleTail[0] || !isUserTurnMessage(visibleTail[0])) return buildAll();
+
+    if (
+      cached?.options !== options ||
+      cached.messages.length !== start ||
+      !cached.messages.every((message, index) => message === messages[index])
+    ) {
+      const history = messages.slice(0, start);
+      const visibleHistory = visibleConversationMessages(history, options);
+      const projection = projectConversation(visibleHistory, options, undefined, false);
+      cached = {
+        options,
+        messages: history,
+        dependencies: getProjectionDependencies(history, visibleHistory),
+        projection,
+        unloadedWorkSummaryKeys: getUnloadedWorkSummaryKeys(projection.items, history),
+      };
+    }
+
+    // 跨 Turn 的工具和历史消息依赖完整的对话。Cross-turn tool and history references need the full conversation.
+    for (const key of getProjectionDependencies(tail, visibleTail)) {
+      if (cached.dependencies.has(key)) return buildAll();
+    }
+    const { items } = projectConversation(visibleTail, options, cached.projection);
+    const first = items[0];
+    // 可见的用户输入隔开工作摘要。A visible user input separates work summaries.
+    if (
+      (first?.type !== "message" && first?.type !== "plan") ||
+      !isUserTurnMessage(first.message.source)
+    )
+      return buildAll();
+
+    return {
+      items: cached.projection.items.concat(items),
+      unloadedWorkSummaryKeys: cached.unloadedWorkSummaryKeys.concat(
+        getUnloadedWorkSummaryKeys(items, tail),
+      ),
+    };
+  };
 }
 
 function collapseConsecutiveToolItems(
