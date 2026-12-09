@@ -42,7 +42,11 @@ import {
   type AgentflowEditorState,
 } from "./agentflow-editor-store";
 import { isEditableKeyboardTarget } from "./agentflow-keyboard";
-import { hasPassedValidation, type AgentflowProblemsState } from "./agentflow-problems";
+import {
+  hasPassedValidation,
+  includeDraftProblems,
+  type AgentflowProblemsState,
+} from "./agentflow-problems";
 import { useAgentflowRevisionActions } from "./agentflow-revision-actions";
 import { VisualAgentflowBuilder, type AgentflowBuilderActions } from "./visual-agentflow-builder";
 
@@ -65,6 +69,7 @@ type RevisionButtonState = Pick<
   | "publishedRevision"
   | "document"
   | "problems"
+  | "draftProblems"
   | "isSaving"
   | "isDirty"
 >;
@@ -275,7 +280,10 @@ function RevisionLabels() {
 }
 
 function ProblemsButton() {
-  const { status, problems } = useAgentflowEditorStore((state) => state.problems);
+  const { problemState, draftProblems } = useAgentflowEditorStore(
+    useShallow((state) => ({ problemState: state.problems, draftProblems: state.draftProblems })),
+  );
+  const { status, problems } = includeDraftProblems(problemState, draftProblems);
   const showPanel = useAgentflowEditorStore((state) => state.showPanel);
   const iconClass = "mr-1 h-4 w-4";
   const checking = status === "checking";
@@ -373,6 +381,7 @@ function RevisionButtons({ actions }: { actions: RevisionActions }) {
       publishedRevision: current.publishedRevision,
       document: current.document,
       problems: current.problems,
+      draftProblems: current.draftProblems,
       isSaving: current.isSaving,
       isDirty: current.isDirty,
     })),
@@ -398,8 +407,8 @@ function RevisionButton(props: React.ComponentProps<typeof Button>) {
 }
 
 function getRevisionButtons(state: RevisionButtonState) {
-  const { agentflowId, baseRevision, publishedRevision, document, problems, isSaving, isDirty } =
-    state;
+  const { agentflowId, baseRevision, publishedRevision, document, isSaving, isDirty } = state;
+  const problems = includeDraftProblems(state.problems, state.draftProblems);
   const fingerprint = getAgentflowDocumentFingerprint(document);
   const validationPassed = hasPassedValidation(problems, fingerprint);
   const waitingForSave = !agentflowId || isDirty;

@@ -12,6 +12,8 @@ public sealed class CloudEventResponseMapperTests
     public void From_JsonData_PreservesJsonValueAndTagsArray()
     {
         using var json = JsonDocument.Parse("""{"state":"open"}""");
+        var chainId = Guid.CreateVersion7();
+        const string traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
         var cloudEvent = new EventCloudEvent
         {
             Id = "event-id",
@@ -26,9 +28,10 @@ public sealed class CloudEventResponseMapperTests
             },
             Scope = "team-a",
             Tags = ["state:open", "priority:high"],
+            TraceParent = traceParent,
         };
 
-        var response = CloudEventResponseMapper.From(cloudEvent);
+        var response = CloudEventResponseMapper.From(cloudEvent, chainId, 2);
         var serialized = JsonSerializer.SerializeToElement(response);
 
         Assert.Equal("1.0", serialized.GetProperty("specversion").GetString());
@@ -36,6 +39,9 @@ public sealed class CloudEventResponseMapperTests
         Assert.Equal("open", serialized.GetProperty("data").GetProperty("state").GetString());
         Assert.Equal("team-a", serialized.GetProperty("scope").GetString());
         Assert.Equal(2, serialized.GetProperty("tags").GetArrayLength());
+        Assert.Equal(chainId, serialized.GetProperty("chainid").GetGuid());
+        Assert.Equal(2, serialized.GetProperty("hops").GetInt32());
+        Assert.Equal(traceParent, serialized.GetProperty("traceparent").GetString());
         Assert.False(serialized.TryGetProperty("data_base64", out _));
     }
 
@@ -50,7 +56,9 @@ public sealed class CloudEventResponseMapperTests
                 Type = "com.example.issue",
                 DataContentType = "text/plain",
                 Data = new CloudEventData { Kind = CloudEventDataKind.Text, Text = "plain text" },
-            }
+            },
+            Guid.Empty,
+            0
         );
 
         Assert.Equal(JsonValueKind.String, response.Data?.ValueKind);
@@ -69,12 +77,15 @@ public sealed class CloudEventResponseMapperTests
                 Type = "com.example.issue",
                 DataContentType = "application/octet-stream",
                 Data = new CloudEventData { Kind = CloudEventDataKind.Binary, Binary = [1, 2] },
-            }
+            },
+            Guid.Empty,
+            0
         );
         var serialized = JsonSerializer.SerializeToElement(response);
 
         Assert.Null(response.Data);
         Assert.Equal("AQI=", serialized.GetProperty("data_base64").GetString());
         Assert.False(serialized.TryGetProperty("data", out _));
+        Assert.False(serialized.TryGetProperty("traceparent", out _));
     }
 }

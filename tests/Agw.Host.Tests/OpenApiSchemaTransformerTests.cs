@@ -48,6 +48,28 @@ public sealed class OpenApiSchemaTransformerTests : IClassFixture<OpenApiDocumen
     }
 
     [Fact]
+    public void PublishEventsFixedFields_DefaultData_CanBeOmitted()
+    {
+        var fields = _fixture.Schemas.GetProperty("AgentflowPublishEventsFixedFieldsDto");
+        Assert.True(fields.GetProperty("properties").TryGetProperty("data", out _));
+        Assert.False(
+            fields.TryGetProperty("required", out var required)
+                && required.EnumerateArray().Any(item => item.GetString() == "data")
+        );
+    }
+
+    [Fact]
+    public void PublishEventsNode_OptionalConfiguration_CanBeOmitted()
+    {
+        var node = _fixture.Schemas.GetProperty("AgentflowNodeDtoAgentflowPublishEventsNodeDto");
+        var required = node.GetProperty("required").EnumerateArray().Select(item => item.GetString());
+        Assert.DoesNotContain(
+            required,
+            name => name is "fixedFields" or "generatedFields" or "modelProviderId" or "instructions"
+        );
+    }
+
+    [Fact]
     public void A2AOriginCredentialsRequest_HeaderValues_AllowNull()
     {
         var schemas = _fixture.Schemas;
@@ -129,7 +151,8 @@ public sealed class OpenApiSchemaTransformerTests : IClassFixture<OpenApiDocumen
         var discriminator = schemas.GetProperty("AgentflowNodeDto").GetProperty("discriminator");
         Assert.Equal("kind", discriminator.GetProperty("propertyName").GetString());
         var variants = discriminator.GetProperty("mapping").EnumerateObject().ToArray();
-        Assert.Equal(12, variants.Length);
+        Assert.Equal(13, variants.Length);
+        Assert.Contains(variants, variant => variant.Name == "publishEvents");
         foreach (var variant in variants)
         {
             var schema = schemas.GetProperty(variant.Value.GetString()!.Split('/')[^1]);

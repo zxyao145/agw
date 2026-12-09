@@ -35,6 +35,7 @@ type SearchableSelectBaseProps = {
   options: SearchableSelectOption[];
   placeholder: string;
   searchPlaceholder: string;
+  required?: boolean;
   disabled?: boolean;
   isLoading?: boolean;
   errorMessage?: string | null;
@@ -67,6 +68,7 @@ export function SearchableSelect(props: SearchableSelectProps) {
     options,
     placeholder,
     searchPlaceholder,
+    required,
     disabled,
     isLoading,
     errorMessage,
@@ -264,6 +266,7 @@ export function SearchableSelect(props: SearchableSelectProps) {
     itemToStringLabel: (optionValue: string) =>
       optionsByValue.get(optionValue)?.title ?? optionValue,
     itemToStringValue: (optionValue: string) => optionValue,
+    required,
     disabled,
     modal: true,
   };

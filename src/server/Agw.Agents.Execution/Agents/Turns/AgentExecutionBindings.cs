@@ -37,7 +37,11 @@ internal static class AgentExecutionBindings
                 "Distributed execution supports System Agents, A2A Agents and ACP Agents."
             );
         var resultOnly = settings.ResultOnly && runtime.EmitsTurnResult;
-        if (settings.HumanInteractionPolicy == HumanInteractionPolicy.Reject)
+        if (
+            settings.HumanInteractionPolicy == HumanInteractionPolicy.Reject
+            || settings.HumanInteractionPolicy == HumanInteractionPolicy.AllowAskUserQuestion
+                && runtime.EngineKind != EngineKind.Maf
+        )
             return new AgentExecutionBinding
             {
                 InstanceResultOnly = resultOnly,
@@ -46,7 +50,9 @@ internal static class AgentExecutionBindings
 
         var requests = registry ?? scope.InteractionRequests ?? new InteractionRequestRegistry();
         var steers =
-            !resultOnly && ExecutionInputCapabilities.ForEngine(runtime.EngineKind, provider).SupportsSteer
+            settings.HumanInteractionPolicy == HumanInteractionPolicy.Allow
+            && !resultOnly
+            && ExecutionInputCapabilities.ForEngine(runtime.EngineKind, provider).SupportsSteer
                 ? createSteerInbox()
                 : null;
         if (

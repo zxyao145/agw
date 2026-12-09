@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agw.Shared.Data.Entities.Agentflows;
 
@@ -23,6 +24,7 @@ public sealed record AgentflowPositionDto(double X, double Y);
 [JsonDerivedType(typeof(AgentflowHandoffBlockNodeDto), "handoffBlock")]
 [JsonDerivedType(typeof(AgentflowGroupChatBlockNodeDto), "groupChatBlock")]
 [JsonDerivedType(typeof(AgentflowMagenticBlockNodeDto), "magenticBlock")]
+[JsonDerivedType(typeof(AgentflowPublishEventsNodeDto), "publishEvents")]
 public abstract record AgentflowNodeDto
 {
     protected AgentflowNodeDto(
@@ -197,6 +199,55 @@ public sealed record AgentflowOutputNodeDto : AgentflowNodeDto
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? SummaryModelProviderId { get; init; }
+
+    public string? Instructions { get; init; }
+}
+
+public sealed record AgentflowPublishEventsFixedFieldsDto
+{
+    public string? Type { get; init; }
+
+    public string? Scope { get; init; }
+
+    public string? Subject { get; init; }
+
+    public IReadOnlyList<string>? Tags { get; init; }
+
+    public string? Summary { get; init; }
+
+    public string? Link { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public JsonElement Data { get; init; }
+}
+
+public sealed record AgentflowPublishEventsNodeDto : AgentflowNodeDto
+{
+    [JsonConstructor]
+    public AgentflowPublishEventsNodeDto(
+        string nodeId,
+        string? name,
+        AgentflowPositionDto position,
+        AgentflowRoutingStrategy routingStrategy,
+        AgentflowPublishEventsFixedFieldsDto? fixedFields = null,
+        IReadOnlyList<string>? generatedFields = null,
+        Guid? modelProviderId = null,
+        string? instructions = null
+    )
+        : base(nodeId, name, position, routingStrategy)
+    {
+        FixedFields = fixedFields;
+        GeneratedFields = generatedFields ?? [];
+        ModelProviderId = modelProviderId;
+        Instructions = instructions;
+    }
+
+    public AgentflowPublishEventsFixedFieldsDto? FixedFields { get; init; }
+
+    public IReadOnlyList<string> GeneratedFields { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ModelProviderId { get; init; }
 
     public string? Instructions { get; init; }
 }

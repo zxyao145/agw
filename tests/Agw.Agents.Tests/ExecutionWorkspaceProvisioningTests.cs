@@ -11,6 +11,7 @@ using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Turns;
 using Agw.Agents.ExternalAgents.Codex;
 using Agw.Auth.Extensions;
+using Agw.Events;
 using Agw.Files;
 using Agw.Infrastructure;
 using Agw.Infrastructure.Data;
@@ -299,6 +300,7 @@ public sealed partial class ExecutionWorkspaceProvisioningTests : IDisposable
             services.AddScoped<IEntityAuditUserIdProvider, AuditUserIdProvider>();
             services
                 .AddTools(configuration)
+                .AddEvents(runWorkers: false)
                 .AddNotifications(configuration, runWorkers: false)
                 .AddAgents(configuration)
                 .AddAgentExecution(

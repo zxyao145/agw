@@ -85,6 +85,7 @@ public sealed record EventCloudEvent
     public string? Summary { get; init; }
     public string? Link { get; init; }
     public Guid? ParentEventId { get; init; }
+    public string? TraceParent { get; init; }
 }
 
 public sealed record EventDeliveryResponse

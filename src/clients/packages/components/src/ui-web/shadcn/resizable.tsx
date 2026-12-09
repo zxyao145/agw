@@ -33,3 +33,4 @@ function ResizableHandle({ className, ...props }: React.ComponentProps<typeof Se
 }
 
 export { ResizablePanelGroup, ResizablePanel, ResizableHandle };
+export { useDefaultLayout as useResizablePanelLayout } from "react-resizable-panels";

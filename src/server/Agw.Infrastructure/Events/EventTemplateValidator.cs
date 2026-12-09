@@ -19,6 +19,8 @@ public sealed class EventTemplateValidator : IEventTemplateValidator
             extensions["scope"] = new(CloudEventAttributeKind.String, draft.Scope);
         if (draft.Tags is not null)
             extensions["tags"] = new(CloudEventAttributeKind.String, EventTagCodec.Encode(draft.Tags));
+        if (draft.TraceParent is not null)
+            extensions[EventMessageExtensions.TraceParent] = new(CloudEventAttributeKind.String, draft.TraceParent);
         _serializer.Validate(
             new CloudEventEnvelope
             {

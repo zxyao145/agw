@@ -22,6 +22,7 @@ using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Execution.Turns;
 using Agw.Auth.Extensions;
+using Agw.Events;
 using Agw.Extensions.Application.Persistence;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.Infrastructure.Packages;
@@ -667,6 +668,7 @@ public sealed class ExecutionWorkspaceAuthorizationTests
             services.AddScoped<IEntityAuditUserIdProvider, EntityAuditUserIdProvider>();
             services
                 .AddTools(configuration)
+                .AddEvents(runWorkers: false)
                 .AddNotifications(configuration, runWorkers: false)
                 .AddAgents(configuration)
                 .AddAgentExecution(

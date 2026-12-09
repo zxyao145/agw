@@ -11,7 +11,10 @@ public static class AgentflowDefinitionJson
     private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     public static T ReadOptions<T>(AgentflowNode node)
-        where T : class => JsonSerializer.Deserialize<T>(node.ConfigJson, Options)!;
+        where T : class => ReadOptions<T>(node.ConfigJson);
+
+    public static T ReadOptions<T>(string configJson)
+        where T : class => JsonSerializer.Deserialize<T>(configJson, Options)!;
 
     public static string WriteOptions<T>(T options)
         where T : class => JsonSerializer.Serialize(options, Options);

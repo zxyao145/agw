@@ -82,6 +82,136 @@ public sealed class AgentflowDefinitionMapperTests
     }
 
     [Fact]
+    public void ToDefinition_PublishEventsNode_PreservesFieldsAndRoundTrips()
+    {
+        using var data = JsonDocument.Parse("""{"orderId":"123","amount":42}""");
+        var dto = new AgentflowDefinitionDto(
+            [
+                new AgentflowPublishEventsNodeDto(
+                    "publish",
+                    "Publish events",
+                    new AgentflowPositionDto(1, 2),
+                    AgentflowRoutingStrategy.Direct,
+                    new AgentflowPublishEventsFixedFieldsDto
+                    {
+                        Type = "demo.order.created",
+                        Scope = "orders",
+                        Subject = "order-123",
+                        Tags = ["created", "order"],
+                        Summary = "Order created",
+                        Link = "/orders/123",
+                        Data = data.RootElement.Clone(),
+                    },
+                    ["summary"],
+                    Guid.Parse("0199c0de-0000-7000-8000-000000000003"),
+                    "Generate a short summary."
+                ),
+            ],
+            []
+        );
+        var json = JsonSerializer.Serialize(dto, JsonOptions);
+
+        var deserialized = JsonSerializer.Deserialize<AgentflowDefinitionDto>(json, JsonOptions)!;
+        var definition = AgentflowDefinitionMapper.ToDefinition(deserialized);
+        var node = Assert.Single(definition.Nodes);
+        var options = Assert.IsType<PublishEventsOptions>(definition.NodeOptions["publish"]);
+
+        Assert.Equal(AgentflowNodeKind.PublishEvents, node.Kind);
+        Assert.Equal("Generate a short summary.", node.Instructions);
+        Assert.Equal("demo.order.created", options.FixedFields.Type);
+        Assert.Equal(["created", "order"], options.FixedFields.Tags);
+        Assert.Equal(data.RootElement.GetRawText(), options.FixedFields.DataJson);
+        Assert.Equal(["summary"], options.GeneratedFields);
+        Assert.Equal(Guid.Parse("0199c0de-0000-7000-8000-000000000003"), options.ModelProviderId);
+
+        var roundTripped = JsonSerializer.Serialize(AgentflowDefinitionMapper.ToDto(definition), JsonOptions);
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(json), JsonNode.Parse(roundTripped)));
+    }
+
+    [Fact]
+    public void ToDefinition_PublishEventsData_PreservesMissingAndExplicitNull()
+    {
+        using var nullData = JsonDocument.Parse("null");
+        var dto = new AgentflowDefinitionDto(
+            [
+                new AgentflowPublishEventsNodeDto(
+                    "missing-data",
+                    "Missing data",
+                    new AgentflowPositionDto(1, 2),
+                    AgentflowRoutingStrategy.Direct,
+                    new AgentflowPublishEventsFixedFieldsDto { Type = "demo.missing" },
+                    [],
+                    null,
+                    null
+                ),
+                new AgentflowPublishEventsNodeDto(
+                    "null-data",
+                    "Null data",
+                    new AgentflowPositionDto(3, 4),
+                    AgentflowRoutingStrategy.Direct,
+                    new AgentflowPublishEventsFixedFieldsDto
+                    {
+                        Type = "demo.null",
+                        Data = nullData.RootElement.Clone(),
+                    },
+                    [],
+                    null,
+                    null
+                ),
+            ],
+            []
+        );
+        var json = JsonSerializer.Serialize(dto, JsonOptions);
+
+        var deserialized = JsonSerializer.Deserialize<AgentflowDefinitionDto>(json, JsonOptions)!;
+        var definition = AgentflowDefinitionMapper.ToDefinition(deserialized);
+        var missingOptions = Assert.IsType<PublishEventsOptions>(definition.NodeOptions["missing-data"]);
+        var nullOptions = Assert.IsType<PublishEventsOptions>(definition.NodeOptions["null-data"]);
+
+        Assert.Null(missingOptions.FixedFields.DataJson);
+        Assert.Equal("null", nullOptions.FixedFields.DataJson);
+        Assert.True(
+            JsonNode.DeepEquals(
+                JsonNode.Parse(json),
+                JsonNode.Parse(JsonSerializer.Serialize(AgentflowDefinitionMapper.ToDto(definition), JsonOptions))
+            )
+        );
+    }
+
+    [Fact]
+    public void ToDefinition_PublishEventsFixedOnly_DropsGenerationModelAndInstructions()
+    {
+        var dto = new AgentflowDefinitionDto(
+            [
+                new AgentflowPublishEventsNodeDto(
+                    "publish",
+                    "Publish events",
+                    new AgentflowPositionDto(1, 2),
+                    AgentflowRoutingStrategy.Direct,
+                    new AgentflowPublishEventsFixedFieldsDto { Type = "demo.created" },
+                    [],
+                    Guid.Parse("0199c0de-0000-7000-8000-000000000003"),
+                    "Ignore for fixed events."
+                ),
+            ],
+            []
+        );
+
+        var definition = AgentflowDefinitionMapper.ToDefinition(dto);
+        var node = Assert.Single(definition.Nodes);
+        var options = Assert.IsType<PublishEventsOptions>(definition.NodeOptions["publish"]);
+        var roundTripped = Assert.IsType<AgentflowPublishEventsNodeDto>(
+            Assert.Single(AgentflowDefinitionMapper.ToDto(definition).Nodes)
+        );
+
+        Assert.Null(node.Instructions);
+        Assert.Null(options.ModelProviderId);
+        Assert.Null(roundTripped.Instructions);
+        Assert.Null(roundTripped.ModelProviderId);
+    }
+
+    [Fact]
     public void ToDefinition_NodeWithoutOptions_StoresEmptyObject()
     {
         var dto = new AgentflowDefinitionDto(

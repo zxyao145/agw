@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Agw.Agents;
 using Agw.Auth.Contracts;
 using Agw.Auth.Extensions;
+using Agw.Events;
 using Agw.Files;
 using Agw.Files.Abstracts;
 using Agw.Host.Data;
@@ -236,6 +237,7 @@ public sealed class ProjectWorkspaceIsolationTests
             services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(paths.KeysDirectory));
             services
                 .AddTools(configuration)
+                .AddEvents(runWorkers: false)
                 .AddNotifications(configuration, runWorkers: false)
                 .AddAgents(configuration)
                 .AddFiles(configuration)

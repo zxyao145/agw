@@ -465,7 +465,7 @@ public sealed class AgentflowRuntimeFactory
                 nodeIdToAgent[AgentflowBlockMemberKey.Create(member.NodeId, member.MemberId)] = memberAgent;
             }
 
-            if (nodeIdToAgent.Count == 0)
+            if (nodeIdToAgent.Count == 0 && orderedNodes.All(node => node.Kind != AgentflowNodeKind.PublishEvents))
             {
                 await DisposeWorkflowResourcesWithoutThrowingAsync(resources).ConfigureAwait(false);
                 return null;
@@ -511,7 +511,8 @@ public sealed class AgentflowRuntimeFactory
                 executionTraceContext,
                 summaryContext,
                 magenticManagerAgents,
-                workflowPath
+                workflowPath,
+                _services
             );
             if (compilation == null)
             {

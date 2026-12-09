@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Messaging;
 using Agw.Shared.Exceptions;
+using Agw.Shared.Tooling;
 using Agw.Shared.Utils;
 using Agw.Tools.Impl.Tools.Basic;
 
@@ -108,7 +109,16 @@ internal static class InteractionRules
 
     public static void RequireInteractiveExecution(InteractionRequest request, HumanInteractionPolicy policy)
     {
-        if (policy == HumanInteractionPolicy.Reject)
+        if (
+            policy == HumanInteractionPolicy.Reject
+            || policy == HumanInteractionPolicy.AllowAskUserQuestion
+                && request
+                    is not UserInputInteraction
+                    {
+                        Source.ToolName: ToolDefinitionNames.AskUserQuestion,
+                        InputKind: "questions",
+                    }
+        )
         {
             throw new AgwException(
                 ErrorCodes.AgentExecutionFailed,

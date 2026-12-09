@@ -4,6 +4,9 @@ namespace Agw.Shared.Contracts.Events;
 
 public static class EventTagCodec
 {
+    public static bool IsValidTag(string? tag) =>
+        !string.IsNullOrEmpty(tag) && !tag.Contains(',') && !tag.Any(char.IsControl);
+
     public static string Encode(IReadOnlyList<string> tags)
     {
         if (tags is null)
@@ -28,7 +31,7 @@ public static class EventTagCodec
     {
         foreach (var tag in tags)
         {
-            if (string.IsNullOrEmpty(tag) || tag.Contains(',') || tag.Any(char.IsControl))
+            if (!IsValidTag(tag))
                 throw InvalidParam();
         }
     }

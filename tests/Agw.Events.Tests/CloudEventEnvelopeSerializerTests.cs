@@ -60,6 +60,12 @@ public sealed class CloudEventEnvelopeSerializerTests
             {
                 ["scope"] = new(CloudEventAttributeKind.String, "acme/app"),
                 ["tags"] = new(CloudEventAttributeKind.String, "state:open"),
+                ["chainid"] = new(CloudEventAttributeKind.String, "7fd95f6a-08f7-4b86-989b-929e4ecdde97"),
+                ["hops"] = new(CloudEventAttributeKind.Integer, "2"),
+                ["traceparent"] = new(
+                    CloudEventAttributeKind.String,
+                    "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+                ),
                 ["flag"] = new(CloudEventAttributeKind.Boolean, "true"),
                 ["count"] = new(CloudEventAttributeKind.Integer, "42"),
                 ["payload"] = new(CloudEventAttributeKind.Binary, "AQID"),
@@ -75,6 +81,7 @@ public sealed class CloudEventEnvelopeSerializerTests
         var roundTripped = serializer.Deserialize(bytes);
 
         Assert.Equal("1.0", wireDocument.RootElement.GetProperty("specversion").GetString());
+        Assert.Equal(2, wireDocument.RootElement.GetProperty("hops").GetInt32());
         Assert.Equal(envelope.Id, roundTripped.Id);
         Assert.Equal(envelope.Source, roundTripped.Source);
         Assert.Equal(envelope.Type, roundTripped.Type);
@@ -231,6 +238,18 @@ public sealed class CloudEventEnvelopeSerializerTests
     {
         var bytes = Encoding.UTF8.GetBytes(
             """{"specversion":"0.3","id":"event-1","source":"/agw/sources/1","type":"com.example.updated"}"""
+        );
+
+        var exception = Assert.Throws<AgwException>(() => new CloudEventEnvelopeSerializer().Deserialize(bytes));
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, exception.Code);
+    }
+
+    [Fact]
+    public void Deserialize_MalformedTraceParent_ThrowsInvalidParam()
+    {
+        var bytes = Encoding.UTF8.GetBytes(
+            """{"specversion":"1.0","id":"event-1","source":"/source","type":"demo.updated","traceparent":"invalid"}"""
         );
 
         var exception = Assert.Throws<AgwException>(() => new CloudEventEnvelopeSerializer().Deserialize(bytes));

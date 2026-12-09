@@ -692,6 +692,55 @@ public class AgentflowWorkflowCompilerTests : IDisposable
         Assert.DoesNotContain(unmatchedEvents, evt => HasTurnTokenInput(evt, "approved"));
     }
 
+    [Theory]
+    [InlineData("yes", true)]
+    [InlineData("no", false)]
+    [InlineData("no yes", false)]
+    public async Task Compile_WaitingSwitchCase_JoinsInputsOnlyWhenSelected(string input, bool runsPlan)
+    {
+        var agentflow = new Agentflow { Id = Guid.CreateVersion7(), Name = "conditional-barrier" };
+        AgentflowNode[] nodes =
+        [
+            new()
+            {
+                NodeId = "input",
+                Kind = AgentflowNodeKind.Input,
+                RoutingStrategy = AgentflowRoutingStrategy.FanOut,
+            },
+            new()
+            {
+                NodeId = "judge",
+                Kind = AgentflowNodeKind.PromptAdapter,
+                Instructions = "Judge context",
+                RoutingStrategy = AgentflowRoutingStrategy.Switch,
+            },
+            new() { NodeId = "plan", Kind = AgentflowNodeKind.PromptAdapter },
+            new() { NodeId = "reject", Kind = AgentflowNodeKind.PromptAdapter },
+        ];
+        AgentflowEdge[] edges =
+        [
+            Edge("input-plan", "input", "plan", isFanInBarrier: true),
+            Edge("input-judge", "input", "judge"),
+            Edge("judge-reject", "judge", "reject", [new("contains", "no", "")]),
+            Edge("judge-plan", "judge", "plan", [new("contains", "yes", "")], isFanInBarrier: true, switchCaseOrder: 1),
+        ];
+        var workflow = CompileWorkflow(agentflow, nodes, edges, new Dictionary<string, AIAgent>());
+        Assert.NotNull(workflow);
+
+        var events = await ExecuteAsync(workflow, input);
+
+        Assert.DoesNotContain(events, evt => evt is WorkflowErrorEvent);
+        Assert.Equal(runsPlan ? 1 : 0, events.Count(evt => HasTurnTokenInput(evt, "plan")));
+        Assert.Equal(runsPlan ? 0 : 1, events.Count(evt => HasTurnTokenInput(evt, "reject")));
+        var planInputs = events
+            .OfType<ExecutorInvokedEvent>()
+            .Where(evt => evt.ExecutorId == "plan")
+            .Select(evt => evt.Data)
+            .OfType<List<ChatMessage>>()
+            .SelectMany(messages => messages.Select(message => message.Text));
+        Assert.Equal(runsPlan ? [input, "Judge context", input] : [], planInputs);
+    }
+
     [Fact]
     public async Task Compile_SwitchWithoutDefault_UnmatchedInputStopsRouting()
     {

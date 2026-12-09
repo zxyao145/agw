@@ -7,6 +7,12 @@
     <ProjectReference Include="../Agw.Agents.Contracts/Agw.Agents.Contracts.csproj" />
     <ProjectReference Include="../Agw.Projects.Contracts/Agw.Projects.Contracts.csproj" />
     <ProjectReference Include="../Agw.Integrations.Contracts/Agw.Integrations.Contracts.csproj" />
+    <ProjectReference Include="../Agw.Tools.Abstractions/Agw.Tools.Abstractions.csproj" />
+    <ProjectReference
+      Include="../Agw.Tools.Generators/Agw.Tools.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
     <PackageReference Include="JsonLogic" />
     <PackageReference Include="JsonPath.Net" />
     <PackageReference Include="Meziantou.Framework.Http" />

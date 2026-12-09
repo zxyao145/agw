@@ -148,6 +148,49 @@ Simple CRUD with no domain rules goes API → Application → Repository. Do not
 - `@agw/api` provides typed `apiGet/apiPost/apiPut/apiDelete` over generated OpenAPI types and unwraps Bens.Results.
 - Lint and format use `oxlint`/`oxfmt` with the shared `.oxlintrc.json`/`.oxfmtrc.json`. Shared dependency versions live in the `catalog` of `pnpm-workspace.yaml`. Packages declare React/Next/`lucide-react`/`sonner`/`next-themes` as `catalog:` peer dependencies. Files use kebab-case names.
 
+## UI & Aesthetic Rules (Strict)
+- **No "AI-style" aesthetics:** Avoid blue-purple or rainbow gradients, large-scale neon glow shadows (`shadow-xl`/`shadow-2xl`), and the use of emojis as icons (use `lucide-react` instead).
+- **Restrained color palette:** At least 90% of the interface must consist of neutral tones (black, white, gray, `slate`, or `zinc`). Only one primary accent color is permitted per screen, reserved exclusively for the core primary CTA button.
+- **No nested cards:** Do not overuse cards (containers with borders and shadows) for grouping; instead, use whitespace and subtle dividers (`border-b border-zinc-200`) to establish hierarchy.
+- **Information density and alignment:** Use `tabular-nums` for all numerical data and tables. Avoid centering all content (`text-center`); professional applications should primarily use left-aligned text.
+- **Mandatory component reuse:** Do not write raw HTML elements like `<button>`, `<input>`, or `<select>` from scratch; always import base components from `src/clients/packages/components`.
+
+## UI & Styling Rules (shadcn/ui — Compact App Density)
+
+### 1. Component & Token Discipline
+- **Use shadcn/ui primitives exclusively:** Never write raw `<button>`, `<input>`, `<select>`, `<textarea>`, or custom modals. Always import from `@/components/ui/*`.
+- **Use semantic design tokens only:** Rely on `bg-background`, `bg-card`, `bg-muted/50`, `text-foreground`, `text-muted-foreground`, `border-border`, and `bg-primary`. Do NOT hardcode palette colors (e.g., `bg-blue-600`, `text-gray-500`, `border-slate-200`) unless representing semantic status (`destructive`, success, warning).
+- **Avoid "Card-in-Card" bloat:** Do not wrap every section in a `<Card>`. Prefer flat surfaces with `border-b border-border`, subtle `bg-muted/40` panels, and clean alignment.
+- **No AI clichés:** No blue/purple gradients, no heavy shadows (`shadow-lg`, `shadow-xl`), no emojis as icons (use `lucide-react` at `size-4` / `h-4 w-4`).
+
+### 2. Spacing & Density Rules (Override shadcn Defaults)
+- **Target high-density desktop app UI (Linear / Raycast style).** Never use marketing landing page spacing.
+- **Banned spacing classes:** Do NOT use `p-6`, `p-8`, `p-10`, `py-12`, `my-8`, `gap-6`, `gap-8`, `space-y-6`, or larger in standard app views.
+- **Strict spacing scale:**
+  - Page container: `p-4` or `px-5 py-4`
+  - Section gaps: `gap-4` or `space-y-4`
+  - Form fields / list items: `gap-2` or `space-y-2`
+  - Inline control groups (toolbars, button rows): `gap-1.5` or `gap-2`
+- **No stacked/nested padding:** If a parent container already has `p-4`, do NOT add extra `p-*` or `m-*` to direct child wrappers. Use the parent's `gap-*` to separate children.
+
+### 3. shadcn/ui Component Overrides
+shadcn/ui defaults (`p-6`, `h-10`, `gap-4`) are too spacious for dense apps. Always tighten them via `className` or component variants:
+- **`Card`:** Override default `p-6` padding:
+  - `CardHeader`: `p-4 pb-2` (or `p-3 pb-1.5` for dense widgets)
+  - `CardContent`: `p-4 pt-0` (or `p-3 pt-0`)
+  - `CardFooter`: `p-4 pt-0`
+- **`Button` / `Input` / `Select`:** Default to compact heights:
+  - Toolbars, tables, and filters: `size="sm"` or `h-8 text-xs` (`px-2.5`)
+  - Standard forms: max `h-9 text-sm` (`px-3`)
+- **`Table`:** Enforce dense rows:
+  - `TableHead`: `h-8 px-3 text-xs font-medium text-muted-foreground`
+  - `TableCell`: `px-3 py-1.5 text-sm` (use `tabular-nums` for numbers/dates)
+- **`Dialog` / `Sheet` / `Popover`:**
+  - `DialogContent`: `p-4 gap-3`
+  - `PopoverContent` / `DropdownMenuContent`: `p-1` or `p-2`
+- **`Separator`:** Use `my-2` or `my-3` max (never `my-6`).
+
+
 ## Conventions
 
 - C#: follow `docs/human/2.csharp-coding-rules.md`. Highlights: `DateTimeOffset` and `TimeProvider` only, never `DateTime`. API timestamps are RFC 3339 with `Z` or an offset, and clients localize them. `IHttpClientFactory`, never `new HttpClient()`. Structured log templates with semantic placeholders, never interpolation. No `#region`. No empty `catch`. Existing server code uses explicit constructors, and Behaviors must.

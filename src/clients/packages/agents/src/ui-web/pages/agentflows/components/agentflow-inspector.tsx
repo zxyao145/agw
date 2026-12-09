@@ -24,12 +24,21 @@ import { deleteEdge } from "./agentflow-clipboard";
 import { describeAgentflowEdge } from "./agentflow-condition";
 import { AgentflowConditionEditor } from "./agentflow-condition-editor";
 import { createId, removeMember, type NodeReference } from "./agentflow-document";
+import { AgentflowModelField } from "./agentflow-model-field";
+import { AgentflowPublishEventsFields } from "./agentflow-publish-events-fields";
+import {
+  createPublishEventsConfig,
+  type PublishEventsConfig,
+  type PublishEventsField,
+} from "./agentflow-publish-events";
 import {
   clearSwitchDefault,
   getRegularOutgoingEdges,
   getSwitchCases,
+  isUnconditionalWait,
   removeGateChoice,
   reorderSwitchCase,
+  setEdgeConditions,
   setFanInBarrier,
   setRoutingStrategy,
   setSwitchDefault,
@@ -482,14 +491,14 @@ function ConnectionRouting({
           aria-label="Wait"
         />
       </Field>
-      {!edge.isFanInBarrier && !edge.isSwitchDefault && source?.kind !== "humanGate" ? (
+      {!edge.isSwitchDefault && source?.kind !== "humanGate" ? (
         <EdgeConditions
           edge={edge}
           sourceProducesResult={Boolean(sourceAgent?.enableSummary && sourceAgent.responseSchema)}
           responseSchema={sourceAgent?.responseSchema}
         />
       ) : null}
-      {!edge.isFanInBarrier && edge.isSwitchDefault ? (
+      {edge.isSwitchDefault ? (
         <p className="text-xs text-muted-foreground">Else runs when no other branch matches.</p>
       ) : null}
     </>
@@ -628,6 +637,8 @@ function NodeTypeFields(props: NodeFieldsProps) {
       return <CheckpointField node={node} onChange={onChange} onBlur={commitHistoryGroup} />;
     case "output":
       return <OutputFields {...props} node={node} />;
+    case "publishEvents":
+      return <PublishEventsNodeFields {...props} node={node} />;
     case "concurrentBlock":
     case "handoffBlock":
     case "groupChatBlock":
@@ -924,7 +935,9 @@ function OutputFields({
       </Field>
       {node.enableSummary ? (
         <>
-          <SummaryModelField
+          <AgentflowModelField
+            id={`summary-model-${node.nodeId}`}
+            label="Summary model"
             value={node.summaryModelProviderId}
             models={modelProviders}
             onChange={updateModel}
@@ -942,32 +955,50 @@ function OutputFields({
   );
 }
 
-function SummaryModelField({
-  value,
-  models,
-  label = "Summary model",
+function PublishEventsNodeFields({
+  node,
+  modelProviders,
   onChange,
-}: {
-  value: string | null;
-  models: ModelProviderDto[];
-  label?: string;
-  onChange(value: string | null): void;
-}) {
+  commitHistoryGroup,
+}: NodeFieldsProps & { node: Extract<AgentflowNode, { kind: "publishEvents" }> }) {
+  const setDraftProblem = useAgentflowEditorStore((state) => state.setDraftProblem);
+  const onDraftProblemChange = React.useCallback(
+    (field: PublishEventsField, message: string | null) => {
+      setDraftProblem(
+        `publish-events:${node.nodeId}:${field}`,
+        message
+          ? {
+              code: "publish-events-json-invalid",
+              message: `Publish Events ${field}: ${message}`,
+              nodeId: node.nodeId,
+              edgeId: null,
+            }
+          : null,
+      );
+    },
+    [node.nodeId, setDraftProblem],
+  );
+  const defaults = createPublishEventsConfig();
+  const config: PublishEventsConfig = {
+    fixedFields: node.fixedFields ?? defaults.fixedFields,
+    generatedFields: node.generatedFields ?? defaults.generatedFields,
+    modelProviderId: node.modelProviderId,
+    instructions: node.instructions,
+  };
   return (
-    <Field label={label}>
-      <select
-        className="h-9 rounded-md border border-input bg-background px-2"
-        value={value ?? ""}
-        onChange={(event) => onChange(event.target.value || null)}
-      >
-        <option value="">Select a model</option>
-        {models.map((provider) => (
-          <option key={provider.id} value={provider.id}>
-            {provider.modelName}
-          </option>
-        ))}
-      </select>
-    </Field>
+    <AgentflowPublishEventsFields
+      config={config}
+      modelProviders={modelProviders}
+      nodeId={node.nodeId}
+      onChange={(nextConfig, group) =>
+        onChange(
+          (current) => (current.kind === "publishEvents" ? { ...current, ...nextConfig } : current),
+          group,
+        )
+      }
+      onDraftProblemChange={onDraftProblemChange}
+      commitHistoryGroup={commitHistoryGroup}
+    />
   );
 }
 
@@ -1094,9 +1125,10 @@ function MagenticFields({
     );
   return (
     <>
-      <SummaryModelField
+      <AgentflowModelField
+        id={`manager-model-${node.nodeId}`}
         label="Manager model"
-        value={node.managerModelProviderId ?? null}
+        value={node.managerModelProviderId}
         models={modelProviders}
         onChange={(managerModelProviderId) =>
           patch({ managerModelProviderId }, `manager-model-${node.nodeId}`)
@@ -1304,7 +1336,7 @@ function OutgoingSection(props: OutgoingSectionProps) {
   const orderedEdges = isBranch
     ? getSwitchCases(edges, node.nodeId)
     : getRegularOutgoingEdges(edges, node.nodeId);
-  const defaults = edges.filter((edge) => edge.isSwitchDefault && !edge.isFanInBarrier);
+  const defaults = edges.filter((edge) => edge.isSwitchDefault);
   return (
     <section className="space-y-3 border-t pt-3">
       <OutgoingHeading />
@@ -1482,12 +1514,7 @@ function EdgeConditions({
       responseSchema={responseSchema}
       onChange={(conditions, textField) =>
         updateDocument(
-          (current) => ({
-            ...current,
-            edges: current.edges.map((item) =>
-              item.edgeId === edge.edgeId ? { ...item, conditions } : item,
-            ),
-          }),
+          (current) => setEdgeConditions(current, edge.edgeId, conditions),
           textField ? { group: `conditions-${edge.edgeId}-${textField}` } : "atomic",
         )
       }
@@ -1590,23 +1617,21 @@ function WaitingOutgoingRows({
   onSelectEdge(edgeId: string): void;
   onRemoveEdge(edgeId: string): void;
 }) {
-  return edges
-    .filter((edge) => edge.isFanInBarrier)
-    .map((edge) => {
-      const target = edgeTargetName(document, edge);
-      return (
-        <div key={edge.edgeId} className="space-y-1 rounded-md border p-2">
-          <OutgoingEdgeLine
-            edge={edge}
-            target={target}
-            onSelect={onSelectEdge}
-            onRemove={onRemoveEdge}
-            prefix={<span>Wait</span>}
-          />
-          <p className="text-xs text-muted-foreground">{target} waits for this node.</p>
-        </div>
-      );
-    });
+  return edges.filter(isUnconditionalWait).map((edge) => {
+    const target = edgeTargetName(document, edge);
+    return (
+      <div key={edge.edgeId} className="space-y-1 rounded-md border p-2">
+        <OutgoingEdgeLine
+          edge={edge}
+          target={target}
+          onSelect={onSelectEdge}
+          onRemove={onRemoveEdge}
+          prefix={<span>Wait</span>}
+        />
+        <p className="text-xs text-muted-foreground">{target} waits for this node.</p>
+      </div>
+    );
+  });
 }
 
 function OutgoingEdgeLine({
@@ -1626,6 +1651,9 @@ function OutgoingEdgeLine({
   return (
     <div className="flex items-center gap-1 text-xs">
       {prefix}
+      {edge.isFanInBarrier && !isUnconditionalWait(edge) ? (
+        <span className="text-muted-foreground">Wait</span>
+      ) : null}
       <button
         type="button"
         className="min-w-0 flex-1 truncate text-left font-medium"
@@ -1690,7 +1718,7 @@ function IncomingSection({
         );
       })}
       <p className="text-xs text-muted-foreground">
-        With Wait on, this node starts only after every waited-for node has finished.
+        Wait connections start this node once all their inputs arrive.
       </p>
     </section>
   );
@@ -1701,7 +1729,7 @@ function getEdgeSummary(
   source?: AgentflowNode,
   target?: AgentflowNode,
 ): string {
-  if (edge.isFanInBarrier)
+  if (isUnconditionalWait(edge))
     return `${target?.name ?? "This node"} waits for ${source?.name ?? "the source"} to finish.`;
   if (source?.kind === "humanGate") {
     const choice = source.choices.find((item) => item.choiceId === edge.choiceId);

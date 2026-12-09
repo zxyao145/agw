@@ -143,7 +143,9 @@ public sealed partial class BackendArchitectureTests
                 "Agw.Extensions.Contracts",
                 "Agw.Integrations.Contracts",
                 "Agw.Projects.Contracts",
-                "Agw.Shared"
+                "Agw.Shared",
+                "Agw.Tools.Abstractions",
+                "Agw.Tools.Generators"
             ),
             ["Agw.Notifications.Contracts"] = Set("Agw.Shared"),
             ["Agw.Notifications"] = Set(

@@ -1,6 +1,7 @@
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Agentflows.Publishing;
 using Agw.Agents.Execution.Agentflows.Runtime;
 using Agw.Agents.Execution.Agentflows.Turns;
 using Agw.Agents.Execution.Agentflows.Workflows;
@@ -162,6 +163,7 @@ public static class DependencyInjection
         {
             services.AddScoped<ISummaryChatClientFactory, SummaryChatClientFactory>();
             services.AddScoped<IAgentTurnSummaryService, AgentTurnSummaryService>();
+            services.AddScoped<AgentflowPublishEventsModelGenerator>();
             if (registrationOptions.AddExecutionTransport)
             {
                 services.AddSingleton<IConversationGroupFactory, SignalRConversationGroupFactory>();

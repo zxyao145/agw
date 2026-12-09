@@ -122,6 +122,12 @@ public sealed class EventDispatcher
                             .Extensions.Where(pair => pair.Key != "agweventid")
                             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
                         extensions["agwdeliveryid"] = new(CloudEventAttributeKind.String, target.Id.ToString());
+                        EventMessageExtensions.SetEventMetadata(
+                            extensions,
+                            record.ChainId,
+                            record.Hops,
+                            record.TraceParent
+                        );
                         _outbox.Stage(
                             new OutboxMessage
                             {

@@ -590,7 +590,8 @@ export function EventsPage() {
                         <p className="break-words text-xs text-destructive">{source.lastError}</p>
                       ) : null}
                     </div>
-                    {getManagedLabel(source.managedBy, source.managedKey) ? (
+                    {source.kind === EVENT_SOURCE_KIND.publisher ||
+                    getManagedLabel(source.managedBy, source.managedKey) ? (
                       <Badge variant="outline">Read only</Badge>
                     ) : (
                       <div className="flex flex-wrap gap-2">

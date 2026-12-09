@@ -1,6 +1,7 @@
 using System.Globalization;
 using Agw.Agents.Definitions.Domain.Topology;
 using Agw.Agents.Definitions.Domain.ValueObjects;
+using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Entities.Agentflows;
 
 namespace Agw.Agents.Definitions.Domain.Behaviors;
@@ -9,6 +10,19 @@ public sealed class AgentflowBehavior
 {
     private const string InputNodeId = "input";
     private const string DuplicateIdProblemCode = "duplicate-id";
+    private const int MaxNodeInstructionLength = 8000;
+    private const int MaxNodeConfigJsonLength = 16000;
+
+    private static readonly HashSet<string> PublishEventsFieldNames = new(StringComparer.Ordinal)
+    {
+        "type",
+        "scope",
+        "subject",
+        "tags",
+        "summary",
+        "link",
+        "data",
+    };
 
     private readonly Agentflow _agentflow;
 
@@ -161,7 +175,12 @@ public sealed class AgentflowBehavior
     )
     {
         var hasRunner =
-            nodes.Any(node => node.Kind is AgentflowNodeKind.Agent or AgentflowNodeKind.WorkflowAsAgent)
+            nodes.Any(node =>
+                node.Kind
+                    is AgentflowNodeKind.Agent
+                        or AgentflowNodeKind.WorkflowAsAgent
+                        or AgentflowNodeKind.PublishEvents
+            )
             || nodes.Any(node =>
                 IsBlockNode(node.Kind) && membersByNode.TryGetValue(node.NodeId, out var members) && members.Length > 0
             );
@@ -170,7 +189,7 @@ public sealed class AgentflowBehavior
             problems.Add(
                 new AgentflowProblem(
                     "runner-required",
-                    "Add an Agent, a Workflow, or a Block with members.",
+                    "Add an Agent, a Workflow, a Publish Events node, or a Block with members.",
                     null,
                     null
                 )
@@ -268,10 +287,93 @@ public sealed class AgentflowBehavior
             }
 
             ValidateBlockNode(node, membersByNode, nodeOptions, problems);
+            ValidatePublishEventsNode(node, nodeOptions, problems);
         }
 
         return choicesByNode;
     }
+
+    private static void ValidatePublishEventsNode(
+        AgentflowNode node,
+        IReadOnlyDictionary<string, AgentflowNodeOptions> nodeOptions,
+        ICollection<AgentflowProblem> problems
+    )
+    {
+        void AddProblem(string code, string message) =>
+            problems.Add(new AgentflowProblem(code, $"{NodeName(node)} {message}", node.NodeId, null));
+
+        if (node.Kind != AgentflowNodeKind.PublishEvents)
+            return;
+
+        if (node.ConfigJson.Length > MaxNodeConfigJsonLength)
+        {
+            AddProblem("publish-events-config-too-large", "configuration exceeds the supported size.");
+        }
+
+        if (node.Instructions?.Length > MaxNodeInstructionLength)
+        {
+            AddProblem("publish-events-instructions-too-large", "instructions exceed the supported size.");
+        }
+
+        if (nodeOptions.GetValueOrDefault(node.NodeId) is not PublishEventsOptions options)
+        {
+            AddProblem("publish-events-options-invalid", "has invalid publishing options.");
+            return;
+        }
+
+        var fixedFields = options.FixedFields;
+        var generatedFields = options.GeneratedFields;
+        var generatedFieldSet = new HashSet<string>(generatedFields, StringComparer.Ordinal);
+        if (
+            generatedFields.Count != generatedFieldSet.Count
+            || generatedFields.Any(field => field is null || !PublishEventsFieldNames.Contains(field))
+        )
+        {
+            AddProblem("publish-events-fields-invalid", "has an unknown or repeated generated field.");
+        }
+
+        var fixedFieldNames = new HashSet<string>(StringComparer.Ordinal);
+        if (fixedFields.Type is not null)
+            fixedFieldNames.Add("type");
+        if (fixedFields.Scope is not null)
+            fixedFieldNames.Add("scope");
+        if (fixedFields.Subject is not null)
+            fixedFieldNames.Add("subject");
+        if (fixedFields.Tags is not null)
+            fixedFieldNames.Add("tags");
+        if (fixedFields.Summary is not null)
+            fixedFieldNames.Add("summary");
+        if (fixedFields.Link is not null)
+            fixedFieldNames.Add("link");
+        if (fixedFields.DataJson is not null)
+            fixedFieldNames.Add("data");
+
+        if (fixedFieldNames.Overlaps(generatedFieldSet))
+        {
+            AddProblem("publish-events-fields-overlap", "cannot fix and generate the same event field.");
+        }
+
+        if (fixedFields.Type is null && !generatedFieldSet.Contains("type"))
+        {
+            AddProblem("publish-events-type-required", "must set an event type or generate one.");
+        }
+
+        if (
+            fixedFields.Type is { } eventType
+            && (!EventTypePatterns.IsExactType(eventType) || EventTypePatterns.IsReserved(eventType))
+        )
+        {
+            AddProblem("publish-events-type-invalid", "event type must be an exact, non-reserved type.");
+        }
+
+        if (HasInvalidTags(fixedFields.Tags))
+        {
+            AddProblem("publish-events-fixed-fields-invalid", "has invalid fixed event tags.");
+        }
+    }
+
+    private static bool HasInvalidTags(IReadOnlyList<string>? tags) =>
+        tags?.Any(tag => !EventTagCodec.IsValidTag(tag)) == true;
 
     private static void ValidateRoutingStrategy(AgentflowNode node, ICollection<AgentflowProblem> problems)
     {
@@ -385,7 +487,13 @@ public sealed class AgentflowBehavior
             }
 
             var sourceEdges = group.ToArray();
-            var outgoing = group.Where(edge => !edge.IsFanInBarrier).ToArray();
+            var outgoing = sourceEdges
+                .Where(edge =>
+                    !edge.IsFanInBarrier
+                    || edge.IsSwitchDefault
+                    || edgeConditions.GetValueOrDefault(edge.EdgeId, []).Count > 0
+                )
+                .ToArray();
             ValidateSwitchRules(source, outgoing, nodesById, edgeConditions, problems);
             ValidateChoiceRules(source, outgoing, choicesByNode, nodesById, problems);
             foreach (var edge in sourceEdges)
@@ -545,15 +653,18 @@ public sealed class AgentflowBehavior
     {
         var rules = edgeConditions.GetValueOrDefault(edge.EdgeId, []);
         var invalidRoutingFields =
-            edge.IsFanInBarrier && (edge.IsSwitchDefault || edge.SwitchCaseOrder != 0 || edge.ChoiceId is not null)
+            edge.IsFanInBarrier && edge.ChoiceId is not null
             || edge.IsSwitchDefault
                 && (source.RoutingStrategy != AgentflowRoutingStrategy.Switch || edge.SwitchCaseOrder != 0)
-            || edge.SwitchCaseOrder != 0 && source.RoutingStrategy != AgentflowRoutingStrategy.Switch
+            || edge.SwitchCaseOrder != 0
+                && (
+                    source.RoutingStrategy != AgentflowRoutingStrategy.Switch
+                    || (edge.IsFanInBarrier && rules.Count == 0)
+                )
             || edge.ChoiceId is not null && source.Kind != AgentflowNodeKind.HumanGate;
         var invalidRules = rules.Any(rule => !IsValidCondition(rule));
         var conditionsDisallowed =
-            (edge.IsSwitchDefault || edge.IsFanInBarrier || source.Kind == AgentflowNodeKind.HumanGate)
-            && rules.Count > 0;
+            (edge.IsSwitchDefault || source.Kind == AgentflowNodeKind.HumanGate) && rules.Count > 0;
         if (invalidRoutingFields)
         {
             AddRoutingProblem(edge, source, nodesById, invalidRoutingEdges, problems);

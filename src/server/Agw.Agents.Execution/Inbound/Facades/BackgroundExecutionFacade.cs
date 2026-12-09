@@ -22,6 +22,8 @@ namespace Agw.Agents.Execution.Inbound.Facades;
 
 internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
 {
+    private const string DeliveryCallerPrefix = "delivery:";
+
     private readonly AgentExecutionFacade _executions;
     private readonly ITurnOutputSource _turnOutputSource;
     private readonly IProjectTaskFacade _projectTasks;
@@ -144,7 +146,7 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
             projectTask,
             request.Input,
             Resume: request.ConversationId.HasValue,
-            HumanInteractionPolicy: HumanInteractionPolicy.Reject,
+            HumanInteractionPolicy: GetHumanInteractionPolicy(execution),
             PermissionMode: request.PermissionMode,
             ToolPolicy: request.ToolPolicy
         );
@@ -413,13 +415,19 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
         }
 
         var userId = _userInfoService.RequiredUserId;
-        if (!correlationKey.StartsWith("delivery:", StringComparison.Ordinal))
+        if (!correlationKey.StartsWith(DeliveryCallerPrefix, StringComparison.Ordinal))
         {
             throw new AgwException(ErrorCodes.InvalidParam, "A background execution caller is required.");
         }
 
         return new BackgroundExecutionCaller(userId, correlationKey, null);
     }
+
+    internal static HumanInteractionPolicy GetHumanInteractionPolicy(BackgroundExecution execution) =>
+        execution.TargetKind == AgentTargetKind.Agentflow
+        && execution.CallerKey.StartsWith(DeliveryCallerPrefix, StringComparison.Ordinal)
+            ? HumanInteractionPolicy.AllowAskUserQuestion
+            : HumanInteractionPolicy.Reject;
 
     private string ResolveUserId()
     {

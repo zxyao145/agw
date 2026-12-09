@@ -104,6 +104,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   });
   const isChatRoute = pathname === "/chat";
   const activeMenu = getActiveNavLabel(pathname, menus);
+  const isFullHeightRoute = isChatRoute || activeMenu?.url === APP_ROUTES.notifications.href;
   const [sidebarOpen, setSidebarOpen] = React.useState(pathname !== "/chat");
 
   React.useEffect(() => {
@@ -116,7 +117,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     <AuthGate>
       <NotificationsLiveSync />
       <SidebarProvider
-        className={cn(isChatRoute && "h-dvh overflow-hidden")}
+        className={cn(isFullHeightRoute && "h-dvh overflow-hidden")}
         open={sidebarOpen}
         onOpenChange={setSidebarOpen}
         style={
@@ -128,7 +129,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <div
           className={cn(
             "bg-background text-foreground w-full",
-            isChatRoute ? "h-dvh overflow-hidden" : "min-h-screen",
+            isFullHeightRoute ? "h-dvh overflow-hidden" : "min-h-screen",
           )}
         >
           {/* <header className="flex h-16 border-b ">
@@ -143,7 +144,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <div
             className={cn(
               "flex w-full overflow-x-hidden",
-              isChatRoute ? "h-full min-h-0 overflow-y-hidden" : "min-h-screen",
+              isFullHeightRoute ? "h-full min-h-0 overflow-y-hidden" : "min-h-screen",
             )}
           >
             <aside className="flex min-h-[calc(100vh-64px)]">
@@ -176,7 +177,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <main
                 className={cn(
                   "flex min-h-0 min-w-0 max-w-full flex-1 justify-center",
-                  isChatRoute ? "overflow-hidden" : "overflow-x-hidden",
+                  isFullHeightRoute ? "overflow-hidden" : "overflow-x-hidden",
                 )}
               >
                 <QueryErrorBoundary>{children}</QueryErrorBoundary>

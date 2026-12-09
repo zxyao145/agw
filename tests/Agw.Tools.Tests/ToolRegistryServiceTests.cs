@@ -1,8 +1,11 @@
 using System.Text.Json;
+using Agw.Events;
 using Agw.Files.Abstracts;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
+using Agw.Tools.Abstractions.Generated;
+using Agw.Tools.Generated;
 using Agw.Tools.Impl.ContextualTools.Shell;
 using Agw.Tools.Impl.ContextualTools.WebSearch;
 using Agw.Tools.Impl.ToolBlocks.Todo;
@@ -341,6 +344,7 @@ public class ToolRegistryServiceTests : IClassFixture<ToolRuntimeFixture>
     public void ValidateDefinitionCoverage_AllDeclaredDefinitionsHaveExecutableImplementations()
     {
         var services = CreateToolServices();
+        services.AddTools(new ConfigurationBuilder().Build()).AddEvents(runWorkers: false);
         using var workspaceServices = ProjectWorkspaceAccessTestServices.Create();
         using var serviceProvider = services.BuildServiceProvider();
         var contextualTools = new IContextualTool[]
@@ -359,7 +363,9 @@ public class ToolRegistryServiceTests : IClassFixture<ToolRuntimeFixture>
             serviceProvider,
             extensionGenerations: _extensionRuntime.Catalog,
             contextualTools: contextualTools,
-            toolBlockRegistry: new ToolBlockRegistry(toolBlocks)
+            toolBlockRegistry: new ToolBlockRegistry(toolBlocks),
+            generatedToolCatalog: serviceProvider.GetRequiredService<AgwGeneratedToolCatalog>(),
+            generatedToolTypes: serviceProvider.GetServices<AgwToolCatalogType>().Select(entry => entry.Type)
         );
 
         registry.ValidateDefinitionCoverage();

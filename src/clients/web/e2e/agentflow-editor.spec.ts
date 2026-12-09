@@ -169,6 +169,44 @@ agentflowTest.describe("Agentflow editor", () => {
   );
 
   agentflowTest(
+    "AgentflowEditor_BranchWithWait_SavesAndPublishesBothSettings",
+    async ({ page, standaloneHost, requestToken, agentIds }) => {
+      const definition = sequentialDefinition(agentIds[0]);
+      const conditions = [{ field: "contains", value: "yes", path: "" }];
+      definition.nodes[1].routingStrategy = "switch";
+      definition.edges[1].conditions = conditions;
+      const flow = await createFlow(
+        page,
+        standaloneHost.origin,
+        requestToken,
+        "Conditional wait flow",
+        definition,
+      );
+      const dialog = await openEditor(page, flow.name);
+
+      await canvasNode(dialog, "Draft").click();
+      await toolbarAction(dialog, "Output").click();
+      await dialog.getByRole("switch", { name: "Wait", exact: true }).check();
+      await expect(dialog.getByLabel("Condition value", { exact: true })).toHaveValue("yes");
+      await expect(
+        dialog.locator(".react-flow__edgelabel-renderer").getByText('if contains "yes" · wait'),
+      ).toBeVisible();
+      await save(dialog, 2);
+      await toolbarAction(dialog, "Publish").click();
+      await expect(dialog.getByText("Published v2", { exact: true })).toBeVisible();
+
+      const published = await readFlow(page, standaloneHost.origin, flow.id, 2);
+      expect(published.definition.edges).toContainEqual(
+        expect.objectContaining({
+          edgeId: definition.edges[1].edgeId,
+          isFanInBarrier: true,
+          conditions,
+        }),
+      );
+    },
+  );
+
+  agentflowTest(
     "AgentflowEditor_ShowOffscreenEdgeProblem_PansToLabelWithoutRezoom",
     async ({ page, standaloneHost, requestToken, agentIds }) => {
       const definition = sequentialDefinition(agentIds[0]);

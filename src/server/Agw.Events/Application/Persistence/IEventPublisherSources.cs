@@ -8,5 +8,7 @@ public interface IEventPublisherSources
 
     Task<EventSource> EnsureExtensionAsync(Guid extensionId, CancellationToken cancellationToken);
 
-    Task EnsureAllBuiltInAsync(CancellationToken cancellationToken);
+    Task<EventSource> EnsureUserCustomAsync(CancellationToken cancellationToken);
+
+    Task EnsureDefaultSourcesAsync(CancellationToken cancellationToken);
 }

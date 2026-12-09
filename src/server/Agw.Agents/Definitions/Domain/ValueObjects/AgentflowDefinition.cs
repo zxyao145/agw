@@ -59,6 +59,29 @@ public sealed record CheckpointMarkerOptions(string? CheckpointName) : Agentflow
 
 public sealed record OutputOptions(bool EnableSummary) : AgentflowNodeOptions;
 
+public sealed record PublishEventsFixedFields
+{
+    public string? Type { get; init; }
+
+    public string? Scope { get; init; }
+
+    public string? Subject { get; init; }
+
+    public IReadOnlyList<string>? Tags { get; init; }
+
+    public string? Summary { get; init; }
+
+    public string? Link { get; init; }
+
+    public string? DataJson { get; init; }
+}
+
+public sealed record PublishEventsOptions(
+    PublishEventsFixedFields FixedFields,
+    IReadOnlyList<string> GeneratedFields,
+    Guid? ModelProviderId
+) : AgentflowNodeOptions;
+
 public sealed record HandoffBlockOptions : AgentflowNodeOptions
 {
     public HandoffBlockOptions(

@@ -1,5 +1,6 @@
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Domain.Rules;
+using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Context;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Executions;
@@ -31,12 +32,30 @@ internal sealed class RecordedFlowModelCall
         var nodePath = relativeNodeId == null ? parentPath : AgentflowNodePathRules.Append(parentPath, relativeNodeId);
         if (nodePath == null)
             return null;
-        var nodeKey = AgentflowNodePathRules.SessionKey(scope.Context.TurnTargetId, nodePath);
+        return Begin(guard, registry, scope.Context.TurnId, scope.Context.TurnTargetId, nodePath);
+    }
+
+    public static RecordedFlowModelCall? BeginForNodePath(ExecutionScope? scope, string nodePath)
+    {
+        if (scope?.WriteGuard is not { } guard || scope.Executions is not { } registry)
+            return null;
+        return Begin(guard, registry, scope.Context.TurnId, scope.Context.TurnTargetId, nodePath);
+    }
+
+    private static RecordedFlowModelCall Begin(
+        IExecutionWriteGuard guard,
+        AgentExecutionRegistry registry,
+        Guid turnId,
+        Guid turnTargetId,
+        string nodePath
+    )
+    {
+        var nodeKey = AgentflowNodePathRules.SessionKey(turnTargetId, nodePath);
         return new RecordedFlowModelCall(
             guard,
             new DurableExecutionFlowModelCallRecord
             {
-                TurnId = scope.Context.TurnId,
+                TurnId = turnId,
                 AgentflowNodeId = nodeKey,
                 SegmentIndex = registry.SegmentIndex,
                 CallIndex = registry.NextModelCall(nodeKey),

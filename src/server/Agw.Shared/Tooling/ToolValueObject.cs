@@ -21,13 +21,14 @@ public static class ToolDefinitionNames
     public const string AskUserQuestion = "ask_user_question";
     public const string Diff = "diff";
     public const string GitClone = "git_clone";
+    public const string PublishEvents = "publish_events";
     public const string RunShell = "run_shell";
     public const string Extension = "extension";
     public const string WebFetch = "web_fetch";
     public const string WebSearch = "web_search";
 
     public static IReadOnlyList<string> All { get; } =
-    [AskUserQuestion, Diff, GitClone, RunShell, WebFetch, WebSearch, Extension];
+    [AskUserQuestion, Diff, GitClone, PublishEvents, RunShell, WebFetch, WebSearch, Extension];
 }
 
 /// <summary>
@@ -76,6 +77,7 @@ public sealed record ToolBlockValue : ToolValueObject
 [JsonDerivedType(typeof(AskUserQuestionToolDefinition), ToolDefinitionNames.AskUserQuestion)]
 [JsonDerivedType(typeof(DiffToolDefinition), ToolDefinitionNames.Diff)]
 [JsonDerivedType(typeof(GitCloneToolDefinition), ToolDefinitionNames.GitClone)]
+[JsonDerivedType(typeof(PublishEventsToolDefinition), ToolDefinitionNames.PublishEvents)]
 [JsonDerivedType(typeof(RunShellToolDefinition), ToolDefinitionNames.RunShell)]
 [JsonDerivedType(typeof(WebFetchToolDefinition), ToolDefinitionNames.WebFetch)]
 [JsonDerivedType(typeof(WebSearchToolDefinition), ToolDefinitionNames.WebSearch)]
@@ -111,6 +113,11 @@ public sealed record DiffToolDefinition : ToolDefinition<EmptyToolOptions>
 public sealed record GitCloneToolDefinition : ToolDefinition<EmptyToolOptions>
 {
     public override string GetDefinitionName() => ToolDefinitionNames.GitClone;
+}
+
+public sealed record PublishEventsToolDefinition : ToolDefinition<EmptyToolOptions>
+{
+    public override string GetDefinitionName() => ToolDefinitionNames.PublishEvents;
 }
 
 public sealed record RunShellToolDefinition : ToolDefinition<EmptyToolOptions>

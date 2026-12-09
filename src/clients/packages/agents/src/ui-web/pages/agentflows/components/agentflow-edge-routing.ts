@@ -1,13 +1,22 @@
-import type { AgentflowEdge, AgentflowRoutingStrategy } from "../../../../types/agentflow";
+import type {
+  AgentflowConditionRule,
+  AgentflowEdge,
+  AgentflowRoutingStrategy,
+} from "../../../../types/agentflow";
 import type { AgentflowEditorDocument } from "./agentflow-document";
 
 function sortSwitchCases(edges: AgentflowEdge[]): AgentflowEdge[] {
   return edges.sort((left, right) => left.switchCaseOrder - right.switchCaseOrder);
 }
 
+export function isUnconditionalWait(edge: AgentflowEdge): boolean {
+  return edge.isFanInBarrier && !edge.isSwitchDefault && edge.conditions.length === 0;
+}
+
 export function getRegularOutgoingEdges(edges: readonly AgentflowEdge[], sourceNodeId: string) {
   return edges.filter(
-    (edge) => edge.sourceNodeId === sourceNodeId && !edge.isFanInBarrier && !edge.isSwitchDefault,
+    (edge) =>
+      edge.sourceNodeId === sourceNodeId && !isUnconditionalWait(edge) && !edge.isSwitchDefault,
   );
 }
 
@@ -41,7 +50,6 @@ export function renumberSwitchCases(
   const sourceIds =
     sourceNodeIds ??
     document.nodes.filter((node) => node.routingStrategy === "switch").map((node) => node.nodeId);
-  const selectedSources = new Set(sourceIds);
   const nextOrderByEdgeId = new Map<string, number>();
 
   for (const sourceNodeId of sourceIds) {
@@ -52,9 +60,8 @@ export function renumberSwitchCases(
   return {
     ...document,
     edges: document.edges.map((edge) => {
-      if (!selectedSources.has(edge.sourceNodeId)) return edge;
-      if (edge.isFanInBarrier || edge.isSwitchDefault) return edge;
-      return { ...edge, switchCaseOrder: nextOrderByEdgeId.get(edge.edgeId) ?? 0 };
+      const switchCaseOrder = nextOrderByEdgeId.get(edge.edgeId);
+      return switchCaseOrder === undefined ? edge : { ...edge, switchCaseOrder };
     }),
   };
 }
@@ -68,7 +75,7 @@ export function setRoutingStrategy(
     node.nodeId === nodeId ? { ...node, routingStrategy: strategy } : node,
   );
   const edges = document.edges.map((edge) => {
-    if (edge.sourceNodeId !== nodeId || edge.isFanInBarrier) return edge;
+    if (edge.sourceNodeId !== nodeId || isUnconditionalWait(edge)) return edge;
     if (strategy === "switch") return edge;
     return { ...edge, isSwitchDefault: false, switchCaseOrder: 0 };
   });
@@ -87,7 +94,7 @@ export function setSwitchDefault(
 
   const siblings = sortSwitchCases(
     document.edges.filter(
-      (edge) => edge.sourceNodeId === selected.sourceNodeId && !edge.isFanInBarrier,
+      (edge) => edge.sourceNodeId === selected.sourceNodeId && !isUnconditionalWait(edge),
     ),
   );
   let order = 0;
@@ -98,7 +105,7 @@ export function setSwitchDefault(
     return {
       ...edge,
       isSwitchDefault: false,
-      switchCaseOrder: order++,
+      switchCaseOrder: edge.isFanInBarrier && edge.conditions.length === 0 ? 0 : order++,
     };
   });
   const byId = new Map(edges.map((edge) => [edge.edgeId, edge]));
@@ -111,7 +118,9 @@ export function clearSwitchDefault(
 ): AgentflowEditorDocument {
   const selected = document.edges.find((edge) => edge.edgeId === edgeId);
   if (!selected) return document;
-  const nextOrder = nextSwitchCaseOrder(document.edges, selected.sourceNodeId);
+  const nextOrder = selected.isFanInBarrier
+    ? 0
+    : nextSwitchCaseOrder(document.edges, selected.sourceNodeId);
 
   return {
     ...document,
@@ -156,16 +165,29 @@ export function setFanInBarrier(
     ...document,
     edges: document.edges.map((edge) => {
       if (edge.edgeId !== edgeId || edge.isFanInBarrier === waiting) return edge;
+      const updatedEdge = { ...edge, isFanInBarrier: waiting };
+      if (edge.isSwitchDefault || edge.conditions.length > 0) return updatedEdge;
       return waiting
-        ? {
-            ...edge,
-            isFanInBarrier: true,
-            isSwitchDefault: false,
-            switchCaseOrder: 0,
-            choiceId: null,
-            conditions: [],
-          }
-        : { ...edge, isFanInBarrier: false, ...getNewEdgeRouting(document, edge.sourceNodeId) };
+        ? { ...updatedEdge, switchCaseOrder: 0, choiceId: null }
+        : { ...updatedEdge, ...getNewEdgeRouting(document, edge.sourceNodeId) };
+    }),
+  };
+}
+
+export function setEdgeConditions(
+  document: AgentflowEditorDocument,
+  edgeId: string,
+  conditions: AgentflowConditionRule[],
+): AgentflowEditorDocument {
+  return {
+    ...document,
+    edges: document.edges.map((edge) => {
+      if (edge.edgeId !== edgeId) return edge;
+      const next = { ...edge, conditions };
+      if (isUnconditionalWait(next)) return { ...next, switchCaseOrder: 0 };
+      if (isUnconditionalWait(edge))
+        return { ...next, ...getNewEdgeRouting(document, edge.sourceNodeId) };
+      return next;
     }),
   };
 }

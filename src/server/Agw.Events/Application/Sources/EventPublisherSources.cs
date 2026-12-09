@@ -95,10 +95,38 @@ public sealed class EventPublisherSources : IEventPublisherSources
         return source;
     }
 
-    public async Task EnsureAllBuiltInAsync(CancellationToken cancellationToken)
+    public async Task<EventSource> EnsureUserCustomAsync(CancellationToken cancellationToken)
+    {
+        var owner = UserInfoUtil.RequiredUserId;
+        await _transaction.AcquireLockAsync(EventSourceNames.LockKey(owner), cancellationToken);
+        var source = await FindAsync(owner, EventManagedBy.User, EventUserSources.CustomManagedKey, cancellationToken);
+        if (source is not null)
+            return source;
+
+        EventSourceNames.Validate(EventUserSources.Custom, EventSourceKind.Publisher, EventManagedBy.User);
+        await _nameService.EnsureAvailableAsync(EventUserSources.Custom, null, cancellationToken);
+        var id = Guid.CreateVersion7();
+        source = new EventSource
+        {
+            Id = id,
+            CreateBy = owner,
+            Name = EventUserSources.Custom,
+            Kind = EventSourceKind.Publisher,
+            ManagedBy = EventManagedBy.User,
+            ManagedKey = EventUserSources.CustomManagedKey,
+            CeSource = EventSourceNames.CeSource(id),
+            ConfigJson = "{}",
+            Enabled = true,
+        };
+        _db.EventSources.Add(source);
+        return source;
+    }
+
+    public async Task EnsureDefaultSourcesAsync(CancellationToken cancellationToken)
     {
         foreach (var declaration in EventBuiltInSources.All)
             await EnsureBuiltInAsync(declaration.Name, cancellationToken);
+        await EnsureUserCustomAsync(cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
     }
 

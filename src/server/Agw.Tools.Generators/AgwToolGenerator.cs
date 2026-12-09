@@ -786,6 +786,8 @@ public sealed class AgwToolGenerator : IIncrementalGenerator
                 return "{\"type\":\"number\"}";
         }
         string display = type.ToDisplayString();
+        if (display == "System.Text.Json.JsonElement")
+            return "{}";
         if (display == "System.Guid")
             return "{\"type\":\"string\",\"format\":\"uuid\"}";
         if (display == "System.DateTimeOffset")
@@ -819,7 +821,8 @@ public sealed class AgwToolGenerator : IIncrementalGenerator
                 )
         )
         {
-            if (HasAttribute(property, "System.Text.Json.Serialization.JsonIgnoreAttribute"))
+            string? ignoreCondition = GetJsonIgnoreCondition(property);
+            if (ignoreCondition == "Always")
                 continue;
             string jsonName =
                 GetConstructorString(
@@ -831,7 +834,11 @@ public sealed class AgwToolGenerator : IIncrementalGenerator
             if (!string.IsNullOrWhiteSpace(description))
                 propertySchema = AddProperty(propertySchema, "description", LiteralJson(description));
             properties.Add(LiteralJson(jsonName) + ":" + propertySchema);
-            if (property.IsRequired || property.NullableAnnotation != NullableAnnotation.Annotated)
+            if (
+                property.IsRequired
+                || property.NullableAnnotation != NullableAnnotation.Annotated
+                    && ignoreCondition != "WhenWritingDefault"
+            )
                 required.Add(LiteralJson(jsonName));
         }
         visiting.Remove(type);
@@ -851,7 +858,7 @@ public sealed class AgwToolGenerator : IIncrementalGenerator
         if (type.TypeKind == TypeKind.Enum || type.SpecialType != SpecialType.None)
             return type.SpecialType != SpecialType.System_Object;
         string display = type.ToDisplayString();
-        if (display == "System.Guid" || display == "System.DateTimeOffset")
+        if (display is "System.Guid" or "System.DateTimeOffset" or "System.Text.Json.JsonElement")
             return true;
         if (type is IArrayTypeSymbol array)
             return IsSupportedType(array.ElementType, visiting);
@@ -900,6 +907,7 @@ public sealed class AgwToolGenerator : IIncrementalGenerator
             AddNamedNumber(ref schema, attr, "Maximum", "maximum");
             AddNamedNumber(ref schema, attr, "MinLength", "minLength");
             AddNamedNumber(ref schema, attr, "MaxLength", "maxLength");
+            AddNamedNumber(ref schema, attr, "MaxItems", "maxItems");
             string? pattern = GetNamedString(attr, "Pattern");
             if (pattern != null)
                 schema = AddProperty(schema, "pattern", LiteralJson(pattern));
@@ -913,8 +921,8 @@ public sealed class AgwToolGenerator : IIncrementalGenerator
             .NamedArguments.Where(pair => pair.Key == sourceName)
             .Select(pair => (TypedConstant?)pair.Value)
             .FirstOrDefault();
-        if (value?.Value != null)
-            schema = AddProperty(schema, jsonName, Convert.ToString(value.Value, CultureInfo.InvariantCulture) ?? "0");
+        if (value?.Value is { } number)
+            schema = AddProperty(schema, jsonName, Convert.ToString(number, CultureInfo.InvariantCulture)!);
     }
 
     private static string AddNull(string schema)
@@ -1044,6 +1052,20 @@ public sealed class AgwToolGenerator : IIncrementalGenerator
 
     private static AttributeData? GetAttribute(ISymbol symbol, string metadataName) =>
         symbol.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass?.ToDisplayString() == metadataName);
+
+    private static string? GetJsonIgnoreCondition(IPropertySymbol property)
+    {
+        var attribute = GetAttribute(property, "System.Text.Json.Serialization.JsonIgnoreAttribute");
+        if (attribute == null)
+            return null;
+        var condition = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Condition").Value;
+        return condition
+                .Type?.GetMembers()
+                .OfType<IFieldSymbol>()
+                .FirstOrDefault(field => field.HasConstantValue && Equals(field.ConstantValue, condition.Value))
+                ?.Name
+            ?? "Always";
+    }
 
     private static string? GetConstructorString(AttributeData? attribute, int index) =>
         attribute != null

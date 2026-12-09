@@ -2,6 +2,7 @@ export type ToolName =
   | "ask_user_question"
   | "diff"
   | "git_clone"
+  | "publish_events"
   | "run_shell"
   | "web_fetch"
   | "web_search";

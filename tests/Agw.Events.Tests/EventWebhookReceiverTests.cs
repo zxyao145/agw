@@ -97,6 +97,39 @@ public sealed partial class EventStagingTests
     }
 
     [Fact]
+    public async Task ReceiveAsync_CloudEventWithTraceParent_PreservesTraceAndAssignsLocalLineage()
+    {
+        const string traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+        await using var host = await StagingHost.CreateAsync(true);
+        var sourceId = await AddWebhookAsync(host, "cloudevents");
+        var body = JsonSerializer.Serialize(
+            new
+            {
+                specversion = "1.0",
+                id = "external-trace",
+                source = "/external",
+                type = "example.updated",
+                traceparent = traceParent,
+                chainid = Guid.CreateVersion7(),
+                hops = 7,
+            }
+        );
+        await using var scope = host.Services.CreateAsyncScope();
+        var token = TestContext.Current.CancellationToken;
+
+        var result = await scope
+            .ServiceProvider.GetRequiredService<IEventWebhookReceiver>()
+            .ReceiveAsync(sourceId, Webhook(body, "application/cloudevents+json"), token);
+
+        using var owner = PushUser("owner");
+        var record = await scope.ServiceProvider.GetRequiredService<AgwDbContext>().Events.SingleAsync(token);
+        Assert.Equal(result.EventId, record.Id);
+        Assert.Equal(record.Id, record.ChainId);
+        Assert.Equal(0, record.Hops);
+        Assert.Equal(traceParent, record.TraceParent);
+    }
+
+    [Fact]
     public async Task ReceiveAsync_FixedType_ReplacesType()
     {
         await using var host = await StagingHost.CreateAsync(true);

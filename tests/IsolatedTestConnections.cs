@@ -12,6 +12,8 @@ internal static class IsolatedTestConnections
 
     public static string? JaegerQueryEndpoint => ReadSetting("jaeger-tests.json", "QueryEndpoint");
 
+    public static string? OllamaModel => ReadSetting("ollama-tests.json", "Model");
+
     private static string? ReadSetting(string fileName, string key)
     {
         for (
