@@ -37,11 +37,14 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
 
         var projectId = Guid.CreateVersion7();
         var conversationId = Guid.CreateVersion7();
-        var firstTurnId = Guid.CreateVersion7();
+        var firstTurnId = Guid.Parse("018f0000-0000-7000-8000-000000000001");
         var secondTurnId = Guid.CreateVersion7();
         var missingInputTurnId = Guid.CreateVersion7();
-        var nodeScope = $"agentflow:{Guid.CreateVersion7():N}:node:first";
-        const string inputText = "武汉公园";
+        const string nodeScope = "agentflow:00000000000000000000000000000001:node:first";
+        const string secondNodeScope = "agentflow:00000000000000000000000000000001:node:second";
+        const string instructions = "Process the event.";
+        const string eventReference = "Reference event data follows.\n{\"type\":\"code/commit\"}";
+        const string inputText = instructions + eventReference;
 
         ProjectConversationChatHistory Record(
             long sequence,
@@ -51,7 +54,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
             string? historyScope = null
         )
         {
-            var id = Guid.CreateVersion7();
+            var id = message.MessageId is { } messageId ? Guid.Parse(messageId) : Guid.CreateVersion7();
             message.MessageId = id.ToString("D");
             var record = CreateRecord(conversationId, turnId, sequence, message, TaskExecutionStatus.Succeeded);
             record.Id = id;
@@ -62,19 +65,40 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
             return record;
         }
 
-        ChatMessage User(string text, string author = Constants.DefaultInputAuthor) =>
-            new(ChatRole.User, text) { AuthorName = author };
+        ChatMessage User(string text, string author = Constants.DefaultInputAuthor, string? messageId = null) =>
+            new(ChatRole.User, text) { AuthorName = author, MessageId = messageId };
 
         var records = new[]
         {
-            Record(0, firstTurnId, ConversationMessagePurpose.Input, User(inputText)),
-            Record(1, firstTurnId, ConversationMessagePurpose.Message, User(inputText), nodeScope),
-            Record(2, firstTurnId, ConversationMessagePurpose.Message, User(inputText), nodeScope),
+            Record(
+                0,
+                firstTurnId,
+                ConversationMessagePurpose.Input,
+                new ChatMessage(ChatRole.User, [new TextContent(instructions), new TextContent(eventReference)])
+                {
+                    AuthorName = Constants.DefaultInputAuthor,
+                    MessageId = firstTurnId.ToString("D"),
+                }
+            ),
+            Record(
+                1,
+                firstTurnId,
+                ConversationMessagePurpose.Message,
+                User(inputText, messageId: "8a2edb2b-9434-0257-9aa5-4bb4d911a817"),
+                nodeScope
+            ),
+            Record(
+                2,
+                firstTurnId,
+                ConversationMessagePurpose.Message,
+                User(inputText, messageId: "00ede984-e05f-8453-aa8e-7683c694a756"),
+                secondNodeScope
+            ),
             Record(
                 3,
                 firstTurnId,
                 ConversationMessagePurpose.Message,
-                new ChatMessage(ChatRole.User, inputText)
+                new ChatMessage(ChatRole.User, [new TextContent(instructions), new TextContent(eventReference)])
                 {
                     AuthorName = Constants.DefaultInputAuthor,
                     AdditionalProperties = new AdditionalPropertiesDictionary { ["agentflowInput"] = true },
@@ -102,8 +126,9 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
             Record(10, secondTurnId, ConversationMessagePurpose.Message, new ChatMessage(ChatRole.Assistant, "again")),
             Record(11, missingInputTurnId, ConversationMessagePurpose.Message, User(inputText), nodeScope),
         };
-        using (var payload = JsonDocument.Parse(records[1].ConversationPayload!))
-            records[1].ConversationPayload = JsonSerializer.Serialize(
+        records[2].StepIndex = 2;
+        using (var payload = JsonDocument.Parse(records[9].ConversationPayload!))
+            records[9].ConversationPayload = JsonSerializer.Serialize(
                 payload.RootElement,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web)
             );
@@ -202,6 +227,10 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
             cancellationToken
         );
         Assert.Equal([0L, 3L, 4L, 5L, 6L, 7L], turnMessages!.Items.Select(item => item.Sequence));
+        Assert.Equal(
+            [instructions, eventReference],
+            turnMessages.Items[0].Message.Contents.OfType<AgwTextContent>().Select(content => content.Content)
+        );
     }
 
     [Fact]
