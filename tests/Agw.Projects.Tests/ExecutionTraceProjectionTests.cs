@@ -79,7 +79,7 @@ public class ExecutionTraceProjectionTests
         Assert.All(toolNodes, node => Assert.Equal(step.Key, node.DetailKey));
         Assert.Equal(new[] { "tool:0000000000000005", "tool:0000000000000006" }, toolNodes.Select(node => node.Key));
 
-        var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.GetDetail(step.Key));
+        var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.Detail);
         var model = Assert.Single(detail.ModelResponses);
         Assert.Equal("test-model", model.Model);
         Assert.Equal("chat", model.Input.Source);
@@ -133,7 +133,7 @@ public class ExecutionTraceProjectionTests
 
         var projection = Project(spans, stepKey, maxContentBytes: 256 * 1024);
 
-        var detail = Assert.IsType<ExecutionTraceNodeDetail>(projection.GetDetail(stepKey));
+        var detail = Assert.IsType<ExecutionTraceNodeDetail>(projection.Detail);
         var model = Assert.Single(detail.ModelResponses);
         Assert.False(model.Input.UserMessages.Truncated);
         using var users = JsonDocument.Parse(model.Input.UserMessages.Value!);
@@ -195,7 +195,7 @@ public class ExecutionTraceProjectionTests
         Assert.DoesNotContain(result.Tree, node => node.Kind == "model-response" && node.DetailKey == resumedStepKey);
 
         var external = Project(spans, externalStep.Key);
-        var externalDetail = Assert.IsType<ExecutionTraceNodeDetail>(external.GetDetail(externalStep.Key));
+        var externalDetail = Assert.IsType<ExecutionTraceNodeDetail>(external.Detail);
         var model = Assert.Single(externalDetail.ModelResponses);
         Assert.Equal("forwarded", model.Input.Source);
         Assert.False(model.Input.SystemInstructions.Recorded);
@@ -203,7 +203,7 @@ public class ExecutionTraceProjectionTests
         Assert.Equal(new[] { "user" }, MessageRoles(model.Input.UserMessages));
         Assert.False(model.Response.Recorded);
 
-        var resumedDetail = Assert.IsType<ExecutionTraceNodeDetail>(result.GetDetail(resumedStepKey));
+        var resumedDetail = Assert.IsType<ExecutionTraceNodeDetail>(result.Detail);
         Assert.Empty(resumedDetail.ModelResponses);
         var tool = Assert.Single(resumedDetail.ToolCalls);
         Assert.Equal("no_result", tool.Status);
@@ -223,7 +223,7 @@ public class ExecutionTraceProjectionTests
         };
         var stepKey = "step:" + Id(3);
 
-        var detail = Assert.IsType<ExecutionTraceNodeDetail>(Project(spans, stepKey).GetDetail(stepKey));
+        var detail = Assert.IsType<ExecutionTraceNodeDetail>(Project(spans, stepKey).Detail);
 
         var messages = Assert.Single(detail.ModelResponses).Input;
         Assert.Equal("unparsed", messages.Source);
@@ -260,7 +260,7 @@ public class ExecutionTraceProjectionTests
         Assert.Equal(6_000, step.DurationMs);
         Assert.Contains("Resumed", step.Label, StringComparison.Ordinal);
         Assert.Equal(2, steps.Count(node => node.Label == "Step 5 · Resumed"));
-        var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.GetDetail(alias));
+        var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.Detail);
         Assert.Equal(3, detail.ModelResponses.Count);
     }
 
@@ -350,12 +350,12 @@ public class ExecutionTraceProjectionTests
         Assert.Equal("agent:" + Id(7), tree[innerStepKey].ParentKey);
         Assert.DoesNotContain(result.Tree, node => node.Label == "GET /health");
 
-        var outerDetail = Assert.IsType<ExecutionTraceNodeDetail>(result.GetDetail(outerStepKey));
+        var outerDetail = Assert.IsType<ExecutionTraceNodeDetail>(result.Detail);
         Assert.Empty(outerDetail.ModelResponses);
         Assert.Equal("outer-call", Assert.Single(outerDetail.ToolCalls).CallId);
 
         var inner = Project(spans, innerStepKey);
-        var innerDetail = Assert.IsType<ExecutionTraceNodeDetail>(inner.GetDetail(innerStepKey));
+        var innerDetail = Assert.IsType<ExecutionTraceNodeDetail>(inner.Detail);
         Assert.Single(innerDetail.ModelResponses);
         Assert.Empty(innerDetail.ToolCalls);
     }
@@ -442,7 +442,7 @@ public class ExecutionTraceProjectionTests
         var tool = Assert.Single(result.Tree, node => node.Kind == "tool");
         Assert.Equal(resumedTools.Key, tool.ParentKey);
         Assert.Equal(resumedTools.Key, tool.DetailKey);
-        var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.GetDetail(resumedTools.Key));
+        var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.Detail);
         Assert.Equal("distributed-call", Assert.Single(detail.ToolCalls).CallId);
     }
 
@@ -494,9 +494,8 @@ public class ExecutionTraceProjectionTests
 
         var result = Project(spans, "step:" + Id(3), maxContentBytes: 1_024, maxTreeNodes: 3);
 
-        var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.GetDetail("step:" + Id(3)));
+        var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.Detail);
         Assert.True(detail.Truncated);
-        Assert.True(result.ContentTruncated);
         Assert.InRange(detail.ToolCalls.Count, 1, 3);
         Assert.InRange(
             JsonSerializer.SerializeToUtf8Bytes(detail, new JsonSerializerOptions(JsonSerializerDefaults.Web)).Length,

@@ -194,7 +194,7 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
         EnsureCallerOwns(execution, extensionCallerOnly: true);
 
-        var afterSequence = ParseCursor(afterCursor);
+        var afterSequence = ConversationResume.ParseCursor(afterCursor);
         await foreach (
             var entry in _turnOutputSource
                 .ReadAsync(turnId, userId, afterSequence, cancellationToken)
@@ -501,24 +501,6 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
         {
             throw new AgwException(ErrorCodes.InvalidParam, "The background execution request is invalid.");
         }
-    }
-
-    private static long ParseCursor(string? afterCursor)
-    {
-        if (afterCursor == null)
-        {
-            return 0;
-        }
-
-        if (
-            !long.TryParse(afterCursor, NumberStyles.None, CultureInfo.InvariantCulture, out var sequence)
-            || sequence < 0
-        )
-        {
-            throw new AgwException(ErrorCodes.InvalidParam, "The execution cursor is invalid.");
-        }
-
-        return sequence;
     }
 
     private static bool IsTerminal(AgentExecutionState state) =>

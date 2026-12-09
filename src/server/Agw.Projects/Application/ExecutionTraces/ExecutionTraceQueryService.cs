@@ -94,7 +94,7 @@ public sealed class ExecutionTraceQueryService
         var (state, _, projection) = await ReadProjectionAsync(turn, detailKey, cancellationToken);
         if (state is ExecutionTraceDataState.Unavailable or ExecutionTraceDataState.NotConfigured)
             throw new AgwException(ErrorCodes.ExecutionTraceUnavailable);
-        return projection?.GetDetail(detailKey) ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+        return projection?.Detail ?? throw new AgwException(ErrorCodes.ResourceNotFound);
     }
 
     private async Task<ExecutionTraceTurn> FindTurnAsync(Guid turnId, CancellationToken cancellationToken) =>

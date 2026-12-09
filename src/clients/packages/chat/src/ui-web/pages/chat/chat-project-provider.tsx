@@ -21,6 +21,7 @@ import { useConversationStatuses } from "../../conversation-statuses";
 import { useExecutionPlatform } from "../../execution-platform";
 import { ExecutionReconnectingDialog } from "../../components/message/execution-reconnecting-dialog";
 import { notifyImageDraftError } from "../../components/message/use-conversation-image-draft";
+import { useAgentflowsQuery } from "../../use-agentflows-query";
 import { buildChatTargetOptions } from "./lib/target-options";
 import { chatSettingsStorage } from "./settings-storage";
 import type { EnvVar } from "./types";
@@ -39,7 +40,6 @@ type Agent = {
   enable: boolean;
   resultFormat?: components["schemas"]["ResultFormat"];
 };
-type Agentflow = { id: string; name: string; enable: boolean };
 type FileChange = { kind: "written" | "reset"; directoryId: string | null; path: string };
 type ReconnectReport = { state: ExecutionReconnectState; retry: () => Promise<void> };
 export type ChatSettingsDraft = { envVars: EnvVar[]; resultOnly: boolean };
@@ -96,10 +96,7 @@ function useChatDependencies() {
     queryKey: ["agents"],
     queryFn: async () => (await apiGet("/api/agents")) as Agent[],
   });
-  const agentflowsQuery = useQuery({
-    queryKey: ["agentflows"],
-    queryFn: async () => (await apiGet("/api/agentflows")) as Agentflow[],
-  });
+  const agentflowsQuery = useAgentflowsQuery();
   const dependencyErrorMessage =
     projectsQuery.isError || agentsQuery.isError || agentflowsQuery.isError
       ? getApiErrorMessage(projectsQuery.error ?? agentsQuery.error ?? agentflowsQuery.error)
@@ -303,8 +300,8 @@ function useReconnectReports() {
 function useProjectModel({ routeBasePath, activeConversationId }: ChatProjectProviderProps) {
   const serverId = useExecutionPlatform().serverId;
   const search = useSearchParams();
-  const { agentflows, ...dependencies } = useChatDependencies();
-  const { projects, agents } = dependencies;
+  const dependencies = useChatDependencies();
+  const { projects, agents, agentflows } = dependencies;
   const selection = useProjectSelection(routeBasePath, projects);
   const { selectedProject, selectedProjectId: projectId } = selection;
   const scope = React.useMemo(

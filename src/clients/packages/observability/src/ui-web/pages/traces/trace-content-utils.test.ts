@@ -28,7 +28,6 @@ test("model message content keeps each message in order", () => {
   );
 
   assert.deepEqual(result, {
-    state: "value",
     values: ["first message", "second message"],
     truncated: false,
   });
@@ -36,12 +35,10 @@ test("model message content keeps each message in order", () => {
 
 test("missing content, absent roles, and truncated values remain distinct", () => {
   assert.deepEqual(getTraceContentView(content(null, false), "No messages"), {
-    state: "missing",
     values: ["Content not recorded"],
     truncated: false,
   });
   assert.deepEqual(getTraceContentView(content(null), "No messages"), {
-    state: "empty",
     values: ["No messages"],
     truncated: false,
   });

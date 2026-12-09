@@ -10,16 +10,13 @@ namespace Agw.Projects.Application.ExecutionTraces;
 
 public sealed class ExecutionTraceProjectionResult
 {
-    private readonly IReadOnlyDictionary<string, ExecutionTraceNodeDetail> _details;
-
     internal ExecutionTraceProjectionResult(
         IReadOnlyList<ExecutionTraceTreeNode> tree,
         bool hasRootSpan,
         bool hasTerminalSpan,
         bool hasUnassignedSpans,
         bool treeTruncated,
-        bool contentTruncated,
-        IReadOnlyDictionary<string, ExecutionTraceNodeDetail> details
+        ExecutionTraceNodeDetail? detail
     )
     {
         Tree = tree;
@@ -27,8 +24,7 @@ public sealed class ExecutionTraceProjectionResult
         HasTerminalSpan = hasTerminalSpan;
         HasUnassignedSpans = hasUnassignedSpans;
         TreeTruncated = treeTruncated;
-        ContentTruncated = contentTruncated;
-        _details = details;
+        Detail = detail;
     }
 
     public IReadOnlyList<ExecutionTraceTreeNode> Tree { get; }
@@ -41,9 +37,7 @@ public sealed class ExecutionTraceProjectionResult
 
     public bool TreeTruncated { get; }
 
-    public bool ContentTruncated { get; }
-
-    public ExecutionTraceNodeDetail? GetDetail(string detailKey) => _details.GetValueOrDefault(detailKey);
+    public ExecutionTraceNodeDetail? Detail { get; }
 }
 
 public static class ExecutionTraceProjection
@@ -77,16 +71,10 @@ public static class ExecutionTraceProjection
         var flattened = Flatten(builder.Roots);
         var visible = flattened.Take(maxTreeNodes).ToArray();
         var (tree, treeTruncated) = BuildTree(visible, flattened.Count > maxTreeNodes);
-        var details = new Dictionary<string, ExecutionTraceNodeDetail>(StringComparer.OrdinalIgnoreCase);
         var selectedGroup = detailKey is null ? null : builder.FindGroup(detailKey);
-        if (selectedGroup?.Item.TreeNode is not null && detailKey is not null)
-        {
-            var detail = builder.CreateDetail(selectedGroup, maxContentBytes);
-            details[detailKey] = detail;
-            details[selectedGroup.Item.Key] = detail;
-            foreach (var alias in selectedGroup.Aliases)
-                details[alias] = detail;
-        }
+        var detail = selectedGroup?.Item.TreeNode is { } node
+            ? builder.CreateDetail(selectedGroup, node, maxContentBytes)
+            : null;
 
         return new ExecutionTraceProjectionResult(
             tree,
@@ -94,8 +82,7 @@ public static class ExecutionTraceProjection
             hasTerminalSpan,
             builder.HasUnassignedSpans,
             treeTruncated,
-            details.Values.Any(detail => detail.Truncated),
-            details
+            detail
         );
     }
 
@@ -532,10 +519,13 @@ public static class ExecutionTraceProjection
 
         public ProjectionGroup? FindGroup(string key) => _groupsByKey.GetValueOrDefault(key);
 
-        public ExecutionTraceNodeDetail CreateDetail(ProjectionGroup group, int maxContentBytes)
+        public ExecutionTraceNodeDetail CreateDetail(
+            ProjectionGroup group,
+            ExecutionTraceTreeNode node,
+            int maxContentBytes
+        )
         {
             var budget = new JsonStringBudget(maxContentBytes);
-            var node = group.Item.TreeNode ?? CreateTreeNode(group.Item);
             var nodeLabel = budget.Take(node.Label, 384) ?? string.Empty;
             return new ExecutionTraceNodeDetail(
                 node with
@@ -1025,19 +1015,6 @@ public static class ExecutionTraceProjection
             parent.Children.Add(child);
             return true;
         }
-
-        private static ExecutionTraceTreeNode CreateTreeNode(ProjectedItem item) =>
-            new(
-                item.Key,
-                item.Parent?.Key,
-                item.Kind,
-                item.Label,
-                item.DetailKey,
-                item.Status,
-                ToUtc(item.StartTimeUnixNano),
-                item.DurationMs,
-                item.Aliases.Count == 0 ? null : item.Aliases.ToArray()
-            );
     }
 
     private static string KeyPrefix(SpanKind kind) =>

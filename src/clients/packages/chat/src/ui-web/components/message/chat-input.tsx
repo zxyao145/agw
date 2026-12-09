@@ -33,7 +33,6 @@ import {
   searchCommand,
   toExecutionUserInput,
   type CommandSource,
-  type SuggestionItem,
 } from "@agw/chat-core";
 import { searchFile } from "../../../lib/chat/search-file";
 import type { ChatImageAttachment } from "../../../lib/chat/image-attachments";
@@ -485,7 +484,6 @@ export function ChatInput({
       <UserInput.BottomLeft>
         <ChatInputToolbar
           commandSource={commandSource}
-          isExecuting={isExecuting}
           isTransitioning={isTransitioning}
           permissionMode={permissionMode}
           activePermissionMode={activePermissionMode}

@@ -378,7 +378,7 @@ function WorkspaceTabItem(props: TabItemProps) {
           <WorkspaceTabLabel {...props} />
           <button
             type="button"
-            className="agw-workspace-tab-close cursor-pointer"
+            className="agw-workspace-tab-close"
             aria-label={`Close ${title}`}
             tabIndex={-1}
             onClick={close}
