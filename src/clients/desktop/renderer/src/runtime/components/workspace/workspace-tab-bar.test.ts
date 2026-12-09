@@ -198,6 +198,99 @@ function renderBar() {
   return { activated, pinned, closed, moved, a, b, c };
 }
 
+test("workspace tab titles and path descriptions are text-selectable", () => {
+  const tabs = tabBar.describeTabs(
+    group([file("a", "src/a/index.ts"), file("b", "src/b/index.ts")]),
+    context,
+  );
+  environment.render(
+    environment.React.createElement(tabBar.WorkspaceTabBar, {
+      tabs,
+      activeTabId: "a",
+      onActivate: () => undefined,
+      onPin: () => undefined,
+      onClose: () => undefined,
+      onMove: () => undefined,
+      onNewConversation: () => assert.fail("Unexpected New Conversation selection"),
+      onReloadView: () => assert.fail("Unexpected Reload view selection"),
+    }),
+  );
+
+  const active = environment.screen.getByRole("tab", { name: "index.ts src/a" });
+  const selectableText = active.querySelectorAll("[data-selectable-text]");
+  assert.deepEqual(
+    Array.from(selectableText, (element) => element.textContent),
+    ["index.ts", "src/a"],
+  );
+  assert.ok(
+    Array.from(selectableText).every((element) => element.classList.contains("select-text")),
+  );
+});
+
+test("selecting a tab title does not activate it; only the icon starts a tab drag", () => {
+  const { a, activated, pinned } = renderBar();
+  const title = a.querySelector<HTMLElement>("[data-selectable-text]");
+  const dragHandle = a.querySelector<HTMLElement>(".agw-workspace-tab-icon");
+  assert.ok(title);
+  assert.ok(dragHandle);
+  assert.equal(a.draggable, false);
+  assert.equal(dragHandle.draggable, true);
+
+  environment.selectWithPointer(a, title, 17);
+  environment.fireEvent.click(a, { button: 0, detail: 1 });
+  assert.deepEqual(activated, []);
+  assert.deepEqual(pinned, []);
+  assert.equal(environment.window.getSelection()?.toString(), title.textContent);
+
+  environment.clickWithPointer(a, 18);
+  assert.deepEqual(activated, ["a"]);
+});
+
+test("image tab icons use the tab drag handle instead of native image dragging", () => {
+  const imageTab: WorkspaceTab = {
+    id: "image",
+    kind: "extension",
+    preview: false,
+    viewId: "sample:image",
+    key: null,
+    title: null,
+    sequence: 0,
+    params: null,
+  };
+  const imageView: WorkspaceView = {
+    id: "sample:image",
+    location: "main",
+    title: "Image view",
+    icon: { kind: "image", src: "data:image/png;base64,AA==" },
+    extensionId: "sample",
+    extensionName: "Sample",
+    entry: "index.html",
+    retainContextWhenHidden: false,
+    failure: null,
+    priority: "default",
+  };
+  const tabs = tabBar.describeTabs(group([imageTab]), {
+    ...context,
+    view: (id) => (id === imageView.id ? imageView : undefined),
+  });
+  environment.render(
+    environment.React.createElement(tabBar.WorkspaceTabBar, {
+      tabs,
+      activeTabId: "image",
+      onActivate: () => undefined,
+      onPin: () => undefined,
+      onClose: () => undefined,
+      onMove: () => undefined,
+      onNewConversation: () => assert.fail("Unexpected New Conversation selection"),
+      onReloadView: () => undefined,
+    }),
+  );
+
+  const tab = environment.screen.getByRole("tab", { name: "Image view" });
+  assert.equal(tab.querySelector("img")?.draggable, false);
+  assert.equal(tab.querySelector<HTMLElement>(".agw-workspace-tab-icon")?.draggable, true);
+});
+
 test("the tab bar describes the selected tab, preview, dirty state and close button", () => {
   const { a, b } = renderBar();
   assert.ok(environment.screen.getByRole("tablist", { name: "Open tabs" }));
@@ -356,7 +449,9 @@ test("dragging the preview pins it and dropping before another tab moves it", ()
   const { a, b, pinned, moved } = renderBar();
   const data = new Map<string, string>();
   const dataTransfer = { setData: data.set.bind(data), getData: data.get.bind(data) };
-  environment.fireEvent.dragStart(b, { dataTransfer });
+  const dragHandle = b.querySelector(".agw-workspace-tab-icon");
+  assert.ok(dragHandle);
+  environment.fireEvent.dragStart(dragHandle, { dataTransfer });
   environment.fireEvent.dragOver(a, { dataTransfer, clientX: 0 });
   environment.fireEvent.drop(a, { dataTransfer, clientX: 0 });
   assert.deepEqual(pinned, ["b"]);
@@ -367,7 +462,9 @@ test("dragging through another tab keeps the insertion line and leaving the bar 
   const { a, b } = renderBar();
   const list = environment.screen.getByRole("tablist");
   const dataTransfer = new Map<string, string>();
-  environment.fireEvent.dragStart(b, {
+  const dragHandle = b.querySelector(".agw-workspace-tab-icon");
+  assert.ok(dragHandle);
+  environment.fireEvent.dragStart(dragHandle, {
     dataTransfer: { setData: dataTransfer.set.bind(dataTransfer) },
   });
   assert.ok(b.closest(".insert-before"));
@@ -386,7 +483,9 @@ test("dropping into the empty space after the tabs moves the tab to the end", ()
   const blank = list.lastElementChild!;
   const data = new Map<string, string>();
   const dataTransfer = { setData: data.set.bind(data) };
-  environment.fireEvent.dragStart(a, { dataTransfer });
+  const dragHandle = a.querySelector(".agw-workspace-tab-icon");
+  assert.ok(dragHandle);
+  environment.fireEvent.dragStart(dragHandle, { dataTransfer });
   environment.fireEvent.dragOver(blank, { dataTransfer });
   assert.ok(c.closest(".insert-after"));
   environment.fireEvent.drop(blank, { dataTransfer });

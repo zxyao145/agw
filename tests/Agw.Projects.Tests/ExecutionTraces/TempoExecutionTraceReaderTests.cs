@@ -94,7 +94,7 @@ public class TempoExecutionTraceReaderTests
         const string stepKey = "step:0000000000000002";
         var projection = ExecutionTraceProjection.Project(result.Spans, result.Spans[0].SpanId, 100, 4096, stepKey);
 
-        var detail = Assert.IsType<ExecutionTraceNodeDetail>(projection.GetDetail(stepKey));
+        var detail = Assert.IsType<ExecutionTraceNodeDetail>(projection.Detail);
         var tool = Assert.Single(detail.ToolCalls);
         Assert.Equal("failed", tool.Status);
         Assert.Equal("4090001", tool.ErrorCode);

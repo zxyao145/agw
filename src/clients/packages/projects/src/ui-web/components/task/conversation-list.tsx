@@ -38,7 +38,7 @@ import {
   type ConversationSummary,
 } from "../../../services/task-client";
 import type { ConversationItemActionArgs, ExtensionMenuItem } from "../../../lib/extension-menu";
-import { Button } from "@agw/components";
+import { Button, useTextSelectionGesture } from "@agw/components";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -186,6 +186,7 @@ function ScopedConversationList({
     React.useState<ConversationSummary | null>(null);
   const [renameTitle, setRenameTitle] = React.useState("");
   const observedRefreshSignalRef = React.useRef(refreshSignal);
+  const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
   const refreshStateRef = React.useRef<{
     runtime: ApiRuntimeConfig;
     promise: Promise<void>;
@@ -636,6 +637,10 @@ function ScopedConversationList({
                       aria-label={title || "Untitled"}
                       aria-current={isActive || undefined}
                       aria-describedby={isSelected ? selectedDescriptionId : undefined}
+                      {...pointerHandlers}
+                      onPointerDown={(event) => {
+                        if (!event.shiftKey) pointerHandlers.onPointerDown(event);
+                      }}
                       onMouseDown={(event) => {
                         if (event.shiftKey && event.button === 0) {
                           event.preventDefault();
@@ -643,6 +648,7 @@ function ScopedConversationList({
                         }
                       }}
                       onClick={(event) => {
+                        if (preventSelectionClick(event)) return;
                         if (event.shiftKey) {
                           selectRange();
                           return;
@@ -651,6 +657,7 @@ function ScopedConversationList({
                         onConversationSelect(conversation, { pinned: false });
                       }}
                       onDoubleClick={(event) => {
+                        if (preventSelectionClick(event)) return;
                         if (!event.shiftKey) onConversationSelect(conversation, { pinned: true });
                       }}
                       onKeyDown={(event) => {
@@ -699,9 +706,10 @@ function ScopedConversationList({
                       )}
                       <span
                         className={cn(
-                          "min-w-0 flex-1 truncate text-sm",
+                          "min-w-0 flex-1 select-text truncate text-sm",
                           isActive && "font-semibold",
                         )}
+                        data-selectable-text
                       >
                         {title || "Untitled"}
                       </span>

@@ -4,6 +4,7 @@ import type * as ReactNamespace from "react";
 import type * as TestingLibrary from "@testing-library/react";
 
 import { installBrowserApis, type ObserverRegistry } from "./browser-apis";
+import { createPointerClick, createPointerSelection } from "./text-selection";
 
 export { installLayoutMetrics } from "./browser-apis";
 export type {
@@ -38,6 +39,8 @@ export type DomEnvironment = {
   cleanup: typeof TestingLibrary.cleanup;
   createEvent: typeof TestingLibrary.createEvent;
   fireEvent: typeof TestingLibrary.fireEvent;
+  clickWithPointer: ReturnType<typeof createPointerClick>;
+  selectWithPointer: ReturnType<typeof createPointerSelection>;
   render: typeof TestingLibrary.render;
   screen: typeof TestingLibrary.screen;
   waitFor: typeof TestingLibrary.waitFor;
@@ -183,6 +186,8 @@ export async function setupDomEnvironment(
     cleanup: testingLibrary.cleanup,
     createEvent: testingLibrary.createEvent,
     fireEvent: testingLibrary.fireEvent,
+    clickWithPointer: createPointerClick(testingLibrary.fireEvent),
+    selectWithPointer: createPointerSelection(testingLibrary.fireEvent),
     render,
     screen: testingLibrary.screen,
     waitFor: testingLibrary.waitFor,

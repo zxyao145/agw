@@ -8,6 +8,7 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  useTextSelectionGesture,
 } from "@agw/components";
 import type { ConversationStatus, ExecutionStatus } from "@agw/chat-runtime";
 import { shouldShowFileDiff, type ProjectDirectoryOption } from "@agw/projects";
@@ -224,7 +225,7 @@ function useTabDrag({ tabs, onPin, onMove }: WorkspaceTabBarProps) {
     draggedId.current = null;
     setInsertionIndex(null);
   }
-  function start(event: React.DragEvent<HTMLButtonElement>, tab: WorkspaceTab, index: number) {
+  function start(event: React.DragEvent<HTMLElement>, tab: WorkspaceTab, index: number) {
     draggedId.current = tab.id;
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", tab.id);
@@ -268,8 +269,10 @@ type TabItemProps = {
 function WorkspaceTabLabel({ bar, view, index, drag, focus }: TabItemProps) {
   const { tab, title, description, unsaved, icon, status } = view;
   const active = bar.activeTabId === tab.id;
+  const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
   return (
     <button
+      {...pointerHandlers}
       ref={(element) => focus.register(tab.id, element)}
       type="button"
       role="tab"
@@ -282,16 +285,31 @@ function WorkspaceTabLabel({ bar, view, index, drag, focus }: TabItemProps) {
       aria-controls={`workspace-tab-panel-${tab.id}`}
       aria-description={unsaved ? "Unsaved changes" : tab.preview ? "Preview" : undefined}
       tabIndex={active || (bar.activeTabId === null && index === 0) ? 0 : -1}
-      draggable
-      onClick={() => bar.onActivate(tab.id)}
-      onDoubleClick={() => bar.onPin(tab.id)}
+      onClick={(event) => {
+        if (preventSelectionClick(event)) return;
+        bar.onActivate(tab.id);
+      }}
+      onDoubleClick={(event) => {
+        if (preventSelectionClick(event)) return;
+        bar.onPin(tab.id);
+      }}
       onKeyDown={(event) => focus.keys(event, index)}
-      onDragStart={(event) => drag.start(event, tab, index)}
     >
-      <WorkspaceIconView icon={icon} className="shrink-0" />
-      <span className="agw-workspace-tab-title truncate">{title}</span>
+      <span
+        className="agw-workspace-tab-icon shrink-0 select-none"
+        aria-hidden="true"
+        draggable
+        onDragStart={(event) => drag.start(event, tab, index)}
+      >
+        <WorkspaceIconView icon={icon} className="shrink-0" />
+      </span>
+      <span className="agw-workspace-tab-title truncate select-text" data-selectable-text>
+        {title}
+      </span>
       {description ? (
-        <span className="truncate text-xs text-muted-foreground">{description}</span>
+        <span className="truncate text-xs text-muted-foreground select-text" data-selectable-text>
+          {description}
+        </span>
       ) : null}
       {status ? <StatusDot status={status} /> : null}
     </button>
@@ -360,7 +378,7 @@ function WorkspaceTabItem(props: TabItemProps) {
           <WorkspaceTabLabel {...props} />
           <button
             type="button"
-            className="agw-workspace-tab-close cursor-pointer"
+            className="agw-workspace-tab-close"
             aria-label={`Close ${title}`}
             tabIndex={-1}
             onClick={close}

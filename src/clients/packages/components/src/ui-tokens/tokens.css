@@ -302,18 +302,16 @@ div[role="option"]:hover {
     -webkit-app-region: no-drag;
   }
 
-  :root[data-agw-desktop="true"]
-    [data-slot="dialog-content"][data-size="fullscreen"]
-    [data-slot="dialog-header"] {
-    -webkit-app-region: no-drag;
+  /* 保持全屏弹窗的缩放比例，确保 Electron 使用最终的窗口拖动命中区域。
+     Keep fullscreen dialogs at their final scale so Electron uses the final drag regions. */
+  :root[data-agw-desktop="true"] [data-slot="dialog-content"][data-size="fullscreen"] {
+    --tw-enter-scale: 1 !important;
+    --tw-exit-scale: 1 !important;
   }
 
   :root[data-agw-desktop="true"]
     [data-slot="dialog-content"][data-size="fullscreen"]
-    :is(
-      [data-slot="dialog-header"][data-window-drag="true"],
-      [data-slot="dialog-header"] [data-slot="dialog-title"]
-    ) {
+    [data-slot="dialog-header"] {
     -webkit-app-region: drag;
   }
 
@@ -341,8 +339,23 @@ div[role="option"]:hover {
 
   :root[data-agw-desktop="true"]
     [data-slot="dialog-content"][data-size="fullscreen"]
-    [data-slot="dialog-header"]
-    :is(button, a, input, [role="button"]) {
+    :is(
+      [data-slot="dialog-title"],
+      [data-slot="dialog-description"],
+      [data-slot="dialog-header"]
+        :is(
+          button,
+          a,
+          input,
+          textarea,
+          select,
+          [role="button"],
+          [role="textbox"],
+          [role="combobox"],
+          [contenteditable="true"],
+          [data-selectable-text]
+        )
+    ) {
     -webkit-app-region: no-drag;
   }
 

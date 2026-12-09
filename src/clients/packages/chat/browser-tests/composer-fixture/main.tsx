@@ -108,7 +108,6 @@ function ComposerFixture() {
                   <UserInput.BottomLeft>
                     <ChatInputToolbar
                       commandSource={{ mode: "unsupported" }}
-                      isExecuting={false}
                       isTransitioning={false}
                       permissionMode={permissionMode}
                       agentMode={agentMode}

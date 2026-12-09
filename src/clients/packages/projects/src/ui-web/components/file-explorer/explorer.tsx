@@ -26,6 +26,7 @@ export default function Explorer({
   onFileDeleted,
   onFileSelected,
   selectedFilePath,
+  selectedDiffScope,
   onFileReseted,
   onFileGitScopeChanged,
   contextMenuItems,
@@ -43,6 +44,7 @@ export default function Explorer({
   onFileDeleted: (filePath: string) => void;
   onFileSelected: FileTreeSelectionHandler;
   selectedFilePath?: string | null;
+  selectedDiffScope?: GitDiffScope | null;
   onFileReseted: (filePath: string | null) => void;
   onFileGitScopeChanged: (path: string, targetScope: GitDiffScope) => void;
   /** 右键菜单的扩展菜单项，非空时列在内置项之后。Extension context menu items listed after the built-in ones when non-empty. */
@@ -230,6 +232,7 @@ export default function Explorer({
                 groups={changeGroups}
                 onFileSelect={onFileSelected}
                 selectedPath={selectedFilePath}
+                selectedDiffScope={selectedDiffScope}
                 onFileDeleted={handleFileDeleted}
                 onFileReset={handleFileReset}
                 onGitScopeChanged={handleGitScopeChanged}

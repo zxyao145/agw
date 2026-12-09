@@ -3,9 +3,10 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { HubConnectionBuilder, HttpTransportType, LogLevel } from "@microsoft/signalr";
 import WebSocket, { type RawData } from "ws";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { readApiResult, standaloneHostTest as test } from "./standalone-host";
+import { dragSelectText } from "./text-selection-helpers";
 
 type ProjectConversation = { conversationId: string; title: string };
 type ConversationPage = { items: ProjectConversation[]; total: number };
@@ -125,6 +126,39 @@ test("conversation ranges keep the current route and delete only selected conver
 
   const anchorButton = conversationButton(page, anchor.title);
   const endpointButton = conversationButton(page, endpoint.title);
+  const blankButton = conversationButton(page, outside[1]!.title);
+  await blankButton.click({ position: { x: 6, y: 12 } });
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("conversationId"))
+    .toBe(outside[1]!.conversationId);
+  await expect(blankButton).toHaveAttribute("aria-current", "true");
+
+  await anchorButton.click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("conversationId"))
+    .toBe(anchor.conversationId);
+  await expect(anchorButton).toHaveAttribute("aria-current", "true");
+
+  const routeBeforeSelection = page.url();
+  await dragSelectText(page, endpointButton.locator("[data-selectable-text]"), true);
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ""))
+    .toBe(endpoint.title);
+  await expect.poll(() => page.url()).toBe(routeBeforeSelection);
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("conversationId"))
+    .toBe(anchor.conversationId);
+  await expect(anchorButton).toHaveAttribute("aria-current", "true");
+  await expect(selectionStatus(page)).toHaveText("0 conversations selected");
+
+  await endpointButton.click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("conversationId"))
+    .toBe(endpoint.conversationId);
+  await expect(endpointButton).toHaveAttribute("aria-current", "true");
+  await endpointButton.dblclick();
+  await expect(selectionStatus(page)).toHaveText("0 conversations selected");
+
   await anchorButton.click();
   await expect
     .poll(() => new URL(page.url()).searchParams.get("conversationId"))
@@ -311,6 +345,30 @@ test("deleting the current conversation in the narrow drawer focuses New convers
   ).toBeFocused();
 });
 
+test("ChatAside token usage heading and total can be selected and copied", async ({
+  page,
+  standaloneHost,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  const { projectId } = await createConversationFixture(page, standaloneHost, ["Token usage copy"]);
+  await proxyExecutionHub(page, standaloneHost.origin);
+  const { items } = await getConversations(page, standaloneHost.origin, projectId);
+  expect(items).toHaveLength(1);
+  await page.goto(`/chat/?projectId=${projectId}&conversationId=${items[0]!.conversationId}`);
+
+  const aside = page.getByRole("complementary", { name: "Current conversation details" });
+  const heading = aside.getByRole("heading", { name: "Token usage", exact: true });
+  const total = aside.getByText("Total", { exact: true }).locator("..").locator("dd");
+  await expect(heading).toBeVisible();
+  await expect(total).toHaveText(/^\d+$/u);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: new URL(page.url()).origin,
+  });
+  await expectSelectedAndCopied(page, heading, "Token usage");
+  await expectSelectedAndCopied(page, total, (await total.textContent())!.trim());
+});
+
 async function createConversationFixture(
   page: Page,
   standaloneHost: { root: string; origin: string },
@@ -470,6 +528,15 @@ function conversationButton(page: Page, title: string) {
 
 function selectionStatus(page: Page) {
   return page.getByRole("status");
+}
+
+async function expectSelectedAndCopied(page: Page, target: Locator, expected: string) {
+  await dragSelectText(page, target);
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ""))
+    .toBe(expected);
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
 }
 
 async function startModelServer() {
