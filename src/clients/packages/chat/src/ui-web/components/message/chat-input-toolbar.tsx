@@ -45,7 +45,6 @@ type ChatInputToolbarProps = {
   agentNodes?: readonly AgentNodeCapability[];
   nodeModes?: readonly NodeModeState[];
   nodePermissionModes?: readonly AgentflowNodePermissionMode[];
-  isExecuting: boolean;
   isTransitioning: boolean;
   permissionMode: PermissionMode;
   activePermissionMode?: PermissionMode | null;
@@ -88,7 +87,6 @@ export function ChatInputToolbar({
   agentNodes = [],
   nodeModes = [],
   nodePermissionModes = [],
-  isExecuting,
   isTransitioning,
   permissionMode,
   activePermissionMode,

@@ -1,3 +1,5 @@
+export const LAUNCH_AGENT_LABEL = "com.agw.server";
+
 function escapeXml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -14,7 +16,7 @@ export function buildLaunchAgentPlist(serverPath: string, workingDirectory: stri
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.agw.server</string>
+  <string>${LAUNCH_AGENT_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
     <string>${executable}</string>

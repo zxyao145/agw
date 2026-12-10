@@ -714,15 +714,6 @@ public class AgentHandlerFactoryTests
         );
     }
 
-    private static AgentCard CreateAgentCard(string name) =>
-        new()
-        {
-            Name = name,
-            Description = $"{name} description",
-            Version = "1.0.0",
-            Capabilities = new AgentCapabilities { Streaming = true },
-        };
-
     private static RequestContext CreateRequestContext(bool streamingResponse, List<Part> parts) =>
         new()
         {

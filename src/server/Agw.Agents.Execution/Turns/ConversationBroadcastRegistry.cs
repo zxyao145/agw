@@ -177,11 +177,10 @@ internal sealed class ConversationBroadcastRegistry
             : Task.CompletedTask;
     }
 
-    public IReadOnlyList<DiscoveryMark> GetDiscoveryMarks() =>
+    public IReadOnlyList<ConversationBroadcast.ConversationDiscoveryMark> GetDiscoveryMarks() =>
         _broadcasts
             .Select(pair => pair.Value.Broadcast.GetDiscoveryMark())
-            .Where(mark => mark is not null)
-            .Select(mark => new DiscoveryMark(mark!.UserId, mark.Mark, mark.KnownTurnIdsAtMaximum))
+            .OfType<ConversationBroadcast.ConversationDiscoveryMark>()
             .ToArray();
 
     private Entry GetOrCreateEntry(ConversationKey key) =>
@@ -223,12 +222,6 @@ internal sealed class ConversationBroadcastRegistry
         if (turn.ConversationId != conversationId)
             throw new AgwException(ErrorCodes.InvalidParam, "The turn belongs to a different conversation.");
     }
-
-    internal sealed record DiscoveryMark(
-        string UserId,
-        ConversationTurnMark Mark,
-        IReadOnlyCollection<Guid> KnownTurnIdsAtMaximum
-    );
 
     private sealed record ConversationKey(string UserId, Guid ConversationId);
 

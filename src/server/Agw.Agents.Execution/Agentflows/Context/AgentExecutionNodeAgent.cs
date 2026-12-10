@@ -534,17 +534,6 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
                 resumedAnswers != null,
                 _nodePath
             );
-            instance.EngineKind = runtime.EngineKind;
-            instance.RecoveryPoint = new AgentExecutionRecoveryPoint(
-                _nodePath,
-                node.ActivationIndex,
-                node.ExecutionId,
-                key.HistoryScope,
-                durableInput.HistoryBoundary,
-                saved?.InputJson ?? DurableExecutionJson.Serialize(durableInput),
-                null,
-                null
-            );
             var savedResult = saved?.ResultJson;
             if (savedResult != null)
             {
@@ -572,11 +561,24 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
                 );
             }
             else
+            {
+                instance.EngineKind = runtime.EngineKind;
+                instance.RecoveryPoint = new AgentExecutionRecoveryPoint(
+                    _nodePath,
+                    node.ActivationIndex,
+                    node.ExecutionId,
+                    key.HistoryScope,
+                    durableInput.HistoryBoundary,
+                    DurableExecutionJson.Serialize(durableInput),
+                    null,
+                    null
+                );
                 scope.SetInstanceCheckpointStore(
                     new InMemoryTurnCheckpointStore(),
                     recoveryPoint?.InstanceCheckpoint?.StepIndex ?? 0
                 );
-            instance.Checkpoints = scope.Checkpoints;
+                instance.Checkpoints = scope.Checkpoints;
+            }
 
             IReadOnlyList<DurableResolvedInteraction>? answers = null;
             if (checkpoint is { Kind: TurnCheckpointKind.AwaitingInput })

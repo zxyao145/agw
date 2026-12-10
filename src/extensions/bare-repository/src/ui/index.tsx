@@ -17,7 +17,6 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ChevronRight,
   Cloud,
   GitBranch,
   Info,
@@ -262,35 +261,12 @@ function DropdownSeparator(props: React.ComponentProps<typeof DropdownMenuPrimit
   return <DropdownMenuPrimitive.Separator className="ui-menu-separator" {...props} />;
 }
 
-function DropdownSubTrigger(props: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger>) {
-  return (
-    <DropdownMenuPrimitive.SubTrigger className="ui-menu-item" {...props}>
-      {props.children}
-      <ChevronRight aria-hidden="true" size={14} />
-    </DropdownMenuPrimitive.SubTrigger>
-  );
-}
-
-function DropdownSubContent(props: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
-  return (
-    <DropdownMenuPrimitive.SubContent
-      className="ui-menu-content"
-      collisionPadding={POPUP_COLLISION_PADDING}
-      {...props}
-    />
-  );
-}
-
 export const Menu = {
   Root: DropdownRoot,
   Trigger: DropdownTrigger,
   Content: DropdownContent,
   Item: DropdownItem,
   Separator: DropdownSeparator,
-  Sub: DropdownMenuPrimitive.Sub,
-  SubTrigger: DropdownSubTrigger,
-  SubContent: DropdownSubContent,
-  Label: DropdownMenuPrimitive.Label,
 };
 
 function ContextRoot(props: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
@@ -341,35 +317,12 @@ function ContextSeparator(props: React.ComponentProps<typeof ContextMenuPrimitiv
   return <ContextMenuPrimitive.Separator className="ui-menu-separator" {...props} />;
 }
 
-function ContextSubTrigger(props: React.ComponentProps<typeof ContextMenuPrimitive.SubTrigger>) {
-  return (
-    <ContextMenuPrimitive.SubTrigger className="ui-menu-item" {...props}>
-      {props.children}
-      <ChevronRight aria-hidden="true" size={14} />
-    </ContextMenuPrimitive.SubTrigger>
-  );
-}
-
-function ContextSubContent(props: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
-  return (
-    <ContextMenuPrimitive.SubContent
-      className="ui-menu-content"
-      collisionPadding={POPUP_COLLISION_PADDING}
-      {...props}
-    />
-  );
-}
-
 export const ContextMenu = {
   Root: ContextRoot,
   Trigger: ContextTrigger,
   Content: ContextContent,
   Item: ContextItem,
   Separator: ContextSeparator,
-  Sub: ContextMenuPrimitive.Sub,
-  SubTrigger: ContextSubTrigger,
-  SubContent: ContextSubContent,
-  Label: ContextMenuPrimitive.Label,
 };
 
 export function Dialog({
@@ -757,14 +710,6 @@ export function SelectContent({
   );
 }
 
-export function SelectGroup(props: React.ComponentProps<typeof SelectPrimitive.Group>) {
-  return <SelectPrimitive.Group {...props} />;
-}
-
-export function SelectLabel(props: React.ComponentProps<typeof SelectPrimitive.Label>) {
-  return <SelectPrimitive.Label className="ui-select-label" {...props} />;
-}
-
 export function SelectItem({
   children,
   className,
@@ -790,26 +735,6 @@ export function TextField({
   ...props
 }: React.InputHTMLAttributes<HTMLInputElement> & { label?: string; hint?: string }) {
   const input = <input className={["ui-input", className].filter(Boolean).join(" ")} {...props} />;
-  return label ? (
-    <label className="ui-field">
-      <span>{label}</span>
-      {input}
-      {hint && <small>{hint}</small>}
-    </label>
-  ) : (
-    input
-  );
-}
-
-export function TextArea({
-  label,
-  hint,
-  className,
-  ...props
-}: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { label?: string; hint?: string }) {
-  const input = (
-    <textarea className={["ui-textarea", className].filter(Boolean).join(" ")} {...props} />
-  );
   return label ? (
     <label className="ui-field">
       <span>{label}</span>

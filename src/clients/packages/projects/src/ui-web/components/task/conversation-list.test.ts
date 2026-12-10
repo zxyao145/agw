@@ -10,8 +10,18 @@ import {
   type ConversationSummary,
 } from "../../../services/task-client";
 
-const { window, React, act, fireEvent, render, screen, waitFor, within } =
-  await setupDomEnvironment();
+const {
+  window,
+  React,
+  act,
+  fireEvent,
+  clickWithPointer,
+  selectWithPointer,
+  render,
+  screen,
+  waitFor,
+  within,
+} = await setupDomEnvironment();
 Object.defineProperty(globalThis, "DOMRect", { configurable: true, value: window.DOMRect });
 const { configureApiRuntime, resetApiRuntime } = await import("@agw/api");
 const { QueryClient, QueryClientProvider } = await import("@agw/components/query");
@@ -120,6 +130,26 @@ test("a click selects with pinned false and a double click with pinned true", as
   fireEvent.doubleClick(row);
 
   assert.deepEqual(options, [{ pinned: false }, { pinned: false }, { pinned: true }]);
+});
+
+test("selecting a title suppresses its click and double-click while a fresh click opens it", async () => {
+  const options: Array<{ pinned: boolean }> = [];
+  renderList(undefined, [], { onConversationSelect: (_, selection) => options.push(selection) });
+
+  const title = await screen.findByText("First chat");
+  const row = screen.getByRole("button", { name: "First chat" });
+  selectWithPointer(row, title, 31);
+  fireEvent.click(row, { detail: 1, button: 0 });
+
+  selectWithPointer(row, title, 32, 0, 4);
+  fireEvent.click(row, { detail: 2, button: 0 });
+  fireEvent.doubleClick(row, { detail: 2, button: 0 });
+
+  assert.deepEqual(options, []);
+
+  clickWithPointer(row, 33);
+
+  assert.deepEqual(options, [{ pinned: false }]);
 });
 
 test("loaded items are reported", async () => {

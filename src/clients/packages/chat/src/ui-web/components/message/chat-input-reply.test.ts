@@ -112,6 +112,15 @@ test("the composer replies to an Agent request with its name and message", async
   );
 });
 
+test("a running execution keeps the permission control usable", () => {
+  renderInput({ supportedPermissionModes: ["fullAccess", "alwaysAsk"] });
+
+  assert.equal(
+    screen.getByRole("combobox", { name: "Tool permission mode" }).hasAttribute("disabled"),
+    false,
+  );
+});
+
 test("reply mode keeps Stop available while an Agent is waiting", () => {
   let stopped = false;
   renderInput({

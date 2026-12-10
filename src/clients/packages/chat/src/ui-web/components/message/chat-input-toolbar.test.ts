@@ -40,7 +40,6 @@ type ToolbarOptions = {
   supportedPermissionModes?: readonly PermissionMode[];
   permissionReason?: string;
   permissionUnavailable?: string;
-  isExecuting?: boolean;
   isTransitioning?: boolean;
   commands?: string[];
   permissionModes?: PermissionMode[];
@@ -65,7 +64,6 @@ function renderToolbar(options: ToolbarOptions = {}) {
     React.createElement(ChatInputToolbar, {
       commandSource:
         options.commandSource ?? systemSource([modeCommand, skillCommand, toolCommand]),
-      isExecuting: options.isExecuting ?? false,
       isTransitioning: options.isTransitioning ?? false,
       permissionMode: options.permissionMode ?? "alwaysAsk",
       activePermissionMode: options.activePermissionMode,
@@ -409,15 +407,6 @@ test("a transition blocks the permission control", () => {
   assert.equal(
     screen.getByRole("combobox", { name: "Tool permission mode" }).hasAttribute("disabled"),
     true,
-  );
-});
-
-test("a running execution keeps the permission control usable", () => {
-  renderToolbar({ isExecuting: true });
-
-  assert.equal(
-    screen.getByRole("combobox", { name: "Tool permission mode" }).hasAttribute("disabled"),
-    false,
   );
 });
 

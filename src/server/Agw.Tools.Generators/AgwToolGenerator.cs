@@ -1095,9 +1095,6 @@ public sealed class AgwToolGenerator : IIncrementalGenerator
         return null;
     }
 
-    private static bool HasNamedArgument(AttributeData? attribute, string name) =>
-        attribute?.NamedArguments.Any(pair => pair.Key == name) == true;
-
     private static string? GetNamedString(AttributeData? attribute, string name) =>
         attribute?.NamedArguments.FirstOrDefault(pair => pair.Key == name).Value.Value as string;
 

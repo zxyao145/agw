@@ -7,7 +7,17 @@ import type { ExplorerContextMenuArgs, ExtensionMenuItem } from "../../../lib/ex
 import type { GitChangeGroup } from "./types";
 
 const environment = await setupDomEnvironment();
-const { React, act, fireEvent, render, screen, waitFor, within } = environment;
+const {
+  React,
+  act,
+  fireEvent,
+  clickWithPointer,
+  selectWithPointer,
+  render,
+  screen,
+  waitFor,
+  within,
+} = environment;
 // Radix ContextMenu 用 DOMRect 描述指针位置；测试环境没有把 jsdom 的 DOMRect 放到全局。
 // Radix ContextMenu describes the pointer position with DOMRect, which the environment does not expose globally.
 Object.defineProperty(globalThis, "DOMRect", {
@@ -103,6 +113,65 @@ test("a double click on a file selects it pinned", () => {
     ["README.md", undefined, { pinned: false }],
     ["README.md", undefined, { pinned: true }],
   ]);
+});
+
+test("selecting a file name suppresses open and pin, then a fresh click opens it", () => {
+  const selections: unknown[][] = [];
+  render(tree({ selectedPath: null, onFileSelect: (...args) => selections.push(args) }));
+
+  const name = screen.getByText("README.md");
+  const row = name.parentElement;
+  assert.ok(row);
+  selectWithPointer(row, name, 41);
+  fireEvent.click(row, { detail: 1, button: 0 });
+
+  selectWithPointer(row, name, 42, 0, 4);
+  fireEvent.click(row, { detail: 2, button: 0 });
+  fireEvent.doubleClick(row, { detail: 2, button: 0 });
+
+  assert.deepEqual(selections, []);
+
+  clickWithPointer(row, 43);
+
+  assert.deepEqual(selections, [["README.md", undefined, { pinned: false }]]);
+});
+
+test("a drag selection outside the file name still allows the row click", () => {
+  const selections: unknown[][] = [];
+  render(tree({ selectedPath: null, onFileSelect: (...args) => selections.push(args) }));
+
+  const size = screen.getByText("12 B");
+  const row = size.parentElement;
+  assert.ok(row);
+
+  selectWithPointer(row, size, 44);
+  assert.equal(environment.window.getSelection()?.toString(), "12 B");
+  fireEvent.click(row, { detail: 1, button: 0 });
+
+  assert.deepEqual(selections, [["README.md", undefined, { pinned: false }]]);
+});
+
+test("selecting a directory name does not toggle it, and its next click expands it", async () => {
+  render(tree({ rootItems: DOCS, selectedPath: null }));
+
+  const name = screen.getByText("docs");
+  const row = name.parentElement;
+  assert.ok(row);
+  selectWithPointer(row, name, 51);
+  fireEvent.click(row, { detail: 1, button: 0 });
+
+  assert.equal(
+    screen.getByRole("treeitem", { name: "docs" }).getAttribute("aria-expanded"),
+    "false",
+  );
+
+  clickWithPointer(row, 52);
+
+  assert.equal(
+    screen.getByRole("treeitem", { name: "docs" }).getAttribute("aria-expanded"),
+    "true",
+  );
+  await screen.findByText("sub");
 });
 
 test("selectedPath highlights the file and expands its folders", async (context) => {

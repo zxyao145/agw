@@ -246,7 +246,7 @@ export function ProjectWorkspace({
     );
   }
 
-  async function merge(item: WorkspaceFeature, repo: FeatureRepository) {
+  async function merge(repo: FeatureRepository) {
     const main = mainDefaults.get(repo.name);
     if (!main || main.error || !repo.branch) return;
     setPending((previous) => new Set(previous).add(DIALOG));
@@ -427,7 +427,7 @@ export function ProjectWorkspace({
                         variant="primary"
                         disabled={Boolean(mergeBlock) || deleting}
                         title={mergeBlock || `Merge into ${main?.defaultBranch}`}
-                        onClick={() => void merge(feature, repo)}
+                        onClick={() => void merge(repo)}
                       >
                         <GitMerge size={15} /> Merge
                       </Button>

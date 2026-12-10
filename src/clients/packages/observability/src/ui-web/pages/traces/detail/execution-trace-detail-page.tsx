@@ -309,7 +309,7 @@ function ExecutionTraceDetailContent() {
               role="tab"
               aria-controls="execution-trace-steps-panel"
               aria-selected={mobilePanel === "steps"}
-              className={`min-h-10 flex-1 cursor-pointer rounded-md px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobilePanel === "steps" ? "bg-stone text-light" : "text-dust"}`}
+              className={`min-h-10 flex-1 rounded-md px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobilePanel === "steps" ? "bg-stone text-light" : "text-dust"}`}
               onClick={() => setMobilePanel("steps")}
             >
               Steps
@@ -320,7 +320,7 @@ function ExecutionTraceDetailContent() {
               role="tab"
               aria-controls="execution-trace-details-panel"
               aria-selected={mobilePanel === "details"}
-              className={`min-h-10 flex-1 cursor-pointer rounded-md px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobilePanel === "details" ? "bg-stone text-light" : "text-dust"}`}
+              className={`min-h-10 flex-1 rounded-md px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobilePanel === "details" ? "bg-stone text-light" : "text-dust"}`}
               onClick={() => setMobilePanel("details")}
             >
               Details
@@ -406,7 +406,7 @@ function TraceTreeNodeRow({
             type="button"
             aria-label={`${isExpanded ? "Collapse" : "Expand"} ${node.label}`}
             aria-expanded={isExpanded}
-            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-dust hover:bg-stone/70 hover:text-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-dust hover:bg-stone/70 hover:text-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => onToggle(node.key)}
           >
             {isExpanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
@@ -418,7 +418,7 @@ function TraceTreeNodeRow({
           type="button"
           aria-current={selected ? "true" : undefined}
           aria-label={`Select ${node.label}`}
-          className={`min-h-9 min-w-0 flex-1 cursor-pointer rounded-md px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "bg-stone text-light ring-1 ring-border" : "text-dust hover:bg-stone/50 hover:text-light"}`}
+          className={`min-h-9 min-w-0 flex-1 rounded-md px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "bg-stone text-light ring-1 ring-border" : "text-dust hover:bg-stone/50 hover:text-light"}`}
           onClick={() => onSelect(node)}
         >
           <span className="block truncate">{node.label}</span>
@@ -719,8 +719,8 @@ function TraceContentValue({
 }) {
   const [expanded, setExpanded] = useState(false);
   const view = getTraceContentView(content, emptyLabel, nullAsValue, messageArray, missingLabel);
-  const long = view.values.some((value) => value.length > 800);
   const previewIndex = view.values.findIndex((value) => value.length > 800);
+  const long = previewIndex !== -1;
   const previewValue = view.values[previewIndex] ?? "";
 
   useEffect(() => {
@@ -751,7 +751,7 @@ function TraceContentValue({
             {previewValue.slice(0, 480)}…
           </pre>
           <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-            <summary className="min-h-8 cursor-pointer text-xs text-dust underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <summary className="min-h-8 text-xs text-dust underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {expanded ? "Hide full content" : "Expand full content"}
             </summary>
             <div className="pt-2">{values}</div>

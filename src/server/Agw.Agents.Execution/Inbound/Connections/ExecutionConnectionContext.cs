@@ -748,16 +748,8 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
                     ValidateSnapshotAsync
                 )
                 .ConfigureAwait(false);
-            if (_conversations != null)
-            {
-                if (existing?.ConversationId == conversationId)
-                    await SubscribeConversationAsync(
-                        new ConversationResume(command.ResumeTurnId, null),
-                        cancellationToken
-                    );
-                else if (await _acceptance.FindTurnAsync(command.ResumeTurnId, CancellationToken.None) is { } accepted)
-                    await _conversations.TurnAcceptedAsync(_userId, conversationId, accepted, CancellationToken.None);
-            }
+            if (_conversations != null && existing?.ConversationId == conversationId)
+                await SubscribeConversationAsync(new ConversationResume(command.ResumeTurnId, null), cancellationToken);
             _turnSettings = settings;
             await SendPermissionStatusAsync(starting: true);
             _target = new ExecutionTarget(

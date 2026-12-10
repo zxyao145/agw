@@ -1,14 +1,16 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
+import { readLocalServerRuntime } from "../runtime/local-server-runtime";
 import { getServerDataDirectory } from "../runtime/server-data-directory";
 import {
   buildLaunchAgentPlist,
   buildSystemdUserUnit,
   buildWindowsTaskArguments,
+  LAUNCH_AGENT_LABEL,
 } from "./registration";
 
 const execFileAsync = promisify(execFile);
@@ -17,6 +19,7 @@ export class DaemonManager {
   public constructor(
     private readonly platform: NodeJS.Platform,
     private readonly serverPath: string,
+    private readonly appVersion: string,
   ) {}
 
   public async isServerBundled(): Promise<boolean> {
@@ -77,6 +80,8 @@ export class DaemonManager {
   private async installLaunchAgent(): Promise<void> {
     const plist = this.launchAgentPath();
     const workingDirectory = dirname(getServerDataDirectory());
+    const contents = buildLaunchAgentPlist(this.serverPath, workingDirectory);
+    if (await this.canReuseLaunchAgent(plist, contents)) return;
     await mkdir(dirname(plist), { recursive: true });
     await mkdir(workingDirectory, { recursive: true, mode: 0o700 });
     await this.runIgnoringFailure("launchctl", [
@@ -84,11 +89,46 @@ export class DaemonManager {
       `gui/${process.getuid?.() ?? 0}`,
       plist,
     ]);
-    await writeFile(plist, buildLaunchAgentPlist(this.serverPath, workingDirectory), {
+    await writeFile(plist, contents, {
       encoding: "utf8",
       mode: 0o600,
     });
     await execFileAsync("launchctl", ["bootstrap", `gui/${process.getuid?.() ?? 0}`, plist]);
+  }
+
+  private async canReuseLaunchAgent(plist: string, expectedContents: string): Promise<boolean> {
+    const contents = await readFile(plist, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (contents !== expectedContents) return false;
+
+    const runtime = await readLocalServerRuntime();
+    if (!runtime || runtime.serverVersion.split("+", 1)[0] !== this.appVersion) return false;
+
+    const { stdout } = await execFileAsync("launchctl", ["list"]);
+    const running = stdout
+      .split("\n")
+      .some(
+        (line) => line.startsWith(`${runtime.pid}\t`) && line.endsWith(`\t${LAUNCH_AGENT_LABEL}`),
+      );
+    if (!running) return false;
+
+    // Setup 期间的 Server 也可以复用。Reuse a live Server while setup is pending.
+    try {
+      const response = await fetch(new URL("/api/health/live", runtime.baseUrl), {
+        redirect: "error",
+        signal: AbortSignal.timeout(1_000),
+      });
+      return response.ok;
+    } catch (error) {
+      if (
+        error instanceof TypeError ||
+        (error instanceof DOMException && error.name === "TimeoutError")
+      )
+        return false;
+      throw error;
+    }
   }
 
   private async installSystemdUserService(): Promise<void> {
@@ -100,7 +140,7 @@ export class DaemonManager {
   }
 
   private launchAgentPath(): string {
-    return join(homedir(), "Library", "LaunchAgents", "com.agw.server.plist");
+    return join(homedir(), "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
   }
 
   private systemdUnitPath(): string {

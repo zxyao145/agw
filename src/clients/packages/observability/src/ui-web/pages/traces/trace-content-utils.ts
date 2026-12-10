@@ -1,7 +1,6 @@
 import type { ExecutionTraceContent } from "./execution-trace-types";
 
 export type TraceContentView = {
-  state: "missing" | "empty" | "value";
   values: string[];
   truncated: boolean;
 };
@@ -14,19 +13,18 @@ export function getTraceContentView(
   missingLabel = "Content not recorded",
 ): TraceContentView {
   if (!content.recorded) {
-    return { state: "missing", values: [missingLabel], truncated: content.truncated };
+    return { values: [missingLabel], truncated: content.truncated };
   }
 
   if (content.value === null || content.value === undefined) {
     return {
-      state: "empty",
       values: [nullAsValue ? "null" : emptyLabel],
       truncated: content.truncated,
     };
   }
 
   if (content.value === "") {
-    return { state: "value", values: ['""'], truncated: content.truncated };
+    return { values: ['""'], truncated: content.truncated };
   }
 
   try {
@@ -34,7 +32,6 @@ export function getTraceContentView(
     if (Array.isArray(parsed)) {
       if (!messageArray) {
         return {
-          state: "value",
           values: [JSON.stringify(parsed, null, 2)],
           truncated: content.truncated,
         };
@@ -44,28 +41,25 @@ export function getTraceContentView(
         .map(formatMessage)
         .filter((message): message is string => message !== undefined);
       return {
-        state: "value",
         values: messages.length === 0 ? [emptyLabel] : messages,
         truncated: content.truncated,
       };
     }
     if (parsed === null && !nullAsValue) {
-      return { state: "empty", values: [emptyLabel], truncated: content.truncated };
+      return { values: [emptyLabel], truncated: content.truncated };
     }
     if (typeof parsed === "string") {
       return {
-        state: "value",
         values: [parsed === "" ? '""' : parsed],
         truncated: content.truncated,
       };
     }
     return {
-      state: "value",
       values: [JSON.stringify(parsed, null, 2)],
       truncated: content.truncated,
     };
   } catch {
-    return { state: "value", values: [content.value], truncated: content.truncated };
+    return { values: [content.value], truncated: content.truncated };
   }
 }
 
