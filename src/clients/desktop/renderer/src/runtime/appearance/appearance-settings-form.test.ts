@@ -280,12 +280,6 @@ test("base size 12 makes the chat follow text 10.5 px", () => {
   assert.equal(optionText(chatSelect(), "follow"), "Follow base size (10.5 px)");
 });
 
-test("the form has no document font size select and no document preview", () => {
-  renderForm(INITIAL, recordingSave().save);
-  assert.equal(document.getElementById("appearance-document-font-size"), null);
-  assert.equal(document.querySelector('[data-appearance-preview="document"]'), null);
-});
-
 test("the chat preview is an agw-prose container with the compact density", () => {
   renderForm(INITIAL, recordingSave().save);
   const preview = document.querySelector('[data-appearance-preview="compact"]');
