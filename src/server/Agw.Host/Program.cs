@@ -38,7 +38,6 @@ using Agw.Shared.Data.Abstractions;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Results;
 using Agw.Shared.Runtime;
-using Agw.Shared.Utils;
 using Agw.Skills;
 using Agw.Tools;
 using Bens.Results;
@@ -236,7 +235,6 @@ public static class AgwHostApplication
             }
             builder.Services.AddApiResult();
             builder.Services.AddHttpClient();
-            builder.Services.AddSingleton<IocUtil>();
             var allowedOrigins = builder.Configuration.GetSection("Auth:AllowedOrigins").Get<string[]>() ?? [];
             builder.Services.AddCors(options =>
             {
@@ -343,7 +341,6 @@ public static class AgwHostApplication
                 "Database connection string: {DatabaseConnectionString}",
                 DatabaseConnectionStringResolver.ToSafeLogValue(databaseConnectionString)
             );
-            var iocUtil = app.Services.GetRequiredService<IocUtil>();
 
             // 首次启动执行配置的 Setup，已初始化的 Control Plane 维护系统数据。
             // Applies configured first-run Setup or maintains system data on an initialized Control Plane.

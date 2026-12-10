@@ -426,22 +426,6 @@ public sealed class AgentflowCheckpointStore
             )
             .ConfigureAwait(false);
 
-    internal async Task<Guid?> GetSourceTurnIdAsync(
-        Guid occurrenceId,
-        string userId,
-        CancellationToken cancellationToken
-    )
-    {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<IAgentsDbContext>();
-        return await dbContext
-            .AgentflowCheckpoints.AsNoTracking()
-            .Where(item => item.Id == occurrenceId && item.UserId == userId)
-            .Select(item => item.SourceTurnId)
-            .SingleOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
-    }
-
     private async Task<AgentflowCheckpointSnapshot> PrepareResumeAsync(
         Guid occurrenceId,
         Guid projectId,
