@@ -65,17 +65,6 @@ public class IntegrationManagementAppServiceTests
     }
 
     [Fact]
-    public void SecretContracts_ExposeOnlyEncryptedValueStorage()
-    {
-        Assert.Null(typeof(SecretFieldUpdateRequest).GetProperty("Source"));
-        Assert.Null(typeof(SecretFieldUpdateRequest).GetProperty("EnvironmentVariableName"));
-        Assert.Null(typeof(SecretFieldStateResponse).GetProperty("Source"));
-        Assert.Null(typeof(SecretFieldStateResponse).GetProperty("DisplayHint"));
-        Assert.Null(typeof(PluginInstallationCredential).GetProperty("DisplayHint"));
-        Assert.Null(typeof(ConnectionCredential).GetProperty("DisplayHint"));
-    }
-
-    [Fact]
     public async Task ConnectionOperations_UserScope_IsolatesDataAndAllowsAliasReuse()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

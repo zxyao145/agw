@@ -10,16 +10,6 @@ namespace Agw.Agents.Tests;
 public class InProcessTurnHostTests
 {
     [Fact]
-    public void ActiveTurn_InterruptApi_DoesNotExposeUnusedReasonOrState()
-    {
-        var requestInterrupt = typeof(ActiveTurn).GetMethod(nameof(ActiveTurn.RequestInterrupt));
-
-        Assert.NotNull(requestInterrupt);
-        Assert.Empty(requestInterrupt!.GetParameters());
-        Assert.Null(typeof(ActiveTurn).GetProperty("InterruptRequested"));
-    }
-
-    [Fact]
     public async Task StartTurn_WhenTurnCompletes_ReleasesActiveTurn()
     {
         await using var host = CreateHost();

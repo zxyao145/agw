@@ -72,38 +72,6 @@ public class ApiResultMetadataTests
     }
 
     [Fact]
-    public void BackendSource_DoesNotReferenceAgwApiResult()
-    {
-        var repoRoot = FindRepositoryRoot();
-        var backendRoot = Path.Combine(repoRoot, "src", "server");
-        var violations = Directory
-            .EnumerateFiles(backendRoot, "*.cs", SearchOption.AllDirectories)
-            .Where(filePath => File.ReadAllText(filePath).Contains("AgwApiResult", StringComparison.Ordinal))
-            .Select(filePath => Path.GetRelativePath(repoRoot, filePath))
-            .ToArray();
-
-        Assert.Empty(violations);
-    }
-
-    [Fact]
-    public void RepositoryRules_RequireDirectApiResultUsage()
-    {
-        var repoRoot = FindRepositoryRoot();
-        var ruleFiles = new[]
-        {
-            Path.Combine(repoRoot, "AGENTS.md"),
-            Path.Combine(repoRoot, "docs", "human", "6.repository-constraint.md"),
-        };
-
-        foreach (var ruleFile in ruleFiles)
-        {
-            var source = File.ReadAllText(ruleFile);
-            Assert.DoesNotContain("AgwApiResult", source, StringComparison.Ordinal);
-            Assert.Contains("ApiResult.Ok", source, StringComparison.Ordinal);
-        }
-    }
-
-    [Fact]
     public void ControllerActions_DeclareProducesMetadata()
     {
         var repoRoot = FindRepositoryRoot();

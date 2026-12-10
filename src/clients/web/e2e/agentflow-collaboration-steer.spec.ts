@@ -21,7 +21,6 @@ test("Steer reaches a selected concurrent block member and preserves its output 
   page,
   standaloneHost,
 }) => {
-  test.setTimeout(60_000);
   const model = await startModelServer();
   let hubStarted = false;
   const { origin, root } = standaloneHost;
@@ -238,7 +237,6 @@ test("Magentic plan review can be revised and approved from the browser chat", a
   page,
   standaloneHost,
 }) => {
-  test.setTimeout(60_000);
   const model = await startModelServer();
   let hubStarted = false;
   const { origin, root } = standaloneHost;

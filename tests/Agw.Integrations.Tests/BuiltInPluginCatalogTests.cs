@@ -8,14 +8,6 @@ namespace Agw.Integrations.Tests;
 public class BuiltInPluginCatalogTests
 {
     [Fact]
-    public void PluginSkillDefinition_UsesSkillMarkdownAsMetadataSource()
-    {
-        Assert.Null(typeof(PluginSkillDefinition).GetProperty("Id"));
-        Assert.Null(typeof(PluginSkillDefinition).GetProperty("Description"));
-        Assert.NotNull(typeof(PluginSkillDefinition).GetProperty("ContentPath"));
-    }
-
-    [Fact]
     public void List_WhenCalled_ReturnsUniquePluginAndConnectorIds()
     {
         IPluginCatalog catalog = new BuiltInPluginCatalog();

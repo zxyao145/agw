@@ -43,7 +43,7 @@ Use oxlint/oxfmt, not ESLint/Prettier. Package-boundary changes must pass `pnpm 
 
 Component rendering tests use the shared `@agw/test-harness` package to set up a DOM environment. When a test needs API responses, its `startApiServer` starts a real local HTTP server so components exercise their own request path. Browser and Electron checks include:
 
-- Web browser e2e (`test:e2e`, `test:e2e:export`, `test:e2e:extensions`): build `Agw.slnx` / `src/server/Agw.Standalone.Host` from the repository root, install Chromium (`pnpm --filter @agw/web exec playwright install chromium`), and run the target script from `src/clients`.
+- Web browser e2e (`test:e2e`, `test:e2e:export`, `test:e2e:extensions`): build `Agw.slnx` / `src/server/Agw.Standalone.Host` from the repository root (`test:e2e` also needs `tests/Agw.A2A.TestServer`), install Chromium (`pnpm --filter @agw/web exec playwright install chromium`), and run the target script from `src/clients`.
 - Code view and Files browser tests: `pnpm --filter @agw/code-view test:browser` and `pnpm --filter @agw/projects test:browser`.
 - Desktop extension integration tests: `pnpm --filter @agw/desktop test:extensions` (requires user confirmation before every run).
 

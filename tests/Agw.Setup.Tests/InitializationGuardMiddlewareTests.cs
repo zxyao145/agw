@@ -27,9 +27,9 @@ public class InitializationGuardMiddlewareTests
     }
 
     [Theory]
-    [InlineData("/health/live")]
-    [InlineData("/health/ready")]
-    public async Task InvokeAsync_WhenUninitializedAndLegacyHealthPath_RedirectsToSetup(string path)
+    [InlineData("/")]
+    [InlineData("/agents")]
+    public async Task InvokeAsync_WhenUninitializedAndPageGet_RedirectsToSetup(string path)
     {
         var nextCalled = false;
         var middleware = new InitializationGuardMiddleware(_ =>

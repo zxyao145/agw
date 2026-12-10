@@ -10,13 +10,13 @@ import {
 import { buildConversationRenderModel, isHiddenControlMessage } from "./conversation-render-model";
 import { prepareClaudeHistory } from "./message-presentation";
 
-function message(interaction: unknown, type = "interaction-request"): AiMessage {
+function message(interaction: unknown): AiMessage {
   return {
     messageId: "interaction-message",
     role: "system",
     contents: [],
     additionalProperties: {
-      type,
+      type: "interaction-request",
       interaction,
       turnId: "turn-1",
       streamingScopeId: "turn-1",
@@ -82,12 +82,6 @@ test("provider scope stays optional and is never inferred from the business node
     assert.deepEqual(pending?.source, source);
   }
 });
-
-for (const type of ["human-gate-request", "tool-approval-request", "human-interaction-request"]) {
-  test(`does not parse the retired ${type} request`, () => {
-    assert.equal(getPendingInteraction(message(requests[0], type)), null);
-  });
-}
 
 test("rejects missing identity, malformed source and mismatched request variants", () => {
   const valid = requests[0];

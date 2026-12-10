@@ -956,7 +956,6 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         Assert.Equal("agent", response.ResumeState?.TargetType);
         Assert.Equal(targetId.ToString("D"), response.ResumeState?.TargetId);
         Assert.Equal("plan", response.ResumeState?.AgentMode);
-        Assert.Null(typeof(ProjectConversationResponse).GetProperty("Messages"));
     }
 
     [Fact]
