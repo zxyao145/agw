@@ -4,7 +4,7 @@
 
 `Agw.Integrations` turns external accounts and service endpoints into capabilities that an in-process Agw Agent can select and use. It separates immutable integration definitions from mutable installation, account, credential, and binding state so that one plugin can support multiple protocols, authentication schemes, and accounts without coupling Agent runtime code to a specific vendor.
 
-The built-in catalog currently contains GitHub only.
+The built-in catalog contains GitHub and Linear.
 
 ## Terminology and ownership
 
@@ -45,7 +45,7 @@ Implemented:
 - connection-bound stdio, HTTP, and SSE MCP tools;
 - bundled Plugin Skills loaded through the existing Agent Skills provider;
 - Agent and Project bindings by `ConnectionId`;
-- GitHub OAuth and Native tools.
+- GitHub OAuth and Native tools, plus Linear read-only MCP tools and optional issue creation, editing, and commenting using personal API keys.
 
 Not implemented:
 
@@ -147,7 +147,7 @@ PluginDefinition
 | `McpCapabilitySourceDefinition` | Describes an MCP transport and the exact credential-to-header/environment bindings allowed for it. |
 | Capability Source `Id` | A stable identity within a Connector. MCP wrapper tools retain this ID so the source can be found again when an operation is invoked. It is not a semantic capability taxonomy. |
 | `PluginSkillDefinition` | Stores only a safe relative `ContentPath`. Skill ID and description are read from the `name` and `description` frontmatter fields in `SKILL.md`. |
-| `PluginInstallation` | One per-user row per plugin. A row is required and must be enabled before that user's Connection can contribute runtime capabilities. |
+| `PluginInstallation` | One per-user setup row per plugin. Authentication schemes with Installation Fields require an enabled installation. |
 | `Connection` | One user-owned, Agent-selectable external account or endpoint. It fixes the Plugin, Connector, Auth Scheme, display name, immutable per-owner alias, status, subject, and non-secret configuration. |
 | Credential | An encrypted value owned by either a Plugin Installation or a Connection and addressed by a stable slot. |
 
@@ -271,7 +271,7 @@ Only `Ready` contributes tools and bundled Skills.
 
 | Status | Meaning and typical entry path |
 | --- | --- |
-| `NeedsConfiguration` | The Plugin Installation is absent, disabled, or missing required fields; or required Connection fields are missing. |
+| `NeedsConfiguration` | Required Plugin Installation setup is absent, disabled, or incomplete, or required Connection fields are missing. |
 | `PendingAuthorization` | An OAuth Connection has no access token, authorization is in progress, or the provider denied the authorization request. |
 | `Unverified` | Configuration exists but has not passed local validation since creation or mutation. |
 | `Ready` | Required configuration and encrypted credentials are readable and unexpired. OAuth callback success also marks the Connection Ready. |
@@ -493,6 +493,16 @@ Operational implications:
 
 ### Web UI
 
+For Linear, create a personal API key with only the **Read** permission in Linear. Open `/integrations`, select **New integration** on the Linear card, and enter the key. Select **Validate** on the saved Connection, then bind it to an in-process Agent or Project. [Linear MCP documentation](https://linear.app/docs/mcp)
+
+For write operations, edit the Linear Connection, set **Write API key**, save, and select **Validate**. A key already saved as **Issue creation API key** also enables the write tools. Grant **Write** or the operation-specific **Create and update issues** and **Create comments** permissions for the target teams. The write tools follow Agw's tool approval settings. [Linear API key documentation](https://linear.app/docs/api-and-webhooks#api-keys)
+
+- `<alias>__create_issue` accepts a team UUID, a title, and optional Markdown description, workflow status, priority, assignee, labels, and project. It returns the issue identifier and URL.
+- `<alias>__update_issue` accepts an issue identifier or UUID and changes one or more issue properties. Label additions and removals apply to the specified labels, and omitted properties keep their current values. The tool can also unassign the issue or remove it from a project. It returns the issue identifier and URL.
+- `<alias>__create_comment` accepts an issue identifier such as `ENG-123` or an issue UUID, along with a Markdown comment body. It returns the comment ID and URL.
+
+Use the Connection's Linear lookup tools to find the status, user, label, and project IDs. Priority values run from `0` (none) to `4` (low), with `1` for urgent, `2` for high, and `3` for medium.
+
 For the built-in GitHub plugin:
 
 1. Open `/integrations`.
@@ -680,8 +690,8 @@ public sealed class ExampleConnectionNativeCapabilityProvider
 {
     public string Provider => "example";
 
-    public IReadOnlyList<AITool> CreateTools(
-        ConnectionNativeCapabilityContext context)
+    public ValueTask<IReadOnlyList<AITool>> CreateToolsAsync(
+        ConnectionNativeCapabilityContext context, CancellationToken cancellationToken)
     {
         // Every returned name must begin with $"{context.Alias}__".
         // Capture IDs, create a DI scope per invocation, then read current credentials.

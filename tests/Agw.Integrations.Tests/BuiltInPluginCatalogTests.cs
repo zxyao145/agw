@@ -65,6 +65,40 @@ public class BuiltInPluginCatalogTests
     }
 
     [Fact]
+    public void Find_ForLinear_DeclaresReadOnlyMcpAndOptionalWriteKey()
+    {
+        IPluginCatalog catalog = new BuiltInPluginCatalog();
+
+        var plugin = Assert.IsType<PluginDefinition>(catalog.Find("linear"));
+        var connector = Assert.Single(plugin.Connectors);
+        var authScheme = Assert.Single(connector.AuthSchemes);
+        var capabilitySource = Assert.Single(connector.CapabilitySources.OfType<McpCapabilitySourceDefinition>());
+        var nativeSource = Assert.Single(connector.CapabilitySources.OfType<NativeCapabilitySourceDefinition>());
+
+        Assert.Equal("linear-cloud", connector.Id);
+        Assert.Equal("api-key", authScheme.Id);
+        Assert.Equal(AuthSchemeType.ApiKey, authScheme.Type);
+        Assert.Empty(authScheme.InstallationFields);
+        var readKey = Assert.Single(authScheme.ConnectionFields, field => field.Id == "api-key");
+        Assert.Equal(FormFieldType.Secret, readKey.Type);
+        Assert.True(readKey.IsRequired);
+        var writeKey = Assert.Single(authScheme.ConnectionFields, field => field.Id == "issue-api-key");
+        Assert.Equal("Write API key", writeKey.Label);
+        Assert.Equal(FormFieldType.Secret, writeKey.Type);
+        Assert.False(writeKey.IsRequired);
+        Assert.Equal("linear", nativeSource.Provider);
+        var transport = Assert.IsType<HttpMcpTransportDefinition>(capabilitySource.Transport);
+        Assert.Equal("https://mcp.linear.app/mcp/readonly", transport.Endpoint);
+        var binding = Assert.Single(capabilitySource.CredentialBindings);
+        Assert.Equal(CredentialBindingTarget.HttpHeader, binding.Target);
+        Assert.Equal("Authorization", binding.TargetName);
+        Assert.Equal("Bearer ", binding.ValuePrefix);
+        var valueSource = Assert.IsType<ConnectionFieldCredentialValueSourceDefinition>(binding.ValueSource);
+        Assert.Equal(authScheme.Id, valueSource.AuthSchemeId);
+        Assert.Equal(readKey.Id, valueSource.FieldId);
+    }
+
+    [Fact]
     public void PluginDefinition_WithMultipleConnectors_PreservesAllConnectors()
     {
         var plugin = new PluginDefinition

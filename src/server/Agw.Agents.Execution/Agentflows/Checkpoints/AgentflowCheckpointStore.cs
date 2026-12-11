@@ -446,21 +446,11 @@ public sealed class AgentflowCheckpointStore
         var checkpoint =
             await persistence.FindCheckpointAsync(occurrenceId, cancellationToken)
             ?? throw new AgwException(ErrorCodes.InvalidParam, "Agentflow checkpoint was not found.");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(100), _timeProvider);
-        using var acquisition = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-        IApplicationLockLease executionLease;
-        try
-        {
-            executionLease = await _applicationLock.AcquireAsync(
+        await using var executionLease =
+            await _applicationLock.TryAcquireExclusiveAsync(
                 ConversationExecutionLock.GetResourceName(checkpoint.ProjectConversationId),
-                acquisition.Token
-            );
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new AgwException(ErrorCodes.ConversationSessionConflict);
-        }
-        await using var heldExecutionLease = executionLease;
+                cancellationToken
+            ) ?? throw new AgwException(ErrorCodes.ConversationSessionConflict);
         using var mutation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             executionLease.HandleLostToken

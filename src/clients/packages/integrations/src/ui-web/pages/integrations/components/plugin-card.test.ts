@@ -24,7 +24,9 @@ const plugin: PluginDefinition = {
           id: "oauth",
           displayName: "OAuth",
           type: "OAuth2",
-          installationFields: [],
+          installationFields: [
+            { id: "client-id", label: "Client ID", type: "Text", isRequired: true },
+          ],
           connectionFields: [],
           installation: {
             id: "installation-1",
@@ -42,11 +44,12 @@ const plugin: PluginDefinition = {
 function renderCard(
   canConfigureInstallation: boolean,
   handlers: { configured?: unknown[]; created?: unknown[] } = {},
+  definition = plugin,
 ) {
   return render(
     React.createElement(PluginCard, {
       canConfigureInstallation,
-      plugin,
+      plugin: definition,
       onConfigure: (selection: IntegrationSelection) => handlers.configured?.push(selection),
       onCreateConnection: (selection: IntegrationSelection) => handlers.created?.push(selection),
     }),
@@ -70,6 +73,34 @@ test("the Configure action appears only when the user can configure the installa
 
   renderCard(true);
   assert.ok(screen.getByRole("button", { name: "Configure" }));
+});
+
+test("a connection with no installation fields can be created directly", () => {
+  const connector = plugin.connectors[0];
+  const apiKeyPlugin: PluginDefinition = {
+    ...plugin,
+    connectors: [
+      {
+        ...connector,
+        authSchemes: [
+          {
+            id: "api-key",
+            displayName: "API Key",
+            type: "ApiKey",
+            installationFields: [],
+            connectionFields: [
+              { id: "api-key", label: "Read-only API key", type: "Secret", isRequired: true },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  renderCard(true, {}, apiKeyPlugin);
+
+  assert.equal(screen.queryByText("Needs setup"), null);
+  assert.equal(screen.queryByRole("button", { name: "Configure" }), null);
+  assert.ok(screen.getByRole("button", { name: "New integration" }));
 });
 
 test("Configure and New integration report the connector and auth scheme", () => {

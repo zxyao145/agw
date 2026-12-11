@@ -1,5 +1,6 @@
 using Agw.Integrations.Application.Plugins;
 using Agw.Integrations.Domain.Plugins;
+using Agw.Integrations.Tools.Linear;
 
 namespace Agw.Integrations.Infrastructure.Plugins;
 
@@ -75,6 +76,78 @@ public sealed class BuiltInPluginCatalog : IPluginCatalog
                 },
             ],
             Skills = [new PluginSkillDefinition { ContentPath = "Plugins/github/skills/github/SKILL.md" }],
+        },
+        new PluginDefinition
+        {
+            Id = "linear",
+            Version = "1.0.0",
+            DisplayName = "Linear",
+            Description =
+                "Read issues, projects, and comments in Linear. Use an optional API key to create and update issues and post comments.",
+            Tags = ["Issue Tracking"],
+            Connectors =
+            [
+                new ConnectorDefinition
+                {
+                    Id = "linear-cloud",
+                    DisplayName = "Linear Cloud",
+                    Description = "Use Linear's read-only MCP tools with optional issue and comment write tools.",
+                    AuthSchemes =
+                    [
+                        new AuthSchemeDefinition
+                        {
+                            Id = "api-key",
+                            DisplayName = "API Key",
+                            Type = AuthSchemeType.ApiKey,
+                            ConnectionFields =
+                            [
+                                new FormFieldDefinition
+                                {
+                                    Id = "api-key",
+                                    Label = "Read-only API key",
+                                    Description = "Create a personal API key in Linear with only the Read permission.",
+                                    Type = FormFieldType.Secret,
+                                    IsRequired = true,
+                                },
+                                new FormFieldDefinition
+                                {
+                                    Id = LinearConnectionInvoker.WriteApiKeyFieldId,
+                                    Label = "Write API key",
+                                    Description =
+                                        "Optional. Use a personal API key with Write, or grant Create and update issues and Create comments for the operations you need.",
+                                    Type = FormFieldType.Secret,
+                                },
+                            ],
+                        },
+                    ],
+                    CapabilitySources =
+                    [
+                        new McpCapabilitySourceDefinition
+                        {
+                            Id = "linear-mcp",
+                            Transport = new HttpMcpTransportDefinition
+                            {
+                                Endpoint = "https://mcp.linear.app/mcp/readonly",
+                            },
+                            CredentialBindings =
+                            [
+                                new CredentialBindingDefinition
+                                {
+                                    ValueSource = new ConnectionFieldCredentialValueSourceDefinition
+                                    {
+                                        AuthSchemeId = "api-key",
+                                        FieldId = "api-key",
+                                    },
+                                    Target = CredentialBindingTarget.HttpHeader,
+                                    TargetName = "Authorization",
+                                    ValuePrefix = "Bearer ",
+                                },
+                            ],
+                        },
+                        new NativeCapabilitySourceDefinition { Id = "linear-issue-create", Provider = "linear" },
+                    ],
+                },
+            ],
         },
     ];
 

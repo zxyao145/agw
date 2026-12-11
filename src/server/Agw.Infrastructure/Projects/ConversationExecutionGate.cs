@@ -12,17 +12,11 @@ public sealed class ConversationExecutionGate : IConversationExecutionGate
 {
     private readonly AgwDbContext _dbContext;
     private readonly IApplicationLock _applicationLock;
-    private readonly TimeProvider _timeProvider;
 
-    public ConversationExecutionGate(
-        AgwDbContext dbContext,
-        IApplicationLock applicationLock,
-        TimeProvider timeProvider
-    )
+    public ConversationExecutionGate(AgwDbContext dbContext, IApplicationLock applicationLock)
     {
         _dbContext = dbContext;
         _applicationLock = applicationLock;
-        _timeProvider = timeProvider;
     }
 
     public async Task<IApplicationLockLease> AcquireAsync(
@@ -31,20 +25,11 @@ public sealed class ConversationExecutionGate : IConversationExecutionGate
         CancellationToken cancellationToken = default
     )
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(100), _timeProvider);
-        using var acquire = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-        IApplicationLockLease lease;
-        try
-        {
-            lease = await _applicationLock.AcquireAsync(
+        var lease =
+            await _applicationLock.TryAcquireExclusiveAsync(
                 ConversationExecutionLock.GetResourceName(conversationId),
-                acquire.Token
-            );
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new AgwException(ErrorCodes.ConversationSessionConflict);
-        }
+                cancellationToken
+            ) ?? throw new AgwException(ErrorCodes.ConversationSessionConflict);
 
         try
         {

@@ -1,12 +1,20 @@
 using Agw.Agents.Definitions.Facades;
 using Agw.Infrastructure.Agents;
+using Agw.Infrastructure.Configuration;
+using Agw.Infrastructure.Coordination;
 using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Projects;
 using Agw.Projects.Application.Persistence;
+using Agw.Shared.Configuration;
 using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
+using Agw.Tests;
+using Medallion.Threading.Postgres;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Agw.Projects.Tests;
 
@@ -179,7 +187,7 @@ public sealed partial class ProjectDeletionCoordinatorTests
         var conversationId = Guid.NewGuid();
         await SeedProjectGraphAsync(options, projectId, conversationId, "tester", "context-1");
         await using var context = new AgwDbContext(options);
-        var gate = new ConversationExecutionGate(context, InMemoryApplicationLock.Shared, TimeProvider.System);
+        var gate = new ConversationExecutionGate(context, InMemoryApplicationLock.Shared);
         await using (await gate.AcquireAsync(conversationId, 0, token))
         {
             var error = await Assert.ThrowsAsync<AgwException>(() =>
@@ -204,6 +212,56 @@ public sealed partial class ProjectDeletionCoordinatorTests
         );
         await Assert.ThrowsAsync<AgwException>(() => gate.AcquireAsync(conversationId, 0, token));
         await using var newTurn = await gate.AcquireAsync(conversationId, 1, token);
+    }
+
+    [Fact]
+    [Trait("Category", "Postgres")]
+    public async Task AcquireAsync_PostgresPoolBusy_AcquiresFreeConversationLock()
+    {
+        var postgres = IsolatedTestConnections.Postgres;
+        if (postgres == null)
+            Assert.Skip("PostgreSQL test configuration is not present.");
+
+        using var user = PushUser("tester");
+        var token = TestContext.Current.CancellationToken;
+        await using var connection = await OpenConnectionAsync();
+        var options = CreateOptions(connection);
+        await EnsureCreatedAsync(options);
+        var projectId = Guid.CreateVersion7();
+        var conversationId = Guid.CreateVersion7();
+        await SeedProjectGraphAsync(options, projectId, conversationId, "tester", "context-1");
+        await using var context = new AgwDbContext(options);
+        var lockConnectionString = new NpgsqlConnectionStringBuilder(postgres)
+        {
+            ApplicationName = $"agw-conversation-lock-test-{Guid.CreateVersion7():N}",
+            Pooling = true,
+            MinPoolSize = 0,
+            MaxPoolSize = 1,
+        }.ConnectionString;
+        using var settings = new ServiceCollection()
+            .Configure<DatabaseSettings>(database =>
+            {
+                database.Provider = DatabaseProvider.Postgres;
+                database.ConnectionString = lockConnectionString;
+            })
+            .AddOptions<DistributedLockSettings>()
+            .Services.BuildServiceProvider();
+        var applicationLock = new ApplicationLockRouter(
+            settings.GetRequiredService<IOptionsMonitor<DatabaseSettings>>(),
+            settings.GetRequiredService<IOptionsMonitor<DistributedLockSettings>>(),
+            new InMemoryApplicationLock(),
+            (_, value) => new PostgresDistributedSynchronizationProvider(value)
+        );
+        var gate = new ConversationExecutionGate(context, applicationLock);
+        await using var occupiedConnection = new NpgsqlConnection(lockConnectionString);
+        await occupiedConnection.OpenAsync(token);
+
+        var acquisition = gate.AcquireAsync(conversationId, 0, token);
+        await Task.Delay(TimeSpan.FromMilliseconds(400), token);
+        await occupiedConnection.CloseAsync();
+
+        await using var lease = await acquisition.WaitAsync(TimeSpan.FromSeconds(5), token);
+        Assert.False(lease.HandleLostToken.IsCancellationRequested);
     }
 
     [Fact]

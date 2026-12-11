@@ -111,7 +111,14 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
                 {
                     if (source is NativeCapabilitySourceDefinition nativeSource)
                     {
-                        AddNativeTools(projectId, connection, nativeSource, nativeTools, toolNames);
+                        await AddNativeToolsAsync(
+                            projectId,
+                            connection,
+                            nativeSource,
+                            nativeTools,
+                            toolNames,
+                            cancellationToken
+                        );
                         continue;
                     }
 
@@ -192,7 +199,11 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
             return null;
         }
 
-        if (!installations.TryGetValue(connection.PluginId, out var installation) || !installation.Enabled)
+        PluginInstallation? installation = null;
+        if (
+            authScheme.InstallationFields.Count > 0
+            && (!installations.TryGetValue(connection.PluginId, out installation) || !installation.Enabled)
+        )
         {
             warnings.Add(
                 Warning(
@@ -228,7 +239,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
 
     private async Task<ConnectionCapabilityWarning?> CheckRequiredCredentialsAsync(
         IntegrationConnection connection,
-        PluginInstallation installation,
+        PluginInstallation? installation,
         ConnectorDefinition connector,
         AuthSchemeDefinition authScheme,
         CancellationToken cancellationToken
@@ -239,7 +250,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         try
         {
             connectionConfiguration = IntegrationConfigurationCodec.Read(connection.ConfigurationJson);
-            installationConfiguration = IntegrationConfigurationCodec.Read(installation.ConfigurationJson);
+            installationConfiguration = IntegrationConfigurationCodec.Read(installation?.ConfigurationJson);
         }
         catch
         {
@@ -318,7 +329,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         )
         {
             var credential = await TryReadInstallationCredentialAsync(
-                installation.Id,
+                installation,
                 IntegrationCredentialSlots.InstallationField(connection.ConnectorId, connection.AuthSchemeId, field.Id),
                 cancellationToken
             );
@@ -401,12 +412,13 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         return null;
     }
 
-    private void AddNativeTools(
+    private async Task AddNativeToolsAsync(
         Guid projectId,
         IntegrationConnection connection,
         NativeCapabilitySourceDefinition source,
         ICollection<AITool> target,
-        ISet<string> toolNames
+        ISet<string> toolNames,
+        CancellationToken cancellationToken
     )
     {
         if (!_nativeProviders.TryGetValue(source.Provider, out var provider))
@@ -417,14 +429,15 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
             );
         }
 
-        var tools = provider.CreateTools(
+        var tools = await provider.CreateToolsAsync(
             new ConnectionNativeCapabilityContext
             {
                 ConnectionId = connection.Id,
                 ProjectId = projectId,
                 Alias = connection.Alias,
                 Source = source,
-            }
+            },
+            cancellationToken
         );
         var requiredPrefix = $"{connection.Alias}__";
         foreach (var tool in tools)
@@ -443,7 +456,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
 
     private async Task AddMcpToolsAsync(
         IntegrationConnection connection,
-        PluginInstallation installation,
+        PluginInstallation? installation,
         McpCapabilitySourceDefinition source,
         ICollection<AITool> target,
         ICollection<ResolvedMcpCapabilitySource> sources,
@@ -534,14 +547,17 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
             var connector = plugin?.Connectors.FirstOrDefault(item =>
                 string.Equals(item.Id, connection.ConnectorId, StringComparison.OrdinalIgnoreCase)
             );
-            var authSchemeExists =
-                connector?.AuthSchemes.Any(item =>
-                    string.Equals(item.Id, connection.AuthSchemeId, StringComparison.OrdinalIgnoreCase)
-                ) == true;
+            var authScheme = connector?.AuthSchemes.FirstOrDefault(item =>
+                string.Equals(item.Id, connection.AuthSchemeId, StringComparison.OrdinalIgnoreCase)
+            );
             var source = connector
                 ?.CapabilitySources.OfType<McpCapabilitySourceDefinition>()
                 .FirstOrDefault(item => string.Equals(item.Id, sourceId, StringComparison.OrdinalIgnoreCase));
-            if (installation == null || !authSchemeExists || source == null)
+            if (
+                authScheme == null
+                || source == null
+                || (authScheme.InstallationFields.Count > 0 && installation == null)
+            )
             {
                 throw new AgwException(ErrorCodes.IntegrationDataInvalid);
             }
@@ -574,7 +590,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
 
     private async Task<McpEndpointDescriptor> CreateMcpDescriptorAsync(
         IntegrationConnection connection,
-        PluginInstallation installation,
+        PluginInstallation? installation,
         McpCapabilitySourceDefinition source,
         CancellationToken cancellationToken
     )
@@ -612,7 +628,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
 
     private async Task<string> ResolveBindingValueAsync(
         IntegrationConnection connection,
-        PluginInstallation installation,
+        PluginInstallation? installation,
         CredentialBindingDefinition binding,
         CancellationToken cancellationToken
     )
@@ -629,7 +645,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
 
     private async Task<ResolvedCredential?> TryReadBindingCredentialAsync(
         IntegrationConnection connection,
-        PluginInstallation installation,
+        PluginInstallation? installation,
         CredentialBindingDefinition binding,
         CancellationToken cancellationToken
     )
@@ -643,7 +659,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
             ),
             InstallationFieldCredentialValueSourceDefinition installationField =>
                 await TryReadInstallationCredentialAsync(
-                    installation.Id,
+                    installation,
                     IntegrationCredentialSlots.InstallationField(
                         connection.ConnectorId,
                         connection.AuthSchemeId,
@@ -737,14 +753,19 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
     }
 
     private async Task<ResolvedCredential?> TryReadInstallationCredentialAsync(
-        Guid installationId,
+        PluginInstallation? installation,
         string slot,
         CancellationToken cancellationToken
     )
     {
+        if (installation == null)
+        {
+            return null;
+        }
+
         try
         {
-            return await _credentialReader.ReadPluginInstallationAsync(installationId, slot, cancellationToken);
+            return await _credentialReader.ReadPluginInstallationAsync(installation.Id, slot, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -808,6 +829,6 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         PluginDefinition Plugin,
         ConnectorDefinition Connector,
         AuthSchemeDefinition AuthScheme,
-        PluginInstallation Installation
+        PluginInstallation? Installation
     );
 }

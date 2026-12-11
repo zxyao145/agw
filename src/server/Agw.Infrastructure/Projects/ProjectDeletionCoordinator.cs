@@ -44,7 +44,7 @@ public sealed class ProjectDeletionCoordinator : IProjectDeletionCoordinator
             .SingleOrDefaultAsync(cancellationToken);
         if (generation == null)
             return false;
-        var gate = new ConversationExecutionGate(_dbContext, _applicationLock, _timeProvider);
+        var gate = new ConversationExecutionGate(_dbContext, _applicationLock);
         await using var resetLease = await gate.AcquireAsync(
             target.ConversationId,
             generation.Value,

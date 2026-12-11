@@ -4,7 +4,7 @@
 
 `Agw.Integrations` 将外部账号或服务端点转换为进程内 Agw Agent 可以选择和使用的能力。模块将稳定的集成定义与可变的安装配置、账号、凭据和绑定关系分离，使同一个 Plugin 可以承载多种协议、多种认证方式和多个账号，而不需要让 Agent Runtime 依赖某个具体厂商。
 
-当前内建 Catalog 只有 GitHub。
+内置 Catalog 提供 GitHub 和 Linear。
 
 ## 术语与所有权
 
@@ -45,7 +45,7 @@ Connection CRUD、OAuth、凭据读取、Agent/Project 绑定视图以及每次 
 - Connection 绑定的 stdio、HTTP、SSE MCP 工具；
 - 通过现有 Agent Skills Provider 加载的 Plugin Skill；
 - Agent 和 Project 按 `ConnectionId` 绑定；
-- GitHub OAuth 与 Native 工具。
+- GitHub 使用 OAuth 和 Native 工具，Linear 使用个人 API Key 提供只读 MCP 工具，可选启用工单创建、更新和发表评论。
 
 暂未实现：
 
@@ -147,7 +147,7 @@ PluginDefinition
 | `McpCapabilitySourceDefinition` | 描述 MCP Transport，以及允许把哪些凭据注入哪些 Header 或环境变量。 |
 | Capability Source `Id` | Connector 内稳定且唯一的 Source 标识。MCP 包装工具会保留这个 ID，以便真正调用时重新找到对应 Source。它不是一套语义化 Capability 分类。 |
 | `PluginSkillDefinition` | 只保存安全的相对 `ContentPath`；Skill ID 和描述来自 `SKILL.md` Frontmatter 中的 `name`、`description`。 |
-| `PluginInstallation` | 每个 Plugin 一条平台级配置。Connection 想要在运行时提供能力，必须能找到启用的 Installation。 |
+| `PluginInstallation` | 每位用户可以为每个 Plugin 保存一份安装配置。包含 Installation Fields 的认证方案需要启用 Installation。 |
 | `Connection` | 用户拥有、Agent 可以选择的一个具体外部账号或服务端点。它固定 Plugin、Connector、Auth Scheme、显示名、Owner 内唯一且不可变的 Alias、状态、Subject 和非敏感配置。 |
 | Credential | 由 Plugin Installation 或 Connection 拥有的加密值，通过稳定的 Slot 定位。 |
 
@@ -271,7 +271,7 @@ erDiagram
 
 | 状态 | 含义和常见进入方式 |
 | --- | --- |
-| `NeedsConfiguration` | Plugin Installation 不存在、已禁用或缺少必填字段；或者 Connection 缺少必填字段。 |
+| `NeedsConfiguration` | 认证方案所需的 Installation 缺失、已禁用或配置不完整，或者 Connection 缺少必填字段。 |
 | `PendingAuthorization` | OAuth Connection 没有 Access Token、正在等待授权，或者用户拒绝了授权。 |
 | `Unverified` | 配置已经存在，但创建或变更后还没有完成本地校验。 |
 | `Ready` | 必填配置存在、加密凭据可解密且没有过期；OAuth Callback 成功也会直接进入 Ready。 |
@@ -493,6 +493,16 @@ API SecretValue
 
 ### Web UI
 
+在 Linear 创建仅授予 **Read** 权限的个人 API Key。打开 `/integrations`，在 Linear 卡片选择 **New integration** 并填写 API Key。保存后选择 **Validate**，然后把 Connection 绑定到进程内 Agent 或 Project。 [Linear MCP 文档](https://linear.app/docs/mcp)
+
+需要写入时，编辑 Linear Connection，在 **Write API key** 中设置密钥，保存后选择 **Validate**。此前保存在 **Issue creation API key** 中的密钥也可启用这些工具。API Key 可以授予 **Write** 权限，也可以按操作授予 **Create and update issues** 和 **Create comments**，并将范围限定到目标团队。写入工具均沿用 Agw 的工具审批设置。 [Linear API Key 文档](https://linear.app/docs/api-and-webhooks#api-keys)
+
+- `<alias>__create_issue` 接收团队 UUID、标题，以及可选的 Markdown 描述、流程状态、优先级、负责人、标签和所属项目，返回工单编号和链接。
+- `<alias>__update_issue` 接收工单编号或 UUID，更新指定的工单属性。添加或移除标签只影响指定的标签，也可以取消分配负责人或移出项目。工具返回工单编号和链接。
+- `<alias>__create_comment` 接收工单编号（例如 `ENG-123`）或工单 UUID，以及 Markdown 评论正文，返回评论 ID 和链接。
+
+使用同一个 Connection 的查询工具获取状态、负责人、标签和项目的 ID。优先级 `0` 表示无优先级，`1` 表示紧急，`2` 表示高，`3` 表示中等，`4` 表示低。
+
 以内建 GitHub Plugin 为例：
 
 1. 打开 `/integrations`。
@@ -680,8 +690,8 @@ public sealed class ExampleConnectionNativeCapabilityProvider
 {
     public string Provider => "example";
 
-    public IReadOnlyList<AITool> CreateTools(
-        ConnectionNativeCapabilityContext context)
+    public ValueTask<IReadOnlyList<AITool>> CreateToolsAsync(
+        ConnectionNativeCapabilityContext context, CancellationToken cancellationToken)
     {
         // 所有工具名称都必须以 $"{context.Alias}__" 开头。
         // 工具只捕获 ID；每次调用新建 DI Scope，再读取当前 Credential。
