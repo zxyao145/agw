@@ -38,3 +38,39 @@ body > button:focus-visible {
   outline: 2px solid color-mix(in srgb, currentColor 40%, transparent);
   outline-offset: 2px;
 }
+
+body > .floating-button-capsule {
+  --border: color-mix(in srgb, var(--popover-foreground) 15%, var(--popover));
+  --floating-button-accent: light-dark(#286be7, #81acff);
+}
+
+.floating-button-capsule:active::after {
+  opacity: 0.1;
+}
+
+.floating-button-content {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  padding-inline: 6px;
+  text-align: start;
+  pointer-events: none;
+}
+
+.floating-button-capsule svg {
+  color: var(--floating-button-accent);
+  pointer-events: none;
+}
+
+.floating-button-caption {
+  overflow: hidden;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 5px;
+  font-size: 16px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

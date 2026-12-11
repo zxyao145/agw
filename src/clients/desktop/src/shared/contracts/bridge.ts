@@ -1,3 +1,4 @@
+import type { FloatingButtonOptions } from "@agw/extension-sdk";
 import type { ConfirmationAnswer, HostConfirmationRequest } from "./confirmation";
 import type { FloatingChatButtonRequest } from "./floating-chat";
 import type { DesktopRuntimeState } from "./runtime";
@@ -198,6 +199,15 @@ export type AgwDesktopBridge = {
     request: ExtensionWatchRequest,
   ): Promise<ExtensionIpcResult<null>>;
   extensionUnwatch(caller: ExtensionCaller, watchId: string): Promise<ExtensionIpcResult<null>>;
+  createExtensionFloatingButton(
+    caller: ExtensionCaller,
+    options: FloatingButtonOptions,
+  ): Promise<ExtensionIpcResult<number>>;
+  disposeExtensionFloatingButton(
+    caller: ExtensionCaller,
+    buttonId: number,
+  ): Promise<ExtensionIpcResult<null>>;
+  closeExtensionFloatingPopup(caller: ExtensionCaller): Promise<ExtensionIpcResult<null>>;
   showExtensionOpenDialog(
     caller: ExtensionCaller,
     options: ExtensionOpenDialogOptions,

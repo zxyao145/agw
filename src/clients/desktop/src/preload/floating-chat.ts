@@ -1,17 +1,25 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-import type { AgwFloatingChatButtonBridge } from "../shared/contracts";
+import {
+  type AgwFloatingChatButtonBridge,
+  EXTENSION_FLOATING_BUTTON_CHANNEL,
+  EXTENSION_FLOATING_BUTTON_SWITCH,
+} from "../shared/contracts/floating-chat";
+
+const channel = process.argv.includes(EXTENSION_FLOATING_BUTTON_SWITCH)
+  ? EXTENSION_FLOATING_BUTTON_CHANNEL
+  : "agw:floating-chat-button";
 
 const bridge: AgwFloatingChatButtonBridge = {
-  getState: () => ipcRenderer.invoke("agw:floating-chat-button:get-state"),
-  ready: () => ipcRenderer.send("agw:floating-chat-button:ready"),
-  drag: (drag) => ipcRenderer.send("agw:floating-chat-button:drag", drag),
-  open: () => ipcRenderer.send("agw:floating-chat-button:open"),
+  getState: () => ipcRenderer.invoke(`${channel}:get-state`),
+  ready: () => ipcRenderer.send(`${channel}:ready`),
+  drag: (drag) => ipcRenderer.send(`${channel}:drag`, drag),
+  open: () => ipcRenderer.send(`${channel}:open`),
   onState: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, state: Parameters<typeof listener>[0]) =>
       listener(state);
-    ipcRenderer.on("agw:floating-chat-button:state", handler);
-    return () => ipcRenderer.off("agw:floating-chat-button:state", handler);
+    ipcRenderer.on(`${channel}:state`, handler);
+    return () => ipcRenderer.off(`${channel}:state`, handler);
   },
 };
 

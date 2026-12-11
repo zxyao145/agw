@@ -1069,10 +1069,13 @@ void app
       }),
     });
     registerConfirmationIpc(confirmationService);
-    floatingChatButton = new FloatingChatButtonView({
-      getMainWindow: () => mainWindow,
+    const floatingButtonPage = {
       preloadPath: resolve(__dirname, "..", "preload", "floating-chat.js"),
       pageDirectory: resolve(__dirname, "..", "floating-chat"),
+    };
+    floatingChatButton = new FloatingChatButtonView({
+      getMainWindow: () => mainWindow,
+      ...floatingButtonPage,
       onOpen: (owner) => mainWindow?.webContents.send("agw:floating-chat-open", owner),
     });
     extensionRuntime = new ExtensionRuntime({
@@ -1081,6 +1084,7 @@ void app
       sdkDirectory: extensionSdkRoot(),
       bundledExtensionsDirectory: bundledExtensionsRoot(),
       extensionPreloadPath: resolve(__dirname, "..", "preload", "extension.js"),
+      floatingButtonPage,
       settings: settingsStore,
       confirmations: confirmationService,
       getMainWindow: () => mainWindow,

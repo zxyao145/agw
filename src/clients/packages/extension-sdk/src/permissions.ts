@@ -12,6 +12,7 @@ export const EXTENSION_PERMISSIONS = [
   "a2a",
   "chat.composer",
   "chat.observe",
+  "ui.floatingButton",
   "clipboard.read",
   "clipboard.write",
 ] as const;

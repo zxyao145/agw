@@ -1,9 +1,4 @@
-import {
-  type BrowserWindow,
-  type IpcMainEvent,
-  MessageChannelMain,
-  WebContentsView,
-} from "electron";
+import { BrowserWindow, type IpcMainEvent, MessageChannelMain, WebContentsView } from "electron";
 
 import type {
   CreateExtensionFrameRequest,
@@ -13,6 +8,7 @@ import type {
   ExtensionFrameSnapshot,
 } from "../../shared/contracts";
 import type { HostPermission } from "../../shared/extension-host-permissions";
+import { floatingPopupBounds, setFloatingButtonExpanded } from "./extension-floating-button";
 import type { ExtensionSessionFactory } from "./extension-session";
 import { type ExtensionFrameRegistry, type RegisteredFrame } from "./extension-frame-registry";
 import { FrameVisibility } from "./extension-frame-visibility";
@@ -33,6 +29,13 @@ export type ExtensionViewManagerOptions = {
   onViewAdded?(): void;
 };
 
+type FloatingPopupTarget = {
+  anchor: BrowserWindow;
+  title: string;
+  width: number;
+  height: number;
+};
+
 type FrameView = {
   frameId: string;
   instanceId: string;
@@ -44,6 +47,7 @@ type FrameView = {
   view: WebContentsView;
   visibility: FrameVisibility;
   inWindow: boolean;
+  popup: (FloatingPopupTarget & { window: BrowserWindow }) | null;
   osProcessId: number;
 };
 
@@ -64,7 +68,7 @@ export class ExtensionViewManager {
     return [...this.frames.values()];
   }
 
-  public create(request: CreateExtensionFrameRequest): void {
+  public create(request: CreateExtensionFrameRequest, popupTarget?: FloatingPopupTarget): void {
     const window = this.options.getMainWindow();
     if (!window || window.isDestroyed()) throw new Error("The main window is not available.");
     if (this.frames.has(request.frameId))
@@ -91,6 +95,23 @@ export class ExtensionViewManager {
     const contents = view.webContents;
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    const popup = popupTarget
+      ? {
+          ...popupTarget,
+          window: new BrowserWindow({
+            ...floatingPopupBounds(popupTarget.anchor, popupTarget.width, popupTarget.height),
+            title: popupTarget.title,
+            show: false,
+            frame: false,
+            transparent: true,
+            backgroundColor: "#00000000",
+            alwaysOnTop: true,
+            skipTaskbar: true,
+            resizable: false,
+            fullscreenable: false,
+          }),
+        }
+      : null;
 
     const frame: FrameView = {
       frameId: request.frameId,
@@ -102,7 +123,8 @@ export class ExtensionViewManager {
       kind: request.kind,
       view,
       visibility: new FrameVisibility(),
-      inWindow: !isBackground,
+      inWindow: !isBackground && !popup,
+      popup,
       osProcessId: 0,
     };
     this.frames.set(request.frameId, frame);
@@ -118,7 +140,25 @@ export class ExtensionViewManager {
     });
     this.attachListeners(frame);
 
-    if (!isBackground) {
+    if (popup) {
+      view.setBackgroundColor("#00000000");
+      popup.window.contentView.addChildView(view);
+      const followAnchor = () => {
+        if (popup.window.isVisible()) this.positionFloatingPopup(frame);
+      };
+      popup.anchor.on("move", followAnchor);
+      popup.window.on("show", () => setFloatingButtonExpanded(popup.anchor, true));
+      popup.window.once("closed", () => {
+        popup.anchor.off("move", followAnchor);
+        setFloatingButtonExpanded(popup.anchor, false);
+        if (!this.frames.has(frame.frameId)) return;
+        this.options.emit({
+          type: "floating-popup-closed",
+          extensionId: frame.instanceId,
+          frameId: frame.frameId,
+        });
+      });
+    } else if (frame.inWindow) {
       view.setBackgroundColor(request.backgroundColor);
       view.setVisible(false);
       window.contentView.addChildView(view);
@@ -300,6 +340,15 @@ export class ExtensionViewManager {
 
   public focus(frameId: string): void {
     const frame = this.frames.get(frameId);
+    if (frame?.popup) {
+      const { anchor, window } = frame.popup;
+      if (anchor.isDestroyed() || window.isDestroyed()) return;
+      this.positionFloatingPopup(frame);
+      window.show();
+      window.focus();
+      frame.view.webContents.focus();
+      return;
+    }
     if (
       !frame ||
       !frame.inWindow ||
@@ -310,9 +359,33 @@ export class ExtensionViewManager {
     frame.view.webContents.focus();
   }
 
+  private positionFloatingPopup(frame: FrameView): void {
+    const popup = frame.popup;
+    if (!popup || popup.anchor.isDestroyed() || popup.window.isDestroyed()) return;
+    const bounds = floatingPopupBounds(popup.anchor, popup.width, popup.height);
+    const { width, height } = frame.view.getBounds();
+    if (width === bounds.width && height === bounds.height) {
+      popup.window.setPosition(bounds.x, bounds.y);
+    } else {
+      popup.window.setBounds(bounds);
+      frame.view.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
+    }
+  }
+
   public setBackground(color: string): void {
     for (const frame of this.frames.values()) {
       if (frame.inWindow) frame.view.setBackgroundColor(color);
+    }
+  }
+
+  public closeFloatingPopup(frameId: string): void {
+    const window = this.frames.get(frameId)?.popup?.window;
+    if (window && !window.isDestroyed()) window.close();
+  }
+
+  public closeFloatingPopupsFor(anchor: BrowserWindow): void {
+    for (const frame of this.frames.values()) {
+      if (frame.popup?.anchor === anchor) this.closeFloatingPopup(frame.frameId);
     }
   }
 
@@ -327,6 +400,7 @@ export class ExtensionViewManager {
     if (frame.inWindow && window && !window.isDestroyed()) {
       window.contentView.removeChildView(frame.view);
     }
+    if (frame.popup && !frame.popup.window.isDestroyed()) frame.popup.window.destroy();
     if (!frame.view.webContents.isDestroyed()) frame.view.webContents.close();
   }
 

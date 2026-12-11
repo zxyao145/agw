@@ -1,3 +1,6 @@
+export const EXTENSION_FLOATING_BUTTON_SWITCH = "--agw-extension-floating-button";
+export const EXTENSION_FLOATING_BUTTON_CHANNEL = "agw:extension-floating-button";
+
 export type FloatingChatButtonRequest = {
   owner: string | null;
   background: string;
@@ -13,6 +16,8 @@ export type FloatingChatButtonViewState = {
   x: number;
   y: number;
   dragging: boolean;
+  size?: { width: number; height: number };
+  expanded?: boolean;
 };
 
 export type FloatingChatButtonDrag = {
