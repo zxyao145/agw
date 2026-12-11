@@ -1,7 +1,9 @@
+using Agw.Extensions.Contracts;
 using Agw.Integrations.Application.Capabilities;
 using Agw.Integrations.Application.Plugins;
-using Agw.Integrations.Domain.Plugins;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Infrastructure.Plugins;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agw.Integrations.Tests;
 
@@ -65,9 +67,11 @@ public class BuiltInPluginCatalogTests
     }
 
     [Fact]
-    public void Find_ForLinear_DeclaresReadOnlyMcpAndOptionalWriteKey()
+    public async Task Find_ForLinearExtension_DeclaresReadOnlyMcpAndOptionalWriteKey()
     {
-        IPluginCatalog catalog = new BuiltInPluginCatalog();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var host = await LinearExtensionTestHost.CreateAsync(cancellationToken);
+        IPluginCatalog catalog = host.Services.GetRequiredService<IPluginCatalog>();
 
         var plugin = Assert.IsType<PluginDefinition>(catalog.Find("linear"));
         var connector = Assert.Single(plugin.Connectors);
@@ -96,6 +100,19 @@ public class BuiltInPluginCatalogTests
         var valueSource = Assert.IsType<ConnectionFieldCredentialValueSourceDefinition>(binding.ValueSource);
         Assert.Equal(authScheme.Id, valueSource.AuthSchemeId);
         Assert.Equal(readKey.Id, valueSource.FieldId);
+        Assert.Null(new BuiltInPluginCatalog().Find("linear"));
+        Assert.True(
+            await host
+                .Services.GetRequiredService<IExtensionRuntimeAvailability>()
+                .CanAcceptNewWorkAsync(
+                    new ExtensionExecutionPin(
+                        host.Generation.GenerationId.ExtensionId,
+                        host.Generation.ReleaseHash,
+                        host.Generation.Epoch
+                    ),
+                    cancellationToken
+                )
+        );
     }
 
     [Fact]

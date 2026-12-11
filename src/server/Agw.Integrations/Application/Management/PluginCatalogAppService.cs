@@ -3,6 +3,7 @@ using Agw.Integrations.Application.Capabilities;
 using Agw.Integrations.Application.Persistence;
 using Agw.Integrations.Application.Plugins;
 using Agw.Integrations.Contracts.Management;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Domain.Plugins;
 using Agw.Shared.Data.Entities.Integrations;
 using Agw.Shared.Exceptions;

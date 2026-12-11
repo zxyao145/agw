@@ -10,6 +10,7 @@ using Agw.Integrations.Application.Management;
 using Agw.Integrations.Application.Persistence;
 using Agw.Integrations.Application.Plugins;
 using Agw.Integrations.Contracts.OAuth;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Domain.Behaviors;
 using Agw.Integrations.Domain.Plugins;
 using Agw.Shared.Data.Entities.Integrations;

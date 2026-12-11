@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.Sdk;
 using Agw.Extensions.Sdk.Database;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Shared.Contracts.Events;
 using Agw.Shared.Exceptions;
 using Microsoft.Agents.AI;
@@ -29,6 +30,7 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
     private readonly List<RegisteredEndpoint> _endpoints = [];
     private readonly List<RegisteredTool> _tools = [];
     private readonly List<RegisteredSkill> _skills = [];
+    private Dictionary<string, RegisteredIntegrationPlugin> _integrationPlugins = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<RegisteredEventHandler> _eventHandlers = [];
     private readonly List<RegisteredEventSourceProvider> _eventSourceProviders = [];
     private readonly List<RegisteredNotificationChannel> _notificationChannels = [];
@@ -68,6 +70,8 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
     public IReadOnlyList<RegisteredTool> Tools => _tools;
 
     public IReadOnlyList<RegisteredSkill> Skills => _skills;
+
+    public IReadOnlyDictionary<string, RegisteredIntegrationPlugin> IntegrationPlugins => _integrationPlugins;
 
     public IReadOnlyList<RegisteredEventHandler> EventHandlers => _eventHandlers;
 
@@ -144,6 +148,31 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
         _skillIds.Add(descriptor.Id);
         _skillNames.Add(descriptor.Name);
         _skills.Add(new RegisteredSkill(descriptor, contentProvider));
+    }
+
+    public void RegisterIntegrationPlugin<TProvider>(PluginDefinition definition)
+        where TProvider : class, IConnectionNativeCapabilityProvider
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ValidateIdentifier(definition.Id);
+        var nativeSources = definition
+            .Connectors.SelectMany(connector => connector.CapabilitySources)
+            .OfType<NativeCapabilitySourceDefinition>();
+        if (
+            definition.Skills.Count > 0
+            || nativeSources.Any(source =>
+                !string.Equals(source.Provider, definition.Id, StringComparison.OrdinalIgnoreCase)
+            )
+            || !_integrationPlugins.TryAdd(
+                definition.Id,
+                new RegisteredIntegrationPlugin(definition, typeof(TProvider))
+            )
+        )
+        {
+            throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Invalid integration plugin registration.");
+        }
+
+        Services.AddSingleton<TProvider>();
     }
 
     public void RegisterEventHandler(ExtensionEventHandlerDescriptor descriptor, ExtensionEventHandler handler)
@@ -255,6 +284,7 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
         _endpoints.Clear();
         _tools.Clear();
         _skills.Clear();
+        _integrationPlugins = new(StringComparer.OrdinalIgnoreCase);
         _eventHandlers.Clear();
         _eventSourceProviders.Clear();
         _notificationChannels.Clear();
@@ -339,6 +369,8 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
 internal sealed record RegisteredEndpoint(ExtensionEndpointDescriptor Descriptor, ExtensionEndpointHandler Handler);
 
 internal sealed record RegisteredTool(Type ToolType, ExtensionToolDescriptor Descriptor);
+
+internal sealed record RegisteredIntegrationPlugin(PluginDefinition Definition, Type ProviderType);
 
 internal sealed record RegisteredSkill(
     ExtensionSkillDescriptor Descriptor,

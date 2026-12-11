@@ -12,6 +12,10 @@ Skills registered through `IExtensionRegistration.RegisterSkill` are provided au
 
 启用的 extension 通过 `IExtensionRegistration.RegisterSkill` 自动向运行时能力组合提供 Skills。每个 descriptor ID 在 extension 内保持稳定。Descriptor 和内容提供器属于当前 generation；注册过程无需写入 `skill` 表，也无需配置 Agent/Project Skill 选择。执行记录保存提供 Skill 的 extension ID，用于执行恢复和停用等待。
 
+Use `IExtensionRegistration.RegisterIntegrationPlugin<TProvider>` to publish a Plugin in Integrations. Set the Native capability source's provider key to the Plugin ID. Keep Plugin, Connector, auth scheme, and credential field IDs stable for saved Connections. The provider calls `ConnectionNativeCapabilityContext.ReadCredentialAsync` to read a declared secret for the current Connection. Register Skills through `RegisterSkill`.
+
+通过 `IExtensionRegistration.RegisterIntegrationPlugin<TProvider>` 在 Integrations 提供 Plugin。Native Capability Source 的 Provider Key 使用 Plugin ID。保留 Plugin、Connector、认证方案和凭证字段的标识，已有 Connection 可以继续使用。Provider 通过 `ConnectionNativeCapabilityContext.ReadCredentialAsync` 读取当前 Connection 声明的凭证字段。通过 `RegisterSkill` 注册 Skill。
+
 Server extensions register JSON metadata from their own source-generated `JsonSerializerContext`. The runtime rejects collectible extension types that do not have registered generated metadata, including extension types nested inside arrays and generic types.
 
 服务端 extension 必须注册自身生成的 `JsonSerializerContext` JSON metadata。Runtime 会拒绝未注册生成 metadata 的 collectible extension 类型，也会检查数组及泛型类型中的 extension 类型。

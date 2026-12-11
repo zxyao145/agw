@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../../server/Directory.Build.props" />
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../../server/Agw.Extensions.Contracts/Agw.Extensions.Contracts.csproj" />
+    <ProjectReference Include="../../../server/Agw.Extensions.Sdk/Agw.Extensions.Sdk.csproj" />
+    <ProjectReference Include="../../../server/Agw.Integrations.Contracts/Agw.Integrations.Contracts.csproj" />
+    <ProjectReference Include="../../../server/Agw.Shared/Agw.Shared.csproj" />
+  </ItemGroup>
+</Project>

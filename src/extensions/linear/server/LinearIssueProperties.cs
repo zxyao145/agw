@@ -1,6 +1,7 @@
+using System.ComponentModel;
 using Agw.Shared.Exceptions;
 
-namespace Agw.Integrations.Tools.Linear;
+namespace Agw.Extensions.Linear;
 
 internal sealed class LinearIssueProperties
 {

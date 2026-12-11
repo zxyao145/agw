@@ -1,5 +1,5 @@
 using Agw.Integrations.Application.Capabilities;
-using Agw.Integrations.Domain.Plugins;
+using Agw.Integrations.Contracts.Plugins;
 
 namespace Agw.Integrations.Tests;
 

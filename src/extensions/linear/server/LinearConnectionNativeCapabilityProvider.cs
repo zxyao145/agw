@@ -1,16 +1,23 @@
-using Agw.Integrations.Application.Capabilities;
+using System.ComponentModel;
+using System.Text.Json;
+using Agw.Integrations.Contracts.Plugins;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Agw.Integrations.Tools.Linear;
+namespace Agw.Extensions.Linear;
 
-internal sealed class LinearConnectionNativeCapabilityProvider : IConnectionNativeCapabilityProvider
+public sealed class LinearConnectionNativeCapabilityProvider : IConnectionNativeCapabilityProvider
 {
     private readonly IServiceScopeFactory _serviceScopeFactory;
+    private readonly JsonSerializerOptions _serializerOptions;
 
-    public LinearConnectionNativeCapabilityProvider(IServiceScopeFactory serviceScopeFactory)
+    public LinearConnectionNativeCapabilityProvider(
+        IServiceScopeFactory serviceScopeFactory,
+        JsonSerializerOptions serializerOptions
+    )
     {
         _serviceScopeFactory = serviceScopeFactory;
+        _serializerOptions = serializerOptions;
     }
 
     public string Provider => "linear";
@@ -20,12 +27,12 @@ internal sealed class LinearConnectionNativeCapabilityProvider : IConnectionNati
         CancellationToken cancellationToken
     )
     {
-        var connectionId = context.ConnectionId;
+        var readCredentialAsync = context.ReadCredentialAsync;
         await using var resolutionScope = _serviceScopeFactory.CreateAsyncScope();
         var invoker = resolutionScope.ServiceProvider.GetRequiredService<LinearConnectionInvoker>();
-        if (await invoker.ReadApiKeyAsync(connectionId, cancellationToken) == null)
+        if (await invoker.ReadApiKeyAsync(readCredentialAsync, cancellationToken) == null)
         {
-            return [];
+            return Array.Empty<AITool>();
         }
 
         var createIssue = AIFunctionFactory.Create(
@@ -35,6 +42,7 @@ internal sealed class LinearConnectionNativeCapabilityProvider : IConnectionNati
                 Name = $"{context.Alias}__create_issue",
                 Description =
                     "Create a Linear issue with optional status, priority, assignee, labels, and project. Use this connection's lookup tools to find the IDs.",
+                SerializerOptions = _serializerOptions,
             }
         );
         var updateIssue = AIFunctionFactory.Create(
@@ -45,6 +53,7 @@ internal sealed class LinearConnectionNativeCapabilityProvider : IConnectionNati
                 Name = $"{context.Alias}__update_issue",
                 Description =
                     "Update the status, priority, assignee, labels, or project of a Linear issue. Use this connection's lookup tools to find property IDs.",
+                SerializerOptions = _serializerOptions,
             }
         );
         var createComment = AIFunctionFactory.Create(
@@ -53,14 +62,15 @@ internal sealed class LinearConnectionNativeCapabilityProvider : IConnectionNati
             {
                 Name = $"{context.Alias}__create_comment",
                 Description = "Post a new comment on an existing Linear issue.",
+                SerializerOptions = _serializerOptions,
             }
         );
-        return
-        [
+        return new AITool[]
+        {
             new ApprovalRequiredAIFunction(createIssue),
             new ApprovalRequiredAIFunction(updateIssue),
             new ApprovalRequiredAIFunction(createComment),
-        ];
+        };
 
         async Task<LinearIssue> CreateIssueAsync(
             [Description("The UUID of the Linear team that will own the issue.")] Guid teamId,
@@ -73,7 +83,7 @@ internal sealed class LinearConnectionNativeCapabilityProvider : IConnectionNati
             await using var scope = _serviceScopeFactory.CreateAsyncScope();
             var scopedInvoker = scope.ServiceProvider.GetRequiredService<LinearConnectionInvoker>();
             return await scopedInvoker.CreateIssueAsync(
-                connectionId,
+                readCredentialAsync,
                 teamId,
                 title,
                 description,
@@ -95,7 +105,7 @@ internal sealed class LinearConnectionNativeCapabilityProvider : IConnectionNati
             await using var scope = _serviceScopeFactory.CreateAsyncScope();
             var scopedInvoker = scope.ServiceProvider.GetRequiredService<LinearConnectionInvoker>();
             return await scopedInvoker.UpdateIssueAsync(
-                connectionId,
+                readCredentialAsync,
                 issueId,
                 properties,
                 removeLabelIds,
@@ -113,7 +123,12 @@ internal sealed class LinearConnectionNativeCapabilityProvider : IConnectionNati
         {
             await using var scope = _serviceScopeFactory.CreateAsyncScope();
             var scopedInvoker = scope.ServiceProvider.GetRequiredService<LinearConnectionInvoker>();
-            return await scopedInvoker.CreateCommentAsync(connectionId, issueId, body, invocationCancellationToken);
+            return await scopedInvoker.CreateCommentAsync(
+                readCredentialAsync,
+                issueId,
+                body,
+                invocationCancellationToken
+            );
         }
     }
 }

@@ -1,4 +1,4 @@
-namespace Agw.Integrations.Domain.Plugins;
+namespace Agw.Integrations.Contracts.Plugins;
 
 public abstract class CapabilitySourceDefinition
 {
@@ -10,7 +10,7 @@ public abstract class CapabilitySourceDefinition
 }
 
 /// <summary>
-/// 由 Agw 内部 C# Provider 创建工具。
+/// 由 C# Provider 创建工具。A C# provider creates these tools.
 /// </summary>
 public sealed class NativeCapabilitySourceDefinition : CapabilitySourceDefinition
 {

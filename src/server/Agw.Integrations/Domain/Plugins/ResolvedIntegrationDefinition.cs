@@ -1,3 +1,5 @@
+using Agw.Integrations.Contracts.Plugins;
+
 namespace Agw.Integrations.Domain.Plugins;
 
 /// <summary>

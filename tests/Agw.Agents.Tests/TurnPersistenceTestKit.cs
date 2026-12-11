@@ -24,6 +24,8 @@ using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Projects;
 using Agw.Infrastructure.Settings;
 using Agw.Integrations.Application.Facades;
+using Agw.Integrations.Application.Persistence;
+using Agw.Integrations.Extensions;
 using Agw.Projects;
 using Agw.Projects.Application;
 using Agw.Projects.Application.Facades;
@@ -101,6 +103,8 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
         services.AddScoped<IAgentsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
         services.AddScoped<IAgentConversationChangesWriter>(provider => provider.GetRequiredService<AgwDbContext>());
         services.AddScoped<IProjectsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
+        services.AddScoped<IIntegrationsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
+        services.AddIntegrations(new ConfigurationBuilder().Build());
         services.AddScoped<IUserInfoService, UserInfoService>();
         services.AddScoped<IAgentCatalogFacade, AgentCatalogFacade>();
         services.AddScoped<IConversationExecutionGate, ConversationExecutionGate>();
@@ -559,7 +563,8 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
             ?? new ExtensionExecutionSelectionResolver(
                 CreateAgentAppService(dbContext, scope.ServiceProvider.GetRequiredService<IUserInfoService>(), Locks),
                 new AgentflowDefinitionReader(dbContext),
-                catalog
+                catalog,
+                scope.ServiceProvider.GetRequiredService<IConnectionCapabilityResolver>()
             );
         return new TurnAcceptanceService(
             projectTasks!,

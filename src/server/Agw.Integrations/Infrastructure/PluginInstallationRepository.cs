@@ -1,6 +1,7 @@
 using Agw.Auth.Contracts;
 using Agw.Integrations.Application.Management;
 using Agw.Integrations.Application.Persistence;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Domain.Plugins;
 using Agw.Integrations.Domain.Repositories;
 using Agw.Integrations.Domain.ValueObjects;

@@ -52,9 +52,12 @@ internal sealed class ExtensionCapabilityCatalog : IExtensionCapabilityCatalog
     )
     {
         ArgumentNullException.ThrowIfNull(selection);
-        var explicitToolExtensionIds = selection.Tools.Select(tool => tool.ExtensionId).ToHashSet();
+        var requiredExtensionIds = selection
+            .Tools.Select(tool => tool.ExtensionId)
+            .Concat(selection.ConnectionExtensionIds)
+            .ToHashSet();
         var optionalSkillExtensionIds = selection
-            .SkillExtensionIds.Where(extensionId => !explicitToolExtensionIds.Contains(extensionId))
+            .SkillExtensionIds.Where(extensionId => !requiredExtensionIds.Contains(extensionId))
             .ToHashSet();
         return await AcquireAsync(
                 selection.ExtensionIds,
@@ -158,10 +161,12 @@ internal sealed class ExtensionCapabilityCatalog : IExtensionCapabilityCatalog
             var effectiveSelection =
                 skippedSkillExtensionIds.Count == 0
                     ? selection
-                    : new ExtensionCapabilitySelection(
-                        selection.Tools,
-                        selection.SkillExtensionIds.Where(id => !skippedSkillExtensionIds.Contains(id)).ToArray()
-                    );
+                    : selection with
+                    {
+                        SkillExtensionIds = selection
+                            .SkillExtensionIds.Where(id => !skippedSkillExtensionIds.Contains(id))
+                            .ToArray(),
+                    };
             return CreateSnapshot(leases, effectiveSelection);
         }
         catch
@@ -235,6 +240,8 @@ internal sealed class ExtensionCapabilityCatalog : IExtensionCapabilityCatalog
             selection.Tools.Any(tool => tool.ExtensionId == Guid.Empty || string.IsNullOrWhiteSpace(tool.ToolId))
             || selection.SkillExtensionIds.Any(extensionId => extensionId == Guid.Empty)
             || selection.SkillExtensionIds.Distinct().Count() != selection.SkillExtensionIds.Count
+            || selection.ConnectionExtensionIds.Any(extensionId => extensionId == Guid.Empty)
+            || selection.ConnectionExtensionIds.Distinct().Count() != selection.ConnectionExtensionIds.Count
         )
         {
             throw new AgwException(ErrorCodes.InvalidParam, "The extension capability selection is invalid.");

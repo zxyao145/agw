@@ -15,13 +15,15 @@ public interface IConnectionMcpToolInvoker
     /// <param name="operationName">MCP Server 暴露的原始 Operation 名称。</param>
     /// <param name="arguments">传递给 MCP Operation 的参数。</param>
     /// <param name="cancellationToken">用于取消调用的 Token。</param>
+    /// <param name="retainedExtensionId">已受理执行使用的 Extension ID。Extension ID retained for an accepted execution.</param>
     /// <returns>MCP Operation 返回的结果。</returns>
     ValueTask<object?> InvokeAsync(
         Guid connectionId,
         string sourceId,
         string operationName,
         AIFunctionArguments arguments,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Guid? retainedExtensionId = null
     );
 }
 
@@ -38,12 +40,14 @@ internal interface IConnectionMcpInvocationSession
     /// <param name="operationName">MCP Server 暴露的原始 Operation 名称。</param>
     /// <param name="arguments">传递给 MCP Operation 的参数。</param>
     /// <param name="cancellationToken">用于取消调用的 Token。</param>
+    /// <param name="retainedExtensionId">已受理执行使用的 Extension ID。Extension ID retained for an accepted execution.</param>
     /// <returns>MCP Operation 返回的结果。</returns>
     ValueTask<object?> InvokeMcpToolAsync(
         Guid connectionId,
         string sourceId,
         string operationName,
         AIFunctionArguments arguments,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Guid? retainedExtensionId = null
     );
 }

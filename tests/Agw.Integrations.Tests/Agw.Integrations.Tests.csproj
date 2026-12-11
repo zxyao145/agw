@@ -17,5 +17,31 @@
   <ItemGroup>
     <ProjectReference Include="../../src/server/Agw.Infrastructure/Agw.Infrastructure.csproj" />
     <ProjectReference Include="../../src/server/Agw.Integrations/Agw.Integrations.csproj" />
+    <ProjectReference Include="../../src/server/Agw.Extensions/Agw.Extensions.csproj" />
+    <ProjectReference Include="../../src/server/Agw.Settings/Agw.Settings.csproj" />
+    <ProjectReference Include="../../src/server/Agw.Host/Agw.Host.csproj" />
+    <ProjectReference Include="../../src/extensions/linear/server/Agw.Extensions.Linear.csproj" />
   </ItemGroup>
+
+  <Target Name="CopyLinearExtension" AfterTargets="Build">
+    <ItemGroup>
+      <LinearExtensionFiles Include="../../src/extensions/linear/server/bin/$(Configuration)/net10.0/*" />
+    </ItemGroup>
+    <Copy
+      SourceFiles="@(LinearExtensionFiles)"
+      DestinationFolder="$(OutDir)LinearExtension"
+      SkipUnchangedFiles="true"
+    />
+  </Target>
+
+  <Target Name="PublishLinearExtension" AfterTargets="Publish">
+    <ItemGroup>
+      <LinearExtensionFiles Include="../../src/extensions/linear/server/bin/$(Configuration)/net10.0/*" />
+    </ItemGroup>
+    <Copy
+      SourceFiles="@(LinearExtensionFiles)"
+      DestinationFolder="$(PublishDir)LinearExtension"
+      SkipUnchangedFiles="true"
+    />
+  </Target>
 </Project>

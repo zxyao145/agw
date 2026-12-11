@@ -368,7 +368,7 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
             try
             {
                 ExtensionGenerationState previousState = generation.State;
-                generation.SetState(ExtensionGenerationState.Active);
+                SetActive(generation);
                 if (previousState != ExtensionGenerationState.Active && generation.MarkActiveMetricCounted())
                 {
                     ActiveGenerations.Add(1, CreateMetricTags(generation));
@@ -797,6 +797,7 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
                 ?? throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Extension entry could not be created.");
             generation.Extension = extension;
             extension.ConfigureServices(serviceCollection, registration);
+            ValidateIntegrationPlugins(registration);
             registration.EnforceJsonTypeInfoResolver();
             databaseFactory = registration.DatabaseFactory;
             if (databaseFactory is not null)

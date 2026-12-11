@@ -34,6 +34,8 @@ using Agw.Files;
 using Agw.Files.Abstracts;
 using Agw.Infrastructure.Data;
 using Agw.Infrastructure.Settings;
+using Agw.Integrations.Application.Persistence;
+using Agw.Integrations.Extensions;
 using Agw.Projects.Application;
 using Agw.Projects.Application.Facades;
 using Agw.Projects.Application.Persistence;
@@ -124,6 +126,8 @@ public class ExecutionConnectionTests
             .Build();
         services.AddScoped<ISettingsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
         services.AddScoped<ISettingsPersistence, EfSettingsPersistence>();
+        services.AddScoped<IIntegrationsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
+        services.AddIntegrations(extensionConfiguration);
         services.AddScoped<ICurrentUser, UserInfoService>();
         services.AddSettings();
         services.AddTestExtensions(extensionConfiguration);
@@ -134,7 +138,8 @@ public class ExecutionConnectionTests
             return new ExtensionExecutionSelectionResolver(
                 TurnPersistenceTestKit.CreateAgentAppService(dbContext, userInfo, InMemoryApplicationLock.Shared),
                 new AgentflowDefinitionReader(provider.GetRequiredService<IAgentsDbContext>()),
-                provider.GetRequiredService<IExtensionCapabilityCatalog>()
+                provider.GetRequiredService<IExtensionCapabilityCatalog>(),
+                provider.GetRequiredService<IConnectionCapabilityResolver>()
             );
         });
         services.AddSingleton(TimeProvider.System);

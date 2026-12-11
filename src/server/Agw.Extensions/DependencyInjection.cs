@@ -8,6 +8,7 @@ using Agw.Extensions.Infrastructure.Packages;
 using Agw.Extensions.Infrastructure.Persistence;
 using Agw.Extensions.Infrastructure.Runtime;
 using Agw.Extensions.Sdk.Database;
+using Agw.Integrations.Contracts.Plugins;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,6 +65,9 @@ public static class DependencyInjection
         services.AddSingleton<ExtensionRuntime>();
         services.AddSingleton<IExtensionRuntime>(provider => provider.GetRequiredService<ExtensionRuntime>());
         services.AddSingleton<IExtensionInvoker>(provider => provider.GetRequiredService<ExtensionRuntime>());
+        services.AddSingleton<IExtensionIntegrationPlugins>(provider =>
+            provider.GetRequiredService<ExtensionRuntime>()
+        );
         services.AddSingleton<IExtensionGenerationCatalog>(provider => provider.GetRequiredService<ExtensionRuntime>());
         services.AddSingleton<IExtensionGenerationAccessor>(provider =>
             provider.GetRequiredService<ExtensionRuntime>()

@@ -4,7 +4,7 @@ using Agw.Infrastructure.Data;
 using Agw.Integrations.Application.Capabilities;
 using Agw.Integrations.Application.Credentials;
 using Agw.Integrations.Application.Plugins;
-using Agw.Integrations.Domain.Plugins;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Mcp;
 using Agw.Integrations.Tools.GitHub;
 using Agw.Shared.Data.Entities.Integrations;
@@ -484,7 +484,9 @@ public class ConnectionCapabilityResolverTests : IDisposable
                     new FixedPluginContentRootProvider(pluginContentRoot ?? AppContext.BaseDirectory)
                 ),
                 new FixedTimeProvider(now ?? TimeProvider.System.GetUtcNow()),
-                new TestUserInfoService(userId)
+                new TestUserInfoService(userId),
+                provider.GetRequiredService<IServiceScopeFactory>(),
+                []
             );
             mcpToolInvoker.Resolver = resolver;
             return new ResolverTestScope(sqlite, dbContext, resolver, credentials, invocations);
@@ -556,10 +558,18 @@ public class ConnectionCapabilityResolverTests : IDisposable
             string sourceId,
             string operationName,
             AIFunctionArguments arguments,
-            CancellationToken cancellationToken
+            CancellationToken cancellationToken,
+            Guid? retainedExtensionId = null
         )
         {
-            return Resolver.InvokeMcpToolAsync(connectionId, sourceId, operationName, arguments, cancellationToken);
+            return Resolver.InvokeMcpToolAsync(
+                connectionId,
+                sourceId,
+                operationName,
+                arguments,
+                cancellationToken,
+                retainedExtensionId
+            );
         }
     }
 

@@ -1,24 +1,18 @@
 using System.Security.Claims;
 using System.Text.Json;
-using Agw.Auth.Application;
+using Agw.Extensions.Application.Persistence;
 using Agw.Infrastructure.Data;
 using Agw.Integrations.Application.Capabilities;
 using Agw.Integrations.Application.Management;
-using Agw.Integrations.Application.Persistence;
 using Agw.Integrations.Application.Plugins;
 using Agw.Integrations.Contracts;
 using Agw.Integrations.Contracts.Management;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Domain.Plugins;
-using Agw.Integrations.Extensions;
-using Agw.Shared.Contracts.Coordination;
-using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Integrations;
 using Agw.Shared.Exceptions;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agw.Integrations.Tests;
@@ -29,7 +23,7 @@ public sealed class ConnectionAuthorizationFacadeTests
     public async Task GetAuthorizationHeaderAsync_OwnedGitHubConnection_ReadsLatestEncryptedCredential()
     {
         using var user = PushUser("owner");
-        await using var host = await AuthorizationHost.CreateAsync();
+        await using var host = await LinearExtensionTestHost.CreateAsync(TestContext.Current.CancellationToken);
         await using var scope = host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
         var connectionId = await AddConnectionAsync(db, null);
@@ -49,7 +43,7 @@ public sealed class ConnectionAuthorizationFacadeTests
     [Fact]
     public async Task GetAuthorizationHeaderAsync_ForeignConnection_ReturnsNotFound()
     {
-        await using var host = await AuthorizationHost.CreateAsync();
+        await using var host = await LinearExtensionTestHost.CreateAsync(TestContext.Current.CancellationToken);
         Guid id;
         using (PushUser("owner"))
         {
@@ -72,7 +66,7 @@ public sealed class ConnectionAuthorizationFacadeTests
     public async Task GetAuthorizationHeaderAsync_ExpiredNonRefreshableCredential_RejectsAuthorization()
     {
         using var user = PushUser("owner");
-        await using var host = await AuthorizationHost.CreateAsync();
+        await using var host = await LinearExtensionTestHost.CreateAsync(TestContext.Current.CancellationToken);
         await using var scope = host.Services.CreateAsyncScope();
         var id = await AddConnectionAsync(
             scope.ServiceProvider.GetRequiredService<AgwDbContext>(),
@@ -91,7 +85,7 @@ public sealed class ConnectionAuthorizationFacadeTests
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var user = PushUser("owner");
-        await using var host = await AuthorizationHost.CreateAsync();
+        await using var host = await LinearExtensionTestHost.CreateAsync(cancellationToken);
         await using var scope = host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
         var connections = scope.ServiceProvider.GetRequiredService<ConnectionAppService>();
@@ -116,33 +110,75 @@ public sealed class ConnectionAuthorizationFacadeTests
     }
 
     [Fact]
-    public async Task CreateToolsAsync_LinearWriteKeySetAndCleared_TracksAvailabilityAndRejectsStaleTools()
+    public async Task ListExtensionIdsAsync_ExistingOwnedReadyLinearConnection_ReturnsExtensionId()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var user = PushUser("owner");
+        await using var host = await LinearExtensionTestHost.CreateAsync(cancellationToken);
+        await using var scope = host.Services.CreateAsyncScope();
+        var connections = scope.ServiceProvider.GetRequiredService<ConnectionAppService>();
+        var connection = await CreateLinearConnectionAsync(connections, cancellationToken);
+
+        var validated = await connections.ValidateAsync(connection.Id, cancellationToken);
+        Assert.Equal(ConnectionStatusResponse.Ready, validated.Status);
+        var resolver = scope.ServiceProvider.GetRequiredService<IConnectionCapabilityResolver>();
+        Assert.Equal(
+            [LinearExtensionTestHost.ExtensionId],
+            await resolver.ListExtensionIdsAsync([connection.Id], cancellationToken)
+        );
+
+        using (PushUser("another"))
+        {
+            Assert.Empty(await resolver.ListExtensionIdsAsync([connection.Id], cancellationToken));
+        }
+    }
+
+    [Fact]
+    public async Task CreateNativeToolsAsync_LinearWriteKeySetAndCleared_TracksAvailabilityAndRejectsStaleTools()
     {
         const string writeKey = "issue-api-key";
         var cancellationToken = TestContext.Current.CancellationToken;
         using var user = PushUser("owner");
-        await using var host = await AuthorizationHost.CreateAsync();
+        await using var host = await LinearExtensionTestHost.CreateAsync(cancellationToken);
         await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
         var connections = scope.ServiceProvider.GetRequiredService<ConnectionAppService>();
         var connection = await CreateLinearConnectionAsync(connections, cancellationToken);
         var plugin = scope.ServiceProvider.GetRequiredService<IPluginCatalog>().Find(connection.PluginId)!;
-        var source = Assert.Single(
-            Assert.Single(plugin.Connectors).CapabilitySources.OfType<NativeCapabilitySourceDefinition>()
+        var connector = Assert.Single(plugin.Connectors);
+        var authScheme = Assert.Single(connector.AuthSchemes);
+        var source = Assert.Single(connector.CapabilitySources.OfType<NativeCapabilitySourceDefinition>());
+        var extensionPlugin = Assert.Single(
+            scope.ServiceProvider.GetRequiredService<IExtensionIntegrationPlugins>().List(),
+            item => string.Equals(item.Definition.Id, plugin.Id, StringComparison.OrdinalIgnoreCase)
         );
-        var provider = Assert.Single(
-            scope.ServiceProvider.GetServices<IConnectionNativeCapabilityProvider>(),
-            item => item.Provider == source.Provider
+        var resolver = Assert.IsType<ConnectionCapabilityResolver>(
+            scope.ServiceProvider.GetRequiredService<Agw.Integrations.Contracts.Capabilities.IConnectionCapabilityResolver>()
         );
-        var context = new ConnectionNativeCapabilityContext
-        {
-            ConnectionId = connection.Id,
-            Alias = connection.Alias,
-            ProjectId = Guid.CreateVersion7(),
-            Source = source,
-        };
+        var connectionEntity = await db.Connections.SingleAsync(item => item.Id == connection.Id, cancellationToken);
+        var projectId = Guid.CreateVersion7();
+        var currentGeneration = new ConnectionCapabilityResolver.ReadyConnection(
+            plugin,
+            connector,
+            authScheme,
+            null,
+            extensionPlugin.ExtensionId
+        );
 
         await connections.ValidateAsync(connection.Id, cancellationToken);
-        Assert.Empty(await provider.CreateToolsAsync(context, cancellationToken));
+        await using (var noWriteKeyLease = new ConnectionCapabilityLease())
+        {
+            Assert.Empty(
+                await resolver.CreateNativeToolsAsync(
+                    projectId,
+                    connectionEntity,
+                    currentGeneration,
+                    source,
+                    noWriteKeyLease,
+                    cancellationToken
+                )
+            );
+        }
 
         var update = new ConnectionUpdateRequest
         {
@@ -158,12 +194,32 @@ public sealed class ConnectionAuthorizationFacadeTests
             },
         };
         await connections.UpdateAsync(update, cancellationToken);
-        Assert.Empty(await provider.CreateToolsAsync(context, cancellationToken));
+        await using (var unverifiedLease = new ConnectionCapabilityLease())
+        {
+            Assert.Empty(
+                await resolver.CreateNativeToolsAsync(
+                    projectId,
+                    connectionEntity,
+                    currentGeneration,
+                    source,
+                    unverifiedLease,
+                    cancellationToken
+                )
+            );
+        }
 
         var ready = await connections.ValidateAsync(connection.Id, cancellationToken);
         Assert.Equal(ConnectionStatusResponse.Ready, ready.Status);
         Assert.True(ready.Secrets[writeKey].Configured);
-        var tools = await provider.CreateToolsAsync(context, cancellationToken);
+        await using var toolsLease = new ConnectionCapabilityLease();
+        var tools = await resolver.CreateNativeToolsAsync(
+            projectId,
+            connectionEntity,
+            currentGeneration,
+            source,
+            toolsLease,
+            cancellationToken
+        );
         var issueTool = Assert.IsType<ApprovalRequiredAIFunction>(
             Assert.Single(tools, tool => tool.Name == "linear-work__create_issue")
         );
@@ -188,9 +244,61 @@ public sealed class ConnectionAuthorizationFacadeTests
             commentTool.JsonSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString())
         );
 
+        var enablement = scope.ServiceProvider.GetRequiredService<IExtensionEnablementStore>();
+        var disabledState = await enablement.SetAsync(extensionPlugin.ExtensionId, false, cancellationToken);
+        Assert.False(disabledState.Enabled);
+        await using var newWorkLease = new ConnectionCapabilityLease();
+        var disabledAvailability = await Assert.ThrowsAsync<AgwException>(() =>
+            resolver
+                .CreateNativeToolsAsync(
+                    projectId,
+                    connectionEntity,
+                    currentGeneration with
+                    {
+                        RetainedExtensionId = null,
+                    },
+                    source,
+                    newWorkLease,
+                    cancellationToken
+                )
+                .AsTask()
+        );
+        Assert.Equal(ErrorCodes.ExtensionUnavailable.Code, disabledAvailability.Code);
+
+        await using var retainedToolsLease = new ConnectionCapabilityLease();
+        var retainedTools = await resolver.CreateNativeToolsAsync(
+            projectId,
+            connectionEntity,
+            currentGeneration,
+            source,
+            retainedToolsLease,
+            cancellationToken
+        );
+        Assert.Equal(3, retainedTools.Count);
+        var retainedCommentTool = Assert.IsType<ApprovalRequiredAIFunction>(
+            Assert.Single(retainedTools, tool => tool.Name == "linear-work__create_comment")
+        );
+        var invalidComment = await Assert.ThrowsAsync<AgwException>(async () =>
+            await retainedCommentTool.InvokeAsync(
+                new AIFunctionArguments { ["issueId"] = "ENG-123", ["body"] = " " },
+                cancellationToken
+            )
+        );
+        Assert.Equal(ErrorCodes.InvalidParam.Code, invalidComment.Code);
+
         using (PushUser("another"))
         {
-            Assert.Empty(await provider.CreateToolsAsync(context, cancellationToken));
+            await using var foreignLease = new ConnectionCapabilityLease();
+            Assert.Empty(
+                await resolver.CreateNativeToolsAsync(
+                    projectId,
+                    connectionEntity,
+                    currentGeneration,
+                    source,
+                    foreignLease,
+                    cancellationToken
+                )
+            );
         }
 
         update.Secrets[writeKey] = new() { Action = SecretUpdateAction.Clear };
@@ -199,7 +307,19 @@ public sealed class ConnectionAuthorizationFacadeTests
         Assert.Equal(ConnectionStatusResponse.Ready, readOnly.Status);
         Assert.True(readOnly.Secrets["api-key"].Configured);
         Assert.False(readOnly.Secrets[writeKey].Configured);
-        Assert.Empty(await provider.CreateToolsAsync(context, cancellationToken));
+        await using (var readOnlyLease = new ConnectionCapabilityLease())
+        {
+            Assert.Empty(
+                await resolver.CreateNativeToolsAsync(
+                    projectId,
+                    connectionEntity,
+                    currentGeneration,
+                    source,
+                    readOnlyLease,
+                    cancellationToken
+                )
+            );
+        }
 
         var issueArguments = new AIFunctionArguments { ["teamId"] = Guid.CreateVersion7(), ["title"] = "Test issue" };
         var commentArguments = new AIFunctionArguments { ["issueId"] = "ENG-123", ["body"] = "Test comment" };
@@ -222,14 +342,6 @@ public sealed class ConnectionAuthorizationFacadeTests
             );
             Assert.Equal(ErrorCodes.IntegrationCredentialUnavailable.Code, error.Code);
         }
-
-        var invalidComment = await Assert.ThrowsAsync<AgwException>(async () =>
-            await commentTool.InvokeAsync(
-                new AIFunctionArguments { ["issueId"] = "ENG-123", ["body"] = " " },
-                cancellationToken
-            )
-        );
-        Assert.Equal(ErrorCodes.InvalidParam.Code, invalidComment.Code);
     }
 
     private static Task<ConnectionResponse> CreateLinearConnectionAsync(
@@ -287,45 +399,4 @@ public sealed class ConnectionAuthorizationFacadeTests
         UserInfoUtil.Push(
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, id)], "authorization-test"))
         );
-
-    private sealed class AuthorizationHost : IAsyncDisposable
-    {
-        private readonly SqliteConnection _connection;
-        public ServiceProvider Services { get; }
-
-        private AuthorizationHost(SqliteConnection connection, ServiceProvider services)
-        {
-            _connection = connection;
-            Services = services;
-        }
-
-        public static async Task<AuthorizationHost> CreateAsync()
-        {
-            var connection = new SqliteConnection("Data Source=:memory:");
-            await connection.OpenAsync(TestContext.Current.CancellationToken);
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddHttpClient();
-            services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
-            services.AddSingleton<IApplicationLock, InMemoryApplicationLock>();
-            services.AddScoped<IUserInfoService, UserInfoService>();
-            services.AddDbContext<AgwDbContext>(options =>
-                options.UseSqlite(connection).UseSnakeCaseNamingConvention()
-            );
-            services.AddScoped<IIntegrationsDbContext>(provider => provider.GetRequiredService<AgwDbContext>());
-            services.AddIntegrations(new ConfigurationBuilder().Build());
-            var provider = services.BuildServiceProvider();
-            await using var scope = provider.CreateAsyncScope();
-            await scope
-                .ServiceProvider.GetRequiredService<AgwDbContext>()
-                .Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
-            return new AuthorizationHost(connection, provider);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await Services.DisposeAsync();
-            await _connection.DisposeAsync();
-        }
-    }
 }

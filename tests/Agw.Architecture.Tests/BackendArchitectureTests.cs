@@ -129,6 +129,7 @@ public sealed partial class BackendArchitectureTests
                 "Agw.Auth",
                 "Agw.Extensions.Contracts",
                 "Agw.Extensions.Sdk",
+                "Agw.Integrations.Contracts",
                 "Agw.Settings",
                 "Agw.Shared",
                 "Agw.Tools.Abstractions"
@@ -158,7 +159,12 @@ public sealed partial class BackendArchitectureTests
                 "Agw.Tools.Abstractions",
                 "Agw.Tools.Generators"
             ),
-            ["Agw.Extensions.Sdk"] = Set("Agw.Extensions.Contracts", "Agw.Shared", "Agw.Tools.Abstractions"),
+            ["Agw.Extensions.Sdk"] = Set(
+                "Agw.Extensions.Contracts",
+                "Agw.Integrations.Contracts",
+                "Agw.Shared",
+                "Agw.Tools.Abstractions"
+            ),
             ["Agw.Extensions.Sdk.EntityFrameworkCore"] = Set(
                 "Agw.Extensions.Sdk",
                 "Agw.Shared",

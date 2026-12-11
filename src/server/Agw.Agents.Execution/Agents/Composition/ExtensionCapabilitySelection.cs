@@ -9,10 +9,13 @@ public sealed record ExtensionCapabilitySelection(
 {
     public static ExtensionCapabilitySelection Empty { get; } = new([], []);
 
+    public IReadOnlyList<Guid> ConnectionExtensionIds { get; init; } = [];
+
     public IReadOnlyList<Guid> ExtensionIds =>
         Tools
             .Select(selection => selection.ExtensionId)
             .Concat(SkillExtensionIds)
+            .Concat(ConnectionExtensionIds)
             .Where(extensionId => extensionId != Guid.Empty)
             .Distinct()
             .Order()

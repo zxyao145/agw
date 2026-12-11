@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Domain.Plugins;
 using Agw.Shared.Data.Entities.Integrations;
 using Agw.Shared.Exceptions;

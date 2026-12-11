@@ -5,6 +5,7 @@ using Agw.Integrations.Application.Credentials;
 using Agw.Integrations.Application.Management;
 using Agw.Integrations.Application.Plugins;
 using Agw.Integrations.Contracts.Management;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Domain.Plugins;
 using Agw.Integrations.Domain.Services;
 using Agw.Integrations.Infrastructure;

@@ -20,4 +20,16 @@ public interface IConnectionCapabilityResolver
         IReadOnlyCollection<Guid> connectionIds,
         CancellationToken cancellationToken
     );
+
+    Task<ConnectionCapabilityResolution> ResolveAsync(
+        Guid projectId,
+        IReadOnlyCollection<Guid> connectionIds,
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<Guid> retainedExtensionIds
+    ) => ResolveAsync(projectId, connectionIds, cancellationToken);
+
+    Task<IReadOnlyList<Guid>> ListExtensionIdsAsync(
+        IReadOnlyCollection<Guid> connectionIds,
+        CancellationToken cancellationToken
+    ) => Task.FromResult<IReadOnlyList<Guid>>([]);
 }

@@ -4,7 +4,7 @@
 
 `Agw.Integrations` 将外部账号或服务端点转换为进程内 Agw Agent 可以选择和使用的能力。模块将稳定的集成定义与可变的安装配置、账号、凭据和绑定关系分离，使同一个 Plugin 可以承载多种协议、多种认证方式和多个账号，而不需要让 Agent Runtime 依赖某个具体厂商。
 
-内置 Catalog 提供 GitHub 和 Linear。
+内置 Catalog 提供 GitHub。[Linear Server Extension](../../extensions/linear/README.md) 启用后，Integrations 会提供 Linear。
 
 ## 术语与所有权
 
@@ -36,7 +36,7 @@ Connection CRUD、OAuth、凭据读取、Agent/Project 绑定视图以及每次 
 
 已实现：
 
-- 静态内建 Plugin Catalog；
+- Plugin Catalog 提供内置定义和已启用的 Server Extension 定义
 - OAuth 2.0 Authorization Code、API Key、AK/SK 三种定义类型；
 - Schema 驱动的 Installation 和 Connection 字段；
 - Installation 与 Connection 凭据的加密存储；
@@ -293,7 +293,7 @@ erDiagram
 
 ### Catalog 与 Installation
 
-1. `GET /api/integrations/plugins` 读取静态 `IPluginCatalog`。
+1. `GET /api/integrations/plugins` 通过 `IPluginCatalog` 读取内置定义和已启用的 Server Extension 提供的定义。
 2. `PluginCatalogAppService` 把每个 Plugin 与数据库中的 Installation（如果存在）合并。
 3. 返回结果包含 Connector/Auth Scheme Schema、非敏感配置和 Secret 的 `configured` 状态。
 4. `PUT /api/integrations/plugin-installations` 解析目标定义，并按照 `InstallationFields` 校验输入。
@@ -493,7 +493,9 @@ API SecretValue
 
 ### Web UI
 
-在 Linear 创建仅授予 **Read** 权限的个人 API Key。打开 `/integrations`，在 Linear 卡片选择 **New integration** 并填写 API Key。保存后选择 **Validate**，然后把 Connection 绑定到进程内 Agent 或 Project。 [Linear MCP 文档](https://linear.app/docs/mcp)
+安装并启用 [Linear Server Extension](../../extensions/linear/README.md) 后，现有 Linear Connection、凭证和 Agent、Project 绑定可以继续使用。
+
+创建新 Connection 时，在 Linear 创建仅授予 **Read** 权限的个人 API Key。打开 `/integrations`，在 Linear 卡片选择 **New integration** 并填写 API Key。保存后选择 **Validate**，然后把 Connection 绑定到进程内 Agent 或 Project。 [Linear MCP 文档](https://linear.app/docs/mcp)
 
 需要写入时，编辑 Linear Connection，在 **Write API key** 中设置密钥，保存后选择 **Validate**。此前保存在 **Issue creation API key** 中的密钥也可启用这些工具。API Key 可以授予 **Write** 权限，也可以按操作授予 **Create and update issues** 和 **Create comments**，并将范围限定到目标团队。写入工具均沿用 Agw 的工具审批设置。 [Linear API Key 文档](https://linear.app/docs/api-and-webhooks#api-keys)
 
@@ -627,7 +629,7 @@ Content-Type: application/json
 
 ### 1. 添加 Plugin 和 Connector
 
-当前所有可用 Plugin 都定义在 [`BuiltInPluginCatalog`](Infrastructure/Plugins/BuiltInPluginCatalog.cs)。可以直接在其中添加 `PluginDefinition`，也可以用另一个进程内实现替换 `IPluginCatalog`。
+内置 Plugin 定义保存在 [`BuiltInPluginCatalog`](Infrastructure/Plugins/BuiltInPluginCatalog.cs)。Server Extension 通过 [`RegisterIntegrationPlugin`](../Agw.Extensions.Sdk/README.md) 提供 `PluginDefinition` 和对应的 Native Provider。
 
 ID 应当保持稳定。Catalog ID 必须以字母开头，可以使用字母数字组成的 kebab-case 段，并且在各自 Scope 内按大小写不敏感方式保持唯一。
 
