@@ -41,6 +41,7 @@ export function PluginCard({
         {plugin.connectors.flatMap((connector) =>
           connector.authSchemes.map((authScheme) => {
             const selection = { plugin, connector, authScheme };
+            const hasInstallationFields = authScheme.installationFields.length > 0;
             return (
               <div
                 key={`${connector.id}:${authScheme.id}`}
@@ -50,14 +51,16 @@ export function PluginCard({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{connector.displayName}</span>
                     <Badge variant="secondary">{authScheme.displayName}</Badge>
-                    <Badge variant={authScheme.installation?.enabled ? "default" : "outline"}>
-                      {authScheme.installation?.enabled ? "Ready" : "Needs setup"}
-                    </Badge>
+                    {hasInstallationFields ? (
+                      <Badge variant={authScheme.installation?.enabled ? "default" : "outline"}>
+                        {authScheme.installation?.enabled ? "Ready" : "Needs setup"}
+                      </Badge>
+                    ) : null}
                   </div>
                   <p className="mt-1 text-sm text-muted-foreground">{connector.description}</p>
                 </div>
                 <div className="w-full flex flex-wrap gap-2 justify-end">
-                  {canConfigureInstallation ? (
+                  {canConfigureInstallation && hasInstallationFields ? (
                     <Button variant="outline" size="sm" onClick={() => onConfigure(selection)}>
                       <Settings2 className="size-4" />
                       Configure

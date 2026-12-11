@@ -24,9 +24,8 @@ public class PluginCatalogAppServiceTests
 
         var plugins = service.List();
 
-        var plugin = Assert.Single(plugins);
+        var plugin = Assert.Single(plugins, candidate => candidate.Id == "github");
         Assert.IsType<PluginResponse>(plugin);
-        Assert.Equal("github", plugin.Id);
         Assert.Equal("1.0.0", plugin.Version);
         Assert.Equal(["Git", "Coding"], plugin.Tags);
 

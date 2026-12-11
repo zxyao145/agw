@@ -17,11 +17,13 @@ public sealed class GitHubConnectionNativeCapabilityProvider : IConnectionNative
 
     public string Provider => "github";
 
-    public IReadOnlyList<AITool> CreateTools(ConnectionNativeCapabilityContext context)
+    public ValueTask<IReadOnlyList<AITool>> CreateToolsAsync(
+        ConnectionNativeCapabilityContext context,
+        CancellationToken cancellationToken
+    )
     {
         var target = new GitHubConnectionToolTarget(_serviceScopeFactory, context.ConnectionId, context.ProjectId);
-        return
-        [
+        return ValueTask.FromResult<IReadOnlyList<AITool>>([
             AIFunctionFactory.Create(
                 (Func<CancellationToken, Task<GitHubUserInfo>>)target.GetCurrentUserAsync,
                 new AIFunctionFactoryOptions
@@ -46,7 +48,7 @@ public sealed class GitHubConnectionNativeCapabilityProvider : IConnectionNative
                     Description = "Clone a GitHub repository into the current project workspace.",
                 }
             ),
-        ];
+        ]);
     }
 
     private sealed class GitHubConnectionToolTarget

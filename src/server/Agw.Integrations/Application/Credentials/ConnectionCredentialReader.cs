@@ -1,5 +1,6 @@
 using Agw.Auth.Contracts;
 using Agw.Integrations.Application.Persistence;
+using Agw.Shared.Data.Entities.Integrations;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,9 +17,22 @@ public sealed class ConnectionCredentialReader : IConnectionCredentialReader
         _userInfoService = userInfoService;
     }
 
-    public async Task<ResolvedCredential?> ReadConnectionAsync(
+    public Task<ResolvedCredential?> ReadConnectionAsync(
         Guid connectionId,
         string slot,
+        CancellationToken cancellationToken
+    ) => ReadConnectionAsync(connectionId, slot, requireReady: false, cancellationToken);
+
+    internal Task<ResolvedCredential?> ReadReadyConnectionAsync(
+        Guid connectionId,
+        string slot,
+        CancellationToken cancellationToken
+    ) => ReadConnectionAsync(connectionId, slot, requireReady: true, cancellationToken);
+
+    private async Task<ResolvedCredential?> ReadConnectionAsync(
+        Guid connectionId,
+        string slot,
+        bool requireReady,
         CancellationToken cancellationToken
     )
     {
@@ -26,7 +40,11 @@ public sealed class ConnectionCredentialReader : IConnectionCredentialReader
         var credential = await _dbContext
             .ConnectionCredentials.AsNoTracking()
             .FirstOrDefaultAsync(
-                item => item.ConnectionId == connectionId && item.Connection.CreateBy == userId && item.Slot == slot,
+                item =>
+                    item.ConnectionId == connectionId
+                    && item.Connection.CreateBy == userId
+                    && item.Slot == slot
+                    && (!requireReady || (item.Connection.Enabled && item.Connection.Status == ConnectionStatus.Ready)),
                 cancellationToken
             );
         return credential == null ? null : Resolve(credential.Value, credential.ExpiresAtUtc);

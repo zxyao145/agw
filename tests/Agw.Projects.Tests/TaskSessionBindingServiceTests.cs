@@ -568,7 +568,7 @@ public sealed class TaskSessionBindingServiceTests : IDisposable
 
         // 已经归档的记录不再经过执行锁，正在执行的对话也可以重复归档。
         // An archived record no longer goes through the execution lock, so a running conversation can archive it again.
-        var gate = new ConversationExecutionGate(fixture.Context, InMemoryApplicationLock.Shared, fixture.Time);
+        var gate = new ConversationExecutionGate(fixture.Context, InMemoryApplicationLock.Shared);
         await using (await gate.AcquireAsync(fixture.ConversationId, 0, token))
         {
             await fixture.Service.ArchiveAsync(fixture.ProjectId, fixture.ConversationId, target.Id, token);
@@ -684,7 +684,7 @@ public sealed class TaskSessionBindingServiceTests : IDisposable
         await using var fixture = await ProviderSessionTestFixture.CreateAsync();
         var token = TestContext.Current.CancellationToken;
         var target = await fixture.SaveAsync("session-a");
-        var gate = new ConversationExecutionGate(fixture.Context, InMemoryApplicationLock.Shared, fixture.Time);
+        var gate = new ConversationExecutionGate(fixture.Context, InMemoryApplicationLock.Shared);
 
         await using (await gate.AcquireAsync(fixture.ConversationId, 0, token))
         {
