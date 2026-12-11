@@ -66,6 +66,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
     private readonly TimeSpan _streamPollingInterval;
     private readonly DurableSegmentScheduler? _scheduler;
     private readonly AgentflowCheckpointStore? _checkpointStore;
+    private readonly DurableExecutionChangeMonitor? _notifications;
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _localTurns = new();
 
     public DurableExecutionCoordinator(
@@ -77,7 +78,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         IOptions<ExecutionRuntimeOptions> options,
         ILogger<DurableExecutionCoordinator> logger,
         DurableSegmentScheduler? scheduler = null,
-        AgentflowCheckpointStore? checkpointStore = null
+        AgentflowCheckpointStore? checkpointStore = null,
+        DurableExecutionChangeMonitor? notifications = null
     )
     {
         _scopeFactory = scopeFactory;
@@ -88,6 +90,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         _logger = logger;
         _scheduler = scheduler;
         _checkpointStore = checkpointStore;
+        _notifications = notifications;
         _options = options.Value.Distributed;
         _steerMaxPending = options.Value.Steer.MaxPendingPerTurn;
         _streamPollingInterval = TimeSpan.FromMilliseconds(_options.EventStream.ReadPollingMilliseconds);
@@ -659,9 +662,13 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 yield return entry;
         }
 
+        using var watchedTurn = _notifications?.WatchTurn(turnId);
         var nextStatusCheck = _timeProvider.GetUtcNow() + StatusPollingInterval;
         while (cursor < long.MaxValue && !cancellationToken.IsCancellationRequested)
         {
+            // 在读取前观察信号，查询期间提交的事件也能唤醒读取。
+            // Observe the signal before reading so a commit during the query wakes the reader.
+            var notified = watchedTurn?.Changed;
             var broadcast = _broadcasts.Find(turnId, userId);
             Task changed = Task.CompletedTask;
             var entries = broadcast?.ReadAfter(cursor, out changed) ?? [];
@@ -715,13 +722,29 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 yield break;
             }
 
-            // 本实例保留该 Turn 时由广播唤醒；否则按轮询间隔读取事件记录。
-            // With this instance keeping the turn the broadcast wakes the reader; otherwise the event log is polled.
-            var delay = Task.Delay(_streamPollingInterval, _timeProvider, cancellationToken);
-            await (broadcast == null ? delay : Task.WhenAny(changed, delay)).ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing
-            );
+            await WaitForEventsAsync(broadcast == null ? null : changed, notified, cancellationToken)
+                .ConfigureAwait(false);
         }
+    }
+
+    private async Task WaitForEventsAsync(Task? broadcast, Task? notified, CancellationToken cancellationToken)
+    {
+        var interval = _notifications?.GetPollingInterval(_streamPollingInterval) ?? _streamPollingInterval;
+        if (broadcast == null && notified == null)
+        {
+            await Task.Delay(interval, _timeProvider, cancellationToken)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            return;
+        }
+
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var delay = Task.Delay(interval, _timeProvider, timer.Token);
+        await (
+            broadcast != null && notified != null
+                ? Task.WhenAny(broadcast, notified, delay)
+                : Task.WhenAny(broadcast ?? notified!, delay)
+        ).ConfigureAwait(false);
+        timer.Cancel();
     }
 
     /// <summary>

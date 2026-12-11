@@ -41,4 +41,30 @@ internal static class ProjectOwnershipQueries
                 cancellationToken
             )
             .ConfigureAwait(false) > 0;
+
+    public static async Task<bool> LockOwnedProjectSharedAsync(
+        this AgwDbContext dbContext,
+        Guid projectId,
+        string ownerUserId,
+        CancellationToken cancellationToken
+    )
+    {
+        if (dbContext.Database.IsNpgsql() && dbContext.Database.CurrentTransaction is not null)
+        {
+            var project = await dbContext
+                .Projects.FromSqlInterpolated(
+                    $"SELECT * FROM project WHERE id = {projectId} AND create_by = {ownerUserId} FOR SHARE"
+                )
+                .IgnoreUserScope()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+            return project is not null;
+        }
+
+        return await dbContext
+            .Projects.IgnoreUserScope()
+            .AnyAsync(project => project.Id == projectId && project.CreateBy == ownerUserId, cancellationToken)
+            .ConfigureAwait(false);
+    }
 }

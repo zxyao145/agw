@@ -9,9 +9,43 @@ public partial class AgwDbContext
 {
     // The conditional root update holds a database row lock through the child writes.
     // Every reset-sensitive write uses its original generation, never a freshly read replacement.
+    public Task<int> SaveConversationChangesAsync(
+        Guid conversationId,
+        int expectedGeneration,
+        CancellationToken cancellationToken = default
+    ) => SaveConversationChangesAsync(conversationId, expectedGeneration, historyChanged: false, cancellationToken);
+
+    public async Task IncrementConversationHistoryRevisionAsync(
+        Guid conversationId,
+        int expectedGeneration,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var owner = UserInfoUtil.RequiredUserId;
+        var updated = await ProjectConversations
+            .Where(conversation =>
+                conversation.Id == conversationId
+                && conversation.CreateBy == owner
+                && conversation.Project!.CreateBy == owner
+                && conversation.Generation == expectedGeneration
+            )
+            .ExecuteUpdateAsync(
+                setters =>
+                    setters.SetProperty(
+                        conversation => conversation.HistoryRevision,
+                        conversation => conversation.HistoryRevision + 1
+                    ),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (updated != 1)
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
+    }
+
     public async Task<int> SaveConversationChangesAsync(
         Guid conversationId,
         int expectedGeneration,
+        bool historyChanged,
         CancellationToken cancellationToken = default
     )
     {
@@ -31,20 +65,33 @@ public partial class AgwDbContext
                 .Where(conversation => conversation.Id == conversationId && conversation.CreateBy == owner)
                 .Select(conversation => (Guid?)conversation.ProjectId)
                 .SingleOrDefaultAsync(cancellationToken);
-        if (!projectId.HasValue || !await this.LockOwnedProjectAsync(projectId.Value, owner, cancellationToken))
+        if (!projectId.HasValue || !await this.LockOwnedProjectSharedAsync(projectId.Value, owner, cancellationToken))
         {
             throw new AgwException(ErrorCodes.ConversationSessionConflict);
         }
         if (created == null)
         {
-            var locked = await ProjectConversations
-                .Where(conversation =>
-                    conversation.Id == conversationId
-                    && conversation.CreateBy == owner
-                    && conversation.Project!.CreateBy == owner
-                    && conversation.Generation == expectedGeneration
+            var query = ProjectConversations.Where(conversation =>
+                conversation.Id == conversationId
+                && conversation.CreateBy == owner
+                && conversation.Project!.CreateBy == owner
+                && conversation.Generation == expectedGeneration
+            );
+            var locked = historyChanged
+                ? await query.ExecuteUpdateAsync(
+                    setters =>
+                        setters
+                            .SetProperty(
+                                conversation => conversation.Generation,
+                                conversation => conversation.Generation
+                            )
+                            .SetProperty(
+                                conversation => conversation.HistoryRevision,
+                                conversation => conversation.HistoryRevision + 1
+                            ),
+                    cancellationToken
                 )
-                .ExecuteUpdateAsync(
+                : await query.ExecuteUpdateAsync(
                     setters =>
                         setters.SetProperty(
                             conversation => conversation.Generation,
@@ -64,5 +111,69 @@ public partial class AgwDbContext
             await transaction.CommitAsync(cancellationToken);
         }
         return result;
+    }
+
+    public async Task<int> DeleteConversationTaskHistoryAsync(
+        Guid conversationId,
+        Guid taskId,
+        int expectedGeneration,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using var transaction =
+            Database.CurrentTransaction == null ? await Database.BeginTransactionAsync(cancellationToken) : null;
+        var owner = UserInfoUtil.RequiredUserId;
+        var projectId = await ProjectConversations
+            .AsNoTracking()
+            .Where(conversation =>
+                conversation.Id == conversationId
+                && conversation.CreateBy == owner
+                && conversation.Project!.CreateBy == owner
+                && conversation.Generation == expectedGeneration
+            )
+            .Select(conversation => (Guid?)conversation.ProjectId)
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (!projectId.HasValue || !await this.LockOwnedProjectSharedAsync(projectId.Value, owner, cancellationToken))
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
+
+        var conversation = ProjectConversations.Where(item =>
+            item.Id == conversationId
+            && item.CreateBy == owner
+            && item.Project!.CreateBy == owner
+            && item.Generation == expectedGeneration
+        );
+        var locked = await conversation.ExecuteUpdateAsync(
+            setters => setters.SetProperty(item => item.Generation, item => item.Generation),
+            cancellationToken
+        );
+        if (locked != 1)
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
+
+        var hasPayload = await ProjectConversationChatHistories.AnyAsync(
+            history =>
+                history.ConversationId == conversationId
+                && history.TaskId == taskId
+                && history.ConversationPayload != null,
+            cancellationToken
+        );
+        var deleted = await ProjectConversationChatHistories
+            .Where(history => history.ConversationId == conversationId && history.TaskId == taskId)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (deleted > 0 && hasPayload)
+        {
+            var bumped = await conversation.ExecuteUpdateAsync(
+                setters => setters.SetProperty(item => item.HistoryRevision, item => item.HistoryRevision + 1),
+                cancellationToken
+            );
+            if (bumped != 1)
+                throw new AgwException(ErrorCodes.ConversationSessionConflict);
+        }
+
+        await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (transaction != null)
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return deleted;
     }
 }

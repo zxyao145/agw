@@ -10,6 +10,7 @@ public class ProjectConversationConfiguration : IEntityTypeConfiguration<Project
     {
         builder.HasKey(e => e.Id);
         builder.Property(e => e.Generation).HasDefaultValue(0).IsConcurrencyToken();
+        builder.Property(e => e.HistoryRevision).HasDefaultValue(0L);
         builder.Property(e => e.Kind).IsRequired().HasMaxLength(64).HasDefaultValue(ConversationKinds.Native);
         builder.Property(e => e.RelateId);
         builder.Property(e => e.ContextId).IsRequired().HasMaxLength(64);

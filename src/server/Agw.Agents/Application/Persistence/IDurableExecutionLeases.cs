@@ -26,6 +26,18 @@ public interface IDurableExecutionLeases
     );
 
     /// <summary>
+    /// 在一个数据库事务中按顺序领取一批记录，并跳过本机正在运行的 Turn。
+    /// Claims an ordered batch in one database transaction, skipping Turns already running on this instance.
+    /// </summary>
+    Task<IReadOnlyList<DurableLease>> TryClaimBatchAsync(
+        string workerId,
+        TimeSpan leaseDuration,
+        int limit,
+        IReadOnlyCollection<Guid> excludedTurnIds,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
     /// 以 WorkerId + LeaseEpoch 与仍然有效的租约为条件续期；返回假表示租约已经失去。
     /// Renews on the condition of WorkerId + LeaseEpoch and a still valid lease; false means the lease is lost.
     /// </summary>

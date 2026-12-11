@@ -42,6 +42,14 @@ public sealed class ApplicationLockRouter : IApplicationLock
             return await _inMemoryLock.AcquireAsync(resourceName, cancellationToken).ConfigureAwait(false);
         }
 
+        if (ProjectLifecycleLock.IsResourceName(resourceName))
+        {
+            var writeHandle = await GetDistributedReaderWriterLock(resourceName, effectiveSettings)
+                .AcquireWriteLockAsync(cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            return new DistributedSynchronizationLease(writeHandle);
+        }
+
         var handle = await GetDistributedLockProvider(
                 effectiveSettings.Provider!.Value,
                 effectiveSettings.ConnectionString!

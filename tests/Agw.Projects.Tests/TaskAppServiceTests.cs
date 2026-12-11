@@ -737,6 +737,37 @@ public partial class TaskAppServiceTests
             CancellationToken cancellationToken = default
         ) => _unitOfWork.SaveChangesAsync(cancellationToken);
 
+        public Task<int> SaveConversationChangesAsync(
+            Guid conversationId,
+            int expectedGeneration,
+            bool historyChanged,
+            CancellationToken cancellationToken = default
+        ) =>
+            _dbContext.SaveConversationChangesAsync(
+                conversationId,
+                expectedGeneration,
+                historyChanged,
+                cancellationToken
+            );
+
+        public Task<ConversationHistoryReadSnapshot?> ReadConversationHistoryAsync(
+            ConversationHistoryReadRequest request,
+            CancellationToken cancellationToken = default
+        ) => _dbContext.ReadConversationHistoryAsync(request, cancellationToken);
+
+        public Task<int> DeleteConversationTaskHistoryAsync(
+            Guid conversationId,
+            Guid taskId,
+            int expectedGeneration,
+            CancellationToken cancellationToken = default
+        ) =>
+            _dbContext.DeleteConversationTaskHistoryAsync(
+                conversationId,
+                taskId,
+                expectedGeneration,
+                cancellationToken
+            );
+
         private readonly AgwDbContext _dbContext;
         private readonly IUnitOfWork _unitOfWork;
 

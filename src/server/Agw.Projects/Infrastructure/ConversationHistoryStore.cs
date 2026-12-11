@@ -15,6 +15,7 @@ using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -25,8 +26,10 @@ namespace Agw.Projects.Infrastructure;
 /// 对话历史表的读写：按消息身份更新或插入、分配序号、校验所属与 Generation，并提供一次执行的批量缓冲。
 /// Reads and writes the conversation history table: upserts by message identity, assigns sequences, checks ownership and generation, and provides the batching buffer of one execution.
 /// </summary>
-public sealed partial class ConversationHistoryStore : IConversationHistoryStore
+public sealed partial class ConversationHistoryStore : IConversationHistoryStore, IDisposable
 {
+    private const long MaxCommittedCacheBytes = 64L * 1024 * 1024;
+
     private static readonly JsonSerializerOptions DefaultJsonSerializerOptions = new(JsonSerializerDefaults.Web)
     {
         TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
@@ -50,6 +53,7 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
     private readonly TimeProvider _timeProvider;
     private readonly JsonSerializerOptions _jsonSerializerOptions;
     private readonly ConversationHistoryOptions _options;
+    private readonly MemoryCache _committedHistoryCache;
 
     public ConversationHistoryStore(
         IServiceScopeFactory serviceScopeFactory,
@@ -74,6 +78,7 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
         _logger = logger;
         _timeProvider = timeProvider;
         _jsonSerializerOptions = jsonSerializerOptions ?? DefaultJsonSerializerOptions;
+        _committedHistoryCache = new MemoryCache(new MemoryCacheOptions { SizeLimit = MaxCommittedCacheBytes });
     }
 
     public IConversationHistoryBuffer BeginBuffer(
@@ -101,73 +106,194 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
         try
         {
             pending?.EnsureActive();
+            var ownerUserId =
+                _options.EnableCommittedCache && UserInfoUtil.IsContextActive ? UserInfoUtil.RequiredUserId : null;
+            var useCommittedCache = ownerUserId is not null;
+            var cacheKey = new HistoryCacheKey(
+                ownerUserId ?? string.Empty,
+                scope.ProjectId,
+                scope.ContextId,
+                scope.Generation,
+                historyScope
+            );
+            CommittedHistory? cached = null;
+            if (useCommittedCache)
+                _committedHistoryCache.TryGetValue(cacheKey, out cached);
+            var pendingRecords = pending?.Snapshot();
+            var scopedPendingRecords = pendingRecords is { Count: > 0 }
+                ? pendingRecords
+                    .Where(record => string.Equals(record.HistoryScope, historyScope, StringComparison.Ordinal))
+                    .ToArray()
+                : [];
             await using var serviceScope = _serviceScopeFactory.CreateAsyncScope();
             var db = serviceScope.ServiceProvider.GetRequiredService<IProjectsDbContext>();
-            var conversation = await db
-                .ProjectConversations.AsNoTracking()
-                .SingleOrDefaultAsync(
-                    item => item.ProjectId == scope.ProjectId && item.ContextId == scope.ContextId,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-            if (pending != null && conversation != null && conversation.Generation != pending.Scope.Generation)
-                throw new AgwException(ErrorCodes.ConversationSessionConflict);
-            if (pending != null && conversation == null && pending.IsExecutionBound)
-                throw new AgwException(ErrorCodes.ConversationSessionConflict);
-            // 模型历史只需要行 Id、序号、载荷与创建时间；投影查询不加载 Metadata，也不物化实体。
-            // Model history needs only the row Id, sequence, payload and creation time; the projected query loads no Metadata and materializes no entity.
-            var rows =
-                conversation == null
-                    ? []
-                    : await db
+            HistoryRow[] committedRows;
+            long lastSequence = -1;
+            if (useCommittedCache)
+            {
+                var snapshot = await db.ReadConversationHistoryAsync(
+                        new ConversationHistoryReadRequest
+                        {
+                            ProjectId = scope.ProjectId,
+                            ContextId = scope.ContextId,
+                            OwnerUserId = ownerUserId!,
+                            HistoryScope = historyScope,
+                            CacheCursor = cached is null
+                                ? null
+                                : new ConversationHistoryCacheCursor
+                                {
+                                    ConversationId = cached.ConversationId,
+                                    Generation = cached.Generation,
+                                    Revision = cached.Revision,
+                                    LastSequence = cached.LastSequence,
+                                },
+                            IncludeLastSequence = scopedPendingRecords.Length > 0,
+                        },
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                if (snapshot == null)
+                {
+                    _committedHistoryCache.Remove(cacheKey);
+                    if (pending != null && pending.IsExecutionBound)
+                        throw new AgwException(ErrorCodes.ConversationSessionConflict);
+                    committedRows = [];
+                }
+                else
+                {
+                    if (pending != null && snapshot.Generation != pending.Scope.Generation)
+                        throw new AgwException(ErrorCodes.ConversationSessionConflict);
+                    var revisionMatches =
+                        cached != null
+                        && cached.ConversationId == snapshot.ConversationId
+                        && cached.Generation == snapshot.Generation
+                        && cached.Revision == snapshot.Revision;
+                    var fetchedRows = snapshot
+                        .Rows.Select(row => new HistoryRow(row.Id, row.Sequence, row.Payload, row.CreateTime))
+                        .ToArray();
+                    committedRows = revisionMatches
+                        ? fetchedRows.Length == 0
+                            ? cached!.Rows
+                            : cached!.Rows.Concat(OrderRows(fetchedRows)).ToArray()
+                        : OrderRows(fetchedRows);
+                    lastSequence = snapshot.LastSequence;
+                    if (snapshot.Generation == scope.Generation)
+                    {
+                        if (!revisionMatches || fetchedRows.Length > 0)
+                        {
+                            var lastHistorySequence = revisionMatches
+                                ? Math.Max(cached!.LastSequence, LastSequence(fetchedRows))
+                                : LastSequence(committedRows);
+                            var cacheBytes = revisionMatches
+                                ? cached!.CacheBytes + EstimateRowsBytes(fetchedRows)
+                                : EstimateCacheBytes(committedRows);
+                            if (cacheBytes <= MaxCommittedCacheBytes)
+                            {
+                                _committedHistoryCache.Set(
+                                    cacheKey,
+                                    new CommittedHistory(
+                                        snapshot.ConversationId,
+                                        snapshot.Generation,
+                                        snapshot.Revision,
+                                        lastHistorySequence,
+                                        cacheBytes,
+                                        committedRows
+                                    ),
+                                    new MemoryCacheEntryOptions().SetSize(Math.Max(1, cacheBytes))
+                                );
+                            }
+                            else
+                            {
+                                _committedHistoryCache.Remove(cacheKey);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _committedHistoryCache.Remove(cacheKey);
+                    }
+                }
+            }
+            else
+            {
+                var conversation = await db
+                    .ProjectConversations.AsNoTracking()
+                    .SingleOrDefaultAsync(
+                        item => item.ProjectId == scope.ProjectId && item.ContextId == scope.ContextId,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                if (pending != null && conversation != null && conversation.Generation != pending.Scope.Generation)
+                    throw new AgwException(ErrorCodes.ConversationSessionConflict);
+                if (pending != null && conversation == null && pending.IsExecutionBound)
+                    throw new AgwException(ErrorCodes.ConversationSessionConflict);
+                if (conversation != null)
+                {
+                    var rows = await db
                         .ProjectConversationChatHistories.AsNoTracking()
                         .Where(record =>
                             record.ConversationId == conversation.Id
                             && record.ConversationPayload != null
                             && record.HistoryScope == historyScope
                         )
-                        .Select(record => new HistoryRow
-                        {
-                            Id = record.Id,
-                            Sequence = record.ConversationSequence,
-                            Payload = record.ConversationPayload!,
-                            CreateTime = record.CreateTime,
-                        })
-                        .ToListAsync(cancellationToken)
+                        .Select(record => new HistoryRow(
+                            record.Id,
+                            record.ConversationSequence,
+                            record.ConversationPayload!,
+                            record.CreateTime
+                        ))
+                        .ToArrayAsync(cancellationToken)
                         .ConfigureAwait(false);
-            if (pending != null)
-            {
-                var known = rows.ToDictionary(row => row.Id);
-                // 未提交记录的临时序号只用于排序：接在已提交的最大序号之后。
-                // Temporary sequences of uncommitted records only order them after the largest committed sequence.
-                var sequence =
-                    conversation == null
-                        ? -1
-                        : await db
-                            .ProjectConversationChatHistories.Where(record => record.ConversationId == conversation.Id)
-                            .MaxAsync(record => record.ConversationSequence, cancellationToken)
-                            .ConfigureAwait(false)
+                    committedRows = OrderRows(rows);
+                    if (scopedPendingRecords.Length > 0)
+                    {
+                        lastSequence =
+                            await db
+                                .ProjectConversationChatHistories.Where(record =>
+                                    record.ConversationId == conversation.Id
+                                )
+                                .Select(record => record.ConversationSequence)
+                                .MaxAsync(cancellationToken)
+                                .ConfigureAwait(false)
                             ?? -1;
-                foreach (var record in pending.Snapshot())
+                    }
+                }
+                else
                 {
-                    if (known.TryGetValue(record.Id, out var existing))
-                        existing.Payload = record.Payload;
-                    else if (string.Equals(record.HistoryScope, historyScope, StringComparison.Ordinal))
-                        rows.Add(
-                            new HistoryRow
-                            {
-                                Id = record.Id,
-                                Sequence = ++sequence,
-                                Payload = record.Payload,
-                                CreateTime = record.CreatedAt,
-                            }
-                        );
+                    committedRows = [];
                 }
             }
 
-            return rows.OrderBy(row => row.Sequence ?? long.MinValue)
-                .ThenBy(row => row.CreateTime)
-                .ThenBy(row => row.Id)
+            if (scopedPendingRecords.Length == 0)
+                return committedRows
+                    .Select(row => new ConversationHistoryEntry(
+                        row.Id,
+                        row.Sequence,
+                        row.Payload,
+                        null,
+                        row.CreateTime
+                    ))
+                    .ToList();
+
+            var rowsForModel = committedRows.ToList();
+            var known = rowsForModel
+                .Select((row, index) => (row.Id, index))
+                .ToDictionary(item => item.Id, item => item.index);
+            // 未提交记录的临时序号只用于排序：接在已提交的最大序号之后。
+            // Temporary sequences of uncommitted records only order them after the largest committed sequence.
+            foreach (var record in scopedPendingRecords)
+            {
+                if (known.TryGetValue(record.Id, out var existingIndex))
+                    rowsForModel[existingIndex] = rowsForModel[existingIndex] with { Payload = record.Payload };
+                else
+                {
+                    var index = rowsForModel.Count;
+                    rowsForModel.Add(new HistoryRow(record.Id, ++lastSequence, record.Payload, record.CreatedAt));
+                    known.Add(record.Id, index);
+                }
+            }
+
+            return rowsForModel
                 .Select(row => new ConversationHistoryEntry(row.Id, row.Sequence, row.Payload, null, row.CreateTime))
                 .ToList();
         }
@@ -176,6 +302,30 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
             pending?.Gate.Release();
         }
     }
+
+    public void Dispose() => _committedHistoryCache.Dispose();
+
+    private static long EstimateCacheBytes(IEnumerable<HistoryRow> rows)
+    {
+        return 64 + EstimateRowsBytes(rows);
+    }
+
+    private static long EstimateRowsBytes(IEnumerable<HistoryRow> rows)
+    {
+        long size = 0;
+        foreach (var row in rows)
+            size += 96 + row.Payload.Length * 2L;
+        return size;
+    }
+
+    private static long LastSequence(IEnumerable<HistoryRow> rows) =>
+        rows.Where(row => row.Sequence.HasValue).Select(row => row.Sequence!.Value).DefaultIfEmpty(-1).Max();
+
+    private static HistoryRow[] OrderRows(IEnumerable<HistoryRow> rows) =>
+        rows.OrderBy(row => row.Sequence ?? long.MinValue)
+            .ThenBy(row => row.CreateTime)
+            .ThenBy(row => row.Id)
+            .ToArray();
 
     public Task UpsertAsync(
         ConversationMessageWriteScope scope,
@@ -211,7 +361,7 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
         if (records.Count == 0)
             return null;
         await using var lifecycleLease = await _applicationLock
-            .AcquireAsync(ProjectLifecycleLock.GetResourceName(projectId), cancellationToken)
+            .AcquireSharedAsync(ProjectLifecycleLock.GetResourceName(projectId), cancellationToken)
             .ConfigureAwait(false);
         await using var mutationLease = await _applicationLock
             .AcquireAsync(ConversationHistoryLock.GetResourceName(projectId, contextId), cancellationToken)
@@ -387,7 +537,7 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
         try
         {
             await dbContext
-                .SaveConversationChangesAsync(projectConversation.Id, expectedGeneration, cancellationToken)
+                .SaveConversationChangesAsync(projectConversation.Id, expectedGeneration, updated, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch
@@ -499,13 +649,24 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
     /// 模型历史读取的一行：只含排序与模型输入需要的列，合并待写快照时替换载荷。
     /// One row of the model history read: only the columns needed for ordering and model input; merging pending snapshots replaces its payload.
     /// </summary>
-    private sealed class HistoryRow
-    {
-        public required Guid Id { get; init; }
-        public required long? Sequence { get; init; }
-        public required string Payload { get; set; }
-        public required DateTimeOffset CreateTime { get; init; }
-    }
+    private readonly record struct HistoryCacheKey(
+        string OwnerUserId,
+        Guid ProjectId,
+        string ContextId,
+        int Generation,
+        string? HistoryScope
+    );
+
+    private sealed record CommittedHistory(
+        Guid ConversationId,
+        int Generation,
+        long Revision,
+        long LastSequence,
+        long CacheBytes,
+        HistoryRow[] Rows
+    );
+
+    private sealed record HistoryRow(Guid Id, long? Sequence, string Payload, DateTimeOffset CreateTime);
 
     /// <summary>
     /// 待写的一行：CreatedAt 是消息在投影中第一次出现的时间，作为行的创建时间；归属列只在插入时写入。

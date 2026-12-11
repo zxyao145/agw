@@ -1,4 +1,3 @@
-using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Configuration;
 using Agw.Auth.Contracts;
 using Agw.Shared.Runtime;
@@ -14,7 +13,6 @@ namespace Agw.Agents.Execution.Runtimes.Durable;
 /// </summary>
 internal sealed class DistributedExecutionWorker : BackgroundService
 {
-    private readonly IDurableExecutionLeases _leases;
     private readonly DurableSegmentScheduler _scheduler;
     private readonly IServerInitializationState _initializationState;
     private readonly TimeProvider _timeProvider;
@@ -22,7 +20,6 @@ internal sealed class DistributedExecutionWorker : BackgroundService
     private readonly DistributedExecutionOptions _options;
 
     public DistributedExecutionWorker(
-        IDurableExecutionLeases leases,
         DurableSegmentScheduler scheduler,
         IServerInitializationState initializationState,
         TimeProvider timeProvider,
@@ -30,7 +27,6 @@ internal sealed class DistributedExecutionWorker : BackgroundService
         ILogger<DistributedExecutionWorker> logger
     )
     {
-        _leases = leases;
         _scheduler = scheduler;
         _initializationState = initializationState;
         _timeProvider = timeProvider;
@@ -49,16 +45,14 @@ internal sealed class DistributedExecutionWorker : BackgroundService
 
             while (!stoppingToken.IsCancellationRequested)
             {
-                var capacity = _options.MaxConcurrentExecutions - _scheduler.RunningCount;
-                if (capacity > 0)
-                {
-                    await ClaimAsync(capacity, stoppingToken).ConfigureAwait(false);
-                }
-
-                await DelayAsync(stoppingToken).ConfigureAwait(false);
+                await ClaimAvailableAsync(stoppingToken).ConfigureAwait(false);
+                await WaitForWorkOrPollAsync(stoppingToken).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
         finally
         {
             await _scheduler.WaitAllAsync().ConfigureAwait(false);
@@ -66,33 +60,41 @@ internal sealed class DistributedExecutionWorker : BackgroundService
     }
 
     /// <summary>
-    /// 在系统范围内扫描候选记录并逐条尝试领取；其他实例先领取的记录被跳过。
-    /// Scans candidates in the system scope and tries to claim each; records claimed first by another instance are skipped.
+    /// 在系统范围内批量领取记录，直到本机名额用尽或没有可领取记录。
+    /// Claims batches in the system scope until local capacity is full or no claimable records remain.
     /// </summary>
-    private async Task ClaimAsync(int capacity, CancellationToken cancellationToken)
+    private async Task ClaimAvailableAsync(CancellationToken cancellationToken)
     {
         try
         {
             using var systemScope = UserInfoUtil.PushSystemScope();
-            var candidates = await _leases
-                .GetClaimableAsync(capacity + _scheduler.RunningCount, cancellationToken)
-                .ConfigureAwait(false);
-            var claimed = 0;
-            foreach (var turnId in candidates)
+            while (!cancellationToken.IsCancellationRequested)
             {
-                if (claimed >= capacity)
+                var claimed = await _scheduler
+                    .TryStartAvailableAsync(_options.MaxConcurrentExecutions, cancellationToken)
+                    .ConfigureAwait(false);
+                if (claimed == 0)
                     break;
-                if (_scheduler.IsRunning(turnId))
-                    continue;
-                if (await _scheduler.TryStartAsync(turnId, cancellationToken).ConfigureAwait(false))
-                    claimed++;
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
         catch (Exception exception)
         {
             _logger.LogError(exception, "Failed to claim distributed executions.");
         }
+    }
+
+    private async Task WaitForWorkOrPollAsync(CancellationToken cancellationToken)
+    {
+        using var waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var workAvailable = _scheduler.WaitForWorkAsync(waitCancellation.Token);
+        var poll = DelayAsync(waitCancellation.Token);
+        var completed = await Task.WhenAny(workAvailable, poll).ConfigureAwait(false);
+        waitCancellation.Cancel();
+        await completed.ConfigureAwait(false);
     }
 
     private Task DelayAsync(CancellationToken cancellationToken) =>

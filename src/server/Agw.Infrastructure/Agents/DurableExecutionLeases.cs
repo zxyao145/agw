@@ -1,9 +1,12 @@
+using System.Data.Common;
 using Agw.Agents.Application.Persistence;
+using Agw.Auth.Contracts;
 using Agw.Infrastructure.Data;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agw.Infrastructure.Agents;
@@ -93,6 +96,100 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
         return new DurableLease(turnId, workerId, epoch);
     }
 
+    public async Task<IReadOnlyList<DurableLease>> TryClaimBatchAsync(
+        string workerId,
+        TimeSpan leaseDuration,
+        int limit,
+        IReadOnlyCollection<Guid> excludedTurnIds,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!UserInfoUtil.IsSystemScopeActive)
+            throw new AgwException(
+                ErrorCodes.AuthenticationRequired,
+                "Batch durable execution claims require a system scope."
+            );
+        ArgumentException.ThrowIfNullOrWhiteSpace(workerId);
+        ArgumentNullException.ThrowIfNull(excludedTurnIds);
+        if (limit <= 0)
+            throw new AgwException(ErrorCodes.InvalidParam, "limit must be positive.");
+
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+        if (!dbContext.Database.IsNpgsql())
+            throw new AgwException(
+                ErrorCodes.UnsupportedDatabaseProvider,
+                "Batch durable execution claims require PostgreSQL."
+            );
+
+        await using var transaction = await dbContext
+            .Database.BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var now = await DatabaseClock.GetUtcNowAsync(dbContext, _timeProvider, cancellationToken).ConfigureAwait(false);
+        var expiresAt = now + leaseDuration;
+        await using var command = dbContext.Database.GetDbConnection().CreateCommand();
+        command.CommandText = """
+            WITH ready AS MATERIALIZED (
+                SELECT id, 0 AS priority
+                FROM durable_execution
+                WHERE scope_backfilled = TRUE
+                  AND project_id IS NOT NULL
+                  AND project_conversation_id IS NOT NULL
+                  AND status IN (0, 3)
+                  AND id <> ALL(@excludedTurnIds)
+                ORDER BY id
+                LIMIT @limit
+                FOR UPDATE SKIP LOCKED
+            ), expired AS MATERIALIZED (
+                SELECT id, 1 AS priority
+                FROM durable_execution
+                WHERE scope_backfilled = TRUE
+                  AND project_id IS NOT NULL
+                  AND project_conversation_id IS NOT NULL
+                  AND status = 1
+                  AND lease_expires_at <= @now
+                  AND id <> ALL(@excludedTurnIds)
+                ORDER BY id
+                LIMIT (@limit - (SELECT count(*) FROM ready))
+                FOR UPDATE SKIP LOCKED
+            ), candidates AS MATERIALIZED (
+                SELECT id, priority FROM ready
+                UNION ALL
+                SELECT id, priority FROM expired
+            ), claimed AS (
+                UPDATE durable_execution AS execution
+                SET status = 1,
+                    worker_id = @workerId,
+                    lease_epoch = execution.lease_epoch + 1,
+                    lease_expires_at = @expiresAt,
+                    state_changed_at = @now,
+                    state_version = gen_random_uuid()
+                FROM candidates
+                WHERE execution.id = candidates.id
+                RETURNING execution.id, execution.lease_epoch
+            )
+            SELECT claimed.id, claimed.lease_epoch
+            FROM claimed
+            JOIN candidates USING (id)
+            ORDER BY candidates.priority, candidates.id
+            """;
+        command.Transaction = dbContext.Database.CurrentTransaction!.GetDbTransaction();
+        AddParameter(command, "now", now);
+        AddParameter(command, "expiresAt", expiresAt);
+        AddParameter(command, "workerId", workerId);
+        AddParameter(command, "limit", limit);
+        AddParameter(command, "excludedTurnIds", excludedTurnIds.ToArray());
+
+        var leases = new List<DurableLease>();
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                leases.Add(new DurableLease(reader.GetGuid(0), workerId, reader.GetInt64(1)));
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return leases;
+    }
+
     public async Task<bool> RenewAsync(DurableLease lease, TimeSpan leaseDuration, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(lease);
@@ -153,6 +250,14 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
             && item.Status == DurableExecutionStatus.Running
             && item.LeaseExpiresAt > now
         );
+
+    private static void AddParameter(DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
+    }
 
     private sealed class WriteGuard : IExecutionWriteGuard
     {

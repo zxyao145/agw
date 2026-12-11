@@ -45,7 +45,7 @@ public sealed class TurnAcceptanceWriter : ITurnAcceptanceWriter
         var turn = write.Turn;
         var contextId = ContextIdUtil.NormalizeContextId(turn.ContextId);
         await using var lifecycleLease = await _applicationLock
-            .AcquireAsync(ProjectLifecycleLock.GetResourceName(turn.ProjectId), cancellationToken)
+            .AcquireSharedAsync(ProjectLifecycleLock.GetResourceName(turn.ProjectId), cancellationToken)
             .ConfigureAwait(false);
         await using var historyLease = await _applicationLock
             .AcquireAsync(ConversationHistoryLock.GetResourceName(turn.ProjectId, contextId), cancellationToken)

@@ -31,6 +31,20 @@ public sealed class InMemoryApplicationLockTests
     }
 
     [Fact]
+    public async Task AcquireAsync_ProjectLifecycleResource_WaitsForSharedLease()
+    {
+        var applicationLock = new InMemoryApplicationLock();
+        var resourceName = ProjectLifecycleLock.GetResourceName(Guid.CreateVersion7());
+        var shared = await applicationLock.AcquireSharedAsync(resourceName, TestContext.Current.CancellationToken);
+        var exclusiveTask = applicationLock.AcquireAsync(resourceName, TestContext.Current.CancellationToken);
+
+        Assert.False(exclusiveTask.IsCompleted);
+
+        await shared.DisposeAsync();
+        await using var exclusive = await exclusiveTask;
+    }
+
+    [Fact]
     public async Task TryAcquireExclusiveAsync_SharedLeaseHeld_ReturnsNull()
     {
         var applicationLock = new InMemoryApplicationLock();

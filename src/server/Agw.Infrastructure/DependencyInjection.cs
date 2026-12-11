@@ -145,6 +145,7 @@ public static partial class DependencyInjection
         services.AddScoped<DurableTurnUpgrade>();
         services.AddScoped<InProcessTurnRecovery>();
         services.AddSingleton<IDurableExecutionLeases, DurableExecutionLeases>();
+        services.AddSingleton<IDurableExecutionChangeSource, PostgresDurableExecutionChangeSource>();
         services.AddScoped<IAgentSessionStatePersistence, AgentSessionStatePersistence>();
         services.AddScoped<IAgentDeletionCoordinator, AgentDeletionCoordinator>();
         services.AddScoped<IProjectDeletionCoordinator, ProjectDeletionCoordinator>();
