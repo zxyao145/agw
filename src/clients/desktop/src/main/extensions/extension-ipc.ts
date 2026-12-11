@@ -244,6 +244,16 @@ export function registerExtensionIpc({
       runtime.httpRequest(caller, request),
   );
 
+  capability("agw:create-extension-floating-button", (caller: ExtensionCaller, options: unknown) =>
+    runtime.createFloatingButton(caller, options),
+  );
+  capability("agw:dispose-extension-floating-button", (caller: ExtensionCaller, buttonId: number) =>
+    runtime.disposeFloatingButton(caller, buttonId),
+  );
+  capability("agw:close-extension-floating-popup", (caller: ExtensionCaller) =>
+    runtime.closeFloatingPopup(caller),
+  );
+
   /* 文本编码通道：只供宿主页面调用，错误码与能力通道一样原样返回。Text codec channels for the host page; error codes come back like capability channels. */
   capability("agw:decode-text", (bytes: Uint8Array, encoding?: string) =>
     decodeText(bytes, encoding),

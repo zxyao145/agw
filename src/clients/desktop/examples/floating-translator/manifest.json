@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1,
+  "id": "01a25d80-7cc4-7743-a3a9-afacf26e998e",
+  "name": "悬浮翻译",
+  "version": "1.2.2",
+  "description": "在桌面翻译小窗中使用已配置的 AGW Agent 翻译文字。",
+  "background": "background.js",
+  "contributes": {
+    "mainViews": [
+      { "id": "translator", "title": "翻译", "icon": "Languages", "entry": "index.html" }
+    ],
+    "settings": { "entry": "settings.html" }
+  },
+  "permissions": [
+    "ui.floatingButton",
+    "context.project",
+    "context.agent",
+    "execution",
+    "clipboard.write"
+  ]
+}

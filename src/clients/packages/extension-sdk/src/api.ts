@@ -331,6 +331,10 @@ export interface ExtensionApi {
   };
   readonly ui: {
     notify(notification: { type: "info" | "success" | "error"; message: string }): void;
+    /** 后台页面可创建系统悬浮按钮，需要 `ui.floatingButton`。The background can create a system floating button with `ui.floatingButton`. */
+    createFloatingButton(options: FloatingButtonOptions): Promise<FloatingButtonHandle>;
+    /** 在小窗页面关闭当前小窗。Closes the current floating popup from its view. */
+    closeFloatingPopup(): Promise<void>;
     /**
      * 用系统浏览器打开 `http:` 或 `https:` 地址。匹配已批准域名的地址直接打开，其他地址先由用户确认。
      * Opens an `http:` or `https:` URL in the system browser. URLs on approved hosts open directly; others need the user's confirmation.
@@ -376,6 +380,29 @@ export interface ExtensionApi {
      */
     apply(): Disposable;
   };
+}
+
+export type FloatingButtonOptions = {
+  /** 按钮提示文字与无障碍名称。The button tooltip and accessible name. */
+  label: string;
+  /** 按钮的可见宽高，单位为 CSS 像素。The visible button width and height in CSS pixels. */
+  size?: { width: number; height: number };
+  /** 悬浮按钮的图标和可选文字。The icon and optional caption on the floating button. */
+  appearance?: { icon: "Languages"; text?: string };
+  menuItems?: readonly { label: string; command: string }[];
+  /** 执行按钮命令前显示 Desktop 主窗口。Shows the Desktop window before running a button command. */
+  revealDesktop?: boolean;
+} & ({ command: string; popup?: never } | { command?: never; popup: FloatingPopupOptions });
+
+export interface FloatingPopupOptions {
+  /** 扩展自身在 `mainViews` 中声明的视图 ID。The extension's own view ID declared in `mainViews`. */
+  view: string;
+  width?: number;
+  height?: number;
+}
+
+export interface FloatingButtonHandle {
+  dispose(): Promise<void>;
 }
 
 export interface FloatingChatOptions {
@@ -960,6 +987,7 @@ export type ExtensionFrameKind =
   | "background"
   | "sidebarView"
   | "mainView"
+  | "floatingPopup"
   | "fileViewer"
   | "settings";
 

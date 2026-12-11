@@ -26,6 +26,38 @@ await api.workspace.openMainView(
 await api.workspace.openFile(uri, { preview: true });
 ```
 
+## System floating button
+
+Declare the `ui.floatingButton` permission in the manifest. Register the button in the extension background and bind it to commands from `defineBackground`.
+
+```ts
+import { defineBackground } from "/__agw/sdk.js";
+import { runAgent, refreshTasks } from "./commands.js";
+
+defineBackground({
+  async activate(api) {
+    await api.ui.createFloatingButton({
+      label: "Tasks",
+      command: "run-agent",
+      menuItems: [{ label: "Refresh tasks", command: "refresh-tasks" }],
+    });
+  },
+  commands: { "run-agent": runAgent, "refresh-tasks": refreshTasks },
+});
+```
+
+Each extension can show one draggable button. Buttons configured with `command` run it on a primary click. A right click opens the menu, and selecting an item runs its command. Handlers receive the usual `(_, api)` arguments and can use Desktop APIs with their existing permissions.
+
+Set `revealDesktop: true` when a button command opens a view. Desktop brings its main window forward before dispatching the command.
+
+Buttons configured with `popup: { view: "translator", width: 460, height: 334 }` toggle the extension's declared `mainViews` entry in a native window. The popup follows the button during a drag and uses the normal `defineView` lifecycle and SDK permissions. Its page can call `api.ui.closeFloatingPopup()` to close the window. The popup works while the main window is hidden in the tray.
+
+Use `appearance: { icon: "Languages" }` for an icon button. Add `text` to display a short caption beside the icon. The `label` supplies the tooltip and accessible name.
+
+Use `size: { width: 38, height: 38 }` to set the visible button size in CSS pixels. Each dimension must be an integer of at least 2 and the window must fit the display work area. Desktop uses the default button size when `size` is omitted.
+
+The button stays visible when the main window closes to the tray. Call `dispose()` on the returned handle to remove it early. Unloading the background, disabling the extension or quitting Desktop also closes the button. Electron limits window positioning and always-on-top behavior on native Wayland.
+
 ## Floating Chat
 
 Declare `chat.composer` in the extension manifest and create the floating button from a view:

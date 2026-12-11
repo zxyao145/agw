@@ -1,0 +1,16 @@
+@import "tailwindcss" source(none);
+@import "@agw/components/ui-tokens.css";
+
+@source "./";
+@source "../../../../packages/components/src/ui-web/shadcn";
+@source "../../../../packages/components/src/ui-web/searchable-select";
+
+@layer base {
+  body {
+    @apply bg-transparent font-sans text-foreground;
+  }
+}
+
+[data-slot="combobox-list"] {
+  max-height: min(16rem, calc(var(--available-height) - 2.25rem));
+}

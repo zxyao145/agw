@@ -161,6 +161,12 @@ const bridge: AgwDesktopBridge = {
   extensionWatch: (caller, request) => ipcRenderer.invoke("agw:extension-watch", caller, request),
   extensionUnwatch: (caller, watchId) =>
     ipcRenderer.invoke("agw:extension-unwatch", caller, watchId),
+  createExtensionFloatingButton: (caller, options) =>
+    ipcRenderer.invoke("agw:create-extension-floating-button", caller, options),
+  disposeExtensionFloatingButton: (caller, buttonId) =>
+    ipcRenderer.invoke("agw:dispose-extension-floating-button", caller, buttonId),
+  closeExtensionFloatingPopup: (caller) =>
+    ipcRenderer.invoke("agw:close-extension-floating-popup", caller),
   showExtensionOpenDialog: (caller, options) =>
     ipcRenderer.invoke("agw:extension-open-dialog", caller, options),
   showExtensionSaveDialog: (caller, options) =>

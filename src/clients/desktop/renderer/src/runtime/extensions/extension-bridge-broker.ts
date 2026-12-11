@@ -28,6 +28,7 @@ import {
   type ExtensionFrameKind,
   type ExtensionManifest,
   type ExtensionPermission,
+  type FloatingButtonOptions,
   type ExtensionWelcome,
   type ServerRequestOptions,
   type FileHeaderItem,
@@ -1564,6 +1565,19 @@ export class ExtensionBridgeBroker {
         this.options.notify(connection.instanceId, params);
         return null;
       },
+      "ui.floatingButton.create": (connection, params: FloatingButtonOptions) => {
+        this.requirePermission(connection, "ui.floatingButton");
+        if (this.options.isFrameClosing(connection.frameId)) throw frameClosing();
+        return local(connection, (caller) =>
+          bridge().createExtensionFloatingButton(caller, params),
+        );
+      },
+      "ui.floatingButton.dispose": (connection, params: { buttonId: number }) =>
+        local(connection, (caller) =>
+          bridge().disposeExtensionFloatingButton(caller, params.buttonId),
+        ),
+      "ui.closeFloatingPopup": (connection) =>
+        local(connection, (caller) => bridge().closeExtensionFloatingPopup(caller)),
       "ui.openExternal": async (connection, params: { url: string }) => {
         const extension = this.requireExtension(connection.instanceId);
         let protocol: string;

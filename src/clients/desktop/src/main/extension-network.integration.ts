@@ -267,6 +267,10 @@ async function run(): Promise<void> {
     // 这个测试只使用临时目录中的 extension。This test uses only the extension in its scratch directory.
     bundledExtensionsDirectory: join(directory, "bundled-extensions"),
     extensionPreloadPath: resolve("dist/preload/extension.js"),
+    floatingButtonPage: {
+      preloadPath: resolve("dist/preload/floating-chat.js"),
+      pageDirectory: resolve("dist/floating-chat"),
+    },
     settings,
     confirmations,
     getMainWindow: () => window,

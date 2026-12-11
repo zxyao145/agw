@@ -354,6 +354,12 @@ export function createExtensionApi(
       notify: (notification) => {
         void call("ui.notify", notification).catch((error: unknown) => console.error(error));
       },
+      createFloatingButton: async (options) => {
+        const buttonId = await call<number>("ui.floatingButton.create", options);
+        let disposal: Promise<void> | undefined;
+        return { dispose: () => (disposal ??= call("ui.floatingButton.dispose", { buttonId })) };
+      },
+      closeFloatingPopup: () => call("ui.closeFloatingPopup"),
       openExternal: (url) => call("ui.openExternal", { url }),
       previewImage: (image) => call("ui.previewImage", image),
     },

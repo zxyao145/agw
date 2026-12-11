@@ -57,6 +57,7 @@ import {
 import { ExecutionService, type SessionOwner } from "./execution-service";
 import {
   BUILT_IN_VIEWS,
+  extensionViewId,
   isBuiltInViewId,
   settingsExtensionId,
   settingsInstanceKey,
@@ -241,6 +242,7 @@ type ExtensionRecord = {
 type FramePage = Pick<HostFrame, "extensionId" | "kind" | "viewId" | "params"> & {
   entry: string | null;
   instanceKey?: string;
+  floatingButtonId?: number;
 };
 
 export type ExtensionHostOptions = {
@@ -1399,7 +1401,8 @@ export class ExtensionHost {
         this.workspaceReleaseTimer = null;
         this.clearFloatingChat();
         for (const frame of this.instanceFrames.values()) {
-          if (frame.kind !== "settings") void this.closeFrame(frame, "frame-unloaded", true);
+          if (frame.kind !== "settings" && frame.kind !== "floatingPopup")
+            void this.closeFrame(frame, "frame-unloaded", true);
         }
         this.sourceDocuments.dispose();
       }, 0);
@@ -1505,7 +1508,7 @@ export class ExtensionHost {
       this.publish();
     }
     for (const frame of this.frames.values()) {
-      if (frame.kind === "background") continue;
+      if (frame.kind === "background" || frame.kind === "floatingPopup") continue;
       const wanted = frameIds.has(frame.frameId);
       if (wanted && !frame.wantsObscured) {
         frame.wantsObscured = true;
@@ -1562,7 +1565,13 @@ export class ExtensionHost {
 
   public visibleFrameIds(): string[] {
     return [...this.frames.values()]
-      .filter((frame) => frame.kind !== "background" && frame.shown && frame.closing === null)
+      .filter(
+        (frame) =>
+          frame.kind !== "background" &&
+          frame.kind !== "floatingPopup" &&
+          frame.shown &&
+          frame.closing === null,
+      )
       .map((frame) => frame.frameId);
   }
 
@@ -1783,6 +1792,41 @@ export class ExtensionHost {
 
   /* ---------- frame ---------- */
 
+  private async toggleFloatingPopup(
+    owner: HostFrame,
+    event: Extract<ExtensionEvent, { type: "floating-button-popup" }>,
+  ): Promise<void> {
+    const instanceKey = `floating-popup:${event.buttonId}`;
+    const closing = this.instanceFrames.get(instanceKey)?.closing;
+    if (closing) await closing;
+    if (owner.closing || owner.pageId !== event.pageId) return;
+    const existing = this.instanceFrames.get(instanceKey);
+    if (existing) {
+      await this.closeFrame(existing, "frame-unloaded", true);
+      return;
+    }
+    const view = this.records
+      .get(owner.extensionId)
+      ?.activeInstalled.manifest?.contributes?.mainViews?.find((item) => item.id === event.view);
+    if (!view) return;
+    this.instanceErrors.delete(instanceKey);
+    const frame = await this.createFrame({
+      extensionId: owner.extensionId,
+      kind: "floatingPopup",
+      viewId: extensionViewId(owner.extensionId, view.id),
+      entry: view.entry,
+      params: {},
+      instanceKey,
+      floatingButtonId: event.buttonId,
+    });
+    await frame.handshake.promise;
+    if (frame.closing) return;
+    await this.loadView(frame);
+    if (frame.closing) return;
+    if (frame.loaded) await this.bridge.focusExtensionFrame(this.hostInstanceId, frame.frameId);
+    else await this.closeFrame(frame, "frame-unloaded", true);
+  }
+
   private async createFrame(page: FramePage): Promise<HostFrame> {
     const { extensionId, kind, viewId, entry } = page;
     const installed = this.records.get(extensionId)?.activeInstalled;
@@ -1799,6 +1843,7 @@ export class ExtensionHost {
         viewId: viewId === null ? null : localViewId(viewId),
         entry,
         backgroundColor: this.themeBackground,
+        ...(page.floatingButtonId === undefined ? {} : { floatingButtonId: page.floatingButtonId }),
       });
     } catch (error) {
       if (frame.kind !== "background" && !frame.closing)
@@ -2115,6 +2160,34 @@ export class ExtensionHost {
           event: event.event,
         });
         return;
+      case "floating-button-command":
+      case "floating-button-popup": {
+        const frame = this.frames.get(event.frameId);
+        if (
+          frame?.kind === "background" &&
+          frame.instanceId === instanceId &&
+          frame.pageId === event.pageId &&
+          frame.closing === null
+        ) {
+          if (event.type === "floating-button-command") {
+            void this.runAction(instanceId, { type: "command", command: event.command }, undefined);
+          } else {
+            void this.toggleFloatingPopup(frame, event).catch((error: unknown) => {
+              if (failureOf(error, "LOAD_FAILED").code !== "ERR_FRAME_CLOSING")
+                console.error(
+                  `[extension ${instanceId}] Unable to toggle the floating popup.`,
+                  error,
+                );
+            });
+          }
+        }
+        return;
+      }
+      case "floating-popup-closed": {
+        const frame = this.frames.get(event.frameId);
+        if (frame?.kind === "floatingPopup") void this.closeFrame(frame, "frame-unloaded", true);
+        return;
+      }
       case "request-blocked": {
         const record = this.records.get(instanceId);
         if (!record) return;
