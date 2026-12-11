@@ -42,7 +42,7 @@ public sealed class ExecutionTraceWriter : IExecutionTraceWriter
     )
     {
         await using var projectLease = await _applicationLock
-            .AcquireAsync(ProjectLifecycleLock.GetResourceName(project.ProjectId), cancellationToken)
+            .AcquireSharedAsync(ProjectLifecycleLock.GetResourceName(project.ProjectId), cancellationToken)
             .ConfigureAwait(false);
         using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -52,14 +52,30 @@ public sealed class ExecutionTraceWriter : IExecutionTraceWriter
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(token).ConfigureAwait(false);
         if (
             await _dbContext
-                .Projects.IgnoreUserScope()
-                .LockOwnedProjectAsync(project.ProjectId, project.OwnerUserId, token)
+                .LockOwnedProjectSharedAsync(project.ProjectId, project.OwnerUserId, token)
                 .ConfigureAwait(false)
         )
         {
-            var accepted = await GetAcceptedSpansAsync(spans, token).ConfigureAwait(false);
+            var accepted = await GetAcceptedSpansAsync(project, spans, token).ConfigureAwait(false);
             if (accepted.Length > 0)
             {
+                var traceIds = accepted.Select(span => span.TraceId).Distinct(StringComparer.Ordinal).ToArray();
+                if (_dbContext.Database.IsNpgsql())
+                {
+                    await _dbContext
+                        .Database.ExecuteSqlInterpolatedAsync(
+                            $"""
+                            SELECT pg_advisory_xact_lock(lock_key)
+                            FROM (
+                                SELECT DISTINCT hashtextextended('agw:execution-trace:' || trace_id, 0) AS lock_key
+                                FROM unnest({traceIds}) AS requested(trace_id)
+                                ORDER BY lock_key
+                            ) AS ordered_trace_lock_keys
+                            """,
+                            token
+                        )
+                        .ConfigureAwait(false);
+                }
                 await InsertNewSpansAsync(project.ProjectId, accepted, token).ConfigureAwait(false);
             }
         }
@@ -68,30 +84,50 @@ public sealed class ExecutionTraceWriter : IExecutionTraceWriter
     }
 
     private async Task<ExecutionTraceWrite[]> GetAcceptedSpansAsync(
+        ProjectIdentity project,
         IEnumerable<ExecutionTraceWrite> spans,
         CancellationToken cancellationToken
     )
     {
         var readySpans = new List<ExecutionTraceWrite>();
-        foreach (var group in spans.GroupBy(span => (span.Identity, span.TraceId)))
+        var groups = spans.GroupBy(span => (span.Identity, span.TraceId)).ToArray();
+        var turnIds = groups.Select(group => group.Key.Identity.TurnId).Distinct().ToArray();
+        var conversationIds = groups.Select(group => group.Key.Identity.ConversationId).Distinct().ToArray();
+        var turns = await _dbContext
+            .ProjectConversationTurns.IgnoreUserScope()
+            .AsNoTracking()
+            .Where(turn =>
+                turnIds.Contains(turn.Id)
+                && conversationIds.Contains(turn.ProjectConversationId)
+                && turn.ProjectConversation!.ProjectId == project.ProjectId
+                && turn.ProjectConversation.CreateBy == project.OwnerUserId
+                && turn.ProjectConversation.Project!.CreateBy == project.OwnerUserId
+            )
+            .Select(turn => new
+            {
+                turn.Id,
+                turn.ProjectConversationId,
+                turn.ProjectConversation!.Generation,
+                turn.TraceParent,
+                turn.Status,
+            })
+            .ToDictionaryAsync(
+                turn => new ProjectConversationTurnIdentity(turn.Id, turn.ProjectConversationId),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        foreach (var group in groups)
         {
             var (identity, traceId) = group.Key;
-            var turn = await _dbContext
-                .ProjectConversationTurns.IgnoreUserScope()
-                .AsNoTracking()
-                .Where(turn =>
-                    turn.Id == identity.TurnId
-                    && turn.ProjectConversationId == identity.ConversationId
-                    && turn.ProjectConversation!.ProjectId == identity.ProjectId
-                    && turn.ProjectConversation.CreateBy == identity.OwnerUserId
-                    && turn.ProjectConversation.Project!.CreateBy == identity.OwnerUserId
-                    && turn.ProjectConversation.Generation == identity.Generation
+            if (
+                !turns.TryGetValue(
+                    new ProjectConversationTurnIdentity(identity.TurnId, identity.ConversationId),
+                    out var turn
                 )
-                .Select(turn => new { turn.TraceParent, turn.Status })
-                .SingleOrDefaultAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            if (turn is null || !HasTraceId(turn.TraceParent, traceId))
+                || turn.Generation != identity.Generation
+                || !HasTraceId(turn.TraceParent, traceId)
+            )
             {
                 continue;
             }
@@ -164,6 +200,8 @@ public sealed class ExecutionTraceWriter : IExecutionTraceWriter
         };
 
     private sealed record ProjectIdentity(Guid ProjectId, string OwnerUserId);
+
+    private sealed record ProjectConversationTurnIdentity(Guid TurnId, Guid ConversationId);
 
     private sealed record ExecutionTraceSpanIdentity(string TraceId, string SpanId);
 }

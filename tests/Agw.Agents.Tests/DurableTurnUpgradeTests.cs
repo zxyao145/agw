@@ -196,11 +196,29 @@ public sealed class DurableTurnUpgradeTests
         // 执行两次升级，验证重复运行保持相同结果。
         // Act twice to verify idempotency.
         await upgrade.UpgradeAsync(token);
+        long[] revisionsAfterFirstUpgrade;
+        await using (var firstUpgrade = new AgwDbContext(kit.DbOptions, protector))
+        {
+            revisionsAfterFirstUpgrade = await firstUpgrade
+                .ProjectConversations.AsNoTracking()
+                .OrderBy(conversation => conversation.Id)
+                .Select(conversation => conversation.HistoryRevision)
+                .ToArrayAsync(token);
+        }
+        Assert.Contains(revisionsAfterFirstUpgrade, revision => revision > 0);
         await upgrade.UpgradeAsync(token);
 
         // 检查身份、输入、等待状态与可领取状态。
         // Assert identities, inputs, waiting state and claimability.
         await using var actual = new AgwDbContext(kit.DbOptions, protector);
+        Assert.Equal(
+            revisionsAfterFirstUpgrade,
+            await actual
+                .ProjectConversations.AsNoTracking()
+                .OrderBy(conversation => conversation.Id)
+                .Select(conversation => conversation.HistoryRevision)
+                .ToArrayAsync(token)
+        );
         Assert.Equal(4, await actual.ProjectConversationTurns.CountAsync(token));
         foreach (var (id, status, inputId) in ids)
         {

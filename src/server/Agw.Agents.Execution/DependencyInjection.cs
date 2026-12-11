@@ -198,6 +198,14 @@ public static class DependencyInjection
             AddEventProjection(services, executionOptions);
             services.AddSingleton<DurableExecutionCoordinator>();
             services.AddSingleton<ITurnOutputSource, DurableTurnOutputSource>();
+            if (
+                registrationOptions.AddRuntime
+                && (registrationOptions.AddExecutionTransport || registrationOptions.AddDistributedWorker)
+            )
+            {
+                services.AddSingleton<DurableExecutionChangeMonitor>();
+                services.AddHostedService(provider => provider.GetRequiredService<DurableExecutionChangeMonitor>());
+            }
             if (registrationOptions.AddRuntime && registrationOptions.AddExecutionTransport)
                 services.AddHostedService<ConversationTurnDiscoveryService>();
             if (registrationOptions.AddRuntime && registrationOptions.AddDistributedWorker)

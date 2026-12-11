@@ -13,6 +13,8 @@ agent_tests = (
     "Postgres_ConcurrentCommits_AssignContiguousSequences",
     "Postgres_UpgradeActiveExecutions_PreservesStateAndAllowsRecovery",
     "Postgres_ConcurrentStarts_ReserveCapacityBeforeLeasesAndReleaseOnFailure",
+    "Postgres_ConcurrentBatchClaims_PreservePriorityAndFencePreviousLease",
+    "ListenAsync_RolledBackSequenceAndCommittedChanges_PublishesOnlyCommittedNotifications",
     "Postgres_InterruptFromAnotherInstance_CountsUsageAfterWorkerExits",
     "Postgres_InterruptWithStoppedHolder_CountsUsageAfterLeaseDuration",
     "Postgres_TurnAcceptance_EnabledExtensionAdmissionBlocksDisableUntilCommit",
@@ -22,12 +24,18 @@ job_tests = (
     "Update_ProjectDeletedAfterJobRead_ThrowsConflictAndLeavesNoJobRecords",
     "Enable_ConcurrentRequests_KeepTimerSubscriptionAndScheduleConsistent",
     "Upgrade_Postgres_RemovesJobTablesAndAddsConversationKind",
+    "AcquireSharedAsync_ProjectLifecycleResource_WaitsForLegacyApplicationLockKey",
 )
 file_tests = (
     "WriteAsync_TwoHostsWithSameExpectedSha256_SerializesAndOnlyOneSucceeds",
     "WriteAsync_LeaseLostBeforeCommit_StaleHolderFailsAndKeepsNewContent",
 )
-project_tests = ("ListAsync_Postgres_FiltersByUtcInstantAndPagesByTurnId",)
+project_tests = (
+    "ListAsync_Postgres_FiltersByUtcInstantAndPagesByTurnId",
+    "ReadAsync_Postgres_CommittedCacheUsesDeltaAndRefreshesOverwrite",
+    "WriteAsync_Postgres_SerializableAndSiblingConversationWrites_DoNotUpdateProjectRow",
+    "WriteAsync_Postgres_LocksOwnedProjectForShareAndDeduplicatesConcurrentSpans",
+)
 event_tests = (
     "ListAsync_WaitingRecordsOnPostgres_PagesAcrossRecordKinds",
     "ListSchedulesAsync_NullDueAtOnPostgres_SortsLast",

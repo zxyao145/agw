@@ -15,6 +15,21 @@ public sealed class InMemoryApplicationLock : IApplicationLock
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceName);
 
+        if (ProjectLifecycleLock.IsResourceName(resourceName))
+        {
+            var readerWriterEntry = AddReaderWriterReference(resourceName);
+            try
+            {
+                var handle = await readerWriterEntry.Lock.WriterLockAsync(cancellationToken).ConfigureAwait(false);
+                return new ReaderWriterLease(this, resourceName, readerWriterEntry, handle);
+            }
+            catch
+            {
+                ReleaseReaderWriter(resourceName, readerWriterEntry, null);
+                throw;
+            }
+        }
+
         Entry entry;
         while (true)
         {

@@ -343,7 +343,7 @@ public class TaskExecutionAppServiceTests
                 CreateContext(otherContextId, projectId, "context-2", "Other Task")
             );
             seedContext.ProjectConversationChatHistories.AddRange(
-                CreateRecord(contextId, taskId),
+                CreateRecord(contextId, taskId, conversationPayload: "{}"),
                 CreateRecord(contextId, taskId),
                 CreateRecord(otherContextId, otherTaskId)
             );
@@ -363,6 +363,14 @@ public class TaskExecutionAppServiceTests
         );
         var remainingRecord = await dbContext.ProjectConversationChatHistories.SingleAsync(cancellationToken);
         Assert.Equal(otherTaskId, remainingRecord.TaskId);
+        Assert.Equal(
+            1,
+            await dbContext
+                .ProjectConversations.AsNoTracking()
+                .Where(conversation => conversation.Id == contextId)
+                .Select(conversation => conversation.HistoryRevision)
+                .SingleAsync(cancellationToken)
+        );
     }
 
     private static DbContextOptions<AgwDbContext> CreateOptions(SqliteConnection connection) =>
@@ -400,13 +408,18 @@ public class TaskExecutionAppServiceTests
             UpdateTime = TimeProvider.System.GetUtcNow(),
         };
 
-    private static ProjectConversationChatHistory CreateRecord(Guid contextId, Guid taskId) =>
+    private static ProjectConversationChatHistory CreateRecord(
+        Guid contextId,
+        Guid taskId,
+        string? conversationPayload = null
+    ) =>
         new()
         {
             Id = Guid.CreateVersion7(),
             ConversationId = contextId,
             TaskId = taskId,
             Status = TaskExecutionStatus.Running,
+            ConversationPayload = conversationPayload,
             CreateTime = TimeProvider.System.GetUtcNow(),
             UpdateTime = TimeProvider.System.GetUtcNow(),
         };

@@ -317,23 +317,7 @@ public class TaskExecutionAppService
             return ApplicationResult.Success();
         }
 
-        var ownerUserId = ResolveOwnerUserId();
-        var records = await GetRecordsByTaskIdAsync(taskId, ownerUserId);
-        var conversationIds = records
-            .Where(record => record.ConversationId == context.Id)
-            .Select(record => record.ConversationId)
-            .Distinct()
-            .ToArray();
-        if (conversationIds.Length > 0)
-        {
-            await _dbContext
-                .ProjectConversationChatHistories.Where(x =>
-                    x.TaskId == taskId && conversationIds.Contains(x.ConversationId)
-                )
-                .ExecuteDeleteAsync();
-        }
-
-        await _dbContext.SaveChangesAsync();
+        await _dbContext.DeleteConversationTaskHistoryAsync(context.Id, taskId, context.Generation);
 
         return ApplicationResult.Success();
     }
@@ -346,23 +330,7 @@ public class TaskExecutionAppService
             return ApplicationResult.NotFound();
         }
 
-        var ownerUserId = ResolveOwnerUserId();
-        var records = await GetRecordsByTaskIdAsync(taskId, ownerUserId);
-        var conversationIds = records
-            .Where(record => record.ConversationId == context.Id)
-            .Select(record => record.ConversationId)
-            .Distinct()
-            .ToArray();
-        if (conversationIds.Length > 0)
-        {
-            await _dbContext
-                .ProjectConversationChatHistories.Where(x =>
-                    x.TaskId == taskId && conversationIds.Contains(x.ConversationId)
-                )
-                .ExecuteDeleteAsync();
-        }
-
-        await _dbContext.SaveChangesAsync();
+        await _dbContext.DeleteConversationTaskHistoryAsync(context.Id, taskId, context.Generation);
         return ApplicationResult.Success();
     }
 

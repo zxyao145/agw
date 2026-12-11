@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics;
 using System.Security.Claims;
 using System.Text.Json;
@@ -13,14 +14,19 @@ using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Utils;
+using Agw.Tests;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 
 namespace Agw.Projects.Tests.ExecutionTraces;
 
 public sealed class DatabaseExecutionTracePersistenceTests
 {
     private static readonly DateTimeOffset StartTime = new(2026, 11, 28, 10, 20, 8, TimeSpan.Zero);
+
+    public static bool PostgresEnabled => IsolatedTestConnections.Postgres is not null;
 
     [Fact]
     public async Task WriteAsync_DuplicateConcurrentSpans_PersistsEncryptedPayloadOnceAndReadsIt()
@@ -146,6 +152,108 @@ public sealed class DatabaseExecutionTracePersistenceTests
     }
 
     [Fact]
+    public async Task WriteAsync_MultipleTraceGroups_ProjectsTurnStateOncePerProjectOwner()
+    {
+        using var database = SqliteTestDatabase.Create("execution-trace-batched-turn-projection");
+        var token = TestContext.Current.CancellationToken;
+        var interceptor = new TurnProjectionCommandInterceptor();
+        var options = CreateOptions(database.ConnectionString(), interceptor);
+        await using var context = new AgwDbContext(options);
+        await context.Database.EnsureCreatedAsync(token);
+        var firstIdentity = await SeedTurnAsync(context, "first-owner", generation: 1, token);
+        var secondIdentity = await SeedTurnAsync(context, "second-owner", generation: 3, token);
+        interceptor.Reset();
+        var spans = new[]
+        {
+            CreateSpan(firstIdentity, "step.execute", CreatePayload()),
+            CreateSpan(
+                firstIdentity with
+                {
+                    TraceId = ActivityTraceId.CreateRandom().ToHexString(),
+                },
+                "step.execute",
+                CreatePayload()
+            ),
+            CreateSpan(
+                firstIdentity with
+                {
+                    TraceId = ActivityTraceId.CreateRandom().ToHexString(),
+                },
+                "step.execute",
+                CreatePayload()
+            ),
+            CreateSpan(secondIdentity, "step.execute", CreatePayload()),
+            CreateSpan(
+                secondIdentity with
+                {
+                    TraceId = ActivityTraceId.CreateRandom().ToHexString(),
+                },
+                "step.execute",
+                CreatePayload()
+            ),
+        };
+
+        await new ExecutionTraceWriter(context, InMemoryApplicationLock.Shared).WriteAsync(spans, token);
+
+        Assert.Equal(2, interceptor.TurnProjectionCount);
+        Assert.Equal(
+            2,
+            await context
+                .Traces.IgnoreQueryFilters([UserScopeQueryFilterNames.UserScope])
+                .AsNoTracking()
+                .CountAsync(token)
+        );
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test database.")]
+    public async Task WriteAsync_Postgres_LocksOwnedProjectForShareAndDeduplicatesConcurrentSpans()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var settings = new NpgsqlConnectionStringBuilder(IsolatedTestConnections.Postgres!) { Pooling = false };
+        var databaseName = $"agw_trace_write_{Guid.CreateVersion7():N}";
+        await using var admin = new NpgsqlConnection(settings.ConnectionString);
+        await admin.OpenAsync(token);
+        await using (var create = new NpgsqlCommand($"CREATE DATABASE {databaseName}", admin))
+        {
+            await create.ExecuteNonQueryAsync(token);
+        }
+
+        try
+        {
+            settings.Database = databaseName;
+            var options = new DbContextOptionsBuilder<AgwDbContext>();
+            AgwDbContextOptionsConfigurator.Configure(options, DatabaseProvider.Postgres, settings.ConnectionString);
+            await using var context = new AgwDbContext(options.Options);
+            await context.Database.MigrateAsync(token);
+            var ownerUserId = $"trace-owner-{Guid.CreateVersion7():N}";
+            using var userScope = UserInfoUtil.Push(
+                new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, ownerUserId)], "test"))
+            );
+            var identity = await SeedTurnAsync(context, ownerUserId, generation: 1, token);
+            var span = CreateSpan(identity, "step.execute", CreatePayload());
+            await using var concurrentContext = new AgwDbContext(options.Options);
+
+            await Task.WhenAll(
+                new ExecutionTraceWriter(context, InMemoryApplicationLock.Shared).WriteAsync([span], token),
+                new ExecutionTraceWriter(concurrentContext, InMemoryApplicationLock.Shared).WriteAsync([span], token)
+            );
+
+            Assert.Equal(
+                1,
+                await context
+                    .Traces.IgnoreQueryFilters([UserScopeQueryFilterNames.UserScope])
+                    .AsNoTracking()
+                    .CountAsync(token)
+            );
+        }
+        finally
+        {
+            await using var drop = new NpgsqlCommand($"DROP DATABASE {databaseName} WITH (FORCE)", admin);
+            await drop.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task WriteAsync_TurnFinishForRunningTurn_DiscardsSpanUntilResubmittedForCompletedTurn()
     {
         using var database = SqliteTestDatabase.Create("execution-trace-turn-finish");
@@ -244,10 +352,17 @@ public sealed class DatabaseExecutionTracePersistenceTests
         return (clear, write);
     }
 
-    private static DbContextOptions<AgwDbContext> CreateOptions(string connectionString)
+    private static DbContextOptions<AgwDbContext> CreateOptions(
+        string connectionString,
+        DbCommandInterceptor? commandInterceptor = null
+    )
     {
         var options = new DbContextOptionsBuilder<AgwDbContext>();
         AgwDbContextOptionsConfigurator.Configure(options, DatabaseProvider.Sqlite, connectionString);
+        if (commandInterceptor is not null)
+        {
+            options.AddInterceptors(commandInterceptor);
+        }
         return options.Options;
     }
 
@@ -363,4 +478,26 @@ public sealed class DatabaseExecutionTracePersistenceTests
         string ContextId,
         string TraceId
     );
+
+    private sealed class TurnProjectionCommandInterceptor : DbCommandInterceptor
+    {
+        public int TurnProjectionCount { get; private set; }
+
+        public void Reset() => TurnProjectionCount = 0;
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (command.CommandText.Contains("project_conversation_turn", StringComparison.Ordinal))
+            {
+                TurnProjectionCount++;
+            }
+
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
 }

@@ -175,9 +175,11 @@ public sealed class ExternalTaskSnapshotStore : IExternalTaskSnapshotStore
             new ProjectConversationBehavior(conversation).StampUpdate(currentOwnerUserId, request.StatusTimestamp);
         }
 
+        var historyChanged = false;
         foreach (var record in records.Where(record => record.ConversationId == conversation.Id))
         {
             _dbContext.ProjectConversationChatHistories.Remove(record);
+            historyChanged |= record.ConversationPayload != null;
         }
 
         await _dbContext
@@ -204,7 +206,21 @@ public sealed class ExternalTaskSnapshotStore : IExternalTaskSnapshotStore
                 cancellationToken
             )
             .ConfigureAwait(false);
-        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (historyChanged)
+        {
+            await _dbContext
+                .SaveConversationChangesAsync(
+                    conversation.Id,
+                    conversation.Generation,
+                    historyChanged: true,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
         return ExternalTaskSaveResult.Saved;
     }
 
@@ -239,11 +255,27 @@ public sealed class ExternalTaskSnapshotStore : IExternalTaskSnapshotStore
             return;
         }
 
+        var historyChanged = false;
         foreach (var record in records.Where(record => record.ConversationId == conversation.Id))
         {
             _dbContext.ProjectConversationChatHistories.Remove(record);
+            historyChanged |= record.ConversationPayload != null;
         }
-        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (historyChanged)
+        {
+            await _dbContext
+                .SaveConversationChangesAsync(
+                    conversation.Id,
+                    conversation.Generation,
+                    historyChanged: true,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static ExternalTaskSnapshot BuildSnapshot(

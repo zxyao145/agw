@@ -3310,6 +3310,12 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("generation");
 
+                    b.Property<long>("HistoryRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("history_revision");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .ValueGeneratedOnAdd()

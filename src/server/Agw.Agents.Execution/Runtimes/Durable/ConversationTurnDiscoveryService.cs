@@ -15,30 +15,56 @@ internal sealed class ConversationTurnDiscoveryService : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _interval;
+    private readonly DurableExecutionChangeMonitor? _notifications;
 
     public ConversationTurnDiscoveryService(
         ConversationBroadcastRegistry broadcasts,
         IServiceScopeFactory scopeFactory,
         TimeProvider timeProvider,
-        IOptions<ExecutionRuntimeOptions> options
+        IOptions<ExecutionRuntimeOptions> options,
+        DurableExecutionChangeMonitor? notifications = null
     )
     {
         _broadcasts = broadcasts;
         _scopeFactory = scopeFactory;
         _timeProvider = timeProvider;
         _interval = TimeSpan.FromMilliseconds(options.Value.Distributed.EventStream.ReadPollingMilliseconds);
+        _notifications = notifications;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(_interval, _timeProvider);
-        while (await timer.WaitForNextTickAsync(stoppingToken))
-            await DiscoverAsync(stoppingToken);
+        if (_notifications == null)
+        {
+            using var timer = new PeriodicTimer(_interval, _timeProvider);
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+                await DiscoverAsync(stoppingToken);
+            return;
+        }
+
+        var reconcileAt = _timeProvider.GetUtcNow();
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var remaining = reconcileAt - _timeProvider.GetUtcNow();
+            var interval = _notifications.GetPollingInterval(_interval);
+            var conversationIds =
+                remaining <= TimeSpan.Zero
+                    ? null
+                    : await _notifications.WaitForDiscoveriesAsync(
+                        remaining < interval ? remaining : interval,
+                        stoppingToken
+                    );
+            await DiscoverAsync(stoppingToken, conversationIds);
+            if (conversationIds == null)
+                reconcileAt = _timeProvider.GetUtcNow() + _notifications.GetPollingInterval(_interval);
+        }
     }
 
-    internal async Task DiscoverAsync(CancellationToken cancellationToken)
+    internal async Task DiscoverAsync(CancellationToken cancellationToken, IReadOnlySet<Guid>? conversationIds = null)
     {
-        foreach (var group in _broadcasts.GetDiscoveryMarks().GroupBy(mark => mark.UserId))
+        if (conversationIds?.Count == 0)
+            return;
+        foreach (var group in _broadcasts.GetDiscoveryMarks(conversationIds).GroupBy(mark => mark.UserId))
         {
             using var userScope = UserInfoUtil.Push(
                 new ClaimsPrincipal(
