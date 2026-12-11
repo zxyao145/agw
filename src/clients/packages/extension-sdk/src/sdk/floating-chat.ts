@@ -19,10 +19,11 @@ export function normalizeFloatingChatContext(value: unknown): Record<string, str
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
-/** 在指定 DOM 容器中创建可复用的 Chat 按钮。Creates the reusable Chat button in a DOM container. */
+/** 在指定 DOM 容器中创建悬浮按钮。Creates the floating button in a DOM container. */
 export function mountFloatingChatButton(
   container: HTMLElement,
   options: {
+    label?: string;
     onOpen(): void;
     onDrag?(event: {
       phase: "start" | "move" | "end" | "cancel";
@@ -33,25 +34,31 @@ export function mountFloatingChatButton(
 ): FloatingChatButton {
   const button = container.ownerDocument.createElement("button");
   button.type = "button";
-  const icon = container.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "svg");
-  icon.setAttribute("viewBox", "0 0 24 24");
-  icon.setAttribute("width", "18");
-  icon.setAttribute("height", "18");
-  icon.setAttribute("fill", "none");
-  icon.setAttribute("stroke", "currentColor");
-  icon.setAttribute("stroke-width", "1.75");
-  icon.setAttribute("stroke-linecap", "round");
-  icon.setAttribute("stroke-linejoin", "round");
-  icon.setAttribute("aria-hidden", "true");
-  const path = container.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute(
-    "d",
-    "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",
-  );
-  icon.append(path);
-  button.append(icon);
-  button.setAttribute("aria-label", "Open chat");
-  button.title = "Open chat";
+  if (options.label === undefined) {
+    const icon = container.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("width", "18");
+    icon.setAttribute("height", "18");
+    icon.setAttribute("fill", "none");
+    icon.setAttribute("stroke", "currentColor");
+    icon.setAttribute("stroke-width", "1.75");
+    icon.setAttribute("stroke-linecap", "round");
+    icon.setAttribute("stroke-linejoin", "round");
+    icon.setAttribute("aria-hidden", "true");
+    const path = container.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute(
+      "d",
+      "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",
+    );
+    icon.append(path);
+    button.append(icon);
+  } else {
+    button.textContent = options.label.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() ?? "•";
+    button.style.font = "600 14px system-ui, sans-serif";
+  }
+  const label = options.label ?? "Open chat";
+  button.setAttribute("aria-label", label);
+  button.title = label;
   const windowManaged = options.onDrag !== undefined;
   button.style.position = windowManaged ? "relative" : "fixed";
   button.style.zIndex = "2147483000";

@@ -157,6 +157,7 @@ export type CreateExtensionFrameRequest = {
   viewId: string | null;
   entry: string | null;
   backgroundColor: string;
+  floatingButtonId?: number;
 };
 
 export type ExtensionFrameBounds = {
@@ -298,6 +299,26 @@ export type ExtensionEvent = (
       pageId: string;
       watchId: string;
       event: FileChangeEvent;
+    }
+  | {
+      type: "floating-button-command";
+      extensionId: string;
+      frameId: string;
+      pageId: string;
+      command: string;
+    }
+  | {
+      type: "floating-button-popup";
+      extensionId: string;
+      frameId: string;
+      pageId: string;
+      buttonId: number;
+      view: string;
+    }
+  | {
+      type: "floating-popup-closed";
+      extensionId: string;
+      frameId: string;
     }
   | {
       type: "request-blocked";

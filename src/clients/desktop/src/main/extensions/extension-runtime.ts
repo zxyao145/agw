@@ -51,12 +51,19 @@ import {
 import { ExtensionEgressProxy } from "./extension-egress-proxy";
 import { type FileAccessContext, ExtensionFileSystem } from "./extension-file-system";
 import { ExtensionFileWatcher } from "./extension-file-watcher";
+import {
+  createExtensionFloatingButtonWindow,
+  type ExtensionFloatingButtonWindowOptions,
+  type FloatingPopup,
+  parseFloatingButtonOptions,
+} from "./extension-floating-button";
 import { ExtensionFrameRegistry } from "./extension-frame-registry";
 import { ExtensionHttpClient } from "./extension-http";
 import { ExtensionInstaller } from "./extension-installer";
 import { ExtensionOperationError } from "./extension-ipc-result";
 import { packageDigest } from "./extension-package-digest";
 import { serviceWorkerRegistrationOutcome } from "./extension-network-rules";
+import { ExtensionResourceTracker } from "./extension-resource-tracker";
 import { ServerExtensionPackageStore } from "./server-extension-package-store";
 import type { ExtensionProtocolState } from "./extension-protocol";
 import { ExtensionRuntimeReset } from "./extension-runtime-reset";
@@ -74,6 +81,7 @@ export type ExtensionRuntimeOptions = {
   /** 随 Desktop 提供的内置 extension 目录，只读。The read-only directory of extensions bundled with Desktop. */
   bundledExtensionsDirectory: string;
   extensionPreloadPath: string;
+  floatingButtonPage: ExtensionFloatingButtonWindowOptions;
   settings: DesktopSettingsStore;
   /** 安装与启用的权限批准使用的确认服务。The confirmation service for install and enable approvals. */
   confirmations: ConfirmationService;
@@ -125,6 +133,12 @@ export class ExtensionRuntime {
   private readonly replacedFiles = new ReplacedFileRegistry();
   private readonly files = new ExtensionFileSystem(this.grants, this.replacedFiles);
   private readonly watcher: ExtensionFileWatcher;
+  private readonly floatingButtons = new ExtensionResourceTracker<{
+    window: BrowserWindow;
+    popup: FloatingPopup | null;
+  }>((button) => {
+    if (!button.window.isDestroyed()) button.window.destroy();
+  });
   private readonly http: ExtensionHttpClient;
   private readonly proxies = new Map<string, ExtensionEgressProxy>();
   private readonly sessions: ExtensionSessionFactory;
@@ -169,6 +183,7 @@ export class ExtensionRuntime {
       onPageReplaced: (frame, pageId) => {
         this.watcher.releasePage(frame.frameId, pageId);
         this.http.releasePage(frame.frameId, pageId);
+        this.floatingButtons.releasePage(frame.frameId, pageId);
       },
     });
     this.reset = new ExtensionRuntimeReset({
@@ -177,6 +192,7 @@ export class ExtensionRuntime {
         this.watcher.releaseAll();
         this.http.releaseAll();
         this.grants.releaseAll();
+        this.floatingButtons.releaseAll();
       },
       closeAllProxies: () => this.closeAllProxies(),
       clearActivations: () => this.safeMode.clearActivations(),
@@ -467,6 +483,7 @@ export class ExtensionRuntime {
       this.grants.release(extensionId);
       this.http.releaseExtension(extensionId);
       this.watcher.releaseExtension(extensionId);
+      this.floatingButtons.releaseExtension(extensionId);
       await this.options.settings.setExtensionEnabled(extensionId, false);
       await this.reloadSettings();
       return false;
@@ -540,6 +557,7 @@ export class ExtensionRuntime {
     this.registry.assertHost(hostInstanceId);
     this.watcher.releaseFrame(extensionId, frameId);
     this.http.releaseFrame(extensionId, frameId);
+    this.floatingButtons.releaseFrame(extensionId, frameId);
   }
 
   public async releaseResources(hostInstanceId: string, extensionId: string): Promise<void> {
@@ -600,7 +618,32 @@ export class ExtensionRuntime {
     if (!this.proxies.has(request.instanceId)) {
       throw new Error(`Extension ${request.instanceId} has not begun activation.`);
     }
-    this.views.create(request);
+    if (request.kind === "floatingPopup") {
+      const registration = this.floatingButtons.get(request.instanceId);
+      const button = registration?.resource;
+      if (
+        !registration ||
+        !button?.popup ||
+        button.window.id !== request.floatingButtonId ||
+        !this.registry.isCurrentPage(registration.owner.frameId, registration.owner.pageId)
+      ) {
+        throw new Error("The floating popup no longer belongs to a live button.");
+      }
+      const view = entry.manifest.contributes?.mainViews?.find(
+        (item) => item.id === button.popup?.view,
+      );
+      if (!view || request.viewId !== view.id || request.entry !== view.entry) {
+        throw new Error("The floating popup view does not match the registered button.");
+      }
+      this.views.create(request, {
+        anchor: button.window,
+        title: view.title,
+        width: button.popup.width,
+        height: button.popup.height,
+      });
+    } else {
+      this.views.create(request);
+    }
     const settings = this.extensionSettings[request.instanceId];
     this.registry.approveGrants(request.frameId, {
       permissions: settings.grantedPermissions,
@@ -649,6 +692,8 @@ export class ExtensionRuntime {
 
   public async destroyFrame(hostInstanceId: string, frameId: string): Promise<void> {
     this.registry.assertHost(hostInstanceId);
+    const frame = this.registry.get(frameId);
+    if (frame) this.floatingButtons.releaseFrame(frame.instanceId, frameId);
     this.views.destroy(frameId);
     await this.pruneServerPackages();
   }
@@ -708,6 +753,117 @@ export class ExtensionRuntime {
   public unwatch(caller: ExtensionCaller, watchId: string): null {
     this.checkCaller(caller);
     this.watcher.remove(caller.instanceId, watchId);
+    return null;
+  }
+
+  public async createFloatingButton(caller: ExtensionCaller, request: unknown): Promise<number> {
+    const grants = this.checkCaller(caller);
+    const frame = this.registry.get(caller.frameId);
+    if (frame?.kind !== "background") {
+      throw new ExtensionOperationError(
+        "ERR_UNSUPPORTED_OPERATION",
+        "Only the background can create a system floating button.",
+      );
+    }
+    if (!grants.permissions.includes("ui.floatingButton")) {
+      throw new ExtensionOperationError(
+        "ERR_PERMISSION_DENIED",
+        "This call requires the ui.floatingButton permission.",
+      );
+    }
+    const instanceId = caller.instanceId;
+    if (this.floatingButtons.get(instanceId)) {
+      throw new ExtensionOperationError(
+        "ERR_TOO_MANY_FLOATING_BUTTONS",
+        "The extension already has a system floating button.",
+      );
+    }
+    const mainWindow = this.options.getMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      throw new ExtensionOperationError("ERR_FRAME_GONE", "The main window is gone.");
+    }
+    const options = parseFloatingButtonOptions(request);
+    const popup = "popup" in options ? options.popup : null;
+    if (
+      popup &&
+      !this.validEntry(instanceId, frame.releaseHash).manifest.contributes?.mainViews?.some(
+        (view) => view.id === popup.view,
+      )
+    ) {
+      throw new ExtensionOperationError(
+        "ERR_UNKNOWN_VIEW",
+        `No main view is registered as "${popup.view}".`,
+      );
+    }
+    const eventOwner = {
+      extensionId: caller.extensionId,
+      instanceId,
+      frameId: caller.frameId,
+      pageId: caller.pageId,
+    };
+    const { window, load } = createExtensionFloatingButtonWindow(
+      this.options.floatingButtonPage,
+      options,
+      mainWindow.getBounds(),
+      {
+        runCommand: (command, revealDesktop) => {
+          if (this.floatingButtons.get(instanceId)?.resource.window !== window) return;
+          if (revealDesktop) {
+            mainWindow.show();
+            mainWindow.focus();
+          }
+          this.emit({ type: "floating-button-command", ...eventOwner, command });
+        },
+        togglePopup: (view) => {
+          if (this.floatingButtons.get(instanceId)?.resource.window !== window) return;
+          this.emit({ type: "floating-button-popup", ...eventOwner, view, buttonId: window.id });
+        },
+      },
+    );
+    const buttonId = window.id;
+    this.floatingButtons.add(
+      instanceId,
+      { extensionId: instanceId, frameId: caller.frameId, pageId: caller.pageId },
+      { window, popup },
+    );
+    window.once("closed", () => {
+      if (this.floatingButtons.get(instanceId)?.resource.window === window) {
+        this.floatingButtons.forget(instanceId);
+      }
+      this.views.closeFloatingPopupsFor(window);
+    });
+    try {
+      await load();
+    } catch (error) {
+      if (!window.isDestroyed()) window.destroy();
+      throw error;
+    }
+    return buttonId;
+  }
+
+  public disposeFloatingButton(caller: ExtensionCaller, buttonId: number): null {
+    this.checkCaller(caller);
+    const registration = this.floatingButtons.get(caller.instanceId);
+    if (
+      registration &&
+      registration.resource.window.id === buttonId &&
+      registration.owner.frameId === caller.frameId &&
+      registration.owner.pageId === caller.pageId
+    ) {
+      this.floatingButtons.remove(caller.instanceId);
+    }
+    return null;
+  }
+
+  public closeFloatingPopup(caller: ExtensionCaller): null {
+    this.checkCaller(caller);
+    if (this.registry.get(caller.frameId)?.kind !== "floatingPopup") {
+      throw new ExtensionOperationError(
+        "ERR_UNSUPPORTED_OPERATION",
+        "Only a floating popup can close itself.",
+      );
+    }
+    this.views.closeFloatingPopup(caller.frameId);
     return null;
   }
 
@@ -875,6 +1031,7 @@ export class ExtensionRuntime {
     this.http.releaseExtension(extensionId);
     this.watcher.releaseExtension(extensionId);
     this.grants.release(extensionId);
+    this.floatingButtons.releaseExtension(extensionId);
     this.views.destroyExtension(extensionId);
   }
 

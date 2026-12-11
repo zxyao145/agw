@@ -5,18 +5,22 @@ export type FloatingChatClientArea = { width: number; height: number };
 export type FloatingChatDockSide = "left" | "right";
 export type FloatingChatDragStart = FloatingChatPosition & { screenX: number; screenY: number };
 
-function maximumPosition(area: FloatingChatClientArea): FloatingChatPosition {
+function maximumPosition(
+  area: FloatingChatClientArea,
+  button = { width: FLOATING_CHAT_BUTTON_VIEW_SIZE, height: FLOATING_CHAT_BUTTON_VIEW_SIZE },
+): FloatingChatPosition {
   return {
-    x: Math.max(0, Math.floor(area.width) - FLOATING_CHAT_BUTTON_VIEW_SIZE),
-    y: Math.max(0, Math.floor(area.height) - FLOATING_CHAT_BUTTON_VIEW_SIZE),
+    x: Math.max(0, Math.floor(area.width) - button.width),
+    y: Math.max(0, Math.floor(area.height) - button.height),
   };
 }
 
 export function clampPosition(
   position: FloatingChatPosition,
   area: FloatingChatClientArea,
+  button?: FloatingChatClientArea,
 ): FloatingChatPosition {
-  const maximum = maximumPosition(area);
+  const maximum = maximumPosition(area, button);
   return {
     x: Math.min(maximum.x, Math.max(0, Math.round(position.x))),
     y: Math.min(maximum.y, Math.max(0, Math.round(position.y))),
@@ -28,6 +32,7 @@ export function positionForDrag(
   screenX: number,
   screenY: number,
   area: FloatingChatClientArea,
+  button?: FloatingChatClientArea,
 ): FloatingChatPosition {
   return clampPosition(
     {
@@ -35,6 +40,7 @@ export function positionForDrag(
       y: start.y + screenY - start.screenY,
     },
     area,
+    button,
   );
 }
 

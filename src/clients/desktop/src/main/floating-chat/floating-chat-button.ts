@@ -93,7 +93,7 @@ function assertRequest(value: unknown): asserts value is FloatingChatButtonReque
   }
 }
 
-function isDrag(value: unknown): value is FloatingChatButtonDrag {
+export function isFloatingChatButtonDrag(value: unknown): value is FloatingChatButtonDrag {
   return (
     isRecord(value) &&
     (value.phase === "start" ||
@@ -410,7 +410,8 @@ export function registerFloatingChatButtonIpc(
   });
   ipcMain.on(BUTTON_DRAG_CHANNEL, (event, drag: unknown) => {
     button.assertMainFrame(event);
-    if (!isDrag(drag)) throw new Error("The floating Chat button drag request is invalid.");
+    if (!isFloatingChatButtonDrag(drag))
+      throw new Error("The floating Chat button drag request is invalid.");
     button.drag(drag);
   });
   ipcMain.on(BUTTON_OPEN_CHANNEL, (event) => {

@@ -17,6 +17,7 @@ export const PERMISSION_DESCRIPTIONS: Record<ExtensionPermission, string> = {
   "chat.composer": "Insert text into the chat composer.",
   "chat.observe":
     "Observe chat traffic on the current Server: requests sent by chat and every message the Server returns, in all conversations.",
+  "ui.floatingButton": "Show a floating button on your desktop while Agw Desktop is running.",
   "clipboard.read": "Read the clipboard.",
   "clipboard.write": "Write to the clipboard.",
 };
