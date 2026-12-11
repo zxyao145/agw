@@ -39,7 +39,7 @@ export function ToolState({ message }: { message: AiMessage }) {
   if (type === "tool-todo-snapshot") {
     const items = readArray<TodoItem>(message.additionalProperties?.items);
     return (
-      <div className="mr-12 max-w-2xl rounded-xl border bg-card p-3 shadow-xs">
+      <div className="w-full rounded-xl border bg-card p-3 shadow-xs">
         <div className="mb-2 flex items-center gap-2">
           <ListChecks className="h-4 w-4 text-primary" />
           <span className="text-sm font-medium">Todo</span>
