@@ -43,7 +43,7 @@ pnpm build
 
 组件渲染测试通过共享的 `@agw/test-harness` 建立 DOM 环境；需要 API 响应时，用其中的 `startApiServer` 启动真实的本地 HTTP 服务，让组件走自身的请求路径。浏览器与 Electron 检查包括：
 
-- Web 浏览器端到端测试（`test:e2e`、`test:e2e:export`、`test:e2e:extensions`）：先在仓库根构建 `Agw.slnx` 或 `src/server/Agw.Standalone.Host`，安装 Chromium（`pnpm --filter @agw/web exec playwright install chromium`），再从 `src/clients` 运行对应脚本。
+- Web 浏览器端到端测试（`test:e2e`、`test:e2e:export`、`test:e2e:extensions`）：先在仓库根构建 `Agw.slnx` 或 `src/server/Agw.Standalone.Host`；运行 `test:e2e` 时还要构建 `tests/Agw.A2A.TestServer`。然后安装 Chromium（`pnpm --filter @agw/web exec playwright install chromium`），再从 `src/clients` 运行对应脚本。
 - Code view 与 Files 浏览器测试：`pnpm --filter @agw/code-view test:browser` 与 `pnpm --filter @agw/projects test:browser`。
 - Desktop 扩展集成测试：`pnpm --filter @agw/desktop test:extensions`（每次运行前需经过用户确认）。
 

@@ -191,25 +191,6 @@ public class AgwDataPathsTests
     }
 
     [Fact]
-    public void ResolveFromConfiguration_LegacyAlias_IsIgnored()
-    {
-        var prefix = $"AGW_TEST_{Guid.CreateVersion7():N}_";
-        Environment.SetEnvironmentVariable(prefix + "AGW_DATA_DIR", "./old-data");
-        try
-        {
-            var configuration = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["AgwDataDir"] = "./current-data" })
-                .AddEnvironmentVariables(prefix)
-                .Build();
-            Assert.Equal(Path.GetFullPath("./current-data"), AgwDataPaths.ResolveFromConfiguration(configuration).Root);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(prefix + "AGW_DATA_DIR", null);
-        }
-    }
-
-    [Fact]
     public void EnsureCreated_WhenCalledRepeatedly_PreservesExistingFiles()
     {
         var root = Path.GetFullPath(

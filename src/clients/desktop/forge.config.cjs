@@ -1,13 +1,15 @@
+const { execFile } = require("node:child_process");
 const path = require("node:path");
 const packageManifest = require("./package.json");
 
+const productName = "Agw Desktop";
 const flavor = process.env.AGW_PACKAGE_FLAVOR === "client" ? "client" : "full";
 const arch = process.env.AGW_TARGET_ARCH || process.arch;
 const releaseVersion = process.env.AGW_RELEASE_VERSION || packageManifest.version;
 
 module.exports = {
   packagerConfig: {
-    name: "Agw Desktop",
+    name: productName,
     executableName: "agw-desktop",
     appBundleId: "com.agw.desktop",
     appVersion: releaseVersion,
@@ -35,6 +37,31 @@ module.exports = {
       path.resolve(__dirname, "resources", "package-flavor.json"),
       path.resolve(__dirname, "assets"),
       ...(flavor === "full" ? [path.resolve(__dirname, "resources", "server")] : []),
+    ],
+    afterCopyExtraResources: [
+      (buildPath, _electronVersion, platform, targetArch, done) => {
+        if (
+          flavor !== "full" ||
+          process.platform !== "darwin" ||
+          platform !== "darwin" ||
+          targetArch !== "arm64"
+        ) {
+          done();
+          return;
+        }
+
+        // .NET 10.0.16 shipped this library with mismatched signature timestamps.
+        // .NET 10.0.16 的库签名时间戳不一致，需要先移除签名才能重新签名。
+        const library = path.join(
+          buildPath,
+          `${productName}.app`,
+          "Contents",
+          "Resources",
+          "server",
+          "libclrgc.dylib",
+        );
+        execFile("codesign", ["--remove-signature", library], done);
+      },
     ],
     // dist/ is a self-contained esbuild bundle, so node_modules stay out of the package.
     // dist/ 是 esbuild 打包的自包含产物，因此 node_modules 不进入安装包。

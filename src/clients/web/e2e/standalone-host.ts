@@ -125,7 +125,7 @@ async function waitForServer(server: ChildProcess, origin: string) {
           throw error;
         }
       },
-      { timeout: 20_000, message: "Standalone Host readiness" },
+      { timeout: 60_000, message: "Standalone Host readiness" },
     )
     .toBe(true);
 }

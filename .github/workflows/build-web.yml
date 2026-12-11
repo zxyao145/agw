@@ -17,6 +17,7 @@ jobs:
     name: Package checks and production build
     if: inputs.package-checks
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-pnpm
@@ -28,7 +29,9 @@ jobs:
   browser:
     name: Browser tests (${{ matrix.suite }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         suite: [components, agentflow, other-e2e]
     steps:
@@ -42,6 +45,10 @@ jobs:
       - name: Build Standalone Host
         working-directory: .
         run: dotnet build src/server/Agw.Standalone.Host
+      - name: Build scripted A2A server
+        if: matrix.suite == 'agentflow'
+        working-directory: .
+        run: dotnet build tests/Agw.A2A.TestServer
       - name: Test browser components
         if: matrix.suite == 'components' && inputs.package-checks
         run: |

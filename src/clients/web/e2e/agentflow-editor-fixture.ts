@@ -169,6 +169,11 @@ export async function openEditor(page: Page, flowName?: string): Promise<Locator
     name: flowName ? "Edit Agentflow" : "Create Agentflow",
   });
   await expect(dialog).toBeVisible();
+  // 等对话框的打开动画结束，弹出层才会按最终位置定位。
+  // Wait for the dialog's opening animation so popovers anchor to final positions.
+  await dialog.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished));
+  });
   return dialog;
 }
 

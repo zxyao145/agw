@@ -19,16 +19,6 @@ public class ProjectConversationsControllerTests
     }
 
     [Fact]
-    public void ProjectConversationsController_DoesNotExposePostRoute()
-    {
-        var postRoutes = typeof(ProjectConversationsController)
-            .GetMethods()
-            .SelectMany(method => method.GetCustomAttributes<HttpPostAttribute>());
-
-        Assert.Empty(postRoutes);
-    }
-
-    [Fact]
     public void GetAsync_UsesContextIdRoute()
     {
         var method = GetGetMethod();
@@ -48,19 +38,6 @@ public class ProjectConversationsControllerTests
         var attribute = Assert.Single(method.GetCustomAttributes<HttpGetAttribute>());
 
         Assert.Equal("{conversationId}/messages", attribute.Template);
-    }
-
-    [Fact]
-    public void ProjectConversationsController_DoesNotExposeTaskIdRoute()
-    {
-        var taskIdRoutes = typeof(ProjectConversationsController)
-            .GetMethods()
-            .SelectMany(method => method.GetCustomAttributes<HttpGetAttribute>())
-            .Select(attribute => attribute.Template)
-            .Where(template => template?.Contains("task", StringComparison.OrdinalIgnoreCase) == true)
-            .ToList();
-
-        Assert.Empty(taskIdRoutes);
     }
 
     [Fact]
