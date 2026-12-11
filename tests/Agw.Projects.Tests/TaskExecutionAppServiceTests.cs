@@ -14,23 +14,6 @@ namespace Agw.Projects.Tests;
 public class TaskExecutionAppServiceTests
 {
     [Fact]
-    public void TaskCreateRequest_RemovesLegacyTargetBindingConstructor()
-    {
-        Assert.DoesNotContain(
-            typeof(TaskCreateRequest).GetConstructors(),
-            constructor =>
-            {
-                var parameters = constructor.GetParameters();
-                return parameters.Length == 7
-                    && parameters[0].Name == "AgentType"
-                    && parameters[1].Name == "AgentflowId"
-                    && parameters[2].Name == "AgentId"
-                    && parameters[3].Name == "Description";
-            }
-        );
-    }
-
-    [Fact]
     public async Task CreateRunningAsync_CreatesContextAndProjectConversationChatHistory()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

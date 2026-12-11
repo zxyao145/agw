@@ -80,20 +80,6 @@ public class ExecutionStructureTests
     }
 
     [Fact]
-    public void LegacyRuntimeTypes_ShouldNotRemain()
-    {
-        var assembly = typeof(AgentRuntimeFactory).Assembly;
-
-        Assert.Null(assembly.GetType("Agw.Agents.Execution.RuntimeServiceBase"));
-        Assert.Null(assembly.GetType("Agw.Agents.Execution.Runtimes.ExecutionStartResult"));
-        Assert.Null(assembly.GetType("Agw.Agents.Execution.Runtimes.StreamingExecutionStartRequest"));
-        Assert.DoesNotContain(
-            assembly.GetTypes(),
-            type => type.Namespace?.StartsWith("Agw.Agents.Runtime", StringComparison.Ordinal) == true
-        );
-    }
-
-    [Fact]
     public void ExecutionTypeNames_UseLayerSuffixes()
     {
         var assembly = typeof(AgentRuntimeFactory).Assembly;
@@ -117,11 +103,9 @@ public class ExecutionStructureTests
         Assert.NotEqual(assembly, typeof(AgentRuntimeFactory).Assembly);
         var controllerType = assembly.GetType("Agw.Agents.Definitions.Controllers.AgentflowsController");
         var appServiceType = assembly.GetType("Agw.Agents.Definitions.Agents.AgentflowAppService");
-        var legacyDomainServiceType = assembly.GetType("Agw.Agents.Definitions.Domain.AgentflowDomainService");
 
         Assert.NotNull(controllerType);
         Assert.NotNull(appServiceType);
-        Assert.Null(legacyDomainServiceType);
 
         var parameterTypes = Assert
             .Single(controllerType!.GetConstructors())

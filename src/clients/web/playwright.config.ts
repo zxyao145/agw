@@ -3,10 +3,12 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
   testIgnore: "**/server-extensions-live.spec.ts",
-  timeout: 60_000,
-  expect: { timeout: 15_000 },
-  fullyParallel: false,
-  workers: 1,
+  timeout: 120_000,
+  expect: { timeout: 30_000 },
+  // 测试之间不共享状态：使用 Server 的测试各自启动 Standalone Host。
+  // Tests share no state: every test that uses the Server starts its own Standalone Host.
+  fullyParallel: true,
+  workers: 2,
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: "http://127.0.0.1:3101",

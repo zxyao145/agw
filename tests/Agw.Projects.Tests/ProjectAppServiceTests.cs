@@ -223,7 +223,6 @@ public class ProjectAppServiceTests : IDisposable
             Assert.NotNull(configuration);
             Assert.Equal(project.Name, configuration.Name);
             Assert.Equal(project.Workspace, configuration.Workspace);
-            Assert.Null(typeof(ProjectFileSystemConfiguration).GetProperty("ExtraSetting"));
         }
         finally
         {

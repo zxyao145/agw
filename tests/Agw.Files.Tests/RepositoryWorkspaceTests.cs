@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using Agw.Files.Abstracts;
 using Agw.Files.Infrastructure.Git;
 using Agw.Shared.Exceptions;
@@ -412,51 +411,47 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CloneAsync_CanceledDuringTransfer_RemovesPartialDirectoryAndAllowsRetry(bool intoRoot)
+    public async Task CloneAsync_CanceledWaitingForRemote_RemovesPartialDirectoryAndAllowsRetry(bool intoRoot)
     {
         using var fixture = await CreateFixtureAsync();
         if (intoRoot)
             File.Delete(Path.Combine(fixture.Root, ".gitignore"));
-        const int transferBytes = 16 * 1024 * 1024;
-        await File.WriteAllBytesAsync(
-            Path.Combine(fixture.Seed, "large.bin"),
-            RandomNumberGenerator.GetBytes(transferBytes),
-            Token
-        );
-        await WorkspaceFixture.GitAsync(fixture.Seed, "add", ".");
-        await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "-m", "Add transfer content");
+
+        using var stalledRemote = new TcpListener(IPAddress.Loopback, 0);
+        stalledRemote.Start();
+        var remotePort = ((IPEndPoint)stalledRemote.LocalEndpoint).Port;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var destination = Path.Combine(fixture.Root, "alpha");
         var clone = fixture.Service.CloneAsync(
             fixture.Root,
-            fixture.Url,
+            $"git://127.0.0.1:{remotePort}/seed",
             intoRoot ? null : "alpha",
             cancellation.Token,
             intoRoot: intoRoot
         );
         try
         {
-            while (
-                !Directory
-                    .EnumerateDirectories(fixture.Root)
-                    .Any(directory => Directory.Exists(Path.Combine(directory, ".git")))
-            )
-            {
-                Assert.False(clone.IsCompleted);
-                await Task.Delay(10, timeout.Token);
-            }
-            Assert.False(clone.IsCompleted);
+            using var connection = await stalledRemote.AcceptTcpClientAsync(timeout.Token);
+            Assert.Equal(1, await connection.GetStream().ReadAsync(new byte[1], timeout.Token));
+            var partialDirectory = Assert.Single(Directory.EnumerateDirectories(fixture.Root));
+            Assert.True(Directory.Exists(Path.Combine(partialDirectory, ".git")));
             if (intoRoot)
                 await File.WriteAllTextAsync(Path.Combine(fixture.Root, "keep.txt"), "concurrent file", Token);
+
+            await cancellation.CancelAsync();
+            var canceled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                clone.WaitAsync(timeout.Token)
+            );
+            Assert.Equal(cancellation.Token, canceled.CancellationToken);
         }
         finally
         {
-            await cancellation.CancelAsync();
+            if (!clone.IsCompleted)
+                await cancellation.CancelAsync();
         }
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => clone.WaitAsync(timeout.Token));
         Assert.False(Directory.Exists(destination));
         if (intoRoot)
         {

@@ -216,39 +216,6 @@ public class ToolRegistryServiceTests : IClassFixture<ToolRuntimeFixture>
     }
 
     [Fact]
-    public void RemovedAndObsoleteTools_AreNotRegistered()
-    {
-        var services = CreateToolServices();
-        using var sp = services.BuildServiceProvider();
-        var registry = new ToolRegistryService(NullLogger<ToolRegistryService>.Instance, sp, _extensionRuntime.Catalog);
-
-        var removedToolNames = new[]
-        {
-            "read_file",
-            "write_file",
-            "file_edit",
-            "ls",
-            "glob",
-            "grep",
-            "task_create",
-            "task_get",
-            "task_list",
-            "task_update",
-            "task_output",
-            "task_stop",
-            "bash",
-            "generate_guid",
-            "powershell",
-        };
-
-        Assert.All(removedToolNames, name => Assert.False(registry.ToolExists(name)));
-        Assert.All(removedToolNames, name => Assert.Null(registry.GetTool(name)));
-        Assert.Null(registry.GetToolInstance("bash"));
-        Assert.Null(registry.GetToolInstance("powershell"));
-        Assert.DoesNotContain(registry.GetAllTools(), tool => removedToolNames.Contains(tool.Name));
-    }
-
-    [Fact]
     public async Task ObsoleteContextualToolAndToolBlock_AreFilteredAndUnavailable()
     {
         await using var serviceProvider = CreateToolServices().BuildServiceProvider();

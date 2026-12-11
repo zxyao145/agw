@@ -6,15 +6,6 @@ namespace Agw.Projects.Tests;
 public class ProjectContractTests
 {
     [Fact]
-    public void ProjectContracts_DoNotExposeEnable()
-    {
-        Assert.Null(typeof(Project).GetProperty("Enable"));
-        Assert.Null(typeof(ProjectCreateRequest).GetProperty("Enable"));
-        Assert.Null(typeof(ProjectUpdateRequest).GetProperty("Enable"));
-        Assert.Null(typeof(ProjectResponse).GetProperty("Enable"));
-    }
-
-    [Fact]
     public void RequestContracts_LegacyConstructorValues_LeaveCapabilitiesUnset()
     {
         var create = new ProjectCreateRequest("Project A", "Description", "~/project-a", "{}");

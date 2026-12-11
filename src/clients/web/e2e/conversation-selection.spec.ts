@@ -11,12 +11,16 @@ import { dragSelectText } from "./text-selection-helpers";
 type ProjectConversation = { conversationId: string; title: string };
 type ConversationPage = { items: ProjectConversation[]; total: number };
 
+test.skip(
+  () => test.info().project.name !== "desktop-chromium",
+  "Each test sets its own viewport.",
+);
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`current and range-selected conversations share the highlight in ${colorScheme} mode`, async ({
     page,
     standaloneHost,
   }) => {
-    test.setTimeout(120_000);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.emulateMedia({ colorScheme });
     const { projectId } = await createConversationFixture(page, standaloneHost, [
@@ -296,7 +300,6 @@ test("deleting the current conversation in the narrow drawer focuses New convers
   page,
   standaloneHost,
 }) => {
-  test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   const fixture = await createConversationFixture(page, standaloneHost, ["Drawer conversation"]);
   await proxyExecutionHub(page, standaloneHost.origin);

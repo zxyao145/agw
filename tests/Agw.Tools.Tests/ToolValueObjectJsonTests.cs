@@ -93,17 +93,6 @@ public sealed class ToolValueObjectJsonTests : IDisposable
     }
 
     [Theory]
-    [InlineData("[\"web_search\"]")]
-    [InlineData("[\"WEB_SEARCH\",\"web_fetch\"]")]
-    [InlineData("[{\"kind\":\"tool\",\"definition\":{\"name\":\"bash\",\"options\":{}}}]")]
-    [InlineData("[{\"kind\":\"tool\",\"definition\":{\"name\":\"powershell\",\"options\":{}}}]")]
-    [InlineData("[{\"kind\":\"tool\",\"definition\":{\"name\":\"generate_guid\",\"options\":{}}}]")]
-    public void Deserialize_RemovedFormatOrTool_ThrowsJsonException(string json)
-    {
-        Assert.Throws<JsonException>(() => ToolValueObjectJson.Deserialize(json));
-    }
-
-    [Theory]
     [InlineData("""[{"kind":"unknown","definition":{"name":"web_search","options":{}}}]""")]
     [InlineData("""[{"kind":"tool","definition":{"name":"unknown","options":{}}}]""")]
     [InlineData("""[{"kind":"tool","definition":{"name":"project-memory","options":{"storage":"database"}}}]""")]

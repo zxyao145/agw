@@ -62,15 +62,9 @@
 
 **修复：** `Agw.Projects.csproj` 改为引用 `Agw.Integrations.Contracts` 与 `Agw.Skills.Contracts`；更新依赖矩阵 `["Agw.Projects"]` 与 `docs/2.Architecture.md` 中 `PROJECTS --> INTEGRATIONS`、`PROJECTS --> SKILLS` 两条边。
 
-### AD-04 · `IocUtil` 是没有任何调用者的静态 Service Locator
+### ~~AD-04 · 移除静态 Service Locator~~
 
-处理方式（2026-09-23）：为 `IocUtil` 添加 `[Obsolete]` 注解，类与 `Program.cs` 的两处注册保留；两处使用产生 CS0618 警告。
-
-**证据：** [IocUtil.cs](../../src/server/Agw.Shared/Utils/IocUtil.cs) 通过静态属性暴露 `IServiceProvider` 与 `ILoggerFactory`；[Program.cs](../../src/server/Agw.Host/Program.cs) 第 284 行注册、第 381 行解析它以触发静态赋值；全仓库没有任何 `IocUtil.` 调用。`ErrorCodes.LoggerFactoryNotSet`、`ServiceProviderNotSet` 只被这个类使用。
-
-**后果：** 共享层保留了一个可以绕过构造函数注入的全局入口，与显式构造函数注入的编码规则相反。
-
-**修复：** 删除 `IocUtil.cs` 与 `Program.cs` 的两处引用。两个错误码按规则保留在目录中，不重新编号。
+`IocUtil` 及其 Host 注册已移除。服务依赖通过构造函数注入，两个已有错误码保持不变。
 
 ### ~~AD-05 · `Agw.<Module>.Contracts` 命名空间同时存在于 Contracts 程序集与具体程序集，守卫无法区分~~
 
