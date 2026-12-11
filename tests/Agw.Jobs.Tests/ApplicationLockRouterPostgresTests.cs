@@ -4,6 +4,7 @@ using Agw.Infrastructure.Coordination;
 using Agw.Shared.Configuration;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
+using Medallion.Threading;
 using Medallion.Threading.Postgres;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -60,6 +61,27 @@ public sealed class ApplicationLockRouterPostgresTests
             await exclusive.DisposeAsync();
         }
 
+        await using var shared = await sharedTask.WaitAsync(TimeSpan.FromSeconds(10), Token);
+    }
+
+    [Fact]
+    public async Task AcquireSharedAsync_ProjectLifecycleResource_WaitsForLegacyApplicationLockKey()
+    {
+        var connectionString = RequireConnectionString();
+        using var settings = CreateSettings(connectionString);
+        var router = CreateRouter(settings);
+        var resourceName = ProjectLifecycleLock.GetResourceName(Guid.CreateVersion7());
+        IDistributedLockProvider legacyProvider = new PostgresDistributedSynchronizationProvider(connectionString);
+        await using var legacyLease = await legacyProvider.AcquireLockAsync(
+            $"agw:application:{resourceName}",
+            cancellationToken: Token
+        );
+
+        var sharedTask = router.AcquireSharedAsync(resourceName, Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(100), Token);
+        Assert.False(sharedTask.IsCompleted);
+
+        await legacyLease.DisposeAsync();
         await using var shared = await sharedTask.WaitAsync(TimeSpan.FromSeconds(10), Token);
     }
 

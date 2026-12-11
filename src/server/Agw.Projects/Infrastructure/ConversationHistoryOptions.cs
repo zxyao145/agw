@@ -13,4 +13,5 @@ public sealed class ConversationHistoryOptions
     public ConversationHistoryWriteMode Mode { get; set; } = ConversationHistoryWriteMode.Interval;
     public int FlushIntervalSeconds { get; set; } = 5;
     public long MaxBufferedBytes { get; set; } = 16 * 1024 * 1024;
+    public bool EnableCommittedCache { get; set; }
 }

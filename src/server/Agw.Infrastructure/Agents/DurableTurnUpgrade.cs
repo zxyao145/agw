@@ -108,6 +108,7 @@ public sealed class DurableTurnUpgrade
         if (inputs.Length > 1)
             throw Invalid(id);
         var input = inputs.SingleOrDefault();
+        var historyChanged = false;
         var firstSequence = input?.ConversationSequence ?? ((history.LastOrDefault()?.ConversationSequence ?? -1) + 1);
         if (input == null && manifest.Input.Contents.Count > 0)
         {
@@ -147,7 +148,10 @@ public sealed class DurableTurnUpgrade
                 if (await db.DurableExecutions.AnyAsync(row => row.Id == previousTurnId, cancellationToken))
                     throw Invalid(id);
                 foreach (var row in history.Where(row => row.TurnId == previousTurnId))
+                {
                     row.TurnId = id;
+                    historyChanged = true;
+                }
                 var previous = await db.ProjectConversationTurns.SingleOrDefaultAsync(
                     row => row.Id == previousTurnId,
                     cancellationToken
@@ -155,12 +159,21 @@ public sealed class DurableTurnUpgrade
                 if (previous != null)
                     db.ProjectConversationTurns.Remove(previous);
             }
-            input.TurnId = id;
+            if (input.TurnId != id)
+            {
+                input.TurnId = id;
+                historyChanged = true;
+            }
             var message =
                 JsonSerializer.Deserialize<ChatMessage>(input.ConversationPayload!, WebJsonOptions.Default)
                 ?? throw Invalid(id);
             message.MessageId = input.Id.ToString("D");
-            input.ConversationPayload = JsonSerializer.Serialize(message, WebJsonOptions.Default);
+            var payload = JsonSerializer.Serialize(message, WebJsonOptions.Default);
+            if (!string.Equals(input.ConversationPayload, payload, StringComparison.Ordinal))
+            {
+                input.ConversationPayload = payload;
+                historyChanged = true;
+            }
             manifest = manifest with
             {
                 ExtensionIds = manifest.ExtensionIds,
@@ -213,7 +226,12 @@ public sealed class DurableTurnUpgrade
         execution.StateVersion = Guid.CreateVersion7();
         execution.StateChangedAt = _clock.GetUtcNow();
         await UpgradeEventsAsync(db, execution, manifest, cancellationToken);
-        await db.SaveConversationChangesAsync(conversation.Id, manifest.Task.Generation, cancellationToken);
+        await db.SaveConversationChangesAsync(
+            conversation.Id,
+            manifest.Task.Generation,
+            historyChanged,
+            cancellationToken
+        );
         await transaction.CommitAsync(cancellationToken);
     }
 

@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Configuration;
+using Agw.Shared.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -30,6 +32,15 @@ internal sealed class DurableSegmentScheduler
     private readonly DurableWorkerIdentity _identity;
     private readonly TimeSpan _leaseDuration;
     private readonly SemaphoreSlim _slots;
+    private readonly SemaphoreSlim _claimGate = new(1, 1);
+    private readonly Channel<byte> _workAvailable = Channel.CreateBounded<byte>(
+        new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropWrite,
+            SingleReader = true,
+            SingleWriter = false,
+        }
+    );
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource> _running = new();
 
     public DurableSegmentScheduler(
@@ -52,7 +63,10 @@ internal sealed class DurableSegmentScheduler
 
     public int RunningCount => _running.Count;
 
-    public bool IsRunning(Guid turnId) => _running.ContainsKey(turnId);
+    public void NotifyWorkAvailable() => _workAvailable.Writer.TryWrite(0);
+
+    public Task WaitForWorkAsync(CancellationToken cancellationToken) =>
+        _workAvailable.Reader.ReadAsync(cancellationToken).AsTask();
 
     /// <summary>
     /// 本地受理与 Worker 共用名额：预留名额后领取租约，再开始后台执行。
@@ -62,14 +76,27 @@ internal sealed class DurableSegmentScheduler
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
         linked.Token.ThrowIfCancellationRequested();
-        if (!_slots.Wait(0))
+        if (_slots.CurrentCount == 0)
             return false;
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_running.TryAdd(turnId, completion))
+        await _claimGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        TaskCompletionSource completion;
+        try
         {
-            _slots.Release();
-            return false;
+            if (!_slots.Wait(0))
+                return false;
+            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_running.TryAdd(turnId, completion))
+            {
+                _slots.Release();
+                NotifyWorkAvailable();
+                return false;
+            }
         }
+        finally
+        {
+            _claimGate.Release();
+        }
+
         var started = false;
         try
         {
@@ -78,10 +105,7 @@ internal sealed class DurableSegmentScheduler
                 .ConfigureAwait(false);
             if (lease == null)
                 return false;
-            // Segment 自己建立所属用户的身份。
-            // The segment establishes its owner's identity.
-            using (ExecutionContext.SuppressFlow())
-                _ = Task.Run(() => RunAsync(lease, completion));
+            Start(lease, completion);
             started = true;
             return true;
         }
@@ -89,6 +113,57 @@ internal sealed class DurableSegmentScheduler
         {
             if (!started)
                 Complete(turnId, completion);
+        }
+    }
+
+    /// <summary>
+    /// 先预留本地名额，再以一次数据库事务领取可运行记录。
+    /// Reserves local capacity before claiming runnable records in one database transaction.
+    /// </summary>
+    public async Task<int> TryStartAvailableAsync(int limit, CancellationToken cancellationToken)
+    {
+        if (limit <= 0 || _slots.CurrentCount == 0)
+            return 0;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
+        await _claimGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        var reservedSlots = 0;
+        var started = 0;
+        try
+        {
+            while (reservedSlots < limit && _slots.Wait(0))
+                reservedSlots++;
+            if (reservedSlots == 0)
+                return 0;
+
+            var leases = await _leases
+                .TryClaimBatchAsync(_identity.Id, _leaseDuration, reservedSlots, _running.Keys.ToArray(), linked.Token)
+                .ConfigureAwait(false);
+            foreach (var lease in leases)
+            {
+                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (!_running.TryAdd(lease.TurnId, completion))
+                    throw new AgwException(
+                        ErrorCodes.DurableExecutionConflict,
+                        "A locally running execution was returned by the batch claim."
+                    );
+                started++;
+                try
+                {
+                    Start(lease, completion);
+                }
+                catch
+                {
+                    Complete(lease.TurnId, completion);
+                    throw;
+                }
+            }
+            return started;
+        }
+        finally
+        {
+            if (reservedSlots > started)
+                _slots.Release(reservedSlots - started);
+            _claimGate.Release();
         }
     }
 
@@ -128,5 +203,14 @@ internal sealed class DurableSegmentScheduler
         _running.TryRemove(new KeyValuePair<Guid, TaskCompletionSource>(turnId, completion));
         _slots.Release();
         completion.TrySetResult();
+        NotifyWorkAvailable();
+    }
+
+    private void Start(DurableLease lease, TaskCompletionSource completion)
+    {
+        // Segment 自己建立所属用户的身份。
+        // The segment establishes its owner's identity.
+        using (ExecutionContext.SuppressFlow())
+            _ = Task.Run(() => RunAsync(lease, completion));
     }
 }

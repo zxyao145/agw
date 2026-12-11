@@ -236,6 +236,7 @@ public sealed partial class BackendArchitectureTests
                 "Agw.Infrastructure/Auth/EfOidcIdentityStore.cs",
                 "Agw.Infrastructure/Settings/EfSettingsPersistence.cs",
                 "Agw.Infrastructure/Projects/ProjectDeletionCoordinator.cs",
+                "Agw.Infrastructure/Projects/ProjectOwnershipQueries.cs",
                 "Agw.Infrastructure/Agents/ExecutionTraceWriter.cs",
                 "Agw.Infrastructure/Agents/AgentDeletionCoordinator.cs",
                 "Agw.Infrastructure/Agents/BackgroundExecutionPersistence.cs",

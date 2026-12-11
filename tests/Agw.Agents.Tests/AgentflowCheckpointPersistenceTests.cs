@@ -310,8 +310,14 @@ public sealed class AgentflowCheckpointPersistenceTests
             .AgentSessionStates.AsNoTracking()
             .Where(item => item.ProjectConversationId == conversation.Id)
             .ToArrayAsync(cancellationToken);
+        var historyRevision = await dbContext
+            .ProjectConversations.AsNoTracking()
+            .Where(item => item.Id == conversation.Id)
+            .Select(item => item.HistoryRevision)
+            .SingleAsync(cancellationToken);
         Assert.Equal([50L, 90L], history.Select(item => item.ConversationSequence));
         Assert.Equal(["scope-a", "scope-b"], history.Select(item => item.HistoryScope));
+        Assert.Equal(1, historyRevision);
         Assert.Equal(["provider-retain"], bindings.Select(item => item.AgentflowNodeId));
         Assert.Equal(["agent-retain"], sessions.Select(item => item.AgentflowNodeId));
     }

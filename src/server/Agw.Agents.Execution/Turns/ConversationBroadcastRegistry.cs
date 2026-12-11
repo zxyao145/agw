@@ -177,8 +177,11 @@ internal sealed class ConversationBroadcastRegistry
             : Task.CompletedTask;
     }
 
-    public IReadOnlyList<ConversationBroadcast.ConversationDiscoveryMark> GetDiscoveryMarks() =>
+    public IReadOnlyList<ConversationBroadcast.ConversationDiscoveryMark> GetDiscoveryMarks(
+        IReadOnlySet<Guid>? conversationIds = null
+    ) =>
         _broadcasts
+            .Where(pair => conversationIds == null || conversationIds.Contains(pair.Key.ConversationId))
             .Select(pair => pair.Value.Broadcast.GetDiscoveryMark())
             .OfType<ConversationBroadcast.ConversationDiscoveryMark>()
             .ToArray();

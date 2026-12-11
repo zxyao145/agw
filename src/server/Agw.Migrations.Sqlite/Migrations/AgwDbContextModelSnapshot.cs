@@ -3303,6 +3303,12 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("generation");
 
+                    b.Property<long>("HistoryRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("history_revision");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .ValueGeneratedOnAdd()

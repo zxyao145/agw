@@ -2,8 +2,10 @@ namespace Agw.Shared.Contracts.Coordination;
 
 /// <summary>
 /// Serializes application mutations that target the same logical resource.
-/// Each resource name uses either <see cref="AcquireAsync"/> or the shared and exclusive methods.
-/// 每个资源名称只能使用 <see cref="AcquireAsync"/>，或者使用共享锁与独占锁方法。
+/// Project lifecycle resources can use <see cref="AcquireAsync"/> together with the shared and exclusive methods.
+/// Other resources use either <see cref="AcquireAsync"/> or the shared and exclusive methods.
+/// 项目生命周期资源可将 <see cref="AcquireAsync"/> 与共享锁和独占锁方法配合使用。
+/// 其他资源使用 <see cref="AcquireAsync"/>，或者使用共享锁与独占锁方法。
 /// </summary>
 public interface IApplicationLock
 {

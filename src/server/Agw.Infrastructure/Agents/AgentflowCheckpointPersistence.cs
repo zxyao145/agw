@@ -5,6 +5,7 @@ using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Agw.Infrastructure.Agents;
@@ -64,11 +65,15 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
             _dbContext.Database.CurrentTransaction == null
                 ? await _dbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
                 : null;
-        var result = await operation(
-                new Session(_dbContext, _turns, _providerSessions, _timeProvider),
-                cancellationToken
-            )
-            .ConfigureAwait(false);
+        var session = new Session(
+            _dbContext,
+            _turns,
+            _providerSessions,
+            _timeProvider,
+            conversationId,
+            expectedGeneration
+        );
+        var result = await operation(session, cancellationToken).ConfigureAwait(false);
         if (!result.Commit)
         {
             return result.Result;
@@ -76,7 +81,21 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
 
         if (conversationId.HasValue)
         {
-            await _dbContext.SaveConversationChangesAsync(conversationId.Value, expectedGeneration, cancellationToken);
+            await _dbContext.SaveConversationChangesAsync(
+                conversationId.Value,
+                expectedGeneration,
+                session.HistoryChanged,
+                cancellationToken
+            );
+        }
+        else if (session.HistoryChangedConversationId is { } changedConversationId)
+        {
+            await _dbContext.IncrementConversationHistoryRevisionAsync(
+                changedConversationId,
+                session.HistoryChangedGeneration,
+                cancellationToken
+            );
+            await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -131,18 +150,47 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
         private readonly IConversationTurnStore _turns;
         private readonly IProjectProviderSessionFacade _providerSessions;
         private readonly TimeProvider _timeProvider;
+        private readonly Guid? _expectedConversationId;
+        private readonly int _expectedGeneration;
+
+        public Guid? HistoryChangedConversationId { get; private set; }
+        public bool HistoryChanged => HistoryChangedConversationId.HasValue;
+        public int HistoryChangedGeneration { get; private set; }
 
         public Session(
             AgwDbContext dbContext,
             IConversationTurnStore turns,
             IProjectProviderSessionFacade providerSessions,
-            TimeProvider timeProvider
+            TimeProvider timeProvider,
+            Guid? expectedConversationId,
+            int expectedGeneration
         )
         {
             _dbContext = dbContext;
             _turns = turns;
             _providerSessions = providerSessions;
             _timeProvider = timeProvider;
+            _expectedConversationId = expectedConversationId;
+            _expectedGeneration = expectedGeneration;
+        }
+
+        private void MarkHistoryChanged(Guid conversationId)
+        {
+            if (HistoryChangedConversationId is { } changedConversationId)
+            {
+                if (changedConversationId != conversationId)
+                    throw new AgwException(ErrorCodes.ConversationSessionConflict);
+                return;
+            }
+
+            HistoryChangedConversationId = conversationId;
+            HistoryChangedGeneration =
+                _expectedConversationId == conversationId
+                    ? _expectedGeneration
+                    : _dbContext
+                        .ProjectConversations.Local.FirstOrDefault(item => item.Id == conversationId)
+                        ?.Generation
+                        ?? throw new AgwException(ErrorCodes.ConversationSessionConflict);
         }
 
         public IAgentsDbContext Agents => _dbContext;
@@ -218,7 +266,7 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
         {
             foreach (var (historyScope, historyBoundary) in scopedHistoryBoundaries)
             {
-                await _dbContext
+                var deleted = await _dbContext
                     .ProjectConversationChatHistories.Where(history =>
                         history.ConversationId == conversationId
                         && history.HistoryScope == historyScope
@@ -226,14 +274,18 @@ public sealed class AgentflowCheckpointPersistence : IAgentflowCheckpointPersist
                     )
                     .ExecuteDeleteAsync(cancellationToken)
                     .ConfigureAwait(false);
+                if (deleted > 0)
+                    MarkHistoryChanged(conversationId);
             }
 
-            await _dbContext
+            var unscopedDeleted = await _dbContext
                 .ProjectConversationChatHistories.Where(history =>
                     history.ConversationId == conversationId && history.ConversationSequence > boundarySequence
                 )
                 .ExecuteDeleteAsync(cancellationToken)
                 .ConfigureAwait(false);
+            if (unscopedDeleted > 0)
+                MarkHistoryChanged(conversationId);
             if (providerBindingSessionKeysToDelete.Count > 0)
             {
                 await _dbContext

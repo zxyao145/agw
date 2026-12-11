@@ -134,7 +134,7 @@ public sealed class AgentflowCheckpointStore
             ? await history.EnterBarrierAsync(cancellationToken).ConfigureAwait(false)
             : null;
         await using var lifecycleLock = await _applicationLock
-            .AcquireAsync(ProjectLifecycleLock.GetResourceName(projectId), cancellationToken)
+            .AcquireSharedAsync(ProjectLifecycleLock.GetResourceName(projectId), cancellationToken)
             .ConfigureAwait(false);
         await using var historyLock = await _applicationLock
             .AcquireAsync(GetHistoryLockName(projectId, contextId), cancellationToken)
@@ -457,7 +457,7 @@ public sealed class AgentflowCheckpointStore
         );
         cancellationToken = mutation.Token;
         await using var lifecycleLock = await _applicationLock
-            .AcquireAsync(ProjectLifecycleLock.GetResourceName(projectId), cancellationToken)
+            .AcquireSharedAsync(ProjectLifecycleLock.GetResourceName(projectId), cancellationToken)
             .ConfigureAwait(false);
         await using var historyLock = await _applicationLock
             .AcquireAsync(GetHistoryLockName(projectId, contextId), cancellationToken)

@@ -14,6 +14,25 @@ public interface IProjectsDbContext : IModuleDbContext
         CancellationToken cancellationToken = default
     );
 
+    Task<int> SaveConversationChangesAsync(
+        Guid conversationId,
+        int expectedGeneration,
+        bool historyChanged,
+        CancellationToken cancellationToken = default
+    );
+
+    Task<ConversationHistoryReadSnapshot?> ReadConversationHistoryAsync(
+        ConversationHistoryReadRequest request,
+        CancellationToken cancellationToken = default
+    );
+
+    Task<int> DeleteConversationTaskHistoryAsync(
+        Guid conversationId,
+        Guid taskId,
+        int expectedGeneration,
+        CancellationToken cancellationToken = default
+    );
+
     DbSet<Project> Projects { get; }
 
     DbSet<ProjectSkillRelation> ProjectSkillRelations { get; }

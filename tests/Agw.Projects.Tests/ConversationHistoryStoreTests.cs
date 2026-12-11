@@ -10,6 +10,7 @@ using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
 using Agw.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.AI;
@@ -182,7 +183,10 @@ public sealed class ConversationHistoryStoreTests : IDisposable
     [Fact]
     public async Task ReadAsync_PendingBuffer_MergesUncommittedSnapshotsInOrder()
     {
-        await using var fixture = await StoreFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
+        await using var fixture = await StoreFixture.CreateAsync(
+            ConversationHistoryWriteMode.TurnEnd,
+            enableCommittedCache: true
+        );
         var token = TestContext.Current.CancellationToken;
         var scope = fixture.WriteScope();
         await fixture.Store.UpsertAsync(scope, [Snapshot(Guid.NewGuid(), "committed")], token);
@@ -203,6 +207,124 @@ public sealed class ConversationHistoryStoreTests : IDisposable
         await buffer.CompleteAsync(null);
         Assert.Equal(2, (await fixture.ReadRowsAsync()).Count);
         Assert.Equal(1, buffer.CommittedSequence);
+    }
+
+    [Fact]
+    public async Task ReadAsync_CommittedCache_UsesAppendDeltaAndRefreshesOverwrites()
+    {
+        await using var fixture = await StoreFixture.CreateAsync(
+            ConversationHistoryWriteMode.TurnEnd,
+            enableCommittedCache: true
+        );
+        var token = TestContext.Current.CancellationToken;
+        var writeScope = fixture.WriteScope();
+        var firstId = Guid.CreateVersion7();
+        await fixture.Store.UpsertAsync(writeScope, [Snapshot(firstId, "first")], token);
+
+        Assert.Equal(
+            "first",
+            Text(Assert.Single(await fixture.Store.ReadAsync(fixture.Conversation(), null, null, token)))
+        );
+        var initialRevision = await fixture.ReadHistoryRevisionAsync();
+        Assert.Equal(0, initialRevision);
+
+        var secondId = Guid.CreateVersion7();
+        await fixture.Store.UpsertAsync(writeScope, [Snapshot(secondId, "second")], token);
+        Assert.Equal(initialRevision, await fixture.ReadHistoryRevisionAsync());
+        fixture.ReadCommands.Clear();
+
+        var appended = await fixture.Store.ReadAsync(fixture.Conversation(), null, null, token);
+        Assert.Equal(["first", "second"], appended.Select(Text));
+        var deltaCommand = Assert.Single(
+            fixture.ReadCommands.Commands,
+            command =>
+                command.Text.Contains("project_conversation_chat_history", StringComparison.Ordinal)
+                && command.Text.Contains("conversation_payload", StringComparison.Ordinal)
+                && command.Text.Contains("conversation_sequence", StringComparison.Ordinal)
+                && command.Text.Contains('>')
+        );
+        var queryPlan = await fixture.ExplainQueryPlanAsync(deltaCommand, token);
+        Assert.Contains("USING INDEX", queryPlan, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("conversation_id_history_scope_conversation_sequence", queryPlan, StringComparison.Ordinal);
+
+        await fixture.Store.UpsertAsync(writeScope, [Snapshot(firstId, "first updated")], token);
+        Assert.Equal(initialRevision + 1, await fixture.ReadHistoryRevisionAsync());
+        fixture.ReadCommands.Clear();
+
+        var overwritten = await fixture.Store.ReadAsync(fixture.Conversation(), null, null, token);
+        Assert.Equal(["first updated", "second"], overwritten.Select(Text));
+        var fullRefresh = Assert.Single(
+            fixture.ReadCommands.Commands,
+            command =>
+                command.Text.Contains("project_conversation_chat_history", StringComparison.Ordinal)
+                && command.Text.Contains("conversation_payload", StringComparison.Ordinal)
+        );
+        Assert.DoesNotContain('>', fullRefresh.Text);
+    }
+
+    [Fact]
+    public async Task ReadAsync_CommittedCache_IsolatesHistoryScopeOwnerAndGeneration()
+    {
+        await using var fixture = await StoreFixture.CreateAsync(
+            ConversationHistoryWriteMode.TurnEnd,
+            enableCommittedCache: true
+        );
+        var token = TestContext.Current.CancellationToken;
+        var first = Guid.CreateVersion7();
+        var second = Guid.CreateVersion7();
+        await fixture.Store.UpsertAsync(
+            fixture.WriteScope() with
+            {
+                HistoryScope = "scope-a",
+            },
+            [Snapshot(first, "scope a")],
+            token
+        );
+        await fixture.Store.UpsertAsync(
+            fixture.WriteScope() with
+            {
+                HistoryScope = "scope-b",
+            },
+            [Snapshot(second, "scope b")],
+            token
+        );
+
+        var scopeA = await fixture.Store.ReadAsync(fixture.Conversation(), "scope-a", null, token);
+        var scopeB = await fixture.Store.ReadAsync(fixture.Conversation(), "scope-b", null, token);
+        Assert.Equal("scope a", Text(Assert.Single(scopeA)));
+        Assert.Equal("scope b", Text(Assert.Single(scopeB)));
+        using (
+            UserInfoUtil.Push(
+                new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "foreign-owner")], "test"))
+            )
+        )
+        {
+            Assert.Empty(await fixture.Store.ReadAsync(fixture.Conversation(), "scope-a", null, token));
+        }
+
+        var buffer = fixture.BeginBuffer();
+        await buffer.ScheduleAsync(
+            fixture.WriteScope() with
+            {
+                HistoryScope = "scope-a",
+            },
+            new SnapshotSource { Current = Snapshot(Guid.CreateVersion7(), "stale pending") },
+            1,
+            token
+        );
+        await using (var db = new AgwDbContext(fixture.ContextOptions))
+        {
+            var conversation = await db.ProjectConversations.SingleAsync(token);
+            conversation.Generation++;
+            await db.SaveChangesAsync(token);
+        }
+
+        var conflict = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Store.ReadAsync(fixture.Conversation(), "scope-a", buffer, token)
+        );
+        Assert.Equal(ErrorCodes.ConversationSessionConflict.Code, conflict.Code);
+        var completionConflict = await Assert.ThrowsAsync<AgwException>(() => buffer.CompleteAsync(null).AsTask());
+        Assert.Equal(ErrorCodes.ConversationSessionConflict.Code, completionConflict.Code);
     }
 
     [Fact]
@@ -254,6 +376,7 @@ public sealed class ConversationHistoryStoreTests : IDisposable
         Assert.Equal(ConversationHistoryWriteMode.Interval, options.Mode);
         Assert.Equal(5, options.FlushIntervalSeconds);
         Assert.Equal(16777216, options.MaxBufferedBytes);
+        Assert.False(options.EnableCommittedCache);
         var configured = new ConfigurationBuilder()
             .AddInMemoryCollection(
                 new Dictionary<string, string?>
@@ -261,6 +384,7 @@ public sealed class ConversationHistoryStoreTests : IDisposable
                     ["ConversationHistory:Mode"] = "TurnEnd",
                     ["ConversationHistory:FlushIntervalSeconds"] = "20",
                     ["ConversationHistory:MaxBufferedBytes"] = "8192",
+                    ["ConversationHistory:EnableCommittedCache"] = "true",
                 }
             )
             .Build();
@@ -269,6 +393,7 @@ public sealed class ConversationHistoryStoreTests : IDisposable
         Assert.Equal(ConversationHistoryWriteMode.TurnEnd, actual.Mode);
         Assert.Equal(20, actual.FlushIntervalSeconds);
         Assert.Equal(8192, actual.MaxBufferedBytes);
+        Assert.True(actual.EnableCommittedCache);
     }
 
     private static string? Text(ConversationHistoryEntry entry) =>
@@ -324,12 +449,14 @@ public sealed class ConversationHistoryStoreTests : IDisposable
         private readonly DbContextOptions<AgwDbContext> _options;
         private readonly ServiceProvider _services;
 
-        private StoreFixture(ConversationHistoryWriteMode mode)
+        private StoreFixture(ConversationHistoryWriteMode mode, bool enableCommittedCache)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            ReadCommands = new HistoryReadCommandCapture();
             _options = new DbContextOptionsBuilder<AgwDbContext>()
                 .UseSqlite($"Data Source={_path};Foreign Keys=False;Pooling=False")
-                .AddInterceptors(Commits)
+                .UseSnakeCaseNamingConvention()
+                .AddInterceptors(Commits, ReadCommands)
                 .Options;
             _services = new ServiceCollection()
                 .AddScoped<IProjectsDbContext>(_ => new AgwDbContext(_options))
@@ -339,18 +466,25 @@ public sealed class ConversationHistoryStoreTests : IDisposable
                 InMemoryApplicationLock.Shared,
                 NullLogger<ConversationHistoryStore>.Instance,
                 Clock,
-                options: Options.Create(new ConversationHistoryOptions { Mode = mode })
+                options: Options.Create(
+                    new ConversationHistoryOptions { Mode = mode, EnableCommittedCache = enableCommittedCache }
+                )
             );
         }
 
         public ManualTimeProvider Clock { get; } = new();
         public CommitCounter Commits { get; } = new();
+        public HistoryReadCommandCapture ReadCommands { get; }
         public Guid ProjectId { get; } = Guid.CreateVersion7();
         public ConversationHistoryStore Store { get; }
+        public DbContextOptions<AgwDbContext> ContextOptions => _options;
 
-        public static async Task<StoreFixture> CreateAsync(ConversationHistoryWriteMode mode)
+        public static async Task<StoreFixture> CreateAsync(
+            ConversationHistoryWriteMode mode,
+            bool enableCommittedCache = false
+        )
         {
-            var fixture = new StoreFixture(mode);
+            var fixture = new StoreFixture(mode, enableCommittedCache);
             await using var db = new AgwDbContext(fixture._options);
             await db.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
             db.Projects.Add(
@@ -374,6 +508,7 @@ public sealed class ConversationHistoryStoreTests : IDisposable
             );
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
             fixture.Commits.Reset();
+            fixture.ReadCommands.Clear();
             return fixture;
         }
 
@@ -403,6 +538,35 @@ public sealed class ConversationHistoryStoreTests : IDisposable
             return await db
                 .ProjectConversationChatHistories.OrderBy(row => row.ConversationSequence)
                 .ToListAsync(TestContext.Current.CancellationToken);
+        }
+
+        public async Task<long> ReadHistoryRevisionAsync()
+        {
+            await using var db = new AgwDbContext(_options);
+            return await db
+                .ProjectConversations.Where(conversation =>
+                    conversation.ProjectId == ProjectId && conversation.ContextId == ContextId
+                )
+                .Select(conversation => conversation.HistoryRevision)
+                .SingleAsync(TestContext.Current.CancellationToken);
+        }
+
+        public async Task<string> ExplainQueryPlanAsync(
+            CapturedHistoryCommand query,
+            CancellationToken cancellationToken
+        )
+        {
+            await using var connection = new SqliteConnection($"Data Source={_path};Foreign Keys=False;Pooling=False");
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"EXPLAIN QUERY PLAN {query.Text}";
+            foreach (var (name, value) in query.Parameters)
+                command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            var details = new List<string>();
+            while (await reader.ReadAsync(cancellationToken))
+                details.Add(reader.GetString(3));
+            return string.Join(Environment.NewLine, details);
         }
 
         public async ValueTask DisposeAsync()
@@ -438,6 +602,51 @@ public sealed class ConversationHistoryStoreTests : IDisposable
         {
             _count = 0;
             while (_committed.Reader.TryRead(out _)) { }
+        }
+    }
+
+    private sealed record CapturedHistoryCommand(string Text, (string Name, object? Value)[] Parameters);
+
+    private sealed class HistoryReadCommandCapture : DbCommandInterceptor
+    {
+        public List<CapturedHistoryCommand> Commands { get; } = [];
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result
+        )
+        {
+            Capture(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Capture(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public void Clear() => Commands.Clear();
+
+        private void Capture(DbCommand command)
+        {
+            if (!command.CommandText.Contains("project_conversation_chat_history", StringComparison.Ordinal))
+                return;
+            Commands.Add(
+                new CapturedHistoryCommand(
+                    command.CommandText,
+                    command
+                        .Parameters.Cast<DbParameter>()
+                        .Select(parameter => (parameter.ParameterName, parameter.Value))
+                        .ToArray()
+                )
+            );
         }
     }
 }

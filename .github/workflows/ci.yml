@@ -177,7 +177,7 @@ jobs:
       - name: Test PostgreSQL fencing, event ordering, upgrades and scheduler capacity
         run: >-
           tests/Agw.Agents.Tests/bin/Release/net10.0/Agw.Agents.Tests
-          -filterVSTest "FullyQualifiedName~DurableDistributedStoreTests.Postgres_|FullyQualifiedName~DurableTurnUpgradeTests.Postgres_|FullyQualifiedName~DurableSchedulerTests.Postgres_|FullyQualifiedName~TurnAcceptanceLockTests.Postgres_"
+          -filterVSTest "FullyQualifiedName~DurableDistributedStoreTests.Postgres_|FullyQualifiedName~DurableTurnUpgradeTests.Postgres_|FullyQualifiedName~DurableSchedulerTests.Postgres_|FullyQualifiedName~TurnAcceptanceLockTests.Postgres_|FullyQualifiedName~PostgresDurableExecutionChangeSourceTests"
           -result-trx TestResults/Postgres/results.trx
           -failSkips
       - name: Test PostgreSQL job writes
@@ -186,10 +186,10 @@ jobs:
           -filterVSTest "Category=Postgres"
           -result-trx TestResults/Postgres/jobs.trx
           -failSkips
-      - name: Test PostgreSQL Jobs/Event Timer migration and execution trace queries
+      - name: Test PostgreSQL project writes, conversation history, traces and Jobs/Event Timer migration
         run: >-
           tests/Agw.Projects.Tests/bin/Release/net10.0/Agw.Projects.Tests
-          -filterVSTest "FullyQualifiedName~JobsEventTimerMigrationTests.Upgrade_Postgres_|FullyQualifiedName~ExecutionTraceQueryTests.ListAsync_Postgres_"
+          -filterVSTest "FullyQualifiedName~JobsEventTimerMigrationTests.Upgrade_Postgres_|FullyQualifiedName~ExecutionTraceQueryTests.ListAsync_Postgres_|FullyQualifiedName~DatabaseExecutionTracePersistenceTests.WriteAsync_Postgres_|FullyQualifiedName~ProjectConversationWritesPostgresTests|FullyQualifiedName~ConversationHistoryCachePostgresTests"
           -result-trx TestResults/Postgres/projects.trx
           -failSkips
       - name: Test PostgreSQL file write serialization across Hosts

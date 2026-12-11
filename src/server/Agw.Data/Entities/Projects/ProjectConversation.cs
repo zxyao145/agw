@@ -14,6 +14,9 @@ public class ProjectConversation : BaseEntity
     [JsonIgnore]
     public int Generation { get; set; }
 
+    [JsonIgnore]
+    public long HistoryRevision { get; set; }
+
     public Guid ProjectId { get; set; }
 
     public string Kind { get; set; } = ConversationKinds.Native;
