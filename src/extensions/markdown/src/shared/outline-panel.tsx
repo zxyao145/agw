@@ -3,10 +3,10 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  useState,
   type KeyboardEvent,
   type PointerEvent,
   type ReactElement,
+  type Ref,
 } from "react";
 
 import { activeHeadingIndex, type OutlineHeading } from "./outline";
@@ -19,35 +19,27 @@ import {
 
 type OutlinePanelProps = {
   headings: readonly OutlineHeading[];
-  active: number | null;
+  listRef: Ref<HTMLOListElement>;
   onSelect(index: number): void;
 };
 
-export function OutlinePanel({ headings, active, onSelect }: OutlinePanelProps): ReactElement {
-  const scroll = useRef<HTMLDivElement>(null);
-  const activeItem = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    keepActiveHeadingVisible(scroll.current, activeItem.current);
-  }, [active, headings]);
-
+export function OutlinePanel({ headings, listRef, onSelect }: OutlinePanelProps): ReactElement {
   const minLevel = headings.reduce((min, { level }) => Math.min(min, level), Infinity);
   return (
     <nav className="outline" aria-label="Outline">
       <OutlineResizer />
-      <div ref={scroll} className="outline-scroll">
+      <div className="outline-scroll">
         <p className="outline-title">Outline</p>
         {headings.length === 0 ? (
           <p className="outline-empty">No headings</p>
         ) : (
-          <ol className="outline-list">
+          <ol ref={listRef} className="outline-list">
             {headings.map(({ level, label }, index) => (
               <li key={index}>
                 <button
-                  ref={index === active ? activeItem : undefined}
                   type="button"
                   className="outline-item"
                   data-depth={level - minLevel}
-                  aria-current={index === active ? "location" : undefined}
                   title={label}
                   onClick={() => onSelect(index)}
                 >
@@ -162,8 +154,8 @@ function OutlineResizer() {
   );
 }
 
-function keepActiveHeadingVisible(panel: HTMLElement | null, item: HTMLButtonElement | null): void {
-  if (!panel?.clientHeight || !item) return;
+function keepActiveHeadingVisible(panel: HTMLElement | null, item: Element): void {
+  if (!panel?.clientHeight) return;
   const bounds = panel.getBoundingClientRect();
   const itemBounds = item.getBoundingClientRect();
   const { paddingTop, paddingBottom } = getComputedStyle(panel);
@@ -179,26 +171,42 @@ type OutlineScroller = HTMLElement | Window;
 type ActiveHeadingOptions = {
   scroller: OutlineScroller | null;
   documentColumn: HTMLElement | null;
-  headingElements(): readonly (HTMLElement | null)[];
+  headingElement(index: number): HTMLElement | null;
   headings: readonly OutlineHeading[];
 };
 
 export function useActiveHeading(options: ActiveHeadingOptions) {
-  const { scroller, documentColumn, headingElements, headings } = options;
-  const [active, setActive] = useState<number | null>(null);
+  const { scroller, documentColumn, headingElement, headings } = options;
+  const headingCount = headings.length;
+  const listRef = useRef<HTMLOListElement>(null);
+  const activeItem = useRef<Element | null>(null);
   const pinnedScrollTop = useRef<number | null>(null);
-  const readHeadingElements = useRef(headingElements);
+  const readHeadingElement = useRef(headingElement);
   useLayoutEffect(() => {
-    readHeadingElements.current = headingElements;
-  }, [headingElements]);
+    readHeadingElement.current = headingElement;
+  }, [headingElement]);
+
+  // 直接更新大纲条目，避免 React 更新时遍历编辑区的选区。
+  // Update the outline items directly so React does not walk the editor to capture its selection.
+  const showActive = useCallback((index: number | null) => {
+    const list = listRef.current;
+    const item = index === null ? null : (list?.children[index]?.firstElementChild ?? null);
+    if (item === activeItem.current) return;
+    activeItem.current?.removeAttribute("aria-current");
+    activeItem.current = item;
+    if (item && list) {
+      item.setAttribute("aria-current", "location");
+      keepActiveHeadingVisible(list.parentElement, item);
+    }
+  }, []);
 
   const measure = useCallback(() => {
     if (!scroller || !documentColumn) return;
     const viewport = scrollElement(scroller);
     if (pinnedScrollTop.current === viewport.scrollTop) return;
     pinnedScrollTop.current = null;
-    setActive(measureActiveHeading(scroller, viewport, readHeadingElements.current()));
-  }, [documentColumn, scroller]);
+    showActive(measureActiveHeading(scroller, viewport, headingCount, readHeadingElement.current));
+  }, [documentColumn, headingCount, scroller, showActive]);
 
   useLayoutEffect(() => {
     pinnedScrollTop.current = null;
@@ -211,11 +219,11 @@ export function useActiveHeading(options: ActiveHeadingOptions) {
   }, [documentColumn, measure, scroller]);
 
   return {
-    active,
+    listRef,
     pin(index: number): void {
       if (!scroller) throw new Error("Cannot pin a heading without a scroll area.");
       pinnedScrollTop.current = scrollElement(scroller).scrollTop;
-      setActive(index);
+      showActive(index);
     },
   };
 }
@@ -227,18 +235,20 @@ function scrollElement(scroller: OutlineScroller): HTMLElement {
 function measureActiveHeading(
   scroller: OutlineScroller,
   viewport: HTMLElement,
-  headingElements: readonly (HTMLElement | null)[],
+  count: number,
+  headingElement: ActiveHeadingOptions["headingElement"],
 ): number | null {
   const { scrollTop, clientHeight, scrollHeight } = viewport;
   const top = viewport === scroller ? viewport.getBoundingClientRect().top : 0;
-  const tops = headingElements.map((headingElement, index) => {
-    if (!headingElement) throw new Error(`No heading element for outline item ${index}.`);
-    return headingElement.getBoundingClientRect().top - top;
-  });
-  return activeHeadingIndex(tops, {
-    height: clientHeight,
-    atBottom: scrollTop + clientHeight >= scrollHeight - 1,
-  });
+  return activeHeadingIndex(
+    count,
+    (index) => {
+      const element = headingElement(index);
+      if (!element) throw new Error(`No heading element for outline item ${index}.`);
+      return element.getBoundingClientRect().top - top;
+    },
+    { height: clientHeight, atBottom: scrollTop + clientHeight >= scrollHeight - 1 },
+  );
 }
 
 function observeHeadingLayout(

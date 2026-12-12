@@ -1,8 +1,10 @@
 import type { DocumentSession, ExtensionApi } from "@agw/extension-sdk";
 import { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { EditorState } from "@tiptap/pm/state";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 
+import { inTableCell } from "./block-commands";
 import { createEditExtensions } from "./edit-extensions";
 import { EditOutline } from "./edit-outline";
 import { EditSearch } from "./edit-search";
@@ -21,6 +23,42 @@ type DocumentFile = { uri: string; name: string };
 
 /** 写回失败时界面显示的原因（设计第 571 行）。The reason shown when write-back fails (design line 571). */
 const ROUND_TRIP_MESSAGE = "the document can't be written as Markdown without changing it.";
+
+// 单元格里的普通输入直接使用文本事务，省去浏览器先修改大型表格 DOM 后的解析。
+// Insert plain text in a cell through a text transaction to avoid parsing the DOM after the browser edits a large table.
+function insertTableText(view: EditorView, event: InputEvent): boolean {
+  const { selection } = view.state;
+  const text = event.data;
+  if (
+    event.inputType !== "insertText" ||
+    !event.cancelable ||
+    event.isComposing ||
+    view.composing ||
+    !view.editable ||
+    !text ||
+    /[\r\n]/u.test(text) ||
+    !(selection instanceof TextSelection) ||
+    !selection.empty ||
+    !inTableCell(view.state)
+  )
+    return false;
+
+  const [target] = event.getTargetRanges();
+  if (
+    !target?.collapsed ||
+    !view.dom.contains(target.startContainer) ||
+    view.posAtDOM(target.startContainer, target.startOffset) !== selection.from
+  )
+    return false;
+
+  event.preventDefault();
+  const { from, to } = selection;
+  const insert = () => view.state.tr.insertText(text, from, to).scrollIntoView();
+  if (!view.someProp("handleTextInput", (handle) => handle(view, from, to, text, insert))) {
+    view.dispatch(insert());
+  }
+  return true;
+}
 
 /**
  * 编辑器中的基线：编辑器载入后可能在末尾补了空 paragraph（TrailingNode），它们在原文中没有文字，位置为最后一个块的末尾。
@@ -70,7 +108,10 @@ export class EditDocument {
         fileUri: () => this.session.file.uri,
       }),
       // 共用的 Markdown 排版，document 密度。The shared Markdown typography in document density.
-      editorProps: { attributes: { class: "agw-prose", "data-density": "document" } },
+      editorProps: {
+        attributes: { class: "agw-prose", "data-density": "document" },
+        handleDOMEvents: { beforeinput: insertTableText },
+      },
       enableContentCheck: true,
       onContentError: ({ error }) => {
         throw error;

@@ -1,14 +1,20 @@
+import { createReadStream } from "node:fs";
 import { chmod, copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 import { type BrowserWindow, dialog, type IpcMainEvent, session, shell } from "electron";
 
 import type {
   CreateExtensionFrameRequest,
   ExtensionActivation,
+  DecodedText,
+  EncodedText,
+  EncodeTextOptions,
   ExtensionCaller,
   ExtensionEvent,
   ExtensionFileSystemRequest,
+  ExtensionFileSystemResult,
   ExtensionFrameLayoutUpdate,
   ExtensionFrameObscureRequest,
   ExtensionFrameSnapshot,
@@ -22,13 +28,12 @@ import type {
   ExtensionSaveDialogOptions,
   ExtensionSettings,
   ExtensionWatchRequest,
+  TextEncodingInfo,
   InstalledExtension,
   SaveExtensionSdkTypesResult,
   ServerExtensionArchive,
   ServerExtensionCatalog,
   ServerExtensionOrigin,
-  ThemeStyleRequest,
-  ThemeStyleText,
 } from "../../shared/contracts";
 import {
   desktopApiVersion,
@@ -39,18 +44,14 @@ import type { ExtensionPermission } from "@agw/extension-sdk";
 import type { ConfirmationService } from "../confirmation/confirmation-service";
 import { permissionApprovalView } from "../confirmation/permission-approval";
 import type { DesktopSettingsStore } from "../settings/settings-store";
-import { ExtensionAccessGrants } from "./extension-access-grants";
 import {
   type CatalogEntry,
   declaredGrants,
   mergeExtensionCatalogs,
-  scanExtensionDirectory,
   type SourcedCatalogEntry,
   toInstalledExtension,
 } from "./extension-catalog";
-import { ExtensionEgressProxy } from "./extension-egress-proxy";
-import { type FileAccessContext, ExtensionFileSystem } from "./extension-file-system";
-import { ExtensionFileWatcher } from "./extension-file-watcher";
+import type { FileAccessContext } from "./extension-file-system";
 import {
   createExtensionFloatingButtonWindow,
   type ExtensionFloatingButtonWindowOptions,
@@ -58,20 +59,19 @@ import {
   parseFloatingButtonOptions,
 } from "./extension-floating-button";
 import { ExtensionFrameRegistry } from "./extension-frame-registry";
+import { ExtensionHostProcess } from "./extension-host-process";
 import { ExtensionHttpClient } from "./extension-http";
-import { ExtensionInstaller } from "./extension-installer";
-import { ExtensionOperationError } from "./extension-ipc-result";
-import { packageDigest } from "./extension-package-digest";
+import type { ExtensionInstaller } from "./extension-installer";
+import { ExtensionOperationError, toExtensionIpcResult } from "./extension-ipc-result";
 import { serviceWorkerRegistrationOutcome } from "./extension-network-rules";
 import { ExtensionResourceTracker } from "./extension-resource-tracker";
-import { ServerExtensionPackageStore } from "./server-extension-package-store";
+import type { ServerExtensionPackageStore } from "./server-extension-package-store";
+import { extensionInstanceId } from "./extension-instance";
 import type { ExtensionProtocolState } from "./extension-protocol";
 import { ExtensionRuntimeReset } from "./extension-runtime-reset";
 import { ExtensionSafeModeGuard } from "./extension-safe-mode";
 import { ExtensionSessionFactory } from "./extension-session";
-import { themeStyleCompiler } from "./extension-theme-style-cache";
 import { ExtensionViewManager } from "./extension-view-manager";
-import { ReplacedFileRegistry } from "./replaced-file-registry";
 import { resolveServerExtensionCatalogEntries } from "./server-extension-catalog-sync";
 
 export type ExtensionRuntimeOptions = {
@@ -103,6 +103,10 @@ type ServerCatalogSyncRequest = {
   failures?: Array<{ extensionId: string; releaseHash: string; message: string }>;
 };
 
+type ResourceWindow = { start: number; count: number };
+const RESOURCE_REQUESTS_PER_SECOND = 256;
+const BLOCKED_REPORTS_PER_SECOND = 8;
+
 /** Electron 主进程中的 extension 运行时。The extension runtime in the Electron main process. */
 export class ExtensionRuntime {
   /** 用户安装的 extension 包：`<userData>/extensions/packages/<id>`。User-installed packages. */
@@ -121,7 +125,6 @@ export class ExtensionRuntime {
   private readonly serverCatalogInstances = new Map<string, Set<string>>();
   private serverSyncDepth = 0;
   private serverCatalogSyncSucceeded = false;
-  private pinnedThemeRelease: { themeId: string; releaseHash: string } | null = null;
   private extensionSettings: Record<string, ExtensionSettings> = {};
   private recoveryNotices: ExtensionRecoveryNotice[] = [];
   /** 已经批准、尚未提交的安装：installId → 批准绑定的包摘要、版本与权限。Approved installs not yet committed: installId → the bound digest, version and grants. */
@@ -129,10 +132,6 @@ export class ExtensionRuntime {
     string,
     { digest: string; version: string; grants: ExtensionGrants }
   >();
-  private readonly grants = new ExtensionAccessGrants();
-  private readonly replacedFiles = new ReplacedFileRegistry();
-  private readonly files = new ExtensionFileSystem(this.grants, this.replacedFiles);
-  private readonly watcher: ExtensionFileWatcher;
   private readonly floatingButtons = new ExtensionResourceTracker<{
     window: BrowserWindow;
     popup: FloatingPopup | null;
@@ -140,37 +139,56 @@ export class ExtensionRuntime {
     if (!button.window.isDestroyed()) button.window.destroy();
   });
   private readonly http: ExtensionHttpClient;
-  private readonly proxies = new Map<string, ExtensionEgressProxy>();
+  private readonly proxies = new Map<string, number>();
   private readonly sessions: ExtensionSessionFactory;
-  private readonly installer: ExtensionInstaller;
-  private readonly serverPackages: ServerExtensionPackageStore;
+  private readonly hostProcess: ExtensionHostProcess;
+  private readonly serverPackages: Pick<
+    ServerExtensionPackageStore,
+    "instanceId" | "has" | "load" | "cache" | "prune"
+  >;
+  private initialization: Promise<void> | null = null;
+  private restartCount = 0;
+  private readonly resourceWindows = new Map<string, ResourceWindow>();
+  private readonly blockedWindows = new Map<string, ResourceWindow>();
 
   public constructor(private readonly options: ExtensionRuntimeOptions) {
     const extensionsDirectory = join(options.userDataDirectory, "extensions");
     this.packagesDirectory = join(extensionsDirectory, "packages");
     this.dataDirectory = join(extensionsDirectory, "data");
-    this.serverPackages = new ServerExtensionPackageStore(
-      join(extensionsDirectory, "server-packages"),
-      options.appVersion,
+    this.hostProcess = new ExtensionHostProcess(
+      join(extensionsDirectory, "previews"),
+      (method, args, signal) => this.requestFromUtility(method, args, signal),
+      () => {
+        void this.recoverUtility().catch((error: unknown) => this.reportUtilityError(error));
+      },
     );
-    this.watcher = new ExtensionFileWatcher((event) => this.emit(event), this.replacedFiles);
+    this.serverPackages = {
+      instanceId: extensionInstanceId,
+      has: (origin, extensionId, releaseHash) =>
+        this.hostProcess.request("hasServerPackage", { origin, extensionId, releaseHash }),
+      load: (origin, extensionId, releaseHash) =>
+        this.hostProcess.request("loadServerPackage", {
+          origin,
+          release: { id: extensionId, releaseHash },
+        }),
+      cache: (origin, release, archive) =>
+        this.hostProcess.request("cacheServerPackage", { origin, release, archive }),
+      prune: (retainedReleaseHashes) =>
+        this.hostProcess.request("pruneServerPackages", {
+          retainedReleaseHashes: [...retainedReleaseHashes],
+        }),
+    };
     this.sessions = new ExtensionSessionFactory({
       sdkDirectory: options.sdkDirectory,
       protocolState: (id, releaseHash) => this.protocolState(id, releaseHash),
       grantedPermissions: (id, webContentsId) => this.grantedPermissions(id, webContentsId),
       hostPermissions: (id, webContentsId) => this.hostPermissions(id, webContentsId),
-      onRequestBlocked: (event) => this.emit(event),
+      admitRequest: (id) =>
+        this.admitResource(this.resourceWindows, id, RESOURCE_REQUESTS_PER_SECOND),
+      onRequestBlocked: (event) => this.reportBlocked(event),
       onServiceWorkerRegistered: (id, scope) => void this.serviceWorkerRegistered(id, scope),
     });
     this.http = new ExtensionHttpClient((id) => this.sessions.httpTransportFor(id));
-    this.installer = new ExtensionInstaller({
-      packagesDirectory: this.packagesDirectory,
-      dataDirectory: this.dataDirectory,
-      appVersion: options.appVersion,
-      settings: options.settings,
-      clearSessionData: (id) => this.sessions.clearData(id),
-      log: options.log,
-    });
     this.views = new ExtensionViewManager({
       getMainWindow: options.getMainWindow,
       onViewAdded: options.onViewAdded,
@@ -179,9 +197,14 @@ export class ExtensionRuntime {
       preloadPath: options.extensionPreloadPath,
       apiVersion: (id, releaseHash) => desktopApiVersion(this.validEntry(id, releaseHash).manifest),
       hostPermissions: (id, webContentsId) => this.hostPermissions(id, webContentsId),
-      emit: (event) => this.emit(event),
+      attachPage: (page, port) => this.hostProcess.attachPage(page, port),
+      emit: (event) => {
+        if (event.type === "request-blocked") this.reportBlocked(event);
+        else this.emit(event);
+      },
       onPageReplaced: (frame, pageId) => {
-        this.watcher.releasePage(frame.frameId, pageId);
+        this.hostProcess.emit("dropPage", { frameId: frame.frameId, pageId });
+        this.releasePageResources(frame.frameId, pageId);
         this.http.releasePage(frame.frameId, pageId);
         this.floatingButtons.releasePage(frame.frameId, pageId);
       },
@@ -189,21 +212,50 @@ export class ExtensionRuntime {
     this.reset = new ExtensionRuntimeReset({
       destroyAllFrames: () => this.views.destroyAll(),
       releaseAllResources: () => {
-        this.watcher.releaseAll();
         this.http.releaseAll();
-        this.grants.releaseAll();
         this.floatingButtons.releaseAll();
       },
-      closeAllProxies: () => this.closeAllProxies(),
+      closeAllProxies: () => this.releaseUtilityResources(),
       clearActivations: () => this.safeMode.clearActivations(),
       clearHost: () => this.registry.clearHost(),
     });
   }
 
   /** 启动时先恢复未完成的安装与卸载，再扫描。At startup, recover unfinished installs and uninstalls, then scan. */
-  public async initialize(): Promise<void> {
-    this.recoveryNotices = await this.installer.recover();
-    await this.serverPackages.initialize();
+  public initialize(): Promise<void> {
+    this.initialization ??= this.initializeUtility();
+    return this.initialization;
+  }
+
+  public dispose(): void {
+    this.hostProcess.dispose();
+  }
+
+  public previewPath(url: URL): string | null {
+    return this.hostProcess.previewPath(url);
+  }
+
+  public decodeText(bytes: Uint8Array, encoding?: string): Promise<DecodedText> {
+    return this.hostProcess.request("decodeText", { bytes, encoding });
+  }
+
+  public encodeText(text: string, options: EncodeTextOptions): Promise<EncodedText> {
+    return this.hostProcess.request("encodeText", { text, options });
+  }
+
+  public listTextEncodings(): Promise<TextEncodingInfo[]> {
+    return this.hostProcess.request("listTextEncodings", {});
+  }
+
+  private async initializeUtility(): Promise<void> {
+    const { userDataDirectory, appVersion, bundledExtensionsDirectory } = this.options;
+    await this.hostProcess.request("initialize", {
+      userDataDirectory,
+      appVersion,
+      bundledExtensionsDirectory,
+    });
+    this.recoveryNotices = await this.hostProcess.request("recover", {});
+    await this.hostProcess.request("initializeServerPackages", {});
     await this.refresh();
   }
 
@@ -213,10 +265,20 @@ export class ExtensionRuntime {
     const state = this.registry.attachState(hostInstanceId);
     if (state === "unchanged") return;
     if (state === "reset-required") await this.reset.run();
+    await this.initialize();
+    const window = this.options.getMainWindow();
+    if (!window || window.isDestroyed()) throw new Error("The main window is unavailable.");
     this.registry.setHost(hostInstanceId);
+    await this.hostProcess.attachWorkbench(window.webContents, hostInstanceId);
+  }
+
+  public resume(): void {
+    this.restartCount = 0;
+    this.safeMode.resume();
   }
 
   public async listExtensions(): Promise<InstalledExtension[]> {
+    await this.initialize();
     await this.refresh();
     return [...this.catalog.values()].map((entry) =>
       toInstalledExtension(entry, this.extensionSettings[entry.instanceId ?? entry.id]),
@@ -350,8 +412,12 @@ export class ExtensionRuntime {
     if (result.canceled || result.filePaths.length === 0) return { canceled: true };
     const prepared =
       source === "directory"
-        ? await this.installer.prepareFromDirectory(result.filePaths[0])
-        : await this.installer.prepareFromArchive(result.filePaths[0]);
+        ? await this.hostProcess.request<
+            Awaited<ReturnType<ExtensionInstaller["prepareFromDirectory"]>>
+          >("prepareFromDirectory", { source: result.filePaths[0] })
+        : await this.hostProcess.request<
+            Awaited<ReturnType<ExtensionInstaller["prepareFromArchive"]>>
+          >("prepareFromArchive", { file: result.filePaths[0] });
     // 只有内置副本时，确认弹窗显示内置 extension 的版本。With only a bundled copy, the confirmation shows the bundled version.
     const bundled = prepared.manifest ? this.catalog.get(prepared.manifest.id) : undefined;
     const installedVersion =
@@ -367,17 +433,19 @@ export class ExtensionRuntime {
    */
   public async approveInstall(installId: string): Promise<boolean> {
     this.installApprovals.delete(installId);
-    const { directory, entry } = await this.installer.inspect(installId);
+    const { directory, entry } = await this.hostProcess.request<
+      Awaited<ReturnType<ExtensionInstaller["inspect"]>>
+    >("inspect", { installId });
     if (entry.errors.length > 0 || !entry.manifest) {
       throw new Error("An install with errors cannot be approved.");
     }
     const manifest = entry.manifest;
-    const digest = await packageDigest(directory);
+    const digest = await this.packageDigest(directory);
     const answer = await this.options.confirmations.request(
       permissionApprovalView("install", manifest, await this.installedVersion(manifest.id)),
       {
         owner: this.options.getMainWindow()?.webContents,
-        verify: async () => (await packageDigest(directory)) === digest,
+        verify: async () => (await this.packageDigest(directory)) === digest,
       },
     );
     if (answer !== true) return false;
@@ -393,18 +461,7 @@ export class ExtensionRuntime {
     const approval = this.installApprovals.get(installId);
     if (!approval) throw new Error("The install has not been approved.");
     this.installApprovals.delete(installId);
-    const entry = await this.installer.commit(installId, async (directory, staged) => {
-      const grants = declaredGrants(staged.manifest!);
-      if (
-        staged.manifest!.version !== approval.version ||
-        !sameMembers(grants.permissions, approval.grants.permissions) ||
-        !sameMembers(grants.hostPermissions, approval.grants.hostPermissions) ||
-        (await packageDigest(directory)) !== approval.digest
-      ) {
-        throw new Error("The extension package changed after it was approved.");
-      }
-    });
-    await themeStyleCompiler.invalidate(entry.directory);
+    const entry = await this.hostProcess.request<CatalogEntry>("commit", { installId, approval });
     await this.refresh();
     return toInstalledExtension(
       this.catalog.get(entry.id) ?? { ...entry, source: "user" },
@@ -414,7 +471,7 @@ export class ExtensionRuntime {
 
   public cancelInstall(installId: string): Promise<void> {
     this.installApprovals.delete(installId);
-    return this.installer.cancel(installId);
+    return this.hostProcess.request("cancel", { installId });
   }
 
   public async uninstall(extensionId: string, deleteData: boolean): Promise<void> {
@@ -423,52 +480,17 @@ export class ExtensionRuntime {
     if (entry.source === "server") {
       throw new Error("Server-managed extensions are removed by the Server administrator.");
     }
-    this.releaseExtension(extensionId);
-    await themeStyleCompiler.invalidate(entry.directory);
-    if (entry.source === "bundled") await this.installer.removeBundled(extensionId, deleteData);
-    else await this.installer.uninstall(extensionId, deleteData);
+    await this.releaseExtension(extensionId);
+    await this.hostProcess.request(entry.source === "bundled" ? "removeBundled" : "uninstall", {
+      extensionId,
+      deleteData,
+    });
     await this.refresh();
   }
 
   /** 显式 reload：重新读取全部依赖后再校验。An explicit reload: re-reads every dependency before validating. */
-  public async reloadExtension(extensionId: string): Promise<void> {
-    const entry = this.catalog.get(extensionId);
-    if (entry) await themeStyleCompiler.invalidate(entry.directory);
+  public async reloadExtension(): Promise<void> {
     await this.refresh();
-  }
-
-  /**
-   * 当前选中的 CSS 主题的完整样式文本：主题必须仍然启用、校验通过，且内容标识与描述一致。
-   * The complete style text of the selected CSS theme: the theme must still be enabled and valid, and its content id
-   * must match the descriptor.
-   */
-  public async getThemeStyle(request: ThemeStyleRequest): Promise<ThemeStyleText> {
-    const separator = request.themeId.indexOf(":");
-    const extensionId = request.themeId.slice(0, separator);
-    const localId = request.themeId.slice(separator + 1);
-    const entry = separator > 0 ? this.catalog.get(extensionId) : undefined;
-    if (
-      !entry?.manifest ||
-      entry.validation !== "valid" ||
-      !this.extensionSettings[extensionId]?.enabled
-    ) {
-      throw new Error(`Theme ${request.themeId} is not available.`);
-    }
-    const theme = entry.themes.find((item) => item.id === localId);
-    const contribution = entry.manifest.contributes?.themes?.find((item) => item.id === localId);
-    if (theme?.format !== "css" || !contribution) {
-      throw new Error(`Theme ${request.themeId} is not a CSS theme.`);
-    }
-    const changed = () =>
-      new Error(`Theme ${request.themeId} changed after the extension list was read.`);
-    if (theme.styleId !== request.styleId) throw changed();
-    const style = await themeStyleCompiler.compile(entry.directory, contribution.path);
-    if (style.styleId !== request.styleId) throw changed();
-    await themeStyleCompiler.pin(entry.directory, contribution.path);
-    this.pinnedThemeRelease = entry.releaseHash
-      ? { themeId: request.themeId, releaseHash: entry.releaseHash }
-      : null;
-    return { styleId: style.styleId, cssText: style.cssText };
   }
 
   /**
@@ -480,17 +502,16 @@ export class ExtensionRuntime {
   public async setEnabled(extensionId: string, enabled: boolean): Promise<boolean> {
     if (!enabled) {
       this.registry.revokeGrants(extensionId);
-      this.grants.release(extensionId);
       this.http.releaseExtension(extensionId);
-      this.watcher.releaseExtension(extensionId);
       this.floatingButtons.releaseExtension(extensionId);
+      await this.hostProcess.request("extensionReleaseExtension", { extensionId });
       await this.options.settings.setExtensionEnabled(extensionId, false);
       await this.reloadSettings();
       return false;
     }
     const entry = this.validEntry(extensionId);
     const declared = declaredGrants(entry.manifest);
-    const digest = await packageDigest(entry.directory);
+    const digest = await this.packageDigest(entry.directory);
     const answer = await this.options.confirmations.request(
       permissionApprovalView("enable", entry.manifest, null),
       {
@@ -504,7 +525,7 @@ export class ExtensionRuntime {
             current.manifest.version === entry.manifest.version &&
             sameMembers(grants.permissions, declared.permissions) &&
             sameMembers(grants.hostPermissions, declared.hostPermissions) &&
-            (await packageDigest(entry.directory)) === digest
+            (await this.packageDigest(entry.directory)) === digest
           );
         },
       },
@@ -527,14 +548,12 @@ export class ExtensionRuntime {
     const storageDirectory = join(this.dataDirectory, extensionId);
     await mkdir(storageDirectory, { recursive: true, mode: 0o700 });
     await chmod(storageDirectory, 0o700);
-    await this.proxies.get(extensionId)?.close();
-    const proxy = new ExtensionEgressProxy({
-      getPermissions: () => this.hostPermissions(extensionId),
-      resolveUpstream: (url) => session.defaultSession.resolveProxy(url),
-      onBlocked: (event) => this.emit({ type: "request-blocked", extensionId, ...event }),
+    const port = await this.hostProcess.request<number>("extensionProxyStart", {
+      extensionId,
+      permissions: this.hostPermissions(extensionId),
     });
-    this.proxies.set(extensionId, proxy);
-    await this.sessions.setProxy(extensionId, await proxy.start());
+    this.proxies.set(extensionId, port);
+    await this.sessions.setProxy(extensionId, port);
     return { storageDirectory };
   }
 
@@ -553,19 +572,20 @@ export class ExtensionRuntime {
     await this.reloadSettings();
   }
 
-  public releaseFrameResources(hostInstanceId: string, extensionId: string, frameId: string): void {
+  public async releaseFrameResources(
+    hostInstanceId: string,
+    extensionId: string,
+    frameId: string,
+  ): Promise<void> {
     this.registry.assertHost(hostInstanceId);
-    this.watcher.releaseFrame(extensionId, frameId);
     this.http.releaseFrame(extensionId, frameId);
     this.floatingButtons.releaseFrame(extensionId, frameId);
+    await this.hostProcess.request("extensionReleaseFrame", { extensionId, frameId });
   }
 
   public async releaseResources(hostInstanceId: string, extensionId: string): Promise<void> {
     this.registry.assertHost(hostInstanceId);
-    this.releaseExtension(extensionId);
-    const proxy = this.proxies.get(extensionId);
-    this.proxies.delete(extensionId);
-    await proxy?.close();
+    await this.releaseExtension(extensionId);
     await this.pruneServerPackages();
   }
 
@@ -600,6 +620,15 @@ export class ExtensionRuntime {
 
   public createFrame(hostInstanceId: string, request: CreateExtensionFrameRequest): void {
     this.registry.assertHost(hostInstanceId);
+    if (
+      this.registry.all().length >= 128 ||
+      this.registry.framesOf(request.instanceId).length >= 32
+    ) {
+      throw new ExtensionOperationError(
+        "ERR_EXTENSION_BUSY",
+        "The extension view limit was reached.",
+      );
+    }
     const entry = this.validEntry(request.instanceId, request.releaseHash);
     if (entry.id !== request.extensionId)
       throw new Error("The frame extension identity is invalid.");
@@ -694,7 +723,9 @@ export class ExtensionRuntime {
     this.registry.assertHost(hostInstanceId);
     const frame = this.registry.get(frameId);
     if (frame) this.floatingButtons.releaseFrame(frame.instanceId, frameId);
+    this.hostProcess.emit("dropPage", { frameId });
     this.views.destroy(frameId);
+    if (frame) await this.updateProxyPermissions(frame.instanceId);
     await this.pruneServerPackages();
   }
 
@@ -717,42 +748,46 @@ export class ExtensionRuntime {
   }
 
   /** 某个 frame 当前持有的监听与 HTTP 请求数量。Watchers and HTTP requests a frame currently holds. */
-  public frameResources(
+  public async frameResources(
     frameId: string,
     pageId?: string,
-  ): { watchers: number; httpRequests: number } {
+  ): Promise<{ watchers: number; httpRequests: number }> {
     const owned = (owner: { frameId: string; pageId: string }) =>
       owner.frameId === frameId && (pageId === undefined || owner.pageId === pageId);
-    return { watchers: this.watcher.count(owned), httpRequests: this.http.count(owned) };
+    const { watchers } = await this.hostProcess.request<{ watchers: number }>(
+      "extensionFrameResources",
+      { frameId, pageId },
+    );
+    return { watchers, httpRequests: this.http.count(owned) };
   }
 
   /** 正在运行的出站代理端口。Ports of the running egress proxies. */
   public egressProxyPorts(): number[] {
-    return [...this.proxies.values()].map((proxy) => proxy.port);
+    return [...this.proxies.values()];
   }
 
   /* ---------- 能力通道 Capability channels ---------- */
 
   public fileSystem<R extends ExtensionFileSystemRequest>(caller: ExtensionCaller, request: R) {
-    return this.files.execute(this.accessContext(caller), request);
+    return this.hostProcess.request<ExtensionFileSystemResult[R["operation"]]>(
+      "extensionFileSystem",
+      { context: this.accessContext(caller), request },
+    );
   }
 
   public async watch(caller: ExtensionCaller, request: ExtensionWatchRequest): Promise<null> {
     const context = this.accessContext(caller);
-    await this.files.withReadAccess(context, request.uri, (path) =>
-      this.watcher.add(
-        { extensionId: caller.instanceId, frameId: caller.frameId, pageId: caller.pageId },
-        request.watchId,
-        path,
-        request.recursive,
-      ),
-    );
+    await this.hostProcess.request("extensionWatch", {
+      context,
+      owner: { extensionId: caller.instanceId, frameId: caller.frameId, pageId: caller.pageId },
+      request,
+    });
     return null;
   }
 
-  public unwatch(caller: ExtensionCaller, watchId: string): null {
+  public async unwatch(caller: ExtensionCaller, watchId: string): Promise<null> {
     this.checkCaller(caller);
-    this.watcher.remove(caller.instanceId, watchId);
+    await this.hostProcess.request("extensionUnwatch", { extensionId: caller.instanceId, watchId });
     return null;
   }
 
@@ -887,7 +922,11 @@ export class ExtensionRuntime {
       : await dialog.showOpenDialog(dialogOptions);
     if (result.canceled) return [];
     this.checkCaller(caller);
-    for (const path of result.filePaths) await this.grants.grantRead(caller.instanceId, path);
+    for (const path of result.filePaths)
+      await this.hostProcess.request("extensionGrantRead", {
+        extensionId: caller.instanceId,
+        path,
+      });
     return result.filePaths.map((path) => pathToFileURL(path).toString());
   }
 
@@ -907,14 +946,18 @@ export class ExtensionRuntime {
       : await dialog.showSaveDialog(dialogOptions);
     if (result.canceled || !result.filePath) return null;
     this.checkCaller(caller);
-    await this.grants.grantWrite(caller.instanceId, result.filePath);
+    await this.hostProcess.request("extensionGrantWrite", {
+      extensionId: caller.instanceId,
+      path: result.filePath,
+    });
     return pathToFileURL(result.filePath).toString();
   }
 
   public async reveal(caller: ExtensionCaller, uri: string): Promise<null> {
-    await this.files.withReadAccess(this.accessContext(caller), uri, async (path) =>
-      shell.showItemInFolder(path),
-    );
+    await this.hostProcess.request("extensionRevealPath", {
+      context: this.accessContext(caller),
+      uri,
+    });
     return null;
   }
 
@@ -953,6 +996,160 @@ export class ExtensionRuntime {
       grantedPermissions: grants.permissions,
       storageDirectory: join(this.dataDirectory, caller.instanceId),
     };
+  }
+
+  private requestFromUtility(method: string, args: unknown, signal: AbortSignal): unknown {
+    signal.throwIfAborted();
+    switch (method) {
+      case "extensionFileContext": {
+        const [caller] = args as [ExtensionCaller];
+        return this.accessContext(caller);
+      }
+      case "extensionFileSystem": {
+        const [caller, request] = args as [ExtensionCaller, ExtensionFileSystemRequest];
+        return toExtensionIpcResult(() => this.fileSystem(caller, request));
+      }
+      case "extensionWatch": {
+        const [caller, request] = args as [ExtensionCaller, ExtensionWatchRequest];
+        return toExtensionIpcResult(() => this.watch(caller, request));
+      }
+      case "extensionUnwatch": {
+        const [caller, watchId] = args as [ExtensionCaller, string];
+        return toExtensionIpcResult(() => this.unwatch(caller, watchId));
+      }
+      case "showExtensionOpenDialog": {
+        const [caller, options] = args as [ExtensionCaller, ExtensionOpenDialogOptions];
+        return toExtensionIpcResult(() => this.showOpenDialog(caller, options));
+      }
+      case "showExtensionSaveDialog": {
+        const [caller, options] = args as [ExtensionCaller, ExtensionSaveDialogOptions];
+        return toExtensionIpcResult(() => this.showSaveDialog(caller, options));
+      }
+      case "revealExtensionPath": {
+        const [caller, uri] = args as [ExtensionCaller, string];
+        return toExtensionIpcResult(() => this.reveal(caller, uri));
+      }
+      case "extensionRevealPath":
+        shell.showItemInFolder((args as { path: string }).path);
+        return null;
+      case "extensionHttpRequest": {
+        const [caller, request] = args as [ExtensionCaller, ExtensionHttpRequest];
+        return toExtensionIpcResult(() => this.httpRequest(caller, request));
+      }
+      case "extensionHttpToFile": {
+        const [caller, request, ticket, hasUpload] = args as [
+          ExtensionCaller,
+          Omit<ExtensionHttpRequest, "body">,
+          string,
+          boolean,
+        ];
+        const grants = this.checkCaller(caller);
+        const { upload, response } = this.hostProcess.httpTransferPaths(ticket);
+        const cancel = () => this.cancelHttpRequest(request.requestId);
+        signal.addEventListener("abort", cancel, { once: true });
+        return this.http
+          .transfer(
+            { extensionId: caller.instanceId, frameId: caller.frameId, pageId: caller.pageId },
+            parseHostPermissions(grants.hostPermissions),
+            { ...request, body: hasUpload ? () => createReadStream(upload) : undefined },
+            response,
+          )
+          .finally(() => signal.removeEventListener("abort", cancel));
+      }
+      case "cancelExtensionHttpRequest":
+        return this.cancelHttpRequest((args as [string])[0]);
+      case "createExtensionFloatingButton": {
+        const [caller, options] = args as [ExtensionCaller, unknown];
+        return toExtensionIpcResult(() => this.createFloatingButton(caller, options));
+      }
+      case "disposeExtensionFloatingButton": {
+        const [caller, id] = args as [ExtensionCaller, number];
+        return toExtensionIpcResult(async () => this.disposeFloatingButton(caller, id));
+      }
+      case "closeExtensionFloatingPopup": {
+        const [caller] = args as [ExtensionCaller];
+        return toExtensionIpcResult(async () => this.closeFloatingPopup(caller));
+      }
+      case "terminateExtensionFrameProcess": {
+        const [hostInstanceId, frameId, pageId] = args as [string, string, string];
+        if (
+          this.registry.isCurrentHost(hostInstanceId) &&
+          this.registry.get(frameId)?.pageId === pageId
+        )
+          this.views.terminateProcess(frameId);
+        return null;
+      }
+      case "openExternal":
+        return shell.openExternal((args as [string])[0]);
+      case "resolveExtensionProxy":
+        return session.defaultSession.resolveProxy((args as { url: string }).url);
+      case "extensionNetworkEvent":
+        this.reportBlocked({
+          type: "request-blocked",
+          ...(args as Omit<Extract<ExtensionEvent, { type: "request-blocked" }>, "type">),
+        });
+        return null;
+      case "extensionFileEvent":
+        this.emit(args as ExtensionEvent);
+        return null;
+      case "clearExtensionSessionData":
+        return this.sessions.clearData((args as { extensionId: string }).extensionId);
+      case "extensionServiceLog":
+        this.options.log((args as { message: string }).message);
+        return null;
+      case "extensionInstallerSetting": {
+        const request = args as {
+          method: "applyInstalledExtension" | "removeExtension" | "removeBundledExtension";
+          args: { extensionId: string; declared: ExtensionGrants };
+        };
+        const { extensionId, declared } = request.args;
+        if (request.method === "applyInstalledExtension")
+          return this.options.settings.applyInstalledExtension(extensionId, declared);
+        if (request.method === "removeBundledExtension")
+          return this.options.settings.removeBundledExtension(extensionId);
+        return this.options.settings.removeExtension(extensionId);
+      }
+      default:
+        throw new ExtensionOperationError(
+          "ERR_UNKNOWN_METHOD",
+          `Unknown extension native method: ${method}`,
+        );
+    }
+  }
+
+  private async recoverUtility(): Promise<void> {
+    const hostInstanceId = this.registry.hostInstanceId;
+    const retry = this.restartCount++ === 0;
+    this.initialization = null;
+    this.installApprovals.clear();
+    if (!retry) this.safeMode.enterManual();
+    this.emit({ type: "extension-host-exited", extensionId: "", restarting: retry });
+    await this.reset.run();
+    if (hostInstanceId && retry) {
+      await this.attachHost(hostInstanceId);
+      this.emit({ type: "extension-host-restarted", extensionId: "" });
+    }
+  }
+
+  private reportUtilityError(error: unknown): void {
+    this.options.log(`Extension host: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  private reportBlocked(event: Extract<ExtensionEvent, { type: "request-blocked" }>): void {
+    if (this.admitResource(this.blockedWindows, event.extensionId, BLOCKED_REPORTS_PER_SECOND))
+      this.emit({ ...event, url: event.url.slice(0, 2048) });
+  }
+
+  private admitResource(windows: Map<string, ResourceWindow>, id: string, limit: number): boolean {
+    const now = performance.now();
+    const current = windows.get(id);
+    if (!current || now - current.start >= 1000) {
+      windows.set(id, { start: now, count: 1 });
+      return true;
+    }
+    if (current.count >= limit) return false;
+    current.count++;
+    return true;
   }
 
   private validEntry(
@@ -1027,28 +1224,50 @@ export class ExtensionRuntime {
     ]);
   }
 
-  private releaseExtension(extensionId: string): void {
+  private async releaseExtension(extensionId: string): Promise<void> {
     this.http.releaseExtension(extensionId);
-    this.watcher.releaseExtension(extensionId);
-    this.grants.release(extensionId);
     this.floatingButtons.releaseExtension(extensionId);
     this.views.destroyExtension(extensionId);
+    this.resourceWindows.delete(extensionId);
+    this.blockedWindows.delete(extensionId);
+    await this.hostProcess.request("extensionReleaseExtension", { extensionId });
+    if (this.proxies.delete(extensionId)) {
+      await this.hostProcess.request("extensionProxyClose", { extensionId });
+    }
   }
 
-  private async closeAllProxies(): Promise<void> {
-    const proxies = [...this.proxies.values()];
+  private async releaseUtilityResources(): Promise<void> {
+    this.hostProcess.emit("dropWorkbench", null);
     this.proxies.clear();
-    await Promise.all(proxies.map((proxy) => proxy.close()));
+    this.resourceWindows.clear();
+    this.blockedWindows.clear();
+    if (this.hostProcess.active) await this.hostProcess.request("extensionReleaseAll", {});
+  }
+
+  private releasePageResources(frameId: string, pageId: string): void {
+    if (this.hostProcess.active) {
+      void this.hostProcess
+        .request("extensionReleasePage", { frameId, pageId })
+        .catch((error: unknown) => this.reportUtilityError(error));
+    }
+  }
+
+  private updateProxyPermissions(extensionId: string): Promise<unknown> {
+    if (!this.proxies.has(extensionId)) return Promise.resolve();
+    return this.hostProcess.request("extensionProxyPermissions", {
+      extensionId,
+      permissions: this.hostPermissions(extensionId),
+    });
+  }
+
+  private packageDigest(directory: string): Promise<string> {
+    return this.hostProcess.request("packageDigest", { directory });
   }
 
   private async refresh(): Promise<void> {
     const [bundled, user, settings] = await Promise.all([
-      scanExtensionDirectory(
-        this.options.bundledExtensionsDirectory,
-        this.options.appVersion,
-        "bundled",
-      ),
-      scanExtensionDirectory(this.packagesDirectory, this.options.appVersion, "user"),
+      this.scanDirectory(this.options.bundledExtensionsDirectory, "bundled"),
+      this.scanDirectory(this.packagesDirectory, "user"),
       this.options.settings.load(),
     ]);
     const entries = mergeExtensionCatalogs(bundled, user, settings.removedBundledExtensions, [
@@ -1074,11 +1293,35 @@ export class ExtensionRuntime {
     await this.reloadSettings();
   }
 
+  private async scanDirectory(
+    directory: string,
+    source: "bundled" | "user",
+  ): Promise<SourcedCatalogEntry[]> {
+    const { scanId, count } = await this.hostProcess.request<{ scanId: string; count: number }>(
+      "beginExtensionScan",
+      { directory, source, appVersion: this.options.appVersion },
+    );
+    try {
+      const entries: SourcedCatalogEntry[] = [];
+      for (let index = 0; index < count; index++) {
+        const entry = await this.hostProcess.request<SourcedCatalogEntry | null>(
+          "readExtensionScanEntry",
+          { scanId, index },
+        );
+        if (!entry) throw new Error("The extension catalog scan expired.");
+        entries.push(entry);
+      }
+      return entries;
+    } finally {
+      if (this.hostProcess.active)
+        await this.hostProcess.request("releaseExtensionScan", { scanId });
+    }
+  }
+
   private async reloadSettings(): Promise<void> {
     const settings = await this.options.settings.load();
     this.extensionSettings = settings.extensions;
-    if (this.pinnedThemeRelease?.themeId !== settings.appearance.theme)
-      this.pinnedThemeRelease = null;
+    await Promise.all([...this.proxies.keys()].map((id) => this.updateProxyPermissions(id)));
     await this.options.onSettingsChanged();
   }
 
@@ -1101,10 +1344,8 @@ export class ExtensionRuntime {
         retainedHashes.add(frame.releaseHash);
       }
     }
-    if (this.pinnedThemeRelease) retainedHashes.add(this.pinnedThemeRelease.releaseHash);
-    for (const [key, entry] of this.serverReleases) {
-      if (!retainedKeys.has(key) && entry.releaseHash !== this.pinnedThemeRelease?.releaseHash)
-        this.serverReleases.delete(key);
+    for (const key of this.serverReleases.keys()) {
+      if (!retainedKeys.has(key)) this.serverReleases.delete(key);
     }
     await this.serverPackages.prune(retainedHashes);
   }

@@ -100,25 +100,13 @@ export interface ExtensionFileViewerContribution {
 }
 
 /**
- * 主题：Appearance 页面的 Theme 下拉框列出启用且合法的 extension 提供的主题。
- * A theme; the Theme select on the Appearance page lists the themes of enabled, valid extensions.
+ * JSON 主题：Appearance 页面的 Theme 下拉框列出启用且合法的 extension 提供的主题。旧 manifest 中的 CSS 路径会提示迁移到 JSON。
+ * A JSON theme; the Theme select lists themes of enabled, valid extensions. Old CSS paths in manifests show a JSON migration notice.
  */
 export interface ExtensionThemeContribution {
   id: string;
   title: string;
-  /**
-   * 包内的 JSON 或 CSS 文件。JSON 文件为 `{ common?, light?, dark? }`，每项是主题变量名 → 值，`light`、`dark` 中的同名变量
-   * 覆盖 `common`。CSS 文件是标准 CSS，可以定义任意自定义变量、组件样式与布局，用 `:root:not(.dark)`、`:root.dark` 区分
-   * 深浅色，可以 `@import` 包内 CSS，并引用包内图片（PNG、JPEG、GIF、WebP、AVIF、SVG、ICO）与字体（WOFF、WOFF2、TTF、
-   * OTF）或 data URL；外部资源不合法。单个 CSS 文件最多 1 MiB，单个资源最多 4 MiB，输入合计最多 8 MiB，处理后的文本最多
-   * 16 MiB。
-   * A package JSON or CSS file. JSON files are `{ common?, light?, dark? }`, each mapping theme variable names to
-   * values; `light` and `dark` override `common`. CSS files are standard CSS that may define any custom variables,
-   * component styles and layout, tell modes apart with `:root:not(.dark)` and `:root.dark`, `@import` package CSS, and
-   * refer to package images (PNG, JPEG, GIF, WebP, AVIF, SVG, ICO), fonts (WOFF, WOFF2, TTF, OTF) or data URLs; external
-   * resources are invalid. One CSS file is at most 1 MiB, one resource at most 4 MiB, the inputs at most 8 MiB in
-   * total, and the processed text at most 16 MiB.
-   */
+  /** 包内的 JSON 主题文件，格式为 `{ common?, light?, dark? }`。JSON theme file in the package, using `{ common?, light?, dark? }`. */
   path: string;
 }
 
@@ -218,10 +206,8 @@ export interface ExtensionErrorData {
 
 export interface ThemeInfo {
   /**
-   * 宿主当前主题的 id：Default 为 `"default"`，extension 提供的主题为 `"{extensionId}:{themeId}"`。extension 可以按 id
-   * 为不同的主题使用自己的样式。
-   * The id of the host's current theme: `"default"` for Default, `"{extensionId}:{themeId}"` for a theme an extension
-   * provides. An extension can use its own styles for particular themes by id.
+   * 宿主当前主题的 id：Default 为 `"default"`，extension 提供的主题为 `"{extensionId}:{themeId}"`。
+   * The id of the host's current theme: `"default"` for Default, `"{extensionId}:{themeId}"` for a theme an extension provides.
    */
   id: string;
   /**
@@ -232,13 +218,9 @@ export interface ThemeInfo {
   title: string;
   kind: "light" | "dark";
   /**
-   * 宿主当前主题的变量，值为计算后的字符串，引用其他变量的值已经替换。使用这些变量是可选的：需要与宿主一致的 extension 调用
-   * `theme.apply()`，然后在样式中使用 `var(--background)`、`var(--primary)`、`var(--radius)`、`var(--font-sans)` 等；不调用的
-   * extension 不受主题影响，宿主不向 extension 页面注入任何样式。
-   * The variables of the host's current theme as computed strings, with references to other variables substituted.
-   * Using them is optional: an extension that wants to match the host calls `theme.apply()` and then uses
-   * `var(--background)`, `var(--primary)`, `var(--radius)`, `var(--font-sans)` and so on in its styles; an extension
-   * that does not call it is not affected by themes, and the host injects no styles into extension pages.
+   * 宿主当前主题的变量，值为计算后的字符串，引用其他变量的值已经替换。extension 可调用 `theme.apply()` 将变量写入页面根元素。
+   * The host theme's variables as computed strings, with references to other variables substituted. An extension can
+   * call `theme.apply()` to write these variables to its page root.
    *
    * - 界面颜色 Interface colors：`--background`、`--foreground`、`--card`、`--card-foreground`、`--popover`、
    *   `--popover-foreground`、`--primary`、`--primary-foreground`、`--secondary`、`--secondary-foreground`、`--muted`、
@@ -265,22 +247,9 @@ export interface ThemeInfo {
    *   Workspace, and each extension decides whether its own pages use it.
    * - 字号 Font size：`--agw-font-size-base`，为计算后的 px 值。The computed px value.
    *
-   * CSS 主题下，这里仍是宿主页面中这些公共变量的计算值；`theme.apply()` 之后，extension 页面中的值由默认变量样式表与主题 CSS
-   * 在自己的 document 中计算。
-   * Under a CSS theme these are still the computed values of the public variables in the host page; after
-   * `theme.apply()`, the extension page computes its own values from the default variable stylesheet and the theme CSS.
    */
   tokens: Record<string, string>;
-  /**
-   * CSS 主题的完整样式文本：读取主题 CSS 入口、展开包内 `@import` 并内嵌图片与字体后的结果。JSON 主题与 Default 没有这个字段。
-   * `theme.apply()` 把它放进 extension 自己的 document；主题可以用 `:root[data-agw-document="extension"]`、
-   * `:root[data-agw-extension="<extensionId>"]` 限定作用于 extension 页面的规则，用 `:root.dark`、`:root:not(.dark)`
-   * 区分深浅色。
-   * The complete style text of a CSS theme: the theme CSS entry with package `@import` rules expanded and images and
-   * fonts inlined. JSON themes and Default have no such field. `theme.apply()` puts it into the extension's own
-   * document; themes can scope rules for extension pages with `:root[data-agw-document="extension"]` and
-   * `:root[data-agw-extension="<extensionId>"]`, and tell modes apart with `:root.dark` and `:root:not(.dark)`.
-   */
+  /** @deprecated 旧版 CSS 主题字段。Legacy CSS theme field. */
   cssText?: string;
 }
 
@@ -356,27 +325,17 @@ export interface ExtensionApi {
   };
 
   readonly theme: {
-    /** 当前主题的完整状态，CSS 主题包含 `cssText`。The complete current theme; CSS themes include `cssText`. */
+    /** 当前主题的完整状态。The complete current theme. */
     get(): ThemeInfo;
     /** 主题变化时收到完整状态。Receives the complete theme when it changes. */
     onDidChange(listener: (theme: ThemeInfo) => void): Disposable;
     /**
-     * 在当前 document 中应用主题并保持同步：设置 dark class，加入 `/__agw/typography.css`，在根元素上设置
-     * `data-agw-document="extension"` 与 `data-agw-extension`。JSON 主题与 Default 把变量写到根元素的 inline style；CSS
-     * 主题使用 constructed stylesheet，默认变量样式表（`/__agw/theme-defaults.css`）位于主题样式表之前，二者排在页面的
-     * `<style>`、`<link>` 之后并保留其他代码的 adopted stylesheet，只有 `--agw-font-size-base` 写为 inline 属性。元素加上
-     * `agw-prose` 与 `data-density="document"` 或 `"compact"` 即使用排版规范；extension frame 中 `compact` 的字号为
-     * base × 0.875，`document` 密度使用页面设置的 `--agw-font-size-document`，默认值为 base 字号。返回的 `Disposable` 只停止
-     * 同步，当前外观保留。
-     * Applies the theme to this document and keeps it in sync: sets the dark class, links `/__agw/typography.css` and
-     * sets `data-agw-document="extension"` and `data-agw-extension` on the root element. JSON themes and Default write
-     * variables to the root's inline style; CSS themes use constructed stylesheets, with the default variable
-     * stylesheet (`/__agw/theme-defaults.css`) before the theme stylesheet, both after the page's `<style>` and
-     * `<link>` sheets and keeping adopted stylesheets of other code, and only `--agw-font-size-base` is written as an
-     * inline property. Elements with `agw-prose` and `data-density="document"` or `"compact"` use the typography; in
-     * extension frames `compact` uses base × 0.875, and the `document` density uses `--agw-font-size-document` set by
-     * the page, which defaults to the base size. The returned `Disposable` only stops syncing; the current appearance
-     * stays.
+     * 在当前 document 中应用主题并保持同步：加入 `/__agw/typography.css`，设置 document 标记、主题变量、深浅色 class 与 `color-scheme`。
+     * 元素加上 `agw-prose` 与 `data-density="document"` 或 `"compact"` 即使用排版规范。返回的 `Disposable` 停止同步，当前外观保留。
+     * Applies the theme to this document and keeps it in sync: links `/__agw/typography.css`, sets document markers,
+     * theme variables, the light or dark class, and `color-scheme`. Elements with `agw-prose` and
+     * `data-density="document"` or `"compact"` use the typography. The returned `Disposable` stops syncing while the
+     * current appearance stays.
      */
     apply(): Disposable;
   };
@@ -1001,16 +960,15 @@ export interface ExtensionWelcome {
   };
   manifest: ExtensionManifest;
   context: HostContext;
-  /** 完整的主题快照，CSS 主题包含 `cssText`。The complete theme snapshot; CSS themes include `cssText`. */
+  /** 完整的主题快照。The complete theme snapshot. */
   theme: ThemeInfo;
-  /** CSS 主题样式文本的标识；JSON 主题与 Default 为 null。The CSS theme style text id; null for JSON themes and Default. */
-  themeStyleId: string | null;
+  /** 旧版 Desktop 发送的样式标识；新版 Desktop 不发送此字段。Legacy style id sent by older Desktop builds; newer builds omit it. */
+  themeStyleId?: string | null;
 }
 
 /**
- * `theme.changed` 的样式操作：`unchanged` 沿用这个连接已经收到的文本，`replace` 携带新的完整文本，`clear` 删除已有 CSS。
- * The style operation of `theme.changed`: `unchanged` keeps the text this connection already received, `replace`
- * carries the new complete text, and `clear` removes the existing CSS.
+ * 旧版 Desktop 的 `theme.changed` 样式字段。SDK 保留该类型以读取已有 v1 消息，不会应用其中的 CSS。
+ * The legacy style field in `theme.changed`. The SDK keeps this type for existing v1 messages and does not apply its CSS.
  */
 export type ThemeStyleUpdate =
   | { operation: "unchanged"; styleId: string | null }
@@ -1019,6 +977,7 @@ export type ThemeStyleUpdate =
 
 /** `theme.changed` 事件的数据。Data of the `theme.changed` event. */
 export interface ThemeChangedNotification {
-  theme: Omit<ThemeInfo, "cssText">;
-  style: ThemeStyleUpdate;
+  theme: ThemeInfo;
+  /** 旧版 Desktop 可发送的样式字段。Style field sent by older Desktop builds. */
+  style?: ThemeStyleUpdate;
 }

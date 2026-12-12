@@ -9,6 +9,7 @@ import {
   parseLinkDefinition,
   type LinkDefinition,
 } from "../markdown/markdown-syntax";
+import { editsTextOutside } from "./changed-ranges";
 
 // 文档中的链接定义与脚注定义（设计 5.4 第 4、5 步）。规范化在载入与内容对比时使用它们；编辑时由插件保持：
 // 链接的显示地址取自当前的定义，没有定义的脚注引用改为文字。
@@ -72,7 +73,8 @@ export function documentDefinitions(doc: ProseMirrorNode): MarkdownDefinitions {
       blocks.push({ kind: String(node.attrs.kind), text: node.textContent });
       return false;
     }
-    return !node.isTextblock && !node.isAtom;
+    // 表格单元格只包含 paragraph。Table cells contain only paragraphs.
+    return node.type.name !== "table" && !node.isTextblock && !node.isAtom;
   });
   return definitionsFrom(blocks);
 }
@@ -165,7 +167,7 @@ export const MarkdownDefinitionsExtension = Extension.create({
         state: {
           init: (_config, state) => documentDefinitions(state.doc),
           apply: (tr, value, _oldState, newState) => {
-            if (!tr.docChanged) return value;
+            if (!tr.docChanged || editsTextOutside(tr, "rawBlock")) return value;
             const next = documentDefinitions(newState.doc);
             return definitionsEqual(next, value) ? value : next;
           },

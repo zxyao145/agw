@@ -34,7 +34,11 @@ import type {
   UninstallRequest,
   UninstallResult,
 } from "../shared/contracts";
-import { buildApplicationMenuTemplate, workspaceMenuAction } from "./app-menu";
+import {
+  buildApplicationMenuTemplate,
+  sendWorkspaceCommand,
+  workspaceMenuAction,
+} from "./app-menu";
 import { CONFIRMATION_SCHEME_PRIVILEGES } from "./confirmation/confirmation-protocol";
 import { FLOATING_CHAT_SCHEME_PRIVILEGES } from "./floating-chat/floating-chat-protocol";
 import {
@@ -308,6 +312,25 @@ async function runtimeState(): Promise<DesktopRuntimeState> {
 function registerStaticProtocol(): void {
   protocol.handle("agw", async (request) => {
     const url = new URL(request.url);
+    if (url.hostname === "extension-preview") {
+      const file = extensionRuntime.previewPath(url);
+      if (file && request.method === "GET") {
+        try {
+          const response = await net.fetch(pathToFileURL(file).toString());
+          if (response.ok) {
+            const headers = new Headers(response.headers);
+            headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+            headers.set("Cache-Control", "no-store");
+            headers.set("X-Content-Type-Options", "nosniff");
+            return new Response(response.body, { headers });
+          }
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          return new Response("Image is unavailable", { status: 404 });
+        }
+      }
+      return new Response("Image is unavailable", { status: 404 });
+    }
     if (url.host !== "app") return new Response("Not found", { status: 404 });
     try {
       const file = resolveRendererFile(rendererRoot(), url.pathname);
@@ -711,9 +734,7 @@ function registerApplicationMenu(): void {
       buildApplicationMenuTemplate(process.platform, (command, focusedWindow) => {
         const action = workspaceMenuAction(command, focusedWindow, mainWindow);
         if (action?.kind === "workspace") {
-          if (!action.contents.isDestroyed()) {
-            action.contents.send("agw:workspace-command", action.command);
-          }
+          sendWorkspaceCommand(action.contents, action.command);
         } else if (action?.kind === "closeWindow" && action.window.isClosable()) {
           action.window.close();
         }
@@ -992,6 +1013,7 @@ export function integrationTestHooks() {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  extensionRuntime?.dispose();
   rendererRecoveryGuard.dispose();
   oidcLogin?.cancelAll();
   notificationStream?.stop();
@@ -1095,8 +1117,10 @@ void app
       },
       log: (message) => console.info(message),
     });
-    // 扫描之前先恢复未完成的安装与卸载。Recover unfinished installs and uninstalls before scanning.
-    await extensionRuntime.initialize();
+    // Extension 扫描与主窗口加载并行。Extensions are discovered independently of the main window.
+    void extensionRuntime
+      .initialize()
+      .catch((error: unknown) => console.error("Unable to initialize the extension host", error));
 
     registerStaticProtocol();
     registerIpc();

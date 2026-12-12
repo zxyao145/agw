@@ -122,11 +122,7 @@ export class ContextService {
       }
       return;
     }
-    this.identity = identity ? { ...identity, baseUrl: normalizeBaseUrl(identity.baseUrl) } : null;
-    this.key = key;
-    for (const controller of this.pending) controller.abort(connectionChangedError());
-    this.pending.clear();
-    for (const listener of this.connectionListeners) listener(key);
+    this.replaceIdentity(identity, key);
     this.replace({
       server: nextServer,
       user: null,
@@ -134,6 +130,21 @@ export class ContextService {
       conversation: null,
       target: null,
     });
+  }
+
+  /** 完整快照只发布一次。Publishes a complete snapshot in one notification. */
+  public applySnapshot(
+    identity: ConnectionIdentity | null,
+    snapshot: HostContextBase,
+    authChanged: boolean,
+  ): void {
+    const key = identity ? connectionKeyOf(identity) : null;
+    if (authChanged || key !== this.key) this.replaceIdentity(identity, key);
+    this.replace(
+      key === null
+        ? { ...snapshot, user: null, project: null, conversation: null, target: null }
+        : snapshot,
+    );
   }
 
   public setServerId(connectionKey: string, serverId: string | null): void {
@@ -206,6 +217,14 @@ export class ContextService {
     return signal.reason instanceof Error
       ? signal.reason
       : createExtensionError("ABORT_ERR", "The operation was aborted.");
+  }
+
+  private replaceIdentity(identity: ConnectionIdentity | null, key: string | null): void {
+    this.identity = identity ? { ...identity, baseUrl: normalizeBaseUrl(identity.baseUrl) } : null;
+    this.key = key;
+    for (const controller of this.pending) controller.abort(connectionChangedError());
+    this.pending.clear();
+    for (const listener of this.connectionListeners) listener(key);
   }
 
   private replace(changes: Partial<HostContextBase>): void {

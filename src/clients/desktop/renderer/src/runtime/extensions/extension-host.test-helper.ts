@@ -3,13 +3,19 @@
 // process and hands ports over the way the preload does.
 import {
   createExtensionApi,
+  createExtensionError,
   type EventRouter,
   type ExtensionApi,
   type ExtensionFileViewerContribution,
   type ExtensionWelcome,
   RpcEndpoint,
-  type RpcPort,
 } from "@agw/extension-sdk";
+import { join } from "node:path";
+import { ExtensionNativeServices } from "@desktop/extension-host/native-services";
+import { ExtensionPreviewStore } from "@desktop/extension-host/preview-store";
+import { UtilityExtensionBroker } from "@desktop/extension-host/utility-broker";
+import { EXTENSION_HOST_PORT_CHANNEL } from "@desktop/shared/extension-process";
+import { createExtensionRpcPort } from "@desktop/shared/extension-transport";
 import { ConfirmationService } from "@desktop/main/confirmation/confirmation-service";
 import { canceledAnswer, hostConfirmationView } from "@desktop/main/confirmation/host-confirmation";
 import { WorkspaceTabsFile } from "@desktop/main/settings/workspace-tabs-file";
@@ -19,6 +25,7 @@ import type {
   CreateExtensionFrameRequest,
   DesktopRuntimeState,
   ExtensionEvent,
+  ExtensionFileSystemRequest,
   ExtensionPortMessage,
   InstalledExtension,
   WorkspaceCommand,
@@ -67,7 +74,7 @@ function openExtensionPage(port: MessagePort): ExtensionPage {
   const welcome = new Promise<ExtensionWelcome>((resolve) =>
     router.set("welcome", new Set([(data) => resolve(data as ExtensionWelcome)])),
   );
-  const endpoint = new RpcEndpoint(port as unknown as RpcPort, {
+  const endpoint = new RpcEndpoint(createExtensionRpcPort(port), {
     request: (method, params) => {
       calls.push({ method, params });
       return null;
@@ -78,13 +85,10 @@ function openExtensionPage(port: MessagePort): ExtensionPage {
   });
   const api = welcome.then((data) => {
     router.delete("welcome");
-    return createExtensionApi(endpoint, data, router, TEST_THEME_DEFAULTS);
+    return createExtensionApi(endpoint, data, router);
   });
   return { calls, api, endpoint };
 }
-
-/** 测试页面使用的默认变量样式表文本。The default variable stylesheet text the test pages use. */
-export const TEST_THEME_DEFAULTS = ":root { --spacing: 0.25rem; }";
 
 /**
  * 主进程的确认服务，确认窗口由测试代替用户回答：`current()` 读取显示中的内容，`answer()` 以确认窗口的身份回答。
@@ -150,6 +154,8 @@ export function createMainProcess(
     storageDirectory: string;
     workspaceTabsDirectory: string;
     channels?: Partial<AgwDesktopBridge>;
+    observeFileOperation?: (operation: ExtensionFileSystemRequest["operation"]) => void;
+    afterFileOperation?: (operation: ExtensionFileSystemRequest["operation"]) => Promise<void>;
   },
 ) {
   const frames: CreateExtensionFrameRequest[] = [];
@@ -163,6 +169,24 @@ export function createMainProcess(
   const confirmations = createConfirmations();
   // 宿主页面的 WebContents 身份，用于撤回它发起的确认。The host page's WebContents identity, for withdrawing its requests.
   const hostContents = {};
+  let utility: UtilityExtensionBroker | undefined;
+  let native: RpcEndpoint | undefined;
+  let servicePort: RpcEndpoint | undefined;
+  const displayPort = (data: unknown, port?: MessagePort) => {
+    window.dispatchEvent(
+      new window.MessageEvent("message", {
+        data,
+        source: window as unknown as Window,
+        ports: port ? [port] : [],
+      }),
+    );
+  };
+  const dispose = () => {
+    utility?.dispose();
+    native?.close();
+    servicePort?.close();
+    for (const page of pages.values()) page.endpoint.close();
+  };
   const state: DesktopRuntimeState = {
     isDesktop: true,
     platform: "darwin",
@@ -195,7 +219,48 @@ export function createMainProcess(
       workspaceCommandListeners.add(listener);
       return () => workspaceCommandListeners.delete(listener);
     },
-    attachExtensionHost: async () => undefined,
+    attachExtensionHost: async (hostInstanceId) => {
+      const serviceChannel = new MessageChannel();
+      native = new RpcEndpoint(createExtensionRpcPort(serviceChannel.port1), {});
+      servicePort = new RpcEndpoint(createExtensionRpcPort(serviceChannel.port2), {
+        request: (method, args) => {
+          if (method === "extensionFileContext") {
+            return {
+              extensionId: options.installed.instanceId ?? options.installed.id,
+              storageDirectory: options.storageDirectory,
+              grantedPermissions: options.installed.grantedPermissions,
+            };
+          }
+          const operation = bridge[method as keyof AgwDesktopBridge] as
+            | ((...params: unknown[]) => unknown)
+            | undefined;
+          if (!operation)
+            throw createExtensionError("ERR_UNKNOWN_METHOD", `Unknown native method: ${method}`);
+          return operation(...(args as unknown[]));
+        },
+      });
+      const workbench = new MessageChannel();
+      const services = new ExtensionNativeServices(native);
+      utility = new UtilityExtensionBroker(
+        native,
+        createExtensionRpcPort(workbench.port1),
+        hostInstanceId,
+        new ExtensionPreviewStore(join(options.workspaceTabsDirectory, "previews")),
+        {
+          request: async (method, args, signal) => {
+            if (method !== "extensionFileSystem") return services.request(method, args, signal);
+            const { request } = args as { request: ExtensionFileSystemRequest };
+            options.observeFileOperation?.(request.operation);
+            const result = await services.request(method, args, signal);
+            await options.afterFileOperation?.(request.operation);
+            return result;
+          },
+        },
+        (caller, request) => native!.request("extensionHttpRequest", [caller, request]),
+        (requestId) => native!.request("cancelExtensionHttpRequest", [requestId]),
+      );
+      displayPort({ type: EXTENSION_HOST_PORT_CHANNEL, hostInstanceId }, workbench.port2);
+    },
     onExtensionEvent: (listener) => {
       eventListener = listener;
       return () => undefined;
@@ -221,18 +286,17 @@ export function createMainProcess(
       };
       pageIds.set(request.frameId, message.pageId);
       // 页面加载后 preload 才转交端口。The preload hands the port over once the page has loaded.
-      setTimeout(() =>
-        window.dispatchEvent(
-          new window.MessageEvent("message", {
-            data: message,
-            source: window as unknown as Window,
-            ports: [channel.port1] as unknown as MessagePort[],
-          }),
-        ),
-      );
+      setTimeout(() => {
+        utility!.attachPage(
+          { ...message, kind: request.kind },
+          createExtensionRpcPort(channel.port1),
+        );
+        displayPort(message);
+      });
     },
     destroyExtensionFrame: async (_hostInstanceId, frameId) => {
       destroyed.push(frameId);
+      utility?.disconnectPage(frameId);
       pages.get(frameId)?.endpoint.close();
     },
     releaseExtensionFrameResources: async () => undefined,
@@ -253,6 +317,7 @@ export function createMainProcess(
   };
   return {
     bridge: bridge as AgwDesktopBridge,
+    dispose,
     confirmations,
     frames,
     pages,
@@ -271,16 +336,6 @@ export function createMainProcess(
  * Starts the host. Its heartbeat timer is created on the jsdom window, so closing the window clears it and the test
  * process can exit.
  */
-export async function startExtensionHost(host: ExtensionHost, window: DOMWindow): Promise<void> {
-  const nodeSetInterval = Object.getOwnPropertyDescriptor(globalThis, "setInterval")!;
-  Object.defineProperty(globalThis, "setInterval", {
-    configurable: true,
-    writable: true,
-    value: window.setInterval.bind(window),
-  });
-  try {
-    await host.start();
-  } finally {
-    Object.defineProperty(globalThis, "setInterval", nodeSetInterval);
-  }
+export async function startExtensionHost(host: ExtensionHost, _window: DOMWindow): Promise<void> {
+  await host.start();
 }

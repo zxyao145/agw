@@ -46,6 +46,9 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
   const { content } = props;
   const editable = content.kind === "editable";
   const hostRef = React.useRef<HTMLDivElement>(null);
+  const viewState = React.useRef<{ uri: string; state: monaco.editor.ICodeEditorViewState } | null>(
+    null,
+  );
   const [editor, setEditor] = React.useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   const [ownModel, setOwnModel] = React.useState<monaco.editor.ITextModel | null>(null);
   const [side, setSide] = React.useState<EditorSide | null>(null);
@@ -81,12 +84,22 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
         setFileName(textModel.file?.name ?? null);
       });
     }
+    const saved = viewState.current;
+    if (saved && (textModel === null || saved.uri === created.getModel()?.uri.toString())) {
+      created.restoreViewState(saved.state);
+    }
     setEditor(created);
     return () => {
+      const uri = created.getModel()?.uri.toString();
+      const state = created.saveViewState();
+      viewState.current = uri && state ? { uri, state } : null;
       subscription?.dispose();
       if (currentSide !== null) disposeEditorSide(currentSide);
       created.dispose();
       model?.dispose();
+      setEditor(null);
+      setOwnModel(null);
+      setSide(null);
     };
     // 只在挂载时创建；之后的文字、标签与选项由下面的 effect 同步。Created on mount only; later text, labels and options
     // sync below.

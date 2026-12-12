@@ -25,7 +25,7 @@ import {
   openTextDocument,
   reloadChangedDocuments,
 } from "./documents";
-import { applyTheme, mergeThemeChange, type ThemeState } from "./theme";
+import { applyTheme, createThemeState, mergeThemeChange, type ThemeState } from "./theme";
 import { createFloatingChat } from "./floating-chat";
 
 export type EventRouter = Map<string, Set<(data: unknown) => void>>;
@@ -58,11 +58,9 @@ export function createExtensionApi(
   endpoint: RpcEndpoint,
   welcome: ExtensionWelcome,
   router: EventRouter,
-  /** `/__agw/theme-defaults.css` 的文本。The text of `/__agw/theme-defaults.css`. */
-  themeDefaults: string,
 ): ExtensionApi {
   let context: HostContext = welcome.context;
-  let themeState: ThemeState = { theme: welcome.theme, styleId: welcome.themeStyleId };
+  let themeState: ThemeState = createThemeState(welcome.theme);
   const themeListeners = new Set<(theme: ThemeInfo) => void>();
   subscribe(router, "context.changed", (data) => (context = data as HostContext));
   // 公开事件之前完成状态合并；协议错误报告给宿主，状态保持不变。The state merges before public events; protocol errors
@@ -83,9 +81,8 @@ export function createExtensionApi(
     return { dispose: () => themeListeners.delete(listener) };
   };
   const applyCurrentTheme = () =>
-    applyTheme(themeState, document, {
+    applyTheme(themeState.theme, document, {
       extensionId: welcome.manifest.id,
-      defaultsText: themeDefaults,
     });
 
   const call = <T>(method: string, params: unknown = {}, signal?: AbortSignal) =>

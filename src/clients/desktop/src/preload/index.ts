@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { EXTENSION_HOST_PORT_CHANNEL } from "../shared/extension-process";
 
 import type {
   AgwDesktopBridge,
@@ -31,6 +32,17 @@ ipcRenderer.on("agw:extension-port", (event, data: Omit<ExtensionPortMessage, "t
   };
   window.postMessage(message, location.origin, event.ports);
 });
+
+ipcRenderer.on(
+  EXTENSION_HOST_PORT_CHANNEL,
+  (event, { hostInstanceId }: { hostInstanceId: string }) => {
+    window.postMessage(
+      { type: EXTENSION_HOST_PORT_CHANNEL, hostInstanceId },
+      location.origin,
+      event.ports,
+    );
+  },
+);
 
 const bridge: AgwDesktopBridge = {
   getRuntimeState: () =>
@@ -131,7 +143,6 @@ const bridge: AgwDesktopBridge = {
     ipcRenderer.invoke("agw:cancel-extension-http-request", requestId),
   saveExtensionSdkTypes: () => ipcRenderer.invoke("agw:save-extension-sdk-types"),
   reloadExtension: (extensionId) => ipcRenderer.invoke("agw:reload-extension", extensionId),
-  getThemeStyle: (request) => ipcRenderer.invoke("agw:get-theme-style", request),
   confirmHostAction: (request) => ipcRenderer.invoke("agw:confirm-host-action", request),
   dismissHostConfirmation: (clientId) =>
     ipcRenderer.invoke("agw:dismiss-host-confirmation", clientId),

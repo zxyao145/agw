@@ -3,7 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { TableMap } from "@tiptap/pm/tables";
 
-import { changedBlockRanges } from "./changed-ranges";
+import { changedBlockRanges, editsTextOutside } from "./changed-ranges";
 
 // 表格保持 Markdown 能写出的形状：第一行是标题行（tableHeader），其余行是 tableCell；同一列的单元格对齐方式相同，因为
 // Markdown 的对齐写在分隔行中、作用于整列。插入行、删除标题行或按 Tab 新增的行之后由这个插件补齐。
@@ -82,7 +82,9 @@ export const TableNormalization = Extension.create({
       new Plugin({
         key: new PluginKey("tableNormalization"),
         appendTransaction: (transactions, _oldState, newState) =>
-          transactions.some((transaction) => transaction.docChanged)
+          transactions.some(
+            (transaction) => transaction.docChanged && !editsTextOutside(transaction),
+          )
             ? normalizeTables(transactions, newState.tr)
             : null,
       }),

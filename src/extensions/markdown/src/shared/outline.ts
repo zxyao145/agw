@@ -27,15 +27,22 @@ export function sameOutline(a: readonly OutlineHeading[], b: readonly OutlineHea
 const ACTIVE_HEADING_TOP = 24;
 
 /**
- * tops[i] 为第 i 个标题上沿相对滚动区域可见部分上沿的距离，height 为可见部分高度，单位为 px。
- * atBottom 表示滚动区域已经滚动到底部。
- * tops[i] is heading i's top relative to the visible part of the scroller, and height is that part's height, in px.
- * atBottom indicates that the scroller has reached the end.
+ * 标题按页面中的垂直位置排列。`topAt` 返回标题相对滚动区域上沿的位置，`height` 为可见区域高度，单位均为 px。
+ * Headings are ordered by their vertical position. `topAt` returns the position relative to the scroller's top,
+ * and `height` is the visible height, both in px.
  */
 export function activeHeadingIndex(
-  tops: readonly number[],
+  count: number,
+  topAt: (index: number) => number,
   { height, atBottom }: { height: number; atBottom: boolean },
 ): number | null {
-  const index = tops.findLastIndex((top) => (atBottom ? top < height : top <= ACTIVE_HEADING_TOP));
-  return index === -1 ? null : index;
+  let start = 0;
+  let end = count;
+  while (start < end) {
+    const index = start + Math.floor((end - start) / 2);
+    const top = topAt(index);
+    if (atBottom ? top < height : top <= ACTIVE_HEADING_TOP) start = index + 1;
+    else end = index;
+  }
+  return start === 0 ? null : start - 1;
 }

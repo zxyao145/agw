@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import test, { after, afterEach, before, beforeEach } from "node:test";
 
 import type { FileViewerFile } from "@agw/extension-sdk";
 import { createScratchDirectory } from "@desktop/main/scratch-directory.test-helper";
+import { extensionPreviewName } from "@desktop/shared/extension-preview";
 import type { ExtensionHost } from "./extension-host";
 import { fileViewerInstanceKey, tabInstanceKey } from "./workspace-ids";
 import {
@@ -47,6 +51,7 @@ const environmentReady = import("@agw/test-harness").then(({ setupDomEnvironment
 const scratchReady = createScratchDirectory("extension-host-tabs");
 after(async () => {
   await main.bridge.getWorkspaceTabs(SCOPE.serverId, SCOPE.projectId);
+  main.dispose();
   await (await scratchReady).dispose();
 });
 
@@ -816,12 +821,13 @@ function currentPreview() {
   return host.getSnapshot().imagePreview ?? undefined;
 }
 
-/** Blob URL 指向的文字；URL 已释放时为 null。The text a Blob URL points at, or null once revoked. */
-async function blobText(src: string): Promise<string | null> {
-  return (await environment.objectUrls.get(src)?.text()) ?? null;
+async function previewPath(src: string): Promise<string> {
+  const name = extensionPreviewName(new URL(src));
+  assert.ok(name);
+  return join((await scratchReady).path, "previews", name);
 }
 
-test("image previews show one at a time, settle when closed, and release their Blob URLs", async () => {
+test("image previews show one at a time, settle when closed, and release their files", async () => {
   const file = fileNamed("notes.md");
   const viewer = await showLoaded(VIEWER, file);
   const outline = await showLoaded(OUTLINE, file);
@@ -829,8 +835,8 @@ test("image previews show one at a time, settle when closed, and release their B
   const first = (await viewer.page.api).ui.previewImage(svgImage("first"));
   const shown = await until(currentPreview, "the first preview");
   assert.equal(shown.name, "first.svg");
-  assert.match(shown.src, /^blob:/);
-  assert.equal(await blobText(shown.src), svgText("first"));
+  const firstPath = await previewPath(shown.src);
+  assert.equal(await readFile(firstPath, "utf8"), svgText("first"));
 
   // 新的预览替换当前预览，被替换的调用完成。A new preview replaces the current one, whose call settles.
   const second = (await outline.page.api).ui.previewImage(svgImage("second"));
@@ -840,7 +846,9 @@ test("image previews show one at a time, settle when closed, and release their B
     "the second preview",
   );
   assert.notEqual(replaced.id, shown.id);
-  assert.equal(await blobText(shown.src), null);
+  await assert.rejects(readFile(firstPath), { code: "ENOENT" });
+  const secondPath = await previewPath(replaced.src);
+  assert.equal(await readFile(secondPath, "utf8"), svgText("second"));
 
   // 关闭旧的预览不影响当前预览。Closing an earlier preview leaves the current one.
   host.closeImagePreview(shown.id);
@@ -848,21 +856,26 @@ test("image previews show one at a time, settle when closed, and release their B
   host.closeImagePreview(replaced.id);
   assert.equal(await second, undefined);
   assert.equal(host.getSnapshot().imagePreview, null);
-  assert.equal(await blobText(replaced.src), null);
+  await assert.rejects(readFile(secondPath), { code: "ENOENT" });
 });
 
-test("closing a frame closes its image preview and the call fails with ERR_FRAME_GONE", async () => {
+test("closing a frame closes its image preview and rejects the pending call", async () => {
   const file = fileNamed("notes.md");
   const viewer = await showLoaded(VIEWER, file);
   await showLoaded(OUTLINE, file);
   const pending = (await viewer.page.api).ui.previewImage(svgImage("closing"));
-  const failure = assert.rejects(pending, { code: "ERR_FRAME_GONE" });
+  const failure = assert.rejects(
+    pending,
+    (error: { code?: string }) =>
+      error.code === "ERR_FRAME_GONE" || error.code === "ERR_CONNECTION_CLOSED",
+  );
   const shown = await until(currentPreview, "the preview");
 
   await host.tabs.close([viewerTab]);
   await failure;
   assert.equal(host.getSnapshot().imagePreview, null);
-  assert.equal(await blobText(shown.src), null);
+  const path = await previewPath(shown.src);
+  await until(() => !existsSync(path), "the closed frame's preview file to be removed");
 });
 
 const HEADER_ITEMS = [

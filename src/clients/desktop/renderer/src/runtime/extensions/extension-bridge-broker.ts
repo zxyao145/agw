@@ -16,10 +16,11 @@ import type {
   AgwDesktopBridge,
   ExtensionCaller,
   ExtensionIpcResult,
+  ExtensionOpenDialogOptions,
+  ExtensionSaveDialogOptions,
   JsonValue,
   ServerExtensionOrigin,
-  ThemeStyleText,
-} from "@desktop/shared/contracts";
+} from "../../../../src/shared/contracts";
 import {
   type ContextProject,
   type ContextTarget,
@@ -37,17 +38,17 @@ import {
   type HostContext,
   type OpenFileOptions,
   type PreviewImageType,
+  type OpenMainViewOptions,
   RpcEndpoint,
   type RpcPort,
   normalizeFloatingChatContext,
   type ThemeChangedNotification,
   type ThemeInfo,
-  type ThemeStyleUpdate,
 } from "@agw/extension-sdk";
 import {
   type HostPermission,
   matchesHostPermissionHttpUrl,
-} from "@desktop/shared/extension-host-permissions";
+} from "../../../../src/shared/extension-host-permissions";
 import type { A2AService } from "./a2a-service";
 import { type CloudAccess, type CloudFileSystem, formatCloudUri } from "./cloud-file-system";
 import {
@@ -57,7 +58,6 @@ import {
 } from "./context-service";
 import { extensionServerPath, isExtensionVersionMismatch } from "./server-extension-request";
 import type { ExecutionService, SessionOwner } from "./execution-service";
-import type { WorkspaceLayoutStore } from "./workspace-layout-store";
 import { resolveViewId } from "./workspace-ids";
 
 export const MAX_CHAT_SUBSCRIPTIONS_PER_EXTENSION = 16;
@@ -94,18 +94,15 @@ type FrameConnection = FrameConnectionInfo & {
   chatSubscriptions: Map<string, () => void>;
   disposeContext: () => void;
   boundContext: HostContextBase;
-  /** 这个连接已经收到的主题样式文本标识。The theme style text id this connection already received. */
-  themeStyleId: string | null;
 };
 
-/**
- * 宿主当前的主题：不含样式文本的 `ThemeInfo`，以及 CSS 主题的样式文本（JSON 主题与 Default 为 null）。
- * The host's current theme: the `ThemeInfo` without style text, plus the CSS theme style text (null for JSON themes
- * and Default).
- */
-export type HostTheme = {
-  theme: Omit<ThemeInfo, "cssText">;
-  style: ThemeStyleText | null;
+export type HostTheme = { theme: ThemeInfo };
+
+export type BrokerWorkspaceLayout = {
+  showSidebarView(id: string): void | Promise<void>;
+  toggleSidebarView(id: string): void | Promise<void>;
+  setSidebarVisible(visible: boolean): void | Promise<void>;
+  openMainView(id: string, params: JsonValue, options: OpenMainViewOptions): void | Promise<void>;
 };
 
 /** broker 使用的编码识别与转换，形状与 Desktop bridge 的同名方法相同。The codec the broker uses, shaped like the Desktop bridge methods. */
@@ -133,22 +130,27 @@ export type ExtensionBridgeBrokerOptions = {
   codec(): ExtensionTextCodec;
   hostInstanceId: string;
   context: ContextService;
-  layout: WorkspaceLayoutStore;
+  layout: BrokerWorkspaceLayout;
   cloud: CloudFileSystem;
   execution: ExecutionService;
   a2a: A2AService;
   /** `chat.observe` 订阅的通信入口。The traffic entry point `chat.observe` subscribes to. */
   chat: Pick<ChatHttpClient, "subscribe">;
   extension(extensionId: string): BrokerExtension | null;
+  scheduleRequest?(
+    owner: string,
+    run: (signal: AbortSignal) => unknown,
+    signal: AbortSignal,
+  ): Promise<unknown>;
   onServerVersionMismatch?(): void;
   theme(): HostTheme;
   isFrameClosing(frameId: string): boolean;
-  insertComposerText(text: string): void;
+  insertComposerText(text: string): unknown;
   notify(
     extensionId: string,
     notification: { type: "info" | "success" | "error"; message: string },
-  ): void;
-  onPong(frameId: string, pageId: string): void;
+  ): unknown;
+  onPong(frameId: string, pageId: string, sequence: number): void;
   /** 在 Files 中打开当前 Project 的云端文件。Opens a cloud file of the current Project in the Files view. */
   openFile(
     extensionId: string,
@@ -156,11 +158,11 @@ export type ExtensionBridgeBrokerOptions = {
     options: OpenFileOptions,
     checkCaller: () => void,
   ): Promise<void>;
-  setUnsavedChanges(frameId: string, pageId: string, unsaved: boolean): void;
+  setUnsavedChanges(frameId: string, pageId: string, unsaved: boolean): unknown;
   /** 文件查看器的文档会话报告保存状态。A file viewer's document session reports its save status. */
-  setSaveStatus(frameId: string, pageId: string, status: DocumentSaveStatus | null): void;
+  setSaveStatus(frameId: string, pageId: string, status: DocumentSaveStatus | null): unknown;
   /** 文件查看器设置文件标题栏中的条目（已检查）。A file viewer sets its file header items (checked). */
-  setFileHeaderItems(frameId: string, pageId: string, items: readonly FileHeaderItem[]): void;
+  setFileHeaderItems(frameId: string, pageId: string, items: readonly FileHeaderItem[]): unknown;
   /** 打开未批准的地址前由用户确认。Asks the user before opening a URL outside the approved hosts. */
   confirmOpenExternal(extensionId: string, url: string): Promise<boolean>;
   /** 在宿主的确认队列中显示消息框，返回按钮下标。Shows a message box in the host's confirmation queue and returns the button index. */
@@ -168,11 +170,11 @@ export type ExtensionBridgeBrokerOptions = {
   /** 在宿主窗口上显示图片预览，用户关闭时完成。Shows an image preview over the host window; settles when the user closes it. */
   previewImage(owner: SessionOwner, request: ImagePreviewRequest): Promise<void>;
   floatingChat: {
-    register(owner: SessionOwner, context: Record<string, string>): void;
-    setContext(owner: SessionOwner, context: Record<string, string>): void;
-    open(owner: SessionOwner, context: Record<string, string>): void;
-    close(owner: SessionOwner): void;
-    dispose(owner: SessionOwner): void;
+    register(owner: SessionOwner, context: Record<string, string>): unknown;
+    setContext(owner: SessionOwner, context: Record<string, string>): unknown;
+    open(owner: SessionOwner, context: Record<string, string>): unknown;
+    close(owner: SessionOwner): unknown;
+    dispose(owner: SessionOwner): unknown;
   };
 };
 
@@ -253,6 +255,64 @@ function checkExpectedSha256(expectedSha256: unknown, overwrite: unknown): void 
 
 function isText(value: unknown, minLength: number, maxLength: number): value is string {
   return typeof value === "string" && value.length >= minLength && value.length <= maxLength;
+}
+
+function boundedUtf8Text(value: unknown, maxBytes: number, name: string): string {
+  if (typeof value !== "string" || new TextEncoder().encode(value).byteLength > maxBytes) {
+    throw invalidArgument(`${name} must be a string of at most ${maxBytes} UTF-8 bytes.`);
+  }
+  return value;
+}
+
+function dialogFilters(value: unknown): ExtensionOpenDialogOptions["filters"] {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw invalidArgument("filters must be an array.");
+  return value.map((filter, index) => {
+    const fields = objectFields(filter, `filters[${index}]`);
+    const { name, extensions } = fields;
+    if (typeof name !== "string") throw invalidArgument(`filters[${index}].name must be a string.`);
+    if (
+      !Array.isArray(extensions) ||
+      !extensions.every((extension) => typeof extension === "string")
+    ) {
+      throw invalidArgument(`filters[${index}].extensions must be an array of strings.`);
+    }
+    return { name, extensions: [...extensions] };
+  });
+}
+
+function toOpenDialogOptions(value: unknown): ExtensionOpenDialogOptions {
+  const fields = objectFields(value, "options");
+  const { title, directory, multiple, filters } = fields;
+  if (title !== undefined && typeof title !== "string")
+    throw invalidArgument("title must be a string.");
+  if (directory !== undefined && typeof directory !== "boolean") {
+    throw invalidArgument("directory must be a boolean.");
+  }
+  if (multiple !== undefined && typeof multiple !== "boolean") {
+    throw invalidArgument("multiple must be a boolean.");
+  }
+  return {
+    ...(title === undefined ? {} : { title }),
+    ...(directory === undefined ? {} : { directory }),
+    ...(multiple === undefined ? {} : { multiple }),
+    ...(filters === undefined ? {} : { filters: dialogFilters(filters) }),
+  };
+}
+
+function toSaveDialogOptions(value: unknown): ExtensionSaveDialogOptions {
+  const fields = objectFields(value, "options");
+  const { title, defaultName, filters } = fields;
+  if (title !== undefined && typeof title !== "string")
+    throw invalidArgument("title must be a string.");
+  if (defaultName !== undefined && typeof defaultName !== "string") {
+    throw invalidArgument("defaultName must be a string.");
+  }
+  return {
+    ...(title === undefined ? {} : { title }),
+    ...(defaultName === undefined ? {} : { defaultName }),
+    ...(filters === undefined ? {} : { filters: dialogFilters(filters) }),
+  };
 }
 
 function buttonIndex(value: unknown, buttonCount: number, name: string): number | null {
@@ -541,7 +601,7 @@ export class ExtensionBridgeBroker {
   }
 
   /** 接入端口并发送 `welcome`。Attaches a port and sends `welcome`. */
-  public connect(info: FrameConnectionInfo, port: MessagePort): void {
+  public connect(info: FrameConnectionInfo, port: MessagePort | RpcPort): void {
     this.disconnect(info.frameId);
     const controllers = new Set<AbortController>();
     const current = this.options.theme();
@@ -552,14 +612,20 @@ export class ExtensionBridgeBroker {
       controllers,
       chatSubscriptions: new Map(),
       boundContext: currentContext,
-      themeStyleId: current.style?.styleId ?? null,
     } as FrameConnection;
     if (!this.serverContextMatches(connection, extension, currentContext)) {
       connection.boundContext = this.redactServerContext(currentContext, info.origin);
     }
     connection.endpoint = new RpcEndpoint(port as unknown as RpcPort, {
-      request: (method, params, signal) => this.handle(connection, method, params, signal),
-      pong: () => this.options.onPong(info.frameId, info.pageId),
+      request: (method, params, signal) =>
+        this.options.scheduleRequest
+          ? this.options.scheduleRequest(
+              connection.instanceId,
+              (requestSignal) => this.handle(connection, method, params, requestSignal),
+              signal,
+            )
+          : this.handle(connection, method, params, signal),
+      pong: (sequence) => this.options.onPong(info.frameId, info.pageId, sequence),
     });
     connection.disposeContext = this.options.context.subscribe(() => {
       this.sendContext(connection);
@@ -570,8 +636,8 @@ export class ExtensionBridgeBroker {
       frame: { frameId: info.frameId, kind: info.kind, viewId: info.viewId, params: info.params },
       manifest: extension.manifest,
       context: this.contextFor(connection),
-      theme: current.style ? { ...current.theme, cssText: current.style.cssText } : current.theme,
-      themeStyleId: connection.themeStyleId,
+      theme: current.theme,
+      themeStyleId: null,
     };
     connection.endpoint.emit("welcome", welcome);
   }
@@ -614,26 +680,12 @@ export class ExtensionBridgeBroker {
     connection.endpoint.emit(name, data);
   }
 
-  /**
-   * 推送主题：按连接比较已发送的样式标识，相同时为 `unchanged`，内容变化时 `replace` 携带完整文本，转入 JSON 或 Default 时 `clear`。
-   * Pushes the theme: compares the style id each connection received; equal ids send `unchanged`, changed content
-   * sends `replace` with the complete text, and moving to JSON or Default sends `clear`.
-   */
   public broadcastTheme(current: HostTheme): void {
-    const styleId = current.style?.styleId ?? null;
     for (const connection of this.connections.values()) {
-      const style: ThemeStyleUpdate =
-        connection.themeStyleId === styleId
-          ? { operation: "unchanged", styleId }
-          : current.style
-            ? {
-                operation: "replace",
-                styleId: current.style.styleId,
-                cssText: current.style.cssText,
-              }
-            : { operation: "clear", styleId: null };
-      connection.themeStyleId = styleId;
-      const notification: ThemeChangedNotification = { theme: current.theme, style };
+      const notification: ThemeChangedNotification = {
+        theme: current.theme,
+        style: { operation: "clear", styleId: null },
+      };
       connection.endpoint.emit("theme.changed", notification);
     }
   }
@@ -1002,16 +1054,18 @@ export class ExtensionBridgeBroker {
         );
       },
 
-      "workspace.showSidebarView": (connection, params: { id: string }) => {
-        layout.showSidebarView(resolveViewId(connection.instanceId, params.id));
+      "workspace.showSidebarView": async (connection, params: { id: string }) => {
+        await layout.showSidebarView(resolveViewId(connection.instanceId, params.id));
         return null;
       },
-      "workspace.toggleSidebarView": (connection, params: { id: string }) => {
-        layout.toggleSidebarView(resolveViewId(connection.instanceId, params.id));
+      "workspace.toggleSidebarView": async (connection, params: { id: string }) => {
+        await layout.toggleSidebarView(resolveViewId(connection.instanceId, params.id));
         return null;
       },
-      "workspace.setSidebarVisible": (_connection, params: { visible: boolean }) => {
-        layout.setSidebarVisible(Boolean(params.visible));
+      "workspace.setSidebarVisible": async (_connection, params: { visible: boolean }) => {
+        if (typeof params.visible !== "boolean")
+          throw invalidArgument("visible must be a boolean.");
+        await layout.setSidebarVisible(params.visible);
         return null;
       },
       "workspace.openMainView": async (
@@ -1044,35 +1098,33 @@ export class ExtensionBridgeBroker {
         );
         return null;
       },
-      "workspace.setUnsavedChanges": (connection, params: { unsaved: boolean }) => {
+      "workspace.setUnsavedChanges": async (connection, params: { unsaved: boolean }) => {
         if (connection.kind !== "fileViewer") {
           throw createExtensionError(
             "ERR_UNSUPPORTED_OPERATION",
             "Only file viewers report unsaved changes.",
           );
         }
-        this.options.setUnsavedChanges(
-          connection.frameId,
-          connection.pageId,
-          params.unsaved === true,
-        );
+        if (typeof params.unsaved !== "boolean")
+          throw invalidArgument("unsaved must be a boolean.");
+        await this.options.setUnsavedChanges(connection.frameId, connection.pageId, params.unsaved);
         return null;
       },
-      "workspace.setFileHeaderItems": (connection, params: { items: unknown }) => {
+      "workspace.setFileHeaderItems": async (connection, params: { items: unknown }) => {
         if (connection.kind !== "fileViewer") {
           throw createExtensionError(
             "ERR_UNSUPPORTED_OPERATION",
             "Only file viewers set file header items.",
           );
         }
-        this.options.setFileHeaderItems(
+        await this.options.setFileHeaderItems(
           connection.frameId,
           connection.pageId,
           toFileHeaderItems(params.items),
         );
         return null;
       },
-      "documents.setSaveStatus": (connection, params: { status: unknown }) => {
+      "documents.setSaveStatus": async (connection, params: { status: unknown }) => {
         if (connection.kind !== "fileViewer") {
           throw createExtensionError(
             "ERR_UNSUPPORTED_OPERATION",
@@ -1081,7 +1133,7 @@ export class ExtensionBridgeBroker {
         }
         if (params.status !== null && !SAVE_STATUSES.has(params.status))
           throw invalidArgument(`Unknown save status: ${String(params.status)}`);
-        this.options.setSaveStatus(
+        await this.options.setSaveStatus(
           connection.frameId,
           connection.pageId,
           params.status as DocumentSaveStatus | null,
@@ -1227,7 +1279,7 @@ export class ExtensionBridgeBroker {
               cloud.rename(this.cloudAccess(connection), params.from, params.to, params.overwrite),
             );
       },
-      "fs.watch": async (connection, params: { uri: string; recursive: boolean }) => {
+      "fs.watch": async (connection, params: { uri: string; recursive: boolean }, signal) => {
         if (this.options.isFrameClosing(connection.frameId)) throw frameClosing();
         if (fileKind(params.uri) === "cloud") {
           throw createExtensionError(
@@ -1237,11 +1289,11 @@ export class ExtensionBridgeBroker {
         }
         const watchId = crypto.randomUUID();
         await local(connection, (caller) =>
-          bridge().extensionWatch(caller, {
-            watchId,
-            uri: params.uri,
-            recursive: params.recursive,
-          }),
+          bridge().extensionWatch(
+            caller,
+            { watchId, uri: params.uri, recursive: params.recursive },
+            signal,
+          ),
         );
         return { watchId };
       },
@@ -1249,9 +1301,13 @@ export class ExtensionBridgeBroker {
         local(connection, (caller) => bridge().extensionUnwatch(caller, params.watchId)),
 
       "dialog.showOpenDialog": (connection, params) =>
-        local(connection, (caller) => bridge().showExtensionOpenDialog(caller, params)),
+        local(connection, (caller) =>
+          bridge().showExtensionOpenDialog(caller, toOpenDialogOptions(params)),
+        ),
       "dialog.showSaveDialog": (connection, params) =>
-        local(connection, (caller) => bridge().showExtensionSaveDialog(caller, params)),
+        local(connection, (caller) =>
+          bridge().showExtensionSaveDialog(caller, toSaveDialogOptions(params)),
+        ),
       "dialog.showMessageBox": (connection, params) => {
         if (connection.kind === "background") {
           throw createExtensionError(
@@ -1455,48 +1511,48 @@ export class ExtensionBridgeBroker {
         }
       },
 
-      "chat.composer.insertText": (connection, params: { text: string }) => {
+      "chat.composer.insertText": async (connection, params: { text: string }) => {
         this.requirePermission(connection, "chat.composer");
-        this.options.insertComposerText(String(params.text));
+        await this.options.insertComposerText(boundedUtf8Text(params.text, 64 * 1024, "text"));
         return null;
       },
-      "chat.floating.context": (connection, params: { context: unknown }) => {
+      "chat.floating.context": async (connection, params: { context: unknown }) => {
         this.requireFloatingChatView(connection);
         this.requirePermission(connection, "chat.composer");
-        this.options.floatingChat.setContext(
+        await this.options.floatingChat.setContext(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
         );
         return null;
       },
-      "chat.floating.register": (connection, params: { context: unknown }) => {
+      "chat.floating.register": async (connection, params: { context: unknown }) => {
         this.requireFloatingChatView(connection);
         this.requirePermission(connection, "chat.composer");
-        this.options.floatingChat.register(
+        await this.options.floatingChat.register(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
         );
         return null;
       },
-      "chat.floating.open": (connection, params: { context: unknown }) => {
+      "chat.floating.open": async (connection, params: { context: unknown }) => {
         this.requireFloatingChatView(connection);
         this.requirePermission(connection, "chat.composer");
-        this.options.floatingChat.open(
+        await this.options.floatingChat.open(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
         );
         return null;
       },
-      "chat.floating.close": (connection) => {
+      "chat.floating.close": async (connection) => {
         this.requireFloatingChatView(connection);
         this.requirePermission(connection, "chat.composer");
-        this.options.floatingChat.close(this.owner(connection));
+        await this.options.floatingChat.close(this.owner(connection));
         return null;
       },
-      "chat.floating.dispose": (connection) => {
+      "chat.floating.dispose": async (connection) => {
         this.requireFloatingChatView(connection);
         this.requirePermission(connection, "chat.composer");
-        this.options.floatingChat.dispose(this.owner(connection));
+        await this.options.floatingChat.dispose(this.owner(connection));
         return null;
       },
       "chat.observe": (connection, params: { subscriptionId: unknown; filter: unknown }) => {
@@ -1558,11 +1614,15 @@ export class ExtensionBridgeBroker {
         return null;
       },
 
-      "ui.notify": (
+      "ui.notify": async (
         connection,
         params: { type: "info" | "success" | "error"; message: string },
       ) => {
-        this.options.notify(connection.instanceId, params);
+        if (params.type !== "info" && params.type !== "success" && params.type !== "error") {
+          throw invalidArgument('type must be "info", "success" or "error".');
+        }
+        const message = boundedUtf8Text(params.message, 4 * 1024, "message");
+        await this.options.notify(connection.instanceId, { type: params.type, message });
         return null;
       },
       "ui.floatingButton.create": (connection, params: FloatingButtonOptions) => {

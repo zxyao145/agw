@@ -3,7 +3,11 @@ import test from "node:test";
 import type { MenuItemConstructorOptions } from "electron";
 
 import type { WorkspaceCommand } from "../shared/contracts";
-import { buildApplicationMenuTemplate, workspaceMenuAction } from "./app-menu";
+import {
+  buildApplicationMenuTemplate,
+  isWorkspaceCloseShortcut,
+  workspaceMenuAction,
+} from "./app-menu";
 
 function item(template: MenuItemConstructorOptions[], label: string): MenuItemConstructorOptions {
   for (const entry of template) {
@@ -36,6 +40,42 @@ test("Close Tab closes the focused auxiliary window and tab navigation leaves it
   assert.equal(workspaceMenuAction("nextTab", auxiliary, main), null);
   assert.equal(workspaceMenuAction("previousTab", auxiliary, main), null);
   assert.equal(workspaceMenuAction("closeTab", null, main), null);
+});
+
+const closeTabKey = {
+  type: "keyDown",
+  key: "w",
+  meta: false,
+  control: false,
+  shift: false,
+  alt: false,
+  isComposing: false,
+};
+
+test("the embedded view uses Command+W on macOS and Ctrl+W on Windows and Linux", () => {
+  const cmdW = { ...closeTabKey, key: "W", meta: true };
+  const ctrlW = { ...closeTabKey, control: true };
+  assert.equal(isWorkspaceCloseShortcut(cmdW, "darwin"), true);
+  assert.equal(isWorkspaceCloseShortcut(ctrlW, "darwin"), false);
+  for (const platform of ["win32", "linux"] as const) {
+    assert.equal(isWorkspaceCloseShortcut(ctrlW, platform), true);
+    assert.equal(isWorkspaceCloseShortcut(cmdW, platform), false);
+  }
+});
+
+test("the embedded close shortcut leaves other chords and composing input alone", () => {
+  const cmdW = { ...closeTabKey, meta: true };
+  for (const input of [
+    closeTabKey,
+    { ...cmdW, type: "keyUp" },
+    { ...cmdW, key: "s" },
+    { ...cmdW, shift: true },
+    { ...cmdW, control: true },
+    { ...cmdW, alt: true },
+    { ...cmdW, isComposing: true },
+  ]) {
+    assert.equal(isWorkspaceCloseShortcut(input, "darwin"), false, JSON.stringify(input));
+  }
 });
 
 for (const platform of ["darwin", "win32", "linux"] as const) {

@@ -2,6 +2,7 @@ import { basename, extname, join } from "node:path";
 import { app, BrowserWindow, Menu, type DownloadItem, type WebContents } from "electron";
 
 import type { ImageContextMenuRequest } from "../shared/contracts";
+import { extensionPreviewName } from "../shared/extension-preview";
 
 const activeDownloads = new WeakSet<WebContents>();
 const imageExtensions: Record<string, string[]> = {
@@ -56,7 +57,10 @@ export function validateImageRequest(request: ImageContextMenuRequest): void {
     throw new Error("Invalid image menu request.");
   }
   const url = new URL(request.src);
-  if (!["http:", "https:", "data:", "blob:"].includes(url.protocol)) {
+  if (
+    !["http:", "https:", "data:", "blob:"].includes(url.protocol) &&
+    extensionPreviewName(url) === null
+  ) {
     throw new Error("Unsupported image address.");
   }
   if (url.protocol === "data:" && !/^data:image\//iu.test(request.src)) {

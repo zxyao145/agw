@@ -1,4 +1,5 @@
 import { conversationComposerStorage, conversationImageDrafts } from "@agw/chat";
+import { getApiRuntime } from "@agw/api";
 import { chatHttpClient } from "@agw/chat-runtime";
 import { toast } from "sonner";
 import type {
@@ -13,8 +14,6 @@ import type {
   ServerExtensionArchive,
   ServerExtensionCatalog,
   ServerExtensionOrigin,
-  ThemeStyleRequest,
-  ThemeStyleText,
   UnsavedFileItem,
 } from "@desktop/shared/contracts";
 import {
@@ -34,9 +33,9 @@ import { DEFAULT_THEME_ID } from "@desktop/shared/appearance";
 import { extensionDisplayName } from "@desktop/shared/extension-manifest";
 import { parseHostPermissions } from "@desktop/shared/extension-host-permissions";
 import { sameWorkspaceTabScope } from "@desktop/shared/contracts/workspace-tabs";
+import { EXTENSION_HOST_PORT_CHANNEL } from "@desktop/shared/extension-process";
 import { DEFAULT_THEME_TITLE } from "../appearance/resolve-theme";
 import { SourceDocuments } from "../source/source-documents";
-import { A2AService } from "./a2a-service";
 import {
   CloudAccessGrants,
   CloudFileSystem,
@@ -47,14 +46,14 @@ import { ContextService } from "./context-service";
 import { extensionRegistration } from "./extension-contributions";
 import {
   type BrokerExtension,
-  ExtensionBridgeBroker,
   type ExtensionTextCodec,
+  type FrameConnectionInfo,
   type HostTheme,
-  type ImagePreviewRequest,
   type MessageBoxRequest,
   workspaceViewParams,
 } from "./extension-bridge-broker";
-import { ExecutionService, type SessionOwner } from "./execution-service";
+import type { SessionOwner } from "./execution-service";
+import { ExtensionWorkbench } from "./extension-workbench";
 import {
   BUILT_IN_VIEWS,
   extensionViewId,
@@ -72,8 +71,6 @@ export const HANDSHAKE_TIMEOUT_MS = 15_000;
 export const ACTIVATION_HOOK_TIMEOUT_MS = 15_000;
 export const DEACTIVATE_TIMEOUT_MS = 5_000;
 export const UNLOAD_TIMEOUT_MS = 1_000;
-export const HEARTBEAT_INTERVAL_MS = 5_000;
-export const HEARTBEAT_TIMEOUT_MS = 15_000;
 const MAX_BLOCKED_REQUESTS = 20;
 
 export type ExtensionRuntimeStatus =
@@ -217,8 +214,6 @@ type HostFrame = {
   handshake: Deferred;
   handshakeTimer: ReturnType<typeof setTimeout> | null;
   closing: Promise<void> | null;
-  lastPong: number;
-  terminated: boolean;
   shown: boolean;
   loaded: boolean;
   snapshot: string | null;
@@ -321,12 +316,12 @@ export class ExtensionHost {
   public readonly layout: WorkspaceLayoutStore;
   public readonly context: ContextService;
   public readonly cloudGrants = new CloudAccessGrants();
-  public readonly execution: ExecutionService;
-  private readonly broker: ExtensionBridgeBroker;
+  private readonly workbench: ExtensionWorkbench;
   private readonly desktopBridge: AgwDesktopBridge | null;
 
   private startPromise: Promise<void> | null = null;
   private started = false;
+  private hostRecovery = Promise.resolve();
   private safeMode: ExtensionSafeModeState | null = null;
   private serverSyncError: string | null = null;
   private recoveryNotices: ExtensionRecoveryNotice[] = [];
@@ -347,11 +342,8 @@ export class ExtensionHost {
   private layoutFlushScheduled = false;
   private workspaceHolds = 0;
   private workspaceReleaseTimer: ReturnType<typeof setTimeout> | null = null;
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private pingSequence = 0;
   private theme: HostTheme = {
     theme: { id: DEFAULT_THEME_ID, title: DEFAULT_THEME_TITLE, kind: "light", tokens: {} },
-    style: null,
   };
   private themeBackground = "#ffffff";
   private readonly composers: { insertText(text: string): void }[] = [];
@@ -513,62 +505,48 @@ export class ExtensionHost {
       this.fileWriteListener?.(location),
     );
     this.cloud = cloud;
-    this.execution = new ExecutionService({
-      context: this.context,
-      deliver: (owner, event, data) => this.broker.deliverExecution(owner, event, data),
-      refreshConversations: (projectId) => this.refreshConversations?.(projectId),
-      chat: chatHttpClient,
-    });
-    this.broker = new ExtensionBridgeBroker({
-      bridge: () => this.bridge,
-      codec: () => this.bridge,
-      hostInstanceId: this.hostInstanceId,
-      context: this.context,
-      layout: this.layout,
-      cloud,
-      execution: this.execution,
-      a2a: new A2AService(this.context),
-      chat: chatHttpClient,
-      extension: (extensionId) => this.brokerExtension(extensionId),
+    const actions = {
+      "layout.showSidebarView": this.layout.showSidebarView.bind(this.layout),
+      "layout.toggleSidebarView": this.layout.toggleSidebarView.bind(this.layout),
+      "layout.setSidebarVisible": this.layout.setSidebarVisible.bind(this.layout),
+      "layout.openMainView": this.layout.openMainView.bind(this.layout),
       onServerVersionMismatch: () => this.serverVersionMismatchHandler(),
-      theme: () => this.theme,
-      isFrameClosing: (frameId) => this.frames.get(frameId)?.closing !== null,
-      insertComposerText: (text) => {
+      refreshConversations: (projectId: string) => this.refreshConversations?.(projectId),
+      fileWritten: (location: FileWriteLocation) => this.fileWriteListener?.(location),
+      insertComposerText: (text: string) => {
         const composer = this.composers.at(-1);
         if (!composer)
           throw createExtensionError("ERR_UNAVAILABLE", "No chat composer is visible.");
         composer.insertText(text);
       },
-      notify: (extensionId, notification) =>
+      notify: (extensionId: string, notification: Parameters<ExtensionHostOptions["notify"]>[1]) =>
         options.notify(
           extensionDisplayName(this.records.get(extensionId)?.installed.manifest) ?? extensionId,
           notification,
         ),
-      onPong: (frameId, pageId) => {
-        const frame = this.frames.get(frameId);
-        if (frame && frame.pageId === pageId) frame.lastPong = Date.now();
-      },
-      openFile: (extensionId, uri, options, checkCaller) =>
-        this.openFile(extensionId, uri, options, checkCaller),
-      setUnsavedChanges: (frameId, pageId, unsaved) => {
+      openFile: (extensionId: string, uri: string, options: OpenFileOptions, callerToken: string) =>
+        this.openFile(extensionId, uri, options, () =>
+          this.workbench.request<void>("validateOpenFileCaller", callerToken),
+        ),
+      setUnsavedChanges: (frameId: string, pageId: string, unsaved: boolean) => {
         const frame = this.frames.get(frameId);
         if (frame?.kind === "fileViewer" && frame.pageId === pageId && frame.closing === null) {
           this.setUnsaved(frameId, unsaved);
         }
       },
-      setSaveStatus: (frameId, pageId, status) => {
+      setSaveStatus: (frameId: string, pageId: string, status: DocumentSaveStatus | null) => {
         const frame = this.frames.get(frameId);
         if (frame?.kind === "fileViewer" && frame.pageId === pageId && frame.closing === null) {
           this.setSaveStatus(frameId, status);
         }
       },
-      setFileHeaderItems: (frameId, pageId, items) => {
+      setFileHeaderItems: (frameId: string, pageId: string, items: readonly FileHeaderItem[]) => {
         const frame = this.frames.get(frameId);
         if (frame?.kind === "fileViewer" && frame.pageId === pageId && frame.closing === null) {
           this.setFileHeaderItems(frameId, items);
         }
       },
-      confirmOpenExternal: (extensionId, url) =>
+      confirmOpenExternal: (extensionId: string, url: string) =>
         this.confirm({
           kind: "open-link",
           extensionId,
@@ -576,15 +554,29 @@ export class ExtensionHost {
             extensionDisplayName(this.records.get(extensionId)?.installed.manifest) ?? extensionId,
           url,
         }),
-      showMessageBox: (owner, request) => this.showMessageBox(owner, request),
-      previewImage: (owner, request) => this.previewImage(owner, request),
-      floatingChat: {
-        register: (owner, context) => this.registerExtensionFloatingChat(owner, context),
-        setContext: (owner, context) => this.setExtensionFloatingChatContext(owner, context),
-        open: (owner, context) => this.openExtensionFloatingChat(owner, context),
-        close: (owner) => this.closeFloatingChatOwner(owner.frameId, owner.pageId),
-        dispose: (owner) => this.disposeExtensionFloatingChat(owner.frameId, owner.pageId),
-      },
+      showMessageBox: (owner: SessionOwner, request: MessageBoxRequest) =>
+        this.showMessageBox(owner, request),
+      previewImage: (owner: SessionOwner, request: { src: string; name: string }) =>
+        this.previewImage(owner, request),
+      "floatingChat.register": (owner: SessionOwner, context: Record<string, string>) =>
+        this.registerExtensionFloatingChat(owner, context),
+      "floatingChat.setContext": (owner: SessionOwner, context: Record<string, string>) =>
+        this.setExtensionFloatingChatContext(owner, context),
+      "floatingChat.open": (owner: SessionOwner, context: Record<string, string>) =>
+        this.openExtensionFloatingChat(owner, context),
+      "floatingChat.close": (owner: SessionOwner) =>
+        this.closeFloatingChatOwner(owner.frameId, owner.pageId),
+      "floatingChat.dispose": (owner: SessionOwner) =>
+        this.disposeExtensionFloatingChat(owner.frameId, owner.pageId),
+    };
+    this.workbench = new ExtensionWorkbench(new Map(Object.entries(actions)));
+    this.context.subscribe((context) => {
+      this.sendToWorkbench(
+        "setContext",
+        this.context.connection,
+        context,
+        getApiRuntime().explicitAuth === true,
+      );
     });
   }
 
@@ -614,6 +606,10 @@ export class ExtensionHost {
 
   public async resume(): Promise<void> {
     const state = await this.bridge.resumeExtensions();
+    if (!this.workbench.attached) {
+      await this.bridge.attachExtensionHost(this.hostInstanceId);
+      await this.waitForWorkbench();
+    }
     this.safeMode = state.extensionSafeMode;
     this.publish();
     await this.activateEnabled();
@@ -624,7 +620,18 @@ export class ExtensionHost {
     window.addEventListener("beforeunload", this.onBeforeUnload);
     this.bridge.onExtensionEvent((event) => this.onMainEvent(event));
     await this.bridge.attachExtensionHost(this.hostInstanceId);
-    this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_INTERVAL_MS);
+    await this.waitForWorkbench();
+    const unsubscribeTraffic = chatHttpClient.subscribe({}, (event, identity) =>
+      this.workbench.reportChatTraffic([event, identity]),
+    );
+    window.addEventListener(
+      "pagehide",
+      () => {
+        unsubscribeTraffic();
+        this.workbench.close();
+      },
+      { once: true },
+    );
     const state = await this.bridge.getRuntimeState();
     this.safeMode = state.extensionSafeMode;
     this.recoveryNotices = await this.bridge.listExtensionRecoveryNotices();
@@ -633,6 +640,15 @@ export class ExtensionHost {
     this.publish();
     await this.bridge.setExtensionFrameBackground(this.hostInstanceId, this.themeBackground);
     await this.activateEnabled();
+  }
+
+  private waitForWorkbench(): Promise<void> {
+    return withTimeout(
+      this.workbench.whenAttached(),
+      HANDSHAKE_TIMEOUT_MS,
+      "EXTENSION_HOST_UNAVAILABLE",
+      "The extension host did not connect.",
+    );
   }
 
   private async activateEnabled(): Promise<void> {
@@ -745,15 +761,11 @@ export class ExtensionHost {
   /* ---------- 工作区 Workspace ---------- */
 
   /** 当前选中的 CSS 主题的完整样式文本。The complete style text of the selected CSS theme. */
-  public getThemeStyle(request: ThemeStyleRequest): Promise<ThemeStyleText> {
-    return this.bridge.getThemeStyle(request);
-  }
-
   /** 宿主的主题与页面背景色；CSS 主题带有样式文本。The host theme and page background; CSS themes carry their style text. */
   public setTheme(theme: HostTheme, background: string): void {
     this.theme = theme;
     this.themeBackground = background;
-    this.broker.broadcastTheme(theme);
+    this.sendToWorkbench("setTheme", theme);
     if (this.started) void this.bridge.setExtensionFrameBackground(this.hostInstanceId, background);
     this.publish();
   }
@@ -1050,7 +1062,7 @@ export class ExtensionHost {
         if (preserveRegistration) {
           this.floatingChatContexts.set(ownerKey, {});
           this.floatingChatContextScopes.set(ownerKey, this.currentFloatingChatScope());
-          this.broker.emit(frameId, ownerPageId, "chat.floating.contextCleared", {});
+          this.sendToWorkbench("emit", frameId, ownerPageId, "chat.floating.contextCleared", {});
         } else {
           this.floatingChatContexts.delete(ownerKey);
           this.floatingChatContextScopes.delete(ownerKey);
@@ -1080,7 +1092,7 @@ export class ExtensionHost {
       const [frameId, pageId] = ownerKey.split("\0", 2);
       this.floatingChatContexts.set(ownerKey, {});
       this.floatingChatContextScopes.set(ownerKey, scope);
-      this.broker.emit(frameId, pageId, "chat.floating.contextCleared", {});
+      this.sendToWorkbench("emit", frameId, pageId, "chat.floating.contextCleared", {});
     }
     this.publish();
   }
@@ -1115,7 +1127,10 @@ export class ExtensionHost {
       extensionId ??
       "";
     const run = background
-      ? this.broker.call(background.frameId, "commands.execute", { command: action.command, args })
+      ? this.workbench.request("call", background.frameId, "commands.execute", {
+          command: action.command,
+          args,
+        })
       : Promise.reject(
           createExtensionError("ERR_FRAME_GONE", "The extension has no running background."),
         );
@@ -1130,6 +1145,7 @@ export class ExtensionHost {
     const key = this.context.connectionKey;
     if (key !== null && !this.cloudGrants.allows(extensionId, uri, key)) {
       this.cloudGrants.grant(extensionId, uri, directory, key);
+      this.sendToWorkbench("grantCloudRead", extensionId, uri, directory);
     }
   }
 
@@ -1162,9 +1178,11 @@ export class ExtensionHost {
     frame.params = params;
     this.setSaveStatus(frame.frameId, null);
     if (frame.loaded) {
-      void this.broker.call(frame.frameId, "view.onShow", { params }).catch((error: unknown) => {
-        console.error(`[extension ${frame.extensionId}/${viewId}] onShow failed.`, error);
-      });
+      void this.workbench
+        .request("call", frame.frameId, "view.onShow", { params })
+        .catch((error: unknown) => {
+          console.error(`[extension ${frame.extensionId}/${viewId}] onShow failed.`, error);
+        });
     }
   }
 
@@ -1439,9 +1457,11 @@ export class ExtensionHost {
     if (!frame || frame.closing) return;
     frame.params = params;
     if (!frame.loaded) return;
-    void this.broker.call(frame.frameId, "view.onShow", { params }).catch((error: unknown) => {
-      console.error(`[extension ${frame.extensionId}/${frame.viewId}] onShow failed.`, error);
-    });
+    void this.workbench
+      .request("call", frame.frameId, "view.onShow", { params })
+      .catch((error: unknown) => {
+        console.error(`[extension ${frame.extensionId}/${frame.viewId}] onShow failed.`, error);
+      });
   }
 
   /** 错误面板的 "Reload view"。The error panel's "Reload view". */
@@ -1462,7 +1482,7 @@ export class ExtensionHost {
   public reloadFileViewerDocument(instanceKey: string): void {
     const frame = this.instanceFrames.get(instanceKey);
     if (frame?.kind !== "fileViewer" || !frame.loaded || frame.closing !== null) return;
-    this.broker.emit(frame.frameId, frame.pageId, "documents.reloadRequested", null);
+    this.sendToWorkbench("emit", frame.frameId, frame.pageId, "documents.reloadRequested", null);
   }
 
   /**
@@ -1472,7 +1492,7 @@ export class ExtensionHost {
   public selectFileHeaderItem(instanceKey: string, itemId: string, entryId: string | null): void {
     const frame = this.instanceFrames.get(instanceKey);
     if (frame?.kind !== "fileViewer" || !frame.loaded || frame.closing !== null) return;
-    this.broker.emit(frame.frameId, frame.pageId, "workspace.fileHeaderItemSelected", {
+    this.sendToWorkbench("emit", frame.frameId, frame.pageId, "workspace.fileHeaderItemSelected", {
       itemId,
       entryId,
     });
@@ -1680,7 +1700,7 @@ export class ExtensionHost {
     try {
       await abortable(
         withTimeout(
-          this.broker.call(frame.frameId, method, params),
+          this.workbench.request("call", frame.frameId, method, params),
           ACTIVATION_HOOK_TIMEOUT_MS,
           "ACTIVATION_TIMEOUT",
           `${method} did not finish within ${ACTIVATION_HOOK_TIMEOUT_MS / 1000} seconds.`,
@@ -1756,7 +1776,7 @@ export class ExtensionHost {
 
   private async cleanUpWithoutHooks(record: ExtensionRecord): Promise<void> {
     const extensionId = record.installed.instanceId ?? record.installed.id;
-    await this.execution.closeExtension(extensionId, "deactivated", false);
+    await this.cleanupWorkbench("execution.closeExtension", extensionId, "deactivated", false);
     for (const frame of [...this.frames.values()].filter(
       (item) => item.extensionId === extensionId,
     )) {
@@ -1767,6 +1787,7 @@ export class ExtensionHost {
 
   private async releaseExtension(extensionId: string): Promise<void> {
     this.cloudGrants.release(extensionId);
+    await this.cleanupWorkbench("releaseExtension", extensionId);
     await this.bridge.releaseExtensionResources(this.hostInstanceId, extensionId);
   }
 
@@ -1782,11 +1803,16 @@ export class ExtensionHost {
       if (record.installed.source !== "server" || record.installed.serverAvailable === false)
         continue;
       record.installed = { ...record.installed, serverAvailable: false };
+      this.sendToWorkbench(
+        "setExtensionAvailability",
+        record.installed.instanceId ?? record.installed.id,
+        record.installed.releaseHash ?? null,
+        false,
+      );
       this.unregister(record);
       changed = true;
     }
     if (!changed) return;
-    this.broker.revokeStaleServerConnections();
     this.publish();
   }
 
@@ -1879,8 +1905,6 @@ export class ExtensionHost {
       handshake: deferred(),
       handshakeTimer: null,
       closing: null,
-      lastPong: Date.now(),
-      terminated: false,
       shown: kind !== "background",
       loaded: false,
       snapshot: null,
@@ -1926,19 +1950,21 @@ export class ExtensionHost {
       if (frame.handshakeTimer !== null) clearTimeout(frame.handshakeTimer);
       if (!frame.handshake.settled)
         frame.handshake.reject(createExtensionError("ERR_FRAME_CLOSING", "The frame is closing."));
-      this.execution.abortPendingCreations(
+      await this.cleanupWorkbench("setClosing", frame.frameId);
+      const connected = frame.pageId !== null && this.workbench.attached;
+      await this.cleanupWorkbench(
+        "execution.closeFrame",
         frame.frameId,
-        createExtensionError("ERR_FRAME_CLOSING", "The frame is closing."),
+        reason,
+        hooks && connected,
       );
-      const connected = this.broker.isConnected(frame.frameId);
-      await this.execution.closeFrame(frame.frameId, reason, hooks && connected);
       if (hooks && connected) {
         const [method, timeout] =
           frame.kind === "background"
             ? (["lifecycle.deactivate", DEACTIVATE_TIMEOUT_MS] as const)
             : (["view.onUnload", UNLOAD_TIMEOUT_MS] as const);
         await withTimeout(
-          this.broker.call(frame.frameId, method, {}),
+          this.workbench.request("call", frame.frameId, method, {}),
           timeout,
           "HOOK_TIMEOUT",
           `${method} timed out.`,
@@ -1949,7 +1975,7 @@ export class ExtensionHost {
       await this.bridge
         .destroyExtensionFrame(this.hostInstanceId, frame.frameId)
         .catch(() => undefined);
-      this.broker.disconnect(frame.frameId);
+      this.sendToWorkbench("disconnect", frame.frameId);
       await this.bridge
         .releaseExtensionFrameResources(this.hostInstanceId, frame.extensionId, frame.frameId)
         .catch(() => undefined);
@@ -2063,15 +2089,19 @@ export class ExtensionHost {
   private async loadView(frame: HostFrame): Promise<void> {
     try {
       const loadedParams = frame.params;
-      await this.broker.call(frame.frameId, "view.onLoad", { params: loadedParams });
+      await this.workbench.request("call", frame.frameId, "view.onLoad", { params: loadedParams });
       frame.loaded = true;
       // 文件查看器在 onLoad 中收到文件；onLoad 期间文件变化时补发 onShow。
       // File viewers get their file in onLoad; a file change during onLoad is sent with onShow.
       if (frame.kind === "fileViewer") {
         if (frame.params !== loadedParams)
-          await this.broker.call(frame.frameId, "view.onShow", { params: frame.params });
+          await this.workbench.request("call", frame.frameId, "view.onShow", {
+            params: frame.params,
+          });
       } else if (frame.shown) {
-        await this.broker.call(frame.frameId, "view.onShow", { params: frame.params });
+        await this.workbench.request("call", frame.frameId, "view.onShow", {
+          params: frame.params,
+        });
       }
     } catch (error) {
       console.error(`[extension ${frame.extensionId}/${frame.viewId}] view hook failed.`, error);
@@ -2093,9 +2123,11 @@ export class ExtensionHost {
     ) {
       this.clearFloatingChatOwner(frame.frameId, frame.pageId ?? undefined, true);
       if (frame.loaded) {
-        void this.broker.call(frame.frameId, "view.onHide", {}).catch((error: unknown) => {
-          console.error(`[extension ${frame.extensionId}/${frame.viewId}] onHide failed.`, error);
-        });
+        void this.workbench
+          .request("call", frame.frameId, "view.onHide", {})
+          .catch((error: unknown) => {
+            console.error(`[extension ${frame.extensionId}/${frame.viewId}] onHide failed.`, error);
+          });
       }
       return;
     }
@@ -2105,13 +2137,35 @@ export class ExtensionHost {
   /* ---------- 主进程事件与端口 Main events and ports ---------- */
 
   private readonly onWindowMessage = (event: MessageEvent) => {
-    const data = event.data as Partial<ExtensionPortMessage> | null;
-    if (event.source !== window || data?.type !== "agw:extension-port" || event.ports.length !== 1)
-      return;
-    this.attachPort(data as ExtensionPortMessage, event.ports[0]);
+    const data = event.data as
+      | (
+          | Partial<ExtensionPortMessage>
+          | {
+              type: typeof EXTENSION_HOST_PORT_CHANNEL;
+              hostInstanceId: string;
+            }
+        )
+      | null;
+    if (event.source !== window) return;
+    if (
+      data?.type === EXTENSION_HOST_PORT_CHANNEL &&
+      data.hostInstanceId === this.hostInstanceId &&
+      event.ports.length === 1
+    ) {
+      this.workbench.attach(event.ports[0]);
+      this.sendToWorkbench(
+        "setContext",
+        this.context.connection,
+        this.context.snapshot(),
+        getApiRuntime().explicitAuth === true,
+      );
+      this.sendToWorkbench("setTheme", this.theme);
+    } else if (data?.type === "agw:extension-port" && event.ports.length === 0) {
+      void this.connectPage(data as ExtensionPortMessage);
+    }
   };
 
-  private attachPort(message: ExtensionPortMessage, port: MessagePort): void {
+  private async connectPage(message: ExtensionPortMessage): Promise<void> {
     const frame = this.frames.get(message.frameId);
     if (
       !frame ||
@@ -2122,18 +2176,14 @@ export class ExtensionHost {
       frame.origin?.serverId !== message.origin?.serverId ||
       frame.origin?.userId !== message.origin?.userId
     ) {
-      port.close();
       return;
     }
-    if (frame.handshakeTimer !== null) {
-      clearTimeout(frame.handshakeTimer);
-      frame.handshakeTimer = null;
-    }
+    const extension = this.brokerExtension(frame.instanceId);
+    if (!extension) return;
     const reloaded = frame.handshake.settled;
     frame.pageId = message.pageId;
-    frame.lastPong = Date.now();
-    this.broker.connect(
-      {
+    try {
+      const info: FrameConnectionInfo = {
         instanceId: frame.instanceId,
         extensionId: frame.manifestId,
         origin: message.origin,
@@ -2143,9 +2193,18 @@ export class ExtensionHost {
         kind: frame.kind,
         viewId: frame.viewId === null ? null : localViewId(frame.viewId),
         params: frame.params,
-      },
-      port,
-    );
+      };
+      await this.workbench.request("connect", info, extension);
+    } catch (error) {
+      if (frame.pageId === message.pageId)
+        await this.frameFailed(frame, failureOf(error, "EXTENSION_HOST_UNAVAILABLE"));
+      return;
+    }
+    if (frame.closing || frame.pageId !== message.pageId) return;
+    if (frame.handshakeTimer !== null) {
+      clearTimeout(frame.handshakeTimer);
+      frame.handshakeTimer = null;
+    }
     if (!reloaded) frame.handshake.resolve();
     else if (frame.kind !== "background") void this.loadView(frame);
     this.publish();
@@ -2155,7 +2214,7 @@ export class ExtensionHost {
     const instanceId = event.instanceId ?? event.extensionId;
     switch (event.type) {
       case "file-change":
-        this.broker.emit(event.frameId, event.pageId, "fs.changed", {
+        this.sendToWorkbench("emit", event.frameId, event.pageId, "fs.changed", {
           watchId: event.watchId,
           event: event.event,
         });
@@ -2227,6 +2286,16 @@ export class ExtensionHost {
       }
       case "extension-failed":
         void this.fail(instanceId, { code: event.code, message: event.message });
+        return;
+      case "extension-host-exited":
+        this.workbench.close();
+        this.hostRecovery = this.clearExitedHost(event.restarting);
+        return;
+      case "extension-host-restarted":
+        void this.hostRecovery
+          .then(() => this.waitForWorkbench())
+          .then(() => this.activateEnabled())
+          .catch((error: unknown) => console.error("Unable to restart extensions.", error));
         return;
     }
   }
@@ -2306,12 +2375,8 @@ export class ExtensionHost {
     }
   }
 
-  /**
-   * 视图页面的图片预览：宿主用 Blob URL 显示图片，用户关闭时完成；新的预览替换当前预览，被替换的调用完成。
-   * A view page's image preview: the host shows the image through a Blob URL and settles when the user closes it; a new
-   * preview replaces the current one, whose call settles.
-   */
-  private previewImage(owner: SessionOwner, request: ImagePreviewRequest): Promise<void> {
+  /** 图片由独立的预览地址提供。Image contents are served from the preview origin. */
+  private previewImage(owner: SessionOwner, request: { src: string; name: string }): Promise<void> {
     const frame = this.frames.get(owner.frameId);
     if (!frame || frame.closing !== null || frame.pageId !== owner.pageId) {
       return Promise.reject(createExtensionError("ERR_FRAME_GONE", "The frame is gone."));
@@ -2321,7 +2386,7 @@ export class ExtensionHost {
       this.imagePreview = {
         preview: {
           id: this.nextImagePreviewId++,
-          src: URL.createObjectURL(new Blob([request.data], { type: request.type })),
+          src: request.src,
           name: request.name,
         },
         frameId: owner.frameId,
@@ -2355,12 +2420,11 @@ export class ExtensionHost {
     this.endImagePreview()!.reject(createExtensionError("ERR_FRAME_GONE", "The frame is gone."));
   }
 
-  /** 移除当前的图片预览并释放 Blob URL。Removes the current image preview and revokes its Blob URL. */
+  /** 移除当前图片预览。Removes the current image preview. */
   private endImagePreview(): PendingImagePreview | null {
     const preview = this.imagePreview;
     if (!preview) return null;
     this.imagePreview = null;
-    URL.revokeObjectURL(preview.preview.src);
     this.publish();
     return preview;
   }
@@ -2421,7 +2485,7 @@ export class ExtensionHost {
     extensionId: string,
     uri: string,
     options: OpenFileOptions,
-    checkCaller: () => void,
+    checkCaller: () => void | Promise<void>,
   ): Promise<void> {
     const location = parseCloudUri(uri);
     if (location.path === "" || !sameWorkspaceTabScope(this.currentProjectScope(), location)) {
@@ -2435,7 +2499,7 @@ export class ExtensionHost {
     if (!sameWorkspaceTabScope(expectedScope, location))
       throw createExtensionError("ERR_UNAVAILABLE", "The tab group for this file is unavailable.");
     await this.tabs.whenLoaded();
-    checkCaller();
+    await checkCaller();
     const { group, scope } = this.tabs.getSnapshot();
     const currentCaller =
       this.context.connectionKey === key &&
@@ -2467,8 +2531,8 @@ export class ExtensionHost {
     this.setUnsaved(frame.frameId, false);
     this.setSaveStatus(frame.frameId, null);
     this.setFileHeaderItems(frame.frameId, []);
-    await this.execution.closePage(frame.frameId, pageId);
-    this.broker.disconnect(frame.frameId, pageId);
+    await this.cleanupWorkbench("execution.closePage", frame.frameId, pageId);
+    this.sendToWorkbench("disconnect", frame.frameId, pageId);
     if (frame.kind === "background") {
       await this.fail(frame.extensionId, {
         code: "BACKGROUND_RELOADED",
@@ -2479,16 +2543,37 @@ export class ExtensionHost {
     this.startHandshakeTimer(frame);
   }
 
-  private heartbeat(): void {
-    const now = Date.now();
-    for (const frame of this.frames.values()) {
-      if (frame.closing || frame.pageId === null || frame.terminated) continue;
-      if (now - frame.lastPong > HEARTBEAT_TIMEOUT_MS) {
-        frame.terminated = true;
-        void this.bridge.terminateExtensionFrameProcess(this.hostInstanceId, frame.frameId);
-        continue;
+  private sendToWorkbench(method: string, ...args: unknown[]): void {
+    void this.cleanupWorkbench(method, ...args);
+  }
+
+  private async clearExitedHost(restarting: boolean): Promise<void> {
+    for (const record of this.records.values()) {
+      record.activation?.abort();
+      if (
+        record.status === "active" ||
+        record.status === "activating" ||
+        record.status === "deactivating"
+      ) {
+        this.unregister(record);
+        record.status = "inactive";
+        record.storageUri = null;
       }
-      this.broker.ping(frame.frameId, ++this.pingSequence);
+    }
+    await Promise.all(
+      [...this.frames.values()].map((frame) => this.closeFrame(frame, "deactivated", false)),
+    );
+    this.cloudGrants.clear();
+    if (!restarting) this.safeMode = (await this.bridge.getRuntimeState()).extensionSafeMode;
+    this.publish();
+  }
+
+  private async cleanupWorkbench(method: string, ...args: unknown[]): Promise<void> {
+    if (!this.workbench.attached) return;
+    try {
+      await this.workbench.request(method, ...args);
+    } catch (error) {
+      if (this.workbench.attached) console.warn(`Extension host ${method}`, error);
     }
   }
 
@@ -2545,6 +2630,12 @@ export class ExtensionHost {
       else if (record.status === "invalid" || record.status === "incompatible")
         record.status = "inactive";
       const serverAvailable = installed.source !== "server" || installed.serverAvailable !== false;
+      this.sendToWorkbench(
+        "setExtensionAvailability",
+        instanceId,
+        installed.releaseHash ?? null,
+        serverAvailable,
+      );
       if (!serverAvailable) this.unregister(record);
       if (
         releaseChanged &&
@@ -2559,7 +2650,6 @@ export class ExtensionHost {
         record.registered = true;
       }
     }
-    this.broker.revokeStaleServerConnections();
     this.publish();
   }
 

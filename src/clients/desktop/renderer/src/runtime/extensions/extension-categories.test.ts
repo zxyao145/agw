@@ -143,8 +143,15 @@ test("the Extensions page lists extensions by name, using the id without a manif
   assert.deepEqual(input, [...all, unreadable, sameName]);
 });
 
-test("theme titles come from the manifest", () => {
+test("theme titles come from the manifest and mark legacy CSS migration", () => {
   assert.deepEqual(themeTitles(themeWithViews.installed.manifest), ["Day", "Night"]);
+  assert.deepEqual(
+    themeTitles({
+      ...themeOnly.installed.manifest!,
+      contributes: { themes: [{ id: "paper", title: "Paper", path: "themes/paper.css" }] },
+    }),
+    ["Paper (CSS theme; migrate to JSON)"],
+  );
   assert.deepEqual(themeTitles(viewer.installed.manifest), []);
   assert.deepEqual(themeTitles(null), []);
 });

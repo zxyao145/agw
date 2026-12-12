@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, relative, isAbsolute, sep } from "node:path";
+import { buffer } from "node:stream/consumers";
 
 import type {
   ExtensionGrants,
@@ -15,9 +17,10 @@ import type { ExtensionManifest } from "@agw/extension-sdk";
 import { evaluateExtensionManifest, manifestPackagePaths } from "../../shared/extension-manifest";
 import { isGrantCovered } from "../settings/settings-store";
 import { readExtensionThemes } from "./extension-theme-file";
-import { type ThemeStyleCompiler, themeStyleCompiler } from "./extension-theme-style-cache";
 
+export const MAX_EXTENSION_MANIFEST_BYTES = 64 * 1024;
 export const MAX_ICON_BYTES = 256 * 1024;
+const MAX_PACKAGE_ICON_BYTES = 512 * 1024;
 
 /** 包内图标扩展名对应的 MIME。The MIME type of each package icon extension. */
 const ICON_MIME_TYPES: Readonly<Record<string, string>> = {
@@ -77,15 +80,13 @@ function errorEntry(directory: string, errors: ExtensionValidationError[]): Cata
 }
 
 /**
- * 读取并校验一个 extension 根目录；`expectedId` 为 null 时（暂存目录）不检查目录名。CSS 主题由 `compiler` 编译与缓存。
+ * 读取并校验一个 extension 根目录；`expectedId` 为 null 时（暂存目录）不检查目录名。
  * Reads and validates one extension root directory; a null `expectedId` (staging) skips the directory-name check.
- * `compiler` compiles and caches CSS themes.
  */
 export async function readExtensionDirectory(
   directory: string,
   appVersion: string,
   expectedId: string | null = basename(directory),
-  compiler: ThemeStyleCompiler = themeStyleCompiler,
   options: { serverProjection?: boolean } = {},
 ): Promise<CatalogEntry> {
   const rootRealPath = await realpath(directory);
@@ -106,9 +107,22 @@ export async function readExtensionDirectory(
     ]);
   }
 
+  const manifestBytes = await buffer(
+    createReadStream(manifestRealPath, { end: MAX_EXTENSION_MANIFEST_BYTES }),
+  );
+  if (manifestBytes.byteLength > MAX_EXTENSION_MANIFEST_BYTES) {
+    return errorEntry(directory, [
+      {
+        code: "MANIFEST_TOO_LARGE",
+        message: `manifest.json exceeds ${MAX_EXTENSION_MANIFEST_BYTES / 1024} KiB.`,
+        path: null,
+      },
+    ]);
+  }
+
   let raw: unknown;
   try {
-    raw = JSON.parse(await readFile(manifestFile, "utf8"));
+    raw = JSON.parse(manifestBytes.toString("utf8"));
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return errorEntry(directory, [
@@ -126,6 +140,7 @@ export async function readExtensionDirectory(
     options.serverProjection === true && ((manifest?.targets ?? 0) & 1) !== 0;
   const errors = [...evaluation.errors];
   const icons: Record<string, string> = {};
+  let iconBytes = 0;
   let themes: ExtensionTheme[] = [];
   if (manifest) {
     const themeFiles = new Map<string, string>();
@@ -165,9 +180,9 @@ export async function readExtensionDirectory(
         });
         continue;
       }
-      const actualChecksum = createHash("sha256")
-        .update(await readFile(fileRealPath))
-        .digest("hex");
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(fileRealPath)) hash.update(chunk);
+      const actualChecksum = hash.digest("hex");
       if (actualChecksum !== expectedChecksum) {
         errors.push({
           code: "PACKAGE_CHECKSUM_MISMATCH",
@@ -257,7 +272,8 @@ export async function readExtensionDirectory(
       }
       if (reference.kind === "theme") themeFiles.set(reference.path, fileRealPath);
       if (reference.kind !== "icon" || reference.path in icons) continue;
-      if (info.size > MAX_ICON_BYTES) {
+      const bytes = await buffer(createReadStream(fileRealPath, { end: MAX_ICON_BYTES }));
+      if (bytes.byteLength > MAX_ICON_BYTES) {
         errors.push({
           code: "ICON_TOO_LARGE",
           message: `"${reference.path}" exceeds ${MAX_ICON_BYTES / 1024} KB.`,
@@ -265,17 +281,20 @@ export async function readExtensionDirectory(
         });
         continue;
       }
+      iconBytes += bytes.byteLength;
+      if (iconBytes > MAX_PACKAGE_ICON_BYTES) {
+        errors.push({
+          code: "EXTENSION_ICON_SIZE_LIMIT_EXCEEDED",
+          message: `The extension's icons exceed ${MAX_PACKAGE_ICON_BYTES / 1024} KiB in total.`,
+          path: reference.field,
+        });
+        break;
+      }
       const mimeType = ICON_MIME_TYPES[extname(reference.path)];
-      icons[reference.path] =
-        `data:${mimeType};base64,${(await readFile(fileRealPath)).toString("base64")}`;
+      icons[reference.path] = `data:${mimeType};base64,${bytes.toString("base64")}`;
     }
     // 主题文件在包内路径检查之后读取与校验。Theme files are read and validated after the package path checks.
-    const result = await readExtensionThemes(
-      manifest.contributes?.themes ?? [],
-      themeFiles,
-      rootRealPath,
-      compiler,
-    );
+    const result = await readExtensionThemes(manifest.contributes?.themes ?? [], themeFiles);
     themes = result.themes;
     errors.push(...result.errors);
   }

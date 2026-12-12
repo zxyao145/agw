@@ -48,7 +48,6 @@ import {
   type RpcPort,
   type TextDocument,
   type TextDocumentAdapter,
-  type ThemeChangedNotification,
   type ThemeInfo,
 } from "@agw/extension-sdk";
 import { ExtensionAccessGrants } from "@desktop/main/extensions/extension-access-grants";
@@ -76,7 +75,6 @@ import {
   createMainProcess,
   sampleExtension,
   startExtensionHost,
-  TEST_THEME_DEFAULTS,
 } from "./extension-host.test-helper";
 import { ExecutionService } from "./execution-service";
 import { extensionRegistration } from "./extension-contributions";
@@ -134,7 +132,7 @@ async function connectSdk(port: MessagePort): Promise<{
   const welcomeData = await welcome;
   router.delete("welcome");
   return {
-    api: createExtensionApi(endpoint, welcomeData, router, TEST_THEME_DEFAULTS),
+    api: createExtensionApi(endpoint, welcomeData, router),
     welcome: welcomeData,
     events,
     endpoint,
@@ -160,7 +158,6 @@ type HarnessOptions = {
 
 const DEFAULT_HOST_THEME: HostTheme = {
   theme: { id: "default", title: "Default", kind: "dark", tokens: { "--background": "#000" } },
-  style: null,
 };
 
 async function createHarness(permissions: ExtensionPermission[], options: HarnessOptions = {}) {
@@ -732,71 +729,40 @@ test("the context snapshot and change events only carry permitted fields", async
   assert.equal(withProject.api.context.get().project?.id, "next");
 });
 
-const CSS_THEME: HostTheme = {
+const PAPER_THEME: HostTheme = {
   theme: {
-    id: "css-theme:paper",
+    id: "theme:paper",
     title: "Paper",
     kind: "dark",
     tokens: { "--background": "#111" },
   },
-  style: { styleId: "a".repeat(64), cssText: ":root.dark { --background: #111; }" },
 };
 
 for (const kind of ["mainView", "background"] as const) {
-  test(`a ${kind} connection gets the complete theme snapshot and per-connection style operations`, async () => {
-    const harness = await createHarness([], { kind, theme: CSS_THEME });
-    assert.deepEqual(harness.welcome.theme, {
-      ...CSS_THEME.theme,
-      cssText: CSS_THEME.style!.cssText,
-    });
-    assert.equal(harness.welcome.themeStyleId, CSS_THEME.style!.styleId);
-    assert.equal(harness.api.theme.get().cssText, CSS_THEME.style!.cssText);
+  test(`a ${kind} connection receives the current theme tokens and mode changes`, async () => {
+    const harness = await createHarness([], { kind, theme: PAPER_THEME });
+    assert.deepEqual(harness.welcome.theme, PAPER_THEME.theme);
+    assert.deepEqual(harness.api.theme.get(), PAPER_THEME.theme);
     const received: ThemeInfo[] = [];
     harness.api.theme.onDidChange((theme) => received.push(theme));
-    const operations = () =>
-      harness.events
-        .filter(([name]) => name === "theme.changed")
-        .map(([, data]) => (data as ThemeChangedNotification).style);
 
-    // Mode 变化、样式相同：unchanged，公开事件仍带完整文本。A mode change with the same style: unchanged, and the public
-    // event still carries the complete text.
     const light = {
-      ...CSS_THEME.theme,
+      ...PAPER_THEME.theme,
       kind: "light" as const,
       tokens: { "--background": "#fff" },
     };
-    harness.broker.broadcastTheme({ theme: light, style: CSS_THEME.style });
-    await until(() => received.length === 1, "the unchanged push");
-    assert.deepEqual(operations(), [{ operation: "unchanged", styleId: CSS_THEME.style!.styleId }]);
-    assert.deepEqual(received[0], { ...light, cssText: CSS_THEME.style!.cssText });
-
-    // 同一主题 id 的内容更新：replace。A content update under the same theme id: replace.
-    const updated = { styleId: "b".repeat(64), cssText: ":root { --background: #222; }" };
-    harness.broker.broadcastTheme({ theme: light, style: updated });
-    await until(() => received.length === 2, "the replace push");
-    assert.deepEqual(operations()[1], { operation: "replace", ...updated });
-    assert.equal(harness.api.theme.get().cssText, updated.cssText);
-
-    // 转入 JSON 或 Default：clear，之后再次推送为 unchanged(null)。Moving to JSON or Default: clear, then unchanged(null).
-    const plain = { id: "default", title: "Default", kind: "light" as const, tokens: {} };
-    harness.broker.broadcastTheme({ theme: plain, style: null });
-    harness.broker.broadcastTheme({ theme: plain, style: null });
-    await until(() => received.length === 4, "the clear pushes");
-    assert.deepEqual(operations().slice(2), [
-      { operation: "clear", styleId: null },
-      { operation: "unchanged", styleId: null },
-    ]);
-    assert.deepEqual(received[3], plain);
-    assert.equal("cssText" in harness.api.theme.get(), false);
+    harness.broker.broadcastTheme({ theme: light });
+    harness.broker.broadcastTheme(DEFAULT_HOST_THEME);
+    await until(() => received.length === 2, "the theme changes");
+    assert.deepEqual(received, [light, DEFAULT_HOST_THEME.theme]);
+    assert.deepEqual(harness.api.theme.get(), DEFAULT_HOST_THEME.theme);
   });
 }
 
-test("a reconnected page gets the current style again in its welcome", async () => {
-  const first = await createHarness([], { theme: CSS_THEME });
-  first.broker.broadcastTheme(DEFAULT_HOST_THEME);
-  const second = await createHarness([], { theme: CSS_THEME });
-  assert.equal(second.welcome.themeStyleId, CSS_THEME.style!.styleId);
-  assert.equal(second.welcome.theme.cssText, CSS_THEME.style!.cssText);
+test("a reconnected page gets the current theme tokens in its welcome", async () => {
+  const harness = await createHarness([], { theme: PAPER_THEME });
+  assert.deepEqual(harness.welcome.theme, PAPER_THEME.theme);
+  assert.equal(harness.welcome.themeStyleId, null);
 });
 
 test("only file viewers report unsaved changes", async () => {
@@ -2153,11 +2119,11 @@ class BytesEditor implements BinaryDocumentAdapter<Uint8Array> {
 
 /**
  * 文档会话的测试环境：生产代码的 ExtensionHost（确认队列、未保存状态与通知）及其 broker，主进程一侧在测试进程中实现。
- * 会话读写存储目录中的本地文件，经主进程的 ExtensionFileSystem（写入前提、原子提交）与 text-codec；宿主在 `window`
+ * 会话经独立宿主的 ExtensionFileSystem 与 text-codec 读写存储目录；主界面在 `window`
  * 上接收端口，会话在 `window` 上处理快捷键，这里用 jsdom 的 window。
  * The document session environment: a real ExtensionHost (confirmation queue, unsaved state and notifications) with
  * its broker, and the main-process side inside the test process. Sessions read and write local files in the storage
- * directory through the main-process ExtensionFileSystem (write preconditions, atomic commits) and text codec; the
+ * directory through the utility host's ExtensionFileSystem and text codec; the
  * host receives ports and the session handles its shortcut on `window`, a jsdom window here.
  */
 async function createDocumentHost() {
@@ -2166,12 +2132,8 @@ async function createDocumentHost() {
   });
   Object.defineProperty(globalThis, "window", { configurable: true, value: window });
   const storage = await createScratchDirectory("document-session");
-  const localFiles = new ExtensionFileSystem(
-    new ExtensionAccessGrants(),
-    new ReplacedFileRegistry(),
-  );
   const notifications: string[] = [];
-  /** 主进程收到的本地文件操作。The local file operations the main process received. */
+  /** 独立宿主收到的文件操作。File operations received by the utility host. */
   const fileOperations: string[] = [];
   /** 不为 null 时，写入提交后等到 released 才回复。When set, a committed write replies only after released. */
   let writeHold: { held(): void; released: Promise<void> } | null = null;
@@ -2187,29 +2149,12 @@ async function createDocumentHost() {
     ]),
     storageDirectory: storage.path,
     workspaceTabsDirectory: storage.path,
-    channels: {
-      extensionFileSystem: async (caller, request) => {
-        fileOperations.push(request.operation);
-        const result = await toExtensionIpcResult(() =>
-          localFiles.execute(
-            {
-              extensionId: caller.extensionId,
-              grantedPermissions: [],
-              storageDirectory: storage.path,
-            },
-            request,
-          ),
-        );
-        if (request.operation === "writeFile" && writeHold !== null) {
-          writeHold.held();
-          await writeHold.released;
-        }
-        return result;
-      },
-      decodeText: (bytes, encoding) =>
-        toExtensionIpcResult(async () => decodeText(bytes, encoding)),
-      encodeText: (text, options) => toExtensionIpcResult(async () => encodeText(text, options)),
-      listTextEncodings: async () => listTextEncodings(),
+    observeFileOperation: (operation) => fileOperations.push(operation),
+    afterFileOperation: async (operation) => {
+      if (operation === "writeFile" && writeHold !== null) {
+        writeHold.held();
+        await writeHold.released;
+      }
     },
   });
   const host = new ExtensionHost({
@@ -2241,11 +2186,10 @@ async function createDocumentHost() {
   }, "the editor page");
   const api = await page.api;
   /**
-   * 页面发出一个请求并等到回复；回复到达时宿主已经处理并回复了页面此前发来的全部请求。
-   * The page sends one request and waits for the reply; by then the host handled and answered every earlier request.
+   * 等待页面此前发出的界面指令。Wait for the page's earlier workbench commands.
    */
   const flush = async () => {
-    await api.fs.listTextEncodings();
+    await api.workspace.setSidebarVisible(false);
   };
   after(async () => {
     await api.workspace.setUnsavedChanges(false);
@@ -2253,6 +2197,8 @@ async function createDocumentHost() {
     release();
     host.releaseScope(scope);
     await until(() => host.frameIdOf(instanceKey) === null, "the editor to close");
+    await main.bridge.getWorkspaceTabs(scope.serverId, scope.projectId);
+    main.dispose();
     window.close();
     Reflect.deleteProperty(globalThis, "window");
     await storage.dispose();

@@ -18,6 +18,8 @@ import { Image, type ImageOptions } from "@tiptap/extension-image";
 import { Link } from "@tiptap/extension-link";
 import { BulletList, ListItem, OrderedList, type ListItemOptions } from "@tiptap/extension-list";
 import { Paragraph, type ParagraphOptions } from "@tiptap/extension-paragraph";
+import type { StateField } from "@tiptap/pm/state";
+import type { DecorationSet } from "@tiptap/pm/view";
 import {
   Table,
   TableCell,
@@ -29,6 +31,7 @@ import { StarterKit } from "@tiptap/starter-kit";
 import { common, createLowlight } from "lowlight";
 import { Lexer } from "marked";
 
+import { editsTextOutside } from "../editor/changed-ranges";
 import { recordBlock } from "./markdown-blocks";
 import {
   renderHeadingMarkdown,
@@ -591,7 +594,29 @@ const EditCodeBlock = CodeBlockLowlight.extend({
   // extend copies the parent's config, so the parent's addProseMirrorPlugins would run once more through this.parent
   // and add the highlight plugin twice; this returns the parent's plugins only.
   addProseMirrorPlugins() {
-    return this.parent?.() ?? [];
+    const plugins = this.parent?.() ?? [];
+    const highlighting: StateField<DecorationSet> | undefined = plugins.find(
+      (plugin) => plugin.spec.state && plugin.props.decorations,
+    )?.spec.state;
+    if (!highlighting) throw new Error("The code block highlighting plugin is missing.");
+
+    // 普通文本输入只移动装饰的位置。Plain text edits outside code blocks only move syntax decorations.
+    const { apply } = highlighting;
+    const codeBlock = this.name;
+    highlighting.apply = function (tr, decorations, oldState, newState) {
+      if (!tr.docChanged) return decorations;
+      const previousBlock = oldState.selection.$head.parent.type.name;
+      const currentBlock = newState.selection.$head.parent.type.name;
+      if (
+        previousBlock !== codeBlock &&
+        currentBlock !== codeBlock &&
+        editsTextOutside(tr, codeBlock)
+      ) {
+        return decorations.map(tr.mapping, tr.doc);
+      }
+      return apply.call(this, tr, decorations, oldState, newState);
+    };
+    return plugins;
   },
   parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) => {
     const info = String(token.lang ?? "");

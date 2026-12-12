@@ -43,19 +43,6 @@ const THEMES: AvailableTheme[] = [
       dark: {},
     },
   },
-  {
-    id: "night-themes:night",
-    title: "Night",
-    extensionName: "Night Themes",
-    label: "Night",
-    theme: {
-      format: "css",
-      id: "night",
-      title: "Night",
-      styleId: "c".repeat(64),
-      byteLength: 32,
-    },
-  },
 ];
 
 const MANAGE_HREF = "/extensions/?category=themes&returnTo=%2Fdesktop%2Fchat%2F";
@@ -327,16 +314,12 @@ test("choosing a mode saves it", async () => {
   assert.equal(modeButton("Light mode").getAttribute("aria-pressed"), "true");
 });
 
-test("the Theme select lists Default and the available themes", () => {
+test("the Theme select lists Default and the available JSON themes", () => {
   renderForm(INITIAL, recordingSave().save);
-  assert.deepEqual(optionValues(themeSelect()), [
-    "default",
-    "soft-theme:soft",
-    "night-themes:night",
-  ]);
+  assert.deepEqual(optionValues(themeSelect()), ["default", "soft-theme:soft"]);
   assert.deepEqual(
     Array.from(themeSelect().options).map((option) => option.textContent),
-    ["Default", "Soft", "Night"],
+    ["Default", "Soft"],
   );
   assert.equal(themeSelect().value, "default");
 });
@@ -344,9 +327,9 @@ test("the Theme select lists Default and the available themes", () => {
 test("choosing a theme saves it with the mode", async () => {
   const { calls, save } = recordingSave();
   renderForm({ ...INITIAL, mode: "light" }, save);
-  choose(themeSelect(), "night-themes:night");
+  choose(themeSelect(), "soft-theme:soft");
   await environment.waitFor(() => assert.equal(calls.length, 1));
-  assert.deepEqual(calls[0], { ...INITIAL, mode: "light", theme: "night-themes:night" });
+  assert.deepEqual(calls[0], { ...INITIAL, mode: "light", theme: "soft-theme:soft" });
 });
 
 test("a rejected theme or mode save returns to the saved value", async () => {

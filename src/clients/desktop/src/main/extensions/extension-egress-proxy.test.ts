@@ -5,7 +5,11 @@ import { createServer as createTcpServer, connect, type Socket } from "node:net"
 import test from "node:test";
 
 import { parseHostPermissions } from "../../shared/extension-host-permissions";
-import { type EgressBlockedEvent, ExtensionEgressProxy } from "./extension-egress-proxy";
+import {
+  type EgressBlockedEvent,
+  ExtensionEgressProxy,
+  MAX_EGRESS_PROXY_SOCKETS_PER_EXTENSION,
+} from "./extension-egress-proxy";
 
 async function listen(server: Server | ReturnType<typeof createTcpServer>): Promise<number> {
   server.listen(0, "127.0.0.1");
@@ -209,4 +213,27 @@ test("closing the proxy stops listening and closes open tunnels", async () => {
     }),
   );
   await destination.close();
+});
+
+test("the proxy closes client sockets above its per-extension cap", async () => {
+  const proxy = new ExtensionEgressProxy({
+    getPermissions: () => [],
+    resolveUpstream: async () => "DIRECT",
+    onBlocked: () => undefined,
+  });
+  const proxyPort = await proxy.start();
+  const sockets = Array.from({ length: MAX_EGRESS_PROXY_SOCKETS_PER_EXTENSION }, () => {
+    const socket = connect(proxyPort, "127.0.0.1");
+    return { socket, connected: once(socket, "connect") };
+  });
+  const excess = connect(proxyPort, "127.0.0.1");
+  const excessClosed = once(excess, "close");
+  try {
+    await Promise.all(sockets.map((entry) => entry.connected));
+    await excessClosed;
+  } finally {
+    excess.destroy();
+    for (const { socket } of sockets) socket.destroy();
+    await proxy.close();
+  }
 });

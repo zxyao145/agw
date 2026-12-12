@@ -35,6 +35,7 @@ export type ExtensionEgressProxyOptions = {
 };
 
 const HOP_BY_HOP_HEADERS = ["proxy-connection", "proxy-authorization", "connection", "keep-alive"];
+export const MAX_EGRESS_PROXY_SOCKETS_PER_EXTENSION = 64;
 
 function splitHostPort(value: string): { host: string; port: number } | null {
   const match = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/u.exec(value);
@@ -126,9 +127,14 @@ export class ExtensionEgressProxy {
     await closed;
   }
 
-  private track(socket: Duplex): void {
+  private track(socket: Duplex): boolean {
+    if (!this.sockets.has(socket) && this.sockets.size >= MAX_EGRESS_PROXY_SOCKETS_PER_EXTENSION) {
+      socket.destroy();
+      return false;
+    }
     this.sockets.add(socket);
     socket.once("close", () => this.sockets.delete(socket));
+    return true;
   }
 
   private async resolveUpstream(url: string, blockedUrl: string, resourceType: "connect" | "http") {
@@ -149,7 +155,7 @@ export class ExtensionEgressProxy {
     client: Duplex,
     head: Buffer,
   ): Promise<void> {
-    this.track(client);
+    if (!this.track(client)) return;
     client.on("error", () => client.destroy());
     const target = splitHostPort(request.url ?? "");
     if (!target) {
@@ -182,7 +188,10 @@ export class ExtensionEgressProxy {
       tunnel.destroy();
       return;
     }
-    this.track(tunnel);
+    if (!this.track(tunnel)) {
+      client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+      return;
+    }
     tunnel.on("error", () => client.destroy());
     client.on("close", () => tunnel.destroy());
     tunnel.on("close", () => client.destroy());
@@ -230,7 +239,13 @@ export class ExtensionEgressProxy {
       createConnection: (_options, created) => {
         openTunnel(upstream, url.hostname, port).then(
           (socket) => {
-            this.track(socket);
+            if (!this.track(socket)) {
+              created(
+                new Error("The extension egress proxy socket limit was reached."),
+                undefined as never,
+              );
+              return;
+            }
             created(null, socket);
           },
           (error: Error) => created(error, undefined as never),

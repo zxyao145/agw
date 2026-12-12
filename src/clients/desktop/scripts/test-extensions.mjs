@@ -1,7 +1,6 @@
-// extension 完整流程的集成测试：构建 → 启动 SQLite Standalone Host 与本地服务 → 三次运行 Electron（首次、重新启动与
-// 性能测试）。
-// Full-flow extension integration test: build, start a SQLite Standalone Host and local services, then run
-// Electron three times (first launch, restart and performance).
+// extension 完整流程的集成测试。启动 SQLite Standalone Host 与本地服务后运行 Electron 的隔离、首次、重启和性能测试。
+// Full-flow extension integration test. Starts a SQLite Standalone Host and local services, then runs the isolation,
+// first-launch, restart and performance phases in Electron.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -913,6 +912,10 @@ async function main() {
   await rm(root, { recursive: true, force: true });
   await mkdir(join(root, "logs"), { recursive: true });
 
+  if (process.platform === "darwin" && values.scenario === "full") {
+    await run("xcrun", ["swiftc", "scripts/native-mouse.swift", "-o", join(root, "native-mouse")]);
+  }
+
   await run("pnpm", ["build:renderer"], { cwd: desktopDirectory });
   await rm(join(desktopDirectory, "resources", "renderer"), { recursive: true, force: true });
   await cp(
@@ -1068,12 +1071,14 @@ async function main() {
 
   const phases =
     values.scenario === "full"
-      ? ["first", "restart", "performance"]
+      ? ["isolation", "first", "restart", "performance"]
       : values.scenario === "server-extension"
         ? ["server-extension", "server-restart"]
         : [values.scenario];
   for (const phase of phases) {
-    if (phase === "server-restart") hubProxy.setCatalogDelay(true);
+    if (phase === "restart" || phase === "server-restart") hubProxy.setCatalogDelay(true);
+    const phaseUserData = phase === "isolation" ? join(root, "isolation-user-data") : userData;
+    if (phase === "isolation") await cp(userData, phaseUserData, { recursive: true });
     const performance = phase === "performance" ? await writePerformanceInputs() : null;
     const home =
       phase === "local-skills"
@@ -1088,7 +1093,7 @@ async function main() {
       JSON.stringify(
         {
           phase,
-          userData,
+          userData: phaseUserData,
           fixtures,
           projectDirectory,
           remoteProfile,

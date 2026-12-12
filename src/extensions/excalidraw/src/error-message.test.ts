@@ -51,7 +51,6 @@ function connectHost(notifications: unknown[]) {
       themeStyleId: null,
     },
     new Map(),
-    ":root { --spacing: 0.25rem; }",
   );
   return {
     api,

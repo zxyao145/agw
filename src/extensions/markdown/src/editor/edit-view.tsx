@@ -78,13 +78,10 @@ function EditDocumentLayout({
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [documentColumn, setDocumentColumn] = useState<HTMLDivElement | null>(null);
   const headings = useSyncExternalStore(outline.subscribe, () => outline.headings);
-  const { active, pin } = useActiveHeading({
+  const { listRef, pin } = useActiveHeading({
     scroller: ready ? scroller : null,
     documentColumn,
-    headingElements: () =>
-      outline.headings.map(
-        (_, index) => editor.view.nodeDOM(outline.position(index)) as HTMLElement | null,
-      ),
+    headingElement: (index) => editor.view.nodeDOM(outline.position(index)) as HTMLElement | null,
     headings,
   });
 
@@ -102,7 +99,7 @@ function EditDocumentLayout({
         <div ref={setDocumentColumn} className="edit-column document-column">
           <EditorContent editor={editor} className="edit-content" />
         </div>
-        <OutlinePanel headings={headings} active={active} onSelect={selectHeading} />
+        <OutlinePanel headings={headings} listRef={listRef} onSelect={selectHeading} />
       </div>
     </div>
   );

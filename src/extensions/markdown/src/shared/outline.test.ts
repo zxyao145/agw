@@ -38,16 +38,40 @@ test("sameOutline compares the level and label of every item", () => {
 });
 
 test("activeHeadingIndex is null without headings and before the first heading", () => {
-  assert.equal(activeHeadingIndex([], { height: 600, atBottom: false }), null);
-  assert.equal(activeHeadingIndex([25, 300], { height: 600, atBottom: false }), null);
+  assert.equal(
+    activeHeadingIndex(0, () => assert.fail(), { height: 600, atBottom: false }),
+    null,
+  );
+  assertHeading([25, 300], false, null);
 });
 
 test("activeHeadingIndex returns the last heading at or above 24px", () => {
-  assert.equal(activeHeadingIndex([-400, -10, 24, 25], { height: 600, atBottom: false }), 2);
-  assert.equal(activeHeadingIndex([-400, 100], { height: 600, atBottom: false }), 0);
+  assertHeading([-400, -10, 24, 24, 25], false, 3);
+  assertHeading([-400, 100], false, 0);
 });
 
 test("at the bottom activeHeadingIndex returns the last heading whose top is inside the visible part", () => {
-  assert.equal(activeHeadingIndex([-400, 300, 599, 600], { height: 600, atBottom: true }), 2);
-  assert.equal(activeHeadingIndex([700], { height: 600, atBottom: true }), null);
+  assertHeading([-400, 300, 599, 600], true, 2);
+  assertHeading([700], true, null);
 });
+
+test("activeHeadingIndex reads at most 14 positions among 10000 headings", () => {
+  let reads = 0;
+  const index = activeHeadingIndex(
+    10_000,
+    (index) => {
+      reads += 1;
+      return index * 20 - 100_000;
+    },
+    { height: 600, atBottom: false },
+  );
+  assert.equal(index, 5001);
+  assert.ok(reads <= 14);
+});
+
+function assertHeading(tops: readonly number[], atBottom: boolean, expected: number | null): void {
+  assert.equal(
+    activeHeadingIndex(tops.length, (index) => tops[index]!, { height: 600, atBottom }),
+    expected,
+  );
+}

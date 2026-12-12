@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { buffer } from "node:stream/consumers";
 // css-tree 的 `lib` 入口用 `createRequire(import.meta.url)` 读取语法数据，打包为 CommonJS 后无法运行；`dist` 构建内含这些数据。
 // css-tree's `lib` entry reads its syntax data through `createRequire(import.meta.url)`, which fails once bundled as
 // CommonJS; the `dist` build embeds that data.
@@ -9,10 +10,10 @@ import type { ExtensionThemeContribution } from "@agw/extension-sdk";
 import type { ExtensionTheme, ExtensionValidationError } from "../../shared/contracts";
 import { toValidationErrors } from "../../shared/extension-manifest";
 import { THEME_TOKEN_KINDS, type ThemeTokenKind } from "../../shared/theme-tokens";
-import { ThemeCompileError } from "./extension-theme-resources";
-import type { ThemeStyleCompiler } from "./extension-theme-style-cache";
 
 export const MAX_THEME_VALUE_LENGTH = 200;
+export const MAX_THEME_JSON_FILE_BYTES = 64 * 1024;
+const MAX_EXTENSION_THEME_BYTES = 256 * 1024;
 /** 渐变背景由多层渐变组成，长度上限单独设置。Gradient backdrops stack several gradients, so they have their own limit. */
 export const MAX_THEME_IMAGE_VALUE_LENGTH = 4000;
 
@@ -135,46 +136,43 @@ export const themeFileSchema = z
 
 /**
  * 读取并校验 `contributes.themes` 的主题文件。`files` 为通过包内路径检查的主题文件：包路径 → 真实路径；不在其中的主题已经报告了路径错误。
- * JSON 入口按变量清单校验；CSS 入口由 `compiler` 展开包内依赖、内嵌资源并检查，结果只保留描述。
+ * JSON 入口按变量清单校验；旧版 CSS 入口不作为 Desktop 主题加载。
  * Reads and validates the theme files of `contributes.themes`. `files` holds the theme files that passed the package
  * path checks (package path → real path); themes missing from it already reported a path error. JSON entries are
- * validated against the variable list; `compiler` expands, inlines and checks CSS entries, and only their descriptors
- * are kept.
+ * validated against the variable list; legacy CSS entries are not loaded as Desktop themes.
  */
 export async function readExtensionThemes(
   contributions: readonly ExtensionThemeContribution[],
   files: ReadonlyMap<string, string>,
-  rootDirectory: string,
-  compiler: ThemeStyleCompiler,
 ): Promise<{ themes: ExtensionTheme[]; errors: ExtensionValidationError[] }> {
   const themes: ExtensionTheme[] = [];
   const errors: ExtensionValidationError[] = [];
+  let totalBytes = 0;
   for (const [index, contribution] of contributions.entries()) {
     const file = files.get(contribution.path);
     if (file === undefined) continue;
-    if (contribution.path.endsWith(".css")) {
-      try {
-        const style = await compiler.compile(rootDirectory, contribution.path);
-        themes.push({
-          format: "css",
-          id: contribution.id,
-          title: contribution.title,
-          styleId: style.styleId,
-          byteLength: style.byteLength,
-        });
-      } catch (error) {
-        if (!(error instanceof ThemeCompileError)) throw error;
-        errors.push({
-          code: error.code,
-          message: error.message,
-          path: `contributes.themes[${index}].path`,
-        });
-      }
+    if (contribution.path.endsWith(".css")) continue;
+    const bytes = await buffer(createReadStream(file, { end: MAX_THEME_JSON_FILE_BYTES }));
+    if (bytes.byteLength > MAX_THEME_JSON_FILE_BYTES) {
+      errors.push({
+        code: "THEME_SIZE_LIMIT_EXCEEDED",
+        message: `"${contribution.path}" exceeds ${MAX_THEME_JSON_FILE_BYTES / 1024} KiB.`,
+        path: `contributes.themes[${index}].path`,
+      });
       continue;
+    }
+    totalBytes += bytes.byteLength;
+    if (totalBytes > MAX_EXTENSION_THEME_BYTES) {
+      errors.push({
+        code: "EXTENSION_THEME_SIZE_LIMIT_EXCEEDED",
+        message: `The extension's JSON theme files exceed ${MAX_EXTENSION_THEME_BYTES / 1024} KiB in total.`,
+        path: `contributes.themes[${index}].path`,
+      });
+      break;
     }
     let raw: unknown;
     try {
-      raw = JSON.parse(await readFile(file, "utf8"));
+      raw = JSON.parse(bytes.toString("utf8"));
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       errors.push({

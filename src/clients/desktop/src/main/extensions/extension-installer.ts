@@ -54,16 +54,27 @@ export type ExtensionInstallerOptions = {
   /** `<userData>/extensions/data`。 */
   dataDirectory: string;
   appVersion: string;
-  settings: {
+  settings?: {
     applyInstalledExtension(extensionId: string, declared: ExtensionGrants): Promise<void>;
     removeExtension(extensionId: string): Promise<void>;
     removeBundledExtension(extensionId: string): Promise<void>;
   };
   /** 清除该 extension 的 session 数据。Clears the extension's session data. */
-  clearSessionData(extensionId: string): Promise<void>;
+  clearSessionData?(extensionId: string): Promise<void>;
   log?(message: string): void;
   /** 压缩包上限，默认 10,000 个条目、500 MB。Archive limits; defaults are 10,000 entries and 500 MB. */
   archiveLimits?: ArchiveLimits;
+};
+
+export type ExtensionInstallerHooks = {
+  settings?: NonNullable<ExtensionInstallerOptions["settings"]>;
+  clearSessionData?: NonNullable<ExtensionInstallerOptions["clearSessionData"]>;
+  log?: ExtensionInstallerOptions["log"];
+};
+
+type ResolvedExtensionInstallerOptions = ExtensionInstallerOptions & {
+  settings: NonNullable<ExtensionInstallerOptions["settings"]>;
+  clearSessionData: NonNullable<ExtensionInstallerOptions["clearSessionData"]>;
 };
 
 export type ArchiveLimits = {
@@ -115,8 +126,15 @@ async function readLocalExtensionDirectory(
 export class ExtensionInstaller {
   public readonly stagingDirectory: string;
   private pending: Promise<unknown> = Promise.resolve();
+  private readonly options: ResolvedExtensionInstallerOptions;
 
-  public constructor(private readonly options: ExtensionInstallerOptions) {
+  public constructor(options: ExtensionInstallerOptions, hooks: ExtensionInstallerHooks = {}) {
+    const settings = hooks.settings ?? options.settings;
+    const clearSessionData = hooks.clearSessionData ?? options.clearSessionData;
+    if (!settings || !clearSessionData) {
+      throw new Error("Extension installer settings and session hooks are required.");
+    }
+    this.options = { ...options, settings, clearSessionData, log: hooks.log ?? options.log };
     this.stagingDirectory = join(options.packagesDirectory, ".staging");
   }
 

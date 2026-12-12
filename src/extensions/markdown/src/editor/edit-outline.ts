@@ -1,7 +1,9 @@
-import type { Editor } from "@tiptap/core";
+import type { Editor, EditorEvents } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Mapping } from "@tiptap/pm/transform";
 
 import { isOutlineLevel, outlineLabel, sameOutline, type OutlineHeading } from "../shared/outline";
+import { editsTextOutside } from "./changed-ranges";
 
 export class EditOutline {
   private document: ProseMirrorNode | undefined;
@@ -11,7 +13,7 @@ export class EditOutline {
 
   public constructor(private readonly editor: Editor) {
     this.update();
-    editor.on("transaction", this.update);
+    editor.on("transaction", this.onTransaction);
   }
 
   /** 大纲中的标题不变时为同一个数组。The same array while the outline headings are unchanged. */
@@ -35,11 +37,31 @@ export class EditOutline {
   };
 
   public dispose(): void {
-    this.editor.off("transaction", this.update);
+    this.editor.off("transaction", this.onTransaction);
     this.listeners.clear();
   }
 
-  private readonly update = (): void => {
+  private readonly onTransaction = ({
+    transaction,
+    appendedTransactions,
+  }: EditorEvents["transaction"]): void => {
+    const { doc } = this.editor.state;
+    if (doc === this.document) return;
+    const transactions = [transaction, ...appendedTransactions];
+    if (
+      transaction.before === this.document &&
+      transactions.every((tr) => editsTextOutside(tr, "heading"))
+    ) {
+      const mapping = new Mapping();
+      for (const tr of transactions) mapping.appendMapping(tr.mapping);
+      this.positions = this.positions.map((position) => mapping.map(position));
+      this.document = doc;
+      return;
+    }
+    this.update();
+  };
+
+  private update(): void {
     const { doc } = this.editor.state;
     if (this.document === doc) return;
     this.document = doc;
@@ -47,7 +69,10 @@ export class EditOutline {
     const headings: OutlineHeading[] = [];
     const positions: number[] = [];
     doc.descendants((node, pos) => {
-      if (node.type.name !== "heading") return !node.isTextblock && !node.isAtom;
+      // 表格单元格只包含 paragraph。Table cells contain only paragraphs.
+      if (node.type.name !== "heading") {
+        return node.type.name !== "table" && !node.isTextblock && !node.isAtom;
+      }
       const level = node.attrs.level;
       if (!isOutlineLevel(level)) return false;
       const label = outlineLabel(
@@ -66,5 +91,5 @@ export class EditOutline {
     if (sameOutline(headings, this.currentHeadings)) return;
     this.currentHeadings = headings;
     for (const listener of this.listeners) listener();
-  };
+  }
 }

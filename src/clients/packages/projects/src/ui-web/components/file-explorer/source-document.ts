@@ -58,6 +58,7 @@ export interface SourceDocumentState {
  */
 export interface EditableSource {
   document: SourceDocumentState | null;
+  active?: boolean;
   autoFocus?: boolean;
   show(): void;
 }

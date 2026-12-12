@@ -24,7 +24,7 @@ function releaseKey(instanceId: string, releaseHash: string): string {
 }
 
 export async function resolveServerExtensionCatalogEntries(options: {
-  packages: ServerExtensionPackageStore;
+  packages: Pick<ServerExtensionPackageStore, "instanceId" | "load" | "cache">;
   origin: ServerExtensionOrigin;
   catalog: ServerExtensionCatalog;
   archives: readonly ServerExtensionArchive[];

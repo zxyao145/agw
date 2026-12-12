@@ -2,9 +2,15 @@ import type { ExtensionContributes, ExtensionManifest } from "@agw/extension-sdk
 import { extensionDisplayName } from "@desktop/shared/extension-manifest";
 import type { ExtensionState } from "./extension-host";
 
-/** manifest 声明的主题名称，停用或不合法的 extension 同样有。Theme titles from the manifest, also for disabled or invalid extensions. */
+/** manifest 声明的主题名称；旧版 CSS 主题带有 JSON 迁移提示。Theme titles from the manifest; legacy CSS themes include a JSON migration notice. */
 export function themeTitles(manifest: ExtensionManifest | null): string[] {
-  return manifest?.contributes?.themes?.map((theme) => theme.title) ?? [];
+  return (
+    manifest?.contributes?.themes?.map((theme) =>
+      theme.path.toLowerCase().endsWith(".css")
+        ? `${theme.title} (CSS theme; migrate to JSON)`
+        : theme.title,
+    ) ?? []
+  );
 }
 
 function contributes(extension: ExtensionState): ExtensionContributes {

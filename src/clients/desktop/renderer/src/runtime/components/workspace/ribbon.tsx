@@ -1,5 +1,7 @@
 "use client";
 
+import { type PointerEvent, useRef, useState } from "react";
+
 import {
   cn,
   ContextMenu,
@@ -49,12 +51,32 @@ function RibbonButton({
   onSelect(entry: WorkspaceEntry): void;
   onReloadSidebarView(viewId: string): void;
 }) {
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+
+  function closeTooltipOnPointerExit(event: PointerEvent<HTMLElement>) {
+    if (!tooltipOpen || !triggerRef.current || !tooltipRef.current) return;
+    const trigger = triggerRef.current.getBoundingClientRect();
+    const tooltip = tooltipRef.current.getBoundingClientRect();
+    // 指针一次移过两者时立即关闭提示。Close immediately when one pointer move skips past both elements.
+    if (
+      event.clientX < Math.min(trigger.left, tooltip.left) ||
+      event.clientX > Math.max(trigger.right, tooltip.right) ||
+      event.clientY < Math.min(trigger.top, tooltip.top) ||
+      event.clientY > Math.max(trigger.bottom, tooltip.bottom)
+    ) {
+      setTooltipOpen(false);
+    }
+  }
+
   const label =
     entry.extensionName && entry.extensionName !== entry.title
       ? `${entry.title} (${entry.extensionName})`
       : entry.title;
   const button = (
     <button
+      ref={triggerRef}
       type="button"
       className={cn("agw-ribbon-item relative", active && "is-active")}
       aria-label={label}
@@ -77,14 +99,22 @@ function RibbonButton({
   const sidebarView =
     entry.extensionId !== null && action.type === "toggleSidebarView" ? action.view : null;
   return (
-    <Tooltip>
+    <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
       {sidebarView === null ? (
-        <TooltipTrigger asChild onFocus={openTooltipOnKeyboardFocusOnly}>
+        <TooltipTrigger
+          asChild
+          onFocus={openTooltipOnKeyboardFocusOnly}
+          onPointerLeave={closeTooltipOnPointerExit}
+        >
           {button}
         </TooltipTrigger>
       ) : (
         <ContextMenu>
-          <TooltipTrigger asChild onFocus={openTooltipOnKeyboardFocusOnly}>
+          <TooltipTrigger
+            asChild
+            onFocus={openTooltipOnKeyboardFocusOnly}
+            onPointerLeave={closeTooltipOnPointerExit}
+          >
             <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
           </TooltipTrigger>
           <ContextMenuContent>
@@ -94,7 +124,9 @@ function RibbonButton({
           </ContextMenuContent>
         </ContextMenu>
       )}
-      <TooltipContent side="right">{label}</TooltipContent>
+      <TooltipContent ref={tooltipRef} side="right" onPointerLeave={closeTooltipOnPointerExit}>
+        {label}
+      </TooltipContent>
     </Tooltip>
   );
 }
