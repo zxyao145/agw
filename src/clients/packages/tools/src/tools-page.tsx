@@ -364,7 +364,9 @@ function channelKey({
   return JSON.stringify([extensionId, channelId, targetId]);
 }
 
-function ApprovalChannels() {
+type FeishuSetup = { active: boolean; open: () => void };
+
+function ApprovalChannels({ feishuSetup }: { feishuSetup?: FeishuSetup }) {
   const settings = useQuery({
     queryKey: ["tools", "question-channels"],
     queryFn: async () => (await apiGet(channelPath)) as Settings,
@@ -379,6 +381,9 @@ function ApprovalChannels() {
     },
   });
   const channels = settings.data?.channels ?? [];
+  const hasFeishuTarget = channels.some(
+    (channel) => channel.available && channel.address.channelId === "feishu",
+  );
   const pending = save.isPending ? new Set(save.variables.enabledChannels.map(channelKey)) : null;
   return (
     <section aria-labelledby="channels-heading" className="space-y-2">
@@ -402,6 +407,24 @@ function ApprovalChannels() {
           <p role="alert" className="px-3 py-2 text-destructive">
             {getApiErrorMessage(settings.error)}
           </p>
+        )}
+        {settings.isSuccess && !hasFeishuTarget && (
+          <div className="flex items-start gap-3 px-3 py-2.5">
+            <Send className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">Feishu</p>
+              <p className="text-xs leading-5 text-muted-foreground">
+                {feishuSetup?.active
+                  ? "Add a User destination in Feishu settings to receive questions in a private chat."
+                  : "Enable Feishu on the server and in Desktop, then add a User destination."}
+              </p>
+            </div>
+            {feishuSetup && (
+              <Button variant="outline" size="sm" onClick={feishuSetup.open}>
+                {feishuSetup.active ? "Feishu settings" : "Open Extensions"}
+              </Button>
+            )}
+          </div>
         )}
         {channels.map((channel) => {
           const key = channelKey(channel.address);
@@ -478,7 +501,15 @@ function ToolDescription({ description }: { description: string }) {
   );
 }
 
-export function ToolDetailPage({ name, onBack }: { name: string; onBack: () => void }) {
+export function ToolDetailPage({
+  name,
+  onBack,
+  feishuSetup,
+}: {
+  name: string;
+  onBack: () => void;
+  feishuSetup?: FeishuSetup;
+}) {
   const detail = useQuery({
     queryKey: ["tools", "detail", name],
     queryFn: async () =>
@@ -532,7 +563,7 @@ export function ToolDetailPage({ name, onBack }: { name: string; onBack: () => v
               </div>
             </header>
             <ToolDescription key={tool.name} description={tool.description} />
-            {tool.name === "ask_user_question" && <ApprovalChannels />}
+            {tool.name === "ask_user_question" && <ApprovalChannels feishuSetup={feishuSetup} />}
             <dl
               aria-label="Permissions"
               className="grid gap-2 border-y border-border py-3 @lg:grid-cols-3 @lg:gap-0 @lg:divide-x @lg:divide-border"

@@ -22,45 +22,47 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
         _runtime = runtime;
     }
 
-    private IQueryable<FeishuIdentityBinding> Bindings =>
-        _db.IdentityBindings.AsNoTracking().Where(b => b.UserId == _db.CurrentUserId);
+    private IQueryable<FeishuDestination> Users => FeishuDestination.Query(_db).Where(target => target.IsUser);
 
     public async ValueTask<IReadOnlyList<QuestionChannelTarget>> ListTargetsAsync(CancellationToken cancellationToken)
     {
         var targets = await (
-            from binding in Bindings
-            join app in _db.Apps.AsNoTracking() on binding.RootId equals app.Id
+            from target in Users
+            join app in _db.Apps.AsNoTracking() on target.AppId equals app.Id
             where app.Enabled && app.Mode == FeishuAppMode.App
-            orderby app.Name, binding.OpenId
+            orderby app.Name, target.Name, target.ReceiveId
             select new
             {
-                binding.Id,
-                app.Name,
-                binding.OpenId,
+                target.QuestionTargetId,
+                AppName = app.Name,
+                target.Name,
+                target.ReceiveId,
             }
         ).ToListAsync(cancellationToken);
-        return targets.Select(t => new QuestionChannelTarget(t.Id.ToString("D"), $"{t.Name} / {t.OpenId}")).ToArray();
+        return targets
+            .Select(t => new QuestionChannelTarget(
+                t.QuestionTargetId.ToString("D"),
+                $"{t.AppName} / {t.Name} · {t.ReceiveId}"
+            ))
+            .ToArray();
     }
 
-    private async Task<(FeishuApp App, FeishuIdentityBinding Binding)> ResolveAsync(
+    private async Task<(FeishuApp App, string OpenId)> ResolveAsync(
         string targetId,
         CancellationToken cancellationToken
     )
     {
         if (!Guid.TryParse(targetId, out var id))
             throw new AgwException(ErrorCodes.InvalidParam);
-        var binding =
-            await Bindings.SingleOrDefaultAsync(b => b.Id == id, cancellationToken)
-            ?? throw new AgwException(ErrorCodes.ExtensionUnavailable);
-        var app =
-            await _db
-                .Apps.AsNoTracking()
-                .SingleOrDefaultAsync(
-                    a => a.Id == binding.RootId && a.Mode == FeishuAppMode.App && a.Enabled,
-                    cancellationToken
-                )
-            ?? throw new AgwException(ErrorCodes.ExtensionUnavailable);
-        return (app, binding);
+        var recipient = await (
+            from target in Users
+            join app in _db.Apps.AsNoTracking() on target.AppId equals app.Id
+            where target.QuestionTargetId == id && app.Enabled && app.Mode == FeishuAppMode.App
+            select new { App = app, target.ReceiveId }
+        ).SingleOrDefaultAsync(cancellationToken);
+        if (recipient is null)
+            throw new AgwException(ErrorCodes.ExtensionUnavailable);
+        return (recipient.App, recipient.ReceiveId);
     }
 
     public async ValueTask<QuestionDeliveryResult> SendAsync(
@@ -68,11 +70,11 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
         CancellationToken cancellationToken
     )
     {
-        var (app, binding) = await ResolveAsync(request.TargetId, cancellationToken);
+        var (app, openId) = await ResolveAsync(request.TargetId, cancellationToken);
         var message = await _bridge.SendApplicationCardAsync(
             _runtime.ToNodeApplication(app),
             FeishuTargetKind.User,
-            binding.OpenId,
+            openId,
             CreateCard(request),
             request.DeliveryId.ToString("D"),
             cancellationToken
@@ -218,12 +220,20 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
         if (response is null)
             return Acknowledge(QuestionResponseStatus.Invalid);
         var id = Guid.Parse(response.TargetId);
-        var binding = await db
-            .IdentityBindings.AsNoTracking()
-            .SingleOrDefaultAsync(b => b.Id == id && b.RootId == app.Id, token);
         if (
-            !FeishuCallbackRules.MatchesIdentity(app, openId, binding)
-            || binding!.UserId != owner.CurrentUser.RequiredUserId
+            !app.Enabled
+            || app.Mode != FeishuAppMode.App
+            || app.CreateBy != owner.CurrentUser.RequiredUserId
+            || !await FeishuDestination
+                .Query(db)
+                .AnyAsync(
+                    target =>
+                        target.AppId == app.Id
+                        && target.IsUser
+                        && target.QuestionTargetId == id
+                        && target.ReceiveId == openId,
+                    token
+                )
         )
             return Acknowledge(QuestionResponseStatus.Unavailable);
         var result = await owner.HostCapabilities.GetRequired<IQuestionResponseFacade>().SubmitAsync(response, token);

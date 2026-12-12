@@ -8,14 +8,11 @@ pnpm --filter @agw/extension-feishu build
 
 The package is written to `src/extensions/feishu/dist`. The server host needs Node.js available as `node` because the Feishu SDK worker runs as a child process.
 
-Set the public server address in the host configuration so Feishu binding cards can link back to Agw:
+## Receive and answer agent questions
 
-```json
-{
-  "Extensions": {
-    "PublicBaseUrl": "https://agw.example.com"
-  }
-}
-```
+1. Install the Feishu package on the server and enable it from **System → Server extensions**.
+2. In Desktop, enable Feishu in **Settings → Extensions**. Open **Feishu settings** and save the **App ID** and **App Secret** for a custom app that can send messages and receive `card.action.trigger` over a long connection.
+3. In **Destinations**, choose **User** and enter a name and the recipient’s Open ID (`ou_…`) for this app. Each app currently supports one user and multiple group chats.
+4. In **Settings → Capabilities → Tools → ask_user_question → Approval Channels**, enable the user who should receive and answer questions.
 
-`Extensions:PublicBaseUrl` must be an HTTPS base URL accessible to users. HTTP loopback URLs are accepted for local development. The Feishu app credentials and webhook secrets are entered in the extension settings and encrypted by the server.
+New questions arrive as interactive cards in the bot's private chat. You can answer in Feishu or in Agw, and the first valid answer resumes the conversation.

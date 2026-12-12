@@ -34,6 +34,87 @@ public sealed class FeishuRuntimeIntegrationTests
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task UserDestination_SavedOncePerApp_ProvidesAndRevokesQuestionChannel()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var host = await CreateHostAsync(token);
+        await host.LoadAndActivateAsync(FeishuExtension.ExtensionId, cancellationToken: token);
+        using var user = UserInfoUtil.Push(CreateUser("alice"));
+        await using var scope = host.Services.CreateAsyncScope();
+        var channels = scope.ServiceProvider.GetRequiredService<QuestionChannelService>();
+        var app = await host.InvokeEndpointAsync(
+            FeishuExtension.ExtensionId,
+            "apps-create",
+            Request(
+                "POST",
+                new
+                {
+                    name = "Team",
+                    mode = "App",
+                    appId = "cli_team",
+                    appSecret = "test-secret",
+                }
+            ),
+            token
+        );
+        var appId = app.JsonBody!.Value.GetProperty("id").GetGuid();
+        Assert.Equal(1, app.JsonBody.Value.GetProperty("maxUserTargets").GetInt32());
+
+        async Task<Guid> SaveAsync(string kind, string receiveId, Guid? id = null)
+        {
+            var saved = await host.InvokeEndpointAsync(
+                FeishuExtension.ExtensionId,
+                "targets-save",
+                Request(
+                    "POST",
+                    new
+                    {
+                        appId,
+                        kind,
+                        receiveId,
+                        name = "Team member",
+                        id,
+                    }
+                ),
+                token
+            );
+            return saved.JsonBody!.Value.GetProperty("id").GetGuid();
+        }
+
+        var chat = await SaveAsync("Chat", "oc_one");
+        await SaveAsync("Chat", "oc_two");
+        Assert.Empty((await channels.GetAsync(token)).Channels);
+        var target = await SaveAsync("User", " ou_first ");
+        var option = Assert.Single((await channels.GetAsync(token)).Channels);
+        Assert.Equal(target.ToString("D"), option.Address.TargetId);
+        Assert.True(option.Available);
+        Assert.False(option.Enabled);
+        Assert.Contains("Team member", option.Name);
+        await channels.SaveAsync(new(null, [option.Address]), token);
+        Assert.Equal(target, await SaveAsync("User", "ou_first", target));
+        var conflict = await Assert.ThrowsAsync<AgwException>(() => SaveAsync("User", "ou_second"));
+        Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, conflict.Code);
+        await Assert.ThrowsAsync<AgwException>(() => SaveAsync("User", "ou_second", chat));
+        using (UserInfoUtil.Push(CreateUser("bob")))
+        {
+            Assert.Empty((await channels.GetAsync(token)).Channels);
+            await Assert.ThrowsAsync<AgwException>(() => SaveAsync("User", "ou_second"));
+        }
+
+        await host.InvokeEndpointAsync(
+            FeishuExtension.ExtensionId,
+            "targets-delete",
+            Request("POST", new { appId, id = target }),
+            token
+        );
+        Assert.False(Assert.Single((await channels.GetAsync(token)).Channels).Available);
+        var replacement = await SaveAsync("User", "ou_second");
+        var active = Assert.Single((await channels.GetAsync(token)).Channels, item => item.Available);
+        Assert.Equal(replacement.ToString("D"), active.Address.TargetId);
+        Assert.False(active.Enabled);
+    }
+
+    [Fact]
     public async Task QuestionChannels_ActiveFeishuExtension_SeparatesUserSettingsAndRejectsStaleVersions()
     {
         var token = TestContext.Current.CancellationToken;
@@ -57,24 +138,24 @@ public sealed class FeishuRuntimeIntegrationTests
                 Guid.CreateVersion7().ToString()
             );
             await Assert.ThrowsAsync<AgwException>(() => channels.SaveAsync(new(saved.Version, [unknown]), token));
-            var app = await host.InvokeEndpointAsync(
-                FeishuExtension.ExtensionId,
-                "apps-create",
-                Request(
-                    "POST",
-                    new
-                    {
-                        name = "Private",
-                        mode = "App",
-                        appId = "cli_binding",
-                        appSecret = "test-secret",
-                    }
-                ),
-                token
-            );
-            var appId = app.JsonBody!.Value.GetProperty("id").GetGuid();
-            foreach (var openId in new[] { "ou_member", "ou_second" })
+            async Task<Guid> LinkAsync(string openId)
             {
+                var app = await host.InvokeEndpointAsync(
+                    FeishuExtension.ExtensionId,
+                    "apps-create",
+                    Request(
+                        "POST",
+                        new
+                        {
+                            name = "Private",
+                            mode = "App",
+                            appId = $"cli_{openId}",
+                            appSecret = "test-secret",
+                        }
+                    ),
+                    token
+                );
+                var appId = app.JsonBody!.Value.GetProperty("id").GetGuid();
                 var start = await host.InvokeEndpointAsync(
                     FeishuExtension.ExtensionId,
                     "bind-start",
@@ -88,7 +169,10 @@ public sealed class FeishuRuntimeIntegrationTests
                     Request("POST", new { code }),
                     token
                 );
+                return appId;
             }
+            var firstAppId = await LinkAsync("ou_member");
+            await LinkAsync("ou_second");
             var options = (await channels.GetAsync(token)).Channels;
             Assert.Equal(2, options.Count);
             Assert.All(
@@ -105,7 +189,7 @@ public sealed class FeishuRuntimeIntegrationTests
             await host.InvokeEndpointAsync(
                 FeishuExtension.ExtensionId,
                 "bind-delete",
-                Request("POST", new { appId, openId = "ou_member" }),
+                Request("POST", new { appId = firstAppId, openId = "ou_member" }),
                 token
             );
             var modified = await channels.GetAsync(token);

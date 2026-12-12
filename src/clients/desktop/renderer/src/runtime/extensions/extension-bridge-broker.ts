@@ -56,7 +56,11 @@ import {
   type HostContextBase,
   filterContextForPermissions,
 } from "./context-service";
-import { extensionServerPath, isExtensionVersionMismatch } from "./server-extension-request";
+import {
+  extensionServerPath,
+  isExtensionVersionMismatch,
+  toExtensionServerError,
+} from "./server-extension-request";
 import type { ExecutionService, SessionOwner } from "./execution-service";
 import { resolveViewId } from "./workspace-ids";
 
@@ -1476,7 +1480,7 @@ export class ExtensionBridgeBroker {
               );
             } catch (error) {
               if (isExtensionVersionMismatch(error)) this.options.onServerVersionMismatch?.();
-              throw error;
+              throw toExtensionServerError(error);
             }
           }, requestSignal),
         );

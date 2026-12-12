@@ -7,6 +7,9 @@ const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("The Feishu settings root is missing.");
 
 const root = createRoot(rootElement);
-root.render(<p className="loading">Connecting to Agw…</p>);
+root.render(<p className="p-4 text-sm text-muted-foreground">Connecting to Agw…</p>);
 
-void connect().then((api: ExtensionApi) => root.render(<FeishuSettings api={api} />));
+void connect().then((api: ExtensionApi) => {
+  api.theme.apply();
+  root.render(<FeishuSettings api={api} />);
+});

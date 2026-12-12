@@ -99,6 +99,8 @@ public sealed record FeishuAppResponse
 
     public required bool Enabled { get; init; }
 
+    public int MaxUserTargets => FeishuDestination.MaxUserTargets;
+
     public required long Version { get; init; }
 
     public required string ConnectionStatus { get; init; }

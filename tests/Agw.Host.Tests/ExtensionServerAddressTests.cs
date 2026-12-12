@@ -7,6 +7,15 @@ namespace Agw.Host.Tests;
 
 public sealed class ExtensionServerAddressTests
 {
+    [Fact]
+    public void GetPublicBaseUrl_DevelopmentHostConfiguration_ReturnsLocalAddress()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.Development.json"))
+            .Build();
+        Assert.Equal("http://127.0.0.1:30816", new ExtensionServerAddress(configuration).GetPublicBaseUrl());
+    }
+
     [Theory]
     [InlineData("https://agw.example.com/", "https://agw.example.com")]
     [InlineData("http://127.0.0.1:31983", "http://127.0.0.1:31983")]
