@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 
-import { ThemeProvider, Toaster, TooltipProvider } from "@agw/components";
+import { ThemeProvider, TooltipProvider } from "@agw/components";
 import { DesktopRuntimeProvider } from "@/runtime";
+import { DesktopToaster } from "@/runtime/components/desktop-toaster";
 
 import "./globals.css";
 
@@ -24,18 +25,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <TooltipProvider>
             <DesktopRuntimeProvider>
               {children}
-              <Toaster
-                position="top-center"
-                richColors
-                closeButton
-                style={
-                  {
-                    "--toast-close-button-start": "unset",
-                    "--toast-close-button-end": "0",
-                    "--toast-close-button-transform": "translate(35%, -35%)",
-                  } as React.CSSProperties
-                }
-              />
+              <DesktopToaster />
             </DesktopRuntimeProvider>
           </TooltipProvider>
         </ThemeProvider>

@@ -1042,15 +1042,167 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
         await fixture.CloneAsync("alpha");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
         var worktree = fixture.Worktree(Feature, "alpha");
-        await File.WriteAllTextAsync(Path.Combine(worktree, "README.md"), "changed", Token);
+        await File.WriteAllTextAsync(Path.Combine(worktree, "README.md"), "staged", Token);
+        await WorkspaceFixture.GitAsync(worktree, "add", "README.md");
+        await File.WriteAllTextAsync(Path.Combine(worktree, "README.md"), "unstaged too", Token);
         Directory.CreateDirectory(Path.Combine(worktree, "docs"));
         await File.WriteAllTextAsync(Path.Combine(worktree, "docs", "new.md"), "new", Token);
         var changes = await fixture.Service.ListChangesAsync(fixture.Root, "alpha", Feature, Token);
-        Assert.Equal([new("README.md", "modified"), new RepositoryChange("docs/new.md", "untracked")], changes);
+        Assert.Equal(
+            [
+                new RepositoryChange("README.md", "modified", "modified", "modified"),
+                new("docs/new.md", "untracked", null, "untracked"),
+            ],
+            changes
+        );
         Assert.Empty(await fixture.Service.ListChangesAsync(fixture.Root, "alpha", "trunk", Token));
         Assert.Empty(await fixture.Service.ListChangesAsync(fixture.Root, "alpha", "origin/trunk", Token));
         var branches = await fixture.History.ListBranchesAsync(fixture.Root, "alpha", Token);
         Assert.Equal(["origin/trunk"], branches.Remote.Select(branch => branch.Name));
+    }
+
+    [Fact]
+    public async Task SetChangesStagedAsync_FileDirectoryAndGroup_UpdateOnlyTheSelectedIndexPaths()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
+        var worktree = fixture.Worktree(Feature, "alpha");
+        await File.WriteAllTextAsync(Path.Combine(worktree, "README.md"), "Index version", Token);
+        await WorkspaceFixture.GitAsync(worktree, "add", "README.md");
+        await File.WriteAllTextAsync(Path.Combine(worktree, "README.md"), "Working version", Token);
+        Directory.CreateDirectory(Path.Combine(worktree, "docs"));
+        await File.WriteAllTextAsync(Path.Combine(worktree, "docs/file[1].md"), "literal path", Token);
+        await File.WriteAllTextAsync(Path.Combine(worktree, "docs/file1.md"), "similar path", Token);
+
+        var changes = await fixture.Service.SetChangesStagedAsync(
+            fixture.Root,
+            "alpha",
+            Feature,
+            "docs/file[1].md",
+            staged: true,
+            directory: false,
+            Token
+        );
+        Assert.Equal("added", Assert.Single(changes, item => item.Path == "docs/file[1].md").StagedStatus);
+        Assert.Null(Assert.Single(changes, item => item.Path == "docs/file1.md").StagedStatus);
+
+        changes = await fixture.Service.SetChangesStagedAsync(
+            fixture.Root,
+            "alpha",
+            Feature,
+            "docs",
+            staged: true,
+            directory: true,
+            Token
+        );
+        Assert.Equal("added", Assert.Single(changes, item => item.Path == "docs/file1.md").StagedStatus);
+        Assert.Equal("Index version", await WorkspaceFixture.GitAsync(worktree, "show", ":README.md"));
+
+        changes = await fixture.Service.SetChangesStagedAsync(
+            fixture.Root,
+            "alpha",
+            Feature,
+            "docs",
+            staged: false,
+            directory: true,
+            Token
+        );
+        Assert.Equal("README.md", Assert.Single(changes, item => item.StagedStatus is not null).Path);
+
+        changes = await fixture.Service.SetChangesStagedAsync(
+            fixture.Root,
+            "alpha",
+            Feature,
+            null,
+            staged: true,
+            directory: false,
+            Token
+        );
+        Assert.All(changes, item => Assert.Null(item.UnstagedStatus));
+        Assert.Equal(3, changes.Length);
+
+        changes = await fixture.Service.SetChangesStagedAsync(
+            fixture.Root,
+            "alpha",
+            Feature,
+            null,
+            staged: false,
+            directory: false,
+            Token
+        );
+        Assert.All(changes, item => Assert.Null(item.StagedStatus));
+        Assert.Equal("Working version", await File.ReadAllTextAsync(Path.Combine(worktree, "README.md"), Token));
+        Assert.Equal("similar path", await File.ReadAllTextAsync(Path.Combine(worktree, "docs/file1.md"), Token));
+        Assert.Empty(await WorkspaceFixture.GitAsync(Path.Combine(fixture.Root, "alpha"), "status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task SetChangesStagedAsync_StagedRename_UnstagesBothPathsAndKeepsTheWorkingFile()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        var main = Path.Combine(fixture.Root, "alpha");
+        await WorkspaceFixture.GitAsync(main, "mv", "README.md", "GUIDE.md");
+        await File.WriteAllTextAsync(Path.Combine(main, "other.md"), "Separate change", Token);
+        await WorkspaceFixture.GitAsync(main, "add", "other.md");
+
+        var changes = await fixture.Service.SetChangesStagedAsync(
+            fixture.Root,
+            "alpha",
+            "trunk",
+            "GUIDE.md",
+            staged: false,
+            directory: false,
+            Token
+        );
+
+        Assert.Equal("other.md", Assert.Single(changes, item => item.StagedStatus is not null).Path);
+        Assert.Equal("base", await WorkspaceFixture.GitAsync(main, "show", ":README.md"));
+        Assert.True(File.Exists(Path.Combine(main, "GUIDE.md")));
+        Assert.False(File.Exists(Path.Combine(main, "README.md")));
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_LocalAndRemoteBranches_SwitchesProjectCheckoutAndTracksRemote()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        var main = Path.Combine(fixture.Root, "alpha");
+        await WorkspaceFixture.GitAsync(main, "branch", "local");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "remote/topic");
+        await WorkspaceFixture.GitAsync(main, "fetch", "origin");
+
+        await fixture.Service.CheckoutAsync(fixture.Root, "alpha", "local", remote: false, Token);
+        Assert.Equal("local", await WorkspaceFixture.GitAsync(main, "branch", "--show-current"));
+        await fixture.Service.CheckoutAsync(fixture.Root, "alpha", "origin/remote/topic", remote: true, Token);
+        Assert.Equal("remote/topic", await WorkspaceFixture.GitAsync(main, "branch", "--show-current"));
+        Assert.Equal(
+            "refs/remotes/origin/remote/topic",
+            await WorkspaceFixture.GitAsync(main, "rev-parse", "--symbolic-full-name", "@{upstream}")
+        );
+        await fixture.Service.CheckoutAsync(fixture.Root, "alpha", "local", remote: false, Token);
+        await fixture.Service.CheckoutAsync(fixture.Root, "alpha", "origin/remote/topic", remote: true, Token);
+        Assert.Equal("remote/topic", await WorkspaceFixture.GitAsync(main, "branch", "--show-current"));
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_BranchInOtherWorktree_ReportsPathAndKeepsCurrentBranch()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.CheckoutAsync(fixture.Root, "alpha", Feature, remote: false, Token)
+        );
+        Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, error.Code);
+        Assert.Contains(
+            Path.DirectorySeparatorChar == '\\'
+                ? fixture.Worktree(Feature, "alpha").Replace('\\', '/')
+                : fixture.Worktree(Feature, "alpha"),
+            error.Message
+        );
+        Assert.Equal("trunk", Assert.Single((await fixture.ReadAsync()).Repositories).Branch);
     }
 
     [Fact(SkipUnless = nameof(IsUnix), Skip = "Symbolic link creation requires Unix in this test.")]

@@ -21,6 +21,8 @@ public sealed record GitReference
 
 public sealed record RepositoryCheckout(string? RelativePath, bool CheckedOutOutsideProject);
 
+internal sealed record GitBranchCheckout(string Branch, string Path, bool IsMainWorktree);
+
 public sealed record GitCommitRead(RepositoryCommit Commit, string Mark);
 
 public sealed class GitRefs
@@ -94,6 +96,43 @@ public sealed class GitRefs
         if (!result.IsSuccess && result.ExitCode != 1)
             throw GitCli.CommandFailure("show-ref", result);
         return result.IsSuccess;
+    }
+
+    internal async Task<bool> BranchExistsAsync(string main, string fullName, CancellationToken ct) =>
+        (await _git.RunCheckedAsync(main, ["for-each-ref", "--count=1", "--format=%(refname)", fullName], ct))
+            .TrimEnd('\r', '\n')
+            .Equals(fullName, StringComparison.Ordinal);
+
+    internal async Task ValidateBranchNameAsync(string main, string name, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.StartsWith('-'))
+            throw new AgwException(ErrorCodes.InvalidParam, "A valid branch name is required.");
+        var checkName = await _git.RunAsync(main, ["check-ref-format", "--branch", name], ct);
+        if (!checkName.IsSuccess || !checkName.StandardOutput.Trim().Equals(name, StringComparison.Ordinal))
+            throw new AgwException(ErrorCodes.InvalidParam, "A valid literal branch name is required.");
+    }
+
+    internal async Task<string> ReadUpstreamAsync(string main, string fullName, CancellationToken ct) =>
+        (await _git.RunCheckedAsync(main, ["for-each-ref", "--count=1", "--format=%(upstream)", fullName], ct)).TrimEnd(
+            '\r',
+            '\n'
+        );
+
+    internal async Task<GitBranchCheckout[]> ListBranchCheckoutsAsync(string main, CancellationToken ct)
+    {
+        const string branchPrefix = "branch " + LocalReferencePrefix;
+        const string pathPrefix = "worktree ";
+        var output = await _git.RunCheckedAsync(main, ["worktree", "list", "--porcelain", "-z"], ct);
+        var records = output.Split("\0\0", StringSplitOptions.RemoveEmptyEntries);
+        var checkouts = new List<GitBranchCheckout>();
+        for (var index = 0; index < records.Length; index++)
+        {
+            var fields = records[index].Split('\0');
+            var branch = fields.FirstOrDefault(field => field.StartsWith(branchPrefix, StringComparison.Ordinal));
+            if (branch is not null)
+                checkouts.Add(new(branch[branchPrefix.Length..], fields[0][pathPrefix.Length..], index == 0));
+        }
+        return checkouts.ToArray();
     }
 
     public async Task<RepositoryCheckout?> ReadCheckoutAsync(

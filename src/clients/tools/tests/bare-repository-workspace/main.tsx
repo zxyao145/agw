@@ -95,7 +95,7 @@ function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) =
 function connectRepositoryDialog() {
   const { port1, port2 } = new MessageChannel();
   bridgeRepositoryFixture(port2);
-  return createExtensionApi(new RpcEndpoint(port1, {}), repositoryWelcome(), new Map(), "");
+  return createExtensionApi(new RpcEndpoint(port1, {}), repositoryWelcome(), new Map());
 }
 
 async function startRepositoryView() {

@@ -1919,15 +1919,35 @@ async function hostOverlays(): Promise<void> {
   );
   await pressEscape();
   await until(() => main.view.getVisible(), "the main view after the dialog closes");
+  const mainSnapshot = `[data-frame-id="${main.frameId}"] img`;
+  await untilHost(`!document.querySelector('${mainSnapshot}')`, "the dialog snapshot to go away");
 
-  // 通知显示在标题栏位置；多行内容使它向下延伸到视图上。The toast sits at the title bar; many lines make it reach the view.
+  // 长通知可以在标题栏内滚动。Long toasts scroll within the title bar.
   await api(main, `api.ui.notify({ type: "info", message: "Overlay toast ".repeat(60) });`);
-  await untilHost(`Boolean(document.querySelector('[data-sonner-toast]'))`, "the toast");
-  const state = () => overlayState(main);
-  await until(() => !main.view.getVisible(), "the toast to cover the main view", 20_000, state);
+  await untilHost(
+    `(() => {
+      const toast = document.querySelector('[data-sonner-toast][data-mounted="true"]');
+      return toast && toast.getAnimations().length === 0;
+    })()`,
+    "the toast to finish appearing",
+  );
+  assert.equal(main.view.getVisible(), true, await overlayState(main));
+  assert.equal(
+    await evalHost<boolean>(`Boolean(document.querySelector('${mainSnapshot}'))`),
+    false,
+  );
+  assert.equal(
+    await evalHost<boolean>(`(() => {
+      const content = document.querySelector('[data-sonner-toast] [data-content]');
+      content.scrollTop = content.scrollHeight;
+      const toast = content.closest('[data-sonner-toast]').getBoundingClientRect();
+      const titleBar = document.querySelector('.agw-titlebar').getBoundingClientRect();
+      return toast.top >= titleBar.top && toast.bottom <= titleBar.bottom && content.scrollTop > 0;
+    })()`),
+    true,
+  );
   await clickHost("[data-sonner-toast] [data-close-button]");
   await untilHost(`!document.querySelector('[data-sonner-toast]')`, "the toast to close");
-  await until(() => main.view.getVisible(), "the main view after the toast", 20_000, state);
 
   // 快速打开并关闭菜单 20 次。Open and close a menu 20 times quickly.
   await evalHost(`(async () => {
@@ -1940,7 +1960,7 @@ async function hostOverlays(): Promise<void> {
     return true;
   })()`);
   await delay(1500);
-  assert.equal(main.view.getVisible(), true, await state());
+  assert.equal(main.view.getVisible(), true, await overlayState(main));
   assert.equal(
     await evalHost<boolean>(
       `Boolean(document.querySelector('[data-frame-id="${main.frameId}"] img'))`,

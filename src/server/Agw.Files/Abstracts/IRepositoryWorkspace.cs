@@ -65,7 +65,12 @@ public sealed record RepositoryTree(string? Checkout, RepositoryTreeEntry[] Entr
 /// 未提交的改动。An uncommitted change.
 /// <see cref="Status"/> is modified, added, deleted, renamed, untracked or conflicted.
 /// </summary>
-public sealed record RepositoryChange(string Path, string Status);
+public sealed record RepositoryChange(
+    string Path,
+    string Status,
+    string? StagedStatus = null,
+    string? UnstagedStatus = null
+);
 
 /// <summary>
 /// 引用中文件的已提交内容；二进制或超过大小上限时 <see cref="Content"/> 为 null。A file's committed content at a reference;
@@ -121,6 +126,8 @@ public interface IRepositoryWorkspace
         CancellationToken ct
     );
 
+    Task CheckoutAsync(string root, string repository, string name, bool remote, CancellationToken ct);
+
     Task RestoreDefaultBranchAsync(string root, string repository, CancellationToken ct);
 
     /// <summary>
@@ -141,6 +148,16 @@ public interface IRepositoryWorkspace
     /// Uncommitted changes in the checkout of <paramref name="reference"/>.
     /// </summary>
     Task<RepositoryChange[]> ListChangesAsync(string root, string repository, string reference, CancellationToken ct);
+
+    Task<RepositoryChange[]> SetChangesStagedAsync(
+        string root,
+        string repository,
+        string branch,
+        string? path,
+        bool staged,
+        bool directory,
+        CancellationToken ct
+    );
 
     Task<RepositoryBlob> ReadBlobAsync(
         string root,

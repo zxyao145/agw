@@ -3,6 +3,7 @@
 :root {
   --agw-font-sans: "Instrument Sans", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
   --agw-font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  --agw-titlebar-height: 38px;
 }
 
 /* 字号 token 使用 static，保证 :root 中始终输出变量，后续可以在运行时缩放。 */
@@ -279,7 +280,8 @@ div[role="option"]:hover {
 
   .agw-titlebar {
     -webkit-app-region: drag;
-    @apply flex h-[38px] shrink-0 select-none items-center gap-2 border-b bg-card/92 px-3 backdrop-blur-xl;
+    height: var(--agw-titlebar-height);
+    @apply flex shrink-0 select-none items-center gap-2 border-b bg-card/92 px-3 backdrop-blur-xl;
   }
 
   .agw-titlebar :is(.agw-project-tab, button, a) {
@@ -362,11 +364,6 @@ div[role="option"]:hover {
   .agw-titlebar-control,
   .agw-titlebar button,
   .agw-titlebar a {
-    -webkit-app-region: no-drag;
-  }
-
-  :root[data-agw-desktop="true"] [data-sonner-toaster],
-  :root[data-agw-desktop="true"] [data-sonner-toaster] :is(button, [role="button"]) {
     -webkit-app-region: no-drag;
   }
 

@@ -39,8 +39,16 @@ public sealed class RepositoryBranchOperationsAppService
         Guid projectId,
         string repository,
         string name,
+        IReadOnlyList<string>? expectedWorktreePaths,
         CancellationToken ct
-    ) => await _operations.DeleteBranchAsync(await _resolver.ResolveAsync(projectId, ct), repository, name, ct);
+    ) =>
+        await _operations.DeleteBranchAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            name,
+            ct,
+            expectedWorktreePaths
+        );
 
     public async Task<RepositoryBranchUpdate> MergeAsync(
         Guid projectId,

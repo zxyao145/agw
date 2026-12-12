@@ -40,7 +40,15 @@ public sealed class RepositoryBranchOperationsController : ControllerBase
     [HttpPost("delete-branch")]
     [ProducesResponseType(typeof(ApiResult<RepositoryBranchList>), StatusCodes.Status200OK)]
     public async Task<IActionResult> DeleteBranchAsync([FromBody] DeleteBranchRequest request, CancellationToken ct) =>
-        ApiResult.Ok(await _service.DeleteBranchAsync(request.ProjectId, request.Repository, request.Name, ct));
+        ApiResult.Ok(
+            await _service.DeleteBranchAsync(
+                request.ProjectId,
+                request.Repository,
+                request.Name,
+                request.ExpectedWorktreePaths,
+                ct
+            )
+        );
 
     [HttpPost("merge")]
     [ProducesResponseType(typeof(ApiResult<RepositoryBranchUpdate>), StatusCodes.Status200OK)]

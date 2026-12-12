@@ -34,10 +34,7 @@ const MODAL_SLOTS: ReadonlySet<string> = new Set([
   "drawer-overlay",
 ]);
 
-export const OVERLAY_SELECTOR = [
-  ...OVERLAY_SLOTS.map((slot) => `[data-slot="${slot}"]`),
-  "[data-sonner-toast]",
-].join(",");
+export const OVERLAY_SELECTOR = OVERLAY_SLOTS.map((slot) => `[data-slot="${slot}"]`).join(",");
 
 export type OverlayArea = {
   left: number;
@@ -64,7 +61,7 @@ export function findOpenOverlays(document: Document): OverlayArea[] {
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return [];
     if (view.getComputedStyle(element).visibility === "hidden") return [];
-    const slot = element.dataset.slot ?? "sonner-toast";
+    const slot = element.dataset.slot!;
     return [
       {
         left: rect.left,

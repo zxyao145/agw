@@ -1452,6 +1452,39 @@ main.sidebar {
   margin: 6px 8px;
 }
 
+.sidebar-changes {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.sidebar-change-group .changes {
+  padding: 0;
+}
+
+.sidebar-change-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  padding-inline-end: 6px;
+}
+
+.sidebar-change-line > .tree-item {
+  flex: 1;
+  padding-inline-end: 5px;
+}
+
+.sidebar-change-heading,
+.changes-tree-group {
+  font-weight: 600;
+}
+
+.sidebar-change-count {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
 .changes-tree {
   flex: 1;
   overflow-x: hidden;
@@ -1478,9 +1511,33 @@ main.sidebar {
   outline-offset: -2px;
 }
 
-.changes-tree-row[aria-disabled="true"] {
+.sidebar-change-line > .ui-icon-button,
+.changes-tree-row > .ui-icon-button {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+.changes-tree-row > .ui-icon-button {
+  margin-inline-start: auto;
+}
+
+.changes-tree-row > .status + .ui-icon-button {
+  margin-inline-start: 0;
+}
+
+.sidebar-change-line.file-diff-row:not(:hover):not(:focus-within) > .ui-icon-button,
+.changes-tree-row:not(.changes-tree-group):not(:hover):not(:focus-within) > .ui-icon-button {
+  opacity: 0;
+}
+
+.file-diff-row .changes-tree-folder-icon {
+  color: var(--color-blue-500);
+}
+
+.file-diff-row[data-deleted="true"] .name {
   color: var(--muted-foreground);
-  cursor: default;
+  text-decoration: line-through;
 }
 
 .changes-tree-count {
@@ -1489,6 +1546,12 @@ main.sidebar {
   color: var(--muted-foreground);
   font-size: 12px;
   white-space: nowrap;
+}
+
+.changes-tree-group > .changes-tree-count {
+  margin-inline-start: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
 }
 
 .changes-tree-row > .status + .changes-tree-count {
@@ -1502,7 +1565,8 @@ main.sidebar {
     padding-inline-end: 6px;
   }
 
-  .changes-tree-row > :is(.changes-tree-icon, .chevron-space, .changes-tree-count) {
+  .changes-tree-row:not(.changes-tree-group)
+    > :is(.changes-tree-icon, .chevron-space, .changes-tree-count) {
     display: none;
   }
 
@@ -1549,6 +1613,55 @@ main.sidebar {
 .status.renamed,
 .name.renamed {
   color: var(--repo-renamed);
+}
+
+.file-diff-row .status {
+  width: auto;
+  border-radius: 4px;
+  padding: 2px 6px;
+  background: var(--file-diff-status-background);
+  color: var(--file-diff-status-foreground);
+  font: 500 var(--text-2xs, 0.625rem) / 1.5 var(--font-sans, sans-serif);
+}
+
+.file-diff-row .status.added {
+  --file-diff-status-background: var(--color-green-100);
+  --file-diff-status-foreground: var(--color-green-700);
+}
+
+.file-diff-row .status:is(.modified, .renamed) {
+  --file-diff-status-background: var(--color-yellow-100);
+  --file-diff-status-foreground: var(--color-yellow-700);
+}
+
+.file-diff-row .status:is(.deleted, .conflicted) {
+  --file-diff-status-background: var(--color-red-100);
+  --file-diff-status-foreground: var(--color-red-700);
+}
+
+.file-diff-row .status.untracked {
+  --file-diff-status-background: var(--color-blue-100);
+  --file-diff-status-foreground: var(--color-blue-700);
+}
+
+.dark .file-diff-row .status.added {
+  --file-diff-status-background: color-mix(in oklab, var(--color-green-900) 30%, transparent);
+  --file-diff-status-foreground: var(--color-green-400);
+}
+
+.dark .file-diff-row .status:is(.modified, .renamed) {
+  --file-diff-status-background: color-mix(in oklab, var(--color-yellow-900) 30%, transparent);
+  --file-diff-status-foreground: var(--color-yellow-400);
+}
+
+.dark .file-diff-row .status:is(.deleted, .conflicted) {
+  --file-diff-status-background: color-mix(in oklab, var(--color-red-900) 30%, transparent);
+  --file-diff-status-foreground: var(--color-red-400);
+}
+
+.dark .file-diff-row .status.untracked {
+  --file-diff-status-background: color-mix(in oklab, var(--color-blue-900) 30%, transparent);
+  --file-diff-status-foreground: var(--color-blue-400);
 }
 
 .changes .name {

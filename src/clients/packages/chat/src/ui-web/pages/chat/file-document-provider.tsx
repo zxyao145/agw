@@ -16,6 +16,7 @@ export type FileDocumentProviderProps = {
   directoryId: string | null;
   path: string;
   diffScope: GitDiffScope | null;
+  onlyDiff?: boolean;
   diffFileView: boolean;
   onDiffFileViewChange(diffFileView: boolean): void;
   readSourceContent: boolean;
@@ -26,6 +27,7 @@ export type FileDocumentContextValue = {
   directory: ProjectDirectoryOption | undefined;
   path: string;
   diffScope: GitDiffScope | null;
+  onlyDiff: boolean;
   diffFileView: boolean;
   setDiffFileView(value: boolean): void;
   fileContent: string;
@@ -134,11 +136,12 @@ function useFileContent(
 }
 
 export function FileDocumentProvider(props: FileDocumentProviderProps) {
-  const { projectDirectories, selectedProjectId: projectId, onlyDiff } = useChatProject();
+  const { projectDirectories, selectedProjectId: projectId, onlyDiff: projectOnlyDiff } = useChatProject();
   const { directoryId, path, diffScope, diffFileView, readSourceContent, onDiffFileViewChange } =
     props;
   const directory = projectDirectories.find((item) => item.id === directoryId);
   const directoryPath = directory?.path;
+  const onlyDiff = props.onlyDiff ?? projectOnlyDiff;
   const showDiff = shouldShowFileDiff(onlyDiff, diffFileView);
   const request = React.useMemo(() => {
     if (!projectId || directoryPath === undefined || !(showDiff || readSourceContent)) return null;
@@ -151,6 +154,7 @@ export function FileDocumentProvider(props: FileDocumentProviderProps) {
     directory,
     path,
     diffScope,
+    onlyDiff,
     diffFileView,
     setDiffFileView: onDiffFileViewChange,
     reload,

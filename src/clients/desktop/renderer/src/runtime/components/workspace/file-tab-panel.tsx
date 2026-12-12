@@ -200,6 +200,7 @@ export function FileTabPanel(props: FileTabPanelProps) {
       directoryId={directoryId}
       path={path}
       diffScope={diffScope}
+      onlyDiff={diffScope !== null ? true : undefined}
       diffFileView={diffFileView}
       onDiffFileViewChange={(value) =>
         host.tabs.setFileView(id, { diffScope, diffFileView: value })

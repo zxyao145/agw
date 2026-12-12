@@ -254,6 +254,7 @@ export function createExtensionApi(
       createFeature: (input) => call("repositories.feature", input),
       deleteFeature: (input) => call("repositories.delete-feature", input),
       removeWorktree: (input) => call("repositories.remove-worktree", input),
+      checkout: (input) => call("repositories.checkout", input),
       switchBranch: (input) => call("repositories.switch", input),
       fetch: (input, options) => call("repositories.fetch", input, options?.signal),
       createBranch: (input) => call("repositories.create-branch", input),
@@ -269,6 +270,7 @@ export function createExtensionApi(
       compare: (input) => call("repositories.compare", input),
       tree: (input) => call("repositories.tree", input),
       changes: (input) => call("repositories.changes", input),
+      setChangesStaged: (input) => call("repositories.set-changes-staged", input),
       blob: (input) => call("repositories.blob", input),
     },
     a2a: {

@@ -971,6 +971,8 @@ export class ExtensionBridgeBroker {
             "feature",
             "delete-feature",
             "remove-worktree",
+            "checkout",
+            "set-changes-staged",
             "switch",
             "restore",
             "fetch",

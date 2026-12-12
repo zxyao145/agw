@@ -271,17 +271,17 @@ test("the image preview covers the whole window, so every extension view gets a 
   await settle();
 });
 
-test("sonner toasts are found", async () => {
+test("desktop toasts leave extension views interactive", async (t) => {
   const view = environment.render(
     h(components.Toaster, null) as Parameters<DomEnvironment["render"]>[0],
   );
+  t.after(() => view.unmount());
   await act(async () => {
     components.toast("Saved");
     await new Promise((resolve) => setTimeout(resolve, 50));
   });
-  const overlays = findOpenOverlays(document);
-  assert.ok(overlays.some((overlay) => overlay.slot === "sonner-toast"));
-  view.unmount();
+  assert.ok(document.querySelector("[data-sonner-toast]"));
+  assert.deepEqual(findOpenOverlays(document), []);
 });
 
 test("ordinary elements whose slot ends with -content are ignored", () => {

@@ -66,6 +66,8 @@ export type RepositoryChangeStatus =
 export interface RepositoryChange {
   path: string;
   status: RepositoryChangeStatus;
+  stagedStatus: RepositoryChangeStatus | null;
+  unstagedStatus: RepositoryChangeStatus | null;
 }
 
 /** 已提交的文件内容；二进制或过大时 content 为 null。Committed file content; null for binary or oversized files. */
@@ -87,6 +89,7 @@ export interface RepositoryBranch {
   upstreamGone: boolean;
   checkout: string | null;
   checkedOutOutsideProject: boolean;
+  linkedWorktreePaths: string[];
 }
 
 export interface RepositoryBranchList {
@@ -208,6 +211,9 @@ export interface RepositoryWorkspaceApi {
     branch: string;
     createBranch?: boolean;
   }): Promise<RepositoryWorkspaceState>;
+  checkout(
+    input: RepositoryInput & { name: string; remote: boolean },
+  ): Promise<RepositoryWorkspaceState>;
   fetch(
     input: RepositoryInput & { proxyUrl?: string },
     options?: { signal?: AbortSignal },
@@ -215,7 +221,9 @@ export interface RepositoryWorkspaceApi {
   createBranch(
     input: RepositoryInput & { name: string; startPoint: string },
   ): Promise<RepositoryBranchList>;
-  deleteBranch(input: RepositoryInput & { name: string }): Promise<RepositoryBranchList>;
+  deleteBranch(
+    input: RepositoryInput & { name: string; expectedWorktreePaths?: string[] },
+  ): Promise<RepositoryBranchList>;
   merge(
     input: RepositoryInput & {
       target: string;
@@ -251,6 +259,12 @@ export interface RepositoryWorkspaceApi {
     projectId: string;
     repository: string;
     branch: string;
+  }): Promise<RepositoryChange[]>;
+  setChangesStaged(input: RepositoryInput & {
+    branch: string;
+    path?: string;
+    staged: boolean;
+    directory?: boolean;
   }): Promise<RepositoryChange[]>;
   blob(input: RepositoryInput & { ref: string; path: string }): Promise<RepositoryBlob>;
 }

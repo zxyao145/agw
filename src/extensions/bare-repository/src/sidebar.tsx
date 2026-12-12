@@ -24,6 +24,7 @@ import {
   GitBranch,
   GitMerge,
   Home,
+  Minus,
   MoreHorizontal,
   Network,
   Plus,
@@ -44,7 +45,7 @@ import {
 } from "./dialogs";
 import { readProxyUrl } from "./proxy-settings";
 import { copyText } from "./git/copy";
-import { buildChangesTree, changesTreeRows } from "./git/changes-tree";
+import { buildChangesTree, changesNodePath, changesTreeRows, type ChangeGroupScope } from "./git/changes-tree";
 import {
   CHANGE_STATUS_LETTERS,
   changeKey,
@@ -164,6 +165,7 @@ function detachedWorktree(path: string, feature?: string): BranchRowData {
       upstreamGone: false,
       checkout: path,
       checkedOutOutsideProject: false,
+      linkedWorktreePaths: [],
     },
     kind: "worktree",
     location: path,
@@ -387,10 +389,38 @@ function RepositorySidebar({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [checkout, setCheckout] = useState<string | null>(null);
   const [changes, setChanges] = useState<RepositoryChange[]>([]);
-  const [changesMode, setChangesMode] = useState<ChangesMode>("list");
+  const [changesMode, setChangesMode] = useState<ChangesMode>("tree");
   const [collapsedChanges, setCollapsedChanges] = useState<ReadonlySet<string>>(new Set());
-  const changesTree = useMemo(() => buildChangesTree(changes), [changes]);
+  const changeGroups = useMemo(
+    () =>
+      (
+        [
+          ["staged", "Staged", "stagedStatus"],
+          ["unstaged", "Unstaged", "unstagedStatus"],
+        ] as const
+      ).map(([id, label, scope]) => ({
+        id,
+        label,
+        files: changes.flatMap((change) => {
+          const status = change[scope];
+          return status ? [{ ...change, status }] : [];
+        }),
+      })),
+    [changes],
+  );
+  const changesTree = useMemo(
+    () =>
+      changeGroups.map(({ id, label, files }) => ({
+        kind: "group" as const,
+        path: id,
+        name: label,
+        fileCount: files.length,
+        children: buildChangesTree(files),
+      })),
+    [changeGroups],
+  );
   const [selectedPath, setSelectedPath] = useState("");
+  const [selectedDiffScope, setSelectedDiffScope] = useState<ChangeGroupScope | null>(null);
   const [dialog, setDialog] = useState<SidebarDialog | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const generation = useRef(0);
@@ -541,6 +571,7 @@ function RepositorySidebar({
     setTreeError("");
     setChangesError("");
     setSelectedPath("");
+    setSelectedDiffScope(null);
     void loadDirectory("", gen);
     void loadChanges();
   }, [repo?.name, branch, loadDirectory, loadChanges]);
@@ -549,8 +580,8 @@ function RepositorySidebar({
     setCollapsedChanges((previous) => {
       if (previous.size === 0) return previous;
       const paths = new Set(
-        changesTreeRows(changesTree).flatMap(({ node }) =>
-          node.kind === "directory" && previous.has(node.path) ? [node.path] : [],
+        changesTreeRows(changesTree).flatMap(({ node, pathKey }) =>
+          node.kind !== "file" && previous.has(pathKey) ? [pathKey] : [],
         ),
       );
       return paths.size === previous.size ? previous : paths;
@@ -584,9 +615,36 @@ function RepositorySidebar({
     [api, project.id, refresh],
   );
 
-  async function openFile(path: string, pinned: boolean) {
+  async function setChangesStaged(staged: boolean, path?: string, directory?: boolean) {
+    if (!repo || checkout === null || busy) return;
+    const gen = generation.current;
+    setBusy(true);
+    setError("");
+    try {
+      const value = await api.repositories.setChangesStaged({
+        projectId: project.id,
+        repository: repo.name,
+        branch,
+        path,
+        staged,
+        directory,
+      });
+      if (!active.current || gen !== generation.current) return;
+      const requests = changesRequests.current;
+      requests.handled = requests.issued;
+      setChanges(value);
+      setChangesError("");
+    } catch (caught) {
+      if (active.current && gen === generation.current) setError(errorMessage(caught));
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  }
+
+  async function openFile(path: string, pinned: boolean, diffScope: ChangeGroupScope | null = null) {
     if (!repo) return;
     setSelectedPath(path);
+    setSelectedDiffScope(diffScope);
     try {
       const treeGeneration = generation.current;
       const root = await loadDirectory("", treeGeneration);
@@ -594,7 +652,7 @@ function RepositorySidebar({
       if (root.checkout !== null)
         await api.workspace.openFile(
           cloudUri(serverId, project.id, root.checkout === "" ? path : `${root.checkout}/${path}`),
-          { preview: !pinned },
+          { preview: !pinned, ...(diffScope && { diffScope }) },
         );
       else {
         const file = { repository: repo.name, ref: branch, path };
@@ -733,9 +791,16 @@ function RepositorySidebar({
   }
 
   async function deleteBranch(row: BranchRowData) {
-    if (!repo || row.kind !== "local") return;
+    if (!repo || row.kind === "remote" || row.detached) return;
     const repository = repo.name;
     const name = row.branch.name;
+    const worktrees = row.branch.linkedWorktreePaths;
+    const detail = [
+      row.location === repo.path && `The main directory will switch to ${repo.defaultBranch}.`,
+      worktrees.length > 0 && ["Worktree directories to delete", ...worktrees].join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const gen = branchesGeneration.current;
     setBusy(true);
     setError("");
@@ -743,42 +808,69 @@ function RepositorySidebar({
       const confirmed = await api.dialog.showMessageBox({
         type: "warning",
         message: `Delete branch "${name}"?`,
+        ...(detail && { detail }),
         buttons: ["Cancel", "Delete branch"],
         defaultId: 0,
         cancelId: 0,
       });
-      if (confirmed !== 1) return;
+      if (confirmed !== 1 || !active.current) return;
       const value = await api.repositories.deleteBranch({
         projectId: project.id,
         repository,
         name,
+        expectedWorktreePaths: worktrees,
       });
       if (gen === branchesGeneration.current) {
         branchesGeneration.current += 1;
         setBranchList(value);
       }
       api.ui.notify({ type: "success", message: `Branch ${name} deleted.` });
-      broadcastRefsChanged(api, project.id, repository);
       if (selectionRef.current?.repository === repository && selectionRef.current.branch === name) {
         const fallbackBranch =
           value.local.find((branch) => branch.checkout === repo.path)?.name ?? value.defaultBranch;
         select(repository, fallbackBranch);
       }
+      broadcastRefsChanged(api, project.id, repository);
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (active.current) await refresh();
+      if (active.current) setError(errorMessage(caught));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function checkoutBranch(row: BranchRowData) {
+    if (!repo) return;
+    const repository = repo.name;
+    const previousSelection = selectionRef.current;
+    const value = await runWorkspace(
+      () =>
+        api.repositories.checkout({
+          projectId: project.id,
+          repository,
+          name: row.branch.name,
+          remote: row.kind === "remote",
+        }),
+      `Checked out ${row.branch.name}.`,
+      [repository],
+    );
+    const branch = value?.repositories.find((item) => item.name === repository)?.branch;
+    if (
+      branch &&
+      (selectionRef.current === previousSelection ||
+        selectionRef.current?.repository === repository)
+    )
+      select(repository, branch);
   }
 
   async function removeWorktree(repository: string, checkout: string) {
     try {
       const decision = await api.dialog.showMessageBox({
         type: "warning",
-        message: `Remove worktree ${checkout}?`,
+        message: `Delete directory ${checkout}?`,
         detail:
           "This removes the worktree directory. Local branches are kept. Commit or stash any changes before removing it.",
-        buttons: ["Cancel", "Remove worktree"],
+        buttons: ["Cancel", "Delete Directory"],
         defaultId: 0,
         cancelId: 0,
       });
@@ -796,23 +888,31 @@ function RepositorySidebar({
   function actionsFor(row: BranchRowData): BranchAction[] {
     if (!repo || !branchList) return [];
     const checkout = row.location;
-    const removeAction: BranchAction[] =
-      row.kind === "worktree" && checkout && checkout !== repo.path
-        ? [
-            {
-              label: "Remove worktree…",
-              icon: <Trash2 size={14} />,
-              disabled: busy,
-              destructive: true,
-              run: () => void removeWorktree(repo.name, checkout),
-            },
-          ]
-        : [];
+    const canDeleteBranch =
+      row.kind !== "remote" && !row.detached && row.branch.name !== branchList.defaultBranch;
+    const removeActions: BranchAction[] = [];
+    if (row.kind === "worktree" && checkout && checkout !== repo.path) {
+      removeActions.push({
+        label: "Delete Directory",
+        icon: <Trash2 size={14} />,
+        disabled: busy,
+        destructive: true,
+        run: () => void removeWorktree(repo.name, checkout),
+      });
+      if (canDeleteBranch)
+        removeActions.push({
+          label: "Delete Directory & Branch",
+          icon: <Trash2 size={14} />,
+          disabled: busy,
+          destructive: true,
+          run: () => void deleteBranch(row),
+        });
+    }
     if (row.detached) {
-      if (!row.feature) return removeAction;
+      if (!row.feature) return removeActions;
       const feature = state!.features.find((item) => item.name === row.feature)!;
       return [
-        ...removeAction,
+        ...removeActions,
         {
           label: "Delete feature…",
           icon: <Trash2 size={14} />,
@@ -823,6 +923,12 @@ function RepositorySidebar({
     const isMainCheckout = row.kind === "worktree" && !row.feature && row.location === repo.path;
     const sourceCheckout = row.kind === "worktree" ? row.feature : undefined;
     const actions: BranchAction[] = [
+      {
+        label: "Checkout",
+        icon: <GitBranch size={14} />,
+        disabled: busy,
+        run: () => void checkoutBranch(row),
+      },
       {
         label: "Show history",
         icon: <GitBranch size={14} />,
@@ -871,9 +977,6 @@ function RepositorySidebar({
         {
           label: "Merge into default branch",
           icon: <GitMerge size={14} />,
-          disabled: feature.ahead === 0,
-          disabledReason:
-            feature.ahead === 0 ? `No commits ahead of ${repo.defaultBranch}.` : undefined,
           run: () => void showDialog("merge", row, repo.defaultBranch, row.branch.name),
         },
         {
@@ -911,11 +1014,7 @@ function RepositorySidebar({
           ),
       });
     }
-    if (
-      row.kind === "local" &&
-      row.branch.name !== branchList.defaultBranch &&
-      !row.branch.checkedOutOutsideProject
-    ) {
+    if (canDeleteBranch) {
       actions.push({
         label: "Delete",
         icon: <Trash2 size={14} />,
@@ -924,7 +1023,7 @@ function RepositorySidebar({
         run: () => void deleteBranch(row),
       });
     }
-    actions.push(...removeAction);
+    actions.push(...removeActions);
     return actions;
   }
 
@@ -1160,55 +1259,61 @@ function RepositorySidebar({
               {tab === "changes" ? (
                 <>
                   <ChangesModeButtons mode={changesMode} onChange={setChangesMode} />
-                  {changesMode === "tree" && !changesError && changes.length > 0 ? (
-                    <ChangesTree
-                      key={JSON.stringify([repo.name, branch])}
-                      nodes={changesTree}
-                      collapsed={collapsedChanges}
-                      label="Uncommitted changes"
-                      selectedPath={selectedPath}
-                      isDisabled={(change) => change.status === "deleted"}
-                      onCollapsedChange={setCollapsedChanges}
-                      onOpen={(change) => void openFile(change.path, false)}
-                      onPin={(change) => void openFile(change.path, true)}
-                    />
+                  {changesError ? (
+                    <InlineAlert tone="error" className="inset">
+                      {changesError}
+                    </InlineAlert>
                   ) : (
-                    <ul className="changes" aria-label="Uncommitted changes">
-                      {changesError ? (
-                        <li>
-                          <InlineAlert tone="error">{changesError}</InlineAlert>
-                        </li>
-                      ) : changes.length === 0 ? (
-                        <li className="hint">No uncommitted changes.</li>
+                    <>
+                      {changes.length === 0 && <p className="hint">No uncommitted changes.</p>}
+                      {changesMode === "tree" ? (
+                        <ChangesTree
+                          key={JSON.stringify([repo.name, branch])}
+                          nodes={changesTree}
+                          collapsed={collapsedChanges}
+                          label="Uncommitted changes"
+                          selectedPath={selectedPath}
+                          selectedGroup={selectedDiffScope}
+                          renderAction={({ node, group }) =>
+                            group && (
+                              <ChangeIndexButton
+                                staged={group === "unstaged"}
+                                path={node.kind === "group" ? undefined : changesNodePath(node)}
+                                directory={node.kind === "directory"}
+                                disabled={busy || checkout === null || (node.kind === "group" && node.fileCount === 0)}
+                                onChange={setChangesStaged}
+                              />
+                            )
+                          }
+                          onCollapsedChange={setCollapsedChanges}
+                          onOpen={(change, row) => void openFile(change.path, false, row.group)}
+                          onPin={(change, row) => void openFile(change.path, true, row.group)}
+                        />
                       ) : (
-                        changes.map((change) => (
-                          <li key={changeKey(change)}>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="tree-item"
-                              aria-current={selectedPath === change.path ? "true" : undefined}
-                              disabled={change.status === "deleted"}
-                              title={
-                                change.status === "deleted"
-                                  ? `${change.path} (deleted)`
-                                  : change.path
+                        <div className="sidebar-changes">
+                          {changeGroups.map(({ id, label, files }) => (
+                            <SidebarChangesGroup
+                              key={id}
+                              label={label}
+                              files={files}
+                              staged={id === "unstaged"}
+                              disabled={busy || checkout === null}
+                              open={!collapsedChanges.has(id)}
+                              selectedPath={selectedDiffScope === id ? selectedPath : ""}
+                              onToggle={() =>
+                                setCollapsedChanges((previous) => {
+                                  const next = new Set(previous);
+                                  if (!next.delete(id)) next.add(id);
+                                  return next;
+                                })
                               }
-                              onClick={() => void openFile(change.path, false)}
-                              onDoubleClick={() => void openFile(change.path, true)}
-                            >
-                              <span className={`status ${change.status}`}>
-                                {CHANGE_STATUS_LETTERS[change.status]}
-                              </span>
-                              <span className="name">{change.path.split("/").at(-1)}</span>
-                              <span className="dir">
-                                {change.path.split("/").slice(0, -1).join("/")}
-                              </span>
-                            </Button>
-                          </li>
-                        ))
+                              onOpen={(path, pinned) => void openFile(path, pinned, id)}
+                              onChange={setChangesStaged}
+                            />
+                          ))}
+                        </div>
                       )}
-                    </ul>
+                    </>
                   )}
                 </>
               ) : (
@@ -1374,6 +1479,105 @@ function toggleCollapsed(previous: ReadonlySet<string>, key: string): ReadonlySe
   const next = new Set(previous);
   if (!next.delete(key)) next.add(key);
   return next;
+}
+
+function SidebarChangesGroup({
+  label,
+  files,
+  staged,
+  disabled,
+  open,
+  selectedPath,
+  onToggle,
+  onOpen,
+  onChange,
+}: {
+  label: string;
+  files: readonly RepositoryChange[];
+  staged: boolean;
+  disabled: boolean;
+  open: boolean;
+  selectedPath: string;
+  onToggle(): void;
+  onOpen(path: string, pinned: boolean): void;
+  onChange(staged: boolean, path?: string, directory?: boolean): void;
+}) {
+  return (
+    <section className="sidebar-change-group" aria-label={label}>
+      <div className="sidebar-change-line">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="tree-item sidebar-change-heading"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {label}
+          <span className="sidebar-change-count">
+            {files.length} {files.length === 1 ? "file" : "files"}
+          </span>
+        </Button>
+        <ChangeIndexButton staged={staged} disabled={disabled || files.length === 0} onChange={onChange} />
+      </div>
+      {open && files.length > 0 && (
+        <ul className="changes" aria-label={label}>
+          {files.map((change) => (
+            <li key={changeKey(change)} className="sidebar-change-line file-diff-row" data-deleted={change.status === "deleted" || undefined}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="tree-item"
+                aria-current={selectedPath === change.path ? "true" : undefined}
+                title={change.status === "deleted" ? `${change.path} (deleted)` : change.path}
+                onClick={() => onOpen(change.path, false)}
+                onDoubleClick={() => onOpen(change.path, true)}
+              >
+                <File size={16} aria-hidden="true" />
+                <span className="name">{change.path.split("/").at(-1)}</span>
+                <span className="dir">{change.path.split("/").slice(0, -1).join("/")}</span>
+                <span className={`status ${change.status}`}>
+                  {CHANGE_STATUS_LETTERS[change.status]}
+                </span>
+              </Button>
+              <ChangeIndexButton staged={staged} path={change.path} disabled={disabled} onChange={onChange} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function ChangeIndexButton({
+  staged,
+  path,
+  directory,
+  disabled,
+  onChange,
+}: {
+  staged: boolean;
+  path?: string;
+  directory?: boolean;
+  disabled: boolean;
+  onChange(staged: boolean, path?: string, directory?: boolean): void;
+}) {
+  const label = `${staged ? "Stage" : "Unstage"} ${path ?? "All"}`;
+  return (
+    <IconButton
+      variant="ghost"
+      aria-label={label}
+      tooltip={label}
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onChange(staged, path, directory);
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      {staged ? <Plus size={14} /> : <Minus size={14} />}
+    </IconButton>
+  );
 }
 
 function TreeLevel({

@@ -41,10 +41,9 @@ export async function fetchRepositoryRefs(
   api: ExtensionApi,
   projectId: string,
   repository: string,
-  signal?: AbortSignal,
 ): Promise<RepositoryBranchList> {
-  const proxyUrl = await readProxyUrl(api, signal);
-  const branches = await api.repositories.fetch({ projectId, repository, proxyUrl }, { signal });
+  const proxyUrl = await readProxyUrl(api);
+  const branches = await api.repositories.fetch({ projectId, repository, proxyUrl });
   broadcastRefsChanged(api, projectId, repository);
   return branches;
 }

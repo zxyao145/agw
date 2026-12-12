@@ -1,3 +1,7 @@
+import type { OpenFileOptions } from "@agw/extension-sdk";
+
+export type ChangeGroupScope = NonNullable<OpenFileOptions["diffScope"]>;
+
 type ChangePath = { path: string };
 
 type ChangesDirectory<T> = {
@@ -10,12 +14,19 @@ type ChangesDirectory<T> = {
 
 export type ChangesNode<T> =
   | ChangesDirectory<T>
+  | (Omit<ChangesDirectory<T>, "kind" | "path"> & { kind: "group"; path: ChangeGroupScope })
   | {
       kind: "file";
       path: string;
       name: string;
       file: T;
     };
+
+export function changesNodePath(node: ChangesNode<unknown>) {
+  return node.kind === "directory"
+    ? node.path.slice(0, node.path.lastIndexOf("/") + 1) + node.name
+    : node.path;
+}
 
 const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
@@ -52,7 +63,7 @@ function compactChangesTree<T>(nodes: ChangesNode<T>[]): ChangesNode<T>[] {
     return a.name < b.name ? -1 : 1;
   });
   for (const node of nodes) {
-    if (node.kind === "file") continue;
+    if (node.kind !== "directory") continue;
     let child = node.children[0];
     while (node.children.length === 1 && child?.kind === "directory") {
       node.name += `/${child.name}`;
@@ -70,6 +81,8 @@ export type ChangesTreeRow<T> = {
   parent: number;
   position: number;
   siblingCount: number;
+  pathKey: string;
+  group: ChangeGroupScope | null;
 };
 
 export function changesTreeRows<T>(
@@ -77,12 +90,26 @@ export function changesTreeRows<T>(
   collapsed?: ReadonlySet<string>,
 ) {
   const rows: ChangesTreeRow<T>[] = [];
-  function visit(siblings: readonly ChangesNode<T>[], depth: number, parent: number) {
+  function visit(
+    siblings: readonly ChangesNode<T>[],
+    depth: number,
+    parent: number,
+    group: ChangeGroupScope | null = null,
+  ) {
     siblings.forEach((node, index) => {
       const rowIndex = rows.length;
-      rows.push({ node, depth, parent, position: index + 1, siblingCount: siblings.length });
-      if (node.kind === "directory" && !collapsed?.has(node.path))
-        visit(node.children, depth + 1, rowIndex);
+      const pathKey = group ? `${group}/${node.path}` : node.path;
+      rows.push({
+        node,
+        depth,
+        parent,
+        position: index + 1,
+        siblingCount: siblings.length,
+        pathKey,
+        group: node.kind === "group" ? node.path : group,
+      });
+      if (node.kind !== "file" && !collapsed?.has(pathKey))
+        visit(node.children, depth + 1, rowIndex, node.kind === "group" ? node.path : group);
     });
   }
   visit(nodes, 0, -1);

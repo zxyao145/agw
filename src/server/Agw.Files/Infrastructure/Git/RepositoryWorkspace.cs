@@ -231,7 +231,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             var name = RepositoryLayout.RootRepositoryName(root);
             var main = await RepositoryLayout.MainPathAsync(_git, root, name, ct);
             var worktree = await RepositoryLayout.WorktreePathAsync(_git, root, feature, name, ct);
-            await RequireRemovableWorktreeAsync(worktree, discardChanges, ct);
+            await RepositoryLayout.RequireRemovableWorktreeAsync(_git, worktree, discardChanges, ct);
             await _git.RunCheckedAsync(main, Remove(worktree), ct);
             return;
         }
@@ -245,7 +245,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 throw Conflict($"Move files outside the worktrees before deleting feature {feature}: {name}.");
             var main = await RepositoryLayout.MainPathAsync(_git, root, name, ct);
             var worktree = await RepositoryLayout.WorktreePathAsync(_git, root, feature, name, ct);
-            await RequireRemovableWorktreeAsync(worktree, discardChanges, ct);
+            await RepositoryLayout.RequireRemovableWorktreeAsync(_git, worktree, discardChanges, ct);
             targets.Add((main, worktree));
         }
         foreach (var (main, worktree) in targets)
@@ -263,45 +263,8 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         if (!File.Exists(RepositoryLayout.SafePath(worktree, ".git")))
             throw new AgwException(ErrorCodes.ResourceNotFound, $"No linked worktree at {checkout}.");
         await RepositoryLayout.RequireSameRepositoryAsync(_git, main, worktree, lease.Token);
-        await RequireRemovableWorktreeAsync(worktree, discardChanges: false, lease.Token);
-        await _git.RunCheckedAsync(main, ["worktree", "remove", "--", worktree], lease.Token);
-
-        var parent = Path.GetDirectoryName(worktree)!;
-        var features = Path.Combine(Path.GetFullPath(root), RepositoryLayout.WorktreesDirectory);
-        if (
-            PathComparer.Equals(Path.GetDirectoryName(parent), features)
-            && Directory.Exists(parent)
-            && !Directory.EnumerateFileSystemEntries(parent).Any()
-        )
-            Directory.Delete(parent);
-    }
-
-    private async Task RequireRemovableWorktreeAsync(string worktree, bool discardChanges, CancellationToken ct)
-    {
-        if (!discardChanges)
-        {
-            await RequireCleanAsync(worktree, ct);
-            var changes = await _git.RunCheckedAsync(
-                worktree,
-                [
-                    "--no-optional-locks",
-                    "status",
-                    "--porcelain=v1",
-                    "--untracked-files=all",
-                    "--ignore-submodules=none",
-                ],
-                ct
-            );
-            if (changes.Length > 0)
-                throw Conflict($"Commit or stash local changes before deleting this worktree: {worktree}.");
-        }
-        if (await RepositoryLayout.HasGitPathAsync(_git, worktree, "locked", ct))
-            throw Conflict($"Unlock this worktree before removing it: {worktree}.");
-        var submodules = (
-            await _git.RunCheckedAsync(worktree, ["submodule", "foreach", "--quiet", "echo initialized"], ct)
-        ).Trim();
-        if (submodules.Length > 0)
-            throw Conflict($"Deinitialize submodules before deleting this worktree: {worktree}.");
+        await RepositoryLayout.RequireRemovableWorktreeAsync(_git, worktree, discardChanges: false, lease.Token);
+        await RepositoryLayout.RemoveWorktreeDirectoryAsync(_git, root, main, worktree, lease.Token);
     }
 
     public async Task SwitchBranchAsync(
@@ -317,7 +280,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             throw Invalid("A valid branch name is required.");
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var worktree = await RepositoryLayout.WorktreePathAsync(_git, root, feature, repository, ct);
-        await RequireCleanAsync(worktree, ct);
+        await RepositoryLayout.RequireCleanAsync(_git, worktree, ct);
         await _git.RunCheckedAsync(
             worktree,
             ["check-ref-format", "--branch", branch],
@@ -327,11 +290,54 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         await _git.RunCheckedAsync(worktree, createBranch ? ["switch", "-c", branch] : ["switch", branch], ct);
     }
 
+    public async Task CheckoutAsync(string root, string repository, string name, bool remote, CancellationToken ct)
+    {
+        await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
+        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
+        await _refs.ValidateBranchNameAsync(main, name, lease.Token);
+        var branch = name;
+        var remoteRef = $"{GitRefs.RemoteReferencePrefix}{name}";
+        if (remote)
+        {
+            var separator = name.IndexOf('/');
+            if (separator < 1 || name.EndsWith("/HEAD", StringComparison.Ordinal))
+                throw Invalid("A remote-tracking branch name is required.");
+            if (!await _refs.BranchExistsAsync(main, remoteRef, lease.Token))
+                throw new AgwException(ErrorCodes.ResourceNotFound, $"Branch not found: {name}.");
+            branch = name[(separator + 1)..];
+            await _refs.ValidateBranchNameAsync(main, branch, lease.Token);
+        }
+
+        var fullName = $"{GitRefs.LocalReferencePrefix}{branch}";
+        if (!await _refs.BranchExistsAsync(main, fullName, lease.Token))
+        {
+            if (!remote)
+                throw new AgwException(ErrorCodes.ResourceNotFound, $"Branch not found: {name}.");
+            await RepositoryLayout.RequireCleanAsync(_git, main, lease.Token);
+            await _git.RunCheckedAsync(main, ["switch", "--track", "-c", branch, "--", remoteRef], lease.Token);
+            return;
+        }
+        if (remote && await _refs.ReadUpstreamAsync(main, fullName, lease.Token) != remoteRef)
+            throw Conflict($"Local branch {branch} already exists with a different tracking configuration.");
+
+        var checkouts = (await _refs.ListBranchCheckoutsAsync(main, lease.Token))
+            .Where(checkout => checkout.Branch == branch)
+            .ToArray();
+        var mainPath = PhysicalPaths.ResolveContent(main);
+        if (checkouts.Any(checkout => RepositoryLayout.IsSamePath(checkout.Path, mainPath)))
+            return;
+        if (checkouts.Length > 0)
+            throw Conflict($"Branch {branch} is already checked out at {checkouts[0].Path}.");
+
+        await RepositoryLayout.RequireCleanAsync(_git, main, lease.Token);
+        await _git.RunCheckedAsync(main, ["switch", "--no-guess", "--", branch], lease.Token);
+    }
+
     public async Task RestoreDefaultBranchAsync(string root, string repository, CancellationToken ct)
     {
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
-        await RequireCleanAsync(main, ct);
+        await RepositoryLayout.RequireCleanAsync(_git, main, ct);
         await _git.RunCheckedAsync(main, ["switch", await _refs.DefaultBranchAsync(main, ct)], ct);
     }
 
@@ -401,28 +407,102 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         var resolved = await _refs.ResolveAsync(main, reference, ct);
         if (resolved.Kind != GitReferenceKind.LocalBranch)
             return [];
-        var checkout = await _refs.ReadCheckoutAsync(root, main, resolved.Name, ct);
+        var worktree = await FindProjectCheckoutAsync(root, main, resolved.Name, ct);
+        return worktree is null
+            ? []
+            : (await ReadWorktreeChangesAsync(worktree, ct)).Select(item => item.Change).ToArray();
+    }
+
+    public async Task<RepositoryChange[]> SetChangesStagedAsync(
+        string root,
+        string repository,
+        string branch,
+        string? path,
+        bool staged,
+        bool directory,
+        CancellationToken ct
+    )
+    {
+        await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
+        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
+        var resolved = await _refs.ResolveLocalBranchAsync(main, branch, lease.Token);
+        var worktree =
+            await FindProjectCheckoutAsync(root, main, resolved.Name, lease.Token)
+            ?? throw Conflict($"Branch {branch} is not checked out within the Project.");
+
+        var changes = await ReadWorktreeChangesAsync(worktree, lease.Token);
+        var prefix = directory && path is not null ? $"{path}/" : null;
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in changes)
+        {
+            if (
+                path is not null
+                && item.Change.Path != path
+                && (prefix is null || !item.Change.Path.StartsWith(prefix, StringComparison.Ordinal))
+            )
+                continue;
+            var status = staged ? item.Change.UnstagedStatus : item.Change.StagedStatus;
+            if (status is null)
+                continue;
+            paths.Add(item.Change.Path);
+            var renameFrom = staged ? item.UnstagedRenameFrom : item.StagedRenameFrom;
+            if (renameFrom is not null)
+                paths.Add(renameFrom);
+        }
+
+        if (paths.Count > 0)
+        {
+            var currentBranch = await _git.RunCheckedAsync(worktree, ["branch", "--show-current"], lease.Token);
+            if (currentBranch.TrimEnd('\r', '\n') != resolved.Name)
+                throw Conflict($"The checkout for {branch} changed. Refresh the branch and try again.");
+            string[] command = staged ? ["add", "--all"] : ["restore", "--staged"];
+            await _git.RunCheckedAsync(
+                worktree,
+                ["--literal-pathspecs", .. command, "--pathspec-from-file=-", "--pathspec-file-nul"],
+                new GitRunOptions { StandardInput = string.Join('\0', paths) + '\0' },
+                lease.Token
+            );
+            changes = await ReadWorktreeChangesAsync(worktree, lease.Token);
+        }
+
+        return changes.Select(item => item.Change).ToArray();
+    }
+
+    private async Task<string?> FindProjectCheckoutAsync(string root, string main, string branch, CancellationToken ct)
+    {
+        var checkout = await _refs.ReadCheckoutAsync(root, main, branch, ct);
         if (checkout is not { RelativePath: not null, CheckedOutOutsideProject: false })
-            return [];
+            return null;
         var worktree = RepositoryLayout.RequireCheckoutPath(root, checkout.RelativePath);
         await RepositoryLayout.RequireSameRepositoryAsync(_git, main, worktree, ct);
+        return worktree;
+    }
+
+    private async Task<WorktreeChange[]> ReadWorktreeChangesAsync(string worktree, CancellationToken ct)
+    {
         var output = await _git.RunCheckedAsync(
             worktree,
             ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
             ct
         );
         var tokens = output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-        var changes = new List<RepositoryChange>();
+        var changes = new List<WorktreeChange>();
         for (var index = 0; index < tokens.Length; index++)
         {
             var code = tokens[index][..2];
-            changes.Add(new(tokens[index][3..], ChangeStatus(code)));
+            var status = ChangeStatus(code);
+            var path = tokens[index][3..];
             // 重命名与复制的下一项是原路径。The next token of a rename or copy is the original path.
-            if (code[0] is 'R' or 'C')
-                index++;
+            var originalPath = code.Contains('R') || code.Contains('C') ? tokens[++index] : null;
+            var change = status is "untracked" or "conflicted"
+                ? new RepositoryChange(path, status, null, status)
+                : new RepositoryChange(path, status, ChangeColumnStatus(code[0]), ChangeColumnStatus(code[1]));
+            changes.Add(new(change, code[0] == 'R' ? originalPath : null, code[1] == 'R' ? originalPath : null));
         }
-        return changes.OrderBy(change => change.Path, StringComparer.Ordinal).ToArray();
+        return changes.OrderBy(item => item.Change.Path, StringComparer.Ordinal).ToArray();
     }
+
+    private sealed record WorktreeChange(RepositoryChange Change, string? StagedRenameFrom, string? UnstagedRenameFrom);
 
     public async Task<RepositoryBlob> ReadBlobAsync(
         string root,
@@ -476,6 +556,16 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             _ when code.Contains('D') => "deleted",
             _ when code.Contains('R') => "renamed",
             _ when code.Contains('A') => "added",
+            _ => "modified",
+        };
+
+    private static string? ChangeColumnStatus(char status) =>
+        status switch
+        {
+            ' ' => null,
+            'A' => "added",
+            'D' => "deleted",
+            'R' => "renamed",
             _ => "modified",
         };
 
@@ -568,17 +658,6 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             counts == null ? null : int.Parse(counts[0][1..], CultureInfo.InvariantCulture),
             counts == null ? null : int.Parse(counts[1][1..], CultureInfo.InvariantCulture)
         );
-    }
-
-    private async Task RequireCleanAsync(string path, CancellationToken ct)
-    {
-        if ((await StatusAsync(path, ct)).Dirty)
-            throw Conflict($"Commit or stash local changes before continuing: {path}.");
-        foreach (
-            var marker in new[] { "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply" }
-        )
-            if (await RepositoryLayout.HasGitPathAsync(_git, path, marker, ct))
-                throw Conflict($"Finish the current Git operation before continuing: {path}.");
     }
 
     private static async Task EnsureIgnoreAsync(string root, CancellationToken ct)

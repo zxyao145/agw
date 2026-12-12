@@ -499,9 +499,11 @@ export interface WorkspaceState {
 export interface OpenFileOptions {
   /** 以预览标签打开，缺省为 false。Opens a preview tab; false by default. */
   preview?: boolean;
+  /** 打开对应的 Git Diff。Opens the corresponding Git diff. */
+  diffScope?: "staged" | "unstaged";
 }
 
-export interface OpenMainViewOptions extends OpenFileOptions {
+export interface OpenMainViewOptions extends Pick<OpenFileOptions, "preview"> {
   /** 区分同一视图的多个标签，长度为 1 至 256。Distinguishes tabs of one view, 1 to 256 characters. */
   key?: string;
   /** 标签标题，长度为 1 至 100。The tab title, 1 to 100 characters. */

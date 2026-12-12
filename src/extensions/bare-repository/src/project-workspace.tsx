@@ -384,9 +384,7 @@ export function ProjectWorkspace({
                 ? "The root checkout cannot be read."
                 : !repo.branch
                   ? "This worktree has a detached HEAD."
-                  : repo.ahead === 0
-                    ? `No commits ahead of ${main.defaultBranch}.`
-                    : "";
+                  : "";
             return (
               <Row
                 key={key}

@@ -2509,9 +2509,13 @@ export class ExtensionHost {
         "ERR_UNAVAILABLE",
         `The tab group for this file is unavailable (${extensionId}).`,
       );
+    const diffScope = options.diffScope ?? null;
     this.tabs.openFile(
-      { directoryId: location.directoryId, path: location.path, diffScope: null },
-      { preview: options.preview ?? false },
+      { directoryId: location.directoryId, path: location.path, diffScope },
+      {
+        preview: options.preview ?? false,
+        replaceDiffView: diffScope !== null,
+      },
     );
   }
 

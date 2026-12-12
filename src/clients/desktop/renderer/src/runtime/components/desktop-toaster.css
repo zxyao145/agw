@@ -1,0 +1,48 @@
+/* 通知保持在标题栏内，原生扩展视图可以继续接收输入。
+   Keep toasts inside the title bar so native extension views can keep receiving input. */
+.agw-desktop-toaster[data-sonner-toaster] {
+  --agw-toast-height: calc(var(--agw-titlebar-height) - 6px);
+  height: var(--agw-titlebar-height);
+  clip-path: inset(0 -12px);
+  pointer-events: none;
+}
+
+.agw-desktop-toaster [data-sonner-toast][data-styled="true"] {
+  top: 3px;
+  height: var(--agw-toast-height);
+  max-height: var(--agw-toast-height);
+  padding-block: 2px;
+  padding-inline: 10px 30px;
+  touch-action: pan-y;
+}
+
+.agw-desktop-toaster
+  [data-sonner-toast][data-visible="true"][data-removed="false"]
+  :is(button, [role="button"], a[href]) {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+
+.agw-desktop-toaster [data-sonner-toast] [data-content] {
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: scroll-state;
+}
+
+/* 仅可滚动的正文接收滚轮输入。Only scrollable message text needs wheel input. */
+@container scroll-state(scrollable: block) {
+  .agw-desktop-toaster
+    [data-sonner-toast][data-visible="true"][data-removed="false"]
+    [data-content]
+    > * {
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+  }
+}
+
+.agw-desktop-toaster [data-sonner-toast][data-styled="true"] [data-close-button] {
+  inset-block-start: 50%;
+  inset-inline: auto 5px;
+  transform: translateY(-50%);
+}

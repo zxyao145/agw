@@ -8250,6 +8250,115 @@
         }
       }
     },
+    "/api/files/repositories/checkout": {
+      "post": {
+        "tags": [
+          "RepositoryWorkspace"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutBranchRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutBranchRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutBranchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfRepositoryWorkspaceState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/dashboard/stats": {
       "get": {
         "tags": [
@@ -17992,6 +18101,30 @@
           }
         }
       },
+      "CheckoutBranchRequest": {
+        "required": [
+          "projectId",
+          "repository",
+          "name",
+          "remote"
+        ],
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "remote": {
+            "type": "boolean"
+          }
+        }
+      },
       "CherryPickRequest": {
         "required": [
           "projectId",
@@ -18786,6 +18919,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "expectedWorktreePaths": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -24557,6 +24699,12 @@
           },
           "checkedOutOutsideProject": {
             "type": "boolean"
+          },
+          "linkedWorktreePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "description": "一个本地分支或远程跟踪分支。A local or remote-tracking branch."
@@ -24626,6 +24774,18 @@
           },
           "status": {
             "type": "string"
+          },
+          "stagedStatus": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "unstagedStatus": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
         "description": "未提交的改动。An uncommitted change.\nstring RepositoryChange.Status is modified, added, deleted, renamed, untracked or conflicted."

@@ -15,6 +15,7 @@ public sealed record RepositoryBranch
     public bool UpstreamGone { get; init; }
     public string? Checkout { get; init; }
     public bool CheckedOutOutsideProject { get; init; }
+    public string[] LinkedWorktreePaths { get; init; } = [];
 }
 
 /// <summary>仓库中的本地与远程跟踪分支。The local and remote-tracking branches in a repository.</summary>
