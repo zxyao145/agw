@@ -6,7 +6,7 @@ defineBackground({
       label: "翻译",
       size: { width: 38, height: 38 },
       appearance: { icon: "Languages" },
-      popup: { view: "translator", width: 460, height: 334 },
+      popup: { view: "translator", width: 460, height: 334, resizable: true },
     });
   },
 });

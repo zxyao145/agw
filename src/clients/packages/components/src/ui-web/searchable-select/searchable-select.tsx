@@ -40,6 +40,7 @@ type SearchableSelectBaseProps = {
   isLoading?: boolean;
   errorMessage?: string | null;
   clearable?: boolean;
+  keepBelow?: boolean;
   size?: "default" | "sm";
   height?: number;
 };
@@ -73,6 +74,7 @@ export function SearchableSelect(props: SearchableSelectProps) {
     isLoading,
     errorMessage,
     clearable = true,
+    keepBelow,
     size = "default",
     height,
   } = props;
@@ -173,6 +175,9 @@ export function SearchableSelect(props: SearchableSelectProps) {
       <ComboboxContent
         portalContainer={portalContainer}
         initialFocus={searchInputRef}
+        collisionAvoidance={
+          keepBelow ? { side: "none", align: "shift", fallbackAxisSide: "none" } : undefined
+        }
         className="min-w-(--anchor-width)"
         aria-label={ariaLabel ?? label}
       >

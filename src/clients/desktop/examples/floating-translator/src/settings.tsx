@@ -1,14 +1,6 @@
 import "./styles.css";
 
-import {
-  Button,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@agw/components";
+import { Button, SearchableSelect } from "@agw/components";
 import {
   defineView,
   type ContextProject,
@@ -91,52 +83,48 @@ function Settings({ api }: { api: ExtensionApi }) {
     <main className="grid max-w-md gap-4 p-4 text-foreground">
       <h1 className="text-base font-semibold">悬浮翻译</h1>
       <form className="grid gap-3" onSubmit={(event) => void save(event)}>
-        <div className="grid gap-1.5">
-          <Label htmlFor="translator-project">执行项目</Label>
-          <Select
-            value={projectId}
-            onValueChange={(id) => {
-              if (!id) return;
-              setProjectId(id);
-              setStatus("");
-            }}
-            disabled={saving || !current?.projects.length}
-          >
-            <SelectTrigger id="translator-project" size="sm" className="w-full">
-              <SelectValue placeholder="选择项目" />
-            </SelectTrigger>
-            <SelectContent>
-              {current?.projects.map((project) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="translator-agent">翻译 Agent</Label>
-          <Select
-            value={agentId}
-            onValueChange={(id) => {
-              if (!id) return;
-              setAgentId(id);
-              setStatus("");
-            }}
-            disabled={saving || !current?.agents.length}
-          >
-            <SelectTrigger id="translator-agent" size="sm" className="w-full">
-              <SelectValue placeholder="选择 Agent" />
-            </SelectTrigger>
-            <SelectContent>
-              {current?.agents.map((agent) => (
-                <SelectItem key={agent.id} value={agent.id}>
-                  {agent.displayName ?? agent.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        <SearchableSelect
+          id="translator-project"
+          label="执行项目"
+          options={
+            current?.projects.map((project) => ({ value: project.id, title: project.name })) ?? []
+          }
+          placeholder="选择项目"
+          searchPlaceholder="搜索项目"
+          size="sm"
+          clearable={false}
+          keepBelow
+          value={projectId}
+          onValueChange={(id) => {
+            if (!id) return;
+            setProjectId(id);
+            setStatus("");
+          }}
+          disabled={saving || !current?.projects.length}
+        />
+        <SearchableSelect
+          id="translator-agent"
+          label="翻译 Agent"
+          options={
+            current?.agents.map((agent) => ({
+              value: agent.id,
+              title: agent.displayName ?? agent.name,
+              keywords: [agent.name],
+            })) ?? []
+          }
+          placeholder="选择 Agent"
+          searchPlaceholder="搜索 Agent"
+          size="sm"
+          clearable={false}
+          keepBelow
+          value={agentId}
+          onValueChange={(id) => {
+            if (!id) return;
+            setAgentId(id);
+            setStatus("");
+          }}
+          disabled={saving || !current?.agents.length}
+        />
         {error && (
           <p className="text-sm text-destructive" role="alert">
             {error}

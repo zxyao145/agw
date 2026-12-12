@@ -358,6 +358,8 @@ export interface FloatingPopupOptions {
   view: string;
   width?: number;
   height?: number;
+  /** 使用系统窗口边缘和角部调整尺寸。Enables native resizing from the window edges and corners. */
+  resizable?: boolean;
 }
 
 export interface FloatingButtonHandle {
