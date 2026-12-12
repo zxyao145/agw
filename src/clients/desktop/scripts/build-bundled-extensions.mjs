@@ -14,6 +14,8 @@ const workspaceDirectory = resolve(desktopDirectory, "..", "..");
 const sourcesDirectory = join(workspaceDirectory, "extensions");
 const pnpmCommand = process.platform === "win32" ? "cmd.exe" : "pnpm";
 const pnpmArguments = process.platform === "win32" ? ["/d", "/s", "/c", "pnpm.cmd"] : [];
+const DESKTOP_TARGET = 2;
+const ALL_TARGETS = 15;
 const SDK_SPECIFIER = "/__agw/sdk.js";
 // 宿主 `/__agw/sdk.js` 导出的名称。Names exported by the host's `/__agw/sdk.js`.
 const SDK_EXPORTS = new Set(["connect", "defineBackground", "defineView"]);
@@ -114,17 +116,44 @@ async function validatePackage(tools, appVersion, name, distDirectory) {
   return entry.manifest.id;
 }
 
+export async function listDesktopExtensionNames() {
+  const names = [];
+  for (const entry of await readdir(sourcesDirectory, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const { manifestVersion, targets } = JSON.parse(
+      await readFile(join(sourcesDirectory, entry.name, "manifest.json"), "utf8"),
+    );
+    if (manifestVersion === 1) {
+      names.push(entry.name);
+      continue;
+    }
+    if (manifestVersion !== 2) {
+      throw new Error(`${entry.name}: unsupported manifest version ${manifestVersion}.`);
+    }
+    if (!Number.isInteger(targets) || targets < 1 || targets > ALL_TARGETS) {
+      throw new Error(`${entry.name}: manifest.json must declare valid extension targets.`);
+    }
+    if ((targets & DESKTOP_TARGET) !== 0) names.push(entry.name);
+  }
+  return names.sort();
+}
+
 export async function buildBundledExtensions() {
-  const names = (await readdir(sourcesDirectory, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-  // Server 扩展共享 MSBuild 的输出目录。Server extensions share MSBuild output directories.
-  await run(
-    pnpmCommand,
-    [...pnpmArguments, "--filter", "./extensions/*", "--workspace-concurrency=1", "run", "build"],
-    workspaceDirectory,
-  );
+  const names = await listDesktopExtensionNames();
+  if (names.length > 0) {
+    // Server 扩展共享 MSBuild 的输出目录。Server extensions share MSBuild output directories.
+    await run(
+      pnpmCommand,
+      [
+        ...pnpmArguments,
+        ...names.flatMap((name) => ["--filter", `./extensions/${name}`]),
+        "--workspace-concurrency=1",
+        "run",
+        "build",
+      ],
+      workspaceDirectory,
+    );
+  }
 
   const tools = await loadManifestTools();
   const { version } = JSON.parse(await readFile(join(desktopDirectory, "package.json"), "utf8"));
