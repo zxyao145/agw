@@ -11,7 +11,7 @@ public static class FeishuCards
             new JsonObject
             {
                 ["schema"] = "2.0",
-                ["config"] = new JsonObject { ["update_multi"] = false },
+                ["config"] = new JsonObject { ["update_multi"] = true },
                 ["header"] = new JsonObject
                 {
                     ["title"] = new JsonObject
@@ -49,7 +49,7 @@ public static class FeishuCards
     {
         var elements = new JsonArray
         {
-            new JsonObject { ["tag"] = "markdown", ["content"] = $"**{message.Title}**\n\n{message.Body}" },
+            new JsonObject { ["tag"] = "markdown", ["content"] = message.Body },
         };
         if (
             interactive

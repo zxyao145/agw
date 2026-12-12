@@ -7,6 +7,38 @@ namespace Agw.Extensions.Infrastructure.Runtime;
 
 public sealed partial class ExtensionRuntime
 {
+    public async ValueTask<T> InvokeQuestionChannelAsync<T>(
+        IExtensionGenerationLease generationLease,
+        string channelId,
+        Func<IExtensionQuestionChannel, CancellationToken, ValueTask<T>> action,
+        CancellationToken cancellationToken
+    )
+    {
+        var (lease, generation) = GetUsableGenerationLease(generationLease);
+        var registration =
+            generation.Registration.QuestionChannels.SingleOrDefault(c => c.Descriptor.Id == channelId)
+            ?? throw new AgwException(ErrorCodes.ExtensionUnavailable);
+        // 问答由执行请求触发，Data Plane 也可以调用。Execution requests can invoke channels on the Data Plane.
+        await using var scope = await BeginInvocationAsync(
+            generation,
+            allowDraining: false,
+            backgroundWork: false,
+            token => _availability.CanAcceptNewWorkAsync(lease.Pin, token),
+            cancellationToken
+        );
+        using var ambient = scope.Resources.EnterAmbientContext();
+        try
+        {
+            var channel = (IExtensionQuestionChannel)scope.Services.GetRequiredService(registration.ChannelType);
+            return await action(channel, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            RethrowSafeException(exception, cancellationToken);
+            throw new AgwException(ErrorCodes.ExtensionUnavailable);
+        }
+    }
+
     public async ValueTask<ExtensionEventHandlerResult> InvokeEventHandlerAsync(
         IExtensionGenerationLease generationLease,
         ExtensionEventHandlerInvocation invocation,

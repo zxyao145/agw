@@ -13,24 +13,22 @@ declare global {
 
 async function start(bridge: AgwConfirmationBridge): Promise<void> {
   const { requestId, view } = await bridge.request();
+  const container = document.getElementById("confirmation")!;
   let answered = false;
   const answer = (value: ConfirmationAnswer) => {
     if (answered) return;
     answered = true;
     bridge.answer(requestId, value);
   };
-  const { cancel, focus } = renderConfirmation(
-    document.getElementById("confirmation")!,
-    view,
-    answer,
-  );
+  const { cancel, focus } = renderConfirmation(container, view, answer);
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
     answer(cancel);
   });
   focus();
-  bridge.ready(requestId, document.documentElement.scrollHeight);
+  // 保留内容高度的小数像素。Preserve the fractional content height.
+  bridge.ready(requestId, container.getBoundingClientRect().height);
 }
 
 void start(window.agwConfirmation);

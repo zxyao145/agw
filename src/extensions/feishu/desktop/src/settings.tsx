@@ -1,6 +1,16 @@
 import type { ExtensionApi } from "@agw/extension-sdk";
-import type { FormEvent } from "react";
-import { useEffect, useState } from "react";
+import {
+  Button,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@agw/extension-sdk/ui";
+import { MessagesSquare, Plus, Search, Send, Trash2, UserRound } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 
 type FeishuAppMode = "Webhook" | "App";
 type TargetKind = "Chat" | "User";
@@ -19,46 +29,20 @@ interface FeishuApp {
   hasWebhookSecret: boolean;
   appId: string | null;
   hasAppSecret: boolean;
-  enabled: boolean;
+  maxUserTargets: number;
   version: number;
   connectionStatus: string;
   lastError?: string | null;
 }
 
-interface FeishuTarget {
+interface Chat {
+  receiveId: string;
+  name: string;
+}
+
+interface FeishuTarget extends Chat {
   id: string;
-  appId: string;
   kind: TargetKind;
-  receiveId: string;
-  name: string;
-}
-
-interface FeishuBinding {
-  appId: string;
-  openId: string;
-  userId: string;
-}
-
-interface BindStart {
-  code: string;
-  expiresAt: string;
-  confirmationUrl: string;
-}
-
-interface AppForm {
-  name: string;
-  mode: FeishuAppMode;
-  openDomain: string;
-  webhookUrl: string;
-  webhookSecret: string;
-  appId: string;
-  appSecret: string;
-}
-
-interface TargetForm {
-  kind: TargetKind;
-  receiveId: string;
-  name: string;
 }
 
 interface ApiEnvelope<T> {
@@ -67,578 +51,556 @@ interface ApiEnvelope<T> {
   data?: T;
 }
 
-const emptyForm: AppForm = {
-  name: "",
-  mode: "Webhook",
-  openDomain: OPEN_DOMAINS.feishu,
-  webhookUrl: "",
-  webhookSecret: "",
-  appId: "",
-  appSecret: "",
-};
-
 export function FeishuSettings({ api }: { api: ExtensionApi }) {
-  const [apps, setApps] = useState<FeishuApp[]>([]);
+  const [apps, setApps] = useState<FeishuApp[] | null>(null);
   const [selected, setSelected] = useState<FeishuApp | null>(null);
-  const [form, setForm] = useState<AppForm>(emptyForm);
   const [targets, setTargets] = useState<FeishuTarget[]>([]);
-  const [bindings, setBindings] = useState<FeishuBinding[]>([]);
-  const [discovered, setDiscovered] = useState<Array<{ receiveId: string; name: string }>>([]);
-  const [targetForm, setTargetForm] = useState<TargetForm>({
-    kind: "Chat",
-    receiveId: "",
-    name: "",
-  });
-  const [bindStart, setBindStart] = useState<BindStart | null>(null);
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [discovered, setDiscovered] = useState<Chat[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The request failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function loadTargets(app: FeishuApp) {
+    return request<FeishuTarget[]>(api, "targets/list", { query: { appId: app.id } });
+  }
+
+  async function selectApp(app: FeishuApp | null) {
+    const destinations = app ? await loadTargets(app) : [];
+    setSelected(app);
+    setTargets(destinations);
+    setDiscovered([]);
+  }
+
+  async function loadApps(id?: string) {
+    const items = await request<FeishuApp[]>(api, "apps/list");
+    await selectApp(items.find((app) => app.id === id) ?? items[0] ?? null);
+    setApps(items);
+  }
 
   useEffect(() => {
-    void loadApps();
-  }, []);
+    void run(() => loadApps());
+  }, [api]);
 
-  async function loadApps() {
-    const items = await request<FeishuApp[]>(api, "apps/list");
-    setApps(items);
-    if (selected) {
-      const refreshed = items.find((app) => app.id === selected.id) ?? null;
-      setSelected(refreshed);
-      if (refreshed) await loadDetails(refreshed);
-    }
-  }
-
-  async function loadDetails(app: FeishuApp) {
-    const [nextTargets, nextBindings] = await Promise.all([
-      request<FeishuTarget[]>(api, "targets/list", { query: { appId: app.id } }),
-      request<FeishuBinding[]>(api, "bind/list", { query: { appId: app.id } }),
-    ]);
-    setTargets(nextTargets);
-    setBindings(nextBindings);
-  }
-
-  async function selectApp(app: FeishuApp) {
-    setSelected(app);
-    setForm({
-      name: app.name,
-      mode: app.mode,
-      openDomain: app.openDomain,
-      webhookUrl: "",
-      webhookSecret: "",
-      appId: app.appId ?? "",
-      appSecret: "",
+  async function saveApp(form: FormData) {
+    const saved = await request<FeishuApp>(api, selected ? "apps/update" : "apps/create", {
+      method: "POST",
+      body: { ...Object.fromEntries(form), id: selected?.id, version: selected?.version },
     });
-    setBindStart(null);
+    await loadApps(saved.id);
+    api.ui.notify({ type: "success", message: "Application saved." });
+  }
+
+  async function deleteApp(app: FeishuApp) {
+    const choice = await api.dialog.showMessageBox({
+      type: "warning",
+      message: `Delete ${app.name} and all its destinations?`,
+      buttons: ["Delete", "Cancel"],
+      defaultId: 1,
+    });
+    if (choice !== 0) return;
+    await request(api, "apps/delete", {
+      method: "POST",
+      body: { id: app.id, version: app.version },
+    });
+    await loadApps();
+  }
+
+  async function verifyApp(app: FeishuApp) {
+    const result = await request<{ valid: boolean; error?: string }>(api, "apps/verify", {
+      method: "POST",
+      body: { appId: app.id },
+    });
+    if (!result.valid) throw new Error(result.error ?? "Feishu rejected the credentials.");
+    api.ui.notify({ type: "success", message: "Credentials verified." });
+  }
+
+  async function discoverChats(app: FeishuApp) {
+    const chats = await request<Chat[]>(api, "targets/discover", { query: { appId: app.id } });
+    setDiscovered(chats);
+    if (!chats.length) api.ui.notify({ type: "info", message: "No chats found." });
+  }
+
+  async function saveTarget(app: FeishuApp, form: FormData) {
+    await request(api, "targets/save", {
+      method: "POST",
+      body: { appId: app.id, ...Object.fromEntries(form) },
+    });
+    setTargets(await loadTargets(app));
     setDiscovered([]);
-    await loadDetails(app);
   }
 
-  function newApp() {
-    setSelected(null);
-    setForm(emptyForm);
-    setTargets([]);
-    setBindings([]);
-    setBindStart(null);
-    setDiscovered([]);
-    setNotice("");
+  async function removeTarget(app: FeishuApp, target: FeishuTarget) {
+    const choice = await api.dialog.showMessageBox({
+      type: "warning",
+      message: `Remove ${target.name} from destinations?`,
+      detail:
+        target.kind === "User" ? "This user will lose access to pending questions." : undefined,
+      buttons: ["Remove", "Cancel"],
+      defaultId: 1,
+    });
+    if (choice !== 0) return;
+    await request(api, "targets/delete", {
+      method: "POST",
+      body: { appId: app.id, id: target.id },
+    });
+    setTargets(await loadTargets(app));
   }
 
-  async function saveApp(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setNotice("");
-    try {
-      const body = selected ? { ...form, id: selected.id, version: selected.version } : form;
-      const saved = await request<FeishuApp>(api, selected ? "apps/update" : "apps/create", {
-        method: "POST",
-        body,
-      });
-      setNotice("Application settings saved.");
-      await loadApps();
-      await selectApp(saved);
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
+  async function testSend(app: FeishuApp, target: FeishuTarget) {
+    const choice = await api.dialog.showMessageBox({
+      message: `Send a test message to ${target.name}?`,
+      buttons: ["Send", "Cancel"],
+    });
+    if (choice !== 0) return;
+    await request(api, "test-send", {
+      method: "POST",
+      body: { appId: app.id, targetId: target.id },
+    });
+    api.ui.notify({ type: "success", message: `Test message sent to ${target.name}.` });
   }
 
-  async function deleteApp() {
-    if (!selected || !window.confirm(`Delete ${selected.name} and its saved targets and bindings?`))
-      return;
-    setBusy(true);
-    try {
-      await request<void>(api, "apps/delete", {
-        method: "POST",
-        body: { id: selected.id, version: selected.version },
-      });
-      setNotice("Application deleted.");
-      newApp();
-      await loadApps();
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function verifyApp() {
-    if (!selected) return;
-    setBusy(true);
-    try {
-      const result = await request<{ valid: boolean; error?: string }>(api, "apps/verify", {
-        method: "POST",
-        body: { appId: selected.id },
-      });
-      setNotice(
-        result.valid
-          ? "Feishu accepted the app credentials."
-          : (result.error ?? "Feishu rejected the credentials."),
-      );
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function discoverTargets() {
-    if (!selected) return;
-    setBusy(true);
-    try {
-      const discoveredChats = await request<Array<{ receiveId: string; name: string }>>(
-        api,
-        "targets/discover",
-        {
-          query: { appId: selected.id },
-        },
-      );
-      setNotice(`Found ${discoveredChats.length} Feishu chats.`);
-      if (discoveredChats[0])
-        setTargetForm({
-          kind: "Chat",
-          receiveId: discoveredChats[0].receiveId,
-          name: discoveredChats[0].name,
-        });
-      setDiscovered(discoveredChats);
-      setTargets(
-        await request<FeishuTarget[]>(api, "targets/list", { query: { appId: selected.id } }),
-      );
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveTarget(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selected) return;
-    setBusy(true);
-    try {
-      await request<FeishuTarget>(api, "targets/save", {
-        method: "POST",
-        body: { appId: selected.id, ...targetForm },
-      });
-      setTargetForm({ kind: "Chat", receiveId: "", name: "" });
-      setNotice("Destination saved.");
-      await loadDetails(selected);
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function deleteTarget(target: FeishuTarget) {
-    if (!selected) return;
-    setBusy(true);
-    try {
-      await request<void>(api, "targets/delete", {
-        method: "POST",
-        body: { appId: selected.id, id: target.id },
-      });
-      await loadDetails(selected);
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function startBinding() {
-    if (!selected) return;
-    setBusy(true);
-    setBindStart(null);
-    try {
-      const result = await request<BindStart>(api, "bind/start", {
-        method: "POST",
-        body: { appId: selected.id },
-      });
-      setBindStart(result);
-      setNotice("Send this code to the Feishu bot. The bot will return a confirmation link.");
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function deleteBinding(binding: FeishuBinding) {
-    if (!selected) return;
-    setBusy(true);
-    try {
-      await request<void>(api, "bind/delete", {
-        method: "POST",
-        body: { appId: selected.id, openId: binding.openId },
-      });
-      await loadDetails(selected);
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function testSend(target: FeishuTarget) {
-    if (!selected || !window.confirm(`Send a test message to ${target.name}?`)) return;
-    setBusy(true);
-    try {
-      await request(api, "test-send", {
-        method: "POST",
-        body: { appId: selected.id, targetId: target.id },
-      });
-      setNotice(`Test message sent to ${target.name}.`);
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function showError(error: unknown) {
-    setNotice(error instanceof Error ? error.message : "The request failed.");
+  if (!apps) {
+    return (
+      <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
+        {error ? (
+          <>
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void run(() => loadApps())}>
+              Retry
+            </Button>
+          </>
+        ) : (
+          <p>Loading applications…</p>
+        )}
+      </div>
+    );
   }
 
   return (
-    <main className="feishu-page">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">Server extension</p>
-          <h1>Feishu</h1>
-          <p>Configure Feishu bots, notification destinations and account links.</p>
-        </div>
-        <button type="button" onClick={newApp}>
-          Add application
-        </button>
-      </header>
-
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
+    <main className="mx-auto grid max-w-5xl gap-4 px-5 py-4 text-sm" aria-busy={busy}>
+      {error && (
+        <p className="wrap-anywhere text-destructive" role="alert">
+          {error}
         </p>
       )}
-
-      <section className="app-list" aria-label="Feishu applications">
-        {apps.length === 0 && <p>No Feishu applications configured.</p>}
-        {apps.map((app) => (
-          <button
-            className="app-row"
-            key={app.id}
-            type="button"
-            onClick={() => void selectApp(app)}
-          >
-            <span>
-              <strong>{app.name}</strong>
-              <small>{app.mode}</small>
-            </span>
-            <span className={`status status-${app.connectionStatus.toLowerCase()}`}>
-              {app.connectionStatus}
-            </span>
-          </button>
-        ))}
+      <section aria-labelledby="application-heading">
+        <ApplicationForm
+          key={selected ? `${selected.id}-${selected.version}` : "new"}
+          app={selected}
+          apps={apps}
+          busy={busy}
+          onSelect={(app) => void run(() => selectApp(app))}
+          onSave={(values) => void run(() => saveApp(values))}
+          onVerify={selected ? () => void run(() => verifyApp(selected)) : undefined}
+          onDelete={selected ? () => void run(() => deleteApp(selected)) : undefined}
+        />
       </section>
-
-      <section className="settings-card">
-        <h2>{selected ? `Edit ${selected.name}` : "New application"}</h2>
-        <form className="form-grid" onSubmit={(event) => void saveApp(event)}>
-          <label>
-            Name
-            <input
-              value={form.name}
-              maxLength={200}
-              required
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
-            />
-          </label>
-          <label>
-            Connection mode
-            <select
-              value={form.mode}
-              onChange={(event) => setForm({ ...form, mode: event.target.value as FeishuAppMode })}
-            >
-              <option value="Webhook">Group bot Webhook</option>
-              <option value="App">Custom app</option>
-            </select>
-          </label>
-          {form.mode === "Webhook" ? (
-            <>
-              <label className="wide">
-                Webhook URL{" "}
-                {selected?.hasWebhookUrl && (
-                  <small>Saved URL is hidden; leave blank to keep it.</small>
-                )}
-                <input
-                  type="url"
-                  required={!selected?.hasWebhookUrl}
-                  placeholder={
-                    selected?.hasWebhookUrl
-                      ? "Saved"
-                      : `${OPEN_DOMAINS.feishu}/open-apis/bot/v2/hook/…`
-                  }
-                  value={form.webhookUrl}
-                  onChange={(event) => setForm({ ...form, webhookUrl: event.target.value })}
-                />
-              </label>
-              <SecretField
-                label="Signing secret"
-                saved={selected?.hasWebhookSecret ?? false}
-                value={form.webhookSecret}
-                onChange={(value) => setForm({ ...form, webhookSecret: value })}
-              />
-            </>
-          ) : (
-            <>
-              <label>
-                Open platform domain
-                <select
-                  value={form.openDomain}
-                  onChange={(event) => setForm({ ...form, openDomain: event.target.value })}
-                >
-                  <option value={OPEN_DOMAINS.feishu}>Feishu</option>
-                  <option value={OPEN_DOMAINS.lark}>Lark</option>
-                </select>
-              </label>
-              <label>
-                App ID
-                <input
-                  value={form.appId}
-                  required
-                  onChange={(event) => setForm({ ...form, appId: event.target.value })}
-                />
-              </label>
-              <SecretField
-                label="App Secret"
-                saved={selected?.hasAppSecret ?? false}
-                required={!selected?.hasAppSecret}
-                value={form.appSecret}
-                onChange={(value) => setForm({ ...form, appSecret: value })}
-              />
-            </>
-          )}
-          <div className="form-actions wide">
-            <button type="submit" disabled={busy}>
-              {selected ? "Save application" : "Create application"}
-            </button>
-            {selected && (
-              <button
-                type="button"
-                className="secondary"
+      {selected && <hr className="my-6 border-border" />}
+      {selected && (
+        <section className="grid gap-3" aria-labelledby="destinations-heading">
+          <div className="section-heading">
+            <h2 id="destinations-heading" className="font-semibold">
+              Destinations
+            </h2>
+            {selected.mode === "App" && (
+              <Button
+                variant="outline"
+                size="sm"
                 disabled={busy}
-                onClick={() => void deleteApp()}
+                onClick={() => void run(() => discoverChats(selected))}
               >
-                Delete
-              </button>
-            )}
-            {selected?.mode === "App" && (
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => void verifyApp()}
-              >
-                Verify credentials
-              </button>
+                <Search /> Discover chats
+              </Button>
             )}
           </div>
-        </form>
-      </section>
-
-      {selected && (
-        <div className="detail-grid">
-          <section className="settings-card">
-            <div className="section-heading">
-              <div>
-                <h2>Destinations</h2>
-                <p>Choose where Feishu notifications are sent.</p>
-              </div>
-              {selected.mode === "App" && (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => void discoverTargets()}
-                >
-                  Discover chats
-                </button>
-              )}
-            </div>
-            {discovered.length > 0 && (
-              <label>
-                Discovered chats
-                <select
-                  value=""
-                  onChange={(event) => {
-                    const chat = discovered.find((item) => item.receiveId === event.target.value);
-                    if (chat)
-                      setTargetForm({ kind: "Chat", receiveId: chat.receiveId, name: chat.name });
-                  }}
-                >
-                  <option value="">Select a chat</option>
-                  {discovered.map((chat) => (
-                    <option key={chat.receiveId} value={chat.receiveId}>
-                      {chat.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {targets.map((target) => (
-              <div className="list-row" key={target.id}>
-                <span>
-                  <strong>{target.name}</strong>
-                  <small>
-                    {target.kind} · {target.receiveId}
-                  </small>
-                </span>
-                <span className="row-actions">
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void testSend(target)}
-                  >
-                    Test
-                  </button>
-                  {target.id !== selected.id && (
-                    <button
-                      type="button"
-                      className="secondary"
+          {targets.length > 0 && (
+            <ul className="divide-y rounded-lg border">
+              {targets.map((target) => {
+                const Icon = target.kind === "User" ? UserRound : MessagesSquare;
+                return (
+                  <li key={target.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                    <Icon className="size-4 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="wrap-anywhere font-medium">{target.name}</span>
+                        <span className="text-xs text-muted-foreground">{target.kind}</span>
+                      </div>
+                      {selected.mode === "App" && (
+                        <code className="block wrap-anywhere text-xs text-muted-foreground">
+                          {target.receiveId}
+                        </code>
+                      )}
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
                       disabled={busy}
-                      onClick={() => void deleteTarget(target)}
+                      onClick={() => void run(() => testSend(selected, target))}
                     >
-                      Remove
-                    </button>
-                  )}
-                </span>
-              </div>
-            ))}
-            {selected.mode === "App" && (
-              <form className="form-grid compact" onSubmit={(event) => void saveTarget(event)}>
-                <label>
-                  Kind
-                  <select
-                    value={targetForm.kind}
-                    onChange={(event) =>
-                      setTargetForm({ ...targetForm, kind: event.target.value as TargetKind })
-                    }
-                  >
-                    <option value="Chat">Chat</option>
-                    <option value="User">User</option>
-                  </select>
-                </label>
-                <label>
-                  Name
-                  <input
-                    value={targetForm.name}
-                    required
-                    onChange={(event) => setTargetForm({ ...targetForm, name: event.target.value })}
-                  />
-                </label>
-                <label className="wide">
-                  Receive ID
-                  <input
-                    value={targetForm.receiveId}
-                    required
-                    onChange={(event) =>
-                      setTargetForm({ ...targetForm, receiveId: event.target.value })
-                    }
-                  />
-                </label>
-                <button type="submit" disabled={busy}>
-                  Add destination
-                </button>
-              </form>
-            )}
-          </section>
-
-          {selected.mode === "App" && (
-            <section className="settings-card">
-              <h2>Account links</h2>
-              <p>
-                Start a link here, then send the code to the bot. The bot returns a confirmation
-                link.
-              </p>
-              <button type="button" disabled={busy} onClick={() => void startBinding()}>
-                Start account link
-              </button>
-              {bindStart && (
-                <p className="bind-code">
-                  Send <code>/bind {bindStart.code}</code> to the bot. Expires{" "}
-                  {new Date(bindStart.expiresAt).toLocaleString()}.
-                </p>
-              )}
-              <div className="binding-list">
-                {bindings.map((binding) => (
-                  <div className="list-row" key={binding.openId}>
-                    <span>
-                      <strong>{binding.openId}</strong>
-                      <small>Agw user {binding.userId}</small>
-                    </span>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => void deleteBinding(binding)}
-                    >
-                      Unlink
-                    </button>
-                  </div>
-                ))}
-                {bindings.length === 0 && <p>No linked Feishu accounts.</p>}
-              </div>
-            </section>
+                      <Send /> Test
+                    </Button>
+                    {selected.mode === "App" && (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Remove ${target.name}`}
+                        title="Remove destination"
+                        className="text-muted-foreground hover:text-destructive"
+                        disabled={busy}
+                        onClick={() => void run(() => removeTarget(selected, target))}
+                      >
+                        <Trash2 />
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           )}
-        </div>
+          {selected.mode === "App" && (
+            <DestinationForm
+              key={`${selected.id}-${targets.length}`}
+              maxUserTargets={selected.maxUserTargets}
+              userCount={targets.filter((target) => target.kind === "User").length}
+              discovered={discovered}
+              busy={busy}
+              onSave={(values) => void run(() => saveTarget(selected, values))}
+            />
+          )}
+        </section>
       )}
     </main>
   );
 }
 
-function SecretField({
-  label,
-  saved,
-  value,
-  onChange,
-  required = false,
+export function ApplicationForm({
+  app,
+  apps,
+  busy,
+  onSelect,
+  onSave,
+  onVerify,
+  onDelete,
 }: {
-  label: string;
-  saved: boolean;
-  value: string;
-  onChange: (value: string) => void;
-  required?: boolean;
+  app: FeishuApp | null;
+  apps: FeishuApp[];
+  busy: boolean;
+  onSelect: (app: FeishuApp | null) => void;
+  onSave: (values: FormData) => void;
+  onVerify?: () => void;
+  onDelete?: () => void;
 }) {
+  const [mode, setMode] = useState<FeishuAppMode>(app?.mode ?? "App");
+  const firstApp = apps[0];
   return (
-    <label>
-      {label} {saved && <small>Saved; leave blank to keep it.</small>}
-      <input
-        type="password"
-        autoComplete="new-password"
-        value={value}
-        required={required}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
+    <form className="grid gap-4" onSubmit={(event) => submitForm(event, onSave)}>
+      <div className="section-heading">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="application-heading" className="font-semibold">
+            {app ? "Application" : "New application"}
+          </h2>
+          {apps.length > 1 && app && (
+            <Select
+              value={app.id}
+              disabled={busy}
+              onValueChange={(id) => {
+                const selected = apps.find((item) => item.id === id);
+                if (selected) onSelect(selected);
+              }}
+            >
+              <SelectTrigger aria-label="Application" size="sm" className="max-w-52">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {apps.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {app && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span
+                className="size-1.5 rounded-full bg-muted-foreground data-[state=Connected]:bg-emerald-600 data-[state=Failed]:bg-destructive"
+                data-state={app.connectionStatus}
+              />
+              {app.connectionStatus}
+            </span>
+          )}
+        </div>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <Button type="submit" size="sm" disabled={busy}>
+            {app ? "Save changes" : "Create application"}
+          </Button>
+          {app?.mode === "App" && mode === "App" && (
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onVerify}>
+              Verify credentials
+            </Button>
+          )}
+          {app ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="text-muted-foreground hover:text-destructive"
+                disabled={busy}
+                onClick={onDelete}
+              >
+                <Trash2 /> Delete application
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => onSelect(null)}
+              >
+                <Plus /> Add application
+              </Button>
+            </>
+          ) : (
+            firstApp && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => onSelect(firstApp)}
+              >
+                Cancel
+              </Button>
+            )
+          )}
+        </div>
+      </div>
+      {app?.lastError && <p className="text-xs text-destructive">{app.lastError}</p>}
+      <fieldset className="grid min-w-0 gap-3" disabled={busy}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {mode === "App" ? (
+            <div className="field">
+              <Label htmlFor="appId">App ID</Label>
+              <Input
+                id="appId"
+                name="appId"
+                required
+                maxLength={100}
+                placeholder="cli_…"
+                defaultValue={app?.appId ?? ""}
+              />
+            </div>
+          ) : (
+            <div className="field">
+              <Label htmlFor="webhookUrl">Webhook URL</Label>
+              <Input
+                id="webhookUrl"
+                name="webhookUrl"
+                type="url"
+                required={!app?.hasWebhookUrl}
+                placeholder={
+                  app?.hasWebhookUrl
+                    ? "Saved · leave blank to keep"
+                    : `${OPEN_DOMAINS.feishu}/open-apis/bot/v2/hook/…`
+                }
+              />
+            </div>
+          )}
+          <div className="field">
+            <Label htmlFor="secret">{mode === "App" ? "App Secret" : "Signing secret"}</Label>
+            <Input
+              key={mode}
+              id="secret"
+              name={mode === "App" ? "appSecret" : "webhookSecret"}
+              type="password"
+              autoComplete="new-password"
+              maxLength={1000}
+              required={mode === "App" && !app?.hasAppSecret}
+              placeholder={
+                (mode === "App" ? app?.hasAppSecret : app?.hasWebhookSecret)
+                  ? "Saved · leave blank to keep"
+                  : mode === "App"
+                    ? "Enter App Secret"
+                    : "Optional"
+              }
+            />
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="field">
+            <Label htmlFor="name">Application name</Label>
+            <Input
+              id="name"
+              name="name"
+              required
+              maxLength={200}
+              defaultValue={app?.name ?? "Feishu"}
+            />
+          </div>
+          <div className={mode === "App" ? "grid gap-3 min-[420px]:grid-cols-2" : "grid"}>
+            <div className="field">
+              <Label htmlFor="mode">Connection mode</Label>
+              <Select
+                name="mode"
+                value={mode}
+                disabled={busy}
+                onValueChange={(value) => setMode(value as FeishuAppMode)}
+              >
+                <SelectTrigger id="mode">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="App">Custom app</SelectItem>
+                  <SelectItem value="Webhook">Group bot Webhook</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {mode === "App" && (
+              <div className="field">
+                <Label htmlFor="openDomain">Platform</Label>
+                <Select
+                  name="openDomain"
+                  disabled={busy}
+                  defaultValue={app?.openDomain ?? OPEN_DOMAINS.feishu}
+                >
+                  <SelectTrigger id="openDomain">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={OPEN_DOMAINS.feishu}>Feishu</SelectItem>
+                    <SelectItem value={OPEN_DOMAINS.lark}>Lark</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
+        </div>
+      </fieldset>
+    </form>
   );
+}
+
+export function DestinationForm({
+  userCount,
+  maxUserTargets,
+  discovered,
+  busy,
+  onSave,
+}: {
+  userCount: number;
+  maxUserTargets: number;
+  discovered: Chat[];
+  busy: boolean;
+  onSave: (values: FormData) => void;
+}) {
+  const userLimitReached = userCount >= maxUserTargets;
+  const [kind, setKind] = useState<TargetKind>(userLimitReached ? "Chat" : "User");
+  const [chat, setChat] = useState<Chat>({ name: "", receiveId: "" });
+  return (
+    <form onSubmit={(event) => submitForm(event, onSave)}>
+      <fieldset className="grid min-w-0 gap-2" disabled={busy}>
+        {discovered.length > 0 && (
+          <Select
+            value=""
+            disabled={busy}
+            onValueChange={(value) => {
+              const match = discovered.find((item) => item.receiveId === value);
+              if (match) {
+                setKind("Chat");
+                setChat(match);
+              }
+            }}
+          >
+            <SelectTrigger aria-label="Discovered chats" className="w-full">
+              <SelectValue placeholder="Select a discovered chat" />
+            </SelectTrigger>
+            <SelectContent>
+              {discovered.map((item) => (
+                <SelectItem key={item.receiveId} value={item.receiveId}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        <div className="grid items-end gap-2 min-[460px]:grid-cols-[7rem_minmax(0,1fr)] md:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1.6fr)_auto]">
+          <div className="field">
+            <Label htmlFor="kind">Kind</Label>
+            <Select
+              name="kind"
+              value={kind}
+              disabled={busy}
+              onValueChange={(value) => {
+                setKind(value as TargetKind);
+                setChat({ name: "", receiveId: "" });
+              }}
+            >
+              <SelectTrigger id="kind">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="User" disabled={userLimitReached}>
+                  User
+                </SelectItem>
+                <SelectItem value="Chat">Chat</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="field">
+            <Label htmlFor="targetName">Name</Label>
+            <Input
+              id="targetName"
+              name="name"
+              placeholder={kind === "User" ? "User name" : "Chat name"}
+              required
+              maxLength={200}
+              value={chat.name}
+              onChange={(event) => setChat({ ...chat, name: event.target.value })}
+            />
+          </div>
+          <div className="field min-[460px]:max-md:col-span-2">
+            <Label htmlFor="receiveId">{kind === "User" ? "Open ID" : "Chat ID"}</Label>
+            <Input
+              id="receiveId"
+              name="receiveId"
+              className="font-mono"
+              placeholder={kind === "User" ? "ou_…" : "oc_…"}
+              required
+              maxLength={200}
+              value={chat.receiveId}
+              onChange={(event) => setChat({ ...chat, receiveId: event.target.value })}
+            />
+          </div>
+          <Button type="submit" variant="outline" className="min-[460px]:max-md:col-span-2">
+            <Plus /> Add destination
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {userCount} / {maxUserTargets} users configured. Enable private questions in Tools →
+          ask_user_question.
+        </p>
+      </fieldset>
+    </form>
+  );
+}
+
+function submitForm(event: FormEvent<HTMLFormElement>, save: (values: FormData) => void) {
+  event.preventDefault();
+  save(new FormData(event.currentTarget));
 }
 
 async function request<T>(

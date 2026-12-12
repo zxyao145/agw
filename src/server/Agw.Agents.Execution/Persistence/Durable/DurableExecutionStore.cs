@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Contracts;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
+using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.Runtimes.Contracts;
@@ -567,6 +568,62 @@ internal sealed class DurableExecutionStore
 
             throw;
         }
+    }
+
+    internal async Task<QuestionState> CheckOrRecordDeliveryAsync(
+        Guid turnId,
+        string userId,
+        string interactionId,
+        QuestionDelivery? delivery,
+        CancellationToken token
+    )
+    {
+        var record = await FindAsync(turnId, userId, tracking: delivery != null, token);
+        if (record == null)
+            return QuestionState.Cancelled;
+        var snapshot = ToSnapshot(record);
+        var response = snapshot
+            .Responses.OfType<UserInputResponse>()
+            .SingleOrDefault(r => r.InteractionId == interactionId);
+        if (response != null)
+            return response.Cancelled ? QuestionState.Cancelled : QuestionState.Answered;
+        var pending = snapshot.PendingInteractionDetails.SingleOrDefault(p => p.Request.InteractionId == interactionId);
+        if (pending == null || !QuestionDelivery.Supports(pending.Request))
+        {
+            if (delivery == null)
+                return QuestionState.Cancelled;
+            var resolved = await DurableExecutionEvents.ReadByTypesAsync(
+                _dbContext,
+                turnId,
+                [AgwMessageTypes.InteractionResolved],
+                token
+            );
+            return resolved.Any(e =>
+                e.Message.AdditionalProperties is { } properties
+                && properties.GetValueOrDefault("interactionId")?.ToString() == interactionId
+                && properties.GetValueOrDefault("status")?.ToString() == "answered"
+            )
+                ? QuestionState.Answered
+                : QuestionState.Cancelled;
+        }
+        await EnsureSessionCurrentAsync(snapshot, token);
+        if (delivery != null && !pending.Deliveries.Any(d => d.DeliveryId == delivery.DeliveryId))
+        {
+            var updated = pending with { Deliveries = [.. pending.Deliveries, delivery] };
+            record.PendingInteractionsJson = DurableExecutionJson.Serialize(
+                new DurableInteractionState
+                {
+                    Pending = snapshot.PendingInteractions,
+                    PendingDetails = snapshot
+                        .PendingInteractionDetails.Select(p => p == pending ? updated : p)
+                        .ToArray(),
+                    InputCatalog = snapshot.InputCatalog,
+                    ResolvedInputs = snapshot.ResolvedInputs,
+                }
+            );
+            await SaveStateAsync(record, token, preserveExecutionVersion: true);
+        }
+        return QuestionState.Pending;
     }
 
     internal async Task<IReadOnlyList<DurableAnsweredResumeUnit>> ReadAnsweredResumeUnitsAsync(

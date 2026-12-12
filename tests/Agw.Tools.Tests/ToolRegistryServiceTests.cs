@@ -34,6 +34,46 @@ public class ToolRegistryServiceTests : IClassFixture<ToolRuntimeFixture>
     }
 
     [Fact]
+    public void GetCatalog_RegisteredTools_DescribesModelParametersAndSharedMembers()
+    {
+        using var workspace = ProjectWorkspaceAccessTestServices.Create();
+        var services = CreateToolServices();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(workspace.GetRequiredService<IAgwFileSystemResolver>());
+        services.AddSingleton(workspace.GetRequiredService<IProjectWorkspaceAccess>());
+        using var provider = services.BuildServiceProvider();
+        var registry = new ToolRegistryService(
+            NullLogger<ToolRegistryService>.Instance,
+            provider,
+            _extensionRuntime.Catalog,
+            discoverAllToolKinds: true
+        );
+        var catalog = registry.GetCatalog();
+        Assert.Equal(2, Assert.Single(catalog, entry => entry.Name == "file_access_read").ToolBlocks.Count);
+        Assert.True(Assert.Single(catalog, entry => entry.Name == "ask_user_question").AllowInPlanMode);
+        Assert.True(Assert.Single(catalog, entry => entry.Name == "web_search").AllowInPlanMode);
+        Assert.False(Assert.Single(catalog, entry => entry.Name == "run_shell").AllowInPlanMode);
+        foreach (var item in catalog)
+        {
+            var detail = registry.GetDetail(item.Name)!;
+            Assert.Equal(item.AllowInPlanMode, detail.AllowInPlanMode);
+            Assert.True(detail.InputSchema.HasValue, item.Name);
+            Assert.True(detail.OutputSchema.HasValue, item.Name);
+            Assert.DoesNotContain("cancellationToken", detail.InputSchema.Value.GetRawText());
+        }
+        var questions = registry.GetDetail("ask_user_question")!.InputSchema!.Value.GetProperty("properties");
+        Assert.Equal("questions", Assert.Single(questions.EnumerateObject()).Name);
+        Assert.True(
+            registry
+                .GetDetail("run_shell")!
+                .InputSchema!.Value.GetProperty("properties")
+                .TryGetProperty("command", out _)
+        );
+        Assert.Null(registry.GetDetail("missing"));
+    }
+
+    [Fact]
     public async Task CreateAIFunction_ProjectScopedDeclaration_RequiresAndBindsProject()
     {
         // Arrange
@@ -55,6 +95,7 @@ public class ToolRegistryServiceTests : IClassFixture<ToolRuntimeFixture>
         Assert.Equal(projectId.ToString(), result?.ToString());
         Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
         Assert.Equal(AgwToolPermission.ReadOnly, AgwToolMetadataBinding.GetMetadata(tool)?.RequiredPermission);
+        Assert.Equal(tool.JsonSchema.GetRawText(), registry.GetDetail("web_search")!.InputSchema!.Value.GetRawText());
     }
 
     private sealed class ProjectScopedTestTool : IProjectScopedAgwTool

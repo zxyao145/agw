@@ -1322,6 +1322,9 @@ importers:
 
   clients/packages/extension-sdk:
     dependencies:
+      '@agw/components':
+        specifier: workspace:*
+        version: link:../components
       '@agw/execution-types':
         specifier: workspace:*
         version: link:../execution-types
@@ -1724,6 +1727,9 @@ importers:
       '@agw/extension-sdk':
         specifier: workspace:*
         version: link:../../clients/packages/extension-sdk
+      '@tailwindcss/postcss':
+        specifier: 'catalog:'
+        version: 4.3.3
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.2
@@ -1739,6 +1745,9 @@ importers:
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.56.0(@types/react@19.3.0)(react@19.3.0)
       oxfmt:
         specifier: 'catalog:'
         version: 0.69.0
@@ -1751,6 +1760,9 @@ importers:
       react-dom:
         specifier: 'catalog:'
         version: 19.3.0(react@19.3.0)
+      tailwindcss:
+        specifier: 'catalog:'
+        version: 4.3.3
       tsx:
         specifier: 'catalog:'
         version: 4.23.15

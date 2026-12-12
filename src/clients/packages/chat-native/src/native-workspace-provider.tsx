@@ -20,6 +20,7 @@ import {
   getAgentSuggestionQueryParams,
   getClaudeInitCommands,
   getPendingInteraction,
+  getResolvedInteractionId,
   getSecretQuestionNames,
   isReplyRequest,
   prepareClaudeHistory,
@@ -801,9 +802,22 @@ function NativeWorkspaceSession({
         return;
       }
 
+      const resolved = getResolvedInteractionId(incoming);
+      if (resolved) {
+        pendingInteractionsRef.current.delete(resolved);
+        pendingInteractionPositionsRef.current.delete(resolved);
+        syncPendingInteractions();
+        return;
+      }
       const interaction = getPendingInteraction(incoming);
       if (interaction) {
         batcherRef.current?.flush(generation);
+        const callId = interaction.source.callId;
+        if (interaction.kind === "user-input" && callId && interaction.questions) {
+          const secretQuestions = getSecretQuestionNames(interaction.questions);
+          if (secretQuestions.length > 0)
+            setSecretQuestionsByCallId((current) => ({ ...current, [callId]: secretQuestions }));
+        }
         pendingInteractionPositionsRef.current.set(
           interaction.interactionId,
           getTurnPosition(incoming),
@@ -869,7 +883,7 @@ function NativeWorkspaceSession({
         generation,
       );
     },
-    [refreshConversations, selectedProjectId, selectedTarget],
+    [refreshConversations, selectedProjectId, selectedTarget, syncPendingInteractions],
   );
 
   const disposeExecutionSession = React.useCallback((resetReconnectState = true) => {
@@ -1514,18 +1528,6 @@ function NativeWorkspaceSession({
           session !== executionSessionRef.current
         )
           return false;
-        const callId = request.source.callId;
-        if (
-          response.kind === "user-input" &&
-          !response.cancelled &&
-          request.kind === "user-input" &&
-          callId &&
-          request.questions
-        ) {
-          const secretQuestions = getSecretQuestionNames(request.questions);
-          if (secretQuestions.length > 0)
-            setSecretQuestionsByCallId((current) => ({ ...current, [callId]: secretQuestions }));
-        }
         pendingInteractionsRef.current.delete(response.interactionId);
         pendingInteractionPositionsRef.current.delete(response.interactionId);
         syncPendingInteractions();

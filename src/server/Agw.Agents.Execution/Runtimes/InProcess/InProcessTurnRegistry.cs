@@ -1,3 +1,5 @@
+using Agw.Agents.Execution.HumanInteraction;
+using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Turns;
 
 namespace Agw.Agents.Execution.Runtimes.InProcess;
@@ -7,10 +9,19 @@ internal sealed class InProcessTurnRegistry
     private readonly Lock _gate = new();
     private readonly Dictionary<(string UserId, Guid TurnId), InProcessTurnTarget> _turns = [];
     private readonly Dictionary<(string UserId, Guid ConversationId), InProcessTurnTarget> _conversations = [];
+    private readonly QuestionDispatcher? _dispatcher;
+
+    public InProcessTurnRegistry(QuestionDispatcher? dispatcher = null)
+    {
+        _dispatcher = dispatcher;
+    }
 
     public void Register(Guid projectId, Guid conversationId, TurnBroadcast broadcast)
     {
-        var target = new InProcessTurnTarget(projectId, conversationId, broadcast);
+        var target = new InProcessTurnTarget(projectId, conversationId, broadcast)
+        {
+            Questions = _dispatcher == null ? null : new InProcessQuestions(broadcast, _dispatcher),
+        };
         lock (_gate)
         {
             _turns.Add((broadcast.UserId, broadcast.TurnId), target);
@@ -61,6 +72,7 @@ internal sealed class InProcessTurnTarget
     public Guid ProjectId { get; }
     public Guid ConversationId { get; }
     public TurnBroadcast Broadcast { get; }
+    public InProcessQuestions? Questions { get; init; }
     public Task Released => _released.Task;
 
     public ActiveTurn? ActiveTurn
@@ -97,5 +109,9 @@ internal sealed class InProcessTurnTarget
         turn?.RequestInterrupt();
     }
 
-    public void Release() => _released.TrySetResult();
+    public void Release()
+    {
+        Questions?.Close();
+        _released.TrySetResult();
+    }
 }

@@ -11,6 +11,22 @@ public static class InteractionMessageMapper
 {
     private static readonly JsonSerializerOptions JsonOptions = WebJsonOptions.Default;
 
+    public static AgwMessage Resolved(Guid turnId, UserInputResponse response, string? streamingScopeId = null) =>
+        new(
+            Guid.CreateVersion7().ToString("N"),
+            Constants.DefaultAgentAuthor,
+            AiRole.System,
+            [],
+            new AdditionalPropertiesDictionary
+            {
+                ["type"] = AgwMessageTypes.InteractionResolved,
+                ["turnId"] = turnId.ToString("D"),
+                ["streamingScopeId"] = streamingScopeId ?? turnId.ToString("D"),
+                ["interactionId"] = response.InteractionId,
+                ["status"] = response.Cancelled ? "cancelled" : "answered",
+            }
+        );
+
     public static AgwMessage Create(
         InteractionRequest request,
         string messageId,

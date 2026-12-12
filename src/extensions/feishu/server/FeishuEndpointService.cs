@@ -51,8 +51,8 @@ public sealed class FeishuEndpointService
             "apps-verify" => await VerifyAppAsync(context, request, services, cancellationToken),
             "targets-list" => await ListTargetsAsync(request, services, cancellationToken),
             "targets-discover" => await DiscoverTargetsAsync(context, request, services, cancellationToken),
-            "targets-save" => await SaveTargetAsync(request, services, cancellationToken),
-            "targets-delete" => await DeleteTargetAsync(request, services, cancellationToken),
+            "targets-save" => await SaveTargetAsync(context, request, cancellationToken),
+            "targets-delete" => await DeleteTargetAsync(context, request, cancellationToken),
             "bind-start" => await StartBindingAsync(context, request, services, cancellationToken),
             "bind-confirm-page" => await GetBindingPageAsync(request, cancellationToken),
             "bind-confirm" => await ConfirmBindingAsync(context, request, services, cancellationToken),
@@ -250,15 +250,15 @@ public sealed class FeishuEndpointService
             );
         }
 
-        FeishuTargetResponse[] targets = await _db
-            .Targets.AsNoTracking()
-            .Where(row => row.RootId == appId)
+        FeishuTargetResponse[] targets = await FeishuDestination
+            .Query(_db)
+            .Where(row => row.AppId == appId)
             .OrderBy(row => row.Name)
             .Select(row => new FeishuTargetResponse
             {
                 Id = row.Id,
-                AppId = row.RootId,
-                Kind = row.Kind.ToString(),
+                AppId = row.AppId,
+                Kind = row.IsUser ? nameof(FeishuTargetKind.User) : nameof(FeishuTargetKind.Chat),
                 ReceiveId = row.ReceiveId,
                 Name = row.Name,
             })
@@ -290,8 +290,8 @@ public sealed class FeishuEndpointService
     }
 
     private async ValueTask<ExtensionEndpointResponse> SaveTargetAsync(
+        IExtensionContext context,
         ExtensionEndpointRequest request,
-        IServiceProvider services,
         CancellationToken cancellationToken
     )
     {
@@ -305,6 +305,7 @@ public sealed class FeishuEndpointService
             || input.ReceiveId.Length > 200
         )
             return ApiError(ErrorCodes.InvalidParam);
+        await using var lease = await context.Leases.AcquireAsync($"targets:{input.AppId:D}", cancellationToken);
         FeishuApp? app = await _db
             .Apps.AsNoTracking()
             .SingleOrDefaultAsync(row => row.Id == input.AppId, cancellationToken);
@@ -319,25 +320,24 @@ public sealed class FeishuEndpointService
             : null;
         if (input.Id.HasValue && target is null)
             return ApiError(ErrorCodes.ExtensionNotFound);
-        bool duplicate = await _db.Targets.AnyAsync(
-            row =>
-                row.RootId == input.AppId
-                && row.Kind == targetKind
-                && row.ReceiveId == input.ReceiveId
-                && row.Id != input.Id,
-            cancellationToken
-        );
-        if (duplicate)
-            return ApiError(ErrorCodes.ExtensionOperationConflict);
+        string receiveId = input.ReceiveId.Trim();
+        await CheckDestinationAsync(input.AppId, targetKind, receiveId, target, cancellationToken);
 
+        if (target?.Kind == FeishuTargetKind.User && (targetKind != target.Kind || target.ReceiveId != receiveId))
+        {
+            // 更换收件人时，旧卡片和开关只能关联原收件人。Keep pending cards and switches tied to the original user.
+            await RemoveBindingAsync(target.RootId, target.ReceiveId, cancellationToken);
+            _db.Targets.Remove(target);
+            target = null;
+        }
         target ??= new FeishuTarget
         {
             RootId = input.AppId,
-            ReceiveId = input.ReceiveId.Trim(),
+            ReceiveId = receiveId,
             Name = input.Name.Trim(),
         };
         target.Kind = targetKind;
-        target.ReceiveId = input.ReceiveId.Trim();
+        target.ReceiveId = receiveId;
         target.Name = input.Name.Trim();
         if (_db.Entry(target).State == EntityState.Detached)
             _db.Targets.Add(target);
@@ -345,24 +345,70 @@ public sealed class FeishuEndpointService
         return ApiOk(ToResponse(target));
     }
 
+    private async Task CheckDestinationAsync(
+        Guid appId,
+        FeishuTargetKind kind,
+        string receiveId,
+        FeishuTarget? current,
+        CancellationToken cancellationToken
+    )
+    {
+        Guid? currentId = current?.Id;
+        var others = FeishuDestination
+            .Query(_db)
+            .Where(row => row.AppId == appId && row.IsUser == (kind == FeishuTargetKind.User) && row.Id != currentId);
+        if (
+            kind == FeishuTargetKind.User
+            && current?.Kind != FeishuTargetKind.User
+            && await others.CountAsync(cancellationToken) >= FeishuDestination.MaxUserTargets
+        )
+            throw new AgwException(ErrorCodes.ExtensionOperationConflict, "The app has reached its user limit.");
+        if (await others.AnyAsync(row => row.ReceiveId == receiveId, cancellationToken))
+            throw new AgwException(ErrorCodes.ExtensionOperationConflict, "This destination already exists.");
+    }
+
     private async ValueTask<ExtensionEndpointResponse> DeleteTargetAsync(
+        IExtensionContext context,
         ExtensionEndpointRequest request,
-        IServiceProvider services,
         CancellationToken cancellationToken
     )
     {
         FeishuTargetDeleteRequest? input = ReadBody<FeishuTargetDeleteRequest>(request.Body);
         if (input is null)
             return ApiError(ErrorCodes.InvalidParam);
+        await using var lease = await context.Leases.AcquireAsync($"targets:{input.AppId:D}", cancellationToken);
         FeishuTarget? target = await _db.Targets.SingleOrDefaultAsync(
             row => row.Id == input.Id && row.RootId == input.AppId,
             cancellationToken
         );
         if (target is null)
-            return ApiError(ErrorCodes.ExtensionNotFound);
-        _db.Targets.Remove(target);
+        {
+            var binding = await _db.IdentityBindings.SingleOrDefaultAsync(
+                row => row.RootId == input.AppId && row.Id == input.Id && row.UserId == _db.CurrentUserId,
+                cancellationToken
+            );
+            if (binding is null)
+                return ApiError(ErrorCodes.ExtensionNotFound);
+            _db.IdentityBindings.Remove(binding);
+        }
+        else
+        {
+            if (target.Kind == FeishuTargetKind.User)
+                await RemoveBindingAsync(target.RootId, target.ReceiveId, cancellationToken);
+            _db.Targets.Remove(target);
+        }
         await _db.SaveChangesAsync(cancellationToken);
         return ApiOk();
+    }
+
+    private async Task RemoveBindingAsync(Guid appId, string openId, CancellationToken cancellationToken)
+    {
+        var binding = await _db.IdentityBindings.SingleOrDefaultAsync(
+            row => row.RootId == appId && row.OpenId == openId && row.UserId == _db.CurrentUserId,
+            cancellationToken
+        );
+        if (binding is not null)
+            _db.IdentityBindings.Remove(binding);
     }
 
     private async ValueTask<ExtensionEndpointResponse> StartBindingAsync(
@@ -424,12 +470,8 @@ public sealed class FeishuEndpointService
         );
         if (pending is null || string.IsNullOrWhiteSpace(pending.OpenId))
             return ApiError(ErrorCodes.ExtensionNotFound);
-        bool alreadyBound = await _db.IdentityBindings.AnyAsync(
-            row => row.RootId == pending.RootId && row.OpenId == pending.OpenId,
-            cancellationToken
-        );
-        if (alreadyBound)
-            return ApiError(ErrorCodes.ExtensionOperationConflict);
+        await using var lease = await context.Leases.AcquireAsync($"targets:{pending.RootId:D}", cancellationToken);
+        await CheckDestinationAsync(pending.RootId, FeishuTargetKind.User, pending.OpenId, null, cancellationToken);
 
         _db.IdentityBindings.Add(
             new FeishuIdentityBinding

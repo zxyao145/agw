@@ -51,6 +51,7 @@ import {
 import {
   getAgentflowCheckpointMessage,
   getPendingInteraction,
+  getResolvedInteractionId,
   getSecretQuestionNames,
   type AgentflowCheckpointAvailability,
   type PendingInteraction,
@@ -968,6 +969,11 @@ export class ExecutionSession {
       return;
     }
     const scopedMessage = this.scopeIncomingMessage(message);
+    const resolved = getResolvedInteractionId(message);
+    if (resolved) {
+      this.interactionRequests.delete(resolved);
+      this.seenInteractionIds.add(resolved);
+    }
     const finished = getTurnFinishedStatus(scopedMessage) !== null;
     if (!superseded && isTurnStartMessage(scopedMessage)) {
       this.lifecycleRevision++;

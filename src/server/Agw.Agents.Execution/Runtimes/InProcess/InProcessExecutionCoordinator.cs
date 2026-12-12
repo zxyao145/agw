@@ -274,7 +274,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                     interactions?.CancelAll();
                 },
                 ct => ExecuteAgentTurnAsync(scope, agent, request, sink, ct),
-                (response, ct) => SubmitResponseAsync(scope, interactions, response, ct),
+                (response, ct) => SubmitResponseAsync(scope, interactions, target, response, ct),
                 binding.Steers as SteerInbox,
                 () => GetPendingInteractions(scope, interactions),
                 target
@@ -299,7 +299,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                     scope.Output,
                     ct
                 ),
-            (response, ct) => SubmitResponseAsync(scope, agentflowInteractions, response, ct),
+            (response, ct) => SubmitResponseAsync(scope, agentflowInteractions, target, response, ct),
             getPendingInteractionIds: () => GetPendingInteractions(scope, agentflowInteractions),
             target: target
         );
@@ -308,11 +308,18 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
     private static async ValueTask<bool> SubmitResponseAsync(
         ExecutionScope scope,
         InProcessInteractionSession? session,
+        InProcessTurnTarget? target,
         InteractionResponse response,
         CancellationToken token
-    ) =>
-        await scope.Interactions.TryResolveAsync(response, token).ConfigureAwait(false) != null
-        || session != null && await session.TrySubmitAsync(response, token).ConfigureAwait(false);
+    )
+    {
+        var accepted =
+            await scope.Interactions.TryResolveAsync(response, token).ConfigureAwait(false) != null
+            || session != null && await session.TrySubmitAsync(response, token).ConfigureAwait(false);
+        if (accepted && response is UserInputResponse input && target?.Questions != null)
+            await target.Questions.ResolveAsync(input);
+        return accepted;
+    }
 
     private static IReadOnlyList<string> GetPendingInteractions(
         ExecutionScope scope,

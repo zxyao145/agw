@@ -2,6 +2,7 @@ using System.Reflection;
 using Agw.Extensions.Contracts;
 using Agw.Shared.Exceptions;
 using Agw.Tools.Abstractions.Generated;
+using Agw.Tools.Application;
 using Agw.Tools.Generated;
 using Agw.Tools.ToolBlocks;
 using Microsoft.Extensions.AI;
@@ -200,6 +201,110 @@ public sealed class ToolRegistryService
 
     public IReadOnlyList<ToolInfo> GetListedTools() =>
         GetAllTools().Where(static tool => !tool.ExcludeFromList).ToArray();
+
+    public IReadOnlyList<ToolCatalogEntry> GetCatalog() =>
+        EnumerateCatalog(null).OrderBy(t => t.Category).ThenBy(t => t.Name).ToArray();
+
+    public ToolCatalogEntry? GetDetail(string name) => EnumerateCatalog(name).SingleOrDefault();
+
+    private IEnumerable<ToolCatalogEntry> EnumerateCatalog(string? name)
+    {
+        bool Match(string key) => name == null || string.Equals(name, key, StringComparison.Ordinal);
+        foreach (
+            var extension in _extensionGenerations.GetSnapshots().Where(s => s.State == ExtensionGenerationState.Active)
+        )
+        {
+            foreach (var descriptor in extension.Tools)
+            {
+                var tool = BuildExtensionToolInfo(extension, descriptor);
+                if (Match(tool.Name))
+                    yield return new(
+                        tool.Name,
+                        tool.DisplayName,
+                        extension.Name,
+                        tool.Category,
+                        tool.Description,
+                        [],
+                        tool.RequiredPermission,
+                        tool.AllowInPlanMode,
+                        tool.RequiresWorkspace,
+                        name == null ? null : descriptor.InputSchema,
+                        name == null ? null : descriptor.OutputSchema
+                    );
+            }
+        }
+
+        foreach (
+            var tool in _toolInfos
+                .Values.Concat(_contextualTools.Values.Select(BuildMetaToolInfo))
+                .Where(t => !t.ExcludeFromList && Match(t.Name))
+        )
+        {
+            var contextual = _contextualTools.GetValueOrDefault(tool.Name);
+            var entry = new ToolCatalogEntry(
+                tool.Name,
+                tool.DisplayName,
+                "Agw",
+                tool.Category,
+                tool.Description,
+                [],
+                tool.RequiredPermission,
+                contextual?.AllowInPlanMode ?? IsAllowedInPlanMode(tool.Name),
+                tool.RequiresWorkspace
+            );
+            if (name == null)
+                yield return entry;
+            else if (contextual != null)
+                yield return ToolCatalogMetadata.DescribeContextual(entry);
+            else
+                yield return ToolCatalogMetadata.WithFunction(
+                    entry,
+                    (AIFunction)CreateAIFunction(tool.Name, Guid.Empty)!
+                );
+        }
+
+        var groups = _toolBlockRegistry
+            .GetDescriptors()
+            .Where(b => !b.ExcludeFromList)
+            .SelectMany(block => block.Members.Select(member => (block, member)))
+            .Where(pair => Match(pair.member.Name))
+            .GroupBy(pair => pair.member.Name);
+        foreach (var group in groups)
+        {
+            var (block, member) = group.First();
+            var entry = new ToolCatalogEntry(
+                member.Name,
+                member.Name,
+                "Agw",
+                block.DisplayName,
+                block.Description,
+                group.Select(pair => pair.block.Name).Order().ToArray(),
+                member.RequiredPermission,
+                member.AllowInPlanMode,
+                group.Any(pair => pair.block.RequiresWorkspace)
+            );
+            if (_generatedToolCatalog.GetTool(member.Name) is { } generated)
+            {
+                entry = entry with
+                {
+                    DisplayName = generated.DisplayName,
+                    Category = generated.Category,
+                    Description = generated.Description,
+                };
+                yield return name == null
+                    ? entry
+                    : ToolCatalogMetadata.WithFunction(
+                        entry,
+                        (AIFunction)_generatedToolCatalog.Create(generated, Guid.Empty)
+                    );
+            }
+            else
+            {
+                var detail = ToolCatalogMetadata.DescribeMember(entry);
+                yield return name == null ? detail with { InputSchema = null, OutputSchema = null } : detail;
+            }
+        }
+    }
 
     /// <summary>
     /// Gets a tool by its name.

@@ -1,3 +1,4 @@
+import { ApiError, getApiErrorMessage } from "@agw/api";
 import { createExtensionError } from "@agw/extension-sdk";
 
 const TECHNICAL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -10,6 +11,25 @@ export function isExtensionVersionMismatch(error: unknown): boolean {
   if (typeof error !== "object" || error === null || !("body" in error)) return false;
   const body = error.body;
   return typeof body === "object" && body !== null && "code" in body && body.code === 4090027;
+}
+
+export function toExtensionServerError(error: unknown): unknown {
+  if (!(error instanceof ApiError)) return error;
+
+  const body = error.body;
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("code" in body) ||
+    typeof body.code !== "number" ||
+    !("title" in body) ||
+    typeof body.title !== "string" ||
+    !body.title.trim()
+  ) {
+    return error;
+  }
+
+  return createExtensionError(String(body.code), getApiErrorMessage(error));
 }
 
 export function extensionServerPath(

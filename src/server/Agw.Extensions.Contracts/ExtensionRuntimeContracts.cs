@@ -80,6 +80,8 @@ public sealed record ExtensionGenerationSnapshot
 
     public IReadOnlyList<ExtensionNotificationChannelDescriptor> NotificationChannels { get; init; } = [];
 
+    public IReadOnlyList<QuestionChannelDescriptor> QuestionChannels { get; init; } = [];
+
     public ExtensionEventPermissions EventPermissions { get; init; } = new();
 
     public int ActiveInvocations { get; init; }
@@ -131,6 +133,8 @@ public sealed record ExtensionToolDescriptor
     public required AgwToolPermission RequiredPermission { get; init; }
 
     public required JsonElement InputSchema { get; init; }
+
+    public JsonElement? OutputSchema { get; init; }
 
     public required string Category { get; init; }
 
@@ -247,6 +251,13 @@ public interface IExtensionRuntime : IExtensionGenerationCatalog, IAsyncDisposab
 
 public interface IExtensionInvoker
 {
+    ValueTask<T> InvokeQuestionChannelAsync<T>(
+        IExtensionGenerationLease generationLease,
+        string channelId,
+        Func<IExtensionQuestionChannel, CancellationToken, ValueTask<T>> action,
+        CancellationToken cancellationToken
+    );
+
     ValueTask<IExtensionInvocationResponse> InvokeEndpointAsync(
         IExtensionGenerationLease generationLease,
         ExtensionEndpointInvocation invocation,

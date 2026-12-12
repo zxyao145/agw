@@ -3,11 +3,63 @@ import test from "node:test";
 
 import type { AiMessage } from "@agw/api";
 import { replaceExecutionHub } from "@agw/test-harness";
-import type { ExecutionHubHandlers, ExecutionSession } from "./execution-session";
+import { ExecutionSession, type ExecutionHubHandlers } from "./execution-session";
 import {
   ConversationController,
   type ConversationControllerOptions,
 } from "./conversation-controller";
+
+test("an external answer removes only its question and replay cannot reopen the panel", async () => {
+  const execution = { baseUrl: "https://agw.test", token: null };
+  const controller = new ConversationController({
+    adapter: { execution },
+    projectId: "project",
+    target: { id: "agentflow", type: "agentflow" },
+    sessionSeed: { revision: 1, conversationId: "conversation", messages: [] },
+  });
+  const session = new ExecutionSession(
+    { onMessage: (message) => controller["receive"](message) },
+    execution,
+  );
+  const request = (id: string): AiMessage => ({
+    messageId: id,
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      turnId: "turn",
+      type: "interaction-request",
+      interaction: {
+        kind: "user-input",
+        inputKind: "questions",
+        interactionId: id,
+        source: { toolName: "ask_user_question" },
+        prompt: "Color?",
+        payload: { questions: [{ header: "Color", question: "Color?", options: [] }] },
+      },
+    },
+  });
+  const pending = () =>
+    controller.getSnapshot().pendingInteractions.map((item) => item.interactionId);
+  session["receiveMessage"](request("first"));
+  session["receiveMessage"](request("second"));
+  assert.deepEqual(pending(), ["first", "second"]);
+  for (const [interactionId, status] of [
+    ["first", "answered"],
+    ["second", "cancelled"],
+  ] as const) {
+    session["receiveMessage"]({
+      messageId: status,
+      role: "system",
+      contents: [],
+      additionalProperties: { type: "interaction-resolved", interactionId, status, turnId: "turn" },
+    });
+    session["receiveMessage"](request(interactionId));
+    assert.deepEqual(pending(), interactionId === "first" ? ["second"] : []);
+  }
+  assert.equal(controller.getSnapshot().rawMessages.length, 0);
+  await session.dispose();
+  await controller.dispose();
+});
 
 test("history hydration merges reasoning fragments without joining different turns", () => {
   const messages: AiMessage[] = ["first", "second"].flatMap((turn) => [

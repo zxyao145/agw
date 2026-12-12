@@ -34,6 +34,7 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
     private readonly List<RegisteredEventHandler> _eventHandlers = [];
     private readonly List<RegisteredEventSourceProvider> _eventSourceProviders = [];
     private readonly List<RegisteredNotificationChannel> _notificationChannels = [];
+    private readonly List<RegisteredQuestionChannel> _questionChannels = [];
     private readonly List<Type> _backgroundServiceTypesToStart = [];
     private readonly List<JsonSerializerContext> _jsonContexts = [];
     private JsonSerializerOptions? _jsonOptions;
@@ -78,6 +79,7 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
     public IReadOnlyList<RegisteredEventSourceProvider> EventSourceProviders => _eventSourceProviders;
 
     public IReadOnlyList<RegisteredNotificationChannel> NotificationChannels => _notificationChannels;
+    public IReadOnlyList<RegisteredQuestionChannel> QuestionChannels => _questionChannels;
 
     public IReadOnlyList<Type> BackgroundServiceTypes => _backgroundServiceTypesToStart;
 
@@ -127,7 +129,13 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
         ValidateSchema(descriptor.InputSchema);
 
         Services.AddScoped(typeof(TTool));
-        ExtensionToolDescriptor stableDescriptor = descriptor with { InputSchema = descriptor.InputSchema.Clone() };
+        if (descriptor.OutputSchema is { } output)
+            ValidateSchema(output);
+        ExtensionToolDescriptor stableDescriptor = descriptor with
+        {
+            InputSchema = descriptor.InputSchema.Clone(),
+            OutputSchema = descriptor.OutputSchema?.Clone(),
+        };
         _tools.Add(new RegisteredTool(typeof(TTool), stableDescriptor));
     }
 
@@ -244,6 +252,16 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
         _notificationChannels.Add(new RegisteredNotificationChannel(typeof(TChannel), descriptor));
     }
 
+    public void RegisterQuestionChannel<TChannel>(QuestionChannelDescriptor descriptor)
+        where TChannel : class, IExtensionQuestionChannel
+    {
+        ValidateIdentifier(descriptor.Id);
+        if (string.IsNullOrWhiteSpace(descriptor.Name) || _questionChannels.Any(c => c.Descriptor.Id == descriptor.Id))
+            throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Invalid question channel registration.");
+        Services.AddScoped<TChannel>();
+        _questionChannels.Add(new RegisteredQuestionChannel(typeof(TChannel), descriptor));
+    }
+
     public void RegisterOutboxResultHandler<THandler>(string kind)
         where THandler : class, IExtensionOutboxResultHandler
     {
@@ -288,6 +306,7 @@ internal sealed class ExtensionRegistration : IExtensionRegistration
         _eventHandlers.Clear();
         _eventSourceProviders.Clear();
         _notificationChannels.Clear();
+        _questionChannels.Clear();
         _backgroundServiceTypesToStart.Clear();
         _jsonContexts.Clear();
         _databaseFactory = null;
@@ -391,3 +410,5 @@ internal sealed record RegisteredNotificationChannel(
     Type ChannelType,
     ExtensionNotificationChannelDescriptor Descriptor
 );
+
+internal sealed record RegisteredQuestionChannel(Type ChannelType, QuestionChannelDescriptor Descriptor);

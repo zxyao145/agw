@@ -4,9 +4,14 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import { apiGet, configureApiRuntime, resetApiRuntime } from "@agw/api";
+import { ApiError, apiGet, configureApiRuntime, resetApiRuntime } from "@agw/api";
+import { toExtensionErrorData } from "@agw/extension-sdk";
 
-import { extensionServerPath, isExtensionVersionMismatch } from "./server-extension-request";
+import {
+  extensionServerPath,
+  isExtensionVersionMismatch,
+  toExtensionServerError,
+} from "./server-extension-request";
 
 test("extensionServerPath preserves only paths under the extension prefix", () => {
   assert.equal(
@@ -37,6 +42,20 @@ test("extensionServerPath rejects path escapes and absolute URLs", () => {
   for (const path of ["../admin", "%2e%2e/admin", "appointments%2fadmin", "https://example.com"]) {
     assert.throws(() => extensionServerPath("calendar", path), { code: "ERR_INVALID_ARGUMENT" });
   }
+});
+
+test("extension Server errors carry the API result message and code across the bridge", () => {
+  const title = "Extensions:PublicBaseUrl must be configured with a public HTTPS base URL.";
+  const error = new ApiError({
+    status: 400,
+    statusText: "Bad Request",
+    url: "http://127.0.0.1:30816/api/ext/feishu/bind/start",
+    body: { code: 4000001, title },
+  });
+
+  const reply = toExtensionErrorData(toExtensionServerError(error));
+  assert.equal(reply.message, title);
+  assert.equal(reply.code, "4000001");
 });
 
 test("version mismatch detection requires the Server's exact error code", async () => {

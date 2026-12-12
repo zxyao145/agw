@@ -8,6 +8,47 @@ namespace Agw.Extensions.Feishu.Tests;
 public sealed class FeishuDbContextTests
 {
     [Fact]
+    public async Task Query_UserDestinationAndExistingBinding_SharesOneRecipientAndKeepsBothIds()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(token);
+        var options = new DbContextOptionsBuilder<FeishuDbContext>().UseSqlite(connection).Options;
+        await using var db = new FeishuDbContext(
+            options,
+            new ExtensionDatabaseIdentity(FeishuExtension.ExtensionId, Guid.CreateVersion7(), 1),
+            new TestUserContext("alice"),
+            TimeProvider.System
+        );
+        await db.Database.EnsureCreatedAsync(token);
+        var app = new FeishuApp { Name = "Team", Mode = FeishuAppMode.App };
+        db.Apps.Add(app);
+        await db.SaveChangesAsync(token);
+        var user = new FeishuTarget
+        {
+            RootId = app.Id,
+            Kind = FeishuTargetKind.User,
+            ReceiveId = "ou_member",
+            Name = "Member",
+        };
+        var binding = new FeishuIdentityBinding
+        {
+            RootId = app.Id,
+            OpenId = user.ReceiveId,
+            UserId = "alice",
+        };
+        db.Targets.Add(user);
+        db.IdentityBindings.Add(binding);
+        await db.SaveChangesAsync(token);
+
+        var recipient = await FeishuDestination.Query(db).SingleAsync(token);
+        Assert.Equal(user.Id, recipient.Id);
+        Assert.Equal(binding.Id, recipient.QuestionTargetId);
+        Assert.Equal(user.Name, recipient.Name);
+        Assert.True(recipient.IsUser);
+    }
+
+    [Fact]
     public async Task Model_OwnedRowsAndUniqueIndexes_AreCreatedInExtensionNamespace()
     {
         Guid extensionId = FeishuExtension.ExtensionId;

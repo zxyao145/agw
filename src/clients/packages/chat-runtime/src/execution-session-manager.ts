@@ -28,6 +28,7 @@ import {
   applyAgentflowNodeStatus,
   EMPTY_AGENTFLOW_NODE_RUN_STATE,
   finishAgentflowNodeRun,
+  getResolvedInteractionId,
   getStandaloneTurnTodoItems,
   toExecutionUserInput,
   type AgentflowTodoState,
@@ -700,6 +701,12 @@ export class ExecutionSessionManager {
       if (!superseded) this.captureActiveTurnMessage(entry, message);
     }
     const interaction = getPendingInteraction(message);
+    const resolved = getResolvedInteractionId(message);
+    if (resolved && entry.pendingInteractions.has(resolved)) {
+      this.clearPendingInteraction(entry, resolved);
+      if (entry.pendingInteractions.size === 0 && this.activity.isActive(entry.key))
+        this.activity.turnStarted(entry.key);
+    }
     // 缺少会话或 Turn 标识、或已被更新 Turn 取代的生命周期消息不更新会话状态，对应会话由快照更新。
     // Lifecycle messages without conversation or turn IDs, or superseded by a newer turn, leave statuses to the next snapshot.
     const turn = superseded ? null : getTurnIdentity(message);

@@ -177,12 +177,14 @@ public sealed class FeishuNotificationChannel : IExtensionNotificationChannel
             return await SendWebhookAsync(app, message, cancellationToken);
         }
 
-        FeishuTarget target =
-            await _db.Targets.SingleOrDefaultAsync(row => row.RootId == app.Id && row.Id == targetId, cancellationToken)
+        var target =
+            await FeishuDestination
+                .Query(_db)
+                .SingleOrDefaultAsync(row => row.AppId == app.Id && row.Id == targetId, cancellationToken)
             ?? throw new AgwException(ErrorCodes.ExtensionNotFound);
         FeishuNodeMessage result = await _nodeBridge.SendApplicationMessageAsync(
             _runtimeState.ToNodeApplication(app),
-            target.Kind,
+            target.IsUser ? FeishuTargetKind.User : FeishuTargetKind.Chat,
             target.ReceiveId,
             message,
             cancellationToken

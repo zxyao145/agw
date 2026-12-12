@@ -328,6 +328,14 @@ public sealed class FeishuBackgroundService : IExtensionBackgroundService
                 {
                     if (app.Mode != FeishuAppMode.App || !app.Enabled)
                         return CallbackUnavailable();
+                    if (FeishuQuestionChannel.IsQuestion(notification.Payload))
+                        return await FeishuQuestionChannel.RespondAsync(
+                            db,
+                            app,
+                            ownerContext,
+                            notification.Payload,
+                            token
+                        );
                     return await FeishuCallbackProcessor.ProcessAsync(
                         db,
                         app,

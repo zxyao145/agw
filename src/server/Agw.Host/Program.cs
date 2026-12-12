@@ -326,6 +326,7 @@ public static class AgwHostApplication
             builder.Services.AddExtensionHostCapability<Agw.Events.Contracts.IEventContextFacade>();
             builder.Services.AddExtensionHostCapability<Agw.Notifications.Contracts.INotificationFacade>();
             builder.Services.AddExtensionHostCapability<Agw.Notifications.Contracts.INotificationAnswerFacade>();
+            builder.Services.AddExtensionHostCapability<Agw.Agents.Contracts.Execution.IQuestionResponseFacade>();
             builder.Services.AddExtensionHostCapability<Agw.Agents.Contracts.Execution.IBackgroundExecutionFacade>();
             builder.Services.AddExtensionHostCapability<Agw.Agents.Contracts.Catalog.IAgentCatalogFacade>();
             builder.Services.AddExtensionHostCapability<Agw.Integrations.Contracts.IConnectionAuthorizationFacade>();

@@ -1236,6 +1236,7 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
                 .EventSourceProviders.Select(provider => EventSourceProviderDescriptorCloner.Clone(provider.Descriptor))
                 .ToArray(),
             NotificationChannels = registration.NotificationChannels.Select(channel => channel.Descriptor).ToArray(),
+            QuestionChannels = registration.QuestionChannels.Select(channel => channel.Descriptor).ToArray(),
             EventPermissions = request.EventPermissions with { Publish = request.EventPermissions.Publish.ToArray() },
         };
 
@@ -1256,13 +1257,20 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
                 )
                 .ToArray(),
             Tools = generation
-                .Snapshot.Tools.Select(tool => tool with { InputSchema = tool.InputSchema.Clone() })
+                .Snapshot.Tools.Select(tool =>
+                    tool with
+                    {
+                        InputSchema = tool.InputSchema.Clone(),
+                        OutputSchema = tool.OutputSchema?.Clone(),
+                    }
+                )
                 .ToArray(),
             EventHandlers = generation.Snapshot.EventHandlers.ToArray(),
             EventSourceProviders = generation
                 .Snapshot.EventSourceProviders.Select(EventSourceProviderDescriptorCloner.Clone)
                 .ToArray(),
             NotificationChannels = generation.Snapshot.NotificationChannels.ToArray(),
+            QuestionChannels = generation.Snapshot.QuestionChannels.ToArray(),
             EventPermissions = generation.Snapshot.EventPermissions with
             {
                 Publish = generation.Snapshot.EventPermissions.Publish.ToArray(),
