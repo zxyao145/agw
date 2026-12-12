@@ -3790,6 +3790,70 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/tools/question-channels": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfQuestionChannelSettings"];
+            "application/json": components["schemas"]["ApiResultOfQuestionChannelSettings"];
+            "text/json": components["schemas"]["ApiResultOfQuestionChannelSettings"];
+          };
+        };
+      };
+    };
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["QuestionChannelUpdateRequest"];
+          "text/json": components["schemas"]["QuestionChannelUpdateRequest"];
+          "application/*+json": components["schemas"]["QuestionChannelUpdateRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/files/resolve-link": {
     parameters: {
       query?: never;
@@ -6335,6 +6399,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/files/repositories/remove-worktree": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["RemoveWorktreeRequest"];
+          "text/json": components["schemas"]["RemoveWorktreeRequest"];
+          "application/*+json": components["schemas"]["RemoveWorktreeRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/files/repositories/switch": {
     parameters: {
       query?: never;
@@ -8599,6 +8739,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/tools/catalog": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfToolCatalogEntry[]"];
+            "application/json": components["schemas"]["ApiResultOfToolCatalogEntry[]"];
+            "text/json": components["schemas"]["ApiResultOfToolCatalogEntry[]"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/tools/detail": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          name?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfToolCatalogEntry"];
+            "application/json": components["schemas"]["ApiResultOfToolCatalogEntry"];
+            "text/json": components["schemas"]["ApiResultOfToolCatalogEntry"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/tools": {
     parameters: {
       query?: never;
@@ -8882,82 +9098,6 @@ export interface paths {
         };
       };
     };
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/files/repositories/remove-worktree": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          "application/json": components["schemas"]["RemoveWorktreeRequest"];
-          "text/json": components["schemas"]["RemoveWorktreeRequest"];
-          "application/*+json": components["schemas"]["RemoveWorktreeRequest"];
-        };
-      };
-      responses: {
-        /** @description OK */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
-            "application/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
-            "text/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
-          };
-        };
-        /** @description Bad Request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": components["schemas"]["ApiResult"];
-            "application/json": components["schemas"]["ApiResult"];
-            "text/json": components["schemas"]["ApiResult"];
-          };
-        };
-        /** @description Not Found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": components["schemas"]["ApiResult"];
-            "application/json": components["schemas"]["ApiResult"];
-            "text/json": components["schemas"]["ApiResult"];
-          };
-        };
-        /** @description Conflict */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": components["schemas"]["ApiResult"];
-            "application/json": components["schemas"]["ApiResult"];
-            "text/json": components["schemas"]["ApiResult"];
-          };
-        };
-      };
-    };
-    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -10340,6 +10480,13 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfQuestionChannelSettings: {
+      data?: null | components["schemas"]["QuestionChannelSettings"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfQuickPromptManageResponse: {
       data?: null | components["schemas"]["QuickPromptManageResponse"];
       /** Format: int32 */
@@ -10440,6 +10587,20 @@ export interface components {
     };
     ApiResultOfstring: {
       data?: null | string;
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfToolCatalogEntry: {
+      data?: null | components["schemas"]["ToolCatalogEntry"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    "ApiResultOfToolCatalogEntry[]": {
+      data?: null | components["schemas"]["ToolCatalogEntry"][];
       /** Format: int32 */
       code: number;
       title: string;
@@ -12169,6 +12330,28 @@ export interface components {
     PublishEventsRequest: {
       events: components["schemas"]["UserEventPublishItem"][];
     };
+    QuestionChannelAddress: {
+      /** Format: uuid */
+      extensionId: string;
+      channelId: string;
+      targetId: string;
+    };
+    QuestionChannelOption: {
+      address: components["schemas"]["QuestionChannelAddress"];
+      name: string;
+      available: boolean;
+      enabled: boolean;
+    };
+    QuestionChannelSettings: {
+      /** Format: int64 */
+      version: null | number | string;
+      channels: components["schemas"]["QuestionChannelOption"][];
+    };
+    QuestionChannelUpdateRequest: {
+      /** Format: int64 */
+      version: null | number | string;
+      enabledChannels: components["schemas"]["QuestionChannelAddress"][];
+    };
     QuickPromptItem: {
       id: string;
       label: string;
@@ -12205,6 +12388,13 @@ export interface components {
       repository: string;
       target: string;
       upstream: string;
+    };
+    RemoveWorktreeRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      /** @description 相对项目根目录的 worktree 路径。The project-relative worktree path. */
+      checkout: string;
     };
     /**
      * @description 引用中文件的已提交内容；二进制或超过大小上限时 string? RepositoryBlob.Content 为 null。A file's committed content at a reference;
@@ -12496,6 +12686,19 @@ export interface components {
       name: "user-memory";
       options: components["schemas"]["EmptyToolOptions"];
     };
+    ToolCatalogEntry: {
+      name: string;
+      displayName: string;
+      source: string;
+      category: string;
+      description: string;
+      toolBlocks: string[];
+      requiredPermission: null | components["schemas"]["AgwToolPermission"];
+      allowInPlanMode: boolean;
+      requiresWorkspace: boolean;
+      inputSchema?: unknown;
+      outputSchema?: unknown;
+    };
     /** @enum {unknown} */
     ToolCatalogItemKind: "tool" | "toolBlock";
     ToolDefinition:
@@ -12679,13 +12882,6 @@ export interface components {
       behind?: null | number;
       /** @description 读取失败的原因；非空时其他状态字段不可信。Why reading failed; other status fields are unreliable when set. */
       error?: null | string;
-    };
-    RemoveWorktreeRequest: {
-      /** Format: uuid */
-      projectId: string;
-      repository: string;
-      /** @description 相对项目根目录的 worktree 路径。The project-relative worktree path. */
-      checkout: string;
     };
   };
   responses: never;

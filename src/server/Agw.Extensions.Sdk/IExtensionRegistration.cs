@@ -51,6 +51,9 @@ public interface IExtensionRegistration
     void RegisterNotificationChannel<TChannel>(ExtensionNotificationChannelDescriptor descriptor)
         where TChannel : class, IExtensionNotificationChannel;
 
+    void RegisterQuestionChannel<TChannel>(QuestionChannelDescriptor descriptor)
+        where TChannel : class, IExtensionQuestionChannel;
+
     void RegisterOutboxResultHandler<THandler>(string kind)
         where THandler : class, IExtensionOutboxResultHandler;
 

@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Agw.Auth.Contracts;
 using Agw.Events;
+using Agw.Extensions.Application;
 using Agw.Extensions.Application.Persistence;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.TestSupport;
@@ -31,6 +32,98 @@ namespace Agw.Extensions.Feishu.Tests;
 public sealed class FeishuRuntimeIntegrationTests
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    [Fact]
+    public async Task QuestionChannels_ActiveFeishuExtension_SeparatesUserSettingsAndRejectsStaleVersions()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var host = await CreateHostAsync(token);
+        var snapshot = await host.LoadAndActivateAsync(FeishuExtension.ExtensionId, cancellationToken: token);
+        Assert.Equal(FeishuChannel.Id, Assert.Single(snapshot.QuestionChannels).Id);
+        using (UserInfoUtil.Push(CreateUser("alice")))
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var channels = scope.ServiceProvider.GetRequiredService<QuestionChannelService>();
+            var initial = await channels.GetAsync(token);
+            Assert.Empty(initial.Channels);
+            Assert.Null(initial.Version);
+            await channels.SaveAsync(new(null, []), token);
+            var saved = await channels.GetAsync(token);
+            Assert.NotNull(saved.Version);
+            await Assert.ThrowsAsync<AgwException>(() => channels.SaveAsync(new(null, []), token));
+            var unknown = new QuestionChannelAddress(
+                FeishuExtension.ExtensionId,
+                FeishuChannel.Id,
+                Guid.CreateVersion7().ToString()
+            );
+            await Assert.ThrowsAsync<AgwException>(() => channels.SaveAsync(new(saved.Version, [unknown]), token));
+            var app = await host.InvokeEndpointAsync(
+                FeishuExtension.ExtensionId,
+                "apps-create",
+                Request(
+                    "POST",
+                    new
+                    {
+                        name = "Private",
+                        mode = "App",
+                        appId = "cli_binding",
+                        appSecret = "test-secret",
+                    }
+                ),
+                token
+            );
+            var appId = app.JsonBody!.Value.GetProperty("id").GetGuid();
+            foreach (var openId in new[] { "ou_member", "ou_second" })
+            {
+                var start = await host.InvokeEndpointAsync(
+                    FeishuExtension.ExtensionId,
+                    "bind-start",
+                    Request("POST", new { appId, openId }),
+                    token
+                );
+                var code = start.JsonBody!.Value.GetProperty("code").GetString();
+                await host.InvokeEndpointAsync(
+                    FeishuExtension.ExtensionId,
+                    "bind-confirm",
+                    Request("POST", new { code }),
+                    token
+                );
+            }
+            var options = (await channels.GetAsync(token)).Channels;
+            Assert.Equal(2, options.Count);
+            Assert.All(
+                options,
+                option =>
+                {
+                    Assert.True(option.Available);
+                    Assert.False(option.Enabled);
+                }
+            );
+            var addresses = options.Select(option => option.Address).ToArray();
+            await channels.SaveAsync(new(saved.Version, addresses), token);
+            Assert.Equal(addresses, await channels.GetEnabledAsync(token));
+            await host.InvokeEndpointAsync(
+                FeishuExtension.ExtensionId,
+                "bind-delete",
+                Request("POST", new { appId, openId = "ou_member" }),
+                token
+            );
+            var modified = await channels.GetAsync(token);
+            var deleted = Assert.Single(modified.Channels, option => !option.Available);
+            Assert.True(deleted.Enabled);
+            var remaining = Assert.Single(modified.Channels, option => option.Available);
+            Assert.True(remaining.Enabled);
+            Assert.Contains("ou_second", remaining.Name);
+            await channels.SaveAsync(new(modified.Version, [remaining.Address]), token);
+            Assert.Equal(remaining.Address, Assert.Single(await channels.GetEnabledAsync(token)));
+        }
+        using (UserInfoUtil.Push(CreateUser("bob")))
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var channels = scope.ServiceProvider.GetRequiredService<QuestionChannelService>();
+            Assert.Null((await channels.GetAsync(token)).Version);
+        }
+    }
 
     [Fact]
     public async Task NotificationTool_ConfiguredFeishuDestination_QueuesNoticeForSelectedChannels()

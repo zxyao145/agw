@@ -1,6 +1,8 @@
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Configuration;
+using Agw.Agents.Execution.HumanInteraction;
+using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Agents.Execution.Messaging.Durable;
 using Agw.Agents.Execution.Persistence.Durable;
@@ -29,6 +31,76 @@ public sealed class DurableDistributedStoreTests : IDisposable
     public static bool RedisEnabled => !string.IsNullOrWhiteSpace(DurableTestConnections.RedisConnectionString);
 
     public void Dispose() => _user.Dispose();
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    [Trait("Category", "Postgres")]
+    public async Task SubmitHumanResponseAsync_TwoHostsAnswerSameQuestion_OnlyOneAnswerCommits()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var first = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!
+        );
+        await using var second = first.CreatePeer();
+        var id = await AcceptQueuedAsync(first);
+        var lease = await ClaimAsync(first, id, "worker-a", TimeSpan.FromSeconds(30));
+        using var ownership = new CancellationTokenSource();
+        var input = InteractionTestData.Input("shared");
+        await first
+            .Leases.CreateGuard(lease, ownership)
+            .RunAsync(
+                (services, ct) =>
+                    services
+                        .GetRequiredService<DurableExecutionStore>()
+                        .ApplySegmentResultAsync(
+                            new DurableExecutionSegmentResult
+                            {
+                                TurnId = id,
+                                SegmentIndex = 0,
+                                Status = DurableExecutionSegmentStatus.WaitingForHuman,
+                                PendingInteractions = [input],
+                            },
+                            ct
+                        ),
+                token
+            );
+        var delivery = new QuestionDelivery(
+            Guid.CreateVersion7(),
+            new(Guid.CreateVersion7(), "feishu", "binding"),
+            "om_1"
+        );
+        await first.Leases.RunLockedAsync(
+            id,
+            (services, ct) =>
+                services
+                    .GetRequiredService<DurableExecutionStore>()
+                    .CheckOrRecordDeliveryAsync(id, TurnPersistenceTestKit.UserId, "shared", delivery, ct),
+            token
+        );
+        var pending = await second
+            .ResolveScoped<DurableExecutionStore>()
+            .GetAuthorizedAsync(id, TurnPersistenceTestKit.UserId, token);
+        Assert.Equal(delivery, Assert.Single(Assert.Single(pending.PendingInteractionDetails).Deliveries));
+        var request = new SubmitDurableHumanResponseRequest(
+            id,
+            new UserInputResponse
+            {
+                InteractionId = input.InteractionId,
+                Cancelled = false,
+                ResponseData = System.Text.Json.JsonSerializer.SerializeToElement(
+                    new { answers = new Dictionary<string, string> { ["Color?"] = "Blue" } }
+                ),
+            }
+        );
+        var results = await Task.WhenAll(
+            first.Coordinator.SubmitHumanResponseAsync(request, TurnPersistenceTestKit.UserId, token),
+            second.Coordinator.SubmitHumanResponseAsync(request, TurnPersistenceTestKit.UserId, token)
+        );
+        Assert.Single(results, accepted => accepted);
+        var snapshot = await first.ResolveScoped<DurableExecutionStore>().GetAsync(id, token);
+        Assert.Single(snapshot.Responses);
+        Assert.Equal(DurableExecutionStatus.Resuming, snapshot.Status);
+        Assert.Single(await second.ReadEventsAsync(id), e => e.MessageType == AgwMessageTypes.InteractionResolved);
+    }
 
     [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
     public async Task Postgres_AppendAsync_MixedMessages_StoresMessageTypes()

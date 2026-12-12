@@ -88,6 +88,8 @@ public static class DependencyInjection
         services.AddSingleton<ExtensionEndpointDataSource>();
         services.AddScoped<ExtensionPackageService>();
         services.AddScoped<ExtensionManagementService>();
+        services.AddScoped<QuestionChannelService>();
+        services.AddScoped<IQuestionChannelFacade>(provider => provider.GetRequiredService<QuestionChannelService>());
         services.AddSingleton<ExtensionNodeWorker>();
         services.AddSingleton<IExtensionNodeReconciler>(provider => provider.GetRequiredService<ExtensionNodeWorker>());
         services.AddHostedService(provider => provider.GetRequiredService<ExtensionNodeWorker>());

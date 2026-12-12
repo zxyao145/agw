@@ -149,7 +149,7 @@ public sealed class AgwTodoProvider : AIContextProvider, IDisposable
         return this._sessionLocks.GetValue(session, _ => new SemaphoreSlim(1, 1));
     }
 
-    private AITool[] CreateTools(AgentSession? session)
+    internal AITool[] CreateTools(AgentSession? session)
     {
         var serializerOptions = AIJsonUtilities.DefaultOptions;
 

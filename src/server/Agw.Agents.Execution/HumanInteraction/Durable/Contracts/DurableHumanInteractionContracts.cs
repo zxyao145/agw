@@ -33,6 +33,7 @@ internal sealed record DurablePendingInteraction
     }
 
     public InteractionRequest Request { get; init; }
+    public IReadOnlyList<QuestionDelivery> Deliveries { get; init; } = [];
     public string ResumeUnitId { get; init; }
     public AgwPermissionMode? PermissionMode { get; init; }
     public string? ReplyMessageId { get; init; }

@@ -142,6 +142,8 @@ public static class DependencyInjection
         }
         services.AddSingleton<TurnBroadcastRegistry>();
         services.AddSingleton<InProcessTurnRegistry>();
+        services.AddSingleton<QuestionDispatcher>();
+        services.AddScoped<IQuestionResponseFacade, QuestionResponseFacade>();
         if (executionOptions.Provider == ExecutionProvider.InProcess)
             services.AddSingleton<ITurnOutputSource, InProcessTurnOutputSource>();
         services.AddScoped(provider =>

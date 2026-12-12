@@ -19,6 +19,7 @@ import {
   createConversationRenderModelBuilder,
   EMPTY_AGENTFLOW_NODE_RUN_STATE,
   getAgentflowTodoItems,
+  getResolvedInteractionId,
   getSecretQuestionNames,
   isReplyRequest,
   prepareConversationHistory,
@@ -1117,9 +1118,20 @@ export function Chat({
         return;
       }
 
+      const resolved = getResolvedInteractionId(message);
+      if (resolved) {
+        removePendingInteraction(resolved);
+        return;
+      }
       const interaction = getPendingInteraction(message);
       if (interaction) {
         streamingMessageBatcherRef.current?.flush(generation);
+        const callId = interaction.source.callId;
+        if (interaction.kind === "user-input" && callId && interaction.questions) {
+          const secretQuestions = getSecretQuestionNames(interaction.questions);
+          if (secretQuestions.length > 0)
+            setSecretQuestionsByCallId((current) => ({ ...current, [callId]: secretQuestions }));
+        }
         addPendingInteraction(
           interaction.kind === "user-input"
             ? {
@@ -1185,6 +1197,7 @@ export function Chat({
     },
     [
       addPendingInteraction,
+      removePendingInteraction,
       clearPendingInteractions,
       confirmLiveMode,
       notifyExecutionError,
@@ -2065,12 +2078,6 @@ export function Chat({
           return false;
         }
         removePendingInteraction(interaction.interactionId);
-        const callId = interaction.source.callId;
-        if (interaction.kind === "user-input" && callId && interaction.questions) {
-          const secretQuestions = getSecretQuestionNames(interaction.questions);
-          if (secretQuestions.length > 0)
-            setSecretQuestionsByCallId((current) => ({ ...current, [callId]: secretQuestions }));
-        }
         return true;
       } catch (error) {
         if (

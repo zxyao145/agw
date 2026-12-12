@@ -21,6 +21,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Wrench,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -105,6 +106,7 @@ const SETTINGS_GROUPS: ReadonlyArray<{
     label: "Capabilities",
     items: [
       settingsItem(APP_ROUTES.userMemory),
+      { href: "/tools/", label: "Tools", icon: Wrench },
       settingsItem(APP_ROUTES.skills),
       settingsItem(APP_ROUTES.mcpToolServers, { label: "MCP servers" }),
       settingsItem(APP_ROUTES.integrations),

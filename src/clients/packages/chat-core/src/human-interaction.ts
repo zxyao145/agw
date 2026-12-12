@@ -196,6 +196,17 @@ export function parseHumanInteractionModeChange(
     : null;
 }
 
+export function getResolvedInteractionId(message: AiMessage): string | null {
+  const properties = message.additionalProperties;
+  if (
+    properties?.type !== "interaction-resolved" ||
+    !readRequiredString(properties.turnId) ||
+    (properties.status !== "answered" && properties.status !== "cancelled")
+  )
+    return null;
+  return readRequiredString(properties.interactionId);
+}
+
 export function getPendingInteraction(message: AiMessage): PendingInteraction | null {
   const properties = message.additionalProperties;
   if (properties?.type !== "interaction-request" || !isRecord(properties.interaction)) return null;

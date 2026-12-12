@@ -56,6 +56,7 @@ public static class AgwMessageClassifier
                 or AgwMessageTypes.TurnFinished
                 or AgwMessageTypes.StepDiscarded
                 or AgwMessageTypes.InteractionRequest
+                or AgwMessageTypes.InteractionResolved
                 or AgwMessageTypes.SteerDelivered
                 or AgwMessageTypes.SteerReturned
                 or AgwMessageTypes.AgentExecutionStatus

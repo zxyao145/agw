@@ -16,6 +16,53 @@ public sealed class ExtensionStartupTests
     private static readonly Guid ExtensionId = Guid.CreateVersion7();
 
     [Fact]
+    public async Task ToolsCatalog_StandaloneHost_ProvidesDetailsAndVersionedChannels()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Path.Combine(AppContext.BaseDirectory, "test-data", Guid.CreateVersion7().ToString("N"));
+        try
+        {
+            var installed = Directory.CreateDirectory(Path.Combine(root, "installed")).FullName;
+            await using var host = await RunningHost.StartAsync(root, installed);
+            var catalog = await host.Client.GetFromJsonAsync<JsonElement>("/api/tools/catalog", token);
+            var names = catalog
+                .GetProperty("data")
+                .EnumerateArray()
+                .Select(t => t.GetProperty("name").GetString()!)
+                .ToArray();
+            Assert.Contains("send_notification", names);
+            Assert.Contains("ask_user_question", names);
+            Assert.Equal(names.Length, names.Distinct().Count());
+            foreach (var name in names)
+            {
+                var detail = await host.Client.GetFromJsonAsync<JsonElement>(
+                    $"/api/tools/detail?name={Uri.EscapeDataString(name)}",
+                    token
+                );
+                var data = detail.GetProperty("data");
+                Assert.Equal(name, data.GetProperty("name").GetString());
+                Assert.True(data.TryGetProperty("inputSchema", out _), name);
+                Assert.True(data.TryGetProperty("outputSchema", out _), name);
+            }
+            const string path = "/api/tools/question-channels";
+            var initial = await host.Client.GetFromJsonAsync<JsonElement>(path, token);
+            Assert.Empty(initial.GetProperty("data").GetProperty("channels").EnumerateArray());
+            var body = new { version = (long?)null, enabledChannels = Array.Empty<object>() };
+            using var save = await host.Client.PutAsJsonAsync(path, body, token);
+            save.EnsureSuccessStatusCode();
+            var updated = await host.Client.GetFromJsonAsync<JsonElement>(path, token);
+            Assert.True(updated.GetProperty("data").GetProperty("version").GetInt64() > 0);
+            using var conflict = await host.Client.PutAsJsonAsync(path, body, token);
+            Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task OpenApi_EnabledCompiledExtension_ExposesValidatedRequestAndResponseSchemas()
     {
         var root = Path.Combine(AppContext.BaseDirectory, "test-data", Guid.CreateVersion7().ToString("N"));
@@ -101,11 +148,27 @@ public sealed class ExtensionStartupTests
                     .ToArray();
                 Assert.Equal(new[] { "calendar-admin", "calendar-lookup" }, tools);
 
+                var token = TestContext.Current.CancellationToken;
+                var catalog = await first.Client.GetFromJsonAsync<JsonElement>("/api/tools/catalog", token);
+                var lookup = Assert.Single(
+                    catalog.GetProperty("data").EnumerateArray(),
+                    item => item.GetProperty("displayName").GetString() == "calendar_lookup"
+                );
+                var name = lookup.GetProperty("name").GetString()!;
+                var detailPath = $"/api/tools/detail?name={Uri.EscapeDataString(name)}";
+                var detail = (await first.Client.GetFromJsonAsync<JsonElement>(detailPath, token)).GetProperty("data");
+                Assert.Equal("value", detail.GetProperty("inputSchema").GetProperty("required")[0].GetString());
+                Assert.False(
+                    detail.TryGetProperty("outputSchema", out var output) && output.ValueKind != JsonValueKind.Null
+                );
+
                 var release = Assert.Single(await first.CatalogAsync());
                 await first.AssertPackageAsync(release);
                 await WriteExtensionAsync(installed, "1.0.1");
                 await first.ToggleAsync(false);
                 await first.WaitForStateAsync("Disabled");
+                using var disabled = await first.Client.GetAsync(detailPath, token);
+                Assert.Equal(HttpStatusCode.NotFound, disabled.StatusCode);
                 await first.AssertPackageUnavailableAsync(release);
                 await first.ToggleAsync(true);
                 await first.WaitForStateAsync("Active");

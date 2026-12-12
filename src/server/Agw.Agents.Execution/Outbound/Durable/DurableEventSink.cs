@@ -27,6 +27,7 @@ internal sealed class DurableEventSink : IExecutionMessageSink, IAsyncDisposable
     private readonly ExecutionEventStreamOptions _options;
     private readonly TimeProvider _clock;
     private readonly CancellationToken _ownershipLost;
+    private readonly Action<IReadOnlyList<TurnBroadcastEntry>>? _onInteractions;
     private readonly CancellationTokenSource _stop;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _signal = new(0, 1);
@@ -50,7 +51,8 @@ internal sealed class DurableEventSink : IExecutionMessageSink, IAsyncDisposable
         DurableExecutionEventLog eventLog,
         ExecutionEventStreamOptions options,
         TimeProvider timeProvider,
-        CancellationToken ownershipLost
+        CancellationToken ownershipLost,
+        Action<IReadOnlyList<TurnBroadcastEntry>>? onInteractions = null
     )
     {
         _writeGuard = writeGuard;
@@ -61,6 +63,7 @@ internal sealed class DurableEventSink : IExecutionMessageSink, IAsyncDisposable
         _options = options;
         _clock = timeProvider;
         _ownershipLost = ownershipLost;
+        _onInteractions = onInteractions;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(ownershipLost);
         _timer = _options.WriteIntervalMilliseconds > 0 ? RunTimerAsync() : Task.CompletedTask;
     }
@@ -175,6 +178,7 @@ internal sealed class DurableEventSink : IExecutionMessageSink, IAsyncDisposable
             if (committed.Count > 0)
             {
                 _broadcast.PublishCommitted(committed);
+                _onInteractions?.Invoke(committed);
                 await _eventLog.PublishAsync(_lease.TurnId, committed, CancellationToken.None).ConfigureAwait(false);
             }
         }

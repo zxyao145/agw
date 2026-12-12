@@ -16,6 +16,7 @@ import {
   buildConversationRenderModel,
   getAgentflowCheckpointMessage,
   getPendingInteraction,
+  getResolvedInteractionId,
   prepareConversationHistory,
   type AgentflowCheckpointAvailability,
   type ConversationRenderItem,
@@ -385,6 +386,13 @@ export class ConversationController {
     const usage = getMessageTokenUsage(message);
     if (usage) this.patch({ usage: addTokenUsage(this.state.usage, usage) });
 
+    const resolved = getResolvedInteractionId(message);
+    if (resolved) {
+      this.pendingInteractions.delete(resolved);
+      this.pendingInteractionPositions.delete(resolved);
+      this.patch({ pendingInteractions: Array.from(this.pendingInteractions.values()) });
+      return;
+    }
     const interaction = getPendingInteraction(message);
     if (interaction) {
       this.pendingInteractionPositions.set(interaction.interactionId, getTurnPosition(message));

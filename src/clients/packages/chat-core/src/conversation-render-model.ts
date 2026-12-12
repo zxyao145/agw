@@ -54,6 +54,7 @@ const HIDDEN_CONTROL_TYPES = new Set([
   "mode-status",
   "mode-change-failed",
   "interaction-request",
+  "interaction-resolved",
   STEER_DELIVERED_MESSAGE_TYPE,
   STEER_RETURNED_MESSAGE_TYPE,
 ]);

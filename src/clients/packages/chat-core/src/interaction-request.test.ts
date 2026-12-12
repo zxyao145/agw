@@ -5,6 +5,7 @@ import type { InteractionRequest } from "@agw/execution-core";
 import {
   getAgentflowCheckpointMessage,
   getPendingInteraction,
+  getResolvedInteractionId,
   parseSimpleUserInput,
 } from "./human-interaction";
 import { buildConversationRenderModel, isHiddenControlMessage } from "./conversation-render-model";
@@ -23,6 +24,24 @@ function message(interaction: unknown): AiMessage {
     },
   };
 }
+
+test("resolved questions are control messages and identify only the answered interaction", () => {
+  for (const status of ["answered", "cancelled"]) {
+    const incoming: AiMessage = {
+      ...message(null),
+      additionalProperties: {
+        type: "interaction-resolved",
+        interactionId: "q1",
+        turnId: "t1",
+        status,
+      },
+    };
+    assert.equal(getResolvedInteractionId(incoming), "q1");
+    assert.equal(getPendingInteraction(incoming), null);
+    assert.equal(isHiddenControlMessage(incoming), true);
+  }
+  assert.equal(getResolvedInteractionId(message(null)), null);
+});
 
 const requests: InteractionRequest[] = [
   {

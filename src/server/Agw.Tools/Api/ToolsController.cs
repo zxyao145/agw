@@ -16,6 +16,15 @@ public class ToolsController : ControllerBase
         _toolRegistry = toolRegistry;
     }
 
+    [HttpGet("catalog")]
+    [ProducesApiResult(typeof(ToolCatalogEntry[]))]
+    public IActionResult Catalog() => ApiResult.Ok(_toolRegistry.GetCatalog());
+
+    [HttpGet("detail")]
+    [ProducesApiResult(typeof(ToolCatalogEntry))]
+    public IActionResult Detail([FromQuery] string name) =>
+        ApiResult.Ok(_toolRegistry.GetDetail(name) ?? throw new AgwException(ErrorCodes.ResourceNotFound));
+
     /// <summary>
     /// Gets all available tools.
     /// </summary>

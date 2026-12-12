@@ -20,6 +20,7 @@ using Agw.Agents.Execution.Agents.Turns;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Diagnostics;
+using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
@@ -67,6 +68,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
     private readonly DurableSegmentScheduler? _scheduler;
     private readonly AgentflowCheckpointStore? _checkpointStore;
     private readonly DurableExecutionChangeMonitor? _notifications;
+    private readonly QuestionDispatcher? _questions;
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _localTurns = new();
 
     public DurableExecutionCoordinator(
@@ -79,7 +81,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         ILogger<DurableExecutionCoordinator> logger,
         DurableSegmentScheduler? scheduler = null,
         AgentflowCheckpointStore? checkpointStore = null,
-        DurableExecutionChangeMonitor? notifications = null
+        DurableExecutionChangeMonitor? notifications = null,
+        QuestionDispatcher? questions = null
     )
     {
         _scopeFactory = scopeFactory;
@@ -91,6 +94,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         _scheduler = scheduler;
         _checkpointStore = checkpointStore;
         _notifications = notifications;
+        _questions = questions;
         _options = options.Value.Distributed;
         _steerMaxPending = options.Value.Steer.MaxPendingPerTurn;
         _streamPollingInterval = TimeSpan.FromMilliseconds(_options.EventStream.ReadPollingMilliseconds);
@@ -372,7 +376,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
     /// 由 Store 在短时控制锁内校验并原子提交回答，不等待运行中的分段。
     /// The store validates and atomically commits the answer under a short control lock without waiting for a running segment.
     /// </summary>
-    public async Task SubmitHumanResponseAsync(
+    public async Task<bool> SubmitHumanResponseAsync(
         SubmitDurableHumanResponseRequest request,
         string userId,
         CancellationToken cancellationToken
@@ -388,16 +392,83 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             throw new AgwException(ErrorCodes.InvalidParam, "interactionId is too long.");
         }
 
-        await _leases
+        IReadOnlyList<QuestionDelivery> deliveries = [];
+        IReadOnlyList<TurnBroadcastEntry> committed = [];
+        var accepted = await _leases
             .RunLockedAsync(
                 request.TurnId,
-                (services, token) =>
-                    services
-                        .GetRequiredService<DurableExecutionStore>()
-                        .SubmitHumanResponseAsync(request, userId, token),
+                async (services, token) =>
+                {
+                    var store = services.GetRequiredService<DurableExecutionStore>();
+                    var before = await store.GetAuthorizedAsync(request.TurnId, userId, token);
+                    var after = await store.SubmitHumanResponseAsync(request, userId, token);
+                    if (before.Responses.Any(r => r.InteractionId == request.Response.InteractionId))
+                        return false;
+                    var pending = before.PendingInteractionDetails.Single(p =>
+                        p.Request.InteractionId == request.Response.InteractionId
+                    );
+                    if (request.Response is UserInputResponse input && QuestionDelivery.Supports(pending.Request))
+                    {
+                        deliveries = pending.Deliveries;
+                        var message = InteractionMessageMapper.Resolved(
+                            request.TurnId,
+                            input,
+                            after.Manifest.StreamingScopeId
+                        );
+                        committed = await DurableExecutionEvents.AppendAsync(
+                            services.GetRequiredService<IAgentsDbContext>(),
+                            services.GetRequiredService<IDurableExecutionEventSequence>(),
+                            request.TurnId,
+                            0,
+                            after.SegmentIndex,
+                            [PendingExecutionEvent.Create(message)],
+                            false,
+                            token
+                        );
+                    }
+                    return true;
+                },
                 cancellationToken
             )
             .ConfigureAwait(false);
+        if (request.Response is UserInputResponse answer && committed.Count > 0)
+        {
+            _questions?.Close(userId, deliveries, answer.Cancelled);
+            await PublishAsync(request.TurnId, userId, committed);
+        }
+        return accepted;
+    }
+
+    private void DispatchQuestions(Guid turnId, string userId, IReadOnlyList<TurnBroadcastEntry> entries)
+    {
+        if (_questions == null)
+            return;
+        foreach (var entry in entries)
+        {
+            if (QuestionDelivery.ReadRequest(entry.Message) is not { } input)
+                continue;
+            _ = _questions.DispatchAsync(
+                turnId,
+                userId,
+                input,
+                (delivery, token) =>
+                    _leases.RunLockedAsync(
+                        turnId,
+                        (services, ct) =>
+                            services
+                                .GetRequiredService<DurableExecutionStore>()
+                                .CheckOrRecordDeliveryAsync(turnId, userId, input.InteractionId, delivery, ct),
+                        token
+                    )
+            );
+        }
+    }
+
+    private void CloseUnansweredQuestions(DurableExecutionSnapshot snapshot)
+    {
+        var answered = snapshot.Responses.Select(r => r.InteractionId).ToHashSet(StringComparer.Ordinal);
+        foreach (var item in snapshot.PendingInteractionDetails.Where(p => !answered.Contains(p.Request.InteractionId)))
+            _questions?.Close(snapshot.Manifest.UserId, item.Deliveries, true);
     }
 
     public async Task<DurableExecutionStatusResponse> GetStatusAsync(
@@ -445,6 +516,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 {
                     var store = services.GetRequiredService<DurableExecutionStore>();
                     var current = await store.GetAuthorizedAsync(turnId, userId, token).ConfigureAwait(false);
+                    snapshot = current;
                     if (
                         current.Status
                         is DurableExecutionStatus.WaitingForHuman
@@ -497,6 +569,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             .ConfigureAwait(false);
         if (!interrupted)
             return false;
+        CloseUnansweredQuestions(snapshot);
         foreach (var entry in returnedSteers)
             SteerMetrics.RecordDurableTerminal(entry, SteerTerminalOutcome.Returned);
         ExecutionActivities.RecordFinished(trace);
@@ -913,7 +986,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             _eventLog,
             _options.EventStream,
             _timeProvider,
-            ownershipLost
+            ownershipLost,
+            entries => DispatchQuestions(input.TurnId, manifest.UserId, entries)
         );
         var turn = new TurnRecord(_scopeFactory, input.TurnId, GetInputMessageId(manifest), guard);
         var scope = ExecutionScope.Create(
@@ -1335,18 +1409,16 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             );
         }
 
+        DurableExecutionSnapshot? closing = null;
         var (committed, trace, committedReturnedSteers, continuation) = await guard
             .RunAsync(
                 async (services, token) =>
                 {
                     var store = services.GetRequiredService<DurableExecutionStore>();
+                    if (terminalStatus != null)
+                        closing = await store.GetAsync(result.TurnId, token);
                     if (result.Status == DurableExecutionSegmentStatus.Failed)
-                        await AbandonWaitingRepliesAsync(
-                                services,
-                                await store.GetAsync(result.TurnId, token).ConfigureAwait(false),
-                                token
-                            )
-                            .ConfigureAwait(false);
+                        await AbandonWaitingRepliesAsync(services, closing!, token).ConfigureAwait(false);
                     var pendingDetails =
                         result.Status == DurableExecutionSegmentStatus.WaitingForHuman
                             ? (
@@ -1433,6 +1505,9 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         foreach (var entry in committedReturnedSteers)
             SteerMetrics.RecordDurableTerminal(entry, SteerTerminalOutcome.Returned);
         ExecutionActivities.RecordFinished(trace);
+        if (closing != null)
+            CloseUnansweredQuestions(closing);
+        DispatchQuestions(lease.TurnId, snapshot.Manifest.UserId, committed);
         await PublishAsync(lease.TurnId, snapshot.Manifest.UserId, committed).ConfigureAwait(false);
         return continuation;
     }

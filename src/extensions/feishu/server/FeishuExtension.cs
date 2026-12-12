@@ -21,6 +21,7 @@ public sealed class FeishuExtension : IServerExtension
         registration.RegisterJsonContext(FeishuApiJsonContext.Default);
 
         registration.RegisterDbContext<FeishuDbContext, FeishuMigrationsMarker>();
+        registration.RegisterQuestionChannel<FeishuQuestionChannel>(new(FeishuChannel.Id, "Feishu"));
         registration.RegisterNotificationChannel<FeishuNotificationChannel>(
             new ExtensionNotificationChannelDescriptor { Id = FeishuChannel.Id, Name = "Feishu" }
         );
