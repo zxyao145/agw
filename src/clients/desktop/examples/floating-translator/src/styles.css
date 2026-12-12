@@ -11,6 +11,23 @@
   }
 }
 
+[data-floating-popup="true"] > header {
+  position: relative;
+  user-select: none;
+}
+
+[data-floating-popup="true"] > header::before {
+  position: absolute;
+  inset: 6px 6px 0;
+  content: "";
+  -webkit-app-region: drag;
+}
+
+[data-floating-popup="true"] > header > :is(div, button) {
+  position: relative;
+  -webkit-app-region: no-drag;
+}
+
 [data-slot="combobox-list"] {
   max-height: min(16rem, calc(var(--available-height) - 2.25rem));
 }

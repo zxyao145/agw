@@ -1841,7 +1841,7 @@ export class ExtensionHost {
       kind: "floatingPopup",
       viewId: extensionViewId(owner.extensionId, view.id),
       entry: view.entry,
-      params: {},
+      params: { floatingPopup: true },
       instanceKey,
       floatingButtonId: event.buttonId,
     });

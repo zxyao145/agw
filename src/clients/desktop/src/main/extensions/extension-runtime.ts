@@ -669,6 +669,7 @@ export class ExtensionRuntime {
         title: view.title,
         width: button.popup.width,
         height: button.popup.height,
+        resizable: button.popup.resizable,
       });
     } else {
       this.views.create(request);

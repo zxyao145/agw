@@ -108,6 +108,7 @@ async function run(): Promise<void> {
     return JSON.parse(response.value) as { x: number; y: number };
   };
   const focusInput = async (target: BrowserWindow, contents = target.webContents) => {
+    app.focus({ steal: true });
     target.moveTop();
     target.focus();
     contents.focus();
@@ -140,8 +141,7 @@ async function run(): Promise<void> {
     try {
       await overlap.loadURL("data:text/html,<title>Overlapping test window</title>");
       overlap.show();
-      overlap.moveTop();
-      await until(() => overlap.isFocused(), "the overlapping window to receive focus");
+      await focusInput(overlap);
       assert.deepEqual(overlap.getBounds(), button.getBounds());
       await clickButton(button);
       await until(() => existsSync(clickFile), "the primary command to write through the SDK");
@@ -243,6 +243,89 @@ async function run(): Promise<void> {
     assert.equal(window.isVisible(), false);
 
     const contents = frame.view.webContents;
+    await focusInput(popup, contents);
+    const dragPopup = async (
+      x: number,
+      y: number,
+      dx: number,
+      dy: number,
+      expected: Electron.Rectangle,
+    ) => {
+      await input("move", x, y);
+      await delay(75);
+      await input("down", x, y);
+      try {
+        await input("drag", x + dx / 2, y + dy / 2);
+        await delay(50);
+        await input("drag", x + dx, y + dy);
+        await until(
+          () => {
+            const bounds = popup.getBounds();
+            return (
+              Math.abs(bounds.x - expected.x) <= 1 &&
+              Math.abs(bounds.y - expected.y) <= 1 &&
+              Math.abs(bounds.width - expected.width) <= 1 &&
+              Math.abs(bounds.height - expected.height) <= 1
+            );
+          },
+          `popup bounds ${JSON.stringify(expected)} after dragging from (${x}, ${y})`,
+        );
+      } finally {
+        await input("up", x + dx, y + dy);
+      }
+    };
+    const initialPopup = popup.getBounds();
+    await dragPopup(initialPopup.x + initialPopup.width - 60, initialPopup.y + 24, -80, -80, {
+      ...initialPopup,
+      x: initialPopup.x - 80,
+      y: initialPopup.y - 80,
+    });
+
+    for (const [horizontal, vertical] of [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ]) {
+      const { x, y, width, height } = popup.getBounds();
+      const resizeX = x + (horizontal < 0 ? -1 : horizontal > 0 ? width + 1 : width / 2);
+      const resizeY = y + (vertical < 0 ? -1 : vertical > 0 ? height + 1 : height / 2);
+      await dragPopup(resizeX, resizeY, horizontal * 18, vertical * 16, {
+        x: x + Math.min(0, horizontal) * 18,
+        y: y + Math.min(0, vertical) * 16,
+        width: width + Math.abs(horizontal) * 18,
+        height: height + Math.abs(vertical) * 16,
+      });
+    }
+
+    const grownPopup = popup.getBounds();
+    const [minWidth, minHeight] = popup.getMinimumSize();
+    await dragPopup(
+      grownPopup.x + grownPopup.width + 1,
+      grownPopup.y + grownPopup.height + 1,
+      minWidth - grownPopup.width - 32,
+      minHeight - grownPopup.height - 32,
+      { ...grownPopup, width: minWidth, height: minHeight },
+    );
+
+    const adjustedPopup = popup.getBounds();
+    assert.deepEqual(frame.view.getBounds(), {
+      x: 0,
+      y: 0,
+      width: adjustedPopup.width,
+      height: adjustedPopup.height,
+    });
+    const buttonMove = once(translator, "move");
+    const buttonPosition = translator.getBounds();
+    translator.setPosition(buttonPosition.x - 16, buttonPosition.y - 16);
+    await buttonMove;
+    hooks.extensionRuntime().views.focus(frame.frameId);
+    assert.deepEqual(popup.getBounds(), adjustedPopup);
+
     const openLanguages = async () => {
       await focusInput(popup, contents);
       const center = await contents.executeJavaScript(`(() => {
@@ -319,11 +402,15 @@ async function run(): Promise<void> {
     assert.equal(reopenedBounds.height, before.height);
     assert.ok(Math.abs(reopenedBounds.x - before.x - (movedAnchor.x - anchor.x)) <= 1);
     assert.ok(Math.abs(reopenedBounds.y - before.y - (movedAnchor.y - anchor.y)) <= 1);
-    await clickButton(translator);
+    const closeButton = await reopened.view.webContents.executeJavaScript(`(() => {
+      const { x, y, width, height } = document.querySelector('header > button').getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    })()`);
+    await click(reopenedBounds.x + closeButton.x, reopenedBounds.y + closeButton.y);
     await waitExpanded(false);
     assert.equal(window.isVisible(), false);
     console.log(
-      "PASS translator icon toggles, follows a native drag, and supports language search and keyboard selection",
+      "PASS translator popup follows its button, moves from the header, resizes on all sides and corners, and keeps its controls usable",
     );
   } finally {
     await input("move", cursor.x, cursor.y);

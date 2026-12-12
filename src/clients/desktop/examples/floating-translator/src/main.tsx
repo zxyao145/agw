@@ -25,7 +25,7 @@ const languages = [
   { title: "俄语", keywords: ["ru", "Russian", "俄罗斯"] },
 ].map((language) => ({ ...language, value: language.title }));
 
-function Translator({ api }: { api: ExtensionApi }) {
+function Translator({ api, floatingPopup }: { api: ExtensionApi; floatingPopup: boolean }) {
   const serverId = useServerProfileId(api);
   const [savedPreferences, setSavedPreferences] = useState<{
     serverId: string;
@@ -119,7 +119,8 @@ function Translator({ api }: { api: ExtensionApi }) {
 
   return (
     <main
-      className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground"
+      className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border border-border bg-popover text-popover-foreground data-[floating-popup=false]:rounded-xl"
+      data-floating-popup={floatingPopup}
       aria-label="悬浮翻译"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
@@ -259,9 +260,11 @@ const root = createRoot(container);
 let theme: Disposable | undefined;
 
 defineView({
-  onLoad(api) {
+  onLoad(api, params) {
     theme = api.theme.apply();
-    root.render(<Translator api={api} />);
+    const floatingPopup =
+      (params as { floatingPopup?: boolean } | undefined)?.floatingPopup === true;
+    root.render(<Translator api={api} floatingPopup={floatingPopup} />);
   },
   onUnload() {
     root.unmount();

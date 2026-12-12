@@ -37,10 +37,12 @@ const buttonBase = buttonAction.omit({ command: true }).extend({
   revealDesktop: z.boolean().default(false),
 });
 const BUTTON_VIEW_PADDING = 16;
+export const FLOATING_POPUP_MIN_SIZE = { width: 280, height: 220 };
 const popupOptions = z.strictObject({
   view: buttonAction.shape.command,
-  width: z.number().int().min(280).max(720).default(440),
-  height: z.number().int().min(220).max(720).default(320),
+  width: z.number().int().min(FLOATING_POPUP_MIN_SIZE.width).max(720).default(440),
+  height: z.number().int().min(FLOATING_POPUP_MIN_SIZE.height).max(720).default(320),
+  resizable: z.boolean().default(false),
 });
 const buttonOptions = z.union([
   buttonBase.extend({ command: buttonAction.shape.command }),
