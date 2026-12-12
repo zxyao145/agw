@@ -43,8 +43,6 @@ export type {
   ExtensionWatchRequest,
   InstalledExtension,
   SaveExtensionSdkTypesResult,
-  ThemeStyleRequest,
-  ThemeStyleText,
   UninstallExtensionOptions,
 } from "./extension";
 export type {

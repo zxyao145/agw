@@ -1,4 +1,10 @@
-import type { BaseWindow, MenuItemConstructorOptions } from "electron";
+import type {
+  BaseWindow,
+  BrowserWindow,
+  Input,
+  MenuItemConstructorOptions,
+  WebContents,
+} from "electron";
 
 import type { WorkspaceCommand } from "../shared/contracts";
 
@@ -47,4 +53,34 @@ export function workspaceMenuAction<FocusedWindow extends { id: number }, Conten
     return { kind: "workspace", contents: mainWindow.webContents, command } as const;
   }
   return command === "closeTab" ? ({ kind: "closeWindow", window: focusedWindow } as const) : null;
+}
+
+export function isWorkspaceCloseShortcut(
+  input: Pick<Input, "type" | "key" | "meta" | "control" | "shift" | "alt" | "isComposing">,
+  platform: NodeJS.Platform,
+): boolean {
+  const mod = platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+  return (
+    input.type === "keyDown" &&
+    input.key.toLowerCase() === "w" &&
+    mod &&
+    !input.shift &&
+    !input.alt &&
+    !input.isComposing
+  );
+}
+
+export function sendWorkspaceCommand(contents: WebContents, command: WorkspaceCommand): void {
+  if (!contents.isDestroyed()) contents.send("agw:workspace-command", command);
+}
+
+export function installWorkspaceCloseShortcut(contents: WebContents, window: BrowserWindow): void {
+  // 嵌入视图的关闭快捷键交给工作区。Route the embedded view's close shortcut to the workbench.
+  contents.on("before-input-event", (event, input) => {
+    if (!isWorkspaceCloseShortcut(input, process.platform)) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat && !window.isDestroyed()) {
+      sendWorkspaceCommand(window.webContents, "closeTab");
+    }
+  });
 }

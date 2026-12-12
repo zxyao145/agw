@@ -44,8 +44,11 @@ export function SourceView({
     isDiffView: false,
   });
   // Source 显示了这个文件：宿主创建文档或刷新。Source shows this file: the host creates the document or refreshes it.
+  const active = editable?.active !== false;
   const show = React.useEffectEvent(() => editable?.show());
-  React.useEffect(() => show(), [filePath]);
+  React.useEffect(() => {
+    if (active) show();
+  }, [active, filePath]);
 
   if (editable === undefined) {
     return (
@@ -60,15 +63,18 @@ export function SourceView({
   }
   const { document } = editable;
   if (document === null) return <SourceStatus text={`Loading ${baseName(filePath)}…`} />;
+  // 标签页隐藏时释放 Monaco 编辑器的输入焦点。Release the Monaco editor's input focus while its tab is hidden.
   return (
-    <EditableSourceView
-      document={document}
-      filePath={filePath}
-      autoFocus={editable.autoFocus}
-      wordWrap={wordWrap}
-      onFormatChange={onFormatChange}
-      zones={zones}
-    />
+    <React.Activity mode={active ? "visible" : "hidden"}>
+      <EditableSourceView
+        document={document}
+        filePath={filePath}
+        autoFocus={editable.autoFocus}
+        wordWrap={wordWrap}
+        onFormatChange={onFormatChange}
+        zones={zones}
+      />
+    </React.Activity>
   );
 }
 

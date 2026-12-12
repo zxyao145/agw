@@ -36,6 +36,7 @@ function sideLabel(side: CodeDiffSide): string {
  */
 export default function CodeDiffViewerImpl({ filePath, original, modified }: CodeDiffViewerProps) {
   const hostRef = React.useRef<HTMLDivElement>(null);
+  const viewState = React.useRef<monaco.editor.IDiffEditorViewState | null>(null);
   const [parts, setParts] = React.useState<DiffParts | null>(null);
   const [originalWidth, setOriginalWidth] = React.useState<number | null>(null);
 
@@ -51,6 +52,7 @@ export default function CodeDiffViewerImpl({ filePath, original, modified }: Cod
       modifiedAriaLabel: modified.label,
     });
     editor.setModel({ original: originalModel, modified: modifiedModel });
+    if (viewState.current) editor.restoreViewState(viewState.current);
     const originalEditor = editor.getOriginalEditor();
     const created: DiffParts = {
       editor,
@@ -64,12 +66,14 @@ export default function CodeDiffViewerImpl({ filePath, original, modified }: Cod
     setOriginalWidth(originalEditor.getLayoutInfo().width);
     setParts(created);
     return () => {
+      viewState.current = editor.saveViewState();
       layout.dispose();
       disposeEditorSide(created.original);
       disposeEditorSide(created.modified);
       editor.dispose();
       originalModel.dispose();
       modifiedModel.dispose();
+      setParts(null);
     };
     // 只在挂载时创建；之后的文字与标签由下面的 effect 同步。Created on mount only; later text and labels sync below.
   }, []);

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 export const mainBuildOptions = {
   entryPoints: {
     "main/index": "src/main/index.ts",
+    "extension-host/index": "src/extension-host/index.ts",
     "preload/index": "src/preload/index.ts",
     "preload/extension": "src/preload/extension.ts",
     "preload/confirmation": "src/preload/confirmation.ts",

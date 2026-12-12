@@ -23,9 +23,10 @@ export function getExtensionRuntime(): ExtensionRuntime {
     app: { version: "", platform: "darwin", architecture: "" },
     notify: (extensionName, notification) => {
       const message = `${extensionName}: ${notification.message}`;
-      if (notification.type === "error") toast.error(message);
-      else if (notification.type === "success") toast.success(message);
-      else toast(message);
+      const options = { id: `extension:${extensionName}` };
+      if (notification.type === "error") toast.error(message, options);
+      else if (notification.type === "success") toast.success(message, options);
+      else toast(message, options);
     },
   });
   const tracker = new HostOverlayTracker(document, (frameIds, buttonObscured) =>

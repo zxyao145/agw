@@ -6,11 +6,13 @@ import test from "node:test";
 
 import { createScratchDirectory } from "../scratch-directory.test-helper";
 import {
+  MAX_EXTENSION_MANIFEST_BYTES,
   MAX_ICON_BYTES,
   mergeExtensionCatalogs,
   scanExtensionDirectory,
   toInstalledExtension,
 } from "./extension-catalog";
+import { MAX_THEME_JSON_FILE_BYTES } from "./extension-theme-file";
 import { TEST_ICON_SVG, testManifest, writeTestExtension } from "./extension-fixture.test-helper";
 
 const APP_VERSION = "0.5.0";
@@ -157,6 +159,24 @@ test("a manifest that is not valid JSON has a null manifest", async () => {
   }
 });
 
+test("a manifest larger than 64 KiB is rejected by the catalog", async () => {
+  const scratch = await createScratchDirectory("catalog");
+  try {
+    const manifest = `${JSON.stringify(testManifest(EXTENSION_ID))}${" ".repeat(MAX_EXTENSION_MANIFEST_BYTES)}`;
+    await writeTestExtension(join(scratch.path, EXTENSION_ID), manifest);
+    const [entry] = await scanExtensionDirectory(scratch.path, APP_VERSION, "user");
+
+    assert.equal(entry.validation, "invalid");
+    assert.deepEqual(
+      entry.errors.map((error) => [error.code, error.path]),
+      [["MANIFEST_TOO_LARGE", null]],
+    );
+    assert.match(entry.errors[0].message, /64 KiB/u);
+  } finally {
+    await scratch.dispose();
+  }
+});
+
 test("missing package files and missing manifests are errors", async () => {
   const scratch = await createScratchDirectory("catalog");
   try {
@@ -220,6 +240,39 @@ test("icons larger than 256 KB are errors", async () => {
         ["ICON_TOO_LARGE", "icon"],
         ["ICON_TOO_LARGE", "contributes.ribbon[0].icon"],
       ],
+    );
+  } finally {
+    await scratch.dispose();
+  }
+});
+
+test("the catalog rejects a package whose icons exceed the combined byte limit", async () => {
+  const scratch = await createScratchDirectory("catalog");
+  try {
+    const icons = ["first.svg", "second.svg", "third.svg"];
+    const icon = TEST_ICON_SVG.padEnd(MAX_ICON_BYTES, " ");
+    await writeTestExtension(
+      join(scratch.path, EXTENSION_ID),
+      testManifest(EXTENSION_ID, {
+        icon: icons[0],
+        contributes: {
+          mainViews: icons.slice(1).map((path, index) => ({
+            id: `view-${index}`,
+            title: path,
+            icon: path,
+            entry: "index.html",
+          })),
+        },
+      }),
+      Object.fromEntries(icons.map((path) => [path, icon])),
+    );
+
+    const [entry] = await scanExtensionDirectory(scratch.path, APP_VERSION, "user");
+    assert.equal(entry.validation, "invalid");
+    assert.deepEqual(entry.icons, {});
+    assert.deepEqual(
+      entry.errors.map((error) => error.code),
+      ["EXTENSION_ICON_SIZE_LIMIT_EXCEEDED"],
     );
   } finally {
     await scratch.dispose();
@@ -322,44 +375,68 @@ const CSS_THEME_MANIFEST = {
   contributes: { themes: [{ id: "paper", title: "Paper", path: "themes/paper.css" }] },
 };
 
-test("CSS themes carry only a descriptor of the processed style", async () => {
-  const scratch = await createScratchDirectory("catalog");
-  try {
-    const css = ":root.dark { --background: #24211d; }";
-    await writeTestExtension(join(scratch.path, EXTENSION_ID), CSS_THEME_MANIFEST, {
-      "themes/paper.css": '@import "parts/base.css";',
-      "themes/parts/base.css": css,
-    });
-    const [entry] = await scanExtensionDirectory(scratch.path, APP_VERSION, "user");
-    assert.deepEqual(entry.errors, []);
-    assert.deepEqual(entry.themes, [
-      {
-        format: "css",
-        id: "paper",
-        title: "Paper",
-        styleId: createHash("sha256").update(css).digest("hex"),
-        byteLength: Buffer.byteLength(css),
-      },
-    ]);
-  } finally {
-    await scratch.dispose();
-  }
-});
-
-test("a CSS theme that fails its checks makes the extension invalid with the theme path", async () => {
+test("legacy CSS theme contributions stay visible in the manifest and are not loaded as themes", async () => {
   const scratch = await createScratchDirectory("catalog");
   try {
     await writeTestExtension(join(scratch.path, EXTENSION_ID), CSS_THEME_MANIFEST, {
       "themes/paper.css": ".hero { background: url(https://example.com/hero.png); }",
     });
     const [entry] = await scanExtensionDirectory(scratch.path, APP_VERSION, "user");
+    assert.deepEqual(entry.errors, []);
+    assert.equal(entry.validation, "valid");
+    assert.deepEqual(entry.themes, []);
+    assert.deepEqual(entry.manifest?.contributes?.themes, CSS_THEME_MANIFEST.contributes.themes);
+  } finally {
+    await scratch.dispose();
+  }
+});
+
+test("a JSON theme file larger than 64 KiB is rejected with its contribution path", async () => {
+  const scratch = await createScratchDirectory("catalog");
+  try {
+    const largeTheme = `${JSON.stringify({ light: { "--background": "#ffffff" } })}${" ".repeat(MAX_THEME_JSON_FILE_BYTES)}`;
+    await writeTestExtension(join(scratch.path, EXTENSION_ID), THEME_MANIFEST, {
+      "themes/night.json": largeTheme,
+      "themes/day.json": JSON.stringify({ light: { "--background": "#ffffff" } }),
+    });
+    const [entry] = await scanExtensionDirectory(scratch.path, APP_VERSION, "user");
+
+    assert.equal(entry.validation, "invalid");
+    assert.deepEqual(
+      entry.errors.map((error) => [error.code, error.path]),
+      [["THEME_SIZE_LIMIT_EXCEEDED", "contributes.themes[0].path"]],
+    );
+    assert.match(entry.errors[0].message, /64 KiB/u);
+  } finally {
+    await scratch.dispose();
+  }
+});
+
+test("the catalog rejects a package whose JSON themes exceed the combined byte limit", async () => {
+  const scratch = await createScratchDirectory("catalog");
+  try {
+    const themes = Array.from({ length: 5 }, (_, index) => ({
+      id: `theme-${index}`,
+      title: `Theme ${index}`,
+      path: `theme-${index}.json`,
+    }));
+    const theme = JSON.stringify({ light: { "--background": "#ffffff" } }).padEnd(
+      MAX_THEME_JSON_FILE_BYTES,
+      " ",
+    );
+    await writeTestExtension(
+      join(scratch.path, EXTENSION_ID),
+      { ...THEME_MANIFEST, contributes: { themes } },
+      Object.fromEntries(themes.map(({ path }) => [path, theme])),
+    );
+
+    const [entry] = await scanExtensionDirectory(scratch.path, APP_VERSION, "user");
     assert.equal(entry.validation, "invalid");
     assert.deepEqual(entry.themes, []);
     assert.deepEqual(
-      entry.errors.map((error) => [error.code, error.path]),
-      [["THEME_RESOURCE_INVALID", "contributes.themes[0].path"]],
+      entry.errors.map((error) => error.code),
+      ["EXTENSION_THEME_SIZE_LIMIT_EXCEEDED"],
     );
-    assert.match(entry.errors[0].message, /^themes\/paper\.css:1:9: /u);
   } finally {
     await scratch.dispose();
   }

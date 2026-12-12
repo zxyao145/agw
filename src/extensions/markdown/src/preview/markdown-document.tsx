@@ -103,10 +103,10 @@ function MarkdownDocumentLayout({
   useLayoutEffect(() => {
     if (documentColumn) headingElementsById.current = indexRenderedHeadings(documentColumn);
   }, [documentColumn, headings]);
-  const { active, pin } = useActiveHeading({
+  const { listRef, pin } = useActiveHeading({
     scroller: window,
     documentColumn,
-    headingElements: () => headings.map(({ id }) => headingElementsById.current.get(id) ?? null),
+    headingElement: (index) => headingElementsById.current.get(headings[index]!.id) ?? null,
     headings,
   });
 
@@ -129,7 +129,7 @@ function MarkdownDocumentLayout({
         {element}
       </article>
       {headings.length > 0 ? (
-        <OutlinePanel headings={headings} active={active} onSelect={selectHeading} />
+        <OutlinePanel headings={headings} listRef={listRef} onSelect={selectHeading} />
       ) : null}
     </div>
   );

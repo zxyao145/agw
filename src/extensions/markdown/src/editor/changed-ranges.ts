@@ -6,6 +6,7 @@ import {
   AttrStep,
   RemoveMarkStep,
   RemoveNodeMarkStep,
+  ReplaceStep,
   type Step,
 } from "@tiptap/pm/transform";
 
@@ -16,6 +17,23 @@ import {
 // ranges come from the steps themselves.
 
 export type Range = { readonly from: number; readonly to: number };
+
+/** 每一步只编辑单个文本块中的文字，可排除一种块。Each step edits text in one textblock, optionally excluding a type. */
+export function editsTextOutside(tr: Transaction, excludedType?: string): boolean {
+  return tr.steps.every((step, index) => {
+    if (!(step instanceof ReplaceStep)) return false;
+    const from = tr.docs[index]!.resolve(step.from);
+    const { content, openStart, openEnd } = step.slice;
+    return (
+      from.parent.isTextblock &&
+      from.parent.type.name !== excludedType &&
+      step.to <= from.end() &&
+      openStart === 0 &&
+      openEnd === 0 &&
+      (content.childCount === 0 || (content.childCount === 1 && content.firstChild!.isText))
+    );
+  });
+}
 
 /** 步骤在它执行之后的文档中改动的范围。The ranges a step changed, in the document after the step. */
 function stepRanges(step: Step, index: number, tr: Transaction): Range[] {

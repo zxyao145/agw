@@ -13,6 +13,7 @@ import {
 import { createExtensionProtocolHandler, type ExtensionProtocolState } from "./extension-protocol";
 
 export type ExtensionSessionHooks = {
+  admitRequest(extensionId: string): boolean;
   sdkDirectory: string;
   protocolState(extensionId: string, releaseHash: string | null): ExtensionProtocolState | null;
   grantedPermissions(extensionId: string, webContentsId?: number): readonly ExtensionPermission[];
@@ -60,6 +61,7 @@ export class ExtensionSessionFactory {
           redirect: "manual",
           credentials: "omit",
         });
+        if (typeof body === "function") request.chunkedEncoding = true;
         for (const [name, value] of Object.entries(headers ?? {})) request.setHeader(name, value);
         const abort = () => request.abort();
         signal.addEventListener("abort", abort, { once: true });
@@ -86,8 +88,23 @@ export class ExtensionSessionFactory {
           else reject(error);
         });
         request.on("abort", () => reject(new Error("The request was aborted.")));
-        if (body !== undefined) request.write(typeof body === "string" ? body : Buffer.from(body));
-        request.end();
+        const write = async () => {
+          if (typeof body === "function") {
+            for await (const chunk of body()) {
+              signal.throwIfAborted();
+              await new Promise<void>((done) =>
+                request.write(Buffer.from(chunk), undefined, () => done()),
+              );
+            }
+          } else if (body !== undefined) {
+            request.write(typeof body === "string" ? body : Buffer.from(body));
+          }
+          request.end();
+        };
+        void write().catch((error: unknown) => {
+          abort();
+          reject(error);
+        });
       });
   }
 
@@ -125,6 +142,10 @@ export class ExtensionSessionFactory {
     );
 
     extensionSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
+      if (details.url.length > 8192 || !hooks.admitRequest(extensionId)) {
+        callback({ cancel: true });
+        return;
+      }
       const webContentsId = details.webContentsId;
       if (
         isRequestAllowed(

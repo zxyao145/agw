@@ -18,7 +18,6 @@ import type {
   ServerExtensionOrigin,
   ExtensionSaveDialogOptions,
   ExtensionWatchRequest,
-  ThemeStyleRequest,
   UninstallExtensionOptions,
 } from "../../shared/contracts";
 import { isExtensionId } from "../../shared/extension-manifest";
@@ -27,7 +26,6 @@ import type { ConfirmationService } from "../confirmation/confirmation-service";
 import { canceledAnswer, hostConfirmationView } from "../confirmation/host-confirmation";
 import { toExtensionIpcResult } from "./extension-ipc-result";
 import type { ExtensionRuntime } from "./extension-runtime";
-import { decodeText, encodeText, listTextEncodings } from "./text-codec";
 
 export type ExtensionIpcOptions = {
   runtime: ExtensionRuntime;
@@ -157,7 +155,7 @@ export function registerExtensionIpc({
     return runtime.releaseResources(hostInstanceId, extensionId);
   });
   handle("agw:resume-extensions", async () => {
-    runtime.safeMode.resume();
+    runtime.resume();
     return runtimeState();
   });
   handle("agw:open-extensions-directory", () => runtime.openDirectory(runtime.packagesDirectory));
@@ -171,9 +169,8 @@ export function registerExtensionIpc({
   handle("agw:save-extension-sdk-types", () => runtime.saveSdkTypes());
   handle("agw:reload-extension", (extensionId: string) => {
     assertExtensionInstanceId(extensionId);
-    return runtime.reloadExtension(extensionId);
+    return runtime.reloadExtension();
   });
-  handle("agw:get-theme-style", (request: ThemeStyleRequest) => runtime.getThemeStyle(request));
 
   /* frame 通道 Frame channels */
   handle(
@@ -256,12 +253,12 @@ export function registerExtensionIpc({
 
   /* 文本编码通道：只供宿主页面调用，错误码与能力通道一样原样返回。Text codec channels for the host page; error codes come back like capability channels. */
   capability("agw:decode-text", (bytes: Uint8Array, encoding?: string) =>
-    decodeText(bytes, encoding),
+    runtime.decodeText(bytes, encoding),
   );
   capability("agw:encode-text", (text: string, options: EncodeTextOptions) =>
-    encodeText(text, options),
+    runtime.encodeText(text, options),
   );
-  handle("agw:list-text-encodings", () => listTextEncodings());
+  handle("agw:list-text-encodings", () => runtime.listTextEncodings());
 
   /* extension preload 通道：身份由主进程登记的 WebContents 决定。Identity comes from the registered WebContents. */
   ipcMain.on("agw-extension:hello", (event, payload: unknown) =>

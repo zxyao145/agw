@@ -7,6 +7,7 @@ import { app } from "electron";
 export type IntegrationConfig = {
   phase:
     | "first"
+    | "isolation"
     | "restart"
     | "performance"
     | "frame-visibility"

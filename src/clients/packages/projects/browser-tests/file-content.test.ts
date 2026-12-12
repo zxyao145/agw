@@ -889,6 +889,27 @@ test("FileContent_EditableSource_LoadingAndFailedDocumentsShowPanelsWithoutEdito
   done();
 });
 
+test("FileContent_MoreMenu_SourceFinishesLoading_KeepsMenuOpen", async (t) => {
+  const { page, done } = await open(t, {
+    selectedFile: "README.md",
+    viewers: VIEWERS,
+    handlers: ["onSetDefaultFileViewer"],
+    editable: { ...CLEAN, status: "loading", saveStatus: null, encodingLabel: null },
+  });
+  await selectTab(page, "source");
+  await page.getByText("Loading README.md…").waitFor();
+  const menu = await openMoreMenu(page);
+
+  await setDocument(page, CLEAN);
+  await page.locator(STATUS_BAR).waitFor();
+  assert.equal(await menu.isVisible(), true);
+  assert.equal(await menu.evaluate((element) => element.contains(document.activeElement)), true);
+
+  await menu.getByRole("menuitem", { name: "Open with Source by default for *.md" }).click();
+  assert.deepEqual((await calls(page)).at(-1), ["onSetDefaultFileViewer", "source"]);
+  done();
+});
+
 test("FileContent_EditableSource_ChangedOnDiskReloadsThroughTheDocument", async (t) => {
   const { page, done } = await open(t, {
     selectedFile: "src/app.ts",

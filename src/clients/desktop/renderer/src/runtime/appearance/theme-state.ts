@@ -1,16 +1,12 @@
 import type { ThemeInfo } from "@agw/extension-sdk";
-import type { ThemeStyleText } from "@desktop/shared/contracts";
 import { THEME_TOKEN_NAMES } from "@desktop/shared/theme-tokens";
 
 /**
- * 发布给 extension 的主题：公共变量的计算值、页面背景色，以及 CSS 主题的样式文本（JSON 主题与 Default 为 null）。
- * The theme published to extensions: the computed public variables, the page background, and the CSS theme style
- * text (null for JSON themes and Default).
+ * 发布给 extension 的主题：公共变量的计算值与页面背景色。The theme published to extensions: computed public variables and page background.
  */
 export type PublishedTheme = {
-  theme: Omit<ThemeInfo, "cssText">;
+  theme: ThemeInfo;
   background: string;
-  style: ThemeStyleText | null;
 };
 
 /**
@@ -21,7 +17,7 @@ export type PublishedTheme = {
 export function readTheme(
   kind: "light" | "dark",
   applied: { id: string; title: string },
-): { theme: Omit<ThemeInfo, "cssText">; background: string } {
+): { theme: ThemeInfo; background: string } {
   const style = getComputedStyle(document.documentElement);
   const tokens = Object.fromEntries(
     THEME_TOKEN_NAMES.map((name) => [name, style.getPropertyValue(name).trim()]).filter(
@@ -50,7 +46,6 @@ export function samePublishedTheme(left: PublishedTheme | null, right: Published
   return (
     left !== null &&
     left.background === right.background &&
-    left.style?.styleId === right.style?.styleId &&
     left.theme.id === right.theme.id &&
     left.theme.title === right.theme.title &&
     left.theme.kind === right.theme.kind &&

@@ -1,3 +1,5 @@
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import type { ExtensionHttpRequest, ExtensionHttpResult } from "../../shared/contracts";
 import {
   type HostPermission,
@@ -26,9 +28,11 @@ export type HttpHopRequest = {
   url: string;
   method: string;
   headers?: Record<string, string>;
-  body?: string | Uint8Array;
+  body?: string | Uint8Array | (() => AsyncIterable<Uint8Array>);
   signal: AbortSignal;
 };
+
+type StreamedRequest = Omit<ExtensionHttpRequest, "body"> & Pick<HttpHopRequest, "body">;
 
 /** 发出一次请求、不跟随重定向。Sends one request without following redirects. */
 export type ExtensionHttpTransport = (request: HttpHopRequest) => Promise<HttpHop>;
@@ -36,6 +40,8 @@ export type ExtensionHttpTransport = (request: HttpHopRequest) => Promise<HttpHo
 /** 基于 fetch 的传输（`redirect: "manual"` 返回 3xx 响应）。A fetch-based transport (`redirect: "manual"` returns the 3xx). */
 export function fetchHttpTransport(fetchImpl: typeof fetch): ExtensionHttpTransport {
   return async ({ url, method, headers, body, signal }) => {
+    if (typeof body === "function")
+      throw new TypeError("This HTTP transport requires a buffered request body.");
     const response = await fetchImpl(url, {
       method,
       headers,
@@ -91,11 +97,41 @@ export class ExtensionHttpClient {
     permissions: readonly HostPermission[],
     request: ExtensionHttpRequest,
   ): Promise<ExtensionHttpResult> {
+    return this.perform(owner, permissions, request, async (hop) => ({
+      status: hop.status,
+      headers: hop.headers,
+      body: await this.readBody(hop),
+    }));
+  }
+
+  public async transfer(
+    owner: ResourceOwner,
+    permissions: readonly HostPermission[],
+    request: StreamedRequest,
+    target: string,
+  ): Promise<Omit<ExtensionHttpResult, "body">> {
+    return this.perform(owner, permissions, request, async (hop, signal) => {
+      await pipeline(this.limitBody(hop), createWriteStream(target, { flags: "wx", mode: 0o600 }), {
+        signal,
+      });
+      return { status: hop.status, headers: hop.headers };
+    });
+  }
+
+  private async perform<T>(
+    owner: ResourceOwner,
+    permissions: readonly HostPermission[],
+    request: StreamedRequest,
+    consume: (hop: Extract<HttpHop, { kind: "response" }>, signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     if (!matchesHostPermissionHttpUrl(permissions, request.url)) throw notPermitted(request.url);
     const controller = new AbortController();
     this.requests.add(request.requestId, owner, controller);
     try {
-      return await this.send(owner.extensionId, permissions, request, controller.signal);
+      return await consume(
+        await this.send(owner.extensionId, permissions, request, controller.signal),
+        controller.signal,
+      );
     } catch (error) {
       if (controller.signal.aborted) {
         throw new ExtensionOperationError("ABORT_ERR", "The request was aborted.");
@@ -135,9 +171,9 @@ export class ExtensionHttpClient {
   private async send(
     extensionId: string,
     permissions: readonly HostPermission[],
-    request: ExtensionHttpRequest,
+    request: StreamedRequest,
     signal: AbortSignal,
-  ): Promise<ExtensionHttpResult> {
+  ): Promise<Extract<HttpHop, { kind: "response" }>> {
     const transport = this.transportFor(extensionId);
     let url = request.url;
     let method = request.method ?? "GET";
@@ -160,29 +196,16 @@ export class ExtensionHttpClient {
         }
         continue;
       }
-      return { status: hop.status, headers: hop.headers, body: await this.readBody(hop) };
+      return hop;
     }
   }
 
   private async readBody(hop: Extract<HttpHop, { kind: "response" }>): Promise<Uint8Array> {
     const chunks: Uint8Array[] = [];
     let total = 0;
-    let tooLarge = false;
-    for await (const chunk of hop.body) {
+    for await (const chunk of this.limitBody(hop)) {
       total += chunk.byteLength;
-      if (total > this.maxResponseBytes) {
-        tooLarge = true;
-        break;
-      }
       chunks.push(chunk);
-    }
-    if (tooLarge) {
-      // 先离开循环释放读取器，再取消请求。Leave the loop to release the reader, then cancel the request.
-      hop.cancel();
-      throw new ExtensionOperationError(
-        "ERR_RESPONSE_TOO_LARGE",
-        `The response body exceeds ${this.maxResponseBytes} bytes.`,
-      );
     }
     const body = new Uint8Array(total);
     let offset = 0;
@@ -191,5 +214,25 @@ export class ExtensionHttpClient {
       offset += chunk.byteLength;
     }
     return body;
+  }
+
+  private async *limitBody(hop: Extract<HttpHop, { kind: "response" }>): AsyncIterable<Uint8Array> {
+    let total = 0;
+    let finished = false;
+    try {
+      for await (const chunk of hop.body) {
+        total += chunk.byteLength;
+        if (total > this.maxResponseBytes) {
+          throw new ExtensionOperationError(
+            "ERR_RESPONSE_TOO_LARGE",
+            `The response body exceeds ${this.maxResponseBytes} bytes.`,
+          );
+        }
+        yield chunk;
+      }
+      finished = true;
+    } finally {
+      if (!finished) hop.cancel();
+    }
   }
 }

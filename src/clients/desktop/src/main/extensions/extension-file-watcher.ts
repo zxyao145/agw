@@ -20,6 +20,7 @@ function isTemporaryFile(filename: string | null): boolean {
 /** 一个监听的状态，键都是 realpath 解析后的路径。One watch's state, keyed by resolved paths. */
 type WatchState = {
   startedAt: number;
+  generation: symbol;
   /** 按接收顺序处理监听事件。Processes watch events in arrival order. */
   events: ReadWriteLock;
   /** 已知存在的路径。Paths known to exist. */
@@ -31,6 +32,10 @@ type WatchState = {
 /** 本地文件监听，每个 extension 最多 32 个。Local file watching, at most 32 per extension. */
 export class ExtensionFileWatcher {
   private readonly watchers = new ExtensionResourceTracker<FSWatcher>((watcher) => watcher.close());
+  private readonly registrations = new Map<
+    string,
+    { owner: ResourceOwner; watchId: string; generation: symbol }
+  >();
 
   public constructor(
     private readonly emit: (event: Extract<ExtensionEvent, { type: "file-change" }>) => void,
@@ -42,7 +47,11 @@ export class ExtensionFileWatcher {
     watchId: string,
     path: string,
     recursive: boolean,
-  ): Promise<void> {
+  ): Promise<symbol> {
+    const isDirectory = (await stat(path)).isDirectory();
+    const real = await realpath(path);
+    const key = this.key(owner.extensionId, watchId);
+    if (this.watchers.get(key)) throw new Error(`Resource ${key} is already registered.`);
     if (
       this.watchers.count((item) => item.extensionId === owner.extensionId) >=
       MAX_WATCHERS_PER_EXTENSION
@@ -52,9 +61,9 @@ export class ExtensionFileWatcher {
         `An extension can watch at most ${MAX_WATCHERS_PER_EXTENSION} paths.`,
       );
     }
-    const isDirectory = (await stat(path)).isDirectory();
     const state: WatchState = {
       startedAt: Date.now(),
+      generation: Symbol(),
       events: new ReadWriteLock(),
       existing: new Set(),
       usedReplacements: new Map(),
@@ -63,10 +72,9 @@ export class ExtensionFileWatcher {
     if (isDirectory) {
       // 按 realpath 解析后的目录检查文件，与替换记录的路径一致；事件仍使用请求的路径。
       // Files are checked under the resolved directory, matching the replacement records; events keep the requested path.
-      const realDirectory = await realpath(path);
       watcher = watch(path, { recursive }, (eventType, filename) => {
         if (isTemporaryFile(filename)) return;
-        const statPath = filename ? join(realDirectory, filename) : realDirectory;
+        const statPath = filename ? join(real, filename) : real;
         const uriPath = filename ? join(path, filename) : path;
         void state.events.write(() =>
           this.translate(owner, watchId, eventType, statPath, uriPath, state),
@@ -78,7 +86,6 @@ export class ExtensionFileWatcher {
       // A single file is watched through the directory of its real path, keeping only its events: atomic writes replace
       // the file by rename, and a watch on the file itself would stay on the old inode. realpath resolves symbolic links
       // and gives the on-disk case and Unicode form that directory events use; events keep the requested URI.
-      const real = await realpath(path);
       const name = basename(real);
       state.existing.add(real);
       watcher = watch(dirname(real), (eventType, filename) => {
@@ -86,12 +93,20 @@ export class ExtensionFileWatcher {
         void state.events.write(() => this.translate(owner, watchId, eventType, real, path, state));
       });
     }
-    watcher.on("error", () => this.watchers.remove(this.key(owner.extensionId, watchId)));
-    this.watchers.add(this.key(owner.extensionId, watchId), owner, watcher);
+    const generation = state.generation;
+    this.watchers.add(key, owner, watcher);
+    this.registrations.set(key, { owner, watchId, generation });
+    watcher.on("error", () => this.remove(owner.extensionId, watchId, generation));
+    return generation;
   }
 
-  public remove(extensionId: string, watchId: string): void {
-    this.watchers.remove(this.key(extensionId, watchId));
+  public remove(extensionId: string, watchId: string, generation?: symbol): void {
+    const key = this.key(extensionId, watchId);
+    const registration = this.registrations.get(key);
+    if (!registration || (generation !== undefined && registration.generation !== generation))
+      return;
+    this.registrations.delete(key);
+    this.watchers.remove(key);
   }
 
   public count(predicate: (owner: ResourceOwner) => boolean): number {
@@ -99,19 +114,27 @@ export class ExtensionFileWatcher {
   }
 
   public releasePage(frameId: string, pageId: string): void {
-    this.watchers.releasePage(frameId, pageId);
+    this.releaseWhere((owner) => owner.frameId === frameId && owner.pageId === pageId);
   }
 
   public releaseFrame(extensionId: string, frameId: string): void {
-    this.watchers.releaseFrame(extensionId, frameId);
+    this.releaseWhere((owner) => owner.extensionId === extensionId && owner.frameId === frameId);
   }
 
   public releaseExtension(extensionId: string): void {
-    this.watchers.releaseExtension(extensionId);
+    this.releaseWhere((owner) => owner.extensionId === extensionId);
   }
 
   public releaseAll(): void {
-    this.watchers.releaseAll();
+    this.releaseWhere(() => true);
+  }
+
+  private releaseWhere(predicate: (owner: ResourceOwner) => boolean): void {
+    for (const registration of this.registrations.values()) {
+      if (predicate(registration.owner)) {
+        this.remove(registration.owner.extensionId, registration.watchId, registration.generation);
+      }
+    }
   }
 
   private key(extensionId: string, watchId: string): string {
@@ -136,14 +159,12 @@ export class ExtensionFileWatcher {
   }
 
   /**
-   * `rename` 按文件是否存在转换为 created 或 deleted，`change` 转换为 changed。macOS 上修改文件也可能报告
-   * `rename`，因此 Agw 刚替换的文件、已知存在的路径（包括被 rename 替换为新 inode 的文件）或监听开始前就存在的文件
-   * 报告为 changed。Linux 的普通路径依据事件和路径状态判断，文件时间可能早于 `Date.now()`。
+   * 如果目录监听在 macOS 先收到新文件的 `change` 事件，仍按文件创建时间报告 created。Linux 的普通路径依据
+   * 事件和已有路径判断，文件时间可能早于 `Date.now()`。
    * `statPath` 是检查是否存在的、经过 realpath 解析的路径，`uriPath` 是事件中报告的路径。
-   * `rename` becomes created or deleted by existence and `change` becomes changed. On macOS edits may also report
-   * `rename`, so a file Agw just replaced, a path known to exist (including a file replaced by a rename with a new inode)
-   * or a file that predates the watcher reports changed. On Linux, ordinary paths use the event and path state because
-   * file timestamps can lag `Date.now()`. `statPath` is the resolved path checked for existence; `uriPath` is reported.
+   * On macOS a new file may first produce a `change` event. Use its creation time to report created. On Linux
+   * ordinary paths use the event and path state because file timestamps can lag `Date.now()`.
+   * `statPath` is the resolved path checked for existence. Events report `uriPath`.
    */
   private async translate(
     owner: ResourceOwner,
@@ -160,8 +181,9 @@ export class ExtensionFileWatcher {
       const createdAt = info.birthtimeMs > 0 ? info.birthtimeMs : info.ctimeMs;
       const predatesWatch =
         (process.platform !== "linux" || info.isSymbolicLink()) && createdAt < state.startedAt;
+      const linuxChange = process.platform === "linux" && eventType === "change";
       type =
-        eventType === "change" || replaced || state.existing.has(statPath) || predatesWatch
+        linuxChange || replaced || state.existing.has(statPath) || predatesWatch
           ? "changed"
           : "created";
       state.existing.add(statPath);
@@ -170,7 +192,8 @@ export class ExtensionFileWatcher {
       type = "deleted";
       state.existing.delete(statPath);
     }
-    if (!this.watchers.get(this.key(owner.extensionId, watchId))) return;
+    const current = this.registrations.get(this.key(owner.extensionId, watchId));
+    if (current?.generation !== state.generation) return;
     this.emit({
       type: "file-change",
       extensionId: owner.extensionId,

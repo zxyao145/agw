@@ -181,7 +181,7 @@ function FileTabContent(props: FileTabPanelProps & ReturnType<typeof useFileLoca
       onSetDefaultFileViewer={
         onSetDefaultFileViewer && ((viewerId) => onSetDefaultFileViewer(name, viewerId))
       }
-      editableSource={{ ...editableSource, autoFocus: sourceAutoFocus }}
+      editableSource={{ ...editableSource, active, autoFocus: sourceAutoFocus }}
       renderSourceAccessory={() =>
         active && sourceChatContext ? (
           <SourceFloatingChatContext host={host} context={sourceChatContext} />

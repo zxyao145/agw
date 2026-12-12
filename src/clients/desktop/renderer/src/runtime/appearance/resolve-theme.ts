@@ -61,6 +61,20 @@ export function declaredThemeTitles(extensions: readonly ExtensionState[]): Map<
   );
 }
 
+/** manifest 声明的 CSS 主题名称，用于提示迁移到 JSON。CSS theme titles from manifests, used to show the JSON migration notice. */
+export function declaredCssThemeTitles(extensions: readonly ExtensionState[]): Map<string, string> {
+  return new Map(
+    extensions.flatMap(({ installed }) =>
+      (installed.manifest?.contributes?.themes ?? [])
+        .filter((theme) => theme.path.toLowerCase().endsWith(".css"))
+        .map((theme): [string, string] => [
+          extensionThemeId(installed.instanceId ?? installed.id, theme.id),
+          theme.title,
+        ]),
+    ),
+  );
+}
+
 /** JSON 主题在浅色或深色下的变量：`light`、`dark` 覆盖 `common`。A JSON theme's variables for light or dark; the side overrides `common`. */
 export function themeTokens(
   theme: JsonExtensionTheme,

@@ -12,6 +12,7 @@ export type RpcMessage =
 
 /** 浏览器 `MessagePort` 与 Node `worker_threads` 的 `MessagePort` 共有的部分。What browser and Node `MessagePort`s have in common. */
 export interface RpcPort {
+  readonly transfersSupported?: boolean;
   postMessage(message: unknown, transfer: never[]): void;
   addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
   removeEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
@@ -125,8 +126,12 @@ export class RpcEndpoint {
     return new Promise<T>((resolve, reject) => {
       const onAbort = () => {
         if (!this.pending.delete(id)) return;
-        this.post({ kind: "cancel", id });
         reject(createExtensionError("ABORT_ERR", "The operation was aborted."));
+        try {
+          this.post({ kind: "cancel", id });
+        } catch (error) {
+          this.close("ERR_CONNECTION_CLOSED", toExtensionErrorData(error).message);
+        }
       };
       this.pending.set(id, {
         resolve: (value) => {
@@ -139,12 +144,18 @@ export class RpcEndpoint {
         },
       });
       signal?.addEventListener("abort", onAbort, { once: true });
-      this.post({ kind: "request", id, method, params }, collectTransferables(params));
+      try {
+        this.post({ kind: "request", id, method, params }, params);
+      } catch (error) {
+        this.pending.delete(id);
+        signal?.removeEventListener("abort", onAbort);
+        reject(error);
+      }
     });
   }
 
   public emit(name: string, data: unknown): void {
-    if (!this.closed) this.post({ kind: "event", name, data }, collectTransferables(data));
+    if (!this.closed) this.post({ kind: "event", name, data }, data);
   }
 
   public ping(seq: number): void {
@@ -164,7 +175,8 @@ export class RpcEndpoint {
     for (const request of pending) request.reject(createExtensionError(code, message));
   }
 
-  private post(message: RpcMessage, transfer: ArrayBuffer[] = []): void {
+  private post(message: RpcMessage, payload?: unknown): void {
+    const transfer = this.port.transfersSupported === false ? [] : collectTransferables(payload);
     this.port.postMessage(message, transfer as never[]);
   }
 
@@ -198,19 +210,26 @@ export class RpcEndpoint {
   }
 
   private async handleRequest(id: number, method: string, params: unknown): Promise<void> {
+    if (this.incoming.has(id)) return;
     const controller = new AbortController();
     this.incoming.set(id, controller);
     try {
       if (!this.handlers.request)
         throw createExtensionError("ERR_UNKNOWN_METHOD", `Unknown method: ${method}`);
       const value = await this.handlers.request(method, params, controller.signal);
-      if (this.incoming.delete(id) && !this.closed) {
-        this.post({ kind: "response", id, ok: true, value }, collectTransferables(value));
+      if (!this.closed) {
+        this.post({ kind: "response", id, ok: true, value }, value);
       }
     } catch (error) {
-      if (this.incoming.delete(id) && !this.closed) {
-        this.post({ kind: "response", id, ok: false, error: toExtensionErrorData(error) });
+      if (!this.closed) {
+        try {
+          this.post({ kind: "response", id, ok: false, error: toExtensionErrorData(error) });
+        } catch (failure) {
+          this.close("ERR_CONNECTION_CLOSED", toExtensionErrorData(failure).message);
+        }
       }
+    } finally {
+      this.incoming.delete(id);
     }
   }
 }

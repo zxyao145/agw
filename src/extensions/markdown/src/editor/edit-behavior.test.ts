@@ -199,6 +199,22 @@ test("the language list follows the languages it is given", () => {
   );
 });
 
+test("text edits before a code block preserve highlighting, and edits inside it refresh highlighting", async () => {
+  const document = await open("Plain\n\n```js\nconst value = 1;\n```\n");
+  const { editor } = document;
+  const keyword = () => editor.view.dom.querySelector(".code-block .hljs-keyword")?.textContent;
+  assert.equal(keyword(), "const");
+
+  editor.commands.setTextSelection(startOf(document, "Plain"));
+  typeText(editor, "A ");
+  assert.equal(keyword(), "const");
+
+  const code = startOf(document, "const value = 1;");
+  editor.commands.setTextSelection({ from: code, to: code + "const".length });
+  typeText(editor, "let");
+  assert.equal(keyword(), "let");
+});
+
 test("Enter that cannot split a list item leaves task items alone and makes a single transaction", async () => {
   const document = await open("- [x] done\n\n  > quoted\n\nPlain.\n");
   const { editor } = document;

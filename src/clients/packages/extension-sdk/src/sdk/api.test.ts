@@ -52,7 +52,7 @@ test("workspace calls send tab options and default file options", async (t) => {
     client.close();
     host.close();
   });
-  const api = createExtensionApi(client, welcome, new Map(), "");
+  const api = createExtensionApi(client, welcome, new Map());
   for (const params of [() => "value", Symbol("value"), { [Symbol()]: 1 }]) {
     await assert.rejects(api.workspace.openMainView("file", params), {
       code: "ERR_INVALID_ARGUMENT",
@@ -91,7 +91,7 @@ test("server.request reaches the Desktop host with method, query, body and abort
     },
   });
   const client = new RpcEndpoint(channel.port2 as never, { request: () => null });
-  const api = createExtensionApi(client, welcome, new Map(), "");
+  const api = createExtensionApi(client, welcome, new Map());
 
   const result = await api.server.request("appointments", {
     method: "POST",
@@ -152,7 +152,7 @@ test("execution.onMessage subscribes before requesting buffered delivery once", 
     client.close();
     host.close();
   });
-  const api = createExtensionApi(client, welcome, router, "");
+  const api = createExtensionApi(client, welcome, router);
   const session = await api.execution.createSession({ projectId: "project-1" });
   const received: string[] = [];
 
@@ -202,7 +202,7 @@ test("execution.onMessage reports a closed-session listen failure", async (t) =>
     client.close();
     host.close();
   });
-  const api = createExtensionApi(client, welcome, router, "");
+  const api = createExtensionApi(client, welcome, router);
   const session = await api.execution.createSession({ projectId: "project-1" });
 
   session.onMessage(() => undefined);

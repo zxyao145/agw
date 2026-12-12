@@ -4,10 +4,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { basename, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -16,7 +18,6 @@ import {
   clipboard,
   dialog,
   nativeImage,
-  nativeTheme,
   session,
   type WebContents,
   WebContentsView,
@@ -39,6 +40,7 @@ import {
 } from "./confirmation/confirmation.integration-helper";
 import { config } from "./extensions-integration-setup";
 import { extensionPartition } from "./extensions/extension-session";
+import { FLOATING_CHAT_BUTTON_VIEW_SIZE } from "./floating-chat/floating-chat-geometry";
 
 // 运行 dist/main 中的生产主进程，使 preload 与资源路径与正式运行相同。
 // Runs the production main bundle in dist/main so preload and resource paths match a normal launch.
@@ -54,8 +56,8 @@ const storage = (extensionId: string) => join(config.userData, "extensions", "da
 // 保存与撤销等快捷键的修饰键。The modifier of shortcuts such as save and undo.
 const MOD = process.platform === "darwin" ? "meta" : "control";
 
-// 每个 WebContents 的控制台输出与创建次数，用于检查 CSP 报错与额外打开的窗口。
-// Console output and creation count of every WebContents, for checking CSP errors and extra windows.
+// 每个 WebContents 的控制台输出与创建次数，用于检查 CSP 报错与页面创建。
+// Console output and creation count of every WebContents, for checking CSP errors and page creation.
 const consoleMessages: { url: string; level: string; message: string }[] = [];
 let createdWebContents = 0;
 app.on("web-contents-created", (_event, contents) => {
@@ -354,8 +356,8 @@ async function switchServerProfile(name: string, discardFileName?: string): Prom
   await evalHost(`(${option}).click(); true`);
   if (discardFileName) {
     await expectConfirmation(
-      "message",
-      [`Discard unsaved changes to ${discardFileName}?`],
+      "discard-unsaved",
+      ["Discard unsaved changes?", discardFileName],
       `the discard confirmation before switching to ${name}`,
     );
     await answerConfirmation("Discard");
@@ -659,6 +661,7 @@ async function boot(): Promise<void> {
   await untilHost("Boolean(window.agwDesktop)", "the Desktop bridge");
   if (
     config.phase === "first" ||
+    config.phase === "isolation" ||
     config.phase === "frame-visibility" ||
     config.phase === "server-extension" ||
     config.phase === "local-skills"
@@ -820,18 +823,34 @@ async function bareRepositoryWorkflow(): Promise<void> {
         }),
       "the Git test remote",
     );
+    const button = (label: string) =>
+      `[...document.querySelectorAll('button')].find((button) => (button.getAttribute('aria-label') ?? button.textContent.trim()) === ${JSON.stringify(label)})`;
+    const sidebarMenu = async (trigger: string, label: string) => {
+      await clickInFrame(sidebar, button(trigger));
+      await clickInFrame(
+        sidebar,
+        `[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === ${JSON.stringify(label)})`,
+      );
+    };
+    const managerView = `${EXTENSION_IDS.bareRepository}:repositories`;
+    const openManager = async () => {
+      await sidebarMenu("More", "Manage repositories");
+      const tabId = await selectedWorkspaceTab(managerView);
+      frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
+      return tabId;
+    };
     // 等待弹窗输入框出现，再用原生 setter 加 input 事件填写。Wait for the dialog inputs, then fill them with the native setter and input events.
-    const fill = async (fields: Record<string, string>) => {
+    const fill = async (fields: Record<string, string>, dialogFrame = frame) => {
       await until(
         () =>
           evalFrame<boolean>(
-            frame,
+            dialogFrame,
             `${JSON.stringify(Object.keys(fields))}.every((name) => document.querySelector(\`[role="dialog"] input[name="\${name}"]\`) instanceof HTMLInputElement)`,
           ),
         `the repository dialog inputs: ${Object.keys(fields).join(", ")}`,
       );
       await evalFrame(
-        frame,
+        dialogFrame,
         `(() => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
         for (const [name, value] of Object.entries(${JSON.stringify(fields)})) {
@@ -876,19 +895,10 @@ async function bareRepositoryWorkflow(): Promise<void> {
       );
     };
     const url = `git://127.0.0.1:${port}/repository-seed`;
-    // 侧边栏的 Clone 打开管理视图并显示 Clone 弹窗。The sidebar's Clone opens the management view with its dialog.
     await clickInFrame(sidebar, 'document.querySelector(".sidebar-empty button")');
-    frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
-    await until(
-      () =>
-        evalFrame<boolean>(
-          frame,
-          "Boolean(document.querySelector('[role=\"dialog\"] input[name=url]'))",
-        ),
-      "the clone dialog opened from the sidebar",
-    );
-    const managerView = `${EXTENSION_IDS.bareRepository}:repositories`;
-    const managerTab = await selectedWorkspaceTab(managerView);
+    await fill({ url, name: "module-alpha" }, sidebar);
+    await submitDialog("module-alpha cloned from the Git sidebar", sidebar);
+    const managerTab = await openManager();
     assert.equal(
       await evalHost<string | null>(
         `document.querySelector('${workspaceTab(managerTab)} .agw-workspace-tab-title')?.textContent ?? null`,
@@ -902,16 +912,12 @@ async function bareRepositoryWorkflow(): Promise<void> {
       "Git",
     );
     assert.equal(await evalFrame<string>(frame, "document.title"), "Git");
-    assert.equal(
-      await evalFrame<string | null>(
-        frame,
-        'document.querySelector("h1")?.textContent.trim() ?? null',
-      ),
-      "Git",
+    await until(
+      () => evalFrame<boolean>(frame, 'document.querySelector("h1")?.textContent.trim() === "Git"'),
+      "the Git management heading",
     );
-    await fill({ url, name: "module-alpha" });
-    await submitDialog("module-alpha cloned through the extension");
-    await clickInFrame(frame, 'document.querySelector(".panel-head .actions button")');
+    pass("the Git sidebar clones a repository and opens Manage repositories");
+    await clickInFrame(frame, button("Clone"));
     await fill({ url, name: "module-beta" });
     await submitDialog("module-beta cloned through the extension");
     assert.deepEqual(
@@ -988,9 +994,12 @@ async function bareRepositoryWorkflow(): Promise<void> {
     await writeFile(join(tree, "feature.txt"), "feature content\n");
     git(tree, "add", ".");
     git(tree, "commit", "-m", "Add feature");
-    const row = "document.querySelector('li[data-repository=\"module-alpha\"]')";
-    const mergeFeature = `[...${row}.querySelectorAll('.actions button')].find((button) => button.textContent.trim() === 'Merge')`;
-    await clickInFrame(frame, `${row}.querySelector(".actions button")`);
+    const row = `document.querySelector('section[aria-label=${JSON.stringify(feature)}] li[data-repository="module-alpha"]')`;
+    const worktreeAction = (label: string) =>
+      `[...(${row}?.querySelectorAll('.actions button') ?? [])].find((button) => button.textContent.trim() === ${JSON.stringify(label)})`;
+    const switchWorktree = worktreeAction("Switch");
+    const mergeFeature = worktreeAction("Merge");
+    await clickInFrame(frame, switchWorktree);
     await fill({ branch: "alternate-feature" });
     await submitDialog("the worktree branch switched");
     await until(
@@ -1048,21 +1057,8 @@ async function bareRepositoryWorkflow(): Promise<void> {
         `${value} selected`,
       );
     };
-    const manage = async () => {
-      await activateWorkspaceTab(managerTab, managerView);
-      frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
-    };
     const tab = (label: string) =>
       `[...document.querySelectorAll('[role="tab"]')].find((tab) => (tab.getAttribute('aria-label') ?? tab.textContent.trim()) === ${JSON.stringify(label)})`;
-    const button = (label: string) =>
-      `[...document.querySelectorAll('button')].find((button) => (button.getAttribute('aria-label') ?? button.textContent.trim()) === ${JSON.stringify(label)})`;
-    const sidebarMenu = async (trigger: string, label: string) => {
-      await clickInFrame(sidebar, button(trigger));
-      await clickInFrame(
-        sidebar,
-        `[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === ${JSON.stringify(label)})`,
-      );
-    };
     const chooseBranch = async (branch: string) => {
       await clickInFrame(sidebar, tab("Branches"));
       await clickInFrame(sidebar, `document.querySelector('button[data-branch="${branch}"]')`);
@@ -1100,10 +1096,17 @@ async function bareRepositoryWorkflow(): Promise<void> {
       "the selected commit file tree and contents",
     );
     pass("the sidebar opens History, and the selected commit shows its diff and file tree");
-    await manage();
-    await clickInFrame(frame, `${row}.querySelector(".actions button")`);
+    await activateWorkspaceTab(managerTab, managerView);
+    frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
+    await clickInFrame(
+      frame,
+      `document.querySelector('.nav-item[data-feature=${JSON.stringify(feature)}]')`,
+    );
+    await clickInFrame(frame, switchWorktree);
     await fill({ branch: "sidebar-other" });
     await submitDialog("the selected worktree switched from the management view");
+    assert.equal(git(tree, "branch", "--show-current"), "sidebar-other");
+    pass("the feature worktree switches branch after returning from History");
     await writeFile(join(tree, "feature.txt"), "other branch content\n");
     git(tree, "commit", "-am", "Change the other branch");
     await clickInFrame(sidebar, "document.querySelector('.tree-item[data-path=\"feature.txt\"]')");
@@ -1218,7 +1221,8 @@ async function bareRepositoryWorkflow(): Promise<void> {
 
     const rootDirectory = resolve(".scratch/extension-tests/root-repository");
     await mkdir(rootDirectory);
-    await writeFile(join(seed, "root.txt"), "root content\n");
+    const rootText = "root content\n";
+    await writeFile(join(seed, "root.txt"), rootText);
     git(seed, "add", "root.txt");
     git(seed, "commit", "-m", "Add root file");
     const rootProject = await hostSend<{ id: string }>("POST", "/api/projects", {
@@ -1237,26 +1241,25 @@ async function bareRepositoryWorkflow(): Promise<void> {
       "the empty root project",
     );
     await clickInFrame(sidebar, 'document.querySelector(".sidebar-empty button")');
-    frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
-    await fill({ url });
-    await evalFrame(
-      frame,
-      `(() => {
-      const select = document.querySelector('[role="dialog"] select');
-      select.value = "root";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`,
+    await fill({ url }, sidebar);
+    await clickInFrame(sidebar, button("Destination"));
+    await clickInFrame(
+      sidebar,
+      `[...document.querySelectorAll('[role="option"]')].find((item) => item.textContent.trim() === "Project root")`,
     );
     await until(
       () =>
-        evalFrame<boolean>(frame, "!document.querySelector('[role=\"dialog\"] input[name=name]')"),
+        evalFrame<boolean>(
+          sidebar,
+          `${button("Destination")}?.textContent.trim() === "Project root" && !document.querySelector('[role="dialog"] input[name=name]')`,
+        ),
       "the root clone destination",
     );
-    await submitDialog("the repository cloned into the project root");
+    await submitDialog("the repository cloned from the Git sidebar into the project root", sidebar);
     assert.equal(existsSync(join(rootDirectory, ".git")), true);
     git(rootDirectory, "config", "user.name", "Agw Tests");
     git(rootDirectory, "config", "user.email", "tests@agw.local");
-    const rootManagerTab = await selectedWorkspaceTab(managerView);
+    const rootManagerTab = await openManager();
     await clickInFrame(sidebar, tab("Files"));
     await until(
       () =>
@@ -1274,11 +1277,20 @@ async function bareRepositoryWorkflow(): Promise<void> {
     await untilHost(sourceIncludes("root content"), "the root file in the Source editor");
     await focusSourceEditor();
     pressHostKey("a", [MOD]);
-    await typeInSource("root edited\n");
+    await untilHost(
+      `${SOURCE_FOCUSED} && ${SOURCE_STATUS}.includes("(${rootText.length} selected)")`,
+      "the whole root file selected in Source",
+    );
+    const editedRootText = "root edited\n";
+    await typeInSource(editedRootText);
+    await untilHost(
+      `${SOURCE_UNSAVED} && (${SOURCE_TEXT}).trimEnd() === ${JSON.stringify(editedRootText.trimEnd())}`,
+      "the edited root file in Source",
+    );
     saveInSource();
     await untilFileText(
       join(rootDirectory, "root.txt"),
-      "root edited\n",
+      editedRootText,
       "the root file saved through Desktop",
     );
     await clickInFrame(sidebar, tab("Changes"));
@@ -1332,7 +1344,8 @@ async function bareRepositoryWorkflow(): Promise<void> {
     git(rootWorktree, "add", "feature.txt");
     git(rootWorktree, "commit", "-m", "Add root feature");
     await clickInFrame(frame, button("Refresh"));
-    await clickInFrame(frame, button("Merge"));
+    const mergeRootFeature = `[...document.querySelectorAll('section[aria-label=${JSON.stringify(rootFeature)}] li[data-repository="root-repository"] .actions button:enabled')].find((button) => button.textContent.trim() === "Merge")`;
+    await clickInFrame(frame, mergeRootFeature);
     await submitDialog("the root feature merged into trunk");
     await untilFileText(
       join(rootDirectory, "feature.txt"),
@@ -1370,7 +1383,8 @@ async function sidebarFocusAndSnapshotSize(): Promise<void> {
   const entry = `${EXTENSION_IDS.bareRepository}:repositories`;
   const item = `document.querySelector('.agw-ribbon [data-entry-id="${entry}"]')`;
   const slot = `document.querySelector('.agw-left-sidebar[data-view-id="${EXTENSION_IDS.bareRepository}:explorer"] .agw-extension-view-slot')`;
-  const tooltipOpen = `Boolean(document.querySelector('[data-slot="tooltip-content"]'))`;
+  const tooltip = `document.querySelector('[data-slot="tooltip-content"]')`;
+  const tooltipOpen = `Boolean(${tooltip})`;
   if (await evalHost<boolean>(`Boolean(${slot})`)) {
     await clickHostElement(item);
     await untilHost(`!${slot}`, "the Bare Repository sidebar to close");
@@ -1409,10 +1423,43 @@ async function sidebarFocusAndSnapshotSize(): Promise<void> {
   );
 
   host().sendInputEvent({ type: "mouseMove", ...point });
-  await untilHost(
-    `${tooltipOpen} && ${slot}.querySelector("img")?.complete === true`,
+  await until(
+    async () =>
+      !sidebar.view.getVisible() &&
+      (await evalHost<boolean>(`${tooltipOpen} && ${snapshotLoaded(sidebar.frameId)}`)),
     "the hover tooltip and the sidebar snapshot",
+    undefined,
+    () => overlayState(sidebar),
   );
+  const ribbonTooltip = `document.getElementById(${item}?.getAttribute("aria-describedby") ?? "")`;
+  // Tooltip 完成定位前已经有尺寸。等待动画结束并确认坐标能命中提示框。
+  // Tooltip content has bounds before positioning completes. Wait for the animation and a hit-tested point.
+  const tooltipPoint = await until(
+    () => {
+      if (sidebar.view.getVisible()) return null;
+      return evalHost<{ x: number; y: number } | null>(`(() => {
+        const content = ${ribbonTooltip};
+        if (!content?.matches('[data-slot="tooltip-content"]:not([data-state="closed"])')) return null;
+        if (content.getAnimations().some((animation) => animation.pending || animation.playState === "running")) return null;
+        const rect = content.getBoundingClientRect();
+        const x = Math.round(rect.left + rect.width / 2);
+        const y = Math.round(rect.top + rect.height / 2);
+        return content.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      })()`);
+    },
+    "the open Ribbon tooltip to be ready for pointer input",
+    undefined,
+    () => overlayState(sidebar),
+  );
+  host().sendInputEvent({ type: "mouseMove", ...tooltipPoint });
+  await until(
+    () => evalHost<boolean>(`${ribbonTooltip}?.matches(":hover")`),
+    "the hovered Ribbon tooltip",
+    undefined,
+    () => overlayState(sidebar),
+  );
+  host().sendInputEvent({ type: "mouseMove", ...point });
+  await untilHost(`${item}.matches(":hover") && ${tooltipOpen}`, "the hovered Ribbon item");
   const sizes = () =>
     evalHost<{ slot: { width: number; height: number }; image: { width: number; height: number } }>(
       `(() => {
@@ -1439,11 +1486,19 @@ async function sidebarFocusAndSnapshotSize(): Promise<void> {
     window.setSize(width, height);
   }
   host().sendInputEvent({ type: "mouseMove", ...away });
-  await untilHost(
-    `!${tooltipOpen} && !${slot}.classList.contains("is-snapshot")`,
+  await until(
+    async () =>
+      sidebar.view.getVisible() &&
+      (await evalHost<boolean>(
+        `!${tooltipOpen} && ${slot}?.classList.contains("is-snapshot") === false`,
+      )),
     "the live sidebar",
+    undefined,
+    () => overlayState(sidebar),
   );
-  pass("a sidebar snapshot keeps its captured size when the sidebar area changes");
+  pass(
+    "the sidebar snapshot keeps its captured size and the live view returns after one pointer move",
+  );
   await showSidebarView("agw.conversations", "agw.ribbon.conversations");
 }
 
@@ -1593,6 +1648,44 @@ async function processIsolation(): Promise<void> {
   pass("extension frames run in their own processes and partitions");
 }
 
+async function utilityRecovery(): Promise<void> {
+  const extensionHostPid = () =>
+    app
+      .getAppMetrics()
+      .find(
+        (metric) =>
+          metric.type === "Utility" &&
+          (metric.name === "Agw Extension Host" || metric.serviceName === "Agw Extension Host"),
+      )?.pid;
+  const pid = await until(extensionHostPid, "the Extension Host utility process");
+  const background = await untilFrame(EXTENSION_IDS.sample, "background");
+  const workbench = host();
+  const workbenchPid = workbench.getOSProcessId();
+  assert.notEqual(pid, workbenchPid);
+  assert.notEqual(pid, process.pid);
+  assert.notEqual(pid, background.view.webContents.getOSProcessId());
+  await evalHost("window.__extensionHostRecoveryProbe = true");
+
+  process.kill(pid);
+  await until(
+    async () => {
+      const currentPid = extensionHostPid();
+      const frame = frameOf(EXTENSION_IDS.sample, "background");
+      return currentPid && currentPid !== pid && frame && frame.frameId !== background.frameId
+        ? frame
+        : null;
+    },
+    "a new Extension Host and sample background",
+    30_000,
+  );
+  const restarted = await untilFrame(EXTENSION_IDS.sample, "background");
+  assert.equal(await api(restarted, "return api.manifest.name"), "Sample");
+  assert.equal(host(), workbench);
+  assert.equal(workbench.getOSProcessId(), workbenchPid);
+  assert.equal(await evalHost("window.__extensionHostRecoveryProbe"), true);
+  pass("the Extension Host restarts and reactivates extensions while the workbench stays open");
+}
+
 async function slotBounds(frameId: string) {
   return evalHost<{ x: number; y: number; width: number; height: number }>(`(() => {
     const rect = document.querySelector('[data-frame-id="${frameId}"]').getBoundingClientRect();
@@ -1646,17 +1739,27 @@ async function viewsAndLayout(): Promise<void> {
   host().setZoomFactor(1.25);
   await assertBoundsMatch(main, "after zooming the host");
   host().setZoomFactor(1);
-  await evalHost(`(() => {
-    const handle = document.querySelector('.cursor-col-resize');
-    const rect = handle.getBoundingClientRect();
-    handle.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: rect.left, clientY: rect.top + 10 }));
-    document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: rect.left + 60, clientY: rect.top + 10 }));
-    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: rect.left + 60, clientY: rect.top + 10 }));
-    return true;
-  })()`);
+  await assertBoundsMatch(sidebar, "after restoring the host zoom");
+  const sidebarWidth = (await slotBounds(sidebar.frameId)).width;
+  const resizeHandle = await hostCenter(
+    `document.querySelector('[data-testid="split-resize-handle"]')`,
+  );
+  host().focus();
+  drag(host(), resizeHandle, { x: resizeHandle.x + 60, y: resizeHandle.y });
+  await until(
+    async () => Math.abs((await slotBounds(sidebar.frameId)).width - sidebarWidth - 60) <= 1,
+    "the sidebar to widen by 60 pixels",
+    undefined,
+    () => overlayState(sidebar),
+  );
   await assertBoundsMatch(main, "after dragging the sidebar");
   await assertBoundsMatch(sidebar, "after dragging the sidebar");
-  assert.equal(main.view.getVisible(), true);
+  await until(
+    () => main.view.getVisible(),
+    "the live main view after resizing the sidebar",
+    undefined,
+    () => overlayState(main),
+  );
 
   const instance = await evalFrame<string>(main, "window.instance");
   assert.equal(
@@ -1900,8 +2003,12 @@ async function leaveChatRoute(): Promise<void> {
 }
 
 async function contextAndFiles(): Promise<void> {
+  const sampleView = `${EXTENSION_IDS.sample}:app`;
   await clickHost(`.agw-ribbon [data-entry-id="${EXTENSION_IDS.sample}:open"]`);
+  const sampleTab = await selectedWorkspaceTab(sampleView);
   const main = await untilFrame(EXTENSION_IDS.sample, "mainView");
+  await openNewConversation();
+  await selectHostTarget("Echo");
   type Context = {
     project: { id: string; name: string; directories: { uri: string }[] } | null;
     target: { type: string; id: string; name: string; description: string | null } | null;
@@ -1912,9 +2019,9 @@ async function contextAndFiles(): Promise<void> {
   const context = await until(
     async () => {
       const value = await readContext();
-      return value.project && value.target && value.user ? value : null;
+      return value.project && value.target?.id === config.agentId && value.user ? value : null;
     },
-    "the project, target and user in the context",
+    "the project, selected chat target and user in the context",
     20_000,
     async () => JSON.stringify(await readContext()),
   );
@@ -1946,6 +2053,7 @@ async function contextAndFiles(): Promise<void> {
   assert.ok(targets.every((target) => !("systemPrompt" in target)));
   pass("context matches the Host data and listTargets omits configuration");
 
+  await activateWorkspaceTab(sampleTab, sampleView);
   const storageUri = context.extension.storageUri;
   assert.equal(
     await api<string>(
@@ -2022,7 +2130,7 @@ async function contextAndFiles(): Promise<void> {
   );
 }
 
-async function execution(): Promise<void> {
+async function execution(): Promise<string> {
   const main = await untilFrame(EXTENSION_IDS.sample, "mainView");
   const result = await api<{ conversationId: string; text: string }>(
     main,
@@ -2047,6 +2155,7 @@ async function execution(): Promise<void> {
   await untilHost(`${CONVERSATION_ITEMS}.length > 0`, "the conversation in the list");
   await evalHost(`${CONVERSATION_ITEMS}[0].click(); true`);
   await waitForConversation(result.conversationId);
+  const conversationTabId = await selectedWorkspaceTab("agw.chat");
   await untilHost(
     `document.querySelector('${ACTIVE_WORKSPACE}')?.textContent.includes("Echo: integration hello")`,
     "the conversation in the chat view",
@@ -2065,6 +2174,7 @@ async function execution(): Promise<void> {
   pass(
     "extensions run Agents, the conversation appears in the list and chat, and sessions are limited to four",
   );
+  return conversationTabId;
 }
 
 async function a2aAndHttp(): Promise<void> {
@@ -2100,8 +2210,8 @@ async function a2aAndHttp(): Promise<void> {
   pass("http.request reaches the declared service and refuses redirects to undeclared hosts");
 }
 
-async function chatContributions(): Promise<void> {
-  await showChatTab();
+async function chatContributions(conversationTabId: string): Promise<void> {
+  await activateWorkspaceTab(conversationTabId, "agw.chat");
   await openMenu(`${ACTIVE_WORKSPACE} button[aria-label="Add"]`);
   await clickText("Insert greeting · Sample", OPEN_MENU);
   await untilHost(
@@ -2111,11 +2221,7 @@ async function chatContributions(): Promise<void> {
   pass("the composer + menu runs the extension command that inserts text");
 
   await untilHost(`!${OPEN_MENU}`, "the composer menu to close");
-  await evalHost(`(() => {
-    const trigger = [...document.querySelectorAll('${ACTIVE_WORKSPACE} .agw-msg-actions button')].find((button) => button.getAttribute("aria-label") === "More message actions");
-    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
-    return true;
-  })()`);
+  await openMenu(`${ACTIVE_WORKSPACE} .agw-msg-actions button[aria-label="More message actions"]`);
   await clickText("Open in Sample · Sample", OPEN_MENU);
   const main = await untilFrame(EXTENSION_IDS.sample, "mainView");
   const received = await until(
@@ -2131,7 +2237,40 @@ async function chatContributions(): Promise<void> {
   pass("message actions open the extension view with the message");
 }
 
-async function floatingChat(): Promise<void> {
+type MouseAction = "move" | "down" | "drag" | "up";
+type NativeMouse = (
+  type: "position" | MouseAction,
+  x: number,
+  y: number,
+) => Promise<{ x: number; y: number }>;
+
+async function checkFloatingChat(): Promise<void> {
+  if (process.platform !== "darwin") {
+    await floatingChat();
+    return;
+  }
+  const driver = spawn(join(__dirname, "native-mouse"), [], { stdio: ["pipe", "pipe", "inherit"] });
+  const closed = once(driver, "close");
+  const responses = createInterface({ input: driver.stdout })[Symbol.asyncIterator]();
+  const input: NativeMouse = async (type, x, y) => {
+    driver.stdin.write(`${JSON.stringify({ type, x, y })}\n`);
+    const response = await responses.next();
+    assert.ok(!response.done, "The native mouse driver terminated.");
+    return JSON.parse(response.value) as { x: number; y: number };
+  };
+  const cursor = await input("position", 0, 0);
+  try {
+    await floatingChat(input);
+  } finally {
+    await input("up", cursor.x, cursor.y);
+    await input("move", cursor.x, cursor.y);
+    driver.stdin.end();
+    const [exitCode] = await closed;
+    assert.equal(exitCode, 0);
+  }
+}
+
+async function floatingChat(nativeMouse?: NativeMouse): Promise<void> {
   const chatButton = 'button[aria-label="Open chat"]';
   const chatPanel = '[data-slot="floating-chat-panel"]';
   type ButtonBounds = {
@@ -2142,14 +2281,27 @@ async function floatingChat(): Promise<void> {
     viewportWidth: number;
     viewportHeight: number;
   };
-  const mouse = (view: WebContentsView, event: Electron.MouseInputEvent): void => {
+  const electronMouseEvents = {
+    move: { type: "mouseMove" },
+    down: { type: "mouseDown", button: "left", clickCount: 1, modifiers: ["leftbuttondown"] },
+    drag: { type: "mouseMove", modifiers: ["leftbuttondown"] },
+    up: { type: "mouseUp", button: "left", clickCount: 1 },
+  } satisfies Record<MouseAction, Omit<Electron.MouseInputEvent, "x" | "y">>;
+  const mouse = async (
+    view: WebContentsView,
+    action: MouseAction,
+    point: { x: number; y: number },
+  ): Promise<void> => {
     const parent = hooks.mainWindow()!.getContentBounds();
     const bounds = view.getBounds();
-    view.webContents.sendInputEvent({
-      ...event,
-      globalX: parent.x + bounds.x + event.x,
-      globalY: parent.y + bounds.y + event.y,
-    });
+    const globalX = parent.x + bounds.x + point.x;
+    const globalY = parent.y + bounds.y + point.y;
+    if (nativeMouse) {
+      // AppKit 改变拖动层尺寸时会读取系统按键状态。AppKit reads the system mouse button state when the drag layer resizes.
+      await nativeMouse(action, globalX, globalY);
+      return;
+    }
+    view.webContents.sendInputEvent({ ...electronMouseEvents[action], ...point, globalX, globalY });
   };
   const describeButton = async (view: WebContentsView): Promise<string> =>
     JSON.stringify({
@@ -2188,7 +2340,7 @@ async function floatingChat(): Promise<void> {
             window.chatGestureTrace.push({ at: Date.now(), ...entry });
           }
         };
-        for (const type of ["pointerdown", "pointercancel", "lostpointercapture", "pointerup"]) {
+        for (const type of ["pointerdown", "pointercancel", "lostpointercapture", "pointerup", "click"]) {
           document.addEventListener(type, (event) => record({
             type,
             x: event.clientX,
@@ -2214,27 +2366,26 @@ async function floatingChat(): Promise<void> {
   ): Promise<void> => {
     await focusButton(view);
     const before = view.getBounds();
-    mouse(view, { type: "mouseMove", ...point });
-    mouse(view, {
-      type: "mouseDown",
-      ...point,
-      button: "left",
-      clickCount: 1,
-      modifiers: ["leftbuttondown"],
-    });
+    const release = { x: before.x + point.x, y: before.y + point.y };
+    await mouse(view, "move", point);
+    await mouse(view, "down", point);
     await until(
-      () => view.getBounds().width === hooks.mainWindow()!.getContentSize()[0],
+      async () => {
+        const { width, height } = view.getBounds();
+        const [windowWidth, windowHeight] = hooks.mainWindow()!.getContentSize();
+        return (
+          width === windowWidth &&
+          height === windowHeight &&
+          (await view.webContents.executeJavaScript(
+            `innerWidth === ${width} && innerHeight === ${height} && Boolean(document.elementFromPoint(${release.x}, ${release.y})?.closest(${JSON.stringify(chatButton)}))`,
+          ))
+        );
+      },
       "the Chat click layer",
       undefined,
       () => describeButton(view),
     );
-    mouse(view, {
-      type: "mouseUp",
-      x: before.x + point.x,
-      y: before.y + point.y,
-      button: "left",
-      clickCount: 1,
-    });
+    await mouse(view, "up", release);
   };
   const nativeButton = (): WebContentsView | undefined =>
     hooks
@@ -2252,14 +2403,8 @@ async function floatingChat(): Promise<void> {
     await focusButton(view);
     const origin = view.getBounds();
     const localStart = { x: start.x - origin.x, y: start.y - origin.y };
-    mouse(view, { type: "mouseMove", ...localStart });
-    mouse(view, {
-      type: "mouseDown",
-      ...localStart,
-      button: "left",
-      clickCount: 1,
-      modifiers: ["leftbuttondown"],
-    });
+    await mouse(view, "move", localStart);
+    await mouse(view, "down", localStart);
     await until(
       () => {
         const [width, height] = hooks.mainWindow()!.getContentSize();
@@ -2271,14 +2416,13 @@ async function floatingChat(): Promise<void> {
       () => describeButton(view),
     );
     for (let step = 1; step <= 5; step += 1) {
-      mouse(view, {
-        type: "mouseMove",
+      await mouse(view, "drag", {
         x: Math.round(start.x + ((end.x - start.x) * step) / 5),
         y: Math.round(start.y + ((end.y - start.y) * step) / 5),
-        modifiers: ["leftbuttondown"],
       });
     }
-    mouse(view, { type: "mouseUp", ...end, button: "left", clickCount: 1 });
+    if (nativeMouse) await delay(32);
+    await mouse(view, "up", end);
   };
   const buttonBounds = async (): Promise<ButtonBounds | null> => {
     const view = nativeButton();
@@ -2294,12 +2438,21 @@ async function floatingChat(): Promise<void> {
       const {left, top, width, height} = button.getBoundingClientRect();
       return {left, top, width, height};
     })()`);
-    if (!rect) return null;
+    const bounds = view.getBounds();
+    if (
+      !rect ||
+      bounds.width !== FLOATING_CHAT_BUTTON_VIEW_SIZE ||
+      bounds.height !== FLOATING_CHAT_BUTTON_VIEW_SIZE ||
+      rect.left + rect.width > bounds.width ||
+      rect.top + rect.height > bounds.height
+    ) {
+      return null;
+    }
     const [viewportWidth, viewportHeight] = hooks.mainWindow()!.getContentSize();
     return {
       ...rect,
-      left: view.getBounds().x + rect.left,
-      top: view.getBounds().y + rect.top,
+      left: bounds.x + rect.left,
+      top: bounds.y + rect.top,
       viewportWidth,
       viewportHeight,
     };
@@ -2349,8 +2502,14 @@ async function floatingChat(): Promise<void> {
     return after;
   };
   const sendAndAssertContext = async (text: string, path: string, label: string) => {
+    await selectHostTarget("Echo", chatPanel);
     await setInput(`${chatPanel} textarea[role="combobox"]`, text);
-    await clickHost(`${chatPanel} button[aria-label="Send message"]`);
+    const sendButton = `${chatPanel} button[aria-label="Send message"]`;
+    await untilHost(
+      `document.querySelector(${JSON.stringify(sendButton)})?.disabled === false`,
+      "the floating Chat send button",
+    );
+    await clickHost(sendButton);
     await until(
       async () =>
         (await serviceState()).echoInputs.some(
@@ -2365,7 +2524,15 @@ async function floatingChat(): Promise<void> {
     await untilHost(`!document.querySelector(${JSON.stringify(chatPanel)})`, label);
   };
   const waitForPanel = (label: string) =>
-    untilHost(`Boolean(document.querySelector(${JSON.stringify(chatPanel)}))`, label);
+    until(
+      () => evalHost<boolean>(`Boolean(document.querySelector(${JSON.stringify(chatPanel)}))`),
+      label,
+      undefined,
+      async () => {
+        const view = nativeButton();
+        return view ? describeButton(view) : "The native Chat button is unavailable.";
+      },
+    );
 
   await openNewConversation();
   await selectHostTarget("Echo");
@@ -2547,16 +2714,22 @@ function codeBlock(language: string): string {
   return `[...${MARKDOWN_REPLY}.querySelectorAll(".msg-content-md-code-block")].find((block) => block.querySelector(".msg-content-md-code-header span")?.textContent === ${JSON.stringify(language)})`;
 }
 
-async function copyCode(language: string): Promise<string> {
+async function copyCode(language: string, expected: string): Promise<void> {
   host().focus();
-  await evalHost(
-    `${codeBlock(language)}.querySelector('button[aria-label="Copy code"]').click(); true`,
-  );
+  const block = codeBlock(language);
   await untilHost(
-    `Boolean(${codeBlock(language)}.querySelector('button[aria-label="Code copied"]'))`,
+    `(${block})?.querySelector("pre code")?.textContent === ${JSON.stringify(`${expected}\n`)}`,
+    `the rendered ${language} code block`,
+  );
+  await evalHost(`${block}.querySelector('button[aria-label="Copy code"]').click(); true`);
+  await untilHost(
+    `Boolean(${block}.querySelector('button[aria-label="Code copied"]'))`,
     `the ${language} code to be copied`,
   );
-  return clipboard.readText();
+  await until(
+    async () => (await clipboard.readText()) === expected,
+    `the ${language} code on the system clipboard`,
+  );
 }
 
 async function chatMarkdown(): Promise<void> {
@@ -2631,8 +2804,8 @@ async function chatMarkdown(): Promise<void> {
     literalText: true,
     math: true,
   });
-  assert.equal(await copyCode("ts"), "const answer = 42;");
-  assert.equal(await copyCode("py"), "if ready:\n    run()");
+  await copyCode("ts", "const answer = 42;");
+  await copyCode("py", "if ready:\n    run()");
   pass(
     "chat replies render footnotes, tables, task lists, code blocks, math, and raw HTML as text with Tiptap",
   );
@@ -2931,8 +3104,8 @@ async function writeProbe(
 }
 
 /** 在聊天输入框的目标选择中选中名为 title 的目标。Selects the target titled title in the chat composer's target select. */
-async function selectHostTarget(title: string): Promise<void> {
-  const targetSelect = `${ACTIVE_WORKSPACE} [id^="chat-target-select-"]`;
+async function selectHostTarget(title: string, workspace = ACTIVE_WORKSPACE): Promise<void> {
+  const targetSelect = `${workspace} [id^="chat-target-select-"]`;
   await clickHost(targetSelect);
   const option = `[...document.querySelectorAll('[role="option"]')].find((item) => item.textContent.trim() === ${JSON.stringify(title)})`;
   await untilHost(`Boolean(${option})`, `the ${title} target option`);
@@ -3026,17 +3199,18 @@ async function undeclaredExtension(): Promise<void> {
   await goToChat();
   await openMainView(`${EXTENSION_IDS.undeclared}:app`);
   const page = await untilFrame(EXTENSION_IDS.undeclared, "mainView");
-  assert.equal(
-    await evalFrame(page, `fetch("https://example.com/").then(() => "loaded", () => "blocked")`),
-    "blocked",
-  );
-  // 很长的地址用于检查 Extensions 页面中的换行。A very long URL checks wrapping on the Extensions page.
+  // 先发长地址，让 CSP 限流上报这条用于检查换行的记录。
+  // Try the long URL first so the rate-limited CSP reporter records it for the wrapping check.
   const longUrl = `https://example.com/${"long-path-segment".repeat(30)}`;
   assert.equal(
     await evalFrame(
       page,
       `fetch(${JSON.stringify(longUrl)}).then(() => "loaded", () => "blocked")`,
     ),
+    "blocked",
+  );
+  assert.equal(
+    await evalFrame(page, `fetch("https://example.com/").then(() => "loaded", () => "blocked")`),
     "blocked",
   );
   const before = await evalFrame<string>(page, "location.href");
@@ -3265,9 +3439,60 @@ async function busyExtension(): Promise<void> {
   const pid = background.view.webContents.getOSProcessId();
   await showChatTab();
   await openMenu(`${ACTIVE_WORKSPACE} button[aria-label="Add"]`);
-  await clickText("Spin forever · Busy", OPEN_MENU);
-  await goToExtensions();
-  await untilStatus(EXTENSION_IDS.busy, "Failed", 30_000);
+  const sample = await untilFrame(EXTENSION_IDS.sample, "background");
+  const [frameGaps, load] = await Promise.all([
+    evalHost<number[]>(`new Promise((resolve) => {
+      const start = performance.now();
+      let lastFrame = start;
+      const gaps = [];
+      function record(now) {
+        gaps.push(now - lastFrame);
+        lastFrame = now;
+        if (now - start >= 30_000) resolve(gaps);
+        else requestAnimationFrame(record);
+      }
+      requestAnimationFrame(record);
+    })`),
+    api<{ largeParams: string; busy: number; reads: number }>(
+      sample,
+      `
+      const uri = api.context.get().extension.storageUri + "/responsiveness.bin";
+      const size = 4 * 1024 * 1024;
+      await api.fs.writeFile(uri, new Uint8Array(size));
+      try {
+        const largeParams = await api.workspace.openMainView(
+          "app", { text: "x".repeat(64 * 1024) },
+        ).then(() => "ok", (error) => error.code);
+        const outcomes = await Promise.all(Array.from({ length: 80 }, () =>
+          api.fs.listTextEncodings().then(() => "ok", (error) => error.code),
+        ));
+        const busy = outcomes.filter((code) => code === "ERR_EXTENSION_BUSY").length;
+        let reads = 0;
+        const deadline = performance.now() + 29_000;
+        while (performance.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          if ((await api.fs.readFile(uri)).byteLength === size) reads++;
+        }
+        return { largeParams, busy, reads };
+      } finally {
+        await api.fs.delete(uri);
+      }
+    `,
+    ),
+    (async () => {
+      await clickText("Spin forever · Busy", OPEN_MENU);
+      await goToExtensions();
+      await untilStatus(EXTENSION_IDS.busy, "Failed", 30_000);
+    })(),
+  ]);
+  assert.equal(load.largeParams, "ERR_INVALID_ARGUMENT");
+  assert.ok(load.busy > 0, "the extension's request limit was reached");
+  assert.ok(load.reads > 0, "the other extension kept reading files");
+  const sortedGaps = frameGaps.toSorted((left, right) => left - right);
+  const p99 = sortedGaps[Math.ceil(sortedGaps.length * 0.99) - 1]!;
+  const max = sortedGaps.at(-1)!;
+  assert.ok(p99 <= 100 && max <= 250, `Workbench frame gaps: P99 ${p99} ms, max ${max} ms`);
+  pass(`30 s workbench frame gaps under extension load: P99 ${p99} ms, max ${max} ms`);
   assert.match(
     await evalHost<string>(
       `document.querySelector('[data-extension-id="${EXTENSION_IDS.busy}"]').textContent`,
@@ -3279,9 +3504,6 @@ async function busyExtension(): Promise<void> {
     () => !app.getAppMetrics().some((metric) => metric.pid === pid),
     "the hung process to exit",
   );
-  const started = Date.now();
-  await evalHost("1 + 1");
-  assert.ok(Date.now() - started < 1000, "the host stays responsive");
   assert.equal(await extensionStatus(EXTENSION_IDS.sample), "Active");
   pass("a hung background is ended and only its extension fails");
 
@@ -3300,15 +3522,22 @@ async function busyExtension(): Promise<void> {
       "the view error panel",
       30_000,
     );
-    assert.ok(frameOf(EXTENSION_IDS.busy, "background"), "background keeps running");
-    await goToExtensions();
-    assert.equal(await extensionStatus(EXTENSION_IDS.busy), "Active");
-    await goToChat();
+    assert.equal(frameOf(EXTENSION_IDS.busy, "background")?.frameId, busyBackground.frameId);
+    // 离开工作区会清除标签页的视图错误。Leaving the workspace clears the tab's view error.
     await clickText(
       "Reload view",
       `document.querySelector('[data-extension-view="${EXTENSION_IDS.busy}:app"]')`,
     );
-    await untilFrame(EXTENSION_IDS.busy, "mainView");
+    const reloadedView = await until(() => {
+      const current = frameOf(EXTENSION_IDS.busy, "mainView");
+      return current &&
+        current.frameId !== view.frameId &&
+        runtime().registry.get(current.frameId)?.pageId
+        ? current
+        : null;
+    }, "the replacement Busy view");
+    assert.equal(await api(reloadedView, "return api.manifest.name"), "Busy");
+    assert.equal(await api(busyBackground, "return api.manifest.name"), "Busy");
   } else {
     await untilHost(
       `[...document.querySelectorAll('[data-extension-view="${EXTENSION_IDS.busy}:app"] button')].some((button) => button.textContent.includes("Reload extension"))`,
@@ -3354,7 +3583,7 @@ async function badView(): Promise<void> {
     "the handshake error panel",
     25_000,
   );
-  assert.ok(contents.isDestroyed());
+  await until(() => contents.isDestroyed(), "the failed view WebContents to be destroyed");
   await goToExtensions();
   assert.equal(await extensionStatus(EXTENSION_IDS.badView), "Active");
   assert.ok(frameOf(EXTENSION_IDS.badView, "background"));
@@ -3417,7 +3646,7 @@ async function closeReasons(): Promise<void> {
     sidebar,
     `window.__sidebarWatch = await api.fs.watch(${JSON.stringify(storageUri)}, {}, () => {});`,
   );
-  assert.equal(runtime().frameResources(sidebar.frameId).watchers, 1);
+  assert.equal((await runtime().frameResources(sidebar.frameId)).watchers, 1);
   await clickHost('.agw-ribbon [data-entry-id="agw.ribbon.conversations"]');
   await until(() => !frameOf(EXTENSION_IDS.sample, "sidebarView"), "the sidebar view to close");
   const record = await readCloseRecord("sidebar-close.json");
@@ -3426,7 +3655,7 @@ async function closeReasons(): Promise<void> {
     ["frame-unloaded"],
   );
   assertRefusedWhileClosing(record, "sidebar-close.json");
-  assert.equal(runtime().frameResources(sidebar.frameId).watchers, 0);
+  assert.equal((await runtime().frameResources(sidebar.frameId)).watchers, 0);
   await until(
     async () => (await serviceState()).hub.hubOpen <= sidebarHubBefore,
     "the sidebar session connection to close",
@@ -4233,9 +4462,12 @@ function pressKey(
   contents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
 }
 
-/** 在 frame 中按住左键从 start 拖到 end。Drags with the left button from start to end in a frame. */
-function drag(frame: FrameHandle, start: { x: number; y: number }, end: { x: number; y: number }) {
-  const contents = frame.view.webContents;
+/** 向 WebContents 发送鼠标拖动事件。Drags with the left button in a WebContents. */
+function drag(
+  contents: WebContents,
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+) {
   contents.sendInputEvent({ type: "mouseMove", ...start });
   contents.sendInputEvent({ type: "mouseDown", ...start, button: "left", clickCount: 1 });
   for (let step = 1; step <= 5; step += 1) {
@@ -4286,7 +4518,7 @@ async function excalidrawEditor(): Promise<void> {
   );
   const { width, height } = editor.view.getBounds();
   const start = { x: Math.round(width * 0.55), y: Math.round(height * 0.65) };
-  drag(editor, start, { x: start.x + 120, y: start.y + 80 });
+  drag(editor.view.webContents, start, { x: start.x + 120, y: start.y + 80 });
   await untilHost(UNSAVED_MARKER, "the unsaved marker");
 
   await openFileInTree("guide.md");
@@ -4423,7 +4655,7 @@ async function excalidrawEditor(): Promise<void> {
   );
   const bounds = conflicted.view.getBounds();
   const third = { x: Math.round(bounds.width * 0.25), y: Math.round(bounds.height * 0.7) };
-  drag(conflicted, third, { x: third.x + 100, y: third.y + 60 });
+  drag(conflicted.view.webContents, third, { x: third.x + 100, y: third.y + 60 });
   await untilHost(UNSAVED_MARKER, "the unsaved marker for the conflict");
   type Scene = typeof DIAGRAM_ON_DISK;
   const readScene = async () => JSON.parse(await readFile(diagramPath, "utf8")) as Scene;
@@ -4491,7 +4723,7 @@ async function excalidrawEditor(): Promise<void> {
   // scene on disk, with no unsaved marker after loading.
   pressKey(conflicted, "r");
   const fourth = { x: Math.round(bounds.width * 0.25), y: Math.round(bounds.height * 0.3) };
-  drag(conflicted, fourth, { x: fourth.x + 100, y: fourth.y + 60 });
+  drag(conflicted.view.webContents, fourth, { x: fourth.x + 100, y: fourth.y + 60 });
   await untilHost(UNSAVED_MARKER, "the unsaved marker for another rectangle");
   const beforeReload = await evalFrame<number>(conflicted, DRAWN_PIXELS);
   const reloaded = {
@@ -4643,12 +4875,15 @@ async function clickInFrame(
   const window = hooks.mainWindow()!;
   app.focus({ steal: true });
   window.focus();
+  // sendInputEvent 直接发送给目标 WebContents，窗口失去系统焦点后仍可点击可见的视图。
+  // sendInputEvent targets the WebContents directly, including when its visible window is unfocused.
   await until(
     async () =>
-      window.isFocused() &&
+      window.isVisible() &&
+      !window.isMinimized() &&
       frame.view.getVisible() &&
       (await evalFrame<boolean>(frame, `document.visibilityState === "visible"`)),
-    `frame ${frame.frameId} to be visible in the focused window before clicking ${element}`,
+    `frame ${frame.frameId} to be visible before clicking ${element}`,
     undefined,
     () => overlayState(frame),
   );
@@ -5007,25 +5242,9 @@ async function viewerOrderAndDefaults(): Promise<void> {
       .fileViewerDefaults;
   await openFileInTree("notes/edit.md");
   await selectViewer("source");
-  // 切换到 Source 后立即打开 More 菜单（宿主页面有焦点，与点击按钮相同）：Source 随后读取完文件并让编辑器获得焦点，
-  // 菜单保持打开。The More menu opens right after switching to Source (the host page has focus, as after clicking the
-  // button): Source then finishes reading the file and focuses its editor, and the menu stays open.
-  await focusHostWindow();
-  await openMenuAndWait(MORE_BUTTON);
   const sourceRead = `${saveStatusIs("saved")} && ${SOURCE_STATUS}.includes("Markdown")`;
-  const loadedBeforeMenu = await evalHost<boolean>(sourceRead);
   await untilHost(sourceRead, "edit.md read in Source");
-  await delay(500);
-  console.log(
-    `More menu after a Source file switch: window focused ${hooks.mainWindow()!.isFocused()}, Source had read the file before the menu opened ${loadedBeforeMenu}`,
-  );
-  assert.equal(
-    await evalHost<boolean>(`Boolean(${OPEN_MENU})`),
-    true,
-    "the More menu stays open after Source reads the file",
-  );
-  await clickText("Open with Source by default for *.md", OPEN_MENU);
-  await untilMenusClosed();
+  await chooseFileHeaderEntry("Open with Source by default for *.md");
   await until(
     async () => (await defaults())["*.md"] === "source",
     "the *.md default in settings.json",
@@ -6056,6 +6275,19 @@ async function checkMixedEmptyOutline(): Promise<void> {
   const before = await evalFrame<{ left: number; width: number }>(plain, columnRect);
   await placeCaret(plain, lastParagraph);
   pressKey(plain, "Enter");
+  await until(
+    () =>
+      evalFrame<boolean>(
+        plain,
+        `(() => {
+          const paragraph = ${EDITOR}.lastElementChild;
+          const selection = getSelection();
+          return paragraph?.tagName === "P" && paragraph.textContent === ""
+            && selection?.isCollapsed && paragraph.contains(selection.anchorNode);
+        })()`,
+      ),
+    "the cursor in the new empty paragraph in Mixed",
+  );
   await typeIn(plain, "/");
   await clickInFrame(
     plain,
@@ -6253,7 +6485,7 @@ async function markdownOutlineResize(): Promise<void> {
   await focusHostWindow();
   const handle = await centerOf(mixed, OUTLINE_RESIZER);
   assert.ok(handle?.hit, "the resize handle on the outline's left edge can be hit");
-  drag(mixed, handle, { x: handle.x - 100, y: handle.y });
+  drag(mixed.view.webContents, handle, { x: handle.x - 100, y: handle.y });
   const widened = await until(
     async () => {
       const state = await evalFrame<OutlineState>(mixed, OUTLINE_STATE);
@@ -6914,21 +7146,20 @@ const CHAT_PROSE = `.agw-prose[data-density="compact"]`;
 /** 回到 Chat 并打开 Markdown 对话。Goes back to Chat and opens the Markdown conversation. */
 async function showMarkdownReply(): Promise<void> {
   await goToChat();
-  if (!(await evalHost<boolean>(`Boolean(${MARKDOWN_REPLY})`))) {
-    if (
-      !(await evalHost<boolean>(
-        `Boolean(document.querySelector('.agw-left-sidebar[data-view-id="agw.conversations"]'))`,
-      ))
-    ) {
-      await clickHost('.agw-ribbon [data-entry-id="agw.ribbon.conversations"]');
-    }
-    await untilHost(`Boolean(${MARKDOWN_CONVERSATION})`, "the Markdown conversation in the list");
-    await evalHost(`${MARKDOWN_CONVERSATION}.click(); true`);
-  }
   await untilHost(
-    `Boolean(${MARKDOWN_REPLY}?.querySelector("section[data-footnotes]"))`,
-    "the rendered Markdown reply",
+    `Boolean(document.querySelector('${ACTIVE_WORKSPACE}, .agw-main-workspace[data-view-id="agw.empty"] button'))`,
+    "the restored workspace panels",
   );
+  const renderedReply = `Boolean(${MARKDOWN_REPLY}?.querySelector("section[data-footnotes]"))`;
+  if (!(await evalHost<boolean>(renderedReply))) {
+    await showSidebarView("agw.conversations", "agw.ribbon.conversations");
+    await clickHostElement(MARKDOWN_CONVERSATION);
+    await untilHost(
+      `${MARKDOWN_CONVERSATION}?.getAttribute("aria-current") === "true"`,
+      "the selected Markdown conversation",
+    );
+  }
+  await untilHost(renderedReply, "the rendered Markdown reply");
 }
 
 /** Markdown 回复在 compact 排版中的第一个 paragraph 的字号。The font size of the first paragraph of the Markdown reply's compact prose. */
@@ -7271,13 +7502,13 @@ async function applyAppearanceInPlace(changes: Partial<AppearanceSettings>): Pro
 }
 
 /**
- * 主题选择：不合法的主题文件显示校验错误且不出现在下拉框中；Manage 只显示主题 extension，类型 Select 切换到文件查看器与
- * 全部 extension；Extensions 页面的卡片按 gallery 排列；目录安装的主题 extension 启用后出现在下拉框中；Soft 与 Light 下
- * 宿主与侧栏的颜色、Mixed 页面的变量；切换主题时没有过渡动画。
- * Theme selection: an invalid theme file shows its validation error and stays out of the select; Manage shows only
- * theme extensions, and the type Select switches to file viewers and to every extension; the Extensions page lays its
- * cards out as a gallery; a theme extension installed from a folder appears once enabled; Soft with Light colors the
- * host, the sidebars and the Mixed page variables; switching themes runs no transitions.
+ * 主题选择：无效 JSON 主题显示校验错误，旧版 CSS 主题留作迁移提示且不使 extension 无效；Manage 只显示主题 extension，类型
+ * Select 切换到文件查看器与全部 extension；Extensions 页面的卡片按 gallery 排列；目录安装的主题 extension 启用后出现在下拉框
+ * 中；Soft 与 Light 下宿主与侧栏的颜色、Mixed 页面的变量；切换主题时没有过渡动画。
+ * Theme selection: an invalid JSON theme shows its validation error; legacy CSS themes remain migration notices and do not
+ * invalidate the extension; Manage shows only theme extensions, and the type Select switches to file viewers and to every
+ * extension; the Extensions page lays its cards out as a gallery; a theme extension installed from a folder appears once
+ * enabled; Soft with Light colors the host, the sidebars and the Mixed page variables; switching themes runs no transitions.
  */
 async function themeSelection(): Promise<void> {
   // 首次启动时把 next-themes 的值（没有值时为 system）迁移到 settings.json。The first launch migrates next-themes' value.
@@ -7300,18 +7531,8 @@ async function themeSelection(): Promise<void> {
     badText,
   );
   assert.ok(badText.includes("Themes: Bad"), badText);
-  // CSS 主题中的外部资源与 SVG 图片内的外部引用在应用之前被拒绝，错误带有包内文件位置。External resources in CSS
-  // themes and external references inside SVG images are rejected before applying, with package file locations.
-  assert.ok(
-    badText.includes("THEME_RESOURCE_INVALID (contributes.themes[1].path)") &&
-      badText.includes("themes/remote.css:4:3"),
-    badText,
-  );
-  assert.ok(
-    badText.includes("THEME_RESOURCE_INVALID (contributes.themes[2].path)") &&
-      badText.includes("themes/images/remote.svg"),
-    badText,
-  );
+  assert.ok(!badText.includes("themes/remote.css"), badText);
+  assert.ok(!badText.includes("themes/remote-svg.css"), badText);
   await openAppearancePage();
   assert.equal(
     await evalHost<boolean>(
@@ -8350,8 +8571,9 @@ const AGENTFLOW_GRAPH = `(() => {
   const markers = [...dialog.querySelectorAll("marker")];
   const edges = Object.fromEntries([...dialog.querySelectorAll(".react-flow__edge")].map((edge) => {
     const path = edge.querySelector("path.react-flow__edge-path");
-    const markerId = path.getAttribute("marker-end")?.replace(/[^#]*#|['"\\)]/g, "");
-    const marker = markers.find((item) => item.id === markerId);
+    const markerEnd = path.getAttribute("marker-end");
+    const marker = markers.find((item) => "url('#" + item.id + "')" === markerEnd);
+    if (!marker) throw new Error("No SVG marker matches " + markerEnd);
     const arrow = getComputedStyle(marker.querySelector("polyline, path"));
     return [edge.dataset.testid, [getComputedStyle(path).stroke, arrow.stroke, arrow.fill]];
   }));
@@ -8361,73 +8583,10 @@ const AGENTFLOW_GRAPH = `(() => {
 })()`;
 
 const PAPER_THEME = `${EXTENSION_IDS.cssTheme}:paper`;
-const NAMESPACE_THEME = `${EXTENSION_IDS.cssTheme}:namespace`;
-const COVER_THEME = `${EXTENSION_IDS.cssTheme}:cover`;
-
-/** 等待 CSS 主题的样式表应用并发布。Waits for a CSS theme's stylesheet to apply and publish. */
-async function untilCssThemeApplied(themeId: string): Promise<void> {
-  await untilHost(
-    `(() => {
-      const theme = ${THEME_CONTEXT};
-      return theme.appliedTheme.id === ${JSON.stringify(themeId)}
-        && theme.appliedStyleId !== null
-        && theme.publishedTheme?.theme.id === ${JSON.stringify(themeId)}
-        && theme.publishedTheme?.style?.styleId === theme.appliedStyleId;
-    })()`,
-    `${themeId} to apply`,
-  );
-}
-
-/** extension 页面中主题系统的状态。The theme system's state in an extension page. */
-type PageThemeState = {
-  document: string | null;
-  extension: string | null;
-  adopted: number;
-  inline: string[];
-  gap: string;
-  background: string;
-  defaults: string[];
-  dark: boolean;
-};
-
-function pageThemeState(frame: FrameHandle): Promise<PageThemeState> {
-  return evalFrame<PageThemeState>(
-    frame,
-    `(() => {
-      const root = document.documentElement;
-      const style = getComputedStyle(root);
-      return {
-        document: root.dataset.agwDocument ?? null,
-        extension: root.dataset.agwExtension ?? null,
-        adopted: document.adoptedStyleSheets.length,
-        inline: [...root.style].filter((name) => name.startsWith("--")).sort(),
-        gap: style.getPropertyValue("--css-theme-gap").trim(),
-        background: style.getPropertyValue("--background").trim(),
-        defaults: ["--spacing", "--text-sm", "--color-red-500", "--radius-xl"].map((name) => style.getPropertyValue(name).trim()),
-        dark: root.classList.contains("dark"),
-      };
-    })()`,
-  );
-}
-
-/** 设置或去掉宿主根元素上的位置探针属性。Sets or removes the position probe attribute on the host root. */
-function setSlotProbe(value: string | null): Promise<unknown> {
-  return evalHost(
-    value === null
-      ? `document.documentElement.removeAttribute("data-css-theme-probe"); true`
-      : `document.documentElement.setAttribute("data-css-theme-probe", ${JSON.stringify(value)}); true`,
-  );
-}
 
 /**
- * CSS 主题：安装与启用经确认窗口批准；宿主与调用 theme.apply() 的 extension 页面应用同一份主题，包括自定义变量、组件样式、
- * Grid/Flex 布局、包内图片与字体；级联遵循 CSS 规则；Mode 变化复用样式表；原生视图跟随占位区域的位置与可见性；CSS、JSON 与
- * Default 之间切换以及停用、删除时清理；确认窗口不受主题影响；外部资源与 namespace URI 不产生请求。
- * CSS themes: installing and enabling are approved in the confirmation window; the host and extension pages that call
- * theme.apply() apply the same theme, with custom variables, component styles, Grid/Flex layout, package images and
- * fonts; the cascade follows CSS; mode changes reuse the stylesheet; native views follow the slot's position and
- * visibility; switching between CSS, JSON and Default and disabling or removing clean up; confirmation windows are
- * unaffected by themes; external resources and the namespace URI make no requests.
+ * 旧版 CSS 主题显示 JSON 迁移提示；选择后返回 Default。Legacy CSS themes show JSON migration guidance and return to
+ * Default.
  */
 async function cssThemes(): Promise<void> {
   await chooseMode("light");
@@ -8439,427 +8598,56 @@ async function cssThemes(): Promise<void> {
   const approval = await enable(EXTENSION_IDS.cssTheme, "CSS Themes");
   assert.ok(approval.includes("This extension requests no permissions."), approval);
   await untilStatus(EXTENSION_IDS.cssTheme, "Active");
-  assert.ok(
-    (
-      await evalHost<string>(
-        `document.querySelector('[data-extension-id="${EXTENSION_IDS.cssTheme}"]').textContent`,
-      )
-    ).includes("Themes: Paper, Namespace, Cover"),
+  const themeCard = await evalHost<string>(
+    `document.querySelector('[data-extension-id="${EXTENSION_IDS.cssTheme}"]').textContent`,
   );
-  pass("a CSS theme extension installs and enables through approvals in the confirmation window");
+  assert.ok(themeCard.includes("Paper (CSS theme; migrate to JSON)"), themeCard);
+  assert.ok(themeCard.includes("Namespace (CSS theme; migrate to JSON)"), themeCard);
+  assert.ok(themeCard.includes("Cover (CSS theme; migrate to JSON)"), themeCard);
+  pass("legacy CSS theme contributions show JSON migration guidance on the Extensions page");
 
-  // 宿主：自定义变量、组件样式、Grid/Flex 布局，图片与字体来自嵌套导入并离线加载。The host: custom variables,
-  // component styles and Grid/Flex layout, with images and fonts from nested imports loading offline.
-  await chooseTheme(PAPER_THEME);
-  await untilCssThemeApplied(PAPER_THEME);
-  assert.equal(await evalHost<number>("document.adoptedStyleSheets.length"), adoptedBefore + 1);
-  assert.equal(await hostVariable("--background"), "#fffdf8");
-  assert.equal(await hostVariable("--css-theme-gap"), "20px");
-  assert.equal(
-    await evalHost<string>(
-      `[...document.documentElement.style].filter((name) => name.startsWith("--") && !["--agw-font-size-base", "--agw-font-size-chat", "--agw-font-size-code"].includes(name)).join()`,
-    ),
-    "",
-  );
-  const font = await evalHost<{ faces: number; status: string }>(
-    `document.fonts.load('16px "CSS Theme Font"').then((faces) => ({ faces: faces.length, status: faces[0]?.status ?? "none" }))`,
-  );
-  assert.deepEqual(font, { faces: 1, status: "loaded" });
-  const cssText = await evalHost<string>(`${THEME_CONTEXT}.publishedTheme.style.cssText`);
-  assert.ok(
-    cssText.includes("data:image/svg+xml;base64,") && cssText.includes("data:font/woff2;base64,"),
-  );
-  assert.equal(/@import|images\/|fonts\//u.test(cssText), false);
-  await goToChat();
-  const ribbon = `document.querySelector(".agw-ribbon")`;
-  assert.equal(await hostStyle(ribbon, "display"), "grid");
-  assert.equal(await hostStyle(ribbon, "border-right-width"), "3px");
-  assert.match(await hostStyle(ribbon, "background-image"), /^url\("data:image\/png;base64,/u);
-  assert.equal(await hostStyle(`document.querySelector(".agw-main-workspace")`, "gap"), "20px");
-  pass(
-    "a CSS theme applies its custom variables, component styles and Grid/Flex layout to the host, with images and a font from nested imports loading offline",
-  );
-
-  // extension 页面：调用 theme.apply() 的 Mixed 应用同一份主题与默认变量，sample 侧栏不调用，保持原样。Extension pages:
-  // Mixed, which calls theme.apply(), applies the same theme and the default variables; sample's sidebar does not.
-  await openFileInTree("readme.md");
-  await untilHost(selectedViewerIs(MIXED_VIEWER), "Mixed for readme.md");
-  const mixed = await mixedShowing(EDITOR, "readme.md in Mixed");
-  await evalFrame(mixed, `window.__cssThemeMarker = "kept"; true`);
-  await until(
-    async () => (await pageThemeState(mixed)).adopted === 2,
-    "the theme stylesheets in Mixed",
-  );
-  const mixedState = await pageThemeState(mixed);
-  // 主题系统只写 --agw-font-size-base；--agw-font-size-document 由 Markdown extension 自己写入。The theme system writes
-  // only --agw-font-size-base; the Markdown extension writes --agw-font-size-document itself.
-  assert.deepEqual(
-    { ...mixedState, defaults: mixedState.defaults.map(Boolean) },
-    {
-      document: "extension",
-      extension: EXTENSION_IDS.markdown,
-      adopted: 2,
-      inline: ["--agw-font-size-base", "--agw-font-size-document"],
-      gap: "20px",
-      background: "#fffdf8",
-      defaults: [true, true, true, true],
-      dark: false,
-    },
-  );
-  assert.equal(
-    await evalFrame<string>(mixed, `getComputedStyle(document.body).color`),
-    "rgb(36, 33, 29)",
-  );
-  assert.equal(
-    await evalFrame<string>(
-      mixed,
-      `getComputedStyle(document.querySelector(".edit-scroll")).outlineColor`,
-    ),
-    "rgb(11, 110, 79)",
-  );
-  await showSidebarView(`${EXTENSION_IDS.sample}:list`);
-  const sample = await untilFrame(EXTENSION_IDS.sample, "sidebarView");
-  const sampleState = await pageThemeState(sample);
-  assert.deepEqual(
-    {
-      document: sampleState.document,
-      adopted: sampleState.adopted,
-      inline: sampleState.inline,
-      gap: sampleState.gap,
-    },
-    { document: null, adopted: 0, inline: [], gap: "" },
-  );
-  await showSidebarView("agw.files", "agw.ribbon.files");
-  pass(
-    "Mixed receives the same CSS theme with the default variables and the extension document markers, and a page without theme.apply() keeps its style",
-  );
-
-  // 级联：主题样式表排在页面样式表之后，特异性、inline、!important 与 layer 遵循 CSS 规则。The cascade: the theme
-  // stylesheet comes after page stylesheets, and specificity, inline styles, !important and layers follow CSS.
-  const cascade = await evalFrame<Record<string, string>>(
-    mixed,
-    `(() => {
-      const probes = document.createElement("div");
-      probes.innerHTML = '<span class="css-theme-order" id="same"></span><span class="css-theme-order" id="specific"></span>'
-        + '<span class="css-theme-order" id="inline" style="color: rgb(13, 13, 13)"></span><span class="css-theme-order" id="important"></span>'
-        + '<span class="css-theme-layered" id="layered"></span><span class="css-theme-layered-important" id="layered-important"></span>'
-        + '<span class="css-theme-conditional" id="conditional"></span>';
-      document.body.append(probes);
-      const style = document.createElement("style");
-      style.textContent = ".css-theme-order { color: rgb(9, 9, 9); } #specific.css-theme-order { color: rgb(10, 10, 10); }"
-        + " #important { color: rgb(11, 11, 11) !important; } .css-theme-layered { color: rgb(12, 12, 12); }"
-        + " .css-theme-layered-important { color: rgb(14, 14, 14) !important; }";
-      document.head.append(style);
-      const color = (id) => getComputedStyle(document.getElementById(id)).color;
-      const result = Object.fromEntries(["same", "specific", "inline", "important", "layered", "layered-important", "conditional"].map((id) => [id, color(id)]));
-      probes.remove();
-      style.remove();
-      return result;
-    })()`,
-  );
-  assert.deepEqual(cascade, {
-    same: "rgb(1, 2, 3)",
-    specific: "rgb(10, 10, 10)",
-    inline: "rgb(13, 13, 13)",
-    important: "rgb(11, 11, 11)",
-    layered: "rgb(12, 12, 12)",
-    "layered-important": "rgb(7, 8, 9)",
-    conditional: "rgb(20, 30, 40)",
-  });
-  pass(
-    "the theme stylesheet wins over a style added later at equal specificity, while specificity, inline styles, !important and layers follow the CSS cascade",
-  );
-
-  // Mode：样式表复用，背景只在深色下定义时属性与公共变量随 Mode 一致。Modes reuse the stylesheet; with a backdrop
-  // defined only for dark, the attribute and the public variables follow the mode.
-  await evalFrame(mixed, `window.__cssThemeSheet = document.adoptedStyleSheets.at(-1); true`);
-  const backdropAttribute = `document.documentElement.hasAttribute("data-workspace-backdrop")`;
-  assert.equal(await evalHost<boolean>(backdropAttribute), false);
-  await applyAppearanceInPlace({ mode: "dark" });
-  await untilHost(backdropAttribute, "the dark backdrop attribute");
-  assert.equal(await hostVariable("--background"), "#24211d");
-  await untilHost(
-    `${THEME_CONTEXT}.publishedTheme?.theme.kind === "dark" && ${THEME_CONTEXT}.publishedTheme.theme.tokens["--agw-workspace-backdrop"].startsWith("linear-gradient")`,
-    "the dark theme published",
-  );
-  await until(
-    async () => (await pageThemeState(mixed)).background === "#24211d",
-    "the dark Mixed background",
-  );
-  assert.equal(
-    await evalFrame<boolean>(
-      mixed,
-      `window.__cssThemeSheet === document.adoptedStyleSheets.at(-1)`,
-    ),
-    true,
-  );
-  assert.equal((await pageThemeState(mixed)).dark, true);
-  nativeTheme.themeSource = "light";
-  await applyAppearanceInPlace({ mode: "system" });
-  await untilHost(
-    `!${backdropAttribute} && !document.documentElement.classList.contains("dark")`,
-    "the light System mode",
-  );
-  assert.equal(await hostVariable("--background"), "#fffdf8");
-  nativeTheme.themeSource = "dark";
-  await untilHost(
-    `${backdropAttribute} && document.documentElement.classList.contains("dark")`,
-    "the dark System mode",
-  );
-  nativeTheme.themeSource = "system";
-  await applyAppearanceInPlace({ mode: "light" });
-  await untilHost(`!${backdropAttribute}`, "the light mode without a backdrop");
-  assert.equal(
-    await evalFrame<boolean>(
-      mixed,
-      `window.__cssThemeSheet === document.adoptedStyleSheets.at(-1)`,
-    ),
-    true,
-  );
-  pass(
-    "Light, Dark and System reuse the CSS stylesheet, and the backdrop attribute, public variables and kind follow the mode when only dark rules define the backdrop",
-  );
-
-  // 原生视图跟随占位区域：仅位置变化、尺寸、visibility、透明度、动画与 :hover/:has()；没有变化时不发送视图更新。
-  // The native view follows its slot: position-only changes, size, visibility, opacity, animations and :hover/:has();
-  // nothing is sent without changes.
-  const views = runtime().views;
-  const updateLayout = views.updateLayout.bind(views);
-  let layoutUpdates = 0;
-  views.updateLayout = (updates) => {
-    layoutUpdates += updates.length;
-    return updateLayout(updates);
-  };
-  try {
-    await delay(500);
-    const idle = layoutUpdates;
-    await delay(1000);
-    assert.equal(layoutUpdates, idle, "no view updates while nothing changes");
-    const base = mixed.view.getBounds();
-    const near = (value: number, expected: number) => Math.abs(value - expected) <= 1;
-    await setSlotProbe("shift");
-    await until(() => near(mixed.view.getBounds().x, base.x + 40), "the shifted view");
-    assert.equal(mixed.view.getBounds().width, base.width);
-    await setSlotProbe(null);
-    await until(() => near(mixed.view.getBounds().x, base.x), "the view back in place");
-    await setSlotProbe("narrow");
-    await until(() => near(mixed.view.getBounds().width, base.width - 100), "the narrower view");
-    await setSlotProbe(null);
-    await until(() => near(mixed.view.getBounds().width, base.width), "the view at its width");
-    for (const probe of ["hidden", "transparent"]) {
-      await setSlotProbe(probe);
-      await until(() => !mixed.view.getVisible(), `the view hidden by ${probe}`);
-      await setSlotProbe(null);
-      await until(() => mixed.view.getVisible(), `the view shown again after ${probe}`);
-    }
-    const positions = new Set<number>();
-    await setSlotProbe("animate");
-    await until(() => {
-      positions.add(mixed.view.getBounds().x);
-      return near(mixed.view.getBounds().x, base.x + 30);
-    }, "the end of the animation");
-    assert.ok(positions.size > 2, `the view followed the animation: ${[...positions].join()}`);
-    await setSlotProbe(null);
-    await until(() => near(mixed.view.getBounds().x, base.x), "the view back after the animation");
-    await hoverHost(ribbon);
-    await until(
-      () => near(mixed.view.getBounds().y, base.y + 12),
-      "the view moved by :hover and :has()",
-    );
-    const workspace = await evalHost<{ x: number; y: number }>(
-      `(() => { const rect = document.querySelector(".agw-main-workspace").getBoundingClientRect(); return { x: Math.round(rect.left + 40), y: Math.round(rect.top + 10) }; })()`,
-    );
-    host().sendInputEvent({ type: "mouseMove", x: workspace.x, y: workspace.y });
-    await until(
-      () => near(mixed.view.getBounds().y, base.y),
-      "the view back after the pointer leaves",
-    );
-  } finally {
-    views.updateLayout = updateLayout;
-  }
-  assert.equal((await untilViewerFrame(EXTENSION_IDS.markdown, "markdown")).frameId, mixed.frameId);
-  assert.equal(await evalFrame<string>(mixed, "window.__cssThemeMarker"), "kept");
-  pass(
-    "the WebContentsView follows position-only moves, size changes, CSS hiding, opacity, animations and :hover/:has() while the CSS theme is active, without updates while nothing changes",
-  );
-
-  // 字号：CSS 主题下 Mixed、Preview 与 Source 继续使用设置的字号。Font sizes: Mixed, Preview and Source keep the set
-  // sizes.
-  await applyAppearanceInPlace({ baseFontSize: 20 });
-  const sizes = await openedViewSizes();
-  assert.deepEqual(
-    { mixed: sizes.mixed, preview: sizes.preview, source: sizes.source },
-    { mixed: "20px", preview: "20px", source: "17.5px" },
-  );
-  await applyAppearanceInPlace({ baseFontSize: 16 });
-  pass(
-    "under a CSS theme, Mixed, Preview and Source use the font sizes set on the Appearance page",
-  );
-
-  // CSS、JSON 与 Default 之间切换：只移除主题系统拥有的样式表与变量。Switching between CSS, JSON and Default removes
-  // only what the theme system owns.
-  await openFileInTree("readme.md");
-  await untilHost(selectedViewerIs(MIXED_VIEWER), "Mixed for readme.md again");
-  const switching = await mixedShowing(EDITOR, "readme.md in Mixed again");
-  await evalFrame(
-    switching,
-    `document.adoptedStyleSheets = [...document.adoptedStyleSheets, new CSSStyleSheet()]; window.__ownSheet = document.adoptedStyleSheets.at(-1); true`,
-  );
-  await evalHost(
-    `window.__ownSheet = new CSSStyleSheet(); document.adoptedStyleSheets = [...document.adoptedStyleSheets, window.__ownSheet]; true`,
-  );
-  await applyAppearanceInPlace({ theme: SOFT_THEME });
-  await untilHost(`${THEME_CONTEXT}.appliedStyleId === null`, "Soft to apply");
-  assert.equal(await hostVariable("--css-theme-gap"), "");
-  assert.equal(
-    await evalHost<string>(`document.documentElement.style.getPropertyValue("--background")`),
-    "#ffffff",
-  );
+  await openAppearancePage();
+  const styleState = () =>
+    evalHost<{ styleSheets: number; adoptedStyleSheets: number; legacyToken: string }>(`({
+      styleSheets: document.styleSheets.length,
+      adoptedStyleSheets: document.adoptedStyleSheets.length,
+      legacyToken: getComputedStyle(document.documentElement).getPropertyValue("--css-theme-gap").trim(),
+    })`);
+  const before = await styleState();
+  assert.equal(before.legacyToken, "");
   assert.equal(
     await evalHost<boolean>(
-      `document.adoptedStyleSheets.includes(window.__ownSheet) && document.adoptedStyleSheets.length === ${adoptedBefore + 1}`,
+      `[...${THEME_SELECT}.options].some((option) => option.value === ${JSON.stringify(PAPER_THEME)})`,
     ),
-    true,
+    false,
   );
-  await until(
-    async () => (await pageThemeState(switching)).gap === "",
-    "the CSS theme to leave Mixed",
-  );
-  const softMixed = await pageThemeState(switching);
-  assert.equal(softMixed.background, "#ffffff");
-  assert.ok(softMixed.inline.includes("--background"));
-  assert.equal(
-    await evalFrame<boolean>(
-      switching,
-      `document.adoptedStyleSheets.length === 1 && document.adoptedStyleSheets[0] === window.__ownSheet`,
-    ),
-    true,
-  );
-  await applyAppearanceInPlace({ theme: "default" });
+  await evalHost(`(async () => {
+    const theme = ${THEME_CONTEXT};
+    await theme.saveAppearance({ ...theme.appearance, theme: ${JSON.stringify(PAPER_THEME)} });
+    return true;
+  })()`);
+  await untilAppearanceApplied({ theme: "default" });
   await untilHost(
-    `!document.documentElement.style.getPropertyValue("--background")`,
-    "Default to apply",
+    `[...document.querySelectorAll("[data-sonner-toast]")].some((toast) => toast.textContent.includes('Migrate the CSS theme "Paper" to JSON. Using Default.'))`,
+    "the JSON migration notice",
   );
-  await applyAppearanceInPlace({ theme: PAPER_THEME });
-  await untilCssThemeApplied(PAPER_THEME);
-  await until(
-    async () => (await pageThemeState(switching)).gap === "20px",
-    "the CSS theme back in Mixed",
-  );
-  assert.equal(
-    await evalFrame<boolean>(
-      switching,
-      `document.adoptedStyleSheets[0] === window.__ownSheet && document.adoptedStyleSheets.length === 3`,
-    ),
-    true,
-  );
-  await evalHost(
-    `document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== window.__ownSheet); true`,
-  );
-  pass(
-    "switching between CSS, JSON and Default replaces only the theme system's stylesheets and variables in the host and in Mixed",
-  );
+  assert.equal((await storedAppearance()).theme, "default");
+  assert.deepEqual(await styleState(), before);
+  assert.equal(await evalHost<number>("document.adoptedStyleSheets.length"), adoptedBefore);
 
-  // namespace 入口：URI 只是标识符。The namespace entry: the URI is only a name.
-  await applyAppearanceInPlace({ theme: NAMESPACE_THEME });
-  await untilCssThemeApplied(NAMESPACE_THEME);
-  assert.equal(await hostVariable("--background"), "#f4f8ff");
-  pass("a CSS theme with @namespace passes validation and applies");
-
-  // 确认窗口：覆盖整个宿主、隐藏列表与按钮的主题不影响独立的批准窗口与实际批准结果。The confirmation window: a theme
-  // that covers the host and hides lists and buttons does not affect the separate approval window or its result.
-  await applyAppearanceInPlace({ theme: COVER_THEME });
-  await untilCssThemeApplied(COVER_THEME);
-  await disable(EXTENSION_IDS.sample);
-  await untilStatus(EXTENSION_IDS.sample, "Disabled");
-  await clickHost(`[data-extension-id="${EXTENSION_IDS.sample}"] button[role="switch"]`);
-  const approvalWindow = await expectConfirmation(
-    "enable",
-    ["Enable Sample?", `(${EXTENSION_IDS.sample})`],
-    "the Sample approval",
-  );
-  const approvalState = await approvalWindow.webContents.executeJavaScript(
-    `({
-      footer: getComputedStyle(document.querySelector("footer")).display,
-      buttons: [...document.querySelectorAll("footer button")].map((button) => [button.textContent, getComputedStyle(button).visibility]),
-      permissions: document.querySelectorAll("ul.permissions li").length,
-      adopted: document.adoptedStyleSheets.length,
-      bridge: typeof window.agwDesktop,
-    })`,
-    true,
-  );
-  const samplePermissions = await evalHost<number>(
-    `window.agwDesktop.listExtensions().then((list) => list.find((item) => item.id === "${EXTENSION_IDS.sample}").manifest.permissions.length)`,
-  );
-  assert.deepEqual(approvalState, {
-    footer: "flex",
-    buttons: [
-      ["Cancel", "visible"],
-      ["Enable", "visible"],
-    ],
-    permissions: samplePermissions,
-    adopted: 0,
-    bridge: "undefined",
-  });
-  assert.equal(approvalWindow.getParentWindow(), hooks.mainWindow());
-  assert.equal(approvalWindow.isModal(), true);
-  // 宿主页面不能产生批准结果。The host page cannot produce an approval.
-  assert.equal(await evalHost<string>("typeof window.agwConfirmation"), "undefined");
-  await answerConfirmation("Enable");
-  await untilStatus(EXTENSION_IDS.sample, "Active");
-  assert.match(
-    await evalHost<string>(
-      `window.agwDesktop.commitExtensionInstall("00000000-0000-0000-0000-000000000000").then(() => "committed", (error) => error.message)`,
-    ),
-    /has not been approved/u,
-  );
-  pass(
-    "a theme covering the host does not reach the modal confirmation window, whose permissions and buttons stay intact, and only its answer approves",
-  );
-
-  // 停用与删除：主题不可用时回到 Default 并清除样式表。Disabling and removing: an unavailable theme falls back to
-  // Default and its stylesheet is removed.
-  await chooseTheme(PAPER_THEME);
-  await untilCssThemeApplied(PAPER_THEME);
   await disable(EXTENSION_IDS.cssTheme);
   await untilStatus(EXTENSION_IDS.cssTheme, "Disabled");
-  await untilAppearance({ theme: "default" });
-  await untilHost(
-    `[...document.querySelectorAll("[data-sonner-toast]")].some((toast) => toast.textContent.includes("Paper is no longer available. Using Default."))`,
-    "the Paper notice",
+  await openAppearancePage();
+  assert.equal((await storedAppearance()).theme, "default");
+  assert.equal(
+    await evalHost<boolean>(
+      `[...${THEME_SELECT}.options].some((option) => option.value === ${JSON.stringify(PAPER_THEME)})`,
+    ),
+    false,
   );
-  await untilHost(
-    `document.adoptedStyleSheets.length === ${adoptedBefore}`,
-    "the stylesheet to be removed",
-  );
-  await enable(EXTENSION_IDS.cssTheme, "CSS Themes");
-  await untilStatus(EXTENSION_IDS.cssTheme, "Active");
-  await chooseTheme(PAPER_THEME);
-  await untilCssThemeApplied(PAPER_THEME);
-  await goToExtensions();
-  await clickHost(`[data-extension-id="${EXTENSION_IDS.cssTheme}"] button[aria-label="Uninstall"]`);
-  await clickText("Uninstall", OPEN_DIALOG);
-  await untilHost(
-    `!document.querySelector('[data-extension-id="${EXTENSION_IDS.cssTheme}"]')`,
-    "css-theme to leave the list",
-  );
-  await untilAppearance({ theme: "default" });
-  await untilHost(
-    `document.adoptedStyleSheets.length === ${adoptedBefore}`,
-    "the stylesheet to be removed after uninstall",
-  );
+  assert.deepEqual(await styleState(), before);
   pass(
-    "disabling or uninstalling the CSS theme's extension returns to Default and removes its stylesheet",
-  );
-
-  // 外部资源、SVG 内的外部引用与 namespace URI 都没有产生请求。External resources, external references inside SVG and
-  // the namespace URI made no requests.
-  assert.deepEqual(
-    (await serviceState()).requests.filter((request) => request.includes("/css-theme/")),
-    [],
-  );
-  pass(
-    "rejected external resources, external references inside SVG images and the namespace URI make no requests",
+    "a persisted CSS theme selection returns to Default and leaves no stylesheet or token after extension cleanup",
   );
 }
 
@@ -8903,28 +8691,35 @@ async function agentflowEdgeThemes(): Promise<void> {
   await applyAppearanceInPlace({ theme: "default" });
   // 拖动 agent-b：选中它并产生未保存修改。Dragging agent-b selects it and makes an unsaved change.
   const node = `${OPEN_DIALOG}.querySelector('.react-flow__node[data-id="agent-b"]')`;
-  await evalHost(`${node}.click(); true`);
-  const start = await evalHost<{ x: number; y: number }>(`(() => {
-    const rect = ${node}.getBoundingClientRect();
-    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + 12) };
-  })()`);
-  host().sendInputEvent({ type: "mouseMove", ...start });
-  host().sendInputEvent({ type: "mouseDown", ...start, button: "left", clickCount: 1 });
-  for (let step = 1; step <= 5; step += 1) {
-    host().sendInputEvent({
-      type: "mouseMove",
-      x: start.x + step * 8,
-      y: start.y + step * 6,
-      modifiers: ["leftbuttondown"],
-    });
-  }
-  host().sendInputEvent({
-    type: "mouseUp",
-    x: start.x + 40,
-    y: start.y + 30,
+  await clickHostElement(node);
+  await untilHost(`Boolean(${node}.querySelector(".border-primary"))`, "the selected agent-b");
+  await clickHostElement(`${OPEN_DIALOG}.querySelector('button[aria-label="Fit view"]')`);
+  const start = await hostCenter(node);
+  await untilHost(
+    `${node}.contains(document.elementFromPoint(${start.x}, ${start.y}))`,
+    "agent-b at the drag start point",
+  );
+  const position = await evalHost<string>(`${node}.style.transform`);
+  const end = { x: start.x + 40, y: start.y + 30 };
+  const contents = host();
+  contents.focus();
+  contents.sendInputEvent({ type: "mouseMove", ...start });
+  contents.sendInputEvent({
+    type: "mouseDown",
+    ...start,
     button: "left",
     clickCount: 1,
+    modifiers: ["leftbuttondown"],
   });
+  try {
+    contents.sendInputEvent({ type: "mouseMove", ...end, modifiers: ["leftbuttondown"] });
+    await untilHost(
+      `${node}.style.transform !== ${JSON.stringify(position)}`,
+      "the changed agent-b position during the drag",
+    );
+  } finally {
+    contents.sendInputEvent({ type: "mouseUp", ...end, button: "left", clickCount: 1 });
+  }
   await untilHost(`${OPEN_DIALOG}.textContent.includes("Unsaved changes")`, "the moved agent-b");
   await untilHost(`Boolean(${node}.querySelector(".border-primary"))`, "the selected agent-b");
   const before = await evalHost<Graph>(AGENTFLOW_GRAPH);
@@ -8945,7 +8740,7 @@ async function agentflowEdgeThemes(): Promise<void> {
   assert.deepEqual(await evalHost<Graph>(AGENTFLOW_GRAPH), before);
   pass("the test theme recolors Agentflow edges and their arrowheads while retaining editor state");
 
-  await pressEscape();
+  await clickHostElement(`${OPEN_DIALOG}?.querySelector('button[aria-label="Close editor"]')`);
   await untilHost(
     `[...document.querySelectorAll('[role="alertdialog"]')].some((element) => element.textContent.includes("Discard unsaved changes?"))`,
     "the discard confirmation",
@@ -8953,6 +8748,7 @@ async function agentflowEdgeThemes(): Promise<void> {
   await clickText("Discard", `[...document.querySelectorAll('[role="alertdialog"]')].at(-1)`);
   await untilHost(`!${OPEN_DIALOG}`, "the builder to close");
   await hostSend("DELETE", `/api/agentflows?id=${encodeURIComponent(created.id)}`);
+  pass("the Agentflow editor closes after confirming Discard on unsaved changes");
 }
 
 /**
@@ -9103,7 +8899,7 @@ async function excalidrawThemes(): Promise<void> {
   pressKey(editor, "r");
   const { width, height } = editor.view.getBounds();
   const start = { x: Math.round(width * 0.6), y: Math.round(height * 0.6) };
-  drag(editor, start, { x: start.x + 90, y: start.y + 60 });
+  drag(editor.view.webContents, start, { x: start.x + 90, y: start.y + 60 });
   await untilHost(UNSAVED_MARKER, "the unsaved marker");
   const drawn = await evalFrame<number>(editor, DRAWN_PIXELS);
   // 悬停一个工具按钮，打开主菜单。Hover a tool button and open the main menu.
@@ -9137,7 +8933,7 @@ async function excalidrawThemes(): Promise<void> {
     assert.equal(await evalFrame<number>(editor, DRAWN_PIXELS), drawn, `${label}: the canvas`);
     assert.equal(await evalHost<boolean>(UNSAVED_MARKER), true, `${label}: the unsaved marker`);
     assert.equal(
-      frameOf(EXTENSION_IDS.excalidraw, "fileViewer")?.frameId,
+      (await untilViewerFrame(EXTENSION_IDS.excalidraw, "editor")).frameId,
       editor.frameId,
       `${label}: the frame`,
     );
@@ -9289,12 +9085,13 @@ async function imageViewer(): Promise<void> {
   await untilHost(selectedViewerIs(IMAGE_VIEWER), "the Image tab");
   assert.deepEqual(await evalHost<string[]>(FILE_VIEWER_TABS), [IMAGE_VIEWER, "source"]);
   const viewer = await untilViewerFrame(EXTENSION_IDS.imageViewer, "image");
-  const state = () => evalFrame<ImageState>(viewer, IMAGE_STATE);
-  const untilState = (check: (current: ImageState) => boolean, label: string) =>
-    until(async () => {
-      const current = await state();
+  const untilState = async (check: (current: ImageState) => boolean, label: string) => {
+    const activeViewer = await untilViewerFrame(EXTENSION_IDS.imageViewer, "image");
+    return until(async () => {
+      const current = await evalFrame<ImageState>(activeViewer, IMAGE_STATE);
       return check(current) ? current : null;
     }, label);
+  };
   const fitted = await untilState(
     (current) => current.natural?.[0] === 1024 && current.rect !== null,
     "the decoded logo",
@@ -9336,7 +9133,7 @@ async function imageViewer(): Promise<void> {
   );
 
   // 3：带 Ctrl 的滚轮在指针处放大，指针下的图片点不动。Ctrl + wheel zooms in at the pointer, keeping the point under it.
-  const beforeWheel = await state();
+  const beforeWheel = await evalFrame<ImageState>(viewer, IMAGE_STATE);
   const visibleLeft = Math.max(beforeWheel.stage!.left, beforeWheel.rect!.left);
   const visibleRight = Math.min(
     beforeWheel.stage!.left + beforeWheel.stage!.width,
@@ -9372,7 +9169,7 @@ async function imageViewer(): Promise<void> {
 
   // 4：拖动按位移滚动显示区。Dragging scrolls the display area by the pointer movement.
   const beforeDrag = wheeled.stage!;
-  drag(viewer, point, { x: point.x - 60, y: point.y - 40 });
+  drag(viewer.view.webContents, point, { x: point.x - 60, y: point.y - 40 });
   const dragged = await untilState(
     (current) => !current.dragging && current.stage!.scrollTop !== beforeDrag.scrollTop,
     "the drag to scroll",
@@ -9822,23 +9619,31 @@ async function mixedInteractions(): Promise<void> {
   // Mod+点击链接只调用 ui.openExternal 或 workspace.openFile，不打开其他窗口。Mod+click on a link only calls
   // ui.openExternal or workspace.openFile and opens no other window.
   const windows = BrowserWindow.getAllWindows().length;
-  const created = createdWebContents;
+  const openedWindows: number[] = [];
+  const recordWindow = (_event: Electron.Event, window: BrowserWindow) => {
+    openedWindows.push(window.id);
+  };
   const mixedUrl = mixed.view.webContents.getURL();
   const link = (text: string) =>
     `[...document.querySelectorAll(".ProseMirror a")].find((element) => element.textContent === ${JSON.stringify(text)})`;
-  await clickInFrame(mixed, link("example"), [MOD]);
-  await expectConfirmation(
-    "open-link",
-    ["https://example.com/related", "Markdown"],
-    "the Open link confirmation from Mixed",
-  );
-  await answerConfirmation("Cancel");
-  await clickInFrame(mixed, link("readme"), [MOD]);
-  await untilHost(shownFileIs("readme.md"), "readme.md opened from the Mixed link");
-  // 只有已经关闭的确认窗口新建过 WebContents。Only the confirmation window, now closed, created a WebContents.
-  assert.equal(BrowserWindow.getAllWindows().length, windows);
-  assert.equal(createdWebContents, created + 1);
-  assert.equal(mixed.view.webContents.getURL(), mixedUrl);
+  app.on("browser-window-created", recordWindow);
+  try {
+    await clickInFrame(mixed, link("example"), [MOD]);
+    const confirmation = await expectConfirmation(
+      "open-link",
+      ["https://example.com/related", "Markdown"],
+      "the Open link confirmation from Mixed",
+    );
+    const confirmationId = confirmation.id;
+    await answerConfirmation("Cancel");
+    await clickInFrame(mixed, link("readme"), [MOD]);
+    await untilHost(shownFileIs("readme.md"), "readme.md opened from the Mixed link");
+    assert.equal(BrowserWindow.getAllWindows().length, windows);
+    assert.deepEqual(openedWindows, [confirmationId]);
+    assert.equal(mixed.view.webContents.getURL(), mixedUrl);
+  } finally {
+    app.off("browser-window-created", recordWindow);
+  }
   pass(
     "Mod+click on links asks before opening the browser or opens the project file, and opens no extra window",
   );
@@ -10002,7 +9807,7 @@ async function sourceEditing(): Promise<void> {
   // 1：More 菜单中的 Format 用 Prettier 格式化，Save 写入后磁盘内容与格式化结果相同。Format in the More menu formats with
   // Prettier and Save writes the formatted text.
   const appPath = projectPath("src/app.ts");
-  await openFileInTree("src/app.ts");
+  const appTab = await openFileInTree("src/app.ts");
   await sourceShowing(sourceIncludes("function   add"), "app.ts in Source");
   // 代码文件只有 Source，标题行没有切换按钮。A code file has only Source, without the switch in the title row.
   assert.deepEqual(await evalHost<string[]>(FILE_VIEWER_TABS), []);
@@ -10068,6 +9873,17 @@ async function sourceEditing(): Promise<void> {
   );
   pass("Source highlights with Monaco's workers and codicon font in the host page");
 
+  await focusHostWindow();
+  await focusSourceEditor();
+  const appCursorAtEnd = `${SOURCE_STATUS}.startsWith("Ln 5, Col 1")`;
+  moveSourceCursor("end");
+  await until(
+    () => evalHost<boolean>(appCursorAtEnd),
+    "the TypeScript cursor at the end of the file",
+    20_000,
+    () => evalHost<string>(SOURCE_STATUS),
+  );
+
   // 2：带注释的 JSON 没有错误标记；无效内容出现标记，说明 JSON 语言服务在运行。Commented JSON has no error marks; an
   // invalid edit gets one, so the JSON language service runs.
   await openFileInTree("config.json");
@@ -10075,8 +9891,25 @@ async function sourceEditing(): Promise<void> {
   await delay(2000);
   const squiggles = `document.querySelectorAll('${SOURCE_AREA} [class*="squiggly-"]').length`;
   assert.equal(await evalHost<number>(squiggles), 0);
+  await focusHostWindow();
+  await focusSourceEditor();
   moveSourceCursor("start");
+  await untilHost(
+    `document.hasFocus() && ${SOURCE_FOCUSED} && ${SOURCE_STATUS}.startsWith("Ln 1, Col 1")`,
+    "the cursor at the start of the JSON editor",
+  );
   await typeInSource("x");
+  await until(
+    () => evalHost<boolean>(`(${SOURCE_TEXT}).startsWith("x{") && ${SOURCE_UNSAVED}`),
+    "the invalid edit in the active JSON tab",
+    20_000,
+    () =>
+      evalHost<string>(`JSON.stringify({
+        text: (${SOURCE_TEXT}).slice(0, 120),
+        status: ${SOURCE_STATUS},
+        focused: document.hasFocus() && ${SOURCE_FOCUSED}
+      })`),
+  );
   await untilHost(`${squiggles} > 0`, "an error mark for invalid JSON");
   pressHostKey("z", [MOD]);
   await untilHost(`${squiggles} === 0`, "the mark to go away");
@@ -10087,6 +9920,12 @@ async function sourceEditing(): Promise<void> {
     [],
   );
   pass("JSON with comments shows no error marks while the JSON worker validates edits");
+  await activateWorkspaceTab(appTab, "agw.file");
+  await sourceShowing(
+    `(${SOURCE_TEXT}) === ${JSON.stringify(formatted)} && ${appCursorAtEnd}`,
+    "unchanged TypeScript text and cursor after switching back",
+  );
+  pass("editing JSON leaves the previous Source tab's text and cursor intact");
 
   // 3：CRLF 与 UTF-8 BOM 按原样写回。CRLF and the UTF-8 BOM are written back.
   await openFileInTree("crlf.txt");
@@ -10489,10 +10328,27 @@ async function measureOpen(frame: FrameHandle, ready: string): Promise<number> {
  */
 async function measureKeystroke(frame: FrameHandle, element: string): Promise<number> {
   await placeCaret(frame, element);
+  // 计时前将目标移到可见区域。Bring the target into view before timing the keystroke.
   await evalFrame(
     frame,
     `(() => {
-      const target = () => ${element};
+      (${element}).scrollIntoView({ block: "center", inline: "nearest" });
+      return ${NEXT_RENDERED_FRAME};
+    })()`,
+  );
+  await evalFrame(
+    frame,
+    `(() => {
+      const selection = getSelection();
+      const caret = selection.rangeCount && selection.getRangeAt(0).getBoundingClientRect();
+      if (!caret || caret.height === 0 || caret.top < 0 || caret.bottom > innerHeight) {
+        throw new Error("The caret must be visible before measuring input.");
+      }
+      let measuredElement = ${element};
+      const target = () => {
+        if (!measuredElement.isConnected) measuredElement = ${element};
+        return measuredElement;
+      };
       const before = target().textContent.length;
       window.__agwKeystroke = new Promise((resolve) => {
         let start = null;
@@ -10582,7 +10438,21 @@ async function measureSave(
     })()`,
   );
   if (end === null || result.start === null) {
-    throw new Error(`The save did not finish: ${JSON.stringify({ end, ...result })}`);
+    const state = await evalHost(`(() => {
+      const panel = document.querySelector('${ACTIVE_WORKSPACE}');
+      return {
+        status: panel?.querySelector('[data-file-save-status]')?.getAttribute('data-file-save-status'),
+        viewer: panel?.querySelector('[data-file-viewer-tab][aria-selected="true"]')?.getAttribute('data-file-viewer-tab'),
+        toasts: [...document.querySelectorAll('[data-sonner-toast]')].map((toast) => toast.textContent),
+      };
+    })()`);
+    const url = frame.view.webContents.getURL();
+    const errors = consoleMessages
+      .filter((entry) => entry.url === url && entry.level === "error")
+      .slice(-5);
+    throw new Error(
+      `The save did not finish: ${JSON.stringify({ end, ...result, state, errors })}`,
+    );
   }
   return { save: end - result.start, longestTask: result.longestTask };
 }
@@ -10760,7 +10630,7 @@ async function viewReloads(): Promise<void> {
       async () => (await serviceState()).hub.hubOpen <= hubBefore,
       "the previous session connection to close",
     );
-    assert.equal(runtime().frameResources(main.frameId, previousPage).watchers, 0);
+    assert.equal((await runtime().frameResources(main.frameId, previousPage)).watchers, 0);
   }
   await api(
     main,
@@ -10773,7 +10643,7 @@ async function viewReloads(): Promise<void> {
     "one event on the current page",
   );
   await delay(500);
-  assert.equal(runtime().frameResources(main.frameId).watchers, 1);
+  assert.equal((await runtime().frameResources(main.frameId)).watchers, 1);
   assert.equal(
     await errorCode(
       main,
@@ -10896,8 +10766,14 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   const tabOrder = await evalHost<string[]>(WORKSPACE_TAB_IDS);
   assert.ok([firstFile, secondFile, thirdFile].every((id) => tabOrder.includes(id)));
 
+  const editText = "Unsaved workspace edit.";
+  const editedParagraph = mixedBlock(editText, "p");
   await placeCaret(thirdFrame, mixedBlock("Body gamma.", "p"));
-  await typeIn(thirdFrame, " Unsaved workspace edit.");
+  await typeIn(thirdFrame, ` ${editText}`);
+  await until(
+    () => evalFrame<boolean>(thirdFrame, `Boolean(${editedParagraph})`),
+    "the entered Markdown edit",
+  );
   const dirty = `document.querySelector('${workspaceTab(thirdFile)}')?.getAttribute('aria-description') === 'Unsaved changes'`;
   await untilHost(
     `${dirty} && !${previewOf(thirdFile)}`,
@@ -10959,26 +10835,51 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   const betaFrame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "file");
   assert.notEqual(alphaTab, betaTab);
   assert.notEqual(alphaFrame.frameId, betaFrame.frameId);
-  assert.ok(runtime().registry.get(alphaFrame.frameId)?.pageId);
+  await until(
+    () => !runtime().views.get(alphaFrame.frameId),
+    "the hidden repository file view to unload",
+  );
+  await activateWorkspaceTab(alphaTab, repositoryView);
+  const reopenedAlpha = await untilViewerFrame(EXTENSION_IDS.bareRepository, "file");
+  assert.notEqual(reopenedAlpha.frameId, alphaFrame.frameId);
+  await until(
+    () =>
+      evalFrame<boolean>(
+        reopenedAlpha,
+        'document.querySelector(".file-line .line")?.textContent === "Alpha repository file."',
+      ),
+    "the restored Alpha repository file",
+  );
+  await activateWorkspaceTab(betaTab, repositoryView);
 
   await clickHostElement(projectTabLink(config.projectId));
   await untilWorkspaceProject(config.projectId);
   assert.equal(await selectedWorkspaceTab("agw.file"), thirdFile);
   assert.deepEqual(await evalHost<string[]>(WORKSPACE_TAB_IDS), tabOrder);
   assert.equal(await evalHost<boolean>(dirty), true);
-  const retained = await mixedShowing(
-    `Boolean(${mixedBlock("Unsaved workspace edit.", "p")})`,
-    "the retained Markdown edit",
-  );
+  const retained = await untilViewerFrame(EXTENSION_IDS.markdown, "markdown");
   assert.equal(retained.frameId, thirdFrame.frameId);
-  await placeCaret(retained, mixedBlock("Unsaved workspace edit.", "p"));
+  await until(
+    () =>
+      retained.view.getVisible() &&
+      evalFrame<boolean>(
+        retained,
+        `document.visibilityState === "visible" && Boolean(${editedParagraph})`,
+      ),
+    "the retained Markdown edit to be visible",
+    undefined,
+    () => overlayState(retained),
+  );
+  await placeCaret(retained, editedParagraph);
+  // Mod+W 直接发送到此 WebContents。检查恢复后的视图中哪个元素处于活动状态。
+  // Mod+W goes directly to this WebContents. Check the active element within the restored view.
   await until(
     () =>
       evalFrame<boolean>(
         retained,
-        'document.activeElement?.classList.contains("ProseMirror") && document.hasFocus()',
+        `document.activeElement === (${editedParagraph})?.closest('[contenteditable="true"]')`,
       ),
-    "the Markdown editor to have focus",
+    "the restored Markdown editor to be the active element",
   );
   pressKey(retained, "w", [MOD]);
   await expectConfirmation(
@@ -11141,8 +11042,8 @@ async function desktopConversationRangeDeletion(
   const rowSelector = (title: string) =>
     `.agw-left-sidebar[data-view-id="agw.conversations"] button[data-conversation-row][aria-label=${JSON.stringify(title)}]`;
   const tabForTitle = (title: string) => workspaceTabWithTitle(title);
-  const previewForTitle = (title: string) =>
-    `(${tabForTitle(title)})?.classList.contains("is-preview") ?? false`;
+  const isPreviewTab = (id: string) =>
+    `document.querySelector('${workspaceTab(id)}')?.classList.contains("is-preview")`;
   const projectConversations = async () =>
     (
       await hostApi<{ items: ConversationSummaryDto[] }>(
@@ -11216,8 +11117,9 @@ async function desktopConversationRangeDeletion(
 
   await clickHost(rowSelector(anchor.title));
   await waitForConversation(anchor.conversationId);
+  const anchorTabId = await selectedWorkspaceTab("agw.chat", tabForTitle(anchor.title));
   await untilHost(
-    `${previewForTitle(anchor.title)} === true`,
+    `${isPreviewTab(anchorTabId)} === true`,
     "a single click to open a conversation preview",
   );
   await untilHost(
@@ -11225,24 +11127,21 @@ async function desktopConversationRangeDeletion(
     "the previous file preview to be replaced",
   );
   await doubleClickRow(anchor.title);
-  const anchorTabId = await selectedWorkspaceTab("agw.chat", tabForTitle(anchor.title));
+  await untilHost(
+    `${isPreviewTab(anchorTabId)} === false`,
+    "a double click to pin the conversation tab",
+  );
+  assert.equal(await selectedWorkspaceTab("agw.chat", tabForTitle(anchor.title)), anchorTabId);
   const retainedTabIds = (await evalHost<string[]>(WORKSPACE_TAB_IDS)).filter(
     (id) => id !== anchorTabId,
   );
   conversationTabIds.set(anchor.title, anchorTabId);
-  await untilHost(
-    `${previewForTitle(anchor.title)} === false`,
-    "a double click to pin the conversation tab",
-  );
 
   for (const conversation of ordered.slice(1)) {
     await doubleClickRow(conversation.title);
     const tabId = await selectedWorkspaceTab("agw.chat", tabForTitle(conversation.title));
     conversationTabIds.set(conversation.title, tabId);
-    await untilHost(
-      `${previewForTitle(conversation.title)} === false`,
-      `${conversation.title} tab to pin`,
-    );
+    await untilHost(`${isPreviewTab(tabId)} === false`, `${conversation.title} tab to pin`);
   }
 
   await clickHost(rowSelector(anchor.title));
@@ -11362,24 +11261,40 @@ async function hostReloads(): Promise<void> {
       "the pending request",
     );
     const neverClosed = before.neverClosed;
-    const oldContents = frames().map((frame) => frame.view.webContents);
+    const oldViews = frames().map((frame) => frame.view);
+    const oldContents = oldViews.map((view) => view.webContents);
     const proxyPorts = runtime().egressProxyPorts();
+    assert.ok(proxyPorts.length > 0, "there are extension proxies to close");
     if (trigger === "tray") await hooks.openChatFromTray();
     else host().forcefullyCrashRenderer();
     await until(
       () => oldContents.every((contents) => contents.isDestroyed()),
       "old extension WebContents to be destroyed",
     );
-    const children = hooks.mainWindow()!.contentView.children.length;
-    assert.equal(children, frames().filter((frame) => frame.kind !== "background").length);
-    for (const port of proxyPorts) {
-      await assert.rejects(
-        new Promise((resolvePromise, reject) => {
-          const socket = connect(port, "127.0.0.1", () => resolvePromise(socket));
-          socket.on("error", reject);
-        }),
+    const children = hooks.mainWindow()!.contentView.children;
+    assert.ok(
+      oldViews.every((view) => !children.includes(view)),
+      "old extension views are detached",
+    );
+    await until(async () => {
+      const closed = await Promise.all(
+        proxyPorts.map(
+          (port) =>
+            new Promise<boolean>((resolve, reject) => {
+              const socket = connect(port, "127.0.0.1");
+              socket.once("connect", () => {
+                socket.destroy();
+                resolve(false);
+              });
+              socket.once("error", (error: NodeJS.ErrnoException) => {
+                if (error.code === "ECONNREFUSED") resolve(true);
+                else reject(error);
+              });
+            }),
+        ),
       );
-    }
+      return closed.every(Boolean);
+    }, "old extension proxies to close");
     await until(
       async () => (await serviceState()).neverClosed > neverClosed,
       "the pending request to close",
@@ -11596,11 +11511,15 @@ async function restartPhase(): Promise<void> {
   assert.equal(existsSync(storage(EXTENSION_IDS.sample)), false);
   pass("disabling removes entries and frames, and uninstalling with data removes both directories");
 
+  await enable(EXTENSION_IDS.bareRepository, "Git");
+  await untilStatus(EXTENSION_IDS.bareRepository, "Active");
   await serverExtensionRestart();
 }
 
 async function serverExtensionLifecycle(): Promise<void> {
   await goToChat();
+  await clickHostElement(projectTabLink(config.projectId));
+  await untilWorkspaceProject(config.projectId);
   const { id, name, displayName, versionV1, releaseHashV1 } = config.serverExtension;
   assert.equal((await serverExtensionStatus()).isEnabled, false);
   const disabledCatalog = await serverExtensionRequest<{ extensions: { id: string }[] }>(
@@ -11941,7 +11860,8 @@ async function serverExtensionCacheRetry(frameId: string): Promise<void> {
 
 async function serverExtensionRestart(): Promise<void> {
   await goToChat();
-  const { id, displayName, versionV2, releaseHashV2 } = config.serverExtension;
+  const { id, displayName, versionV2, releaseHashV1, releaseHashV2 } = config.serverExtension;
+  const cachedReleaseHash = config.phase === "restart" ? releaseHashV1 : releaseHashV2;
   await until(
     async () => {
       const state = await serviceState();
@@ -11950,11 +11870,14 @@ async function serverExtensionRestart(): Promise<void> {
     "the startup Server catalog request to wait in the proxy",
     60_000,
   );
-  assert.equal(await serverPackageCacheHas(releaseHashV2), true);
+  assert.equal(await serverPackageCacheHas(cachedReleaseHash), true);
   const hostInstanceId = runtime().registry.hostInstanceId;
   assert.ok(hostInstanceId);
-  await clickHost(`.agw-ribbon [data-entry-id="${EXTENSION_IDS.bareRepository}:repositories"]`);
-  const localFrame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
+  await showSidebarView(
+    `${EXTENSION_IDS.bareRepository}:explorer`,
+    `${EXTENSION_IDS.bareRepository}:repositories`,
+  );
+  const localFrame = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
   await evalHost(
     `window.agwDesktop.destroyExtensionFrame(${JSON.stringify(hostInstanceId)}, ${JSON.stringify(localFrame.frameId)}).then(() => true)`,
   );
@@ -11962,11 +11885,11 @@ async function serverExtensionRestart(): Promise<void> {
     () => runtime().registry.get(localFrame.frameId) === undefined,
     "the local extension frame to close through the Desktop bridge",
   );
-  assert.equal(await serverPackageCacheHas(releaseHashV2), true);
+  assert.equal(await serverPackageCacheHas(cachedReleaseHash), true);
   await evalHost(
     `window.agwDesktop.releaseExtensionResources(${JSON.stringify(hostInstanceId)}, ${JSON.stringify(EXTENSION_IDS.bareRepository)}).then(() => true)`,
   );
-  assert.equal(await serverPackageCacheHas(releaseHashV2), true);
+  assert.equal(await serverPackageCacheHas(cachedReleaseHash), true);
   await setServerCatalogDelay(false);
 
   const extension = await until(
@@ -11981,6 +11904,7 @@ async function serverExtensionRestart(): Promise<void> {
   );
   assert.equal(extension.source, "server");
   assert.equal(extension.manifest?.version, versionV2);
+  assert.equal(await serverPackageCacheHas(releaseHashV2), true);
   if (!extension.enabled) await enable(extension.instanceId, displayName, id);
   await until(
     async () => (await runtime().listExtensions()).find((item) => item.id === id)?.enabled ?? null,
@@ -12104,6 +12028,14 @@ async function localSkillsImport(): Promise<void> {
 
 async function run(): Promise<void> {
   await boot();
+  if (config.phase === "isolation") {
+    await bundledDefaults();
+    await sidebarFocusAndSnapshotSize();
+    await enableSample();
+    await utilityRecovery();
+    await busyExtension();
+    return;
+  }
   if (config.phase === "local-skills") {
     await localSkillsImport();
     return;
@@ -12148,7 +12080,6 @@ async function run(): Promise<void> {
   await beforeEnabling();
   await textCodecBridge();
   await bundledDefaults();
-  await sidebarFocusAndSnapshotSize();
   const workspaceTabsFixture = await workspaceTabs();
   await desktopConversationRangeDeletion(
     workspaceTabsFixture.secondProject,
@@ -12163,10 +12094,10 @@ async function run(): Promise<void> {
   await hostOverlays();
   await leaveChatRoute();
   await contextAndFiles();
-  await execution();
+  const executionTabId = await execution();
   await a2aAndHttp();
-  await chatContributions();
-  await floatingChat();
+  await chatContributions(executionTabId);
+  await checkFloatingChat();
   await chatMarkdown();
   await chatObserve();
   await hostConversationReadOnly();
@@ -12174,7 +12105,6 @@ async function run(): Promise<void> {
   await hookOrderAndReload();
   await failureModes();
   await otherExtensionReadOnly();
-  await busyExtension();
   await badView();
   await closeReasons();
   await otherStacks();

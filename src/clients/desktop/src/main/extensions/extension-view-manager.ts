@@ -1,4 +1,10 @@
-import { BrowserWindow, type IpcMainEvent, MessageChannelMain, WebContentsView } from "electron";
+import {
+  BrowserWindow,
+  type IpcMainEvent,
+  MessageChannelMain,
+  type MessagePortMain,
+  WebContentsView,
+} from "electron";
 
 import type {
   CreateExtensionFrameRequest,
@@ -8,6 +14,8 @@ import type {
   ExtensionFrameSnapshot,
 } from "../../shared/contracts";
 import type { HostPermission } from "../../shared/extension-host-permissions";
+import type { ExtensionProcessPage } from "../../shared/extension-process";
+import { installWorkspaceCloseShortcut } from "../app-menu";
 import { floatingPopupBounds, setFloatingButtonExpanded } from "./extension-floating-button";
 import type { ExtensionSessionFactory } from "./extension-session";
 import { type ExtensionFrameRegistry, type RegisteredFrame } from "./extension-frame-registry";
@@ -23,6 +31,7 @@ export type ExtensionViewManagerOptions = {
   preloadPath: string;
   apiVersion(instanceId: string, releaseHash: string | null): number;
   hostPermissions(instanceId: string, webContentsId?: number): readonly HostPermission[];
+  attachPage(page: ExtensionProcessPage, port: MessagePortMain): void;
   emit(event: ExtensionEvent): void;
   /** 旧页面被替换：主进程释放它的监听与请求。An old page was replaced: release its watchers and requests. */
   onPageReplaced(frame: RegisteredFrame, pageId: string): void;
@@ -159,6 +168,7 @@ export class ExtensionViewManager {
         });
       });
     } else if (frame.inWindow) {
+      installWorkspaceCloseShortcut(contents, window);
       view.setBackgroundColor(request.backgroundColor);
       view.setVisible(false);
       window.contentView.addChildView(view);
@@ -224,18 +234,30 @@ export class ExtensionViewManager {
     const window = this.options.getMainWindow();
     if (!window || window.isDestroyed()) return;
     const { port1, port2 } = new MessageChannelMain();
-    window.webContents.postMessage(
-      "agw:extension-port",
-      {
-        extensionId: registered.extensionId,
-        instanceId: registered.instanceId,
-        origin: registered.origin,
-        releaseHash: registered.releaseHash,
+    const page = {
+      type: "agw:extension-port",
+      extensionId: registered.extensionId,
+      instanceId: registered.instanceId,
+      origin: registered.origin,
+      releaseHash: registered.releaseHash,
+      frameId: registered.frameId,
+      pageId: hello.pageId,
+      kind: registered.kind,
+    } as const;
+    try {
+      this.options.attachPage(page, port1);
+    } catch (error) {
+      port2.close();
+      this.options.emit({
+        type: "frame-failed",
+        extensionId: registered.instanceId,
         frameId: registered.frameId,
-        pageId: hello.pageId,
-      },
-      [port1],
-    );
+        code: "EXTENSION_HOST_UNAVAILABLE",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    window.webContents.send("agw:extension-port", page);
     contents.postMessage("agw-extension:port", null, [port2]);
   }
 
@@ -419,7 +441,13 @@ export class ExtensionViewManager {
     const frame = this.frames.get(frameId);
     if (!frame || frame.view.webContents.isDestroyed()) return;
     const processId = frame.view.webContents.getOSProcessId();
-    if (processId > 0) this.terminatedProcesses.add(processId);
+    if (
+      processId <= 0 ||
+      processId === this.options.getMainWindow()?.webContents.getOSProcessId()
+    ) {
+      return;
+    }
+    this.terminatedProcesses.add(processId);
     frame.view.webContents.forcefullyCrashRenderer();
   }
 

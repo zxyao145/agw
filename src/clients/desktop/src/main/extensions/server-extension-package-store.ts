@@ -132,7 +132,7 @@ export class ServerExtensionPackageStore {
         if (!isDeepStrictEqual(rawManifest, release.manifest)) {
           throw new Error("The downloaded extension manifest does not match the Server catalog.");
         }
-        const entry = await readExtensionDirectory(packageRoot, this.appVersion, null, undefined, {
+        const entry = await readExtensionDirectory(packageRoot, this.appVersion, null, {
           serverProjection: true,
         });
         if (entry.validation !== "valid" || !entry.manifest) {
@@ -256,13 +256,9 @@ export class ServerExtensionPackageStore {
     }
     let entry: CatalogEntry;
     try {
-      entry = await readExtensionDirectory(
-        extensionDirectory,
-        this.appVersion,
-        extensionId,
-        undefined,
-        { serverProjection: true },
-      );
+      entry = await readExtensionDirectory(extensionDirectory, this.appVersion, extensionId, {
+        serverProjection: true,
+      });
     } catch (error) {
       if (isMissingCacheFile(error)) {
         throw new CorruptCachedReleaseError("The cached extension package is incomplete.");

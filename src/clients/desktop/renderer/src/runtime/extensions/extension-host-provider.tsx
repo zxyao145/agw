@@ -104,11 +104,7 @@ export function ExtensionHostProvider({ children }: { children: React.ReactNode 
   // continuously while one is active.
   React.useEffect(() => {
     if (!value || !publishedTheme) return;
-    value.host.setTheme(
-      { theme: publishedTheme.theme, style: publishedTheme.style },
-      publishedTheme.background,
-    );
-    value.layout.setContinuous(publishedTheme.style !== null);
+    value.host.setTheme({ theme: publishedTheme.theme }, publishedTheme.background);
     value.layout.schedule();
   }, [value, publishedTheme]);
   React.useEffect(() => () => value?.layout.setContinuous(false), [value]);

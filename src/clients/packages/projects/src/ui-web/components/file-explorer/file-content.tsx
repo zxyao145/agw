@@ -479,13 +479,17 @@ export default function FileContent({
                       fallback={CodeViewError}
                     >
                       {showDiff && diffContentData ? (
-                        <GitDiffView
-                          diff={diffContentData}
-                          filePath={selectedFile}
-                          scope={diffScope}
-                          comments={comments}
-                          setComments={setComments}
-                        />
+                        <React.Activity
+                          mode={editableSource?.active === false ? "hidden" : "visible"}
+                        >
+                          <GitDiffView
+                            diff={diffContentData}
+                            filePath={selectedFile}
+                            scope={diffScope}
+                            comments={comments}
+                            setComments={setComments}
+                          />
+                        </React.Activity>
                       ) : (
                         <SourceView
                           content={fileContent}
