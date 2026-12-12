@@ -103,7 +103,7 @@ jobs:
     - name: Build Server extension packages
       working-directory: src
       run: >-
-        pnpm --filter @agw/extension-feishu --filter @agw/extension-taskpilot
+        pnpm --filter @agw/extension-feishu --filter @agw/extension-linear --filter @agw/extension-taskpilot
         --workspace-concurrency=1 run build
 
     - name: Run solution tests

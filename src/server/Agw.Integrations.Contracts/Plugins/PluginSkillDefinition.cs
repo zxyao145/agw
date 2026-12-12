@@ -1,4 +1,4 @@
-namespace Agw.Integrations.Domain.Plugins;
+namespace Agw.Integrations.Contracts.Plugins;
 
 public sealed class PluginSkillDefinition
 {

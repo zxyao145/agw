@@ -203,8 +203,12 @@ public sealed class AgentCapabilityComposer
                 .ToArray();
             if (connectionIds.Length > 0)
             {
+                var retainedExtensionIds =
+                    extensionIds
+                    ?? (acceptedExtensionCapabilities?.Pins ?? extensionPins)?.Select(pin => pin.ExtensionId).ToArray()
+                    ?? [];
                 var resolution = await _connectionCapabilityResolver
-                    .ResolveAsync(project.Id, connectionIds, cancellationToken)
+                    .ResolveAsync(project.Id, connectionIds, cancellationToken, retainedExtensionIds)
                     .ConfigureAwait(false);
                 lease.Add(resolution);
                 AddTools(combined.Tools, registeredToolNames, resolution.Tools, "connection");

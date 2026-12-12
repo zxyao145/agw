@@ -16,6 +16,7 @@ using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.Services;
 using Agw.Agents.Definitions.Persistence;
 using Agw.Agents.Execution;
+using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Auth.Application;
 using Agw.Auth.Contracts;
@@ -46,6 +47,7 @@ using Agw.Integrations.Mcp;
 using Agw.Projects;
 using Agw.Projects.Application.Persistence;
 using Agw.Projects.Contracts.Runtime;
+using Agw.Projects.Infrastructure;
 using Agw.Providers.Application.Facades;
 using Agw.Settings;
 using Agw.Settings.Application.Persistence;
@@ -2076,7 +2078,11 @@ public sealed class ExtensionRuntimeTests
             new AgentDeletionCoordinator(
                 dbContext,
                 Agw.Shared.Coordination.InMemoryApplicationLock.Shared,
-                scope.ServiceProvider.GetRequiredService<IAgentflowRevisionUsageReader>()
+                new AgentflowRevisionUsageReader(
+                    dbContext,
+                    new ConversationTurnStore(dbContext, TimeProvider.System),
+                    new AgentflowRevisionSnapshotReader(dbContext)
+                )
             ),
             Agw.Shared.Coordination.InMemoryApplicationLock.Shared,
             agentServices.GetRequiredService<IA2AAgentCardClient>(),

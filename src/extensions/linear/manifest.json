@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 2,
+  "id": "019a4c17-5f00-7a80-8b3d-2b732f48a113",
+  "name": "linear",
+  "displayName": "Linear",
+  "version": "1.0.0",
+  "description": "Linear issue tracking tools for Agw agents.",
+  "author": "Agw",
+  "targets": 1,
+  "server": {
+    "apiVersion": 1,
+    "entryAssembly": "server/Agw.Extensions.Linear.dll",
+    "entryType": "Agw.Extensions.Linear.LinearExtension"
+  },
+  "files": {}
+}

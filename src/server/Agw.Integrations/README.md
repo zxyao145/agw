@@ -4,7 +4,7 @@
 
 `Agw.Integrations` turns external accounts and service endpoints into capabilities that an in-process Agw Agent can select and use. It separates immutable integration definitions from mutable installation, account, credential, and binding state so that one plugin can support multiple protocols, authentication schemes, and accounts without coupling Agent runtime code to a specific vendor.
 
-The built-in catalog contains GitHub and Linear.
+The built-in catalog contains GitHub. The [Linear Server Extension](../../extensions/linear/README.md) adds Linear to Integrations when enabled.
 
 ## Terminology and ownership
 
@@ -36,7 +36,7 @@ The module follows these principles:
 
 Implemented:
 
-- static built-in Plugin Catalog;
+- a Plugin Catalog for built-in definitions and enabled Server Extensions
 - OAuth 2.0 Authorization Code, API Key, and AK/SK definition types;
 - schema-driven installation and connection fields;
 - encrypted installation and connection credentials;
@@ -114,7 +114,7 @@ The implementation spans these areas:
 - `Application/OAuth`: authorization start, callback, token exchange, subject resolution, and refresh.
 - `Application/Credentials`: scoped reads of decrypted installation and Connection credential values.
 - `Application/Capabilities`: runtime Connection resolution, Native/MCP tool creation, bundled Skill references, warnings, and leases.
-- `Infrastructure/Plugins`: the built-in Plugin Catalog.
+- `Infrastructure/Plugins` contains the Plugin Catalog and its built-in definitions.
 - `Agw.Infrastructure/Data/Encryption`: shared `[Encrypted]` database-field persistence.
 - `Mcp`: transport-neutral MCP descriptors, materialization, and resource ownership.
 - `Tools`: Native providers, currently GitHub.
@@ -293,7 +293,7 @@ Changing an Installation invalidates affected Connections:
 
 ### Catalog and installation
 
-1. `GET /api/integrations/plugins` reads the static `IPluginCatalog`.
+1. `GET /api/integrations/plugins` reads `IPluginCatalog`, which combines built-in definitions and enabled Server Extensions.
 2. `PluginCatalogAppService` joins each Plugin with its persisted Installation, if any.
 3. The response contains Connector/Auth Scheme schemas, non-secret configuration, and secret `configured` flags.
 4. `PUT /api/integrations/plugin-installations` resolves the requested definition and validates input against `InstallationFields`.
@@ -493,7 +493,9 @@ Operational implications:
 
 ### Web UI
 
-For Linear, create a personal API key with only the **Read** permission in Linear. Open `/integrations`, select **New integration** on the Linear card, and enter the key. Select **Validate** on the saved Connection, then bind it to an in-process Agent or Project. [Linear MCP documentation](https://linear.app/docs/mcp)
+Install and enable the [Linear Server Extension](../../extensions/linear/README.md). Existing Linear Connections, credentials, and Agent and Project bindings are available after enablement.
+
+For a new Connection, create a personal API key with only the **Read** permission in Linear. Open `/integrations`, select **New integration** on the Linear card, and enter the key. Select **Validate** on the saved Connection, then bind it to an in-process Agent or Project. [Linear MCP documentation](https://linear.app/docs/mcp)
 
 For write operations, edit the Linear Connection, set **Write API key**, save, and select **Validate**. A key already saved as **Issue creation API key** also enables the write tools. Grant **Write** or the operation-specific **Create and update issues** and **Create comments** permissions for the target teams. The write tools follow Agw's tool approval settings. [Linear API key documentation](https://linear.app/docs/api-and-webhooks#api-keys)
 
@@ -627,7 +629,7 @@ All JSON endpoints return Bens.Results envelopes. The OAuth callback is a protoc
 
 ### 1. Add a Plugin and Connector
 
-All currently available plugins are listed in [`BuiltInPluginCatalog`](Infrastructure/Plugins/BuiltInPluginCatalog.cs). Add a `PluginDefinition` there or replace `IPluginCatalog` with another in-process implementation.
+Built-in plugins are defined in [`BuiltInPluginCatalog`](Infrastructure/Plugins/BuiltInPluginCatalog.cs). Server Extensions contribute a `PluginDefinition` and its Native provider through [`RegisterIntegrationPlugin`](../Agw.Extensions.Sdk/README.md).
 
 Choose stable IDs. Catalog IDs must start with a letter and may contain alphanumeric kebab-case segments. IDs are unique case-insensitively within their scope.
 

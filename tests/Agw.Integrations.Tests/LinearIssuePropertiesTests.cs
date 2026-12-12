@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Agw.Integrations.Tools.Linear;
+using Agw.Extensions.Linear;
 using Agw.Shared.Exceptions;
 
 namespace Agw.Integrations.Tests;

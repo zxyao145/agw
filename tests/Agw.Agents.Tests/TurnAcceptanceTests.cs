@@ -827,7 +827,8 @@ public sealed partial class TurnAcceptanceTests : IAsyncLifetime
             var selectionResolver = new ExtensionExecutionSelectionResolver(
                 agents,
                 new AgentflowDefinitionReader(context),
-                capabilityCatalog
+                capabilityCatalog,
+                maintenanceScope.ServiceProvider.GetRequiredService<IConnectionCapabilityResolver>()
             );
             ProjectRuntimeSnapshot project = Assert.IsType<ProjectRuntimeSnapshot>(
                 await projectRuntime.GetForCurrentUserAsync(task.ProjectId, token)

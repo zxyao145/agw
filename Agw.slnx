@@ -75,6 +75,7 @@
   </Folder>
   <Folder Name="/8.Extensions/">
     <Project Path="src/extensions/feishu/server/Agw.Extensions.Feishu.csproj" />
+    <Project Path="src/extensions/linear/server/Agw.Extensions.Linear.csproj" />
     <Project Path="src/extensions/taskpilot/server/Agw.Extensions.TaskPilot.csproj" />
   </Folder>
   <Folder Name="/Tests/">

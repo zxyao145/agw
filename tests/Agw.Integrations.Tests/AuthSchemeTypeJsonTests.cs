@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Agw.Integrations.Domain.Plugins;
+using Agw.Integrations.Contracts.Plugins;
 
 namespace Agw.Integrations.Tests;
 

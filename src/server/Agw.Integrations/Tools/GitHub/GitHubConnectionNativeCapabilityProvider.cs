@@ -1,4 +1,4 @@
-using Agw.Integrations.Application.Capabilities;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Tools.GitHub.Dtos;
 using Agw.Shared.Tooling;
 using Microsoft.Extensions.AI;

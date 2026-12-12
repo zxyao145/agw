@@ -18,13 +18,15 @@ public class ScopedConnectionMcpToolInvokerTests
         services.AddScoped<IConnectionMcpInvocationSession, TrackingInvocationSession>();
         await using var provider = services.BuildServiceProvider(validateScopes: true);
         var invoker = new ScopedConnectionMcpToolInvoker(provider.GetRequiredService<IServiceScopeFactory>());
+        var retainedExtensionId = Guid.CreateVersion7();
 
         var first = await invoker.InvokeAsync(
             Guid.CreateVersion7(),
             "source",
             "operation",
             new AIFunctionArguments(),
-            cancellationToken
+            cancellationToken,
+            retainedExtensionId
         );
         var second = await invoker.InvokeAsync(
             Guid.CreateVersion7(),
@@ -37,6 +39,7 @@ public class ScopedConnectionMcpToolInvokerTests
         Assert.NotEqual(first, second);
         Assert.Equal(2, recorder.Created.Count);
         Assert.Equal(recorder.Created, recorder.Disposed);
+        Assert.Equal([retainedExtensionId, null], recorder.RetainedExtensionIds);
     }
 
     [Fact]
@@ -63,6 +66,8 @@ public class ScopedConnectionMcpToolInvokerTests
         public List<Guid> Created { get; } = [];
 
         public List<Guid> Disposed { get; } = [];
+
+        public List<Guid?> RetainedExtensionIds { get; } = [];
     }
 
     private sealed class TrackingInvocationSession : IConnectionMcpInvocationSession, IDisposable
@@ -81,9 +86,11 @@ public class ScopedConnectionMcpToolInvokerTests
             string sourceId,
             string operationName,
             AIFunctionArguments arguments,
-            CancellationToken cancellationToken
+            CancellationToken cancellationToken,
+            Guid? retainedExtensionId = null
         )
         {
+            _recorder.RetainedExtensionIds.Add(retainedExtensionId);
             return ValueTask.FromResult<object?>(_id);
         }
 

@@ -2,11 +2,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Agw.Integrations.Application.Credentials;
-using Agw.Integrations.Domain.Plugins;
+using System.Text.Json.Serialization.Metadata;
 using Agw.Shared.Exceptions;
 
-namespace Agw.Integrations.Tools.Linear;
+namespace Agw.Extensions.Linear;
 
 internal sealed class LinearConnectionInvoker
 {
@@ -40,33 +39,22 @@ internal sealed class LinearConnectionInvoker
         }
         """;
 
-    private readonly ConnectionCredentialReader _credentials;
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly TimeProvider _timeProvider;
+    private readonly JsonSerializerOptions _serializerOptions;
 
-    public LinearConnectionInvoker(
-        ConnectionCredentialReader credentials,
-        IHttpClientFactory httpClientFactory,
-        TimeProvider timeProvider
-    )
+    public LinearConnectionInvoker(IHttpClientFactory httpClientFactory, JsonSerializerOptions serializerOptions)
     {
-        _credentials = credentials;
         _httpClientFactory = httpClientFactory;
-        _timeProvider = timeProvider;
+        _serializerOptions = serializerOptions;
     }
 
-    internal async Task<string?> ReadApiKeyAsync(Guid connectionId, CancellationToken cancellationToken)
-    {
-        var credential = await _credentials.ReadReadyConnectionAsync(
-            connectionId,
-            IntegrationCredentialSlots.ConnectionField(WriteApiKeyFieldId),
-            cancellationToken
-        );
-        return credential == null || credential.ExpiresAtUtc <= _timeProvider.GetUtcNow() ? null : credential.Value;
-    }
+    internal Task<string?> ReadApiKeyAsync(
+        Func<string, CancellationToken, Task<string?>> readCredentialAsync,
+        CancellationToken cancellationToken
+    ) => readCredentialAsync(WriteApiKeyFieldId, cancellationToken);
 
     public async Task<LinearIssue> CreateIssueAsync(
-        Guid connectionId,
+        Func<string, CancellationToken, Task<string?>> readCredentialAsync,
         Guid teamId,
         string title,
         string? description,
@@ -75,10 +63,10 @@ internal sealed class LinearConnectionInvoker
     )
     {
         var input = (properties ?? new LinearIssueProperties()).BuildCreateInput(teamId, title, description);
-        var data = await SendMutationAsync<IssueCreateData>(
-            connectionId,
+        var data = await SendMutationAsync<LinearIssueCreateVariables, LinearIssueCreateData>(
+            readCredentialAsync,
             IssueCreateMutation,
-            new { input },
+            new LinearIssueCreateVariables(input),
             "issue creation",
             cancellationToken
         );
@@ -94,7 +82,7 @@ internal sealed class LinearConnectionInvoker
     }
 
     public async Task<LinearIssue> UpdateIssueAsync(
-        Guid connectionId,
+        Func<string, CancellationToken, Task<string?>> readCredentialAsync,
         string issueId,
         LinearIssueProperties? properties,
         Guid[]? removeLabelIds,
@@ -113,10 +101,10 @@ internal sealed class LinearConnectionInvoker
             clearAssignee,
             clearProject
         );
-        var data = await SendMutationAsync<IssueUpdateData>(
-            connectionId,
+        var data = await SendMutationAsync<LinearIssueUpdateVariables, LinearIssueUpdateData>(
+            readCredentialAsync,
             IssueUpdateMutation,
-            new { id = issueId.Trim(), input },
+            new LinearIssueUpdateVariables(issueId.Trim(), input),
             "issue update",
             cancellationToken
         );
@@ -132,7 +120,7 @@ internal sealed class LinearConnectionInvoker
     }
 
     public async Task<LinearComment> CreateCommentAsync(
-        Guid connectionId,
+        Func<string, CancellationToken, Task<string?>> readCredentialAsync,
         string issueId,
         string body,
         CancellationToken cancellationToken
@@ -146,10 +134,10 @@ internal sealed class LinearConnectionInvoker
             );
         }
 
-        var data = await SendMutationAsync<CommentCreateData>(
-            connectionId,
+        var data = await SendMutationAsync<LinearCommentCreateVariables, LinearCommentCreateData>(
+            readCredentialAsync,
             CommentCreateMutation,
-            new { input = new { issueId = issueId.Trim(), body } },
+            new LinearCommentCreateVariables(new LinearCommentCreateInput(issueId.Trim(), body)),
             "comment creation",
             cancellationToken
         );
@@ -164,16 +152,16 @@ internal sealed class LinearConnectionInvoker
         return comment;
     }
 
-    private async Task<TData?> SendMutationAsync<TData>(
-        Guid connectionId,
+    private async Task<TData?> SendMutationAsync<TVariables, TData>(
+        Func<string, CancellationToken, Task<string?>> readCredentialAsync,
         string mutation,
-        object variables,
+        TVariables variables,
         string operation,
         CancellationToken cancellationToken
     )
         where TData : class
     {
-        var apiKey = await ReadApiKeyAsync(connectionId, cancellationToken);
+        var apiKey = await ReadApiKeyAsync(readCredentialAsync, cancellationToken);
         if (!AuthenticationHeaderValue.TryParse(apiKey, out var authorization) || authorization.Parameter != null)
         {
             throw new AgwException(
@@ -185,7 +173,11 @@ internal sealed class LinearConnectionInvoker
         using var client = _httpClientFactory.CreateClient(HttpClientName);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.linear.app/graphql");
         request.Headers.Authorization = authorization;
-        request.Content = JsonContent.Create(new { query = mutation, variables });
+        var graphQlRequest = new LinearGraphQlRequest<TVariables>(mutation, variables);
+        var requestTypeInfo =
+            (JsonTypeInfo<LinearGraphQlRequest<TVariables>>)
+                _serializerOptions.GetTypeInfo(typeof(LinearGraphQlRequest<TVariables>));
+        request.Content = JsonContent.Create(graphQlRequest, requestTypeInfo);
 
         using var response = await client.SendAsync(request, cancellationToken);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
@@ -204,22 +196,35 @@ internal sealed class LinearConnectionInvoker
             );
         }
 
-        var result = await response.Content.ReadFromJsonAsync<GraphQlResponse<TData>>(cancellationToken);
+        var responseTypeInfo =
+            (JsonTypeInfo<LinearGraphQlResponse<TData>>)
+                _serializerOptions.GetTypeInfo(typeof(LinearGraphQlResponse<TData>));
+        var result = await response.Content.ReadFromJsonAsync(responseTypeInfo, cancellationToken);
         return result?.Errors is { Length: > 0 } ? null : result?.Data;
     }
-
-    private sealed record GraphQlResponse<TData>(TData? Data, JsonElement[]? Errors);
-
-    private sealed record IssueCreateData(IssuePayload? IssueCreate);
-
-    private sealed record IssueUpdateData(IssuePayload? IssueUpdate);
-
-    private sealed record IssuePayload(bool Success, LinearIssue? Issue);
-
-    private sealed record CommentCreateData(CommentCreatePayload? CommentCreate);
-
-    private sealed record CommentCreatePayload(bool Success, LinearComment? Comment);
 }
+
+internal sealed record LinearGraphQlRequest<TVariables>(string Query, TVariables Variables);
+
+internal sealed record LinearGraphQlResponse<TData>(TData? Data, JsonElement[]? Errors);
+
+internal sealed record LinearIssueCreateVariables(Dictionary<string, object?> Input);
+
+internal sealed record LinearIssueUpdateVariables(string Id, Dictionary<string, object?> Input);
+
+internal sealed record LinearCommentCreateVariables(LinearCommentCreateInput Input);
+
+internal sealed record LinearCommentCreateInput(string IssueId, string Body);
+
+internal sealed record LinearIssueCreateData(LinearIssuePayload? IssueCreate);
+
+internal sealed record LinearIssueUpdateData(LinearIssuePayload? IssueUpdate);
+
+internal sealed record LinearIssuePayload(bool Success, LinearIssue? Issue);
+
+internal sealed record LinearCommentCreateData(LinearCommentCreatePayload? CommentCreate);
+
+internal sealed record LinearCommentCreatePayload(bool Success, LinearComment? Comment);
 
 internal sealed record LinearIssue(Guid Id, string Identifier, string Title, string Url);
 

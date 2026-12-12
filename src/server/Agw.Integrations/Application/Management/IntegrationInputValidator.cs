@@ -1,5 +1,5 @@
 using Agw.Integrations.Contracts.Management;
-using Agw.Integrations.Domain.Plugins;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Shared.Exceptions;
 
 namespace Agw.Integrations.Application.Management;

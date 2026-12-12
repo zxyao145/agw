@@ -4,12 +4,14 @@ using Agw.Integrations.Application.Management;
 using Agw.Integrations.Application.Persistence;
 using Agw.Integrations.Application.Plugins;
 using Agw.Integrations.Contracts.Capabilities;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Domain.Plugins;
 using Agw.Integrations.Mcp;
 using Agw.Shared.Data.Entities.Integrations;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using IntegrationConnection = Agw.Shared.Data.Entities.Integrations.Connection;
 
 namespace Agw.Integrations.Application.Capabilities;
@@ -25,6 +27,8 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
     private readonly PluginSkillMetadataReader _pluginSkillMetadataReader;
     private readonly TimeProvider _timeProvider;
     private readonly IUserInfoService _userInfoService;
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IExtensionIntegrationPlugins? _extensionPlugins;
 
     public ConnectionCapabilityResolver(
         IIntegrationsDbContext dbContext,
@@ -35,7 +39,9 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         IConnectionMcpToolInvoker mcpToolInvoker,
         PluginSkillMetadataReader pluginSkillMetadataReader,
         TimeProvider timeProvider,
-        IUserInfoService userInfoService
+        IUserInfoService userInfoService,
+        IServiceScopeFactory scopeFactory,
+        IEnumerable<IExtensionIntegrationPlugins> extensionPlugins
     )
     {
         _dbContext = dbContext;
@@ -47,12 +53,46 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         _pluginSkillMetadataReader = pluginSkillMetadataReader;
         _timeProvider = timeProvider;
         _userInfoService = userInfoService;
+        _scopeFactory = scopeFactory;
+        _extensionPlugins = extensionPlugins.SingleOrDefault();
+    }
+
+    public Task<ConnectionCapabilityResolution> ResolveAsync(
+        Guid projectId,
+        IReadOnlyCollection<Guid> connectionIds,
+        CancellationToken cancellationToken
+    ) => ResolveAsync(projectId, connectionIds, cancellationToken, []);
+
+    public async Task<IReadOnlyList<Guid>> ListExtensionIdsAsync(
+        IReadOnlyCollection<Guid> connectionIds,
+        CancellationToken cancellationToken
+    )
+    {
+        var plugins = _extensionPlugins?.List();
+        if (connectionIds.Count == 0 || plugins is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        var userId = _userInfoService.RequiredUserId;
+        var pluginIds = await _dbContext
+            .Connections.AsNoTracking()
+            .Where(connection => connectionIds.Contains(connection.Id) && connection.CreateBy == userId)
+            .Select(connection => connection.PluginId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        return plugins
+            .Where(plugin => pluginIds.Contains(plugin.Definition.Id, StringComparer.OrdinalIgnoreCase))
+            .Select(plugin => plugin.ExtensionId)
+            .Distinct()
+            .ToArray();
     }
 
     public async Task<ConnectionCapabilityResolution> ResolveAsync(
         Guid projectId,
         IReadOnlyCollection<Guid> connectionIds,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<Guid> retainedExtensionIds
     )
     {
         ArgumentNullException.ThrowIfNull(connectionIds);
@@ -78,6 +118,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         var resolvedSkillPlugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var toolNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lease = new ConnectionCapabilityLease();
+        var retainedPlugins = retainedExtensionIds.Count > 0 ? _extensionPlugins?.List(retainedExtensionIds) : null;
 
         try
         {
@@ -100,6 +141,10 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
                     connection,
                     installations,
                     warnings,
+                    retainedPlugins?.FirstOrDefault(plugin =>
+                        retainedExtensionIds.Contains(plugin.ExtensionId)
+                        && string.Equals(plugin.Definition.Id, connection.PluginId, StringComparison.OrdinalIgnoreCase)
+                    ),
                     cancellationToken
                 );
                 if (resolved == null)
@@ -111,14 +156,15 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
                 {
                     if (source is NativeCapabilitySourceDefinition nativeSource)
                     {
-                        await AddNativeToolsAsync(
+                        var tools = await CreateNativeToolsAsync(
                             projectId,
                             connection,
+                            resolved,
                             nativeSource,
-                            nativeTools,
-                            toolNames,
+                            lease,
                             cancellationToken
                         );
+                        AddNativeTools(connection.Alias, tools, nativeTools, toolNames);
                         continue;
                     }
 
@@ -126,7 +172,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
                     {
                         await AddMcpToolsAsync(
                             connection,
-                            resolved.Installation,
+                            resolved,
                             mcpSource,
                             mcpTools,
                             mcpSources,
@@ -165,6 +211,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         IntegrationConnection connection,
         IReadOnlyDictionary<string, PluginInstallation> installations,
         ICollection<ConnectionCapabilityWarning> warnings,
+        ExtensionIntegrationPlugin? retainedPlugin,
         CancellationToken cancellationToken
     )
     {
@@ -180,7 +227,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
             return null;
         }
 
-        var plugin = _pluginCatalog.Find(connection.PluginId);
+        var plugin = retainedPlugin?.Definition ?? _pluginCatalog.Find(connection.PluginId);
         var connector = plugin?.Connectors.FirstOrDefault(item =>
             string.Equals(item.Id, connection.ConnectorId, StringComparison.OrdinalIgnoreCase)
         );
@@ -234,7 +281,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
             return null;
         }
 
-        return new ReadyConnection(plugin, connector, authScheme, installation);
+        return new ReadyConnection(plugin, connector, authScheme, installation, retainedPlugin?.ExtensionId);
     }
 
     private async Task<ConnectionCapabilityWarning?> CheckRequiredCredentialsAsync(
@@ -412,16 +459,29 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         return null;
     }
 
-    private async Task AddNativeToolsAsync(
+    internal async ValueTask<IReadOnlyList<AITool>> CreateNativeToolsAsync(
         Guid projectId,
         IntegrationConnection connection,
+        ReadyConnection resolved,
         NativeCapabilitySourceDefinition source,
-        ICollection<AITool> target,
-        ISet<string> toolNames,
+        ConnectionCapabilityLease lease,
         CancellationToken cancellationToken
     )
     {
-        if (!_nativeProviders.TryGetValue(source.Provider, out var provider))
+        var context = new ConnectionNativeCapabilityContext
+        {
+            ConnectionId = connection.Id,
+            ProjectId = projectId,
+            Alias = connection.Alias,
+            Source = source,
+            ReadCredentialAsync = CreateNativeCredentialReader(connection.Id, resolved.AuthScheme),
+        };
+        if (_nativeProviders.TryGetValue(source.Provider, out var provider))
+        {
+            return await provider.CreateToolsAsync(context, cancellationToken);
+        }
+
+        if (_extensionPlugins is null)
         {
             throw new AgwException(
                 ErrorCodes.IntegrationNativeProviderUnavailable,
@@ -429,17 +489,53 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
             );
         }
 
-        var tools = await provider.CreateToolsAsync(
-            new ConnectionNativeCapabilityContext
-            {
-                ConnectionId = connection.Id,
-                ProjectId = projectId,
-                Alias = connection.Alias,
-                Source = source,
-            },
-            cancellationToken
+        var extensionTools = await _extensionPlugins.CreateToolsAsync(
+            resolved.Plugin.Id,
+            context,
+            cancellationToken,
+            resolved.RetainedExtensionId
         );
-        var requiredPrefix = $"{connection.Alias}__";
+        lease.Add(extensionTools.Lease);
+        return extensionTools.Tools;
+    }
+
+    private Func<string, CancellationToken, Task<string?>> CreateNativeCredentialReader(
+        Guid connectionId,
+        AuthSchemeDefinition authScheme
+    )
+    {
+        var secretFields = authScheme
+            .ConnectionFields.Where(field => field.Type == FormFieldType.Secret)
+            .Select(field => field.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var scopeFactory = _scopeFactory;
+        var timeProvider = _timeProvider;
+        return async (fieldId, cancellationToken) =>
+        {
+            if (!secretFields.Contains(fieldId))
+            {
+                throw new AgwException(ErrorCodes.IntegrationCredentialUnavailable);
+            }
+
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ConnectionCredentialReader>();
+            var credential = await reader.ReadReadyConnectionAsync(
+                connectionId,
+                IntegrationCredentialSlots.ConnectionField(fieldId),
+                cancellationToken
+            );
+            return credential == null || credential.ExpiresAtUtc <= timeProvider.GetUtcNow() ? null : credential.Value;
+        };
+    }
+
+    private static void AddNativeTools(
+        string alias,
+        IReadOnlyList<AITool> tools,
+        ICollection<AITool> target,
+        ISet<string> toolNames
+    )
+    {
+        var requiredPrefix = $"{alias}__";
         foreach (var tool in tools)
         {
             if (
@@ -456,7 +552,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
 
     private async Task AddMcpToolsAsync(
         IntegrationConnection connection,
-        PluginInstallation? installation,
+        ReadyConnection resolved,
         McpCapabilitySourceDefinition source,
         ICollection<AITool> target,
         ICollection<ResolvedMcpCapabilitySource> sources,
@@ -464,7 +560,7 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         CancellationToken cancellationToken
     )
     {
-        var descriptor = await CreateMcpDescriptorAsync(connection, installation, source, cancellationToken);
+        var descriptor = await CreateMcpDescriptorAsync(connection, resolved.Installation, source, cancellationToken);
         await using var sourceLease = await _mcpToolMaterializer.MaterializeAsync(
             descriptor,
             runtimeOverrides: null,
@@ -484,7 +580,8 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
                 connection.Id,
                 source.Id,
                 function,
-                _mcpToolInvoker
+                _mcpToolInvoker,
+                resolved.RetainedExtensionId
             );
             AddTool(tool, target, toolNames);
             names.Add(tool.Name);
@@ -512,10 +609,18 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         string sourceId,
         string operationName,
         AIFunctionArguments arguments,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Guid? retainedExtensionId
     )
     {
-        return await InvokeMcpToolAsync(connectionId, sourceId, operationName, arguments, cancellationToken);
+        return await InvokeMcpToolAsync(
+            connectionId,
+            sourceId,
+            operationName,
+            arguments,
+            cancellationToken,
+            retainedExtensionId
+        );
     }
 
     internal async ValueTask<object?> InvokeMcpToolAsync(
@@ -523,7 +628,8 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         string sourceId,
         string operationName,
         AIFunctionArguments arguments,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Guid? retainedExtensionId = null
     )
     {
         try
@@ -543,7 +649,15 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
                     item => item.PluginId == connection.PluginId && item.CreateBy == userId,
                     cancellationToken
                 );
-            var plugin = _pluginCatalog.Find(connection.PluginId);
+            var retainedPlugin = retainedExtensionId is { } extensionId
+                ? _extensionPlugins
+                    ?.List([extensionId])
+                    .FirstOrDefault(plugin =>
+                        plugin.ExtensionId == extensionId
+                        && string.Equals(plugin.Definition.Id, connection.PluginId, StringComparison.OrdinalIgnoreCase)
+                    )
+                : null;
+            var plugin = retainedPlugin?.Definition ?? _pluginCatalog.Find(connection.PluginId);
             var connector = plugin?.Connectors.FirstOrDefault(item =>
                 string.Equals(item.Id, connection.ConnectorId, StringComparison.OrdinalIgnoreCase)
             );
@@ -825,10 +939,11 @@ public sealed class ConnectionCapabilityResolver : IConnectionCapabilityResolver
         };
     }
 
-    private sealed record ReadyConnection(
+    internal sealed record ReadyConnection(
         PluginDefinition Plugin,
         ConnectorDefinition Connector,
         AuthSchemeDefinition AuthScheme,
-        PluginInstallation? Installation
+        PluginInstallation? Installation,
+        Guid? RetainedExtensionId = null
     );
 }

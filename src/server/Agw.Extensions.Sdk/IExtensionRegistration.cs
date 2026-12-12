@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.Sdk.Database;
+using Agw.Integrations.Contracts.Plugins;
 
 namespace Agw.Extensions.Sdk;
 
@@ -38,6 +39,9 @@ public interface IExtensionRegistration
         where TTool : class, IExtensionTool;
 
     void RegisterSkill(ExtensionSkillDescriptor descriptor, ExtensionSkillContentProvider contentProvider);
+
+    void RegisterIntegrationPlugin<TProvider>(PluginDefinition definition)
+        where TProvider : class, IConnectionNativeCapabilityProvider;
 
     void RegisterEventHandler(ExtensionEventHandlerDescriptor descriptor, ExtensionEventHandler handler);
 

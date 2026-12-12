@@ -30,7 +30,7 @@ server:
   - .editorconfig
   - Agw.slnx
   - tests/**
-  - src/extensions/{feishu,taskpilot}/**
+  - src/extensions/{feishu,linear,taskpilot}/**
   - src/clients/packages/extension-sdk/**
   - src/clients/tsconfig.json
   - .github/postgres-tests.json

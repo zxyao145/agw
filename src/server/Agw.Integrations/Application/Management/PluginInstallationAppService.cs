@@ -2,6 +2,7 @@ using Agw.Auth.Contracts;
 using Agw.Integrations.Application.Persistence;
 using Agw.Integrations.Application.Plugins;
 using Agw.Integrations.Contracts.Management;
+using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Domain.Behaviors;
 using Agw.Integrations.Domain.Plugins;
 using Agw.Integrations.Domain.Services;

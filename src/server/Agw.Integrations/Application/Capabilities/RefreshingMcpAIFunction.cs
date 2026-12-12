@@ -16,13 +16,15 @@ internal sealed class RefreshingMcpAIFunction : AIFunction
     private readonly JsonSerializerOptions _serializerOptions;
     private readonly string _sourceId;
     private readonly MethodInfo? _underlyingMethod;
+    private readonly Guid? _retainedExtensionId;
 
     public RefreshingMcpAIFunction(
         string name,
         Guid connectionId,
         string sourceId,
         AIFunction sourceFunction,
-        IConnectionMcpToolInvoker invoker
+        IConnectionMcpToolInvoker invoker,
+        Guid? retainedExtensionId = null
     )
     {
         _name = name;
@@ -35,6 +37,7 @@ internal sealed class RefreshingMcpAIFunction : AIFunction
         _serializerOptions = sourceFunction.JsonSerializerOptions;
         _underlyingMethod = sourceFunction.UnderlyingMethod;
         _invoker = invoker;
+        _retainedExtensionId = retainedExtensionId;
     }
 
     public override string Name => _name;
@@ -54,6 +57,13 @@ internal sealed class RefreshingMcpAIFunction : AIFunction
         CancellationToken cancellationToken
     )
     {
-        return _invoker.InvokeAsync(_connectionId, _sourceId, _operationName, arguments, cancellationToken);
+        return _invoker.InvokeAsync(
+            _connectionId,
+            _sourceId,
+            _operationName,
+            arguments,
+            cancellationToken,
+            _retainedExtensionId
+        );
     }
 }

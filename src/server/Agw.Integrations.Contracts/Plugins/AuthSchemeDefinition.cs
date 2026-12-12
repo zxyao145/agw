@@ -1,4 +1,6 @@
-namespace Agw.Integrations.Domain.Plugins;
+using System.Text.Json.Serialization;
+
+namespace Agw.Integrations.Contracts.Plugins;
 
 public sealed class AuthSchemeDefinition
 {

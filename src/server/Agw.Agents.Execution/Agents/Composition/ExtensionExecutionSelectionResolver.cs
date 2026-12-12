@@ -2,6 +2,7 @@ using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Execution.Inbound.Connections;
 using Agw.Auth.Contracts;
+using Agw.Integrations.Contracts.Capabilities;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
@@ -25,16 +26,19 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
     private readonly AgentAppService _agents;
     private readonly IAgentflowDefinitionReader _agentflows;
     private readonly IExtensionCapabilityCatalog _extensionCapabilities;
+    private readonly IConnectionCapabilityResolver _connections;
 
     public ExtensionExecutionSelectionResolver(
         AgentAppService agents,
         IAgentflowDefinitionReader agentflows,
-        IExtensionCapabilityCatalog extensionCapabilities
+        IExtensionCapabilityCatalog extensionCapabilities,
+        IConnectionCapabilityResolver connections
     )
     {
         _agents = agents;
         _agentflows = agentflows;
         _extensionCapabilities = extensionCapabilities;
+        _connections = connections;
     }
 
     public async Task<ExtensionCapabilitySelection> ResolveAsync(
@@ -45,6 +49,7 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
     )
     {
         var toolSelections = new HashSet<ExtensionToolSelection>();
+        var connectionIds = new HashSet<Guid>();
         var usesProjectCapabilities = false;
 
         if (target.AgentType == AgentRuntimeType.Agent)
@@ -55,7 +60,7 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
             if (agent.Type != AgentType.External)
             {
                 usesProjectCapabilities = true;
-                await CollectAgentAsync(agent, toolSelections, cancellationToken).ConfigureAwait(false);
+                await CollectAgentAsync(agent, toolSelections, connectionIds, cancellationToken).ConfigureAwait(false);
             }
         }
         else
@@ -68,6 +73,7 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
                     new HashSet<(Guid AgentflowId, int Revision)>(),
                     new HashSet<(Guid AgentflowId, int Revision)>(),
                     toolSelections,
+                    connectionIds,
                     () => usesProjectCapabilities = true,
                     cancellationToken
                 )
@@ -77,12 +83,18 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
         if (usesProjectCapabilities)
         {
             CollectToolSelections(project.Tools, toolSelections);
+            connectionIds.UnionWith(project.ConnectionIds);
         }
 
         IReadOnlyList<Guid> skillExtensionIds = usesProjectCapabilities
             ? await _extensionCapabilities.ListEnabledSkillExtensionIdsAsync(cancellationToken).ConfigureAwait(false)
             : [];
-        return new ExtensionCapabilitySelection(toolSelections.ToArray(), skillExtensionIds);
+        return new ExtensionCapabilitySelection(toolSelections.ToArray(), skillExtensionIds)
+        {
+            ConnectionExtensionIds = await _connections
+                .ListExtensionIdsAsync(connectionIds, cancellationToken)
+                .ConfigureAwait(false),
+        };
     }
 
     private async Task VisitAgentflowAsync(
@@ -92,6 +104,7 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
         HashSet<(Guid AgentflowId, int Revision)> visited,
         HashSet<(Guid AgentflowId, int Revision)> path,
         HashSet<ExtensionToolSelection> toolSelections,
+        HashSet<Guid> connectionIds,
         Action markProjectCapabilitiesUsed,
         CancellationToken cancellationToken
     )
@@ -132,7 +145,8 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
                 if (agent.Type != AgentType.External)
                 {
                     markProjectCapabilitiesUsed();
-                    await CollectAgentAsync(agent, toolSelections, cancellationToken).ConfigureAwait(false);
+                    await CollectAgentAsync(agent, toolSelections, connectionIds, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
             else if (node.Kind == AgentflowNodeKind.WorkflowAsAgent && node.RelateId is { } nestedAgentflowId)
@@ -144,6 +158,7 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
                         visited,
                         path,
                         toolSelections,
+                        connectionIds,
                         markProjectCapabilitiesUsed,
                         cancellationToken
                     )
@@ -162,7 +177,8 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
                 if (agent.Type != AgentType.External)
                 {
                     markProjectCapabilitiesUsed();
-                    await CollectAgentAsync(agent, toolSelections, cancellationToken).ConfigureAwait(false);
+                    await CollectAgentAsync(agent, toolSelections, connectionIds, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
             else if (member.Kind == AgentflowNodeKind.WorkflowAsAgent)
@@ -174,6 +190,7 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
                         visited,
                         path,
                         toolSelections,
+                        connectionIds,
                         markProjectCapabilitiesUsed,
                         cancellationToken
                     )
@@ -187,10 +204,12 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
     private async Task CollectAgentAsync(
         Agent agent,
         ISet<ExtensionToolSelection> toolSelections,
+        ISet<Guid> connectionIds,
         CancellationToken cancellationToken
     )
     {
         CollectToolSelections(agent.Tools, toolSelections);
+        connectionIds.UnionWith(agent.AgentConnectionRelations.Select(relation => relation.ConnectionId));
         var backgroundAgentIds = agent
             .Tools.OfType<ToolBlockValue>()
             .Select(value => value.Definition)
@@ -203,7 +222,12 @@ internal sealed class ExtensionExecutionSelectionResolver : IExtensionExecutionS
             cancellationToken.ThrowIfCancellationRequested();
             var backgroundAgent = await _agents.GetAgentForCurrentUserAsync(backgroundAgentId).ConfigureAwait(false);
             if (backgroundAgent?.Type == AgentType.System)
+            {
                 CollectToolSelections(backgroundAgent.Tools, toolSelections);
+                connectionIds.UnionWith(
+                    backgroundAgent.AgentConnectionRelations.Select(relation => relation.ConnectionId)
+                );
+            }
         }
     }
 

@@ -1,7 +1,6 @@
-using Agw.Integrations.Domain.Plugins;
 using Microsoft.Extensions.AI;
 
-namespace Agw.Integrations.Application.Capabilities;
+namespace Agw.Integrations.Contracts.Plugins;
 
 /// <summary>
 /// 为某类 Native Capability Source 创建绑定到具体 Connection 的 Agent 工具。
@@ -37,4 +36,7 @@ public sealed class ConnectionNativeCapabilityContext
     public required string Alias { get; init; }
 
     public required NativeCapabilitySourceDefinition Source { get; init; }
+
+    /// <summary>读取此 Connection 已声明的凭证字段。Reads a declared credential field on this connection.</summary>
+    public required Func<string, CancellationToken, Task<string?>> ReadCredentialAsync { get; init; }
 }
