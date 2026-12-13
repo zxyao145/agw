@@ -738,12 +738,12 @@ internal sealed class WindowsConfinedFileSystem : IAgwFileSystem
 
     /// <summary>
     /// 复核并提交：调用方已取消或租约已丢失时抛出 <see cref="OperationCanceledException"/>；有写入前提时重新打开目标并对比
-    /// 文件标识、大小与修改时间；随后对临时文件句柄调用 NtSetInformationFile(FileRenameInformation)，RootDirectory 为持有的
+    /// 文件标识、大小与修改时间；随后通过临时文件句柄执行重命名，RootDirectory 为持有的
     /// 目录句柄，不按路径重新解析。复核与重命名之间没有 await；不替换时目标已存在由重命名本身失败。目标是只读文件时重命名以
     /// ERROR_ACCESS_DENIED 失败，只读文件不被替换，抛出 <c>FileNotWritable</c>。
     /// Re-checks and commits: throws <see cref="OperationCanceledException"/> when the caller has canceled or the lease
     /// is lost; with a write precondition the target is reopened and its identity, size and modification time are
-    /// compared; then NtSetInformationFile(FileRenameInformation) runs on the temporary file handle with the held
+    /// compared; then the temporary file is renamed through its handle with the held
     /// directory handle as RootDirectory, resolving no path again. There is no await between the re-check and the
     /// rename, and without overwrite an existing target makes the rename itself fail. A read-only target makes the
     /// rename fail with ERROR_ACCESS_DENIED, so a read-only file is never replaced and <c>FileNotWritable</c> is
@@ -759,6 +759,7 @@ internal sealed class WindowsConfinedFileSystem : IAgwFileSystem
         string path
     )
     {
+        var posixRename = overwrite && WindowsNative.SupportsPosixRename(temporary.Handle);
         pathLock.ThrowIfLost();
         if (expected is { } version)
         {
@@ -768,20 +769,7 @@ internal sealed class WindowsConfinedFileSystem : IAgwFileSystem
             AtomicFileWrite.VerifyVersion(version, WindowsNative.GetFileVersion(current.Handle), path);
         }
 
-        var error = WindowsNative.Rename(temporary.Handle, parent.Handle, name, replace: overwrite);
-        if (error == 0)
-        {
-            return;
-        }
-
-        if (error == WindowsNative.ERROR_ACCESS_DENIED)
-        {
-            throw AtomicFileWrite.NotWritable(path);
-        }
-
-        throw !overwrite && error is WindowsNative.ERROR_ALREADY_EXISTS or WindowsNative.ERROR_FILE_EXISTS
-            ? AtomicFileWrite.AlreadyExists(path)
-            : WindowsNative.CreateException(error, $"Cannot replace '{path}'");
+        AtomicFileWrite.CommitWindows(temporary.Handle, parent.Handle, name, overwrite, posixRename, path);
     }
 
     private void Delete(string path, bool recursive, CancellationToken ct)

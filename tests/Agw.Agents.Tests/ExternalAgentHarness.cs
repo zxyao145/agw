@@ -25,6 +25,8 @@ using Agw.Projects;
 using Agw.Projects.Application;
 using Agw.Providers;
 using Agw.Settings;
+using Agw.Shared.Contracts.Coordination;
+using Agw.Shared.Coordination;
 using Agw.Shared.Data.Abstractions;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Projects;
@@ -270,8 +272,21 @@ internal sealed class ExternalAgentHarness : IAsyncDisposable
         return id;
     }
 
-    public Task WaitIdleAsync() =>
-        _coordinator?.Host?.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15), Ct) ?? Task.CompletedTask;
+    public async Task WaitIdleAsync()
+    {
+        if (_coordinator?.Host is not { } host)
+            return;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        await host.WhenIdleAsync().WaitAsync(timeout.Token);
+
+        // Host 进入空闲状态后，协调器才释放对话锁。
+        // The coordinator releases the conversation lock after the host becomes idle.
+        await using var lease = await Services
+            .GetRequiredService<IApplicationLock>()
+            .AcquireSharedAsync(ConversationExecutionLock.GetResourceName(ConversationId), timeout.Token);
+    }
 
     public void Interrupt() => _coordinator!.Host!.RequestInterrupt();
 

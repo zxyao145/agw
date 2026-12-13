@@ -567,10 +567,8 @@ public sealed class LocalFileSystem : ILocalFileSystem
     }
 
     /// <summary>
-    /// Windows 上的原子提交：临时文件以 CreateNew 创建，提交使用 File.Move；不替换时 MoveFileEx 不带
-    /// MOVEFILE_REPLACE_EXISTING，目标已存在时原子地失败。
-    /// The atomic commit on Windows: the temporary file is created with CreateNew and committed with File.Move; without
-    /// overwrite MoveFileEx runs without MOVEFILE_REPLACE_EXISTING and fails atomically when the target exists.
+    /// Windows 上的原子提交在同一个目录创建临时文件，再通过该文件的句柄执行重命名。
+    /// The atomic commit on Windows creates a temporary file in the same directory and renames it through its handle.
     /// </summary>
     [SupportedOSPlatform("windows")]
     private async Task WriteWindowsAsync(
@@ -608,13 +606,26 @@ public sealed class LocalFileSystem : ILocalFileSystem
         var committed = false;
         try
         {
-            using (var temporary = File.OpenHandle(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using var temporary = WindowsNative.CreateFile(
+                WindowsNative.ExtendLongPath(temporaryPath),
+                WindowsNative.GENERIC_WRITE | WindowsNative.FILE_READ_ATTRIBUTES | WindowsNative.DELETE,
+                0,
+                IntPtr.Zero,
+                WindowsNative.CREATE_NEW,
+                0,
+                IntPtr.Zero
+            );
+            if (temporary.IsInvalid)
             {
-                created = true;
-                await AtomicFileWrite.CopyAsync(content, temporary, pathLock.Token).ConfigureAwait(false);
+                throw WindowsNative.CreateException(
+                    WindowsNative.LastError,
+                    $"Cannot create a temporary file for '{path}'"
+                );
             }
 
-            CommitWindows(path, temporaryPath, target, overwrite, expected, pathLock);
+            created = true;
+            await AtomicFileWrite.CopyAsync(content, temporary, pathLock.Token).ConfigureAwait(false);
+            CommitWindows(path, temporary, target, name, overwrite, expected, pathLock);
             committed = true;
         }
         finally
@@ -627,22 +638,21 @@ public sealed class LocalFileSystem : ILocalFileSystem
     }
 
     /// <summary>
-    /// 复核并提交：复核与重命名在同一线程中连续执行，中间没有 await。目标是只读文件时 MoveFileEx 以 ERROR_ACCESS_DENIED
-    /// 失败（UnauthorizedAccessException），只读文件不被替换，抛出 <c>FileNotWritable</c>。
-    /// Re-checks and commits: the re-check and the rename run back to back on one thread with no await in between. A
-    /// read-only target makes MoveFileEx fail with ERROR_ACCESS_DENIED (UnauthorizedAccessException), so a read-only
-    /// file is never replaced and <c>FileNotWritable</c> is thrown.
+    /// 复核文件版本后，在同一个目录通过临时文件句柄执行重命名。
+    /// Re-checks the file version and then renames the temporary file in the same directory through its handle.
     /// </summary>
     [SupportedOSPlatform("windows")]
     private static void CommitWindows(
         string path,
-        string temporaryPath,
+        SafeFileHandle temporary,
         string target,
+        string name,
         bool overwrite,
         FileVersion? expected,
         FilePathLease pathLock
     )
     {
+        var posixRename = overwrite && WindowsNative.SupportsPosixRename(temporary);
         pathLock.ThrowIfLost();
         if (expected is { } version)
         {
@@ -652,18 +662,7 @@ public sealed class LocalFileSystem : ILocalFileSystem
             AtomicFileWrite.VerifyVersion(version, WindowsNative.GetFileVersion(current), path);
         }
 
-        try
-        {
-            File.Move(temporaryPath, target, overwrite);
-        }
-        catch (IOException exception) when (!overwrite && IsAlreadyExists(exception))
-        {
-            throw new AgwException(ErrorCodes.FileAlreadyExists, $"'{path}' already exists.", exception);
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            throw new AgwException(ErrorCodes.FileNotWritable, $"'{path}' is read-only or not writable.", exception);
-        }
+        AtomicFileWrite.CommitWindows(temporary, directory: null, name, overwrite, posixRename, path);
     }
 
     /// <summary>
@@ -693,17 +692,6 @@ public sealed class LocalFileSystem : ILocalFileSystem
             ? null
             : throw WindowsNative.CreateException(error, $"Cannot open '{path}'");
     }
-
-    /// <summary>
-    /// 判断 File.Move 的 IOException 是否表示目标已存在：HResult 为 ERROR_ALREADY_EXISTS 或 ERROR_FILE_EXISTS 对应的
-    /// HRESULT。
-    /// Decides whether an IOException from File.Move means the target exists: its HResult is the HRESULT of
-    /// ERROR_ALREADY_EXISTS or ERROR_FILE_EXISTS.
-    /// </summary>
-    [SupportedOSPlatform("windows")]
-    private static bool IsAlreadyExists(IOException exception) =>
-        exception.HResult == unchecked((int)0x80070000 | WindowsNative.ERROR_ALREADY_EXISTS)
-        || exception.HResult == unchecked((int)0x80070000 | WindowsNative.ERROR_FILE_EXISTS);
 
     /// <summary>
     /// 判断删除目录得到的 IOException 是否表示目录非空：Unix 上 HResult 是原始 errno（ENOTEMPTY），Windows 上是

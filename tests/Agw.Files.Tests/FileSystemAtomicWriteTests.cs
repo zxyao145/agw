@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using Agw.Files.Abstracts;
+using Agw.Files.Infrastructure.Storage.Confined;
 using Agw.Shared.Exceptions;
 
 namespace Agw.Files.Tests;
@@ -117,6 +118,32 @@ public sealed class FileSystemAtomicWriteTests : IDisposable
         var failure = Assert.IsType<AgwException>(Assert.Single(failures, item => item != null));
         Assert.Equal(ErrorCodes.FileChanged.Code, failure.Code);
         Assert.Equal(winner, await File.ReadAllTextAsync(Target, Token));
+        AssertNoTemporaryFiles();
+    }
+
+    [Theory(SkipUnless = nameof(IsWindows), Skip = "Windows file handles are required.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [SupportedOSPlatform("windows")]
+    public async Task WriteAsync_TargetOpenForAttributes_ReplacesFile(bool confined)
+    {
+        await File.WriteAllTextAsync(Target, Original, Token);
+        using var attributes = WindowsNative.CreateFile(
+            Target,
+            WindowsNative.FILE_READ_ATTRIBUTES,
+            WindowsNative.ShareAll,
+            IntPtr.Zero,
+            WindowsNative.OPEN_EXISTING,
+            WindowsNative.FILE_FLAG_BACKUP_SEMANTICS,
+            IntPtr.Zero
+        );
+        Assert.False(attributes.IsInvalid);
+        var originalVersion = WindowsNative.GetFileVersion(attributes);
+
+        await Create(confined).WriteAsync("notes.md", Content("replaced"), true, false, Sha256(Original), Token);
+
+        Assert.Equal("replaced", await File.ReadAllTextAsync(Target, Token));
+        Assert.Equal(originalVersion, WindowsNative.GetFileVersion(attributes));
         AssertNoTemporaryFiles();
     }
 

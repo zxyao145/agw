@@ -56,6 +56,7 @@ import {
   type DesktopProjectCreateInput,
   type DesktopProjectOption,
 } from "./project-picker";
+import { useHorizontalTabDrag } from "./use-horizontal-tab-drag";
 import { useHorizontalTabWheel } from "./use-horizontal-tab-wheel";
 
 type ProjectSummary = DesktopProjectOption;
@@ -222,6 +223,12 @@ function ChatShell({ children }: { children: React.ReactNode }) {
     [desktop, serverId],
   );
 
+  const projectTabDrag = useHorizontalTabDrag(tabs.slice(1), (projectId, index) => {
+    const nextTabs = tabs.filter((id) => id !== projectId);
+    nextTabs.splice(index + 1, 0, projectId);
+    persistTabs(nextTabs);
+  });
+
   React.useEffect(() => {
     const source = desktop.isDesktop ? storedTabs : browserTabs;
     if (projects.length > 0 && JSON.stringify(source) !== JSON.stringify(tabs)) persistTabs(tabs);
@@ -332,14 +339,33 @@ function ChatShell({ children }: { children: React.ReactNode }) {
         >
           {sidebarVisible ? <PanelLeftClose /> : <PanelLeftOpen />}
         </button>
-        <nav ref={projectTabsRef} className="agw-project-tabs" aria-label="Open projects">
-          <div className="flex shrink-0 items-center gap-1">
-            {tabs.map((projectId) => {
+        <nav
+          ref={projectTabsRef}
+          className="agw-project-tabs"
+          aria-label="Open projects"
+          onDragOver={projectTabDrag.over}
+          onDragLeave={projectTabDrag.leave}
+          onDrop={projectTabDrag.drop}
+          onDragEnd={projectTabDrag.end}
+        >
+          <div className="agw-project-tab-list">
+            {tabs.map((projectId, index) => {
               const status = activity.getProjectStatus(projectId);
+              const movable = projectId !== DEFAULT_PROJECT_ID;
+              const reorderIndex = index - 1;
               return (
                 <div
                   key={projectId}
-                  className={cn("agw-project-tab", activeProjectId === projectId && "is-active")}
+                  className={cn(
+                    "agw-project-tab",
+                    activeProjectId === projectId && "is-active",
+                    movable && projectTabDrag.insertionIndex === reorderIndex && "insert-before",
+                    movable &&
+                      index === tabs.length - 1 &&
+                      projectTabDrag.insertionIndex === index &&
+                      "insert-after",
+                  )}
+                  data-tab-reorder-index={movable ? reorderIndex : undefined}
                 >
                   <Link
                     {...pointerHandlers}
@@ -353,12 +379,23 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                       preventSelectionClick(event);
                     }}
                   >
-                    <StatusDot status={status} />
+                    <span
+                      className={movable ? "agw-tab-drag-handle" : "contents"}
+                      title={movable ? "Drag to reorder" : undefined}
+                      draggable={movable}
+                      onDragStart={
+                        movable
+                          ? (event) => projectTabDrag.start(event, projectId, reorderIndex)
+                          : undefined
+                      }
+                    >
+                      <StatusDot status={status} />
+                    </span>
                     <span className="select-text" data-selectable-text>
                       {projectById.get(projectId)?.name ?? projectId}
                     </span>
                   </Link>
-                  {projectId !== DEFAULT_PROJECT_ID ? (
+                  {movable ? (
                     <button
                       type="button"
                       className="cursor-pointer"

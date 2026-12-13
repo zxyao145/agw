@@ -1,4 +1,5 @@
 using System.IO.Enumeration;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using Agw.Files.Infrastructure.Storage.Confined;
 using Agw.Shared.Exceptions;
@@ -151,6 +152,32 @@ internal static class AtomicFileWrite
 
     public static AgwException NotWritable(string path) =>
         new(ErrorCodes.FileNotWritable, $"'{path}' is read-only or not writable.");
+
+    [SupportedOSPlatform("windows")]
+    public static void CommitWindows(
+        SafeFileHandle temporary,
+        SafeFileHandle? directory,
+        string name,
+        bool overwrite,
+        bool posixRename,
+        string path
+    )
+    {
+        var error = WindowsNative.RenameTemporaryFile(temporary, directory, name, overwrite, posixRename);
+        if (error == 0)
+        {
+            return;
+        }
+
+        throw error switch
+        {
+            WindowsNative.ERROR_ACCESS_DENIED => NotWritable(path),
+            WindowsNative.ERROR_ALREADY_EXISTS or WindowsNative.ERROR_FILE_EXISTS when !overwrite => AlreadyExists(
+                path
+            ),
+            _ => WindowsNative.CreateException(error, $"Cannot replace '{path}'"),
+        };
+    }
 
     /// <summary>
     /// 删除未提交的临时文件。删除失败只记录警告，正在抛出的原始异常继续抛出。

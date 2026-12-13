@@ -24,6 +24,7 @@ import {
   type WorkspaceTab,
 } from "../../extensions/workspace-tab";
 import { StatusDot } from "../execution-status-dot";
+import { useHorizontalTabDrag } from "../use-horizontal-tab-drag";
 import { useHorizontalTabWheel } from "../use-horizontal-tab-wheel";
 import { WorkspaceIconView } from "./workspace-icon";
 
@@ -210,62 +211,11 @@ function useTabFocus({ tabs, activeTabId, onActivate, onClose }: WorkspaceTabBar
   return { keys, register };
 }
 
-function insertionAt(event: React.DragEvent<HTMLDivElement>, tabCount: number): number | null {
-  const { target, currentTarget } = event;
-  if (!(target instanceof Element) || !currentTarget.contains(target)) return null;
-  const tab = target.closest<HTMLElement>("[data-workspace-tab-index]");
-  if (!tab) return tabCount;
-  const index = Number(tab.dataset.workspaceTabIndex);
-  const { left, width } = tab.getBoundingClientRect();
-  return event.clientX > left + width / 2 ? index + 1 : index;
-}
-
-function useTabDrag({ tabs, onPin, onMove }: WorkspaceTabBarProps) {
-  const draggedId = React.useRef<string | null>(null);
-  const [insertionIndex, setInsertionIndex] = React.useState<number | null>(null);
-
-  function end() {
-    draggedId.current = null;
-    setInsertionIndex(null);
-  }
-  function start(event: React.DragEvent<HTMLElement>, tab: WorkspaceTab, index: number) {
-    draggedId.current = tab.id;
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", tab.id);
-    setInsertionIndex(index);
-    if (tab.preview) onPin(tab.id);
-  }
-  function over(event: React.DragEvent<HTMLDivElement>) {
-    if (!draggedId.current) return;
-    const index = insertionAt(event, tabs.length);
-    if (index === null) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    setInsertionIndex(index);
-  }
-  function leave(event: React.DragEvent<HTMLDivElement>) {
-    const { currentTarget, relatedTarget } = event;
-    if (relatedTarget instanceof Node && currentTarget.contains(relatedTarget)) return;
-    setInsertionIndex(null);
-  }
-  function drop(event: React.DragEvent<HTMLDivElement>) {
-    const id = draggedId.current;
-    if (!id) return;
-    const insertion = insertionAt(event, tabs.length);
-    if (insertion === null) return;
-    event.preventDefault();
-    const source = tabs.findIndex((item) => item.tab.id === id);
-    end();
-    if (source >= 0) onMove(id, insertion > source ? insertion - 1 : insertion);
-  }
-  return { insertionIndex, start, end, over, leave, drop };
-}
-
 type TabItemProps = {
   bar: WorkspaceTabBarProps;
   view: WorkspaceTabView;
   index: number;
-  drag: ReturnType<typeof useTabDrag>;
+  drag: ReturnType<typeof useHorizontalTabDrag>;
   focus: ReturnType<typeof useTabFocus>;
 };
 
@@ -299,10 +249,14 @@ function WorkspaceTabLabel({ bar, view, index, drag, focus }: TabItemProps) {
       onKeyDown={(event) => focus.keys(event, index)}
     >
       <span
-        className="agw-workspace-tab-icon shrink-0 select-none"
+        className="agw-workspace-tab-icon agw-tab-drag-handle"
         aria-hidden="true"
+        title="Drag to reorder"
         draggable
-        onDragStart={(event) => drag.start(event, tab, index)}
+        onDragStart={(event) => {
+          drag.start(event, tab.id, index);
+          if (tab.preview) bar.onPin(tab.id);
+        }}
       >
         <WorkspaceIconView icon={icon} className="shrink-0" />
       </span>
@@ -370,7 +324,7 @@ function WorkspaceTabItem(props: TabItemProps) {
             drag.insertionIndex === index && "insert-before",
             last && drag.insertionIndex === bar.tabs.length && "insert-after",
           )}
-          data-workspace-tab-index={index}
+          data-tab-reorder-index={index}
           title={tooltip}
           onAuxClick={(event) => {
             if (event.button !== 1) return;
@@ -400,7 +354,10 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
   const listRef = React.useRef<HTMLDivElement>(null);
   useHorizontalTabWheel(listRef);
   const focus = useTabFocus(props);
-  const drag = useTabDrag(props);
+  const drag = useHorizontalTabDrag(
+    props.tabs.map(({ tab }) => tab.id),
+    props.onMove,
+  );
   return (
     <div
       ref={listRef}
