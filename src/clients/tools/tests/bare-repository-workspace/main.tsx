@@ -24,6 +24,11 @@ import {
   openCompare,
   openHistory,
 } from "../../../../extensions/bare-repository/src/repository-views";
+import {
+  GitDialogContent,
+  type GitDialogRequest,
+  type GitDialogResult,
+} from "../../../../extensions/bare-repository/src/workspace-dialog";
 import "../../../../extensions/bare-repository/src/ui/styles.css";
 import "./workspace-menu.css";
 
@@ -82,8 +87,19 @@ function repositoryWelcome(): ExtensionWelcome {
 
 function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) => void) {
   const menuRoot = createRoot(document.getElementById("workspace-menu")!);
+  const dialogRoot = createRoot(document.getElementById("workspace-dialog")!);
   let cancelMenu: (() => void) | null = null;
+  let cancelDialog: (() => void) | null = null;
   let menuId = 0;
+  let dialogId = 0;
+  async function requestRepository(method: string, input: unknown) {
+    if (method === "fs.writeFile") {
+      const { data, ...params } = input as { data: Uint8Array };
+      return window.requestRepositoryFixture(method, { ...params, data: [...data] });
+    }
+    const result = await window.requestRepositoryFixture(method, input);
+    return method === "fs.readFile" ? Uint8Array.from(result as number[]) : result;
+  }
   return new RpcEndpoint(port, {
     async request(method, input, signal) {
       if (method === "ui.showWorkspaceMenu") {
@@ -113,14 +129,44 @@ function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) =
           );
         });
       }
+      if (method === "ui.showWorkspaceDialog") {
+        cancelDialog?.();
+        const { params } = input as { view: string; params: GitDialogRequest };
+        const channel = new MessageChannel();
+        const bridge = new RpcEndpoint(channel.port1, { request: requestRepository });
+        const endpoint = new RpcEndpoint(channel.port2, {});
+        const welcome = repositoryWelcome();
+        welcome.frame.kind = "workspaceDialog";
+        const api = createExtensionApi(endpoint, welcome, new Map());
+        const trigger = document.activeElement;
+        return new Promise<GitDialogResult | null>((resolve) => {
+          const close = (result: GitDialogResult | null) => {
+            if (cancelDialog !== cancel) return;
+            cancelDialog = null;
+            signal.removeEventListener("abort", cancel);
+            dialogRoot.render(null);
+            endpoint.close();
+            bridge.close();
+            if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+            resolve(result);
+          };
+          const cancel = () => close(null);
+          cancelDialog = cancel;
+          signal.addEventListener("abort", cancel, { once: true });
+          dialogRoot.render(
+            <GitDialogContent
+              key={++dialogId}
+              api={api}
+              projectId={projectId}
+              request={params}
+              onClose={close}
+            />,
+          );
+        });
+      }
       if (method === "workspace.openMainView" && (input as { id: string }).id === view)
         onOpen?.((input as { params: unknown }).params);
-      if (method === "fs.writeFile") {
-        const { data, ...params } = input as { data: Uint8Array };
-        return window.requestRepositoryFixture(method, { ...params, data: [...data] });
-      }
-      const result = await window.requestRepositoryFixture(method, input);
-      return method === "fs.readFile" ? Uint8Array.from(result as number[]) : result;
+      return requestRepository(method, input);
     },
   });
 }

@@ -179,6 +179,13 @@ export type ExtensionBridgeBrokerOptions = {
     request: WorkspaceMenuRequest,
     signal: AbortSignal,
   ): Promise<string | null>;
+  showWorkspaceDialog(
+    owner: SessionOwner,
+    view: string,
+    params: JsonValue,
+    signal: AbortSignal,
+  ): Promise<JsonValue>;
+  closeWorkspaceDialog(owner: SessionOwner, result: JsonValue): Promise<void>;
   /** 在宿主窗口上显示图片预览，用户关闭时完成。Shows an image preview over the host window; settles when the user closes it. */
   previewImage(owner: SessionOwner, request: ImagePreviewRequest): Promise<void>;
   floatingChat: {
@@ -1754,6 +1761,35 @@ export class ExtensionBridgeBroker {
           this.owner(connection),
           toWorkspaceMenuRequest(params),
           signal,
+        );
+      },
+      "ui.showWorkspaceDialog": (connection, value, signal) => {
+        if (connection.kind !== "sidebarView" && connection.kind !== "mainView")
+          throw createExtensionError(
+            "ERR_UNSUPPORTED_OPERATION",
+            "Only workspace views can open dialogs.",
+          );
+        const { view, params } = objectFields(value, "workspace dialog");
+        const extension = this.requireExtension(connection.instanceId);
+        if (
+          typeof view !== "string" ||
+          !extension.manifest.contributes?.mainViews?.some((item) => item.id === view) ||
+          !isWorkspaceJsonValue(params)
+        )
+          throw invalidArgument(
+            "A workspace dialog requires an extension main view and JSON params.",
+          );
+        return this.options.showWorkspaceDialog(this.owner(connection), view, params, signal);
+      },
+      "ui.closeWorkspaceDialog": (connection, result) => {
+        if (connection.kind !== "workspaceDialog")
+          throw createExtensionError(
+            "ERR_UNSUPPORTED_OPERATION",
+            "Only a workspace dialog can close itself.",
+          );
+        return this.options.closeWorkspaceDialog(
+          this.owner(connection),
+          workspaceViewParams(result),
         );
       },
       "ui.previewImage": (connection, params) => {

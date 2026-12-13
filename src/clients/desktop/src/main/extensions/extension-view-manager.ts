@@ -197,11 +197,17 @@ export class ExtensionViewManager {
         });
       });
     } else if (frame.inWindow) {
-      installWorkspaceCloseShortcut(contents, window);
-      view.setBackgroundColor(request.backgroundColor);
+      if (frame.kind !== "workspaceDialog") installWorkspaceCloseShortcut(contents, window);
+      view.setBackgroundColor(
+        frame.kind === "workspaceDialog" ? "#00000000" : request.backgroundColor,
+      );
       view.setVisible(false);
       window.contentView.addChildView(view);
       this.options.onViewAdded?.();
+      const dialog = this.list().findLast(
+        (item) => item.kind === "workspaceDialog" && item.view.getVisible(),
+      );
+      if (dialog) window.contentView.addChildView(dialog.view);
     }
     const url =
       request.releaseHash === null
@@ -345,6 +351,8 @@ export class ExtensionViewManager {
       if (!update.visible && this.workspaceMenuFocus?.frame === frame)
         this.clearWorkspaceMenuFocus();
       frame.view.setBounds(bounds);
+      if (frame.kind === "workspaceDialog" && update.visible && !frame.view.getVisible())
+        window.contentView.addChildView(frame.view);
       frame.view.setVisible(frame.visibility.setLayoutVisible(update.visible));
     }
   }
@@ -378,9 +386,13 @@ export class ExtensionViewManager {
         if (!this.frames.has(frameId) || !frame.visibility.completeObscure(token)) {
           return { frameId, snapshot: null, token };
         }
+        const snapshot =
+          frame.kind === "workspaceDialog"
+            ? `data:image/png;base64,${image.toPNG().toString("base64")}`
+            : `data:image/jpeg;base64,${image.toJPEG(JPEG_QUALITY).toString("base64")}`;
         return {
           frameId,
-          snapshot: `data:image/jpeg;base64,${image.toJPEG(JPEG_QUALITY).toString("base64")}`,
+          snapshot,
           token,
         };
       }),
@@ -555,7 +567,7 @@ export class ExtensionViewManager {
 
   public setBackground(color: string): void {
     for (const frame of this.frames.values()) {
-      if (frame.inWindow) frame.view.setBackgroundColor(color);
+      if (frame.inWindow && frame.kind !== "workspaceDialog") frame.view.setBackgroundColor(color);
     }
   }
 

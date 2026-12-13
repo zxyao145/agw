@@ -313,6 +313,8 @@ async function createHarness(permissions: ExtensionPermission[], options: Harnes
       throw new Error("The confirmation queue is not part of this test.");
     },
     showWorkspaceMenu: () => assert.fail("Unexpected workspace menu request."),
+    showWorkspaceDialog: () => assert.fail("Unexpected workspace dialog request."),
+    closeWorkspaceDialog: () => assert.fail("Unexpected workspace dialog closure."),
     // 预览的显示与关闭属于 ExtensionHost，这里只记录检查后的请求。Showing and closing previews belong to
     // ExtensionHost; this records the checked requests only.
     previewImage: async (owner, request) => {
@@ -1086,6 +1088,18 @@ test("ShowWorkspaceMenu_InvalidRequests_DoNotReachTheWorkbench", async () => {
   );
   const background = await createHarness([], { kind: "background" });
   await assert.rejects(background.api.ui.showWorkspaceMenu({ anchor, items: [action] }), {
+    code: "ERR_UNSUPPORTED_OPERATION",
+  });
+});
+
+test("WorkspaceDialog_OnlyDeclaredViewsCanOpenAndOnlyDialogPagesCanClose", async () => {
+  const { api } = await createHarness([]);
+  await assert.rejects(api.ui.showWorkspaceDialog("missing"), {
+    code: "ERR_INVALID_ARGUMENT",
+  });
+  await assert.rejects(api.ui.closeWorkspaceDialog(), { code: "ERR_UNSUPPORTED_OPERATION" });
+  const background = await createHarness([], { kind: "background" });
+  await assert.rejects(background.api.ui.showWorkspaceDialog("missing"), {
     code: "ERR_UNSUPPORTED_OPERATION",
   });
 });

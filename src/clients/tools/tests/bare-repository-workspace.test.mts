@@ -1450,10 +1450,21 @@ test("Sidebar_FeatureWithoutCommitsAhead_AllowsSubmittingMergeIntoDefaultBranch"
   assert.deepEqual(errors, []);
 });
 
-test("RebaseDialog_UpstreamSelection_SubmitsDirectlyToRebase", async (t) => {
+test("RebaseDialog_WorkspaceWidthPreservesUpstreamSelectionAndSubmission", async (t) => {
   const { page, errors, rpcRequests, projectId, git, newer } = await openRepository(t, "sidebar");
+  await page.setViewportSize({ width: 760, height: 690 });
+  const sidebar = page.locator("#root");
+  await sidebar.evaluate((element) => {
+    element.style.width = "220px";
+  });
   await page.locator('[data-branch="A"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Rebase", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Rebase A" });
+  await dialog.waitFor();
+  const bounds = (await dialog.boundingBox())!;
+  const sidebarRight = await sidebar.evaluate((element) => element.getBoundingClientRect().right);
+  assert.ok(bounds.x + bounds.width > sidebarRight);
+  assert.equal(Math.round(bounds.x + bounds.width / 2), 380);
   await page.getByRole("button", { name: "Onto", exact: true }).click();
   await page.getByRole("option", { name: /^B\b/ }).click();
   const submit = page.getByRole("button", { name: "Rebase", exact: true });

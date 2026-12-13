@@ -51,6 +51,11 @@ body {
   font: var(--agw-font-size-base, 14px) / 1.5 var(--font-sans, sans-serif);
 }
 
+.git-workspace-dialog,
+.git-workspace-dialog body {
+  background: transparent;
+}
+
 button,
 input,
 select,

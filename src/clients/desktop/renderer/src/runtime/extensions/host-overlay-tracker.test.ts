@@ -352,4 +352,10 @@ test("overlapping overlays obscure only the frames they cover; modal overlays ob
   const overlay = { left: 0, top: 0, right: 1, bottom: 1, modal: true, slot: "dialog-overlay" };
   assert.deepEqual([...computeObscuredFrames([overlay], frames)].sort(), ["left", "right"]);
   assert.deepEqual([...computeObscuredFrames([], frames, true)].sort(), ["left", "right"]);
+  const workbenchDialog = { ...frames[0], frameId: "workspace-dialog", workspaceDialog: true };
+  assert.deepEqual([...computeObscuredFrames([menu], [...frames, workbenchDialog])], ["left"]);
+  assert.equal(
+    computeObscuredFrames([overlay], [workbenchDialog]).has(workbenchDialog.frameId),
+    true,
+  );
 });

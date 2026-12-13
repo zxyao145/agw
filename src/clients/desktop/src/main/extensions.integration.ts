@@ -1529,6 +1529,75 @@ async function bareRepositoryWorkspaceMenus(
   pass(
     "Git extension menus use the workbench bounds, layer over other views, and restore keyboard focus",
   );
+
+  const verifyDialog = async (title: string) => {
+    const frame = await untilFrame(EXTENSION_IDS.bareRepository, "workspaceDialog");
+    await until(() => frame.view.getVisible(), "the visible workbench dialog");
+    const panel = await until(
+      () =>
+        evalFrame<{ right: number } | null>(
+          frame,
+          `(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        if (!dialog || dialog.querySelector('h2')?.textContent !== ${JSON.stringify(title)}) return null;
+        const rect = dialog.getBoundingClientRect();
+        return { right: rect.right };
+      })()`,
+        ),
+      title,
+    );
+    const bounds = frame.view.getBounds();
+    const side = sidebar.view.getBounds();
+    const layers = hooks.mainWindow()!.contentView.children;
+    assert.ok(layers.indexOf(frame.view) > layers.indexOf(sidebar.view));
+    assert.ok(layers.indexOf(frame.view) > layers.indexOf(history.view));
+    const overlayWidth = await evalHost<number>(
+      `document.querySelector('[data-workspace-dialog]').getBoundingClientRect().width`,
+    );
+    assert.ok(Math.abs(bounds.width - overlayWidth * contents.getZoomFactor()) <= 1);
+    assert.ok(
+      bounds.x + panel.right * frame.view.webContents.getZoomFactor() > side.x + side.width,
+    );
+    assert.equal(
+      await evalFrame(frame, `getComputedStyle(document.body).backgroundColor`),
+      "rgba(0, 0, 0, 0)",
+    );
+    assert.equal(
+      await evalHost(`getComputedStyle(document.querySelector('[data-frame-id="${frame.frameId}"]')).backgroundColor`),
+      "rgba(0, 0, 0, 0)",
+    );
+    await until(() => frame.view.webContents.isFocused(), "keyboard focus in the workbench dialog");
+    return frame;
+  };
+  const dialogClosed = () =>
+    until(
+      () => !frameOf(EXTENSION_IDS.bareRepository, "workspaceDialog"),
+      "the Git workbench dialog to close",
+    );
+
+  await rightClick(sidebar, branch);
+  sendClick(contents, await hostCenter(workspaceMenuAction("Rebase")), "left");
+  const rebase = await verifyDialog("Rebase trunk");
+  pressKey(rebase, "Escape");
+  await dialogClosed();
+  await until(
+    () => sidebar.view.webContents.isFocused(),
+    "focus to return to the sidebar after Rebase",
+  );
+
+  await rightClick(history, commit);
+  sendClick(
+    contents,
+    await hostCenter(workspaceMenuAction("New branch from this commit…")),
+    "left",
+  );
+  const newBranch = await verifyDialog("New branch");
+  await clickInFrame(
+    newBranch,
+    `[...document.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')`,
+  );
+  await dialogClosed();
+  pass("Git forms from the sidebar and Main Workspace share the same native workbench overlay");
 }
 
 /**

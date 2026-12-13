@@ -75,7 +75,7 @@ import {
   type HistoryColumn,
   type HistoryColumnWidths,
 } from "./history-columns";
-import { CherryPickDialog, NewBranchDialog } from "./operation-dialogs";
+import { GitWorkspaceDialog } from "./workspace-dialog";
 import { listenForRefsChanged } from "./refs-events";
 import { openCompare, openHistory, type HistoryParams } from "./repository-views";
 import {
@@ -1540,26 +1540,28 @@ function HistoryPage({
         second={detailPane}
       />
       {branches && newBranchOpen && (
-        <NewBranchDialog
+        <GitWorkspaceDialog
           api={api}
-          projectId={project.id}
-          repository={params.repository}
-          branches={branches}
-          open
-          initialStartPoint={newBranchStart || undefined}
-          fixedStartPoint={Boolean(newBranchStart)}
+          request={{
+            kind: "new-branch",
+            repository: params.repository,
+            branches,
+            startPoint: newBranchStart || undefined,
+            fixedStartPoint: Boolean(newBranchStart),
+          }}
           onClose={() => setNewBranchOpen(false)}
           onSuccess={() => void refresh()}
         />
       )}
       {branches && cherryPickOpen && (
-        <CherryPickDialog
+        <GitWorkspaceDialog
           api={api}
-          projectId={project.id}
-          repository={params.repository}
-          branches={branches}
-          commits={cherryPickCommits}
-          open
+          request={{
+            kind: "cherry-pick",
+            repository: params.repository,
+            branches,
+            commits: cherryPickCommits,
+          }}
           onClose={() => setCherryPickOpen(false)}
           onSuccess={() => void refresh()}
         />

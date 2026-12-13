@@ -57,6 +57,7 @@ export type FrameArea = {
   top: number;
   right: number;
   bottom: number;
+  workspaceDialog?: boolean;
 };
 
 /** 在整个文档中查找打开且可见的弹出层。Finds open, visible overlays anywhere in the document. */
@@ -91,8 +92,8 @@ function overlaps(left: OverlayArea, right: FrameArea): boolean {
 }
 
 /**
- * 与弹出层重叠的 frame 需要换成截图；模态遮罩或 `obscureAll` 使全部可见 frame 都需要截图。
- * Frames overlapping an overlay need a snapshot; a modal overlay or `obscureAll` covers every visible frame.
+ * 模态遮罩覆盖全部视图，工作台表单保持在非模态弹出层上方。
+ * Modal overlays cover every view. A workbench dialog stays above non-modal overlays.
  */
 export function computeObscuredFrames(
   overlays: readonly OverlayArea[],
@@ -104,7 +105,9 @@ export function computeObscuredFrames(
   }
   return new Set(
     frames
-      .filter((frame) => overlays.some((overlay) => overlaps(overlay, frame)))
+      .filter(
+        (frame) => !frame.workspaceDialog && overlays.some((overlay) => overlaps(overlay, frame)),
+      )
       .map((frame) => frame.frameId),
   );
 }
@@ -166,7 +169,16 @@ export class HostOverlayTracker {
     const frames = [...this.frameElements].flatMap(([frameId, element]): FrameArea[] => {
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return [];
-      return [{ frameId, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }];
+      return [
+        {
+          frameId,
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          workspaceDialog: element.closest("[data-workspace-dialog]") !== null,
+        },
+      ];
     });
     const obscured = computeObscuredFrames(overlays, frames, this.obscureAll);
     const buttonObscured =

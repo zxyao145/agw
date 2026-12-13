@@ -315,6 +315,17 @@ export interface ExtensionApi {
       options?: { signal?: AbortSignal },
     ): Promise<string | null>;
     /**
+     * 把自身在 `mainViews` 声明的视图作为工作台表单打开。关闭后返回 JSON 结果，取消时返回 null。
+     * Opens the extension's own view declared in `mainViews` as a workbench dialog. Returns its JSON result, or null on cancellation.
+     */
+    showWorkspaceDialog<Result = unknown>(
+      view: string,
+      params?: unknown,
+      options?: { signal?: AbortSignal },
+    ): Promise<Result | null>;
+    /** 关闭当前工作台表单并返回 JSON 结果。Closes the current workbench dialog with a JSON result. */
+    closeWorkspaceDialog(result?: unknown): Promise<void>;
+    /**
      * 在 Desktop 窗口上显示图片预览，与聊天中的图片预览相同：滚轮与按钮缩放，拖动平移，右键菜单复制或另存图片，点击背景
      * 或 `Esc` 关闭。用户关闭时 resolve；同一时间只有一个预览，新的预览替换当前预览，被替换的调用 resolve；发出调用的页面
      * 关闭或被替换时预览关闭，调用为 `ERR_FRAME_GONE`。只有视图可以调用，background 为 `ERR_UNSUPPORTED_OPERATION`；
@@ -978,6 +989,7 @@ export type ExtensionFrameKind =
   | "background"
   | "sidebarView"
   | "mainView"
+  | "workspaceDialog"
   | "floatingPopup"
   | "fileViewer"
   | "settings";

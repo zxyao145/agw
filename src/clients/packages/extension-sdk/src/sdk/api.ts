@@ -361,6 +361,9 @@ export function createExtensionApi(
       closeFloatingPopup: () => call("ui.closeFloatingPopup"),
       openExternal: (url) => call("ui.openExternal", { url }),
       showWorkspaceMenu: (request, options) => call("ui.showWorkspaceMenu", request, options?.signal),
+      showWorkspaceDialog: (view, params, options) =>
+        call("ui.showWorkspaceDialog", { view, params: params ?? null }, options?.signal),
+      closeWorkspaceDialog: (result) => call("ui.closeWorkspaceDialog", result ?? null),
       previewImage: (image) => call("ui.previewImage", image),
     },
     theme: {

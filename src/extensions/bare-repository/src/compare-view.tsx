@@ -25,7 +25,7 @@ import {
   Tooltip,
   VirtualList,
 } from "./ui";
-import { CherryPickDialog } from "./operation-dialogs";
+import { GitWorkspaceDialog } from "./workspace-dialog";
 import { formatCommitDateTooltip, formatCompareDate } from "./git/time";
 import { listenForRefsChanged } from "./refs-events";
 import { branchRefGroups, useFetchAndRefresh, useRepositoryBranches } from "./repository-refs";
@@ -545,14 +545,15 @@ function ComparePage({
         </footer>
       )}
       {branches && cherryPickOpen && selectedSide && selectedCommits.length > 0 && (
-        <CherryPickDialog
+        <GitWorkspaceDialog
           api={api}
-          projectId={project.id}
-          repository={params.repository}
-          branches={branches}
-          commits={cherryPickCommits}
-          initialTarget={otherIsLocal ? otherRef : undefined}
-          open
+          request={{
+            kind: "cherry-pick",
+            repository: params.repository,
+            branches,
+            commits: cherryPickCommits,
+            target: otherIsLocal ? otherRef : undefined,
+          }}
           onClose={() => setCherryPickOpen(false)}
           onSuccess={() => void refresh()}
         />

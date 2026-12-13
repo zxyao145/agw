@@ -276,6 +276,10 @@ export class UtilityExtensionBroker {
         this.requestWorkbench<number>("showMessageBox", [owner, request]),
       showWorkspaceMenu: (owner, request, signal) =>
         this.requestWorkbench<string | null>("showWorkspaceMenu", [owner, request], signal),
+      showWorkspaceDialog: (owner, view, params, signal) =>
+        this.requestWorkbench("showWorkspaceDialog", [owner, view, params], signal),
+      closeWorkspaceDialog: (owner, result) =>
+        this.requestWorkbench("closeWorkspaceDialog", [owner, result]),
       previewImage: (owner, request) => this.previewImage(owner, request),
       floatingChat: {
         register: (owner, context) =>

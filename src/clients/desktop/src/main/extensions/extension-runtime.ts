@@ -673,6 +673,14 @@ export class ExtensionRuntime {
         resizable: button.popup.resizable,
       });
     } else {
+      if (request.kind === "workspaceDialog") {
+        const view = entry.manifest.contributes?.mainViews?.find(
+          (item) => item.id === request.viewId,
+        );
+        if (!view || request.entry !== view.entry) {
+          throw new Error("A workspace dialog must match a declared main view.");
+        }
+      }
       this.views.create(request);
     }
     const settings = this.extensionSettings[request.instanceId];

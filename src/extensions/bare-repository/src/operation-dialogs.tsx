@@ -21,7 +21,7 @@ type OperationDialogProps = {
   open: boolean;
   onClose(): void;
   onError?(caught: unknown): void;
-  onSuccess?(): void;
+  onSuccess?(message: string): void;
 };
 
 function branchOptions(branches: RepositoryBranchList): RefPickerGroup[] {
@@ -135,9 +135,10 @@ function useOperation({
         return null;
       }
       setBusy(false);
-      api.ui.notify({ type: "success", message: successMessage(value) });
+      const message = successMessage(value);
       broadcastRefsChanged(api, projectId, repository);
-      onSuccess?.();
+      if (onSuccess) onSuccess(message);
+      else api.ui.notify({ type: "success", message });
       onClose();
       return value;
     },
@@ -476,9 +477,10 @@ export function NewBranchDialog({
     }
     setBusy(false);
     saveSidebarSelection(projectId, { repository, branch });
-    api.ui.notify({ type: "success", message: `Created branch ${branch}.` });
+    const message = `Created branch ${branch}.`;
     broadcastRefsChanged(api, projectId, repository, branch);
-    onSuccess?.();
+    if (onSuccess) onSuccess(message);
+    else api.ui.notify({ type: "success", message });
     onClose();
   }
 
