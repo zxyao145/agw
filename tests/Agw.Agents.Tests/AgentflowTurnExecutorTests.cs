@@ -874,7 +874,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteStreamingAsync_SummaryEnabledOutput_EmitsOneResult()
+    public async Task ExecuteStreamingAsync_SummaryEnabledOutput_EmitsFlowResultFromNodeResult()
     {
         var agentId = Guid.CreateVersion7();
         var modelProviderId = Guid.CreateVersion7();
@@ -941,13 +941,11 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             messages.Add(message);
         }
 
-        var flowResult = Assert.Single(
-            messages,
-            message =>
-                message.AdditionalProperties?.TryGetValue("type", out var type) == true
-                && string.Equals(type?.ToString(), "result", StringComparison.Ordinal)
-        );
-        Assert.False(flowResult.AdditionalProperties?.ContainsKey(AgentExecutionStatusMessage.ExecutionIdKey) == true);
+        var results = messages.Where(AgwMessageClassifier.IsResult).ToArray();
+        Assert.Equal(2, results.Length);
+        var flowResult = Assert.Single(results, AgentflowTurnExecutor.IsFlowResultOnlyOutputMessage);
+        Assert.Equal("summary", Assert.IsType<AgwTextContent>(Assert.Single(flowResult.Contents)).Content);
+        Assert.Equal("done", Assert.IsType<AgwTextContent>(Assert.Single(results[0].Contents)).Content);
         var call = Assert.Single(summaryService.Calls);
         Assert.Equal(modelProviderId, call.ModelProviderId);
         Assert.Equal(projectId, call.ProjectId);
@@ -979,7 +977,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ExecuteStreamingAsync_AgentNodeSummarySetting_ControlsResult(bool enableSummary)
+    public async Task ExecuteStreamingAsync_AgentNodeSummarySetting_ChoosesResultContent(bool enableSummary)
     {
         var agentId = Guid.CreateVersion7();
         var modelProviderId = Guid.CreateVersion7();
@@ -1042,9 +1040,10 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             messages.Add(message);
         }
 
+        var result = Assert.Single(messages, AgwMessageClassifier.IsResult);
         Assert.Equal(
-            enableSummary ? 1 : 0,
-            messages.Count(message => IsMessageType(message.AdditionalProperties, "result"))
+            enableSummary ? "summary" : "done",
+            Assert.IsType<AgwTextContent>(Assert.Single(result.Contents)).Content
         );
         if (enableSummary)
         {
@@ -1061,8 +1060,9 @@ public partial class AgentflowTurnExecutorTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteStreamingAsync_ResultOnly_DoesNotPublishHiddenUpstreamNodeInput()
+    public async Task ExecuteStreamingAsync_ResultOnly_ForwardsNodeResultToDownstreamWithoutPublishingNodeInput()
     {
+        var summaries = new RecordingSummaryService();
         var firstAgentId = Guid.CreateVersion7();
         var secondAgentId = Guid.CreateVersion7();
         var projectId = Guid.CreateVersion7();
@@ -1119,7 +1119,7 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             new TestRepository<AgentflowEdge>(edges, item => (item.AgentflowId, item.EdgeId)),
             new StubAgentRuntimeFactory(_ => new TrackingAIAgent(), Guid.CreateVersion7()),
             new StubProviderSessionState(),
-            new RecordingSummaryService()
+            summaries
         );
         var messages = new List<AgwMessage>();
 
@@ -1136,22 +1136,13 @@ public partial class AgentflowTurnExecutorTests : IDisposable
             messages.Add(message);
         }
 
-        Assert.Contains(
-            messages,
-            message =>
-                message.Contents.OfType<AgwTextContent>().Any(content => content.Content == "summary")
-                && message.AdditionalProperties?.TryGetValue(
-                    ConversationHistoryMetadata.AgentflowInputKey,
-                    out var value
-                ) == true
-                && string.Equals(value?.ToString(), bool.TrueString, StringComparison.OrdinalIgnoreCase)
-        );
         Assert.DoesNotContain(
             messages,
-            message =>
-                message.Contents.OfType<AgwTextContent>().Any(content => content.Content == "done")
-                && message.AdditionalProperties?.ContainsKey(ConversationHistoryMetadata.AgentflowInputKey) == true
+            message => message.AdditionalProperties?.ContainsKey(ConversationHistoryMetadata.AgentflowInputKey) == true
         );
+        Assert.Equal(2, summaries.Calls.Count);
+        var forwarded = Assert.Single(summaries.Calls[1].Messages, AgentflowMessageTransforms.IsNodeInput);
+        Assert.Equal("summary", forwarded.Text);
     }
 
     [Fact]

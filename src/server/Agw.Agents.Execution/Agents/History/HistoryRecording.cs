@@ -172,9 +172,9 @@ internal sealed class HistoryRecording
         WriteAsync(message.Clone(), stepIndex, replaceStreamed: true, cancellationToken);
 
     /// <summary>
-    /// 写入一条工具结果消息：行 Id 由 turnId 与其中的 callId 生成。流式输出与下一次模型请求写入同一行，
+    /// 写入一条工具结果消息：行 Id 由 executionId 与其中的 callId 生成。流式输出与下一次模型请求写入同一行，
     /// 从存档恢复后重跑也更新同一行；SDK 合成的消息 ID 不参与行身份。
-    /// Writes one tool result message whose row Id is generated from the turnId and its callIds. The streamed copy and the next model request write the same row,
+    /// Writes one tool result message whose row Id is generated from the executionId and its callIds. The streamed copy and the next model request write the same row,
     /// and a rerun after recovery updates it again; message IDs synthesized by the SDK take no part in the row identity.
     /// </summary>
     internal async ValueTask<ChatMessage> PutToolResultAsync(
@@ -190,8 +190,10 @@ internal sealed class HistoryRecording
             .Select(content => content.CallId)
             .Order(StringComparer.Ordinal);
         stable.MessageId =
-            ExecutionScope.Current?.Context.TurnId is { } turnId
-                ? ConversationHistoryMessageId.FromStableKey($"{turnId:N}:{string.Join(',', callIds)}").ToString("D")
+            ExecutionScope.Current?.ExecutionId is { } executionId
+                ? ConversationHistoryMessageId
+                    .FromStableKey($"{executionId:N}:{string.Join(',', callIds)}")
+                    .ToString("D")
             : Guid.TryParse(message.MessageId, out _) ? message.MessageId
             : Guid.CreateVersion7().ToString("D");
         await WriteAsync(stable, stepIndex, replaceStreamed: true, cancellationToken).ConfigureAwait(false);

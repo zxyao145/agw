@@ -16,7 +16,7 @@ using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Steering;
 using Agw.Agents.Execution.Summaries;
 using Agw.Agents.Execution.Turns;
-using Agw.Shared.Data.Entities.Agents;
+using Agw.Projects.Contracts.History;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Utils;
 using Microsoft.Agents.AI;
@@ -28,16 +28,19 @@ namespace Agw.Agents.Execution.Agents.Turns;
 
 internal sealed class AgentExecutionRunner
 {
+    private readonly IConversationHistoryStore? _historyStore;
     private readonly AgentSessionStateStore? _sessionStateStore;
     private readonly IAgentRuntimeFactory? _runtimeFactory;
     private readonly ILogger _logger;
 
     public AgentExecutionRunner(
+        IConversationHistoryStore? historyStore,
         AgentSessionStateStore? sessionStateStore,
         IAgentRuntimeFactory? runtimeFactory,
         ILogger logger
     )
     {
+        _historyStore = historyStore;
         _sessionStateStore = sessionStateStore;
         _runtimeFactory = runtimeFactory;
         _logger = logger;
@@ -149,6 +152,7 @@ internal sealed class AgentExecutionRunner
         if (input.RestoredWait is { } checkpoint)
         {
             var batch = RestoreInteractionBatch(scope, checkpoint);
+            MafApprovalBatchAgent.RebindBatch(runtime.Session, checkpoint.PendingInteractions[0].ExecutionId, batch);
             await scope
                 .Interactions.RegisterBatchAsync(batch, scope.Permissions.Current, cancellationToken)
                 .ConfigureAwait(false);
@@ -432,12 +436,20 @@ internal sealed class AgentExecutionRunner
         var turnPersistence = new ToolTurnPersistence(
             runtime.Agent,
             runtime.Session,
-            (messages, token) => PersistToolBlockMessagesAsync(runtime, messages, token)
+            (messages, token) => PersistMessagesAsync(runtime, messages, token)
         );
         try
         {
             IEnumerable<ChatMessage> currentRequestMessages = requestMessages;
             IReadOnlyList<ChatMessage> finalResponseMessages = [];
+            ChatMessage? finalReply = null;
+            var nativeResults = new List<ChatMessage>();
+            var summaryMessages =
+                runtime.EnableSummary
+                && !runtime.UseStructuredResult
+                && (_historyStore == null || scope.History == null)
+                    ? requestMessages.ToList()
+                    : null;
             var resumedIds = input
                 .ResolvedInteractions?.Select(item => item.Request.InteractionId)
                 .ToHashSet(StringComparer.Ordinal);
@@ -458,6 +470,10 @@ internal sealed class AgentExecutionRunner
             {
                 var approvals = new List<ToolApprovalRequestContent>();
                 var responseUpdates = new List<AgentResponseUpdate>();
+                var summaryResponseStart = 0;
+                var lastResponseStart = 0;
+                var responseStepIndex = scope.StepIndex;
+                string? unidentifiedReplyId = null;
                 await foreach (
                     var update in runtime.Agent.RunStreamingAsync(
                         currentRequestMessages,
@@ -471,12 +487,27 @@ internal sealed class AgentExecutionRunner
                     // A Steer input the external engine accepted mid-run: the user message and steer-delivered go to the client and stay out of this response.
                     if (SteerDelivery.GetDeliveredEntry(update) is { } steered)
                     {
+                        if (summaryMessages != null)
+                        {
+                            summaryMessages.AddRange(
+                                responseUpdates.Skip(summaryResponseStart).ToAgentResponse().Messages
+                            );
+                            summaryResponseStart = responseUpdates.Count;
+                            summaryMessages.Add(SteerDelivery.CreateModelMessage(steered));
+                        }
                         scope.Telemetry.RecordSteerDelivered(steered.SteerId, scope.StepIndex);
                         yield return SteerMessages.CreateUserMessage(scope, steered);
                         yield return SteerMessages.CreateDelivered(scope, steered, scope.StepIndex);
                         SteerMetrics.RecordInProcessTerminal(scope, steered, SteerTerminalOutcome.Delivered);
                         continue;
                     }
+                    if (scope.StepIndex != responseStepIndex)
+                    {
+                        responseStepIndex = scope.StepIndex;
+                        lastResponseStart = responseUpdates.Count;
+                        unidentifiedReplyId = null;
+                    }
+                    unidentifiedReplyId = NormalizeResponseUpdate(update, unidentifiedReplyId);
                     turnPersistence.Record(ToolStateSnapshots.ToMessage(update));
                     responseUpdates.Add(update);
                     approvals.AddRange(update.Contents.OfType<ToolApprovalRequestContent>());
@@ -488,6 +519,9 @@ internal sealed class AgentExecutionRunner
                     }
                 }
                 finalResponseMessages = responseUpdates.ToAgentResponse().Messages.ToList();
+                nativeResults.AddRange(finalResponseMessages.Where(AgwMessageClassifier.IsResult));
+                if (summaryMessages != null)
+                    summaryMessages.AddRange(responseUpdates.Skip(summaryResponseStart).ToAgentResponse().Messages);
 
                 // 上一批回答对应的调用已经在本 Step 产生结果。
                 // The calls answered by the previous batch produced their results in this Step.
@@ -498,6 +532,17 @@ internal sealed class AgentExecutionRunner
                 }
                 if (approvals.Count == 0)
                 {
+                    if (scope.ResultOnly && runtime.Session is IUserReplyAwaitingSession { AwaitingUserReply: true })
+                    {
+                        var replyAgent =
+                            runtime.Agent.GetService<IUserReplyAwaitingAgent>()
+                            ?? throw new AgwException(ErrorCodes.AgentExecutionFailed);
+                        await replyAgent
+                            .AbandonUserReplyAsync(runtime.Session, requireCancellation: true)
+                            .ConfigureAwait(false);
+                        finalResponseMessages = [];
+                        break;
+                    }
                     if (
                         runtime.Session is IUserReplyAwaitingSession { AwaitingUserReply: true } remote
                         && (
@@ -525,6 +570,7 @@ internal sealed class AgentExecutionRunner
                         if (reply.Answer == null)
                             break;
                         currentRequestMessages = [reply.Answer];
+                        summaryMessages?.Add(reply.Answer);
                         answered = reply.InteractionId == null ? [] : [reply.InteractionId];
                         continue;
                     }
@@ -536,7 +582,18 @@ internal sealed class AgentExecutionRunner
                     )
                     {
                         currentRequestMessages = await SteerDelivery.DeliverAsync(scope, late, cancellationToken);
+                        summaryMessages?.AddRange(currentRequestMessages);
                         continue;
+                    }
+                    // 空的最后一个模型 Step 可能没有增量，仍然以它为最终回复边界。
+                    // An empty final model step may have no updates. Its boundary still determines the final reply.
+                    if (responseStepIndex == scope.StepIndex)
+                    {
+                        var lastResponse =
+                            lastResponseStart == 0
+                                ? finalResponseMessages
+                                : responseUpdates.Skip(lastResponseStart).ToAgentResponse().Messages.ToList();
+                        finalReply = AgentTurnResultText.FindLastAssistantMessage(lastResponse);
                     }
                     break;
                 }
@@ -568,8 +625,6 @@ internal sealed class AgentExecutionRunner
                 currentRequestMessages = [new ChatMessage(ChatRole.User, decision.Responses) { AuthorName = "human" }];
             }
 
-            // 模型不再请求：在 Result 与终态之前保存 TurnCompleted，恢复时直接生成 Result。
-            // The model made no further request: save TurnCompleted before the Result and terminal state so recovery only generates the Result.
             await SaveCheckpointAsync(scope, runtime, TurnCheckpointKind.TurnCompleted, cancellationToken)
                 .ConfigureAwait(false);
             var stateSnapshots = await turnPersistence.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
@@ -581,11 +636,27 @@ internal sealed class AgentExecutionRunner
                 }
             }
 
-            var result = await CreateResultAsync(runtime, input.ResultInput, finalResponseMessages, cancellationToken)
-                .ConfigureAwait(false);
-            if (result?.ToAiMessage() is { } resultMessage)
+            if (nativeResults.Count == 0 && (input.ResolvedInteractions != null || input.RestoredWait != null))
+                nativeResults.AddRange(
+                    await ReadResumedResultsAsync(scope, input, cancellationToken).ConfigureAwait(false)
+                );
+            if (nativeResults.Count > 0)
             {
-                yield return resultMessage;
+                finalResponseMessages =
+                [
+                    .. nativeResults.Where(message => !finalResponseMessages.Contains(message)),
+                    .. finalResponseMessages,
+                ];
+            }
+            else if (
+                finalReply != null
+                && await CreateResultAsync(scope, runtime, input, finalReply, summaryMessages, cancellationToken)
+                    .ConfigureAwait(false)
+                    is { } result
+            )
+            {
+                if (result.ToAiMessage() is { } resultMessage)
+                    yield return resultMessage;
                 finalResponseMessages = [.. finalResponseMessages, result];
             }
             complete(new AgentExecutionResult(AgentExecutionStatus.Completed, finalResponseMessages, []));
@@ -972,7 +1043,35 @@ internal sealed class AgentExecutionRunner
         IReadOnlyList<InteractionRequest> Waiting
     );
 
-    private static Task PersistToolBlockMessagesAsync(
+    private static string? NormalizeResponseUpdate(AgentResponseUpdate update, string? unidentifiedReplyId)
+    {
+        if (update.Role == ChatRole.Assistant && update.Contents.Any(content => content is TextContent))
+        {
+            if (string.IsNullOrEmpty(update.MessageId))
+            {
+                update.MessageId = unidentifiedReplyId ??= Guid.CreateVersion7().ToString("D");
+                update.RawRepresentation = null;
+            }
+            else
+            {
+                unidentifiedReplyId = null;
+            }
+        }
+        else if (update.Contents.Any(content => content is FunctionCallContent or FunctionResultContent))
+        {
+            unidentifiedReplyId = null;
+        }
+        // 清除 SDK 的原始增量对象，让聚合后的消息保留当前 Result 标记。
+        // Clear the SDK's raw update so the aggregate retains the current Result marker.
+        if (
+            update.RawRepresentation is ChatResponseUpdate
+            && AgwMessageClassifier.IsResult(update.AdditionalProperties, update.Contents)
+        )
+            update.RawRepresentation = null;
+        return unidentifiedReplyId;
+    }
+
+    private static Task PersistMessagesAsync(
         AgentRuntime runtime,
         IReadOnlyList<ChatMessage> messages,
         CancellationToken cancellationToken
@@ -986,65 +1085,116 @@ internal sealed class AgentExecutionRunner
                 cancellationToken
             );
 
-    /// <summary>
-    /// 为启用摘要的 System Agent 生成 Result：配置了 ResponseSchema 时生成结构化结果，否则生成摘要。
-    /// Creates the Result of a System Agent with summaries enabled: structured when a ResponseSchema is configured, a summary otherwise.
-    /// </summary>
-    private static async Task<ChatMessage?> CreateResultAsync(
+    private async Task<ChatMessage?> CreateResultAsync(
+        ExecutionScope scope,
         AgentRuntime runtime,
-        AgwUserInput input,
-        IReadOnlyList<ChatMessage> assistantMessages,
+        AgentExecutionInput input,
+        ChatMessage source,
+        IReadOnlyList<ChatMessage>? summaryMessages,
         CancellationToken cancellationToken
     )
     {
-        if (runtime.AgentType != AgentType.System || !runtime.EnableSummary || runtime.SummaryService == null)
-        {
-            return null;
-        }
-
-        var assistantText = AgentTurnResultText.ExtractLastAssistantText(assistantMessages);
-        if (assistantText == null)
-        {
-            return null;
-        }
+        if (!runtime.EnableSummary)
+            return await CopyResultAsync(runtime, source, cancellationToken).ConfigureAwait(false);
 
         if (runtime.UseStructuredResult)
-        {
-            if (runtime.SummaryService is not IAgentStructuredResultService structuredResultService)
-            {
-                return null;
-            }
-
-            var structuredResult = await structuredResultService
-                .CreateStructuredResultAsync(assistantText, runtime._projectId, runtime._contextId, cancellationToken)
-                .ConfigureAwait(false);
-            return structuredResult;
-        }
-
-        if (!runtime.SummaryModelProviderId.HasValue)
-        {
+            return runtime.SummaryService is IAgentStructuredResultService structuredResult
+                ? await structuredResult
+                    .CreateStructuredResultAsync(source.Text, runtime._projectId, runtime._contextId, cancellationToken)
+                    .ConfigureAwait(false)
+                : null;
+        if (
+            runtime.SummaryService is not { } summaryService
+            || runtime.SummaryModelProviderId is not { } modelProviderId
+        )
             return null;
-        }
 
-        var userText = string.Concat(input.Contents.OfType<AgwTextContent>().Select(content => content.Content)).Trim();
-        var sourceMessages = new List<ChatMessage>();
-        if (!string.IsNullOrWhiteSpace(userText))
-        {
-            sourceMessages.Add(new ChatMessage(ChatRole.User, userText));
-        }
-
-        sourceMessages.Add(new ChatMessage(ChatRole.Assistant, assistantText.Trim()));
-
-        var result = await runtime
-            .SummaryService.CreateResultAsync(
-                runtime.SummaryModelProviderId.Value,
-                sourceMessages,
+        var transcript = await ReadSummaryTranscriptAsync(scope, input, summaryMessages, cancellationToken)
+            .ConfigureAwait(false);
+        return await summaryService
+            .CreateResultAsync(
+                modelProviderId,
+                transcript,
                 runtime._projectId,
                 runtime._contextId,
                 customInstructions: null,
                 cancellationToken
             )
             .ConfigureAwait(false);
-        return result;
     }
+
+    private static async Task<ChatMessage> CopyResultAsync(
+        AgentRuntime runtime,
+        ChatMessage source,
+        CancellationToken cancellationToken
+    )
+    {
+        var copy = AgentTurnSummaryService.CreateResultMessage(source.Text);
+        copy.AuthorName = source.AuthorName ?? copy.AuthorName;
+        copy.AdditionalProperties![AgwMessageClassifier.ResultSourceMessageIdKey] = source.MessageId;
+        await PersistMessagesAsync(runtime, [copy], cancellationToken).ConfigureAwait(false);
+        return copy;
+    }
+
+    private async Task<IReadOnlyList<ChatMessage>> ReadSummaryTranscriptAsync(
+        ExecutionScope scope,
+        AgentExecutionInput input,
+        IReadOnlyList<ChatMessage>? summaryMessages,
+        CancellationToken cancellationToken
+    )
+    {
+        var transcript =
+            summaryMessages
+            ?? (await ReadTurnHistoryAsync(scope, input, cancellationToken).ConfigureAwait(false)).Select(
+                ReadHistoryMessage
+            );
+        return transcript
+            .Where(message =>
+                !ConversationHandoffMetadata.IsHandoffMessage(message)
+                && (!AgwMessageClassifier.IsResult(message) || AgentflowMessageTransforms.IsNodeInput(message))
+            )
+            .ToList();
+    }
+
+    private async Task<IReadOnlyList<ChatMessage>> ReadResumedResultsAsync(
+        ExecutionScope scope,
+        AgentExecutionInput input,
+        CancellationToken cancellationToken
+    )
+    {
+        var entries = await ReadTurnHistoryAsync(scope, input, cancellationToken).ConfigureAwait(false);
+        return entries
+            .Where(entry => entry.Sequence > input.HistoryBoundary)
+            .Select(ReadHistoryMessage)
+            .Where(message =>
+                AgwMessageClassifier.IsResult(message) && !AgentflowMessageTransforms.IsNodeInput(message)
+            )
+            .ToList();
+    }
+
+    private async Task<IReadOnlyList<ConversationHistoryEntry>> ReadTurnHistoryAsync(
+        ExecutionScope scope,
+        AgentExecutionInput input,
+        CancellationToken cancellationToken
+    )
+    {
+        if (_historyStore == null || scope.History is not { } buffer)
+            return [];
+        var entries = await _historyStore
+            .ReadAsync(buffer.Scope, input.HistoryScope, buffer, cancellationToken)
+            .ConfigureAwait(false);
+        var acceptedInput = input.HistoryScope == null ? scope.Turn?.InputMessageId : null;
+        return entries
+            .Where(entry =>
+                entry.Id == acceptedInput
+                || entry.TurnId == scope.Context.TurnId
+                || input.RestoredHistory.Any(source =>
+                    entry.TurnId == source.TurnId && entry.Sequence <= source.ThroughSequence
+                )
+            )
+            .ToList();
+    }
+
+    private static ChatMessage ReadHistoryMessage(ConversationHistoryEntry entry) =>
+        JsonSerializer.Deserialize<ChatMessage>(entry.Payload, WebJsonOptions.Default)!;
 }

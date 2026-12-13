@@ -38,7 +38,11 @@ public class ExternalSteerAgentTests
         var output = await RunAsync(scope, runtime, Input("start"));
 
         Assert.Equal(1, engine.Runs);
-        Assert.Equal(["before", "after"], output.Where(m => m.Role == AiRole.Assistant).Select(ReadText));
+        Assert.Equal(
+            ["before", "after"],
+            output.Where(m => m.Role == AiRole.Assistant && !AgwMessageClassifier.IsResult(m)).Select(ReadText)
+        );
+        Assert.Equal("after", ReadText(Assert.Single(output, AgwMessageClassifier.IsResult)));
         var userIndex = output.FindIndex(m => m.Role == AiRole.User);
         var deliveredIndex = output.FindIndex(m => IsType(m, AgwMessageTypes.SteerDelivered));
         var beforeIndex = output.FindIndex(m => ReadText(m) == "before");
@@ -146,7 +150,11 @@ public class ExternalSteerAgentTests
         );
         Assert.Single(sink.Messages, m => IsType(m, AgwMessageTypes.SteerDelivered));
         Assert.DoesNotContain(output.Concat(sink.Messages), m => IsType(m, AgwMessageTypes.SteerReturned));
-        Assert.Equal(["before", "after", "again"], output.Where(m => m.Role == AiRole.Assistant).Select(ReadText));
+        Assert.Equal(
+            ["before", "after", "again"],
+            output.Where(m => m.Role == AiRole.Assistant && !AgwMessageClassifier.IsResult(m)).Select(ReadText)
+        );
+        Assert.Equal("again", ReadText(Assert.Single(output, AgwMessageClassifier.IsResult)));
         Assert.Equal(SteerOfferResult.Closed, inbox.Offer(Guid.CreateVersion7(), Input("late")));
     }
 

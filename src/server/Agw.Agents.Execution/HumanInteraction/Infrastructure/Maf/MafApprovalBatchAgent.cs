@@ -42,6 +42,33 @@ internal sealed class MafApprovalBatchAgent : DelegatingAIAgent
     internal static MafApprovalBatchState? ReadBatch(AgentSession session) =>
         session.StateBag.TryGetValue<MafApprovalBatchState>(BatchStateKey, out var state, JsonOptions) ? state : null;
 
+    internal static void RebindBatch(AgentSession session, Guid sourceExecutionId, InteractionBatch restoredBatch)
+    {
+        if (ReadBatch(session) is not { } saved)
+            return;
+        if (saved.ExecutionId != sourceExecutionId)
+            throw new AgwException(
+                ErrorCodes.DurableExecutionConflict,
+                "The checkpoint does not match its approval batch."
+            );
+
+        var identity = restoredBatch.Items[0].Identity;
+        SaveBatch(
+            session,
+            new MafApprovalBatchState
+            {
+                BatchId = restoredBatch.BatchId,
+                TurnId = identity.TurnId,
+                ExecutionId = identity.ExecutionId,
+                NodeId = identity.NodeId,
+                ActivationIndex = identity.ActivationIndex,
+                StepIndex = identity.StepIndex,
+                Items = saved.Items,
+                BufferedMessages = saved.BufferedMessages,
+            }
+        );
+    }
+
     protected override async Task<AgentResponse> RunCoreAsync(
         IEnumerable<ChatMessage> messages,
         AgentSession? session = null,

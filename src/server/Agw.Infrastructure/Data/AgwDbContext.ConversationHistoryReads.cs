@@ -99,6 +99,7 @@ public partial class AgwDbContext
             .Select(history => new ConversationHistoryReadRow
             {
                 Id = history.Id,
+                TurnId = history.TurnId,
                 Sequence = history.ConversationSequence,
                 Payload = history.ConversationPayload!,
                 CreateTime = history.CreateTime,

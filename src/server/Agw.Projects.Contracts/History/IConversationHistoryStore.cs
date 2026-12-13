@@ -73,7 +73,10 @@ public sealed record ConversationHistoryEntry(
     string Payload,
     IReadOnlyDictionary<string, JsonElement>? Metadata,
     DateTimeOffset CreateTime
-);
+)
+{
+    public Guid? TurnId { get; init; }
+}
 
 /// <summary>
 /// 一次执行的历史缓冲：按写入模式批量提交，读取时合并尚未提交的内容。

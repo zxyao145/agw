@@ -3,6 +3,7 @@ using global::A2A;
 using Agw.Agents.Execution.Agents.Contracts;
 using Agw.Agents.Execution.Agents.ExternalAgents.A2A;
 using Agw.Shared.Data.Entities.Projects;
+using Agw.Shared.Exceptions;
 using Microsoft.Extensions.AI;
 using static Agw.Agents.Tests.A2A.A2ARemoteAgentExecutionTests;
 using static Agw.Agents.Tests.A2A.A2ARemoteAgentStreamingTests;
@@ -95,32 +96,69 @@ public sealed class A2ARemoteAgentTurnRecoveryTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RunTurn_InputRequiredThenReply_ContinuesSameTask(bool rebuildRuntime)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task RunTurn_ResultOnlyDeclinesInputRequired_CancelsTaskAndStartsNextTurnFresh(
+        bool streaming,
+        bool distributed
+    )
     {
+        var postgres = distributed ? DurableTestConnections.PostgresConnectionString : null;
+        Assert.SkipWhen(distributed && postgres is null, "Requires the isolated PostgreSQL test database.");
         using var user = ExternalAgentHarness.EnterUser();
-        await using var server = await StartAsync(InputRequiredHandler());
-        await using var harness = await ExternalAgentHarness.CreateAsync(server);
+        await using var server = await StartAsync(InputRequiredHandler(), streaming: streaming);
+        await using var harness = await ExternalAgentHarness.CreateAsync(server, postgres: postgres);
         var first = await harness.RunTurnAsync("ask", resultOnly: true);
-        var waiting = await harness.ReadSessionAsync();
-        Assert.Equal(TaskState.InputRequired, waiting.TaskState);
-        Assert.NotNull(waiting.ContextId);
-        Assert.NotNull(waiting.TaskId);
+        var canceled = await harness.ReadSessionAsync();
+        Assert.Equal(TaskState.Canceled, canceled.TaskState);
+        var canceledTaskId = Assert.Single(server.CanceledTaskIds);
+        Assert.Equal(canceledTaskId, canceled.TaskId);
+        Assert.Equal(TaskState.Canceled, (await server.TaskStore.GetTaskAsync(canceledTaskId, Ct))?.Status.State);
+        Assert.Null(canceled.ReplyRecord);
+        Assert.Null(canceled.QuestionMessage);
         Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(first)).Status);
-        Assert.Contains(harness.ReadMessages(first), message => IsResult(message) && HasText(message, "Which city?"));
-        if (rebuildRuntime)
-        {
+        var output = distributed ? await harness.ReadDurableMessagesAsync(first) : harness.ReadMessages(first);
+        Assert.DoesNotContain(output, IsResult);
+        Assert.DoesNotContain(output, AgwMessageClassifier.IsInteractionRequest);
+        Assert.DoesNotContain(output, message => HasText(message, "Which city?"));
+        if (!distributed)
             await harness.RebuildCoordinatorAsync();
-        }
 
         var second = await harness.RunTurnAsync("Paris");
 
         Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(second)).Status);
-        Assert.Equal(TaskState.Completed, (await harness.ReadSessionAsync()).TaskState);
         var request = A2ARemoteAgentTestClient.ReadInput(server.Requests[^1]);
-        Assert.Equal(waiting.ContextId, request.ContextId);
-        Assert.Equal(waiting.TaskId, request.TaskId);
+        Assert.Equal(canceled.ContextId, request.ContextId);
+        Assert.Null(request.TaskId);
+        output = distributed ? await harness.ReadDurableMessagesAsync(second) : harness.ReadMessages(second);
+        Assert.Contains(output, message => IsResult(message) && HasText(message, "new task"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunTurn_ResultOnlyCancellationRejected_ReportsFailure(bool distributed)
+    {
+        var postgres = distributed ? DurableTestConnections.PostgresConnectionString : null;
+        Assert.SkipWhen(distributed && postgres is null, "Requires the isolated PostgreSQL test database.");
+        using var user = ExternalAgentHarness.EnterUser();
+        var handler = InputRequiredHandler();
+        handler.RejectCancellation = true;
+        await using var server = await StartAsync(handler, ProtocolBindingNames.JsonRpc);
+        await using var harness = await ExternalAgentHarness.CreateAsync(server, postgres: postgres);
+
+        var turnId = await harness.RunTurnAsync("ask", resultOnly: true);
+
+        var turn = await harness.ReadTurnAsync(turnId);
+        Assert.Equal(ProjectConversationTurnStatus.Failed, turn.Status);
+        Assert.Equal(ErrorCodes.A2ARemoteAgentRequestFailed.Code.ToString(), turn.ErrorCode);
+        var output = distributed ? await harness.ReadDurableMessagesAsync(turnId) : harness.ReadMessages(turnId);
+        Assert.DoesNotContain(output, IsResult);
+        Assert.DoesNotContain(output, AgwMessageClassifier.IsInteractionRequest);
+        var error = Assert.Single(output.SelectMany(message => message.Contents).OfType<AgwErrorContent>());
+        Assert.Contains("Could not cancel the remote A2A task", error.Content);
     }
 
     [Fact]
@@ -219,17 +257,37 @@ public sealed class A2ARemoteAgentTurnRecoveryTests
         using var user = ExternalAgentHarness.EnterUser();
         await using var server = await StartAsync(InputRequiredHandler(), ProtocolBindingNames.JsonRpc);
         await using var harness = await ExternalAgentHarness.CreateAsync(server);
-        await harness.RunTurnAsync("ask", resultOnly: true);
+        var turn = await harness.StartTurnAsync("ask");
+        await WaitForAsync(() => harness.ReadMessages(turn).Any(AgwMessageClassifier.IsInteractionRequest));
+        var interaction = Assert.Single(
+            harness
+                .ReadMessages(turn)
+                .Where(AgwMessageClassifier.IsInteractionRequest)
+                .Select(InteractionTestData.Read)
+                .OfType<UserInputInteraction>()
+        );
         var waiting = await harness.ReadSessionAsync();
         Assert.Equal(TaskState.InputRequired, waiting.TaskState);
         Assert.NotNull(waiting.TaskId);
         await server.TaskStore.DeleteTaskAsync(waiting.TaskId, Ct);
 
-        var rejected = await harness.RunTurnAsync("Paris");
+        Assert.True(
+            await harness.SubmitResponseAsync(
+                new UserInputResponse
+                {
+                    InteractionId = interaction.InteractionId,
+                    Cancelled = false,
+                    ResponseData = JsonSerializer.SerializeToElement(
+                        new { input = TurnPersistenceTestKit.CreateInput("Paris") }
+                    ),
+                }
+            )
+        );
+        await harness.WaitIdleAsync();
 
         var request = A2ARemoteAgentTestClient.ReadInput(server.Requests[^1]);
         Assert.Equal(waiting.TaskId, request.TaskId);
-        var failed = await harness.ReadTurnAsync(rejected);
+        var failed = await harness.ReadTurnAsync(turn);
         Assert.Equal(ProjectConversationTurnStatus.Failed, failed.Status);
         Assert.Equal("5020010", failed.ErrorCode);
         var cleared = await harness.ReadSessionAsync();

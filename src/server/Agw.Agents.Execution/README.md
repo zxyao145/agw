@@ -592,7 +592,7 @@ Definition Agent 和 Result Summary 通过 Anthropic Messages 发送请求时，
 
 ### Result Summary
 
-Definition 创建的 System Agent 可通过 `EnableSummary` 在一次主执行成功后追加本轮总结。总结复用该 Agent 的 `ModelProviderId`，以一次性 `IChatClient` 调用执行；输入只包含本轮用户文字和本轮 Assistant 的 `TextContent`，不加载历史、工具或技能。External Agent 不支持该开关。
+System Agent 启用 `EnableSummary` 后，摘要模型按执行顺序接收本轮的用户输入、已送达的 Steer、Assistant 回复、工具调用及其返回值。问答工具的返回值按原始提问顺序关联选项、答案和备注，并记录取消状态。未配置 `SummaryModelProviderId` 时，摘要使用该 Agent 的 `ModelProviderId`。
 
 External Agent 创建时若开启 `EnableSummary` 或指定 `SummaryModelProviderId`，后端返回 `InvalidParam`；更新 API 同样拒绝这两个字段。运行时忽略遗留的外部 Agent 摘要配置，允许的配置更新会清除这些遗留值。详情与列表响应始终将 External Agent 的摘要配置投影为 `EnableSummary=false`、`SummaryModelProviderId=null`，读取不会修改存储；前端也不展示外部 Agent 的摘要配置区域。Claude Code、Codex 和 Pi 的原生 Result 保留 SDK 的 author，不改写为 `$agw-server`。Result 的识别依据是消息类型，而不是 author。
 
@@ -600,12 +600,14 @@ Pi 在 `agent_settled` 后发布并持久化最终 Assistant 文本 Result；可
 
 当 Definition System Agent 同时配置 `ResponseSchema` 与 `EnableSummary` 时，`result` 从本轮最后一条完整 Assistant 回复中提取唯一的 JSON 对象或数组，不再调用摘要模型，也不产生摘要用量。服务端移除 Markdown 围栏、外围说明和首尾空白，严格检查 JSON 语法及根类型，但不重新序列化字段和值；无有效 JSON、JSON 不完整或含多个对象/数组时明确失败，不保存文本 Result。消息设置 `additionalProperties.resultFormat = json`；没有最终 Assistant 文本时不追加 `result`。流式执行先聚合当前最后一次模型调用的更新，因此 Tool 调用前的说明和更早的模型轮次不会混入结构化 Result。客户端直接按字面展示 JSON，不经过 Markdown 渲染；带该标记的旧历史也在展示时移除围栏和外围说明。
 
-Agentflow 中的 Agent 节点同样遵守所引用 Agent 的 `EnableSummary`：节点的一次执行完成且没有待处理的 Tool 调用或人工交互时，追加该节点本轮的 `result`；配置了 `ResponseSchema` 时生成结构化 Result，否则用该 Agent 的摘要模型（未指定时用 `ModelProviderId`）总结本轮输入的用户文字与最后一条 Assistant 文本。Block 内的参与节点也按同样规则生成。External Agent 节点与嵌套 Workflow 节点不生成。流程级总结只发生在显式 Output 节点：`ConfigJson.enableSummary` 为 `true` 时，流程必须只有一个 Output，并配置有效的 `SummaryModelProviderId`。传入总结模型的是流入 Output 的消息，Output 的 `Instructions` 会作为额外总结要求。
+独立 Agent 和 Agentflow 中的 Agent 节点在执行成功后保留本次执行已有的原生 Result。关闭 Summary 时，服务端将最后一条完整文字回复复制为独立的 Result，并通过 `resultSourceMessageId` 关联原回复。
 
-以上路径都保留原始输出并在末尾追加一条 `result`：
+Agentflow 的 Agent 节点按根 Agentflow 和完整节点路径读取历史。节点在同一 Turn 中多次执行时，Summary 会使用该节点截至本次完成时的历史。Block 内的 Agent 节点也遵循这个规则。流程级总结只发生在显式 Output 节点：`ConfigJson.enableSummary` 为 `true` 时，流程必须只有一个 Output，并配置有效的 `SummaryModelProviderId`。传入总结模型的是流入 Output 的消息，Output 的 `Instructions` 会作为额外总结要求。
+
+新增的 Result 保留原始输出，并以以下格式追加到输出末尾。
 
 - `role = assistant`；
-- `author = $agw-server`（仅上述 Agw 生成的总结或结构化 Result）；
+- 摘要与结构化 Result 使用 `author = $agw-server`，回复副本沿用原回复的作者；
 - 顶层 `additionalProperties.type = result`；
 - 结构化 Result 额外设置顶层 `additionalProperties.resultFormat = json`；
 - `contents` 只有一个 `TextContent`。
@@ -617,6 +619,8 @@ Agentflow 中的 Agent 节点同样遵守所引用 Agent 的 `EnableSummary`：�
 对话详情的 `usage` 只合计已结算的用量：不属于 Turn 的记录，以及已经结束、结算时间（`usage_settles_at`）已到的 Turn 的记录。受理后尚未结束或结算时间未到的 Turn 列在 `usage.unsettledTurnIds` 中，客户端用推送的 `UsageContent` 计入这些 Turn，结算之后再读取详情。Turn 结束时以结束时间作为结算时间，Distributed 中断的结算时间见“状态机与一致性边界”一节。
 
 ### Steer：向运行中的 Turn 追加输入
+
+Conversation Settings 中的 `Only Turn Result` 默认关闭。打开后，服务端推送 Result、控制消息和错误消息，并自动拒绝 Agent 的提问和工具审批。A2A Agent 请求用户回复时，服务端会取消远端任务。Agentflow 的 HumanGate 继续等待用户决定。支持 Steer 且交互策略允许追加输入的 Agent 继续接收 Steer，送达的输入会写入历史。
 
 `SteerCommand` 由 `ExecutionConnectionContext.SteerTurnAsync` 处理：先做对话只读检查，再确认 `conversationId` 与连接一致、`turnId` 是活动 Turn；引擎不支持时抛 `SteerNotSupported`。输入放入该 Turn 的 `SteerInbox`，命令返回只表示已受理。
 

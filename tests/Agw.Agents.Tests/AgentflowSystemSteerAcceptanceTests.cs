@@ -8,10 +8,12 @@ using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Context;
 using Agw.Agents.Execution.Agentflows.Messaging;
+using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Tests.A2A;
+using Agw.Projects.Application.History;
 using Agw.Providers.Contracts;
 using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Data.Entities.Agents;
@@ -38,8 +40,12 @@ public sealed class AgentflowSystemSteerAcceptanceTests
 
     public static bool PostgresEnabled => DurableTestConnections.PostgresConnectionString is not null;
 
-    [Fact]
-    public async Task RunTurn_SystemAgentSteer_OnlyTargetNodeReceivesItAndDownstreamSeesItsFinalResponse()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunTurn_SystemAgentSteer_OnlyTargetNodeReceivesItAndDownstreamSeesItsFinalResponse(
+        bool resultOnly
+    )
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
@@ -61,7 +67,8 @@ public sealed class AgentflowSystemSteerAcceptanceTests
         var turnId = await harness.StartTurnAsync(
             "start parallel work",
             agentId: flowId,
-            runtimeType: AgentRuntimeType.Agentflow
+            runtimeType: AgentRuntimeType.Agentflow,
+            resultOnly: resultOnly
         );
         await model.TargetFirstRequestStarted.WaitAsync(token);
         var targetExecutionId = await WaitForExecutionIdAsync(harness, turnId, "target", token);
@@ -88,14 +95,28 @@ public sealed class AgentflowSystemSteerAcceptanceTests
         );
         Assert.Contains(TargetFinalText, MessageText(Assert.Single(model.Requests("downstream-model"))));
         var messages = harness.ReadMessages(turnId);
+        if (resultOnly)
+        {
+            Assert.All(messages, message => Assert.True(ResultOnlyMessageSink.ShouldWrite(message)));
+            Assert.DoesNotContain(messages, message => message.Role == AiRole.User);
+        }
+        else
+            Assert.Contains(
+                messages,
+                message =>
+                    message.Role == AiRole.User
+                    && message
+                        .AdditionalProperties?.GetValueOrDefault(ConversationHistoryMetadata.AgentflowInputKey)
+                        ?.ToString() == bool.TrueString
+                    && HasText(message, TargetFinalText)
+            );
         Assert.Contains(
             messages,
-            message =>
-                message.Role == AiRole.User
-                && message
-                    .AdditionalProperties?.GetValueOrDefault(ConversationHistoryMetadata.AgentflowInputKey)
-                    ?.ToString() == bool.TrueString
-                && HasText(message, TargetFinalText)
+            message => AgwMessageClassifier.GetMessageType(message) == AgwMessageTypes.SteerDelivered
+        );
+        Assert.Contains(
+            await harness.ReadHistoryAsync(),
+            row => row.TurnId == turnId && row.ToChatMessage()?.Text == TargetSteerText
         );
         Assert.Contains(messages, message => HasText(message, "downstream saw target final"));
     }

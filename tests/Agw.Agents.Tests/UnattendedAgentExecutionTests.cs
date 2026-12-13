@@ -48,7 +48,7 @@ public sealed class UnattendedAgentExecutionTests : IDisposable
         );
 
         Assert.NotEmpty(messages);
-        var warning = Assert.Single(history.Messages);
+        var warning = Assert.Single(history.Messages, message => !AgwMessageClassifier.IsResult(message));
         Assert.Equal(AgwMessageTypes.ToolWarning, warning.AdditionalProperties!["type"]?.ToString());
     }
 

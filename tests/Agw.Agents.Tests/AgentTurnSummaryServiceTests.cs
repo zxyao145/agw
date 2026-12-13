@@ -3,6 +3,9 @@ using System.Text.Json;
 using Agw.Agents.Execution.Summaries;
 using Agw.Shared;
 using Agw.Shared.Exceptions;
+using Agw.Shared.Tooling;
+using Agw.Shared.Utils;
+using Agw.Tools.Impl.Tools.Basic;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -200,6 +203,129 @@ public class AgentTurnSummaryServiceTests
         Assert.Equal(7, usage.Usage.OutputTokenCount);
         Assert.Equal(18, usage.Usage.TotalTokenCount);
         Assert.Null(usage.TurnId);
+    }
+
+    [Fact]
+    public async Task CreateResultAsync_TurnTranscript_PreservesQuestionAnswerAndToolOrder()
+    {
+        var questions = new List<AskUserQuestionQuestion>
+        {
+            new()
+            {
+                Question = "周末想做什么？",
+                Header = "周末",
+                Options =
+                [
+                    new() { Label = "做点喜欢的事", Description = "选择感兴趣的活动" },
+                    new() { Label = "休息", Description = "留出休息时间" },
+                ],
+            },
+            new()
+            {
+                Question = "选择哪些活动？",
+                Header = "活动",
+                MultiSelect = true,
+                Options =
+                [
+                    new() { Label = "创作与表达", Description = "练习写作或绘画" },
+                    new() { Label = "阅读", Description = "阅读喜欢的书" },
+                ],
+            },
+            new()
+            {
+                Question = "想去哪里？",
+                Header = "地点",
+                Options =
+                [
+                    new() { Label = "附近公园", Description = "在公园散步" },
+                    new() { Label = "市区", Description = "探访市区的展览" },
+                ],
+            },
+        };
+        var parameters = new AskUserQuestionToolParams
+        {
+            Questions = questions,
+            Answers = new()
+            {
+                [questions[2].Question] = "陌生的小城",
+                [questions[1].Question] = "创作与表达, 阅读",
+                [questions[0].Question] = "做点喜欢的事",
+            },
+            Annotations = new() { [questions[2].Question] = new() { Notes = "周日下午回家" } },
+        };
+        var answered = new AskUserQuestionTool().Execute(parameters);
+        var cancelled = new AskUserQuestionToolResult { Questions = [questions[2]], Cancelled = true };
+        var client = new RecordingChatClient(new ChatResponse(new ChatMessage(ChatRole.Assistant, "计划已完成")));
+        var service = CreateService(client, new RecordingConversationHistoryWriter());
+        var arguments = new Dictionary<string, object?> { ["questions"] = questions };
+        var transcript = new ChatMessage[]
+        {
+            new(ChatRole.User, "帮我安排周末"),
+            new(
+                ChatRole.Assistant,
+                [new TextReasoningContent("internal reasoning"), new TextContent("先了解你的偏好")]
+            ),
+            new(
+                ChatRole.Assistant,
+                [
+                    new FunctionCallContent("q1", ToolDefinitionNames.AskUserQuestion, arguments),
+                    new FunctionCallContent("t1", "weather", new Dictionary<string, object?> { ["days"] = 2 }),
+                    new FunctionCallContent("t2", "calendar", new Dictionary<string, object?> { ["days"] = 3 }),
+                ]
+            ),
+            new(
+                ChatRole.Tool,
+                [
+                    new FunctionResultContent("t2", new { events = new[] { "午餐", "晚餐" } }),
+                    new FunctionResultContent(
+                        "q1",
+                        JsonSerializer.SerializeToElement(answered, WebJsonOptions.Default)
+                    ),
+                    new FunctionResultContent("t1", new { days = new[] { "晴天", "阵雨" }, detail = "傍晚有雨" }),
+                ]
+            ),
+            new(ChatRole.User, "请坐火车"),
+            new(ChatRole.Assistant, [new FunctionCallContent("q2", ToolDefinitionNames.AskUserQuestion, arguments)]),
+            new(ChatRole.Tool, [new FunctionResultContent("q2", cancelled)]),
+            new(ChatRole.Assistant, "周六出发，周日下午回家"),
+        };
+
+        await service.CreateResultAsync(
+            Guid.CreateVersion7(),
+            transcript,
+            Guid.CreateVersion7(),
+            "context-1",
+            null,
+            TestContext.Current.CancellationToken
+        );
+
+        var lines = client.Messages[1].Text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.StartsWith("user: 帮我安排周末", lines[0]);
+        Assert.StartsWith("assistant: 先了解你的偏好", lines[1]);
+        Assert.StartsWith("Tool call ask_user_question (q1): ", lines[2]);
+        Assert.Contains("\"days\":2", lines[3]);
+        Assert.Contains("\"days\":3", lines[4]);
+        Assert.StartsWith("Tool result calendar (t2): {\"events\":[\"午餐\",\"晚餐\"]}", lines[5]);
+        Assert.StartsWith("Tool result ask_user_question (q1): ", lines[6]);
+        Assert.Contains("\"cancelled\":false", lines[6]);
+        Assert.Contains("\"answer\":\"做点喜欢的事\"", lines[6]);
+        Assert.Contains("\"multiSelect\":true,\"answer\":\"创作与表达, 阅读\"", lines[6]);
+        Assert.Contains("\"answer\":\"陌生的小城\"", lines[6]);
+        Assert.Contains("\"notes\":\"周日下午回家\"", lines[6]);
+        Assert.True(
+            lines[6].IndexOf(questions[0].Question, StringComparison.Ordinal)
+                < lines[6].IndexOf(questions[1].Question, StringComparison.Ordinal)
+        );
+        Assert.True(
+            lines[6].IndexOf(questions[1].Question, StringComparison.Ordinal)
+                < lines[6].IndexOf(questions[2].Question, StringComparison.Ordinal)
+        );
+        Assert.StartsWith("Tool result weather (t1): {\"days\":[\"晴天\",\"阵雨\"],\"detail\":\"傍晚有雨\"}", lines[7]);
+        Assert.StartsWith("user: 请坐火车", lines[8]);
+        Assert.StartsWith("Tool call ask_user_question (q2): ", lines[9]);
+        Assert.StartsWith("Tool result ask_user_question (q2): {\"cancelled\":true", lines[10]);
+        Assert.StartsWith("assistant: 周六出发，周日下午回家", lines[11]);
+        Assert.DoesNotContain("internal reasoning", client.Messages[1].Text);
     }
 
     [Fact]

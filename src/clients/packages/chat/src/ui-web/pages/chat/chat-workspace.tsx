@@ -196,15 +196,16 @@ function ChatSettingsDialog({
             <div className="flex items-start justify-between gap-4 rounded-lg bg-muted/50 px-4 py-3">
               <div className="space-y-1">
                 <Label htmlFor="chat-settings-result-only" className="cursor-pointer">
-                  Only Stream Turn Result
+                  Only Turn Result
                 </Label>
                 <p className="text-xs text-muted-foreground">
-                  Stream only the result message and decline questions and tool approvals. Applies
-                  to external Agents and to system Agents with Generate Turn Summary enabled.
+                  Stream the turn result and automatically decline questions and tool approvals.
+                  Agents that support Steer can still receive additional input.
                 </p>
               </div>
               <Switch
                 id="chat-settings-result-only"
+                className="cursor-pointer"
                 checked={draftResultOnly}
                 onCheckedChange={setDraftResultOnly}
               />

@@ -33,10 +33,33 @@ public sealed class TurnHistoryAcceptanceTests : IDisposable
         // Arrange: 第二个 Step 含一个被拒绝与一个执行失败的工具调用。
         // Arrange: the second Step contains one rejected and one failing tool call.
         await using var fixture = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
+        await using (var previousTurn = fixture.BeginTurn())
+        {
+            await fixture
+                .CreateWriter()
+                .AppendAsync(
+                    fixture.ProjectId,
+                    HistoryTestFixture.ContextId,
+                    [new ChatMessage(ChatRole.User, "earlier turn")],
+                    Token
+                );
+            await previousTurn.Buffer.FlushAsync(Token);
+        }
         var checkpoints = new InMemoryTurnCheckpointStore();
         var model = new ThreeStepChatClient(fixture, checkpoints);
         var agent = CreateAgent(fixture, model);
-        var runtime = await CreateRuntimeAsync(fixture, agent);
+        var summary = new AgentTurnExecutorTests.RecordingSummaryService();
+        var runtime = new AgentRuntime(
+            NullLogger.Instance,
+            agent,
+            await fixture.CreateSessionAsync(agent),
+            fixture.ProjectId,
+            HistoryTestFixture.ContextId,
+            sessionStateScope: null,
+            enableSummary: true,
+            summaryModelProviderId: Guid.CreateVersion7(),
+            summaryService: summary
+        );
         TurnOutcome? outcome;
 
         // Act
@@ -88,6 +111,144 @@ public sealed class TurnHistoryAcceptanceTests : IDisposable
             message => Assert.Equal(2, StepIndex(message))
         );
         Assert.Equal(3, StepIndex(Assert.Single(messages, message => message.Text == "done")));
+
+        var transcript = Assert.Single(summary.Calls).Messages;
+        Assert.Equal("question", transcript[0].Text);
+        Assert.Equal("done", transcript[^1].Text);
+        Assert.DoesNotContain(transcript, message => message.Text == "earlier turn");
+        Assert.Single(transcript, message => message.Text == "question");
+        foreach (var callId in new[] { "call-1", "call-2", "call-3" })
+        {
+            Assert.Single(transcript, message => HasCall(message, callId));
+            Assert.Single(transcript, message => HasResult(message, callId));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_ToolPreambleAndEmptyFinalReply_SkipsResult(bool enableSummary)
+    {
+        await using var fixture = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
+        var checkpoints = new InMemoryTurnCheckpointStore();
+        var model = new ThreeStepChatClient(fixture, checkpoints) { EmptyFinalReply = true };
+        var agent = CreateAgent(fixture, model);
+        var summary = new AgentTurnExecutorTests.RecordingSummaryService();
+        await using var runtime = new AgentRuntime(
+            NullLogger.Instance,
+            agent,
+            await fixture.CreateSessionAsync(agent),
+            fixture.ProjectId,
+            HistoryTestFixture.ContextId,
+            sessionStateScope: null,
+            enableSummary: enableSummary,
+            summaryModelProviderId: Guid.CreateVersion7(),
+            summaryService: summary,
+            conversationHistoryWriter: fixture.CreateWriter()
+        );
+        await using var turn = fixture.BeginTurn(checkpoints: checkpoints);
+        turn.Scope.BindInteractions(
+            new PendingInteractionHandler(
+                HumanInteractionPolicy.Allow,
+                new InteractionRequestRegistry(),
+                allowInteraction: false
+            ),
+            channel: null,
+            requests: null
+        );
+
+        await RunTurnAsync(fixture, turn, runtime);
+
+        Assert.Equal(3, model.Requests);
+        Assert.Equal(TurnOutcomeStatus.Completed, turn.Scope.Outcome!.Status);
+        Assert.Empty(summary.Calls);
+        var rows = await fixture.ReadMessagesAsync();
+        Assert.Contains(rows, message => message.Text == "I will check the details.");
+        Assert.Contains(rows, message => HasResult(message, "call-1"));
+        Assert.DoesNotContain(rows, AgwMessageClassifier.IsResult);
+    }
+
+    [Fact]
+    public async Task RunAsync_NodeSummary_UsesEveryActivationOfTheSamePath()
+    {
+        await using var fixture = await HistoryTestFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
+        await using var turn = fixture.BeginTurn();
+        var runner = new AgentExecutionRunner(fixture.Store, null, null, NullLogger.Instance);
+        var agentId = Guid.CreateVersion7();
+        var providerId = Guid.CreateVersion7();
+        var summary = new AgentTurnExecutorTests.RecordingSummaryService();
+        var flowId = Guid.CreateVersion7();
+
+        await RunNodeAsync("branch-a/agent", "first activation", 0);
+        await turn.Buffer.FlushAsync(Token);
+        await RunNodeAsync("branch-b/agent", "parallel branch input", 0);
+        await RunNodeAsync("branch-a/agent", "second activation", 1);
+
+        var transcript = summary.Calls[2].Messages;
+        Assert.Equal(
+            ["first activation", "done", "second activation", "done"],
+            transcript.Select(message => message.Text).Where(text => !string.IsNullOrEmpty(text))
+        );
+        Assert.Equal(["first activation", "second activation"], LookupResults(transcript));
+        Assert.Equal(["parallel branch input"], LookupResults(summary.Calls[1].Messages));
+        Assert.DoesNotContain(transcript, message => message.Text == "parallel branch input");
+
+        static IEnumerable<string?> LookupResults(IEnumerable<ChatMessage> messages) =>
+            messages
+                .SelectMany(message => message.Contents.OfType<FunctionResultContent>())
+                .Where(result => result.CallId == "call-1")
+                .Select(result => result.Result?.ToString());
+
+        async Task RunNodeAsync(string path, string text, int activation)
+        {
+            var key = new AgentflowNodeSessionKey(flowId, path, "Agent");
+            var node = new AgentflowNodeExecution(flowId, "agent", key.NodeName, activation, path)
+            {
+                ExecutionId = Guid.CreateVersion7(),
+                NodePath = path,
+            };
+            var binding = new AgentExecutionBinding
+            {
+                Handler = new PendingInteractionHandler(
+                    HumanInteractionPolicy.Allow,
+                    new InteractionRequestRegistry(),
+                    allowInteraction: false
+                ),
+            };
+            var scope = turn.Scope.CreateNodeScope(node, agentId, EngineKind.Maf, binding, null, 0);
+            using var pushed = scope.Push();
+            var agent = CreateAgent(fixture, new ThreeStepChatClient(fixture, new InMemoryTurnCheckpointStore()), text);
+            var session = await fixture.CreateSessionAsync(agent);
+            fixture.SessionState.InitializeSessionState(
+                session,
+                HistoryTestFixture.ContextId,
+                fixture.ProjectId,
+                key.HistoryScope
+            );
+            await using var runtime = new AgentRuntime(
+                NullLogger.Instance,
+                agent,
+                session,
+                fixture.ProjectId,
+                HistoryTestFixture.ContextId,
+                null,
+                enableSummary: true,
+                summaryModelProviderId: providerId,
+                summaryService: summary
+            );
+            var execution = runner.Start(
+                scope,
+                runtime,
+                new AgentExecutionInput
+                {
+                    RequestMessages = [new ChatMessage(ChatRole.User, text)],
+                    HistoryScope = key.HistoryScope,
+                },
+                Token
+            );
+            await foreach (var _ in execution.Messages) { }
+            Assert.Equal(AgentExecutionStatus.Completed, (await execution.Result).Status);
+        }
     }
 
     [Fact]
@@ -241,13 +402,13 @@ public sealed class TurnHistoryAcceptanceTests : IDisposable
     private static bool HasResult(ChatMessage message, string callId) =>
         message.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == callId);
 
-    private static AIAgent CreateAgent(HistoryTestFixture fixture, IChatClient model)
+    private static AIAgent CreateAgent(HistoryTestFixture fixture, IChatClient model, string lookupResult = "found")
     {
         var history = fixture.CreateProvider();
         var capabilities = AgwAgentTestHost.Capabilities(
             tools:
             [
-                AIFunctionFactory.Create(() => "found", "lookup"),
+                AIFunctionFactory.Create(() => lookupResult, "lookup"),
                 new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => "guarded result", "guarded")),
                 AIFunctionFactory.Create((Func<string>)(() => throw new InvalidOperationException("broken")), "broken"),
             ]
@@ -309,6 +470,7 @@ public sealed class TurnHistoryAcceptanceTests : IDisposable
         /// When true the first call directly requests the tool that needs approval.
         /// </summary>
         public bool ApprovalOnly { get; init; }
+        public bool EmptyFinalReply { get; init; }
 
         public int Requests { get; private set; }
 
@@ -328,8 +490,15 @@ public sealed class TurnHistoryAcceptanceTests : IDisposable
                 CommittedBeforeThirdRequest = (await _fixture.ReadAsync())
                     .Select(row => (row.ConversationSequence, row.ToChatMessage()!))
                     .ToList();
+            if (EmptyFinalReply && request == 3)
+                yield break;
             List<AIContent> contents = (ApprovalOnly ? request + 1 : request) switch
             {
+                1 when EmptyFinalReply =>
+                [
+                    new TextContent("I will check the details."),
+                    new FunctionCallContent("call-1", "lookup", new Dictionary<string, object?>()),
+                ],
                 1 => [new FunctionCallContent("call-1", "lookup", new Dictionary<string, object?>())],
                 2 =>
                 [
