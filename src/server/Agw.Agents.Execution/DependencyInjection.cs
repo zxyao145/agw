@@ -105,7 +105,7 @@ public static class DependencyInjection
         services.AddScoped<AgentflowCheckpointRestorePlanBuilder>();
         services.AddSingleton<OllamaChatClientFactory>();
         services.AddScoped<ISummaryChatClientFactory, SummaryChatClientFactory>();
-        services.AddScoped<IModelTextGenerator, ModelTextGenerator>();
+        services.AddScoped<IModelResponseGenerator, ModelResponseGenerator>();
         services.AddScoped<IRepositoryCommitMessageGenerator, RepositoryCommitMessageGenerator>();
         if (!registrationOptions.AddRuntime && executionOptions.Provider != ExecutionProvider.Distributed)
             throw new AgwException(

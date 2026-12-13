@@ -1,11 +1,12 @@
+using Microsoft.Extensions.AI;
+
 namespace Agw.Agents.Contracts.Execution;
 
-public interface IModelTextGenerator
+public interface IModelResponseGenerator
 {
-    Task<string> GenerateAsync(
+    Task<ChatResponse> GenerateAsync(
         Guid modelProviderId,
-        string userPrompt,
-        string? instructions = null,
+        IReadOnlyList<ChatMessage> messages,
         int? maxOutputTokens = null,
         CancellationToken cancellationToken = default
     );

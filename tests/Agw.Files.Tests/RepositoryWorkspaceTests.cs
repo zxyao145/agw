@@ -1209,7 +1209,15 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
         Assert.DoesNotContain("untracked.txt", diff);
 
         const string message = "# Update README\n\nDescribe the staged edit";
-        await fixture.Service.CommitChangesAsync(fixture.Root, "alpha", Feature, message, Token);
+        await fixture.Service.CommitChangesAsync(
+            fixture.Root,
+            "alpha",
+            Feature,
+            message,
+            amend: false,
+            noVerify: false,
+            Token
+        );
         Assert.Equal(message, await WorkspaceFixture.GitAsync(worktree, "log", "-1", "--format=%B"));
         Assert.Equal("Staged version", await WorkspaceFixture.GitAsync(worktree, "show", "HEAD:README.md"));
         Assert.Equal("base", await WorkspaceFixture.GitAsync(worktree, "show", "trunk:README.md"));
@@ -1218,7 +1226,15 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
 
         var head = await WorkspaceFixture.GitAsync(worktree, "rev-parse", "HEAD");
         var failure = await Assert.ThrowsAsync<AgwException>(() =>
-            fixture.Service.CommitChangesAsync(fixture.Root, "alpha", Feature, "No staged changes", Token)
+            fixture.Service.CommitChangesAsync(
+                fixture.Root,
+                "alpha",
+                Feature,
+                "No staged changes",
+                amend: false,
+                noVerify: false,
+                Token
+            )
         );
         Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, failure.Code);
         Assert.Equal(head, await WorkspaceFixture.GitAsync(worktree, "rev-parse", "HEAD"));

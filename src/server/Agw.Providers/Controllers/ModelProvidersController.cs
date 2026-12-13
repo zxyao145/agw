@@ -67,21 +67,21 @@ public class ModelProvidersController : ControllerBase
         return ApiResult.Ok(created);
     }
 
-    [HttpPost("generate-text")]
-    [ProducesApiResult(typeof(string))]
-    public async Task<IActionResult> GenerateTextAsync(
-        [FromBody] ModelTextGenerationRequest request,
-        [FromServices] IModelTextGenerator generator,
+    [HttpPost("responses")]
+    [ProducesApiResult(typeof(ModelResponse))]
+    public async Task<IActionResult> CreateResponseAsync(
+        [FromBody] ModelResponseRequest request,
+        [FromServices] IModelResponseGenerator generator,
         CancellationToken cancellationToken
     )
     {
-        var text = await generator.GenerateAsync(
+        var response = await generator.GenerateAsync(
             request.ModelProviderId,
-            request.UserPrompt,
-            request.Instructions,
-            cancellationToken: cancellationToken
+            request.ToChatMessages(),
+            request.MaxOutputTokens,
+            cancellationToken
         );
-        return ApiResult.Ok(text);
+        return ApiResult.Ok(ModelResponse.FromChatResponse(response));
     }
 
     [HttpPut("{id:guid}")]

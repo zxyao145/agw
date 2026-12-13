@@ -1071,9 +1071,10 @@ test(
       return {
         visibleLines: (element.clientHeight - padding) / parseFloat(style.lineHeight),
         scrolls: element.scrollHeight > element.clientHeight,
+        scrollbarWidth: style.scrollbarWidth,
       };
     });
-    assert.deepEqual(size, { visibleLines: 10, scrolls: true });
+    assert.deepEqual(size, { visibleLines: 10, scrolls: true, scrollbarWidth: "none" });
     await message.fill("Add staged version");
     const head = git("rev-parse", "HEAD");
     await message.press("Enter");

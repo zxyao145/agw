@@ -1,5 +1,6 @@
 using Agw.Files.Abstracts;
 using Agw.Shared.Exceptions;
+using Microsoft.Extensions.AI;
 
 namespace Agw.Agents.Execution.Summaries;
 
@@ -7,11 +8,11 @@ internal sealed class RepositoryCommitMessageGenerator : IRepositoryCommitMessag
 {
     private static readonly string DefaultInstructions = LoadDefaultInstructions();
 
-    private readonly IModelTextGenerator _modelTextGenerator;
+    private readonly IModelResponseGenerator _generator;
 
-    public RepositoryCommitMessageGenerator(IModelTextGenerator modelTextGenerator)
+    public RepositoryCommitMessageGenerator(IModelResponseGenerator generator)
     {
-        _modelTextGenerator = modelTextGenerator;
+        _generator = generator;
     }
 
     public async Task<string> GenerateAsync(
@@ -21,14 +22,20 @@ internal sealed class RepositoryCommitMessageGenerator : IRepositoryCommitMessag
         CancellationToken cancellationToken
     )
     {
-        var text = await _modelTextGenerator.GenerateAsync(
+        if (string.IsNullOrWhiteSpace(stagedDiff))
+            throw new AgwException(ErrorCodes.InvalidParam, "A staged diff is required.");
+
+        var systemPrompt = string.IsNullOrWhiteSpace(instructions) ? DefaultInstructions : instructions;
+        var response = await _generator.GenerateAsync(
             modelProviderId,
-            stagedDiff,
-            string.IsNullOrWhiteSpace(instructions) ? DefaultInstructions : instructions,
+            [new ChatMessage(ChatRole.System, systemPrompt), new ChatMessage(ChatRole.User, stagedDiff)],
             maxOutputTokens: 768,
             cancellationToken: cancellationToken
         );
-        return text.Trim();
+        var text = string.Concat(response.Messages.Select(message => message.Text)).Trim();
+        return text.Length == 0
+            ? throw new AgwException(ErrorCodes.AgentReturnedNoResult, "The model returned no text.")
+            : text;
     }
 
     private static string LoadDefaultInstructions()

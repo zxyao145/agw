@@ -143,6 +143,8 @@ public sealed class RepositoryWorkspaceAppService
         string repository,
         string branch,
         string message,
+        bool amend,
+        bool noVerify,
         CancellationToken ct
     ) =>
         await _workspace.CommitChangesAsync(
@@ -150,6 +152,8 @@ public sealed class RepositoryWorkspaceAppService
             repository,
             branch,
             message,
+            amend,
+            noVerify,
             ct
         );
 

@@ -141,7 +141,16 @@ public sealed class RepositoryEndpointsTests
             }
 
             foreach (
-                var operation in new[] { "fetch", "create-branch", "merge", "rebase", "cherry-pick", "commit-changes" }
+                var operation in new[]
+                {
+                    "fetch",
+                    "create-branch",
+                    "merge",
+                    "rebase",
+                    "cherry-pick",
+                    "commit-changes",
+                    "commit-changes-with-options",
+                }
             )
             {
                 using var response = await _fixture.Client.PostAsJsonAsync(

@@ -369,6 +369,8 @@ function RepositorySidebar({
   const [generatingMessage, setGeneratingMessage] = useState(false);
   const [collapsedChanges, setCollapsedChanges] = useState<ReadonlySet<string>>(new Set());
   const hasStagedChanges = changes.some((change) => change.stagedStatus);
+  const commitUnavailable = busy || checkout === null;
+  const canCommit = !commitUnavailable && hasStagedChanges && !!commitMessage.trim();
   const changesTree = useMemo(
     () =>
       (
@@ -647,26 +649,29 @@ function RepositorySidebar({
     }
   }
 
-  async function commitChanges() {
-    if (!repo || checkout === null || busy) return;
-    if (!hasStagedChanges) {
+  async function commitChanges({ amend = false, noVerify = false } = {}) {
+    if (!repo || commitUnavailable) return;
+    if (!amend && !hasStagedChanges) {
       api.ui.notify({ type: "info", message: "Stage changes before committing." });
       return;
     }
     const message = commitMessage.trim();
-    if (!message) {
+    if (!amend && !message) {
       api.ui.notify({ type: "info", message: "Enter a commit message." });
       return;
     }
     const gen = generation.current;
     setBusy(true);
     try {
-      await api.repositories.commitChanges({
+      const input = {
         projectId: project.id,
         repository: repo.name,
         branch,
         message,
-      });
+      };
+      if (amend || noVerify)
+        await api.repositories.commitChangesWithOptions({ ...input, amend, noVerify });
+      else await api.repositories.commitChanges(input);
       if (!active.current) return;
       if (gen === generation.current) {
         const requests = changesRequests.current;
@@ -674,7 +679,7 @@ function RepositorySidebar({
         setCommitMessage((draft) => (draft === commitMessage ? "" : draft));
         await loadChanges(notifyOperationError);
       }
-      api.ui.notify({ type: "success", message: "Changes committed." });
+      api.ui.notify({ type: "success", message: amend ? "Commit amended." : "Changes committed." });
       broadcastRefsChanged(api, project.id, repo.name);
     } catch (caught) {
       notifyOperationError(caught);
@@ -1451,17 +1456,52 @@ function RepositorySidebar({
                         )}
                       </IconButton>
                     </div>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      disabled={
-                        busy || checkout === null || !hasStagedChanges || !commitMessage.trim()
-                      }
-                      onClick={() => void commitChanges()}
-                    >
-                      <Check size={14} aria-hidden="true" />
-                      Commit
-                    </Button>
+                    <div className="sidebar-commit-actions">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        disabled={!canCommit}
+                        onClick={() => void commitChanges()}
+                      >
+                        <Check size={14} aria-hidden="true" />
+                        Commit
+                      </Button>
+                      <WorkspaceMenuButton
+                        key={JSON.stringify([repo.name, branch])}
+                        api={api}
+                        aria-label="Commit options"
+                        tooltip="Commit options"
+                        variant="primary"
+                        size="md"
+                        disabled={commitUnavailable}
+                        entries={[
+                          {
+                            id: "commit",
+                            label: "Commit",
+                            disabled: !canCommit,
+                            run: () => void commitChanges(),
+                          },
+                          {
+                            id: "amend",
+                            label: "Commit (Amend)",
+                            run: () => void commitChanges({ amend: true }),
+                          },
+                          {
+                            id: "no-verify",
+                            label: "Commit (No Verify)",
+                            disabled: !canCommit,
+                            run: () => void commitChanges({ noVerify: true }),
+                          },
+                          {
+                            id: "amend-no-verify",
+                            label: "Commit (Amend, No Verify)",
+                            run: () => void commitChanges({ amend: true, noVerify: true }),
+                          },
+                        ]}
+                      >
+                        <ChevronDown size={14} aria-hidden="true" />
+                      </WorkspaceMenuButton>
+                    </div>
                   </form>
                   {changesError ? (
                     <InlineAlert tone="error" className="inset">

@@ -62,10 +62,19 @@ public sealed class RepositoryWorkspaceController : ControllerBase
         );
 
     [HttpPost("commit-changes")]
+    [HttpPost("commit-changes-with-options")]
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
     public async Task<IActionResult> CommitChangesAsync([FromBody] CommitChangesRequest request, CancellationToken ct)
     {
-        await _service.CommitChangesAsync(request.ProjectId, request.Repository, request.Branch, request.Message, ct);
+        await _service.CommitChangesAsync(
+            request.ProjectId,
+            request.Repository,
+            request.Branch,
+            request.Message,
+            request.Amend == true,
+            request.NoVerify == true,
+            ct
+        );
         return ApiResult.Ok();
     }
 

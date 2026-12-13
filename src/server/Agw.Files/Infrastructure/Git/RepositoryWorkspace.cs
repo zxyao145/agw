@@ -467,23 +467,37 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         string repository,
         string branch,
         string message,
+        bool amend,
+        bool noVerify,
         CancellationToken ct
     )
     {
-        if (string.IsNullOrWhiteSpace(message) || message.Contains('\0'))
+        var commitMessage = message.Trim();
+        if (commitMessage.Contains('\0') || (!amend && commitMessage.Length == 0))
             throw Invalid("Enter a valid commit message.");
 
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var (worktree, branchName) = await RequireBranchCheckoutAsync(root, repository, branch, lease.Token);
-        var changes = await ReadWorktreeChangesAsync(worktree, lease.Token);
-        if (!changes.Any(item => item.Change.StagedStatus is not null))
-            throw Conflict("Stage changes before committing.");
+        if (!amend)
+        {
+            var changes = await ReadWorktreeChangesAsync(worktree, lease.Token);
+            if (!changes.Any(item => item.Change.StagedStatus is not null))
+                throw Conflict("Stage changes before committing.");
+        }
+
+        var arguments = new List<string> { "commit", "--quiet", "--cleanup=verbatim" };
+        if (amend)
+            arguments.Add("--amend");
+        if (noVerify)
+            arguments.Add("--no-verify");
+        var useExistingMessage = commitMessage.Length == 0;
+        arguments.Add(useExistingMessage ? "--no-edit" : "--file=-");
 
         await RequireCurrentBranchAsync(worktree, branchName, lease.Token);
         await _git.RunCheckedAsync(
             worktree,
-            ["commit", "--quiet", "--cleanup=verbatim", "--file=-"],
-            new GitRunOptions { StandardInput = message.Trim() + "\n" },
+            arguments,
+            new GitRunOptions { StandardInput = useExistingMessage ? null : commitMessage + "\n" },
             lease.Token
         );
     }
