@@ -36,9 +36,11 @@ internal static partial class WindowsNative
     public const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
     public const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
 
+    private const int ERROR_INVALID_FUNCTION = 1;
     public const int ERROR_FILE_NOT_FOUND = 2;
     public const int ERROR_PATH_NOT_FOUND = 3;
     public const int ERROR_ACCESS_DENIED = 5;
+    private const int ERROR_NOT_SUPPORTED = 50;
     public const int ERROR_FILE_EXISTS = 80;
     public const int ERROR_DIR_NOT_EMPTY = 145;
     public const int ERROR_ALREADY_EXISTS = 183;
@@ -51,6 +53,10 @@ internal static partial class WindowsNative
     /// FileRenameInformation in the ntdll FILE_INFORMATION_CLASS.
     /// </summary>
     private const int FileRenameInformationClass = 10;
+    private const int FileRenameInformationExClass = 65;
+    private const uint FileRenameReplaceIfExists = 0x1;
+    private const uint FileRenamePosixSemantics = 0x2;
+    private const uint FileSupportsPosixUnlinkRename = 0x00000400;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FileDispositionInfo
@@ -73,7 +79,7 @@ internal static partial class WindowsNative
     [StructLayout(LayoutKind.Sequential)]
     private struct FileRenameInfoHeader
     {
-        public byte ReplaceIfExists;
+        public uint Flags;
         public IntPtr RootDirectory;
         public uint FileNameLength;
         public ushort FileName;
@@ -129,6 +135,19 @@ internal static partial class WindowsNative
     private static partial bool GetFileInformationByHandle(
         SafeFileHandle file,
         out ByHandleFileInformation information
+    );
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetVolumeInformationByHandle(
+        SafeFileHandle file,
+        IntPtr volumeName,
+        uint volumeNameSize,
+        IntPtr volumeSerialNumber,
+        IntPtr maximumComponentLength,
+        out uint fileSystemFlags,
+        IntPtr fileSystemName,
+        uint fileSystemNameSize
     );
 
     [LibraryImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
@@ -305,40 +324,102 @@ internal static partial class WindowsNative
     /// NtSetInformationFile(FileRenameInformation), which passes FileName to the file system as a name relative to
     /// RootDirectory.
     /// </summary>
-    public static int Rename(SafeFileHandle handle, SafeFileHandle directory, string name, bool replace)
+    public static int Rename(SafeFileHandle handle, SafeFileHandle directory, string name, bool replace) =>
+        Rename(handle, directory, name, FileRenameInformationClass, replace ? FileRenameReplaceIfExists : 0);
+
+    public static bool SupportsPosixRename(SafeFileHandle handle)
+    {
+        if (
+            GetVolumeInformationByHandle(
+                handle,
+                IntPtr.Zero,
+                0,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                out var flags,
+                IntPtr.Zero,
+                0
+            )
+        )
+        {
+            return (flags & FileSupportsPosixUnlinkRename) != 0;
+        }
+
+        var error = LastError;
+        return error is ERROR_INVALID_FUNCTION or ERROR_NOT_SUPPORTED
+            ? false
+            : throw CreateException(error, "Cannot query the file system's rename capabilities");
+    }
+
+    public static int RenameTemporaryFile(
+        SafeFileHandle handle,
+        SafeFileHandle? directory,
+        string name,
+        bool overwrite,
+        bool posixRename
+    )
+    {
+        // POSIX 重命名允许替换正在被其他操作读取属性的文件。
+        // POSIX rename allows replacing a file while another operation reads its attributes.
+        var flags = overwrite ? FileRenameReplaceIfExists : 0;
+        if (posixRename)
+        {
+            flags |= FileRenamePosixSemantics;
+        }
+
+        var informationClass = posixRename ? FileRenameInformationExClass : FileRenameInformationClass;
+        return Rename(handle, directory, name, informationClass, flags);
+    }
+
+    private static int Rename(
+        SafeFileHandle handle,
+        SafeFileHandle? directory,
+        string name,
+        int informationClass,
+        uint flags
+    )
     {
         var rootOffset = (int)Marshal.OffsetOf<FileRenameInfoHeader>(nameof(FileRenameInfoHeader.RootDirectory));
         var lengthOffset = (int)Marshal.OffsetOf<FileRenameInfoHeader>(nameof(FileRenameInfoHeader.FileNameLength));
         var nameOffset = (int)Marshal.OffsetOf<FileRenameInfoHeader>(nameof(FileRenameInfoHeader.FileName));
         var nameBytes = MemoryMarshal.AsBytes(name.AsSpan());
-        // 名称之后保留一个 NUL 字符，长度不小于结构体本身。The name keeps a trailing NUL and the size covers the struct.
-        var information = new byte[
-            Math.Max(Marshal.SizeOf<FileRenameInfoHeader>(), nameOffset + nameBytes.Length + sizeof(char))
-        ];
+        var information = new byte[Marshal.SizeOf<FileRenameInfoHeader>() + nameBytes.Length];
         var addedReference = false;
         try
         {
-            directory.DangerousAddRef(ref addedReference);
-            information[0] = replace ? (byte)1 : (byte)0;
-            MemoryMarshal.Write(information.AsSpan(rootOffset), directory.DangerousGetHandle());
+            if (directory != null)
+            {
+                directory.DangerousAddRef(ref addedReference);
+                MemoryMarshal.Write(information.AsSpan(rootOffset), directory.DangerousGetHandle());
+            }
+
+            MemoryMarshal.Write(information.AsSpan(), flags);
             MemoryMarshal.Write(information.AsSpan(lengthOffset), (uint)nameBytes.Length);
             nameBytes.CopyTo(information.AsSpan(nameOffset));
-            var status = NtSetInformationFile(
-                handle,
-                out _,
-                information,
-                (uint)information.Length,
-                FileRenameInformationClass
-            );
+            var status = NtSetInformationFile(handle, out _, information, (uint)information.Length, informationClass);
             return status >= 0 ? 0 : unchecked((int)RtlNtStatusToDosError(status));
         }
         finally
         {
             if (addedReference)
             {
-                directory.DangerousRelease();
+                directory!.DangerousRelease();
             }
         }
+    }
+
+    public static string ExtendLongPath(string path)
+    {
+        if (
+            path.Length < 260
+            || path.StartsWith(@"\\?\", StringComparison.Ordinal)
+            || path.StartsWith(@"\\.\", StringComparison.Ordinal)
+        )
+        {
+            return path;
+        }
+
+        return path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
     }
 
     private static string StripExtendedPrefix(string path)
