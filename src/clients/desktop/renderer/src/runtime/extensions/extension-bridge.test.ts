@@ -480,6 +480,14 @@ test("repository operations require their approved permission before reaching th
     () => api.repositories.restoreDefaultBranch(input),
     () => api.repositories.tree({ ...input, ref: "main" }),
     () => api.repositories.changes({ ...input, branch: "main" }),
+    () => api.repositories.commitChanges({ ...input, branch: "main", message: "Update files" }),
+    () => api.repositories.listCommitMessageModels(),
+    () =>
+      api.repositories.generateCommitMessage({
+        ...input,
+        branch: "main",
+        modelProviderId: PROJECT,
+      }),
     () => api.repositories.blob({ ...input, ref: commit, path: "README.md" }),
     () => api.repositories.branches(input),
     () => api.repositories.log({ ...input, ref: "main", limit: 10 }),

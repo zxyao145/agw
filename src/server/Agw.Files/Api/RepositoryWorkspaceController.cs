@@ -61,6 +61,26 @@ public sealed class RepositoryWorkspaceController : ControllerBase
             )
         );
 
+    [HttpPost("commit-changes")]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CommitChangesAsync([FromBody] CommitChangesRequest request, CancellationToken ct)
+    {
+        await _service.CommitChangesAsync(request.ProjectId, request.Repository, request.Branch, request.Message, ct);
+        return ApiResult.Ok();
+    }
+
+    [HttpPost("generate-commit-message")]
+    [ProducesResponseType(typeof(ApiResult<string>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GenerateCommitMessageAsync(
+        [FromBody] GenerateCommitMessageRequest request,
+        [FromServices] IRepositoryCommitMessageGenerator generator,
+        CancellationToken ct
+    )
+    {
+        var diff = await _service.ReadStagedDiffAsync(request.ProjectId, request.Repository, request.Branch, ct);
+        return ApiResult.Ok(await generator.GenerateAsync(request.ModelProviderId, diff, ct));
+    }
+
     [HttpGet("blob")]
     [ProducesResponseType(typeof(ApiResult<RepositoryBlob>), StatusCodes.Status200OK)]
     public async Task<IActionResult> BlobAsync(

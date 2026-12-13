@@ -1401,37 +1401,44 @@ main.sidebar {
   margin: 6px 8px;
 }
 
-.sidebar-changes {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-}
-
-.sidebar-change-group .changes {
-  padding: 0;
-}
-
-.sidebar-change-line {
+.sidebar-commit-message {
   display: flex;
   min-width: 0;
+  flex: none;
   align-items: center;
-  padding-inline-end: 6px;
+  margin: 6px 12px 4px;
+  padding-inline-end: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
 }
 
-.sidebar-change-line > .tree-item {
+.sidebar-commit-message:focus-within {
+  border-color: var(--ring);
+}
+
+.sidebar-commit-message > .ui-input {
+  min-width: 0;
   flex: 1;
-  padding-inline-end: 5px;
+  border: 0;
+  padding: 4px 8px;
+  background: transparent;
+  font-size: 13px;
 }
 
-.sidebar-change-heading,
+.sidebar-commit-message > .ui-input:focus-visible {
+  outline: none;
+}
+
+.sidebar-commit-message > .ui-icon-button {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+
 .changes-tree-group {
   font-weight: 600;
-}
-
-.sidebar-change-count {
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
 }
 
 .changes-tree {
@@ -1460,7 +1467,6 @@ main.sidebar {
   outline-offset: -2px;
 }
 
-.sidebar-change-line > .ui-icon-button,
 .changes-tree-row > .ui-icon-button {
   width: 24px;
   height: 24px;
@@ -1479,12 +1485,11 @@ main.sidebar {
   margin-inline-start: 0;
 }
 
-.sidebar-change-line.file-diff-row:not(:hover):not(:focus-within) > .ui-icon-button,
 .changes-tree-row:not(.changes-tree-group):not(:hover):not(:focus-within) > .ui-icon-button {
   opacity: 0;
 }
 
-.file-diff-row .changes-tree-folder-icon {
+.changes-tree-row > .changes-tree-folder-icon {
   color: var(--color-blue-500);
 }
 

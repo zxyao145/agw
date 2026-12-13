@@ -63,6 +63,16 @@ public sealed class RepositoryEndpointsTests
         [
             ("fetch", new { projectId }),
             (
+                "commit-changes",
+                new
+                {
+                    projectId,
+                    repository = "example",
+                    branch = "main",
+                    message = " ",
+                }
+            ),
+            (
                 "create-branch",
                 new
                 {
@@ -130,7 +140,9 @@ public sealed class RepositoryEndpointsTests
                 await AssertErrorAsync(response, ErrorCodes.ResourceNotFound);
             }
 
-            foreach (var operation in new[] { "fetch", "create-branch", "merge", "rebase", "cherry-pick" })
+            foreach (
+                var operation in new[] { "fetch", "create-branch", "merge", "rebase", "cherry-pick", "commit-changes" }
+            )
             {
                 using var response = await _fixture.Client.PostAsJsonAsync(
                     $"{Prefix}/{operation}",
@@ -138,6 +150,8 @@ public sealed class RepositoryEndpointsTests
                     {
                         projectId,
                         repository = "restricted-repository",
+                        branch,
+                        message = "Do not change this repository",
                         name = "new-branch",
                         startPoint = branch,
                         target = branch,

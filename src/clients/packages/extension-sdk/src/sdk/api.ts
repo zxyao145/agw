@@ -271,6 +271,9 @@ export function createExtensionApi(
       tree: (input) => call("repositories.tree", input),
       changes: (input) => call("repositories.changes", input),
       setChangesStaged: (input) => call("repositories.set-changes-staged", input),
+      commitChanges: (input) => call("repositories.commit-changes", input),
+      listCommitMessageModels: () => call("repositories.list-commit-message-models", {}),
+      generateCommitMessage: (input) => call("repositories.generate-commit-message", input),
       blob: (input) => call("repositories.blob", input),
     },
     a2a: {

@@ -1191,6 +1191,40 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     }
 
     [Fact]
+    public async Task CommitChangesAsync_StagedAndUnstagedVersions_UsesTheIndexOfTheFeatureWorktree()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
+        var worktree = fixture.Worktree(Feature, "alpha");
+        var file = Path.Combine(worktree, "README.md");
+        await File.WriteAllTextAsync(file, "Staged version\n", Token);
+        await WorkspaceFixture.GitAsync(worktree, "add", "README.md");
+        await File.WriteAllTextAsync(file, "Working version\n", Token);
+        await File.WriteAllTextAsync(Path.Combine(worktree, "untracked.txt"), "Untracked version\n", Token);
+
+        var diff = await fixture.Service.ReadStagedDiffAsync(fixture.Root, "alpha", Feature, Token);
+        Assert.Contains("+Staged version", diff);
+        Assert.DoesNotContain("Working version", diff);
+        Assert.DoesNotContain("untracked.txt", diff);
+
+        const string message = "# Update README\n\nDescribe the staged edit";
+        await fixture.Service.CommitChangesAsync(fixture.Root, "alpha", Feature, message, Token);
+        Assert.Equal(message, await WorkspaceFixture.GitAsync(worktree, "log", "-1", "--format=%B"));
+        Assert.Equal("Staged version", await WorkspaceFixture.GitAsync(worktree, "show", "HEAD:README.md"));
+        Assert.Equal("base", await WorkspaceFixture.GitAsync(worktree, "show", "trunk:README.md"));
+        Assert.Equal("Working version\n", await File.ReadAllTextAsync(file, Token));
+        Assert.Empty(await WorkspaceFixture.GitAsync(worktree, "diff", "--cached", "--name-only"));
+
+        var head = await WorkspaceFixture.GitAsync(worktree, "rev-parse", "HEAD");
+        var failure = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.CommitChangesAsync(fixture.Root, "alpha", Feature, "No staged changes", Token)
+        );
+        Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, failure.Code);
+        Assert.Equal(head, await WorkspaceFixture.GitAsync(worktree, "rev-parse", "HEAD"));
+    }
+
+    [Fact]
     public async Task CheckoutAsync_LocalAndRemoteBranches_SwitchesProjectCheckoutAndTracksRemote()
     {
         using var fixture = await CreateFixtureAsync();

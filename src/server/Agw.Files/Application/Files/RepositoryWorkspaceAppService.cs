@@ -138,6 +138,28 @@ public sealed class RepositoryWorkspaceAppService
             ct
         );
 
+    public async Task CommitChangesAsync(
+        Guid projectId,
+        string repository,
+        string branch,
+        string message,
+        CancellationToken ct
+    ) =>
+        await _workspace.CommitChangesAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            branch,
+            message,
+            ct
+        );
+
+    public async Task<string> ReadStagedDiffAsync(
+        Guid projectId,
+        string repository,
+        string branch,
+        CancellationToken ct
+    ) => await _workspace.ReadStagedDiffAsync(await _resolver.ResolveAsync(projectId, ct), repository, branch, ct);
+
     public async Task<RepositoryBlob> ReadBlobAsync(
         Guid projectId,
         string repository,

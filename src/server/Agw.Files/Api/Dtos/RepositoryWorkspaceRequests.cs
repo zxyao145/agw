@@ -86,6 +86,33 @@ public sealed record SetChangesStagedRequest
     public bool? Directory { get; init; }
 }
 
+public sealed record CommitChangesRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Branch { get; init; }
+
+    [Required]
+    public required string Message { get; init; }
+}
+
+public sealed record GenerateCommitMessageRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Branch { get; init; }
+
+    public required Guid ModelProviderId { get; init; }
+}
+
 public sealed record CheckoutBranchRequest
 {
     public required Guid ProjectId { get; init; }

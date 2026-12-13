@@ -159,6 +159,10 @@ public interface IRepositoryWorkspace
         CancellationToken ct
     );
 
+    Task CommitChangesAsync(string root, string repository, string branch, string message, CancellationToken ct);
+
+    Task<string> ReadStagedDiffAsync(string root, string repository, string branch, CancellationToken ct);
+
     Task<RepositoryBlob> ReadBlobAsync(
         string root,
         string repository,

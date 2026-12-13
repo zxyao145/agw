@@ -404,7 +404,7 @@ function HistoryPage({
   const [messageExpanded, setMessageExpanded] = useState(false);
   const messageId = useId();
   const [fileFilter, setFileFilter] = useState("");
-  const [changesMode, setChangesMode] = useState<ChangesMode>("list");
+  const [changesMode, setChangesMode] = useState<ChangesMode>("tree");
   const [collapsedChanges, setCollapsedChanges] =
     useState<ReadonlySet<string>>(NO_COLLAPSED_CHANGES);
   const [collapsedFilteredChanges, setCollapsedFilteredChanges] =

@@ -720,10 +720,11 @@ test("History_Toolbar_ShowsTheWholeCommitCountWhenTheRowHasRoom", async (t) => {
 test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t) => {
   const { page, errors } = await openRepository(t, "sidebar");
   await page.locator('[data-branch="main"][aria-current="true"]').waitFor();
-  const [repository, fetch, add, more, tabs, filter] = await page.evaluate(() =>
+  const [repository, fetch, refresh, add, more, tabs, filter] = await page.evaluate(() =>
     [
       'button[aria-label="Repository"]',
       'button[aria-label="Fetch"]',
+      'button[aria-label="Refresh"]',
       'button[aria-label="New"]',
       'button[aria-label="More"]',
       '[role="tablist"][aria-label="Repository views"]',
@@ -734,13 +735,14 @@ test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t
   );
   const layout = {
     repository: repository!,
-    actions: [fetch!, add!, more!],
+    actions: [fetch!, refresh!, add!, more!],
     tabs: tabs!,
     filter: filter!,
   };
   const centre = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
   for (const action of layout.actions)
     assert.ok(Math.abs(centre(action) - centre(layout.repository)) <= 1, JSON.stringify(layout));
+  assert.ok(fetch!.right <= refresh!.left && refresh!.right <= add!.left, JSON.stringify(layout));
   assert.ok(layout.tabs.top >= layout.repository.bottom + 4, JSON.stringify(layout));
   assert.deepEqual(
     [layout.tabs.left, layout.tabs.right],
@@ -776,6 +778,9 @@ test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t
   await page.getByRole("treeitem", { name: "README.md" }).waitFor();
   assert.equal(await page.locator(".location .location-branch").textContent(), "main");
   assert.match((await page.locator(".location").textContent())!, /On disk/u);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Manage repositories", exact: true }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: "Refresh", exact: true }).count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -848,18 +853,7 @@ test(
     git("rm", "README.md");
     await page.reload();
     await page.getByRole("tab", { name: "Changes", exact: true }).click();
-    const view = page.getByRole("group", { name: "Changes view" });
-    const list = view.getByRole("button", { name: "List" });
-    const treeButton = view.getByRole("button", { name: "Tree" });
-    assert.equal(await treeButton.getAttribute("aria-pressed"), "true");
-    await list.press("Enter");
-    await page
-      .getByRole("list", { name: "Unstaged", exact: true })
-      .getByText("z-root.txt", { exact: true })
-      .waitFor();
-    assert.equal(await list.getAttribute("aria-pressed"), "true");
-    await treeButton.press("Enter");
-    assert.equal(await treeButton.evaluate((button) => button === document.activeElement), true);
+    assert.equal(await page.getByRole("group", { name: "Changes view" }).count(), 0);
 
     const tree = page.getByRole("tree", { name: "Uncommitted changes" });
     const alpha = tree.getByRole("treeitem", { name: "alpha/deep (1 file)" });
@@ -931,8 +925,8 @@ test(
     assert.equal((await pinned.promise).uri, uri);
     assert.equal(await file.getAttribute("aria-selected"), "true");
 
-    await list.click();
-    await treeButton.click();
+    await page.getByRole("tab", { name: "Files", exact: true }).click();
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
     assert.equal(await file.getAttribute("aria-selected"), "true");
     const longName = `another-${"name".repeat(25)}.txt`;
     await writeFile(resolve(checkout, "beta", longName), "Another\n");
@@ -952,7 +946,6 @@ test(
         .evaluate((element) => element.scrollWidth > element.clientWidth),
       true,
     );
-    await treeButton.press("Tab");
     await tree.press("ArrowRight");
     assert.equal(await activePath(), `beta/${longName}`);
     const status = longFile.locator(".status");
@@ -983,8 +976,6 @@ test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000
   await writeFile(resolve(workspace, "project/README.md"), "Recreated\n");
   await page.reload();
   await page.getByRole("tab", { name: "Changes", exact: true }).click();
-  const modes = page.getByRole("group", { name: "Changes view" });
-  await modes.getByRole("button", { name: "Tree" }).click();
   const tree = page.getByRole("tree", { name: "Uncommitted changes" });
   const deleted = tree.getByRole("treeitem", { name: "README.md (Deleted)" });
   const recreated = tree.getByRole("treeitem", { name: "README.md (Untracked)" });
@@ -1017,8 +1008,8 @@ test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000
     uri,
     options: { preview: true, diffScope: "unstaged" },
   });
-  await modes.getByRole("button", { name: "List" }).click();
-  await modes.getByRole("button", { name: "Tree" }).click();
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
   await recreated.waitFor();
   assert.equal(await recreated.getAttribute("aria-selected"), "true");
   assert.equal(
@@ -1028,41 +1019,46 @@ test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_ChangesModes_ShowAFileInBothStagingGroups", async (t) => {
-  const { page, workspace, git, errors } = await openRepository(t, "sidebar");
-  const directory = resolve(workspace, "project/src");
-  await mkdir(directory);
-  await writeFile(resolve(directory, "both.txt"), "Staged\n");
-  git("add", "src/both.txt");
-  await writeFile(resolve(directory, "both.txt"), "Unstaged\n");
-  await page.reload();
-  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+test(
+  "Sidebar_CommitMessage_CommitsTheStagedVersionWithTheShortcut",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, workspace, git, errors } = await openRepository(t, "sidebar");
+    const directory = resolve(workspace, "project/src");
+    await mkdir(directory);
+    await writeFile(resolve(directory, "both.txt"), "Staged\n");
+    git("add", "src/both.txt");
+    await writeFile(resolve(directory, "both.txt"), "Unstaged\n");
+    await page.reload();
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
 
-  const modes = page.getByRole("group", { name: "Changes view" });
-  assert.equal(
-    await modes.getByRole("button", { name: "Tree" }).getAttribute("aria-pressed"),
-    "true",
-  );
-  const tree = page.getByRole("tree", { name: "Uncommitted changes" });
-  const stagedGroup = tree.getByRole("treeitem", { name: "Staged (1 file)", exact: true });
-  const unstagedGroup = tree.getByRole("treeitem", { name: "Unstaged (1 file)", exact: true });
-  const staged = tree.getByRole("treeitem", { name: "src/both.txt (Added)" });
-  const unstaged = tree.getByRole("treeitem", { name: "src/both.txt (Modified)" });
-  await staged.waitFor();
-  await unstaged.waitFor();
-  await stagedGroup.click();
-  await staged.waitFor({ state: "detached" });
-  assert.equal(await unstagedGroup.getAttribute("aria-expanded"), "true");
-  await modes.getByRole("button", { name: "List" }).click();
-  await page.getByRole("button", { name: "Staged 1 file", exact: true }).click();
-  const stagedList = page.getByRole("list", { name: "Staged", exact: true });
-  const unstagedList = page.getByRole("list", { name: "Unstaged", exact: true });
-  await stagedList.getByText("both.txt", { exact: true }).waitFor();
-  await unstagedList.getByText("both.txt", { exact: true }).waitFor();
-  assert.equal(await stagedList.locator(".status").textContent(), "A");
-  assert.equal(await unstagedList.locator(".status").textContent(), "M");
-  assert.deepEqual(errors, []);
-});
+    const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+    const stagedGroup = tree.getByRole("treeitem", { name: "Staged (1 file)", exact: true });
+    const unstagedGroup = tree.getByRole("treeitem", { name: "Unstaged (1 file)", exact: true });
+    const staged = tree.getByRole("treeitem", { name: "src/both.txt (Added)" });
+    const unstaged = tree.getByRole("treeitem", { name: "src/both.txt (Modified)" });
+    await staged.waitFor();
+    await unstaged.waitFor();
+    await stagedGroup.click();
+    await staged.waitFor({ state: "detached" });
+    assert.equal(await unstagedGroup.getAttribute("aria-expanded"), "true");
+
+    const message = page.getByRole("textbox", { name: "Commit message", exact: true });
+    const generate = page.getByRole("button", { name: "Generate commit message" });
+    await message.fill("Add staged version");
+    const head = git("rev-parse", "HEAD");
+    await message.press("Enter");
+    assert.equal(git("rev-parse", "HEAD"), head);
+    await message.press("ControlOrMeta+Enter");
+    await tree.getByRole("treeitem", { name: "Staged (0 files)", exact: true }).waitFor();
+    assert.equal(await message.inputValue(), "");
+    assert.equal(await generate.isDisabled(), true);
+    assert.equal(git("log", "-1", "--format=%s"), "Add staged version");
+    assert.equal(git("show", "HEAD:src/both.txt"), "Staged");
+    assert.match(git("diff", "--", "src/both.txt"), /\+Unstaged/u);
+    assert.deepEqual(errors, []);
+  },
+);
 
 test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", async (t) => {
   const { page, workspace, git, errors } = await openRepository(t, "sidebar");
@@ -1108,18 +1104,16 @@ test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", a
   await folder.getByRole("button", { name: "Unstage src/nested", exact: true }).click();
   await tree.getByRole("treeitem", { name: "Staged (1 file)", exact: true }).waitFor();
 
-  await page.getByRole("button", { name: "List", exact: true }).click();
-  const unstaged = page.getByRole("region", { name: "Unstaged", exact: true });
-  const staged = page.getByRole("region", { name: "Staged", exact: true });
-  await unstaged.getByRole("button", { name: "Stage pending.txt", exact: true }).press("Enter");
-  await staged.getByRole("button", { name: "Unstage pending.txt", exact: true }).waitFor();
-  await staged.getByRole("button", { name: "Unstage pending.txt", exact: true }).click();
-  await unstaged.getByRole("button", { name: "Stage pending.txt", exact: true }).waitFor();
-  await unstaged.getByRole("button", { name: "Stage All", exact: true }).click();
-  await staged.getByRole("button", { name: "Staged 4 files", exact: true }).waitFor();
+  const stage = tree.getByRole("button", { name: "Stage pending.txt", exact: true });
+  const unstage = tree.getByRole("button", { name: "Unstage pending.txt", exact: true });
+  await stage.press("Enter");
+  await unstage.click();
+  await stage.waitFor();
+  await tree.getByRole("button", { name: "Stage All", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "Staged (4 files)", exact: true }).waitFor();
   assert.equal(git("show", ":README.md"), "Working");
-  await staged.getByRole("button", { name: "Unstage All", exact: true }).click();
-  await unstaged.getByRole("button", { name: "Unstaged 4 files", exact: true }).waitFor();
+  await tree.getByRole("button", { name: "Unstage All", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "Unstaged (4 files)", exact: true }).waitFor();
   assert.equal(git("diff", "--cached", "--name-only"), "");
   assert.match(git("diff", "README.md"), /\+Working/u);
   assert.deepEqual(errors, []);
@@ -1138,7 +1132,6 @@ test(
     await writeFile(resolve(checkout, "target.txt"), "Target\n");
     await page.reload();
     await page.getByRole("tab", { name: "Changes", exact: true }).click();
-    await page.getByRole("button", { name: "Tree", exact: true }).click();
     const tree = page.getByRole("tree", { name: "Uncommitted changes" });
     const untracked = tree.getByRole("treeitem", { name: "target.txt (Untracked)" });
     await untracked.waitFor();
@@ -1177,7 +1170,6 @@ test(
     await writeFile(resolve(checkout, "initial.txt"), "Initial\n");
     await page.reload();
     await page.getByRole("tab", { name: "Changes", exact: true }).click();
-    await page.getByRole("button", { name: "Tree", exact: true }).click();
     const tree = page.getByRole("tree", { name: "Uncommitted changes" });
     await tree.getByRole("treeitem", { name: "initial.txt (Untracked)" }).waitFor();
 
@@ -1219,13 +1211,9 @@ test(
     await writeFile(resolve(beta, "original.txt"), "Original\n");
     await page.reload();
     await page.getByRole("tab", { name: "Changes", exact: true }).click();
-    await page.getByRole("button", { name: "Tree", exact: true }).click();
     const tree = page.getByRole("tree", { name: "Uncommitted changes" });
     await tree.getByRole("treeitem", { name: "beta (1 file)" }).click();
-    const refresh = async () => {
-      await page.getByRole("button", { name: "More", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Refresh", exact: true }).click();
-    };
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
     const staleCaptured = Promise.withResolvers<void>();
     const releaseStale = Promise.withResolvers<void>();
     afterRequest(async ({ method }, response) => {
@@ -1235,11 +1223,11 @@ test(
     });
     try {
       await rename(beta, parked);
-      await refresh();
+      await refresh.click();
       await staleCaptured.promise;
       await rename(parked, beta);
       await writeFile(resolve(beta, "second.txt"), "Second\n");
-      await refresh();
+      await refresh.click();
       const newest = tree.getByRole("treeitem", { name: "beta (2 files)" });
       await newest.waitFor();
       assert.equal(await newest.getAttribute("aria-expanded"), "false");
@@ -1275,7 +1263,6 @@ test("History_ChangesModes_RemainClickableInNarrowFilePanel", async (t) => {
     );
     await page.reload();
     await commit.click();
-    await button.click();
     const name = page
       .getByRole("tree", { name: "Changed files" })
       .getByTestId("history-file")
@@ -1295,6 +1282,8 @@ test("History_ChangesModes_RemainClickableInNarrowFilePanel", async (t) => {
     );
     await list.click();
     await page.getByRole("list", { name: "Changed files" }).getByTestId("history-file").waitFor();
+    await button.click();
+    await name.waitFor();
   }
   assert.deepEqual(errors, []);
 });
@@ -1326,6 +1315,7 @@ test(
     const changed = git("rev-parse", "HEAD");
     git("switch", "main");
     await page.reload();
+    await page.addStyleTag({ url: "/__agw/theme-defaults.css" });
 
     const select = (id: string) => page.locator(`[data-commit-id="${id}"]`).click();
     const renameDiffRequested = Promise.withResolvers<unknown>();
@@ -1337,13 +1327,22 @@ test(
     await select(changed);
     const view = page.getByRole("group", { name: "Changes view" });
     assert.equal(
-      await view.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
+      await view.getByRole("button", { name: "Tree" }).getAttribute("aria-pressed"),
       "true",
     );
-    await view.getByRole("button", { name: "Tree" }).click();
     const tree = page.getByRole("tree", { name: "Changed files", exact: true });
     const alpha = tree.getByRole("treeitem", { name: "alpha/nested (1 file)" });
     const beta = tree.getByRole("treeitem", { name: "beta (1 file)" });
+    const colors = await alpha.locator(".lucide-folder-open").evaluate((element) => {
+      const reference = document.createElement("span");
+      reference.style.color = "var(--color-blue-500)";
+      element.after(reference);
+      const actual = getComputedStyle(element).color;
+      const expected = getComputedStyle(reference).color;
+      reference.remove();
+      return { actual, expected };
+    });
+    assert.equal(colors.actual, colors.expected);
     const renamed = tree
       .getByTestId("history-file")
       .and(tree.locator('[data-path="alpha/nested/same.txt"]'));
@@ -1375,6 +1374,7 @@ test(
     );
 
     await alpha.click();
+    await alpha.locator(".lucide-folder").waitFor();
     const filter = page.getByRole("textbox", { name: "Filter changed files" });
     await filter.fill("z-root");
     assert.equal(await tree.getByTestId("history-file").count(), 1);

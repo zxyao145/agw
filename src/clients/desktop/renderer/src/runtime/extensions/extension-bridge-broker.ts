@@ -39,6 +39,7 @@ import {
   type OpenFileOptions,
   type PreviewImageType,
   type OpenMainViewOptions,
+  type RepositoryCommitMessageModel,
   RpcEndpoint,
   type RpcPort,
   normalizeFloatingChatContext,
@@ -1076,6 +1077,8 @@ export class ExtensionBridgeBroker {
             "remove-worktree",
             "checkout",
             "set-changes-staged",
+            "commit-changes",
+            "generate-commit-message",
             "switch",
             "restore",
             "fetch",
@@ -1133,6 +1136,22 @@ export class ExtensionBridgeBroker {
           }) satisfies RequestHandler,
         ]),
       ),
+
+      "repositories.list-commit-message-models": (connection, _params, signal) => {
+        this.requirePermission(connection, "project.repositories");
+        return this.tracked(connection, signal, (requestSignal) =>
+          context.request(async (contextSignal) => {
+            const models = (await apiGet("/api/model-providers", {
+              signal: contextSignal,
+            })) as unknown as RepositoryCommitMessageModel[];
+            return models.map(({ id, modelName, providerName }) => ({
+              id,
+              modelName,
+              providerName,
+            }));
+          }, requestSignal),
+        );
+      },
 
       "context.listProjects": (connection, _params, signal) => {
         this.requirePermission(connection, "context.project");

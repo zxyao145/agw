@@ -177,6 +177,12 @@ interface RepositoryInput {
   repository: string;
 }
 
+export interface RepositoryCommitMessageModel {
+  id: string;
+  modelName: string;
+  providerName: string;
+}
+
 export interface RepositoryWorkspaceApi {
   /** 这些方法需要 project.repositories；项目所有权由 Server 校验。Requires project.repositories; the Server checks project ownership. */
   get(projectId: string): Promise<RepositoryWorkspaceState>;
@@ -268,5 +274,10 @@ export interface RepositoryWorkspaceApi {
       directory?: boolean;
     },
   ): Promise<RepositoryChange[]>;
+  commitChanges(input: RepositoryInput & { branch: string; message: string }): Promise<void>;
+  listCommitMessageModels(): Promise<RepositoryCommitMessageModel[]>;
+  generateCommitMessage(
+    input: RepositoryInput & { branch: string; modelProviderId: string },
+  ): Promise<string>;
   blob(input: RepositoryInput & { ref: string; path: string }): Promise<RepositoryBlob>;
 }

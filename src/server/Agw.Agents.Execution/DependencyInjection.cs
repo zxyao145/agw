@@ -29,6 +29,7 @@ using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Agents.Execution.Summaries;
 using Agw.Agents.Execution.Turns;
+using Agw.Files.Abstracts;
 using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.Configuration;
@@ -102,6 +103,9 @@ public static class DependencyInjection
         services.AddScoped<IAgentflowRevisionUsageReader, AgentflowRevisionUsageReader>();
         services.AddSingleton<AgentflowCheckpointStore>();
         services.AddScoped<AgentflowCheckpointRestorePlanBuilder>();
+        services.AddSingleton<OllamaChatClientFactory>();
+        services.AddScoped<ISummaryChatClientFactory, SummaryChatClientFactory>();
+        services.AddScoped<IRepositoryCommitMessageGenerator, RepositoryCommitMessageGenerator>();
         if (!registrationOptions.AddRuntime && executionOptions.Provider != ExecutionProvider.Distributed)
             throw new AgwException(
                 ErrorCodes.DurableExecutionUnavailable,
@@ -130,7 +134,6 @@ public static class DependencyInjection
             services.AddScoped<AgentTurnExecutor>();
             services.AddScoped<ExternalProviderSessionBindings>();
             services.AddScoped<AgentRuntimeConfiguration>();
-            services.AddSingleton<OllamaChatClientFactory>();
             services.AddScoped(serviceProvider =>
                 ActivatorUtilities.CreateInstance<AgentRuntimeFactory>(serviceProvider)
             );
@@ -163,7 +166,6 @@ public static class DependencyInjection
         services.AddHostedService(provider => provider.GetRequiredService<BackgroundExecutionHost>());
         if (registrationOptions.AddRuntime)
         {
-            services.AddScoped<ISummaryChatClientFactory, SummaryChatClientFactory>();
             services.AddScoped<IAgentTurnSummaryService, AgentTurnSummaryService>();
             services.AddScoped<AgentflowPublishEventsModelGenerator>();
             if (registrationOptions.AddExecutionTransport)
