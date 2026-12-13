@@ -1,3 +1,4 @@
+import { Textarea } from "@agw/components";
 import {
   defineView,
   type ExtensionApi,
@@ -5,7 +6,7 @@ import {
 } from "@agw/extension-sdk";
 import { useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { readCommitMessageModel, writeCommitMessageModel } from "./commit-message-settings";
+import { readCommitMessageSettings, writeCommitMessageSettings } from "./commit-message-settings";
 import {
   Button,
   InlineAlert,
@@ -23,6 +24,7 @@ const NO_MODEL = "none";
 function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId: string }) {
   const [models, setModels] = useState<RepositoryCommitMessageModel[] | null>(null);
   const [modelProviderId, setModelProviderId] = useState("");
+  const [instructions, setInstructions] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -31,12 +33,15 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
     const controller = new AbortController();
     Promise.all([
       api.repositories.listCommitMessageModels(),
-      readCommitMessageModel(api, serverId, controller.signal),
+      readCommitMessageSettings(api, serverId, controller.signal),
     ]).then(
-      ([options, savedModel]) => {
+      ([options, settings]) => {
         if (controller.signal.aborted) return;
         setModels(options);
-        setModelProviderId(options.some(({ id }) => id === savedModel) ? savedModel : "");
+        setModelProviderId(
+          options.some(({ id }) => id === settings.modelProviderId) ? settings.modelProviderId : "",
+        );
+        setInstructions(settings.instructions);
       },
       (caught: unknown) => {
         if (!controller.signal.aborted) setError(errorMessage(caught));
@@ -47,12 +52,12 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!models?.length || saving) return;
+    if (models === null || saving) return;
     setSaving(true);
     setError("");
     setSaved(false);
     try {
-      await writeCommitMessageModel(api, serverId, modelProviderId);
+      await writeCommitMessageSettings(api, serverId, { modelProviderId, instructions });
       setSaved(true);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -94,7 +99,23 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
         {models?.length === 0 && (
           <p className="hint">Configure a model provider for this Server.</p>
         )}
-        <Button type="submit" variant="primary" disabled={!models?.length || saving}>
+        <label htmlFor="commit-message-instructions">Commit message instructions</label>
+        <Textarea
+          id="commit-message-instructions"
+          className="ui-input"
+          rows={4}
+          aria-describedby="commit-message-instructions-hint"
+          value={instructions}
+          disabled={models === null || saving}
+          onChange={(event) => {
+            setInstructions(event.currentTarget.value);
+            setSaved(false);
+          }}
+        />
+        <p id="commit-message-instructions-hint" className="hint">
+          Leave blank to use the default Git commit instructions.
+        </p>
+        <Button type="submit" variant="primary" disabled={models === null || saving}>
           {saving ? "Saving…" : "Save"}
         </Button>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}

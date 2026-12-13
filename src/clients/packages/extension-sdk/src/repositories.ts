@@ -277,7 +277,7 @@ export interface RepositoryWorkspaceApi {
   commitChanges(input: RepositoryInput & { branch: string; message: string }): Promise<void>;
   listCommitMessageModels(): Promise<RepositoryCommitMessageModel[]>;
   generateCommitMessage(
-    input: RepositoryInput & { branch: string; modelProviderId: string },
+    input: RepositoryInput & { branch: string; modelProviderId: string; instructions?: string },
   ): Promise<string>;
   blob(input: RepositoryInput & { ref: string; path: string }): Promise<RepositoryBlob>;
 }

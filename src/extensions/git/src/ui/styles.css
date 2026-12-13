@@ -1215,6 +1215,10 @@ nav {
   gap: 8px;
 }
 
+.git-extension-settings textarea {
+  resize: vertical;
+}
+
 .git-extension-settings form > button[type="submit"] {
   justify-self: start;
 }

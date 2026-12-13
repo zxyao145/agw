@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, mkdir, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
 import {
   type BrowserFixture,
@@ -1092,7 +1093,7 @@ test(
   },
 );
 
-test("GitSettings_CommitMessageModel_SavesAndReloadsWithoutAProject", async (t) => {
+test("GitSettings_CommitMessageSettings_RestoresLegacyModelAndPersistsInstructions", async (t) => {
   const { page, errors } = await openRepository(t, "settings");
   const { requestToken } = await readApiResult<{ requestToken: string }>(
     await page.request.get(`${host.origin}/api/auth/antiforgery`),
@@ -1115,7 +1116,7 @@ test("GitSettings_CommitMessageModel_SavesAndReloadsWithoutAProject", async (t) 
       data: { name: "qwen3:0.6b", maxContextWindowTokens: 8192, maxOutputTokens: 512 },
     }),
   );
-  await readApiResult(
+  const { id: modelProviderId } = await readApiResult<{ id: string }>(
     await page.request.post(`${host.origin}/api/model-providers`, {
       headers,
       data: {
@@ -1130,15 +1131,30 @@ test("GitSettings_CommitMessageModel_SavesAndReloadsWithoutAProject", async (t) 
     }),
   );
 
+  const storage = fileURLToPath(new URL(page.url()).searchParams.get("storageUri")!);
+  await writeFile(resolve(storage, "commit-message-model-local.txt"), modelProviderId);
   await page.reload();
   const model = page.getByRole("combobox", { name: "Generate commit message model" });
+  const selectedModel = model.filter({ hasText: "qwen3:0.6b · Local Ollama" });
+  const instructions = page.getByRole("textbox", { name: "Commit message instructions" });
   const save = page.getByRole("button", { name: "Save", exact: true });
-  await model.click();
-  await page.getByRole("option", { name: "qwen3:0.6b · Local Ollama" }).click();
+  const saved = page.getByRole("status").filter({ hasText: "Saved." });
+  const prompt = "Write the commit subject in Chinese.\nBegin with a verb.";
+  await selectedModel.waitFor();
+  assert.equal(await instructions.inputValue(), "");
+  await instructions.fill(prompt);
   await save.click();
-  await page.getByRole("status").filter({ hasText: "Saved." }).waitFor();
+  await saved.waitFor();
   await page.reload();
-  await model.filter({ hasText: "qwen3:0.6b · Local Ollama" }).waitFor();
+  await selectedModel.waitFor();
+  assert.equal(await instructions.inputValue(), prompt);
+
+  await instructions.fill("");
+  await save.click();
+  await saved.waitFor();
+  await page.reload();
+  await selectedModel.waitFor();
+  assert.equal(await instructions.inputValue(), "");
   assert.deepEqual(errors, []);
 });
 

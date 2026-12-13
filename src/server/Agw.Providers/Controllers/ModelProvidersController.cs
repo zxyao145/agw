@@ -1,3 +1,4 @@
+using Agw.Agents.Contracts.Execution;
 using Agw.Providers.Application;
 using Agw.Providers.Contracts.Manager;
 using Agw.Shared.Data.Entities.Providers;
@@ -64,6 +65,23 @@ public class ModelProvidersController : ControllerBase
     {
         var created = await _service.CreateAsync(request, cancellationToken);
         return ApiResult.Ok(created);
+    }
+
+    [HttpPost("generate-text")]
+    [ProducesApiResult(typeof(string))]
+    public async Task<IActionResult> GenerateTextAsync(
+        [FromBody] ModelTextGenerationRequest request,
+        [FromServices] IModelTextGenerator generator,
+        CancellationToken cancellationToken
+    )
+    {
+        var text = await generator.GenerateAsync(
+            request.ModelProviderId,
+            request.UserPrompt,
+            request.Instructions,
+            cancellationToken: cancellationToken
+        );
+        return ApiResult.Ok(text);
     }
 
     [HttpPut("{id:guid}")]

@@ -78,7 +78,7 @@ public sealed class RepositoryWorkspaceController : ControllerBase
     )
     {
         var diff = await _service.ReadStagedDiffAsync(request.ProjectId, request.Repository, request.Branch, ct);
-        return ApiResult.Ok(await generator.GenerateAsync(request.ModelProviderId, diff, ct));
+        return ApiResult.Ok(await generator.GenerateAsync(request.ModelProviderId, diff, request.Instructions, ct));
     }
 
     [HttpGet("blob")]

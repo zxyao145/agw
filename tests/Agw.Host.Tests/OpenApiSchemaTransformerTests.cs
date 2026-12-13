@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agw.Agents.Definitions.Controllers;
 using Agw.Host.OpenApi;
 using Agw.Notifications.Api.Dtos;
+using Agw.Providers.Controllers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -109,6 +110,18 @@ public sealed class OpenApiSchemaTransformerTests : IClassFixture<OpenApiDocumen
             ["description", "displayName", "enableSummary", "modelProviderId", "name", "systemPrompt"],
             required
         );
+    }
+
+    [Fact]
+    public void GenerateText_RequestSchema_RequiresModelAndPromptAndAllowsOmittingInstructions()
+    {
+        var endpoint = _fixture.Document.GetProperty("paths").GetProperty("/api/model-providers/generate-text");
+        Assert.True(endpoint.TryGetProperty("post", out _));
+
+        var request = _fixture.Schemas.GetProperty("ModelTextGenerationRequest");
+        var required = request.GetProperty("required").EnumerateArray().Select(item => item.GetString());
+        Assert.Equal(["modelProviderId", "userPrompt"], required.Order(StringComparer.Ordinal));
+        Assert.True(request.GetProperty("properties").TryGetProperty("instructions", out _));
     }
 
     [Fact]
@@ -227,7 +240,10 @@ public sealed class OpenApiDocumentFixture : IAsyncLifetime
         var cancellationToken = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddControllers().AddApplicationPart(typeof(AgentsController).Assembly);
+        builder
+            .Services.AddControllers()
+            .AddApplicationPart(typeof(AgentsController).Assembly)
+            .AddApplicationPart(typeof(ModelProvidersController).Assembly);
         builder.Services.AddEndpointsApiExplorer();
         builder.Services.AddOpenApi(options =>
         {

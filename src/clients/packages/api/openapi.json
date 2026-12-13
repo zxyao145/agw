@@ -10524,6 +10524,55 @@
         }
       }
     },
+    "/api/model-providers/generate-text": {
+      "post": {
+        "tags": [
+          "ModelProviders"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelTextGenerationRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelTextGenerationRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelTextGenerationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfstring"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfstring"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfstring"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/models": {
       "get": {
         "tags": [
@@ -21184,6 +21233,12 @@
           "modelProviderId": {
             "type": "string",
             "format": "uuid"
+          },
+          "instructions": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -22154,6 +22209,28 @@
           "rpsLimit": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "ModelTextGenerationRequest": {
+        "required": [
+          "modelProviderId",
+          "userPrompt"
+        ],
+        "type": "object",
+        "properties": {
+          "modelProviderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userPrompt": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

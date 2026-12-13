@@ -111,6 +111,8 @@ public sealed record GenerateCommitMessageRequest
     public required string Branch { get; init; }
 
     public required Guid ModelProviderId { get; init; }
+
+    public string? Instructions { get; init; }
 }
 
 public sealed record CheckoutBranchRequest

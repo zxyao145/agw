@@ -39,7 +39,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
-import { readCommitMessageModel } from "./commit-message-settings";
+import { readCommitMessageSettings } from "./commit-message-settings";
 import { repositoryFileTabOptions } from "./file-tab-options";
 import { confirmDeleteFeature } from "./dialogs";
 import { copyText } from "./git/copy";
@@ -690,7 +690,7 @@ function RepositorySidebar({
     setBusy(true);
     setGeneratingMessage(true);
     try {
-      const modelProviderId = await readCommitMessageModel(api, serverId);
+      const { modelProviderId, instructions } = await readCommitMessageSettings(api, serverId);
       if (!isCurrent() || !trigger.isConnected) return;
       if (!modelProviderId) {
         api.ui.notify({
@@ -704,6 +704,7 @@ function RepositorySidebar({
         repository: repo.name,
         branch,
         modelProviderId,
+        instructions,
       });
       if (isCurrent()) {
         setCommitMessage((draft) => (draft === commitMessage ? message : draft));

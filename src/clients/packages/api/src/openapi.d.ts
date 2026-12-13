@@ -8383,6 +8383,49 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/model-providers/generate-text": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["ModelTextGenerationRequest"];
+          "text/json": components["schemas"]["ModelTextGenerationRequest"];
+          "application/*+json": components["schemas"]["ModelTextGenerationRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfstring"];
+            "application/json": components["schemas"]["ApiResultOfstring"];
+            "text/json": components["schemas"]["ApiResultOfstring"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/models": {
     parameters: {
       query?: never;
@@ -11736,6 +11779,7 @@ export interface components {
       branch: string;
       /** Format: uuid */
       modelProviderId: string;
+      instructions?: null | string;
     };
     /** Format: binary */
     IFormFile: string;
@@ -12004,6 +12048,12 @@ export interface components {
       cacheWrite: number | string;
       /** Format: int32 */
       rpsLimit: number;
+    };
+    ModelTextGenerationRequest: {
+      /** Format: uuid */
+      modelProviderId: string;
+      userPrompt: string;
+      instructions?: null | string;
     };
     ModelUpdateRequest: {
       name: string;
