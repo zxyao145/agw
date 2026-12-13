@@ -908,7 +908,7 @@ function RepositorySidebar({
       removeActions.push({
         id: "delete-directory",
         label: "Delete Directory",
-        icon: "Trash2",
+        icon: "Trash",
         disabled: busy,
         destructive: true,
         run: () => void removeWorktree(repo.name, checkout),
@@ -917,7 +917,7 @@ function RepositorySidebar({
         removeActions.push({
           id: "delete-directory-and-branch",
           label: "Delete Directory & Branch",
-          icon: "Trash2",
+          icon: "Trash",
           disabled: busy,
           destructive: true,
           run: () => void deleteBranch(row),
@@ -931,7 +931,7 @@ function RepositorySidebar({
         {
           id: "delete-feature",
           label: "Delete feature…",
-          icon: "Trash2",
+          icon: "Trash",
           run: () => void deleteFeature(feature),
         },
       ];
@@ -1044,7 +1044,7 @@ function RepositorySidebar({
       actions.push({
         id: "delete-branch",
         label: "Delete",
-        icon: "Trash2",
+        icon: "Trash",
         destructive: true,
         disabled: busy,
         run: () => void deleteBranch(row),

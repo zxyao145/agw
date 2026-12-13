@@ -553,7 +553,7 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
     });
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-4 p-6">
+    <div className="@container w-full space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Extensions</h1>
         <div className="flex flex-wrap gap-2">
@@ -652,7 +652,7 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
         </p>
       ) : (
         <div
-          className="grid grid-cols-[repeat(auto-fill,minmax(400px,1fr))] gap-4"
+          className="grid grid-cols-2 gap-4 @min-[75rem]:grid-cols-3"
           data-testid="extension-gallery"
         >
           {extensions.map((extension) => (

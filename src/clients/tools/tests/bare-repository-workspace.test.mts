@@ -1496,6 +1496,7 @@ test("Sidebar_LocalBranch_UsesShortMenuLabelsAndDeletesAfterConfirmation", async
   await row.click({ button: "right" });
   for (const name of ["Merge into", "Rebase", "New branch"])
     await page.getByRole("menuitem", { name, exact: true }).waitFor();
+  assert.ok(await deleteBranch.locator("svg.lucide-trash:first-child").isVisible());
 
   const confirmation = Promise.withResolvers<void>();
   beforeRequest(({ method }) => {
@@ -1644,7 +1645,11 @@ test("Sidebar_LinkedWorktreeOutsideFeatureDirectory_OffersBothDeletionModes", as
   await page.reload();
   const worktree = page.getByRole("region", { name: "Worktrees" }).locator('[data-branch="A"]');
   await worktree.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Delete Directory & Branch", exact: true }).waitFor();
+  for (const name of ["Delete Directory", "Delete Directory & Branch"]) {
+    const action = page.getByRole("menuitem", { name, exact: true });
+    await action.waitFor();
+    assert.ok(await action.locator("svg.lucide-trash:first-child").isVisible());
+  }
   assert.equal(await page.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
   answerMessageBoxes(1);
   await page.getByRole("menuitem", { name: "Delete Directory", exact: true }).click();
