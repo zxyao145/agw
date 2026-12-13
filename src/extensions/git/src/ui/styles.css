@@ -1206,21 +1206,49 @@ nav {
 }
 
 .git-extension-settings {
+  max-width: none;
+  height: 100dvh;
   padding: 16px 20px;
 }
 
 .git-extension-settings form {
-  display: grid;
-  max-width: 420px;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
   gap: 8px;
 }
 
-.git-extension-settings textarea {
-  resize: vertical;
+.git-extension-settings label {
+  font-weight: 500;
 }
 
-.git-extension-settings form > button[type="submit"] {
-  justify-self: start;
+.git-extension-settings .ui-select-trigger > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-instructions-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 8px;
+}
+
+.git-extension-settings textarea {
+  min-height: 8lh;
+  flex: 1;
+  padding: 12px;
+  resize: none;
+  field-sizing: fixed;
+  line-height: 1.5;
+}
+
+.git-extension-settings .actions {
+  justify-content: flex-end;
+  margin-top: 4px;
 }
 
 main.sidebar {

@@ -1093,6 +1093,37 @@ test(
   },
 );
 
+test("GitSettings_DefaultInstructions_FillWideAndNarrowWindows", async (t) => {
+  const { page, errors } = await openRepository(t, "settings");
+  const instructions = page.getByRole("textbox", { name: "Commit message instructions" });
+  await page.getByRole("combobox", { name: "Generate commit message model" }).waitFor();
+  const prompt = await instructions.inputValue();
+  assert.ok(prompt.includes("Return only the commit message as plain text."));
+  assert.ok(prompt.includes("Markdown formatting, or code fences"));
+  assert.doesNotMatch(prompt, /git commit|```/iu);
+
+  await instructions.fill(prompt.repeat(5));
+  for (const viewport of [
+    { width: 1580, height: 886 },
+    { width: 320, height: 600 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const layout = await instructions.evaluate((element) => ({
+      width: element.clientWidth,
+      height: element.clientHeight,
+      scrolls: element.scrollHeight > element.clientHeight,
+      fits:
+        document.documentElement.scrollWidth <= innerWidth &&
+        document.documentElement.scrollHeight <= innerHeight,
+    }));
+    assert.ok(layout.width >= viewport.width - 48);
+    assert.ok(layout.height >= viewport.height - 300);
+    assert.ok(layout.scrolls);
+    assert.ok(layout.fits);
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("GitSettings_CommitMessageSettings_RestoresLegacyModelAndPersistsInstructions", async (t) => {
   const { page, errors } = await openRepository(t, "settings");
   const { requestToken } = await readApiResult<{ requestToken: string }>(
@@ -1137,11 +1168,14 @@ test("GitSettings_CommitMessageSettings_RestoresLegacyModelAndPersistsInstructio
   const model = page.getByRole("combobox", { name: "Generate commit message model" });
   const selectedModel = model.filter({ hasText: "qwen3:0.6b · Local Ollama" });
   const instructions = page.getByRole("textbox", { name: "Commit message instructions" });
+  const restore = page.getByRole("button", { name: "Restore default" });
   const save = page.getByRole("button", { name: "Save", exact: true });
   const saved = page.getByRole("status").filter({ hasText: "Saved." });
   const prompt = "Write the commit subject in Chinese.\nBegin with a verb.";
   await selectedModel.waitFor();
-  assert.equal(await instructions.inputValue(), "");
+  const defaultPrompt = await instructions.inputValue();
+  assert.ok(defaultPrompt.includes("Follow the Conventional Commits specification."));
+  assert.ok(await restore.isDisabled());
   await instructions.fill(prompt);
   await save.click();
   await saved.waitFor();
@@ -1149,12 +1183,21 @@ test("GitSettings_CommitMessageSettings_RestoresLegacyModelAndPersistsInstructio
   await selectedModel.waitFor();
   assert.equal(await instructions.inputValue(), prompt);
 
-  await instructions.fill("");
+  await restore.click();
+  assert.equal(await instructions.inputValue(), defaultPrompt);
   await save.click();
   await saved.waitFor();
   await page.reload();
   await selectedModel.waitFor();
-  assert.equal(await instructions.inputValue(), "");
+  assert.equal(await instructions.inputValue(), defaultPrompt);
+
+  await instructions.fill("");
+  await save.click();
+  await saved.waitFor();
+  assert.equal(await instructions.inputValue(), defaultPrompt);
+  await page.reload();
+  await selectedModel.waitFor();
+  assert.equal(await instructions.inputValue(), defaultPrompt);
   assert.deepEqual(errors, []);
 });
 

@@ -1,7 +1,13 @@
 import type { ExtensionApi } from "@agw/extension-sdk";
 import { z } from "zod";
+import defaultInstructions from "./default-commit-instructions.txt?raw";
 
-const settingsSchema = z.object({ modelProviderId: z.string(), instructions: z.string() });
+export const DEFAULT_COMMIT_INSTRUCTIONS = defaultInstructions.trim().replaceAll("\r\n", "\n");
+
+const settingsSchema = z.object({
+  modelProviderId: z.string(),
+  instructions: z.string().default(""),
+});
 type CommitMessageSettings = z.infer<typeof settingsSchema>;
 
 function storageFileUri(api: ExtensionApi, fileName: string): string {
@@ -20,14 +26,16 @@ export async function readCommitMessageSettings(
 ): Promise<CommitMessageSettings> {
   const uri = settingsUri(api, serverId);
   if (await api.fs.exists(uri)) {
-    return settingsSchema.parse(JSON.parse(await api.fs.readTextFile(uri, { signal })));
+    const settings = settingsSchema.parse(JSON.parse(await api.fs.readTextFile(uri, { signal })));
+    if (!settings.instructions.trim()) settings.instructions = DEFAULT_COMMIT_INSTRUCTIONS;
+    return settings;
   }
 
   const legacyUri = storageFileUri(api, `commit-message-model-${encodeURIComponent(serverId)}.txt`);
   const modelProviderId = (await api.fs.exists(legacyUri))
     ? (await api.fs.readTextFile(legacyUri, { signal })).trim()
     : "";
-  return { modelProviderId, instructions: "" };
+  return { modelProviderId, instructions: DEFAULT_COMMIT_INSTRUCTIONS };
 }
 
 export function writeCommitMessageSettings(
@@ -35,5 +43,10 @@ export function writeCommitMessageSettings(
   serverId: string,
   settings: CommitMessageSettings,
 ): Promise<void> {
-  return api.fs.writeFile(settingsUri(api, serverId), JSON.stringify(settings, null, 2));
+  const instructions =
+    settings.instructions === DEFAULT_COMMIT_INSTRUCTIONS ? "" : settings.instructions;
+  return api.fs.writeFile(
+    settingsUri(api, serverId),
+    JSON.stringify({ ...settings, instructions }, null, 2),
+  );
 }

@@ -4,9 +4,14 @@ import {
   type ExtensionApi,
   type RepositoryCommitMessageModel,
 } from "@agw/extension-sdk";
+import { RotateCcw } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { readCommitMessageSettings, writeCommitMessageSettings } from "./commit-message-settings";
+import {
+  DEFAULT_COMMIT_INSTRUCTIONS,
+  readCommitMessageSettings,
+  writeCommitMessageSettings,
+} from "./commit-message-settings";
 import {
   Button,
   InlineAlert,
@@ -28,6 +33,7 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const disabled = models === null || saving;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -50,14 +56,21 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
     return () => controller.abort();
   }, [api, serverId]);
 
+  function updateInstructions(value: string) {
+    setInstructions(value);
+    setSaved(false);
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (models === null || saving) return;
+    if (disabled) return;
     setSaving(true);
     setError("");
     setSaved(false);
     try {
-      await writeCommitMessageSettings(api, serverId, { modelProviderId, instructions });
+      const prompt = instructions.trim() ? instructions : DEFAULT_COMMIT_INSTRUCTIONS;
+      await writeCommitMessageSettings(api, serverId, { modelProviderId, instructions: prompt });
+      setInstructions(prompt);
       setSaved(true);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -99,27 +112,37 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
         {models?.length === 0 && (
           <p className="hint">Configure a model provider for this Server.</p>
         )}
-        <label htmlFor="commit-message-instructions">Commit message instructions</label>
+        <div className="git-instructions-heading">
+          <label htmlFor="commit-message-instructions">Commit message instructions</label>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled || instructions === DEFAULT_COMMIT_INSTRUCTIONS}
+            onClick={() => updateInstructions(DEFAULT_COMMIT_INSTRUCTIONS)}
+          >
+            <RotateCcw size={14} aria-hidden />
+            Restore default
+          </Button>
+        </div>
         <Textarea
           id="commit-message-instructions"
-          className="ui-input"
-          rows={4}
-          aria-describedby="commit-message-instructions-hint"
+          className="ui-input ui-monospace"
+          spellCheck={false}
           value={instructions}
-          disabled={models === null || saving}
-          onChange={(event) => {
-            setInstructions(event.currentTarget.value);
-            setSaved(false);
-          }}
+          disabled={disabled}
+          onChange={(event) => updateInstructions(event.currentTarget.value)}
         />
-        <p id="commit-message-instructions-hint" className="hint">
-          Leave blank to use the default Git commit instructions.
-        </p>
-        <Button type="submit" variant="primary" disabled={models === null || saving}>
-          {saving ? "Saving…" : "Save"}
-        </Button>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        {saved && <p role="status">Saved.</p>}
+        <div className="actions">
+          {saved && (
+            <span role="status" className="notice">
+              Saved.
+            </span>
+          )}
+          <Button type="submit" variant="primary" disabled={disabled}>
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </div>
       </form>
     </main>
   );

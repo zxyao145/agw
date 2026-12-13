@@ -3,6 +3,10 @@
     <NoWarn>$(NoWarn);MAAI001</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource
+      Include="../../extensions/git/src/default-commit-instructions.txt"
+      LogicalName="Agw.Agents.Execution.Summaries.default-commit-instructions.txt"
+    />
     <Content
       Include="Agents/ExternalAgents/Pi/agw-model-provider.mjs"
       Link="external-agents/pi/agw-model-provider.mjs"
