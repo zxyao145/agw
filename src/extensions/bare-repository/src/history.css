@@ -348,6 +348,23 @@
 .history-full-hash .ui-icon-button {
   flex: none;
 }
+.history-detail-header[data-collapsed] .history-detail-identity {
+  align-items: center;
+  flex-wrap: nowrap;
+  column-gap: 8px;
+}
+.history-detail-header[data-collapsed] .history-detail-authors > div {
+  flex-wrap: nowrap;
+}
+.history-detail-header[data-collapsed] .history-full-hash {
+  max-width: 50%;
+}
+.history-detail-header[data-collapsed]
+  :is(.history-detail-authors strong, .history-detail-authors time, .history-full-hash code) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .history-parents {
   flex-wrap: wrap;
   margin-top: 4px;

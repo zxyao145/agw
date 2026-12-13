@@ -347,6 +347,8 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
   const header = details.locator(".history-detail-header");
   const paragraph = header.locator(".history-detail-message");
   const showMore = header.getByRole("button", { name: "Show more" });
+  const collapse = header.getByRole("button", { name: "Collapse commit details" });
+  const expand = header.getByRole("button", { name: "Expand commit details" });
   await showMore.waitFor();
   const identity = header.locator(".history-detail-identity");
   const hash = header.locator(".history-full-hash code");
@@ -412,6 +414,33 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
       }, width === 340),
       true,
     );
+
+    await collapse.press("Space");
+    assert.equal(await expand.getAttribute("aria-expanded"), "false");
+    assert.equal(await paragraph.isVisible(), false);
+    assert.equal(await identity.getByText("Committer", { exact: true }).isVisible(), false);
+    assert.equal(await header.getByText("long-message", { exact: true }).isVisible(), false);
+    assert.equal(await details.getByRole("tab", { name: "Changes" }).isVisible(), true);
+    assert.equal(
+      await header.evaluate((element) => {
+        const author = element.querySelector(".history-detail-authors > div")!;
+        const hash = element.querySelector(".history-full-hash")!;
+        const authorRect = author.getBoundingClientRect();
+        const hashRect = hash.getBoundingClientRect();
+        const authorCenter = authorRect.top + authorRect.height / 2;
+        const hashCenter = hashRect.top + hashRect.height / 2;
+        return (
+          Math.abs(authorCenter - hashCenter) < 1 &&
+          author.scrollWidth === author.clientWidth &&
+          hash.scrollWidth === hash.clientWidth &&
+          element.scrollWidth === element.clientWidth
+        );
+      }),
+      true,
+    );
+    await expand.press("Space");
+    assert.equal(await collapse.getAttribute("aria-expanded"), "true");
+    assert.equal(await paragraph.isVisible(), true);
   }
   assert.notEqual(messageColors[0], messageColors[1]);
   await showMore.press("Enter");
@@ -421,8 +450,13 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
     if (method === "repositories.commit" && input.commit === merge) return pending.promise;
   });
   try {
+    await collapse.click();
     await selectCommit(merge);
+    assert.equal(await expand.getAttribute("aria-expanded"), "false");
     assert.equal(await hash.textContent(), merge);
+    await header.getByRole("button", { name: "Copy commit hash" }).press("Enter");
+    await page.waitForFunction(async (id) => (await navigator.clipboard.readText()) === id, merge);
+    await expand.press("Enter");
     assert.equal(await paragraph.textContent(), "Merge topic");
     assert.equal(await header.locator(".history-parents").count(), 0);
     assert.equal(await details.getByText("Loading commit…").isVisible(), true);
@@ -431,6 +465,9 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
   }
   await header.getByRole("button", { name: newer.slice(0, 7) }).waitFor();
   assert.equal(await header.locator(".history-parents button").count(), 2);
+  await collapse.click();
+  assert.equal(await header.getByText("Parents", { exact: true }).isVisible(), false);
+  await expand.press("Enter");
   await header.getByRole("button", { name: longCommit.slice(0, 7) }).click();
   await showMore.waitFor();
   assert.equal(await showMore.getAttribute("aria-expanded"), "false");
