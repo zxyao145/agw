@@ -240,7 +240,7 @@ defineView({
 仓库 `src/extensions/` 提供了可直接参考的完整实现：
 
 - 组合扩展：`src/extensions/taskpilot`、`src/extensions/feishu`
-- Desktop 文件查看器与视图：`src/extensions/markdown`、`src/extensions/excalidraw`、`src/extensions/image-viewer`、`src/extensions/bare-repository`
+- Desktop 文件查看器与视图：`src/extensions/markdown`、`src/extensions/excalidraw`、`src/extensions/image-viewer`、`src/extensions/git`
 - 主题扩展：`src/extensions/soft-theme`、`src/extensions/warm-minimalism-theme`
 
 构建仓库内扩展（在 `src` 目录执行）：

@@ -11,25 +11,22 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { WorkspaceActionMenu } from "../../../desktop/renderer/src/runtime/components/workspace/workspace-action-menu";
-import { CloneDialog, FeatureDialog } from "../../../../extensions/bare-repository/src/dialogs";
+import { CloneDialog, FeatureDialog } from "../../../../extensions/git/src/dialogs";
 import {
   CherryPickDialog,
   MergeDialog,
   NewBranchDialog,
   UpdateRemoteDialog,
-} from "../../../../extensions/bare-repository/src/operation-dialogs";
-import { ProjectWorkspace } from "../../../../extensions/bare-repository/src/project-workspace";
-import { writeProxyUrl } from "../../../../extensions/bare-repository/src/proxy-settings";
-import {
-  openCompare,
-  openHistory,
-} from "../../../../extensions/bare-repository/src/repository-views";
+} from "../../../../extensions/git/src/operation-dialogs";
+import { ProjectWorkspace } from "../../../../extensions/git/src/project-workspace";
+import { writeProxyUrl } from "../../../../extensions/git/src/proxy-settings";
+import { openCompare, openHistory } from "../../../../extensions/git/src/repository-views";
 import {
   GitDialogContent,
   type GitDialogRequest,
   type GitDialogResult,
-} from "../../../../extensions/bare-repository/src/workspace-dialog";
-import "../../../../extensions/bare-repository/src/ui/styles.css";
+} from "../../../../extensions/git/src/workspace-dialog";
+import "../../../../extensions/git/src/ui/styles.css";
 import "./workspace-menu.css";
 
 const search = new URLSearchParams(location.search);
@@ -190,10 +187,9 @@ async function startRepositoryView() {
     endpoint.emit("welcome", repositoryWelcome());
   };
   window.addEventListener("message", transferPort);
-  if (view === "history") await import("../../../../extensions/bare-repository/src/history-view");
-  else if (view === "compare")
-    await import("../../../../extensions/bare-repository/src/compare-view");
-  else await import("../../../../extensions/bare-repository/src/sidebar");
+  if (view === "history") await import("../../../../extensions/git/src/history-view");
+  else if (view === "compare") await import("../../../../extensions/git/src/compare-view");
+  else await import("../../../../extensions/git/src/sidebar");
   const api = await connect();
   if (view === "history") await openHistory(api, { repository, ref: "A" });
   if (view === "compare") await openCompare(api, { repository, left: "A", right: "B" });

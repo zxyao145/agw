@@ -534,7 +534,7 @@ test("upgrading the bundled Git name preserves prior extension states by manifes
   const scratch = await createScratchDirectory("settings-bundled-git-upgrade");
   try {
     const manifest = fileURLToPath(
-      new URL("../../../../../extensions/bare-repository/manifest.json", import.meta.url),
+      new URL("../../../../../extensions/git/manifest.json", import.meta.url),
     );
     const bundled = evaluateExtensionManifest(
       JSON.parse(await readFile(manifest, "utf8")),
