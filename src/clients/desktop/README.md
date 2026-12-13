@@ -120,6 +120,14 @@ Tray icons are raster files because Electron's `nativeImage` decodes only PNG, J
 
 For a Desktop-only check, use `pnpm exec turbo run <task> --filter=@agw/desktop`.
 
+Run Desktop browser tests in the local UTM macOS VM. From the repository root, build the Debug Standalone Host, then run the browser suite from `src`.
+
+```bash
+dotnet build src/server/Agw.Standalone.Host
+cd src
+pnpm --filter @agw/desktop test:browser
+```
+
 Shared business UI is not duplicated in Desktop. Web and Desktop each own a thin route shell and independently compose domain packages under `../packages/`.
 
 ## Packages
