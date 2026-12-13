@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ChatConversationSidebar,
   ChatFilesSidebar,
   type ChatConversationSidebarProps,
   type ChatFilesSidebarProps,
@@ -12,6 +11,7 @@ import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-s
 import { BUILT_IN_VIEWS, sidebarInstanceKey } from "../../extensions/workspace-ids";
 import type { ViewOpenRequest } from "../../extensions/workspace-layout-store";
 import type { WorkspaceView } from "../../extensions/workspace-registry";
+import { DesktopConversationSidebar } from "./desktop-conversation-sidebar";
 import { ExtensionView } from "./extension-view";
 
 export type LeftSidebarProps = {
@@ -30,7 +30,7 @@ export function LeftSidebar(props: LeftSidebarProps) {
   return (
     <aside className="agw-left-sidebar" aria-label={view.title} data-view-id={view.id}>
       {view.id === BUILT_IN_VIEWS.conversations ? (
-        <ChatConversationSidebar {...props.conversation} />
+        <DesktopConversationSidebar {...props.conversation} />
       ) : view.id === BUILT_IN_VIEWS.files ? (
         <ChatFilesSidebar {...props.files} />
       ) : (
