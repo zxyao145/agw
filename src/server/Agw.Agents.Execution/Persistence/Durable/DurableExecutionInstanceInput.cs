@@ -13,6 +13,8 @@ internal sealed record DurableExecutionInstanceInput(
 {
     public long HistoryBoundary { get; init; } = -1;
 
+    public IReadOnlyList<TurnHistoryBoundary> RestoredHistory { get; init; } = [];
+
     public static DurableExecutionInstanceInput Create(
         IReadOnlyList<ChatMessage> messages,
         AgentRunOptions? hostOptions
@@ -67,5 +69,7 @@ internal sealed record DurableExecutionInstanceInput(
             }
         );
 }
+
+internal sealed record TurnHistoryBoundary(Guid TurnId, long ThroughSequence);
 
 internal sealed record HostToolDeclaration(string Name, string Description, JsonElement Schema);

@@ -82,12 +82,7 @@ public partial class AgentflowTurnExecutorTests
             occurrence = Assert.Single(runtime.CheckpointOccurrenceIds);
             Assert.True(runtime.TryGetCheckpoint(occurrence, out var checkpoint));
             Assert.NotNull(checkpoint);
-            Assert.Equal(
-                enableSummary
-                    ? ["input", "done", "result", "agentflow-checkpoint"]
-                    : new[] { "input", "done", "agentflow-checkpoint" },
-                ConversationShapes(messages)
-            );
+            Assert.Equal(["input", "done", "result", "agentflow-checkpoint"], ConversationShapes(messages));
             Assert.Equal("input", Assert.Single(Assert.Single(model.Requests).Messages).Text);
         }
         await using (var scope = database.Services.CreateAsyncScope())
@@ -137,10 +132,7 @@ public partial class AgentflowTurnExecutorTests
                 )
             );
 
-            Assert.Equal(
-                enableSummary ? ["result", "done", "result"] : new[] { "done", "done" },
-                ConversationShapes(resumed)
-            );
+            Assert.Equal(["result", "done", "result"], ConversationShapes(resumed));
             Assert.Empty(resumedRuntime.CheckpointOccurrenceIds);
         }
         Assert.Equal(2, model.Requests.Count);
@@ -220,12 +212,7 @@ public partial class AgentflowTurnExecutorTests
             waiting.Status == DurableExecutionSegmentStatus.WaitingForHuman,
             $"Expected WaitingForHuman but received {waiting.Status}. Error: {waiting.ErrorCode} {waiting.ErrorMessage}"
         );
-        Assert.Equal(
-            enableSummary
-                ? ["input", "done", "result", "agentflow-checkpoint"]
-                : new[] { "input", "done", "agentflow-checkpoint" },
-            ConversationShapes(sink.Messages)
-        );
+        Assert.Equal(["input", "done", "result", "agentflow-checkpoint"], ConversationShapes(sink.Messages));
         Assert.Equal("input", Assert.Single(Assert.Single(model.Requests).Messages).Text);
         var request = Assert.IsType<WorkflowGateInteraction>(Assert.Single(waiting.PendingInteractions));
         Assert.Equal(enableSummary ? "summary" : "done", request.InputPreview);
@@ -262,9 +249,7 @@ public partial class AgentflowTurnExecutorTests
         );
         Assert.NotEqual(previousRunId, afterResume[1].AdditionalProperties![AgentflowTodoMessages.RunIdKey]);
         Assert.Equal(
-            enableSummary
-                ? ["input", "done", "result", "agentflow-checkpoint", "result", "done", "result"]
-                : new[] { "input", "done", "agentflow-checkpoint", "done", "done" },
+            ["input", "done", "result", "agentflow-checkpoint", "result", "done", "result"],
             ConversationShapes(sink.Messages)
         );
         Assert.Equal(2, model.Requests.Count);

@@ -1125,7 +1125,12 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     var output = ResultOnlyMessageSink.Wrap(sink, binding.InstanceResultOnly);
                     if (binding.Steers != null)
                         scope.BindSteers(binding.Steers);
-                    scope.BindInteractions(binding.Handler, binding.Channel, binding.Requests);
+                    scope.BindInteractions(
+                        binding.Handler,
+                        binding.Channel,
+                        binding.Requests,
+                        binding.InstanceResultOnly
+                    );
                     await foreach (
                         var message in agentTurns
                             .RunAsync(scope, runtime, CreateTurnInput(manifest, input), token)

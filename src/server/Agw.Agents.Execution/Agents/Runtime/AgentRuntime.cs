@@ -41,13 +41,6 @@ public sealed class AgentRuntime : IAsyncDisposable
     internal IAgentTurnSummaryService? SummaryService { get; }
     internal IConversationHistoryWriter? ConversationHistoryWriter { get; }
 
-    /// <summary>
-    /// 本轮结束时是否会产生 result 消息，决定 ResultOnly 能否生效。
-    /// Whether the turn produces a result message, which decides if ResultOnly can take effect.
-    /// </summary>
-    internal bool EmitsTurnResult =>
-        AgentType == AgentType.External || (AgentType == AgentType.System && EnableSummary);
-
     internal string? ConfigurationVersion { get; init; }
 
     /// <summary>

@@ -11,13 +11,15 @@ internal sealed class A2ARemoteTurn
     private readonly Dictionary<string, ArtifactProgress> _artifacts = new(StringComparer.Ordinal);
     private readonly List<(string MessageId, string Text)> _artifactText = [];
     private readonly HashSet<string> _statusMessages = new(StringComparer.Ordinal);
+    private readonly bool _declineUserReply;
     private string? _terminalText;
     private object? _terminalEvent;
     private string? _lastAssistantMessageId;
 
-    public A2ARemoteTurn(A2ARemoteAgentSession session)
+    public A2ARemoteTurn(A2ARemoteAgentSession session, bool declineUserReply = false)
     {
         Session = session;
+        _declineUserReply = declineUserReply;
     }
 
     public A2ARemoteAgentSession Session { get; }
@@ -148,6 +150,9 @@ internal sealed class A2ARemoteTurn
                         RawRepresentation = raw,
                     };
                 }
+                break;
+            case TaskState.InputRequired when _declineUserReply:
+                Complete(null, raw);
                 break;
             case TaskState.Completed:
             case var state when IsAwaitingInput(state):

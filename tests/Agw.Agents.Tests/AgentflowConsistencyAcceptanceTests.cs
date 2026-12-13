@@ -5,6 +5,7 @@ using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.ValueObjects;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
+using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes.Durable;
 using Agw.Agents.Tests.A2A;
 using Agw.Agents.Tests.Acp;
@@ -207,24 +208,29 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
     }
 
     [Theory]
-    [InlineData("standalone", null)]
-    [InlineData("node", "agent")]
-    [InlineData("concurrent", "block.member")]
-    [InlineData("nested", "nested/agent")]
+    [InlineData("standalone", null, false)]
+    [InlineData("node", "agent", false)]
+    [InlineData("concurrent", "block.member", false)]
+    [InlineData("nested", "nested/agent", false)]
+    [InlineData("standalone", null, true)]
+    [InlineData("node", "agent", true)]
     public async Task RunTurn_SystemAgentAsksTwoQuestionsAtEveryPosition_ContinuesAfterBothAnswers(
         string position,
-        string? nodePath
+        string? nodePath,
+        bool distributed
     )
     {
+        var postgres = distributed ? DurableTestConnections.PostgresConnectionString : null;
+        Assert.SkipWhen(distributed && postgres is null, "Requires the isolated PostgreSQL test database.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
         using var user = ExternalAgentHarness.EnterUser();
         await using var endpoint = await StartAsync(ScriptedAgentHandler.Echo());
-        await using var harness = await ExternalAgentHarness.CreateAsync(endpoint);
+        await using var harness = await ExternalAgentHarness.CreateAsync(endpoint, postgres: postgres);
         var requests = new ConcurrentQueue<JsonElement>();
         await using var model = await StartQuestionModelAsync(requests, token);
-        var agentId = await CreateQuestionAgentAsync(harness, model.Urls.Single(), token);
+        var agentId = await CreateQuestionAgentAsync(harness, model.Urls.Single(), token, enableSummary: true);
         var targetId = nodePath is null ? agentId : await CreateFlowAsync(harness.Services, agentId, position, token);
         var runtimeType = nodePath is null ? AgentRuntimeType.Agent : AgentRuntimeType.Agentflow;
         var turnId = await harness.StartTurnAsync("ask both questions", agentId: targetId, runtimeType: runtimeType);
@@ -232,8 +238,7 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
         UserInputInteraction[] pending;
         while (
             (
-                pending = harness
-                    .ReadMessages(turnId)
+                pending = (await ReadMessagesAsync())
                     .Where(AgwMessageClassifier.IsInteractionRequest)
                     .Select(InteractionTestData.Read)
                     .OfType<UserInputInteraction>()
@@ -251,9 +256,19 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
         await AnswerAsync(pending.Single(request => request.Source.CallId == "question-color"), "Color?", "Blue");
         Assert.Single(requests);
         await AnswerAsync(pending.Single(request => request.Source.CallId == "question-shape"), "Shape?", "Square");
-        await harness.WaitIdleAsync();
+        if (distributed)
+        {
+            var leases = harness.Services.GetRequiredService<IDurableExecutionLeases>();
+            var lease = await leases.TryClaimAsync(turnId, "question-summary", TimeSpan.FromSeconds(30), token);
+            Assert.NotNull(lease);
+            await harness
+                .Services.GetRequiredService<DurableExecutionCoordinator>()
+                .RunLeasedSegmentAsync(lease, token);
+        }
+        else
+            await harness.WaitIdleAsync();
         Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(turnId)).Status);
-        var final = Assert.Single(requests.Skip(1));
+        var final = requests.ElementAt(1);
         var toolResults = final
             .GetProperty("messages")
             .EnumerateArray()
@@ -262,21 +277,92 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
         Assert.Equal(2, toolResults.Length);
         Assert.Contains(toolResults, message => message.GetRawText().Contains("Blue", StringComparison.Ordinal));
         Assert.Contains(toolResults, message => message.GetRawText().Contains("Square", StringComparison.Ordinal));
-        Assert.Contains(harness.ReadMessages(turnId), message => HasText(message, "Both answers received."));
+        var summaryRequest = Assert.Single(requests.Skip(2));
+        var content = summaryRequest.GetProperty("messages")[1].GetProperty("content");
+        var transcript =
+            content.ValueKind == JsonValueKind.String
+                ? content.GetString()!
+                : content[0].GetProperty("text").GetString()!;
+        Assert.Contains("ask both questions", transcript);
+        Assert.Equal(2, transcript.Split("Tool result ask_user_question (question-color):").Length);
+        Assert.Equal(2, transcript.Split("Tool result ask_user_question (question-shape):").Length);
+        Assert.Contains("\"answer\":\"Blue\"", transcript);
+        Assert.Contains("\"answer\":\"Square\"", transcript);
+        Assert.Contains("Both answers received.", transcript);
+        var messages = await ReadMessagesAsync();
+        Assert.Contains(messages, message => HasText(message, "Both answers received."));
+        Assert.Contains(messages, message => IsResult(message) && HasText(message, "Summary of both answers."));
 
-        async Task AnswerAsync(UserInputInteraction request, string question, string answer) =>
-            Assert.True(
-                await harness.SubmitResponseAsync(
-                    new UserInputResponse
-                    {
-                        InteractionId = request.InteractionId,
-                        Cancelled = false,
-                        ResponseData = JsonSerializer.SerializeToElement(
-                            new { answers = new Dictionary<string, string> { [question] = answer } }
-                        ),
-                    }
+        async Task<IReadOnlyList<AgwMessage>> ReadMessagesAsync() =>
+            distributed ? await harness.ReadDurableMessagesAsync(turnId) : harness.ReadMessages(turnId);
+
+        async Task AnswerAsync(UserInputInteraction request, string question, string answer)
+        {
+            var response = new UserInputResponse
+            {
+                InteractionId = request.InteractionId,
+                Cancelled = false,
+                ResponseData = JsonSerializer.SerializeToElement(
+                    new { answers = new Dictionary<string, string> { [question] = answer } }
+                ),
+            };
+            if (distributed)
+                await harness
+                    .Services.GetRequiredService<DurableExecutionCoordinator>()
+                    .SubmitHumanResponseAsync(new(turnId, response), ExternalAgentHarness.UserId, token);
+            else
+                Assert.True(await harness.SubmitResponseAsync(response));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunTurn_ResultOnly_DeclinesQuestionsAndStreamsCopiedResult(bool asNode)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        var token = timeout.Token;
+        using var user = ExternalAgentHarness.EnterUser();
+        await using var endpoint = await StartAsync(ScriptedAgentHandler.Echo());
+        await using var harness = await ExternalAgentHarness.CreateAsync(endpoint);
+        var requests = new ConcurrentQueue<JsonElement>();
+        await using var model = await StartQuestionModelAsync(requests, token);
+        var agentId = await CreateQuestionAgentAsync(harness, model.Urls.Single(), token);
+        var targetId = asNode ? await CreateFlowAsync(harness.Services, agentId, "node", token) : agentId;
+        var turnId = await harness.StartTurnAsync(
+            "ask both questions",
+            agentId: targetId,
+            runtimeType: asNode ? AgentRuntimeType.Agentflow : AgentRuntimeType.Agent,
+            resultOnly: true
+        );
+        await harness.WaitIdleAsync().WaitAsync(token);
+
+        Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(turnId)).Status);
+        var output = harness.ReadMessages(turnId);
+        Assert.DoesNotContain(output, AgwMessageClassifier.IsInteractionRequest);
+        Assert.All(output, message => Assert.True(ResultOnlyMessageSink.ShouldWrite(message)));
+        var result = Assert.Single(output, AgwMessageClassifier.IsResult);
+        var sourceId = Guid.Parse(
+            result.AdditionalProperties![AgwMessageClassifier.ResultSourceMessageIdKey]!.ToString()!
+        );
+        var history = await harness.ReadHistoryAsync();
+        var source = Assert.Single(history, row => row.Id == sourceId);
+        Assert.Equal(turnId, source.TurnId);
+        var continuation = Assert.Single(requests.Skip(1));
+        Assert.Equal(
+            2,
+            continuation
+                .GetProperty("messages")
+                .EnumerateArray()
+                .Count(message =>
+                    message.GetProperty("role").GetString() == "tool"
+                    && message
+                        .GetProperty("content")
+                        .ToString()
+                        .Contains("cancelled", StringComparison.OrdinalIgnoreCase)
                 )
-            );
+        );
     }
 
     [Theory]
@@ -451,9 +537,14 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RunTurn_NestedGateAndCheckpoint_ContinuesWithTheChoiceAndPersistsMarkerPath(bool distributed)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task RunTurn_NestedGateAndCheckpoint_ContinuesWithTheChoiceAndPersistsMarkerPath(
+        bool distributed,
+        bool resultOnly
+    )
     {
         var postgres = distributed ? DurableTestConnections.PostgresConnectionString : null;
         Assert.SkipWhen(distributed && postgres is null, "Requires the isolated PostgreSQL test database.");
@@ -522,7 +613,8 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
         var turnId = await harness.StartTurnAsync(
             "nested approval fixture",
             agentId: parent,
-            runtimeType: AgentRuntimeType.Agentflow
+            runtimeType: AgentRuntimeType.Agentflow,
+            resultOnly: resultOnly
         );
         var gate = distributed
             ? Assert.Single(
@@ -637,6 +729,245 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
         using var user = ExternalAgentHarness.EnterUser();
         await using var server = await StartAsync(A2ARemoteAgentTurnRecoveryTests.InputRequiredHandler());
         await using var harness = await ExternalAgentHarness.CreateAsync(server);
+        var flowId = await CreateCheckpointQuestionFlowAsync(harness, harness.AgentId, token);
+        var turnId = await harness.StartTurnAsync("ask", agentId: flowId, runtimeType: AgentRuntimeType.Agentflow);
+        var original = await WaitForInteractionAsync<UserInputInteraction>(harness, turnId, token);
+        var gate = await WaitForInteractionAsync<WorkflowGateInteraction>(harness, turnId, token);
+        Assert.True(
+            await harness.SubmitResponseAsync(
+                new WorkflowGateDecision
+                {
+                    InteractionId = gate.InteractionId,
+                    Approved = true,
+                    ChoiceId = "save",
+                }
+            )
+        );
+
+        Guid? checkpoint;
+        while (
+            !(
+                checkpoint = await harness.QueryAsync(db =>
+                    db.AgentflowCheckpoints.Where(item => item.SourceTurnId == turnId)
+                        .Select(item => (Guid?)item.Id)
+                        .SingleOrDefaultAsync(token)
+                )
+            ).HasValue
+        )
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(25), token);
+        }
+        harness.Interrupt();
+        await harness.WaitIdleAsync();
+        Assert.Equal(ProjectConversationTurnStatus.Interrupted, (await harness.ReadTurnAsync(turnId)).Status);
+        var abandonedTask = Assert.Single(server.CanceledTaskIds);
+
+        var snapshot = await harness
+            .Services.GetRequiredService<AgentflowCheckpointStore>()
+            .PrepareInProcessResumeAsync(
+                checkpoint.Value,
+                harness.ProjectId,
+                ExternalAgentHarness.ContextId,
+                flowId,
+                ExternalAgentHarness.UserId,
+                token
+            );
+        var saved = Assert.Single(snapshot.Checkpoint.RecoveryPoints);
+        Assert.Equal(original.Source.ExecutionId, saved.ExecutionId);
+        var resumedId = await harness.StartTurnAsync(
+            string.Empty,
+            agentId: flowId,
+            runtimeType: AgentRuntimeType.Agentflow,
+            resumeCheckpoint: snapshot
+        );
+        var resumed = await WaitForInteractionAsync<UserInputInteraction>(harness, resumedId, token);
+        Assert.Equal(original.Source.NodePath, resumed.Source.NodePath);
+        Assert.NotEqual(original.Source.ExecutionId, resumed.Source.ExecutionId);
+        Assert.NotEqual(original.InteractionId, resumed.InteractionId);
+        Assert.True(
+            await harness.SubmitResponseAsync(
+                new UserInputResponse
+                {
+                    InteractionId = resumed.InteractionId,
+                    Cancelled = false,
+                    ResponseData = JsonSerializer.SerializeToElement(
+                        new { input = TurnPersistenceTestKit.CreateInput("Paris") }
+                    ),
+                }
+            )
+        );
+        await harness.WaitIdleAsync();
+        Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(resumedId)).Status);
+        var sends = server
+            .Requests.Where(item => item.PathAndQuery.EndsWith("/message:stream", StringComparison.Ordinal))
+            .Select(A2ARemoteAgentTestClient.ReadInput)
+            .ToArray();
+        Assert.Equal(3, sends.Length);
+        Assert.Null(sends[1].TaskId);
+        Assert.NotNull(sends[2].TaskId);
+        Assert.NotEqual(abandonedTask, sends[2].TaskId);
+    }
+
+    [Fact]
+    public async Task RestoreCheckpoint_DistributedWaitResumes_IncludesSourceTurnInSummary()
+    {
+        var postgres = DurableTestConnections.PostgresConnectionString;
+        Assert.SkipWhen(postgres is null, "Requires the isolated PostgreSQL test database.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var user = ExternalAgentHarness.EnterUser();
+        await using var endpoint = await StartAsync(ScriptedAgentHandler.Echo());
+        await using var harness = await ExternalAgentHarness.CreateAsync(endpoint, postgres: postgres);
+        var requests = new ConcurrentQueue<JsonElement>();
+        await using var model = await StartQuestionModelAsync(requests, token, sequential: true);
+        var agentId = await CreateQuestionAgentAsync(harness, model.Urls.Single(), token, enableSummary: true);
+        var flowId = await CreateCheckpointQuestionFlowAsync(harness, agentId, token);
+        var coordinator = harness.Services.GetRequiredService<DurableExecutionCoordinator>();
+        var checkpoint = await RecordWaitingQuestionCheckpointAsync(harness, flowId, token);
+
+        var resumed = Guid.CreateVersion7();
+        var snapshot = await coordinator.ResumeCheckpointAsync(
+            checkpoint,
+            resumed,
+            harness.ProjectId,
+            ExternalAgentHarness.ContextId,
+            flowId,
+            ExternalAgentHarness.UserId,
+            token
+        );
+        Assert.NotNull(Assert.Single(snapshot.Checkpoint.RecoveryPoints).InstanceCheckpoint);
+        await RunQuestionSegmentAsync(harness, resumed, token);
+        var restoredQuestion = Assert.Single(
+            (await ReadDurableInteractionsAsync(harness, resumed)).OfType<UserInputInteraction>()
+        );
+        Assert.Equal("question-shape", restoredQuestion.Source.CallId);
+        await AnswerDurableQuestionAsync(coordinator, resumed, restoredQuestion, "Shape?", "Square", token);
+        await RunQuestionSegmentAsync(harness, resumed, token);
+
+        await AssertCheckpointSummaryAsync(harness, resumed, requests);
+    }
+
+    private static async Task AssertCheckpointSummaryAsync(
+        ExternalAgentHarness harness,
+        Guid resumed,
+        IEnumerable<JsonElement> requests
+    )
+    {
+        var turn = await harness.ReadTurnAsync(resumed);
+        var errors = (await harness.ReadDurableMessagesAsync(resumed))
+            .SelectMany(message => message.Contents)
+            .OfType<AgwErrorContent>()
+            .Select(error => error.Content);
+        Assert.True(
+            turn.Status == ProjectConversationTurnStatus.Completed,
+            $"{turn.Status} ({turn.ErrorCode}): {string.Join("; ", errors)}"
+        );
+        var summaryRequest = Assert.Single(
+            requests,
+            request => !request.TryGetProperty("stream", out var stream) || !stream.GetBoolean()
+        );
+        var transcript = summaryRequest.GetProperty("messages")[1].GetProperty("content").ToString();
+        Assert.Contains("checkpoint source input", transcript);
+        Assert.Contains("Color?", transcript);
+        Assert.Contains("Shape?", transcript);
+        Assert.Contains("Blue", transcript);
+        Assert.Contains("Square", transcript);
+        Assert.Equal(2, transcript.Split("Tool result ask_user_question (question-color):").Length);
+        Assert.Equal(2, transcript.Split("Tool result ask_user_question (question-shape):").Length);
+        Assert.Contains("Both answers received.", transcript);
+    }
+
+    private static async Task<Guid> RecordWaitingQuestionCheckpointAsync(
+        ExternalAgentHarness harness,
+        Guid flowId,
+        CancellationToken token
+    )
+    {
+        var coordinator = harness.Services.GetRequiredService<DurableExecutionCoordinator>();
+        var source = await harness.StartTurnAsync(
+            "checkpoint source input",
+            agentId: flowId,
+            runtimeType: AgentRuntimeType.Agentflow
+        );
+        var pending = await ReadDurableInteractionsAsync(harness, source);
+        var question = Assert.Single(pending.OfType<UserInputInteraction>());
+        await AnswerDurableQuestionAsync(coordinator, source, question, "Color?", "Blue", token);
+        await RunQuestionSegmentAsync(harness, source, token);
+        Assert.Contains(
+            (await ReadDurableInteractionsAsync(harness, source)).OfType<UserInputInteraction>(),
+            request => request.Source.CallId == "question-shape"
+        );
+        var decision = new WorkflowGateDecision
+        {
+            InteractionId = Assert.Single(pending.OfType<WorkflowGateInteraction>()).InteractionId,
+            Approved = true,
+            ChoiceId = "save",
+        };
+        Assert.True(
+            await coordinator.SubmitHumanResponseAsync(new(source, decision), ExternalAgentHarness.UserId, token)
+        );
+        await RunQuestionSegmentAsync(harness, source, token);
+        var checkpoint = await harness.QueryAsync(db =>
+            db.AgentflowCheckpoints.Where(item => item.SourceTurnId == source)
+                .Select(item => item.Id)
+                .SingleAsync(token)
+        );
+        Assert.True(
+            await coordinator.InterruptAsync(source, ExternalAgentHarness.UserId, "test checkpoint restore", token)
+        );
+        return checkpoint;
+    }
+
+    private static async Task RunQuestionSegmentAsync(
+        ExternalAgentHarness harness,
+        Guid turnId,
+        CancellationToken token
+    )
+    {
+        var leases = harness.Services.GetRequiredService<IDurableExecutionLeases>();
+        var lease = await leases.TryClaimAsync(turnId, "restore-question-summary", TimeSpan.FromSeconds(30), token);
+        Assert.NotNull(lease);
+        await harness.Services.GetRequiredService<DurableExecutionCoordinator>().RunLeasedSegmentAsync(lease, token);
+    }
+
+    private static async Task<InteractionRequest[]> ReadDurableInteractionsAsync(
+        ExternalAgentHarness harness,
+        Guid turnId
+    ) =>
+        (await harness.ReadDurableMessagesAsync(turnId))
+            .Where(AgwMessageClassifier.IsInteractionRequest)
+            .Select(InteractionTestData.Read)
+            .ToArray();
+
+    private static async Task AnswerDurableQuestionAsync(
+        DurableExecutionCoordinator coordinator,
+        Guid turnId,
+        UserInputInteraction request,
+        string question,
+        string answer,
+        CancellationToken token
+    )
+    {
+        var response = new UserInputResponse
+        {
+            InteractionId = request.InteractionId,
+            Cancelled = false,
+            ResponseData = JsonSerializer.SerializeToElement(
+                new { answers = new Dictionary<string, string> { [question] = answer } }
+            ),
+        };
+        Assert.True(
+            await coordinator.SubmitHumanResponseAsync(new(turnId, response), ExternalAgentHarness.UserId, token)
+        );
+    }
+
+    private static async Task<Guid> CreateCheckpointQuestionFlowAsync(
+        ExternalAgentHarness harness,
+        Guid agentId,
+        CancellationToken token
+    )
+    {
         var flows = harness.Services.GetRequiredService<AgentflowAppService>();
         var gateOptions = new HumanGateOptions("Save?", [new("save", "Save")], false);
         var checkpointOptions = new CheckpointMarkerOptions("Before reply");
@@ -652,7 +983,7 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
                 {
                     NodeId = "agent",
                     Kind = AgentflowNodeKind.Agent,
-                    RelateId = harness.AgentId,
+                    RelateId = agentId,
                 },
                 new AgentflowNode
                 {
@@ -709,82 +1040,7 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
         Assert.Empty(await flows.ValidateAsync(null, "Concurrent checkpoint", definition, token));
         var flow = await flows.CreateAsync("Concurrent checkpoint", null, definition, token);
         await flows.PublishAsync(flow.Id, 1, token);
-        var turnId = await harness.StartTurnAsync("ask", agentId: flow.Id, runtimeType: AgentRuntimeType.Agentflow);
-        var original = await WaitForInteractionAsync<UserInputInteraction>(harness, turnId, token);
-        var gate = await WaitForInteractionAsync<WorkflowGateInteraction>(harness, turnId, token);
-        Assert.True(
-            await harness.SubmitResponseAsync(
-                new WorkflowGateDecision
-                {
-                    InteractionId = gate.InteractionId,
-                    Approved = true,
-                    ChoiceId = "save",
-                }
-            )
-        );
-
-        Guid? checkpoint;
-        while (
-            !(
-                checkpoint = await harness.QueryAsync(db =>
-                    db.AgentflowCheckpoints.Where(item => item.SourceTurnId == turnId)
-                        .Select(item => (Guid?)item.Id)
-                        .SingleOrDefaultAsync(token)
-                )
-            ).HasValue
-        )
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(25), token);
-        }
-        harness.Interrupt();
-        await harness.WaitIdleAsync();
-        Assert.Equal(ProjectConversationTurnStatus.Interrupted, (await harness.ReadTurnAsync(turnId)).Status);
-        var abandonedTask = Assert.Single(server.CanceledTaskIds);
-
-        var snapshot = await harness
-            .Services.GetRequiredService<AgentflowCheckpointStore>()
-            .PrepareInProcessResumeAsync(
-                checkpoint.Value,
-                harness.ProjectId,
-                ExternalAgentHarness.ContextId,
-                flow.Id,
-                ExternalAgentHarness.UserId,
-                token
-            );
-        var saved = Assert.Single(snapshot.Checkpoint.RecoveryPoints);
-        Assert.Equal(original.Source.ExecutionId, saved.ExecutionId);
-        var resumedId = await harness.StartTurnAsync(
-            string.Empty,
-            agentId: flow.Id,
-            runtimeType: AgentRuntimeType.Agentflow,
-            resumeCheckpoint: snapshot
-        );
-        var resumed = await WaitForInteractionAsync<UserInputInteraction>(harness, resumedId, token);
-        Assert.Equal(original.Source.NodePath, resumed.Source.NodePath);
-        Assert.NotEqual(original.Source.ExecutionId, resumed.Source.ExecutionId);
-        Assert.NotEqual(original.InteractionId, resumed.InteractionId);
-        Assert.True(
-            await harness.SubmitResponseAsync(
-                new UserInputResponse
-                {
-                    InteractionId = resumed.InteractionId,
-                    Cancelled = false,
-                    ResponseData = JsonSerializer.SerializeToElement(
-                        new { input = TurnPersistenceTestKit.CreateInput("Paris") }
-                    ),
-                }
-            )
-        );
-        await harness.WaitIdleAsync();
-        Assert.Equal(ProjectConversationTurnStatus.Completed, (await harness.ReadTurnAsync(resumedId)).Status);
-        var sends = server
-            .Requests.Where(item => item.PathAndQuery.EndsWith("/message:stream", StringComparison.Ordinal))
-            .Select(A2ARemoteAgentTestClient.ReadInput)
-            .ToArray();
-        Assert.Equal(3, sends.Length);
-        Assert.Null(sends[1].TaskId);
-        Assert.NotNull(sends[2].TaskId);
-        Assert.NotEqual(abandonedTask, sends[2].TaskId);
+        return flow.Id;
     }
 
     [Theory]
@@ -870,7 +1126,8 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
     private static async Task<Guid> CreateQuestionAgentAsync(
         ExternalAgentHarness harness,
         string endpoint,
-        CancellationToken token
+        CancellationToken token,
+        bool enableSummary = false
     )
     {
         var agentId = Guid.CreateVersion7();
@@ -897,6 +1154,7 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
                     Name = "question-agent",
                     DisplayName = "Question Agent",
                     ModelProviderId = relation.Id,
+                    EnableSummary = enableSummary,
                     Tools = [new ToolValue { Definition = new AskUserQuestionToolDefinition() }],
                 }
             );
@@ -925,6 +1183,29 @@ public sealed partial class AgentflowConsistencyAcceptanceTests
                 );
                 var request = payload.RootElement;
                 requests.Enqueue(request.Clone());
+                if (!request.TryGetProperty("stream", out var stream) || !stream.GetBoolean())
+                {
+                    await context.Response.WriteAsJsonAsync(
+                        new
+                        {
+                            id = "summary",
+                            @object = "chat.completion",
+                            created = 1,
+                            model = "question-model",
+                            choices = new[]
+                            {
+                                new
+                                {
+                                    index = 0,
+                                    finish_reason = "stop",
+                                    message = new { role = "assistant", content = "Summary of both answers." },
+                                },
+                            },
+                        },
+                        context.RequestAborted
+                    );
+                    return;
+                }
                 var answerCount = request
                     .GetProperty("messages")
                     .EnumerateArray()

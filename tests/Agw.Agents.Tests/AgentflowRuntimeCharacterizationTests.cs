@@ -38,7 +38,7 @@ public partial class AgentflowTurnExecutorTests
             fixture.Service.ExecuteStreamingAsync(fixture.Flow.Id, "input", TestContext.Current.CancellationToken)
         );
 
-        Assert.Equal(["input", "first", "second"], ConversationShapes(messages));
+        Assert.Equal(["input", "first", "second", "result"], ConversationShapes(messages));
         Assert.Equal(1, agent.DisposeCount);
     }
 
@@ -101,7 +101,7 @@ public partial class AgentflowTurnExecutorTests
             contextId: " context "
         );
 
-        Assert.Equal(["input", "first", "second"], ConversationShapes(messages));
+        Assert.Equal(["input", "first", "second", "result"], ConversationShapes(messages));
     }
 
     [Fact]
@@ -171,7 +171,7 @@ public partial class AgentflowTurnExecutorTests
             )
         );
 
-        Assert.Equal(["input", "done"], ConversationShapes(messages));
+        Assert.Equal(["input", "done", "result"], ConversationShapes(messages));
         var gate = Assert.IsType<WorkflowGateInteraction>(Assert.Single(handler.Requests));
         Assert.Equal("Approve now", gate.Prompt);
         Assert.Equal("choice-1", Assert.Single(gate.Choices).ChoiceId);
@@ -221,7 +221,7 @@ public partial class AgentflowTurnExecutorTests
         Assert.Equal(DurableExecutionSegmentStatus.Completed, result.Status);
         Assert.Equal(manifest.TurnId, result.TurnId);
         Assert.Equal(0, result.SegmentIndex);
-        Assert.Equal(["input", "first", "second"], ConversationShapes(sink.Messages));
+        Assert.Equal(["input", "first", "second", "result"], ConversationShapes(sink.Messages));
         Assert.Empty(result.PendingInteractions);
     }
 
@@ -263,7 +263,7 @@ public partial class AgentflowTurnExecutorTests
         Assert.Equal(DurableExecutionSegmentStatus.Completed, result.Status);
         Assert.Equal(1, result.SegmentIndex);
         Assert.Equal(
-            approved ? ["input", "done", "done", "done"] : ["input", "human-gate-rejected"],
+            approved ? ["input", "done", "result"] : ["input", "human-gate-rejected"],
             ConversationShapes(sink.Messages)
         );
         Assert.All(fixture.Agents.CreatedAgents, agent => Assert.True(agent.Disposed));

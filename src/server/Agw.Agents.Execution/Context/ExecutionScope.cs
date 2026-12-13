@@ -139,6 +139,8 @@ internal sealed class ExecutionScope : IExecutionIdentity
     /// </summary>
     public ISteerInbox? Steers => Volatile.Read(ref _steers);
 
+    internal bool ResultOnly { get; private set; }
+
     /// <summary>
     /// 为本 Turn 作用域绑定 Steer 集合；每个作用域只绑定一次。
     /// Binds the Steer inbox of this turn scope; each scope binds once.
@@ -256,7 +258,8 @@ internal sealed class ExecutionScope : IExecutionIdentity
     public void BindInteractions(
         IInteractionHandler? handler,
         IHumanInteractionChannel? channel,
-        IInteractionRequestRegistry? requests
+        IInteractionRequestRegistry? requests,
+        bool resultOnly = false
     )
     {
         if (Interlocked.Exchange(ref _interactionsBound, 1) != 0)
@@ -267,6 +270,7 @@ internal sealed class ExecutionScope : IExecutionIdentity
         InteractionHandler = handler;
         InteractionChannel = channel;
         InteractionRequests = requests;
+        ResultOnly = resultOnly;
     }
 
     /// <summary>
@@ -321,7 +325,8 @@ internal sealed class ExecutionScope : IExecutionIdentity
             },
             binding.Handler,
             binding.Channel,
-            binding.Requests
+            binding.Requests,
+            binding.InstanceResultOnly
         );
         if (binding.Steers != null)
             child.BindSteers(binding.Steers);
@@ -382,7 +387,8 @@ internal sealed class ExecutionScope : IExecutionIdentity
         AgentExecutionContext childContext,
         IInteractionHandler? handler,
         IHumanInteractionChannel? channel,
-        IInteractionRequestRegistry? requests
+        IInteractionRequestRegistry? requests,
+        bool resultOnly = false
     )
     {
         var child = new ExecutionScope(
@@ -395,7 +401,7 @@ internal sealed class ExecutionScope : IExecutionIdentity
             turn: null,
             writeGuard: null
         );
-        child.BindInteractions(handler, channel, requests);
+        child.BindInteractions(handler, channel, requests, resultOnly);
         child.Executions = Executions;
         return child;
     }

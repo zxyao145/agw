@@ -31,7 +31,7 @@ public sealed class AgentTurnExecutor
         _historyStore = historyStore;
         _conversationHandoffProvider = conversationHandoffProvider;
         _captureMessageContent = telemetryOptions.Value.CaptureMessageContent;
-        Runner = new AgentExecutionRunner(sessionStateStore, runtimeFactory, logger);
+        Runner = new AgentExecutionRunner(historyStore, sessionStateStore, runtimeFactory, logger);
     }
 
     internal AgentExecutionRunner Runner { get; }
@@ -98,7 +98,6 @@ public sealed class AgentTurnExecutor
                         : [],
                 ResolvedInteractions = input.Resume?.ResolvedInteractions,
                 RequestedMode = input.RequestedMode,
-                ResultInput = input.UserInput,
             },
             cancellationToken
         );

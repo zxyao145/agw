@@ -104,17 +104,35 @@ internal static class AgentTurnResultText
             "Response Schema result must contain exactly one valid JSON object or array."
         );
 
-    public static string? ExtractLastAssistantText(IReadOnlyList<ChatMessage> messages)
-    {
-        var finalMessage = messages.LastOrDefault(message =>
-            message.Role == ChatRole.Assistant && message.Contents.OfType<TextContent>().Any()
-        );
-        if (finalMessage == null)
-        {
-            return null;
-        }
+    public static string? ExtractLastAssistantText(IReadOnlyList<ChatMessage> messages) =>
+        FindLastAssistantMessage(messages)?.Text;
 
-        var text = string.Concat(finalMessage.Contents.OfType<TextContent>().Select(content => content.Text));
-        return string.IsNullOrWhiteSpace(text) ? null : text;
+    internal static ChatMessage? FindLastAssistantMessage(IReadOnlyList<ChatMessage> messages)
+    {
+        for (var index = messages.Count - 1; index >= 0; index--)
+        {
+            var message = messages[index];
+            if (
+                message.Contents.Any(content =>
+                    content
+                        is FunctionCallContent
+                            or FunctionResultContent
+                            or ToolApprovalRequestContent
+                            or ErrorContent
+                )
+            )
+                return null;
+            if (
+                message.Role == ChatRole.Assistant
+                && !AgwMessageClassifier.IsResult(message)
+                && !AgwMessageClassifier.IsControl(message)
+                && !AgwMessageClassifier.IsToolMessage(
+                    AgwMessageClassifier.GetMessageType(message.AdditionalProperties)
+                )
+                && !string.IsNullOrWhiteSpace(message.Text)
+            )
+                return message;
+        }
+        return null;
     }
 }

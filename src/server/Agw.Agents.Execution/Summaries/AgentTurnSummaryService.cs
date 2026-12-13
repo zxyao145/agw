@@ -1,5 +1,10 @@
+using System.Text;
 using System.Text.Json;
+using Agw.Agents.Execution.Agentflows.Messaging;
 using Agw.Agents.Execution.Context;
+using Agw.Shared.Tooling;
+using Agw.Shared.Utils;
+using Agw.Tools.Impl.Tools.Basic;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
@@ -151,27 +156,97 @@ public sealed class AgentTurnSummaryService : IAgentTurnSummaryService, IAgentSt
         var instructions = string.IsNullOrWhiteSpace(customInstructions)
             ? DefaultInstructions
             : $"{DefaultInstructions}{Environment.NewLine}{Environment.NewLine}Additional requirements:{Environment.NewLine}{customInstructions.Trim()}";
-        var transcript = string.Join(
-            Environment.NewLine,
-            sourceMessages.Select(FormatSourceMessage).Where(text => text != null)
-        );
-
-        return [new ChatMessage(ChatRole.System, instructions), new ChatMessage(ChatRole.User, transcript)];
+        return
+        [
+            new ChatMessage(ChatRole.System, instructions),
+            new ChatMessage(ChatRole.User, FormatTranscript(sourceMessages)),
+        ];
     }
 
-    private static string? FormatSourceMessage(ChatMessage message)
+    private static string FormatTranscript(IReadOnlyList<ChatMessage> messages)
     {
-        var text = string.Concat(message.Contents.OfType<TextContent>().Select(content => content.Text)).Trim();
-        if (string.IsNullOrWhiteSpace(text))
+        var transcript = new StringBuilder();
+        var toolNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var message in messages)
         {
-            return null;
+            if (
+                !AgentflowMessageTransforms.IsNodeInput(message)
+                && (
+                    AgwMessageClassifier.IsControl(message)
+                    || AgwMessageClassifier.IsToolMessage(
+                        AgwMessageClassifier.GetMessageType(message.AdditionalProperties)
+                    )
+                    || ConversationHistoryMetadata.IsUserMemoryContext(message)
+                )
+            )
+                continue;
+
+            var label = string.IsNullOrWhiteSpace(message.AuthorName)
+                ? message.Role.Value
+                : $"{message.Role.Value} ({message.AuthorName})";
+            foreach (var content in message.Contents)
+            {
+                switch (content)
+                {
+                    case TextContent text
+                        when !string.IsNullOrWhiteSpace(text.Text)
+                            && (message.Role == ChatRole.User || message.Role == ChatRole.Assistant):
+                        transcript.AppendLine($"{label}: {text.Text}");
+                        break;
+                    case FunctionCallContent call:
+                        toolNames[call.CallId] = call.Name;
+                        transcript.AppendLine($"Tool call {call.Name} ({call.CallId}): {FormatValue(call.Arguments)}");
+                        break;
+                    case FunctionResultContent result:
+                        toolNames.Remove(result.CallId, out var name);
+                        transcript.AppendLine(
+                            $"Tool result {name ?? "unknown"} ({result.CallId}): {FormatToolResult(name, result.Result)}"
+                        );
+                        break;
+                }
+            }
         }
 
-        var label = string.IsNullOrWhiteSpace(message.AuthorName)
-            ? message.Role.Value
-            : $"{message.Role.Value} ({message.AuthorName})";
-        return $"{label}: {text}";
+        return transcript.ToString();
     }
+
+    private static string FormatToolResult(string? name, object? value)
+    {
+        if (name != ToolDefinitionNames.AskUserQuestion)
+            return FormatValue(value);
+
+        var questionnaire = value switch
+        {
+            AskUserQuestionToolResult result => result,
+            JsonElement { ValueKind: JsonValueKind.Object } json when json.TryGetProperty("questions", out _) =>
+                json.Deserialize<AskUserQuestionToolResult>(WebJsonOptions.Default),
+            _ => null,
+        };
+        if (questionnaire == null)
+            return FormatValue(value);
+
+        var questions = questionnaire
+            .Questions.Select(question => new
+            {
+                question.Question,
+                question.Header,
+                question.Options,
+                question.MultiSelect,
+                Answer = questionnaire.Answers.GetValueOrDefault(question.Question),
+                Annotation = questionnaire.Annotations?.GetValueOrDefault(question.Question),
+            })
+            .ToList();
+        return FormatValue(
+            new
+            {
+                questionnaire.Cancelled,
+                Questions = questions,
+                questionnaire.Summary,
+            }
+        );
+    }
+
+    private static string FormatValue(object? value) => JsonUtil.Serialize(value);
 
     private static string ExtractText(ChatResponse response) =>
         string.Concat(

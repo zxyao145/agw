@@ -209,6 +209,8 @@ internal sealed class ScriptedAgentHandler : IAgentHandler
 
     public IReadOnlyList<string> CanceledTaskIds => _canceledTaskIds.ToArray();
 
+    public bool RejectCancellation { get; set; }
+
     public Task ExecuteAsync(RequestContext context, AgentEventQueue eventQueue, CancellationToken cancellationToken) =>
         _execute(context, eventQueue, cancellationToken);
 
@@ -218,6 +220,8 @@ internal sealed class ScriptedAgentHandler : IAgentHandler
         CancellationToken cancellationToken
     )
     {
+        if (RejectCancellation)
+            throw new A2AException("Cancellation was rejected.", A2AErrorCode.TaskNotCancelable);
         _canceledTaskIds.Enqueue(context.TaskId);
         await new TaskUpdater(eventQueue, context.TaskId, context.ContextId).CancelAsync(cancellationToken);
     }

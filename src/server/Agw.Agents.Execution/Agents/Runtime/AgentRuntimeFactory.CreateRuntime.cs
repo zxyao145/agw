@@ -144,7 +144,7 @@ public partial class AgentRuntimeFactory
                 contextId: resolvedContextId,
                 sessionStateScope: sessionScope,
                 agentType: agent.Type,
-                enableSummary: agent.EnableSummary,
+                enableSummary: agent.Type == AgentType.System && agent.EnableSummary,
                 useStructuredResult: !string.IsNullOrWhiteSpace(agent.ResponseSchema),
                 summaryModelProviderId: summaryModelProviderId,
                 summaryService: _summaryService,

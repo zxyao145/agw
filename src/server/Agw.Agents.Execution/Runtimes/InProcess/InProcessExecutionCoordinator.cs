@@ -249,7 +249,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         await scope.Turn!.MarkRunningAsync(cancellationToken);
         if (host.AgentRuntime is { } agent)
         {
-            var resultOnly = request.Settings.ResultOnly && agent.EmitsTurnResult;
+            var resultOnly = request.Settings.ResultOnly;
             var sink = ResultOnlyMessageSink.Wrap(scope.Output, resultOnly);
             var interactions =
                 !unattended && !resultOnly && agent.EngineKind != EngineKind.Maf
@@ -262,7 +262,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                 () => new SteerInbox(_steerMaxPending),
                 liveSession: interactions
             );
-            scope.BindInteractions(binding.Handler, binding.Channel, binding.Requests);
+            scope.BindInteractions(binding.Handler, binding.Channel, binding.Requests, binding.InstanceResultOnly);
             if (binding.Steers != null)
                 scope.BindSteers(binding.Steers);
             return host.StartTurn(
@@ -285,7 +285,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         if (request.ResumeCheckpoint is { } checkpoint)
             await agentflow.ReleaseNodeRuntimesAsync(checkpoint.ExternalSessionKeys).ConfigureAwait(false);
         scope.Executions = new AgentExecutionRegistry(_executionRegistryLogger) { MaxPending = _steerMaxPending };
-        var agentflowInteractions = BindInteractions(scope, scope.Output, unattended, allowInteraction: true);
+        var agentflowInteractions = BindInteractions(scope, scope.Output, unattended);
         return host.StartTurn(
             scope,
             CancellationTokenSource.CreateLinkedTokenSource(cancellationToken),
@@ -340,8 +340,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
     private InProcessInteractionSession? BindInteractions(
         ExecutionScope scope,
         IExecutionMessageSink sink,
-        bool unattended,
-        bool allowInteraction
+        bool unattended
     )
     {
         if (unattended)
@@ -350,7 +349,7 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
             return null;
         }
 
-        var interactions = new InProcessInteractionSession(sink, scope.Permissions, scope.Telemetry, allowInteraction);
+        var interactions = new InProcessInteractionSession(sink, scope.Permissions, scope.Telemetry);
         scope.BindInteractions(interactions, interactions, interactions.Requests);
         return interactions;
     }

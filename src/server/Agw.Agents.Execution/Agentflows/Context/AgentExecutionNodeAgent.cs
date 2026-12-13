@@ -406,7 +406,7 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
                 var guidance =
                     runtime.AsksUserQuestions
                     && settings.HumanInteractionPolicy != HumanInteractionPolicy.Reject
-                    && !(settings.ResultOnly && runtime.EmitsTurnResult)
+                    && !settings.ResultOnly
                         ? $"""
                             You are the "{Name}" step of a workflow. Your final reply is passed to the next step, and the user cannot reply to it.
                             When you need an answer or a decision from the user before you can finish, ask with your tool for asking the user questions, then continue with the answer.
@@ -417,11 +417,24 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
             }
             var writeGuard = parent.WriteGuard;
             var durableInput = DurableExecutionInstanceInput.Create(messages, options);
-            if (saved == null)
+            if (recoveryPoint != null)
             {
-                var historyBoundary =
-                    recoveryPoint?.HistoryBoundary
-                    ?? await ReadHistoryBoundaryAsync(parent, key, cancellationToken).ConfigureAwait(false);
+                var source = DurableExecutionJson.DeserializeRequired<DurableExecutionInstanceInput>(
+                    recoveryPoint.InputJson,
+                    "node input"
+                );
+                durableInput = durableInput with
+                {
+                    HistoryBoundary = source.HistoryBoundary,
+                    RestoredHistory = recoveryPoint.InstanceCheckpoint is { } wait
+                        ? [.. source.RestoredHistory, new TurnHistoryBoundary(wait.TurnId, wait.HistoryThroughSequence)]
+                        : source.RestoredHistory,
+                };
+            }
+            else if (saved == null)
+            {
+                var historyBoundary = await ReadHistoryBoundaryAsync(parent, key, cancellationToken)
+                    .ConfigureAwait(false);
                 durableInput = durableInput with { HistoryBoundary = historyBoundary };
             }
             string? requestedMode = null;
@@ -441,13 +454,11 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
                                         NodePath = key.NodePath,
                                         ActivationIndex = node.ActivationIndex,
                                         SegmentIndex = registry.SegmentIndex,
-                                        Steerable =
-                                            settings.HumanInteractionPolicy == HumanInteractionPolicy.Allow
-                                            && !(settings.ResultOnly && runtime.EmitsTurnResult)
-                                            && Agw.Agents.Definitions.Contracts.ExecutionInputCapabilities.ForEngine(
-                                                runtime.EngineKind,
-                                                ExecutionProvider.Distributed
-                                            ).SupportsSteer,
+                                        Steerable = AgentExecutionBindings.CanSteer(
+                                            settings,
+                                            runtime.EngineKind,
+                                            ExecutionProvider.Distributed
+                                        ),
                                         InputJson = DurableExecutionJson.Serialize(durableInput),
                                     },
                                     modeToken =>
@@ -459,19 +470,17 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
                         cancellationToken
                     )
                     .ConfigureAwait(false);
-                if (
-                    !durableInput.Matches(
-                        DurableExecutionJson.DeserializeRequired<DurableExecutionInstanceInput>(
-                            saved.InputJson,
-                            "node input"
-                        )
-                    )
-                )
+                var savedInput = DurableExecutionJson.DeserializeRequired<DurableExecutionInstanceInput>(
+                    saved.InputJson,
+                    "node input"
+                );
+                if (!durableInput.Matches(savedInput))
                     throw new AgwException(
                         ErrorCodes.AgentExecutionFailed,
                         $"Execution '{key.NodePath}' activation {node.ActivationIndex} has different node input."
                     );
                 node = node with { ExecutionId = saved.Id };
+                durableInput = savedInput;
                 requestedMode = saved.RequestedMode;
             }
             else if (_session.ConversationId != Guid.Empty && recoveryPoint == null)
@@ -672,12 +681,9 @@ internal sealed class AgentExecutionNodeAgent : AIAgent
                     ResolvedInteractions = answers,
                     RestoredWait = checkpoint == null ? recoveryPoint?.InstanceCheckpoint : null,
                     RequestedMode = checkpoint == null ? requestedMode : null,
-                    ResultInput = AgentflowRuntimeFactory.CreateUserInput(
-                        string.Join(
-                            "\n",
-                            messages.Where(message => message.Role == ChatRole.User).Select(message => message.Text)
-                        )
-                    ),
+                    HistoryScope = key.HistoryScope,
+                    HistoryBoundary = durableInput.HistoryBoundary,
+                    RestoredHistory = durableInput.RestoredHistory,
                 },
                 cancellationToken
             );

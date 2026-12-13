@@ -169,7 +169,13 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
                         && cached.Generation == snapshot.Generation
                         && cached.Revision == snapshot.Revision;
                     var fetchedRows = snapshot
-                        .Rows.Select(row => new HistoryRow(row.Id, row.Sequence, row.Payload, row.CreateTime))
+                        .Rows.Select(row => new HistoryRow(
+                            row.Id,
+                            row.Sequence,
+                            row.Payload,
+                            row.CreateTime,
+                            row.TurnId
+                        ))
                         .ToArray();
                     committedRows = revisionMatches
                         ? fetchedRows.Length == 0
@@ -240,7 +246,8 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
                             record.Id,
                             record.ConversationSequence,
                             record.ConversationPayload!,
-                            record.CreateTime
+                            record.CreateTime,
+                            record.TurnId
                         ))
                         .ToArrayAsync(cancellationToken)
                         .ConfigureAwait(false);
@@ -265,15 +272,7 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
             }
 
             if (scopedPendingRecords.Length == 0)
-                return committedRows
-                    .Select(row => new ConversationHistoryEntry(
-                        row.Id,
-                        row.Sequence,
-                        row.Payload,
-                        null,
-                        row.CreateTime
-                    ))
-                    .ToList();
+                return committedRows.Select(row => row.ToEntry()).ToList();
 
             var rowsForModel = committedRows.ToList();
             var known = rowsForModel
@@ -288,14 +287,14 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
                 else
                 {
                     var index = rowsForModel.Count;
-                    rowsForModel.Add(new HistoryRow(record.Id, ++lastSequence, record.Payload, record.CreatedAt));
+                    rowsForModel.Add(
+                        new HistoryRow(record.Id, ++lastSequence, record.Payload, record.CreatedAt, record.TurnId)
+                    );
                     known.Add(record.Id, index);
                 }
             }
 
-            return rowsForModel
-                .Select(row => new ConversationHistoryEntry(row.Id, row.Sequence, row.Payload, null, row.CreateTime))
-                .ToList();
+            return rowsForModel.Select(row => row.ToEntry()).ToList();
         }
         finally
         {
@@ -666,7 +665,10 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
         HistoryRow[] Rows
     );
 
-    private sealed record HistoryRow(Guid Id, long? Sequence, string Payload, DateTimeOffset CreateTime);
+    private sealed record HistoryRow(Guid Id, long? Sequence, string Payload, DateTimeOffset CreateTime, Guid? TurnId)
+    {
+        public ConversationHistoryEntry ToEntry() => new(Id, Sequence, Payload, null, CreateTime) { TurnId = TurnId };
+    }
 
     /// <summary>
     /// 待写的一行：CreatedAt 是消息在投影中第一次出现的时间，作为行的创建时间；归属列只在插入时写入。

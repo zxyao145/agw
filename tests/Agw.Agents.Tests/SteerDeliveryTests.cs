@@ -146,8 +146,11 @@ public class SteerDeliveryTests
         Assert.DoesNotContain(sink.Messages, message => IsType(message, AgwMessageTypes.SteerReturned));
         Assert.Equal(
             ["first answer", "second answer"],
-            output.Where(message => message.Role == AiRole.Assistant).Select(ReadText)
+            output
+                .Where(message => message.Role == AiRole.Assistant && !AgwMessageClassifier.IsResult(message))
+                .Select(ReadText)
         );
+        Assert.Equal("second answer", ReadText(Assert.Single(output, AgwMessageClassifier.IsResult)));
         Assert.Equal(SteerOfferResult.Closed, inbox.Offer(Guid.CreateVersion7(), Input("too late")));
     }
 

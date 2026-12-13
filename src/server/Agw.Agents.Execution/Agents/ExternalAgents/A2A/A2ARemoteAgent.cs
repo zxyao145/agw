@@ -5,6 +5,7 @@ using global::A2A;
 using Agw.Agents.Application.A2A;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Execution.Agents.Contracts;
+using Agw.Agents.Execution.Context;
 using Agw.Agents.ExternalAgents.A2A;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
@@ -138,7 +139,8 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable, IUserReplyAwaiti
     {
         var remote = session is null ? new A2ARemoteAgentSession() : RequireSession(session);
         remote.BindEndpointRevision(_interfaceRevision);
-        var turn = new A2ARemoteTurn(remote);
+        var declineUserReply = ExecutionScope.Current?.ResultOnly == true;
+        var turn = new A2ARemoteTurn(remote, declineUserReply);
         var parent = Activity.Current;
         using var activity = StartTurn(Id, _interfaceHost, _protocolBinding, _streaming);
         var turnActivity = activity ?? parent;
@@ -148,6 +150,8 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable, IUserReplyAwaiti
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (declineUserReply && remote.AwaitingUserReply)
+                await AbandonUserReplyAsync(remote, requireCancellation: true).ConfigureAwait(false);
             var request = CreateRequest(messages, remote);
             continuedTaskId = request.Message.TaskId;
             if (remote.ReconciledReply is { } reconciled)
@@ -266,11 +270,14 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable, IUserReplyAwaiti
         );
     }
 
-    async Task IUserReplyAwaitingAgent.AbandonUserReplyAsync(AgentSession session)
+    Task IUserReplyAwaitingAgent.AbandonUserReplyAsync(AgentSession session, bool requireCancellation) =>
+        AbandonUserReplyAsync(RequireSession(session), requireCancellation);
+
+    private async Task AbandonUserReplyAsync(A2ARemoteAgentSession remote, bool requireCancellation)
     {
-        var remote = RequireSession(session);
         if (remote.TaskId is { } taskId && (remote.AwaitingUserReply || A2ARemoteTurn.IsActive(remote.TaskState)))
-            await CancelRemoteTaskAsync(new A2ARemoteTurn(remote), taskId).ConfigureAwait(false);
+            await CancelRemoteTaskAsync(new A2ARemoteTurn(remote), taskId, requireCancellation).ConfigureAwait(false);
+        remote.RecordQuestion(null, null, null);
         remote.ReplyRecord = null;
     }
 
@@ -582,7 +589,11 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable, IUserReplyAwaiti
         }
     }
 
-    private async Task CancelRemoteTaskAsync(A2ARemoteTurn turn, string? continuedTaskId)
+    private async Task CancelRemoteTaskAsync(
+        A2ARemoteTurn turn,
+        string? continuedTaskId,
+        bool requireCancellation = false
+    )
     {
         // 收到首个续答事件之前，使用续答请求中的 taskId 完成取消。
         // Before the first continuation event, cancel using the task ID sent in the continuation request.
@@ -609,6 +620,16 @@ public sealed class A2ARemoteAgent : AIAgent, IAsyncDisposable, IUserReplyAwaiti
             if (A2ARemoteTurn.IsAwaitingInput(turn.Session.TaskState))
             {
                 turn.Session.ClearTask();
+            }
+            if (requireCancellation)
+            {
+                var failure = MapRequestFailure(exception, turn.Session, taskId, timeout.IsCancellationRequested);
+                throw new AgwException(
+                    failure.Code,
+                    $"Could not cancel the remote A2A task. {failure.Message}",
+                    failure.StatusCode,
+                    failure
+                );
             }
             _logger.LogWarning(
                 SafeException(exception),

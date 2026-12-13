@@ -182,10 +182,12 @@ public class AgentTurnExecutorTests
     }
 
     [Fact]
-    public async Task RunAsync_SummaryDisabled_DoesNotGenerateResult()
+    public async Task RunAsync_SummaryDisabled_CopiesCompleteReplyAndPersistsSourceIdentity()
     {
+        const string reply = "  assistant response\n";
         var summaryService = new RecordingSummaryService();
-        var agent = CreateAgent(new StubChatClient("assistant response"));
+        var historyWriter = new RecordingConversationHistoryWriter();
+        var agent = CreateAgent(new StubChatClient(reply, "  assistant", " ", "response\n"));
         var session = await agent.CreateSessionAsync(TestContext.Current.CancellationToken);
         var runtime = new AgentRuntime(
             NullLogger.Instance,
@@ -197,12 +199,31 @@ public class AgentTurnExecutorTests
             enableSummary: false,
             useStructuredResult: true,
             summaryModelProviderId: Guid.CreateVersion7(),
-            summaryService: summaryService
+            summaryService: summaryService,
+            conversationHistoryWriter: historyWriter
         );
 
         var messages = await RunAsync(runtime, Input("user request"));
 
-        Assert.Single(messages);
+        var result = Assert.Single(messages, AgwMessageClassifier.IsResult);
+        var replyChunks = messages.Where(message => !AgwMessageClassifier.IsResult(message)).ToList();
+        var sourceId = Assert.Single(replyChunks.Select(message => message.MessageId).Distinct());
+        Assert.False(string.IsNullOrWhiteSpace(sourceId));
+        Assert.NotEqual(sourceId, result.MessageId);
+        Assert.Equal(
+            reply,
+            string.Concat(
+                replyChunks
+                    .SelectMany(message => message.Contents)
+                    .OfType<AgwTextContent>()
+                    .Select(content => content.Content)
+            )
+        );
+        Assert.Equal(reply, Assert.IsType<AgwTextContent>(Assert.Single(result.Contents)).Content);
+        Assert.Equal(sourceId, result.AdditionalProperties![AgwMessageClassifier.ResultSourceMessageIdKey]);
+        var stored = Assert.Single(Assert.Single(historyWriter.Calls).Messages);
+        Assert.Equal(result.MessageId, stored.MessageId);
+        Assert.Equal(reply, stored.Text);
         Assert.Empty(summaryService.Calls);
         Assert.Empty(summaryService.StructuredCalls);
     }
@@ -256,7 +277,10 @@ public class AgentTurnExecutorTests
             messages,
             message => IsMessageType(message.AdditionalProperties, AgwMessageTypes.ToolTodoSnapshot)
         );
-        Assert.Empty(historyWriter.Calls);
+        Assert.All(
+            historyWriter.Calls.SelectMany(call => call.Messages),
+            message => Assert.True(AgwMessageClassifier.IsResult(message))
+        );
     }
 
     [Fact]
@@ -477,7 +501,7 @@ public class AgentTurnExecutorTests
         properties?.TryGetValue("type", out var type) == true
         && string.Equals(type?.ToString(), expectedType, StringComparison.Ordinal);
 
-    private sealed class RecordingSummaryService : IAgentTurnSummaryService, IAgentStructuredResultService
+    internal sealed class RecordingSummaryService : IAgentTurnSummaryService, IAgentStructuredResultService
     {
         public List<Call> Calls { get; } = [];
         public List<StructuredCall> StructuredCalls { get; } = [];
@@ -507,7 +531,7 @@ public class AgentTurnExecutorTests
         }
     }
 
-    private sealed record Call(
+    internal sealed record Call(
         Guid ModelProviderId,
         IReadOnlyList<ChatMessage> Messages,
         Guid ProjectId,
@@ -515,7 +539,7 @@ public class AgentTurnExecutorTests
         string? CustomInstructions
     );
 
-    private sealed record StructuredCall(string FinalText, Guid ProjectId, string ContextId);
+    internal sealed record StructuredCall(string FinalText, Guid ProjectId, string ContextId);
 
     private sealed class RecordingConversationHistoryWriter : IConversationHistoryWriter
     {

@@ -1,4 +1,5 @@
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
+using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Turns;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -17,7 +18,11 @@ internal sealed record AgentExecutionInput
 
     public string? RequestedMode { get; init; }
 
-    public required AgwUserInput ResultInput { get; init; }
+    public string? HistoryScope { get; init; }
+
+    public long HistoryBoundary { get; init; } = -1;
+
+    public IReadOnlyList<TurnHistoryBoundary> RestoredHistory { get; init; } = [];
 }
 
 internal sealed record AgentExecution(IAsyncEnumerable<AgwMessage> Messages, Task<AgentExecutionResult> Result);

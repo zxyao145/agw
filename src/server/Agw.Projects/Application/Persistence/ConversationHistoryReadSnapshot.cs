@@ -21,6 +21,7 @@ public sealed record ConversationHistoryReadRequest
 public sealed record ConversationHistoryReadRow
 {
     public required Guid Id { get; init; }
+    public Guid? TurnId { get; init; }
     public required long? Sequence { get; init; }
     public required string Payload { get; init; }
     public required DateTimeOffset CreateTime { get; init; }

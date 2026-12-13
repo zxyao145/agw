@@ -33,7 +33,8 @@ internal static class SteerDelivery
             foreach (var entry in entries)
             {
                 var message = CreateModelMessage(entry);
-                await scope.Output.WriteAsync(SteerMessages.CreateUserMessage(scope, entry), cancellationToken);
+                if (!scope.ResultOnly)
+                    await scope.Output.WriteAsync(SteerMessages.CreateUserMessage(scope, entry), cancellationToken);
                 await scope.Output.WriteAsync(
                     SteerMessages.CreateDelivered(scope, entry, scope.StepIndex),
                     cancellationToken

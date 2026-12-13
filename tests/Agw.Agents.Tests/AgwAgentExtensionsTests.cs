@@ -1344,9 +1344,14 @@ public sealed class AgwAgentExtensionsTests : IDisposable
             .Select(record => JsonSerializer.Deserialize<ChatMessage>(record.ConversationPayload!, jsonOptions)!)
             .ToList();
 
-        Assert.Equal([ChatRole.User, ChatRole.System, ChatRole.Assistant], messages.Select(message => message.Role));
+        Assert.Equal(
+            [ChatRole.User, ChatRole.System, ChatRole.Assistant, ChatRole.Assistant],
+            messages.Select(message => message.Role)
+        );
         Assert.Equal("tools", messages[1].AuthorName);
         Assert.Equal("fallback warning", messages[1].Text);
+        Assert.True(AgwMessageClassifier.IsResult(messages[^1]));
+        Assert.Equal(messages[^2].Text, messages[^1].Text);
     }
 
     private static ResolvedAgentDefinition CreateDefinition() => CreateDefinition(new InMemoryChatHistoryProvider());

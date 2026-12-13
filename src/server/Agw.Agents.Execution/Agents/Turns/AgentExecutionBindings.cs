@@ -21,6 +21,10 @@ internal sealed record AgentExecutionBinding
 
 internal static class AgentExecutionBindings
 {
+    internal static bool CanSteer(ExecutionSettings settings, EngineKind engine, ExecutionProvider provider) =>
+        settings.HumanInteractionPolicy == HumanInteractionPolicy.Allow
+        && ExecutionInputCapabilities.ForEngine(engine, provider).SupportsSteer;
+
     internal static AgentExecutionBinding Create(
         ExecutionSettings settings,
         ExecutionScope scope,
@@ -36,25 +40,19 @@ internal static class AgentExecutionBindings
                 ErrorCodes.AgentExecutionFailed,
                 "Distributed execution supports System Agents, A2A Agents and ACP Agents."
             );
-        var resultOnly = settings.ResultOnly && runtime.EmitsTurnResult;
+        var resultOnly = settings.ResultOnly;
         if (
-            settings.HumanInteractionPolicy == HumanInteractionPolicy.Reject
-            || settings.HumanInteractionPolicy == HumanInteractionPolicy.AllowAskUserQuestion
-                && runtime.EngineKind != EngineKind.Maf
+            !resultOnly
+            && (
+                settings.HumanInteractionPolicy == HumanInteractionPolicy.Reject
+                || settings.HumanInteractionPolicy == HumanInteractionPolicy.AllowAskUserQuestion
+                    && runtime.EngineKind != EngineKind.Maf
+            )
         )
-            return new AgentExecutionBinding
-            {
-                InstanceResultOnly = resultOnly,
-                Handler = new UnattendedInteractionHandler(),
-            };
+            return new AgentExecutionBinding { Handler = new UnattendedInteractionHandler() };
 
         var requests = registry ?? scope.InteractionRequests ?? new InteractionRequestRegistry();
-        var steers =
-            settings.HumanInteractionPolicy == HumanInteractionPolicy.Allow
-            && !resultOnly
-            && ExecutionInputCapabilities.ForEngine(runtime.EngineKind, provider).SupportsSteer
-                ? createSteerInbox()
-                : null;
+        var steers = CanSteer(settings, runtime.EngineKind, provider) ? createSteerInbox() : null;
         if (
             provider == ExecutionProvider.InProcess
             && runtime.EngineKind != EngineKind.Maf

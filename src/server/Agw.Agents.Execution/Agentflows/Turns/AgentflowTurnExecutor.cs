@@ -12,6 +12,7 @@ using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
+using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Outbound.Durable;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Turns;
@@ -165,7 +166,8 @@ public sealed class AgentflowTurnExecutor
         var run = new WorkflowRunState();
         await using (workflowLease)
         {
-            yield return AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset);
+            if (!runtime.Settings.ResultOnly)
+                yield return AgentflowTodoMessages.Create(AgentflowTodoMessages.Reset);
             await foreach (
                 var message in TurnHistory
                     .ObserveAsync(
@@ -176,7 +178,8 @@ public sealed class AgentflowTurnExecutor
                     .ConfigureAwait(false)
             )
             {
-                yield return message;
+                if (!runtime.Settings.ResultOnly || ResultOnlyMessageSink.ShouldWrite(message))
+                    yield return message;
             }
         }
 
@@ -516,7 +519,8 @@ public sealed class AgentflowTurnExecutor
                 switch (evt)
                 {
                     case AgentflowInputEvent inputEvent:
-                        yield return inputEvent.Message;
+                        if (!runtime.Settings.ResultOnly)
+                            yield return inputEvent.Message;
                         break;
 
                     case AgentflowStatusEvent statusEvent:
@@ -803,6 +807,12 @@ public sealed class AgentflowTurnExecutor
                             break;
                         }
 
+                        if (runtime.Settings.ResultOnly && request is UserInputInteraction or ToolApprovalInteraction)
+                        {
+                            await SendResponseAsync(run, externalRequest, request, InteractionRules.Decline(request))
+                                .ConfigureAwait(false);
+                            break;
+                        }
                         if (
                             request is WorkflowGateInteraction
                             || runtime.Settings.HumanInteractionPolicy == HumanInteractionPolicy.AllowAskUserQuestion
@@ -875,7 +885,11 @@ public sealed class AgentflowTurnExecutor
                         {
                             if (scope.Executions?.ShouldSuppressWorkflowMessage(outputMessage) == true)
                                 continue;
-                            if (resultOnlyOutput && !IsFlowResultOnlyOutputMessage(outputMessage))
+                            if (
+                                resultOnlyOutput
+                                && AgwMessageClassifier.IsResult(outputMessage)
+                                && !IsFlowResultOnlyOutputMessage(outputMessage)
+                            )
                                 continue;
                             yield return outputMessage;
                         }
@@ -934,7 +948,7 @@ public sealed class AgentflowTurnExecutor
                         }
                         _checkpointSupport.LogCheckpoint(completed, checkpointMarkers);
                         if (
-                            waiting.Count > 0
+                            (waiting.Count > 0 || activeResumes.Count > 0)
                             && completed.CompletionInfo
                                 is { HasPendingRequests: true, HasPendingMessages: false } completion
                         )
