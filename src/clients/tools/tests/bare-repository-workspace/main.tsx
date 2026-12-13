@@ -6,9 +6,11 @@ import {
   type RepositoryBranchList,
   type RepositoryCommit,
   type WorkspaceRepository,
+  type WorkspaceMenuRequest,
 } from "../../../packages/extension-sdk/src";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { WorkspaceActionMenu } from "../../../desktop/renderer/src/runtime/components/workspace/workspace-action-menu";
 import { CloneDialog, FeatureDialog } from "../../../../extensions/bare-repository/src/dialogs";
 import {
   CherryPickDialog,
@@ -23,6 +25,7 @@ import {
   openHistory,
 } from "../../../../extensions/bare-repository/src/repository-views";
 import "../../../../extensions/bare-repository/src/ui/styles.css";
+import "./workspace-menu.css";
 
 const search = new URLSearchParams(location.search);
 const view = search.get("view") ?? "clone";
@@ -78,8 +81,38 @@ function repositoryWelcome(): ExtensionWelcome {
 }
 
 function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) => void) {
+  const menuRoot = createRoot(document.getElementById("workspace-menu")!);
+  let cancelMenu: (() => void) | null = null;
+  let menuId = 0;
   return new RpcEndpoint(port, {
-    async request(method, input) {
+    async request(method, input, signal) {
+      if (method === "ui.showWorkspaceMenu") {
+        cancelMenu?.();
+        const trigger = document.activeElement;
+        return new Promise<string | null>((resolve) => {
+          const close = (selection: string | null, restoreFocus: boolean) => {
+            if (cancelMenu !== cancel) return;
+            cancelMenu = null;
+            signal.removeEventListener("abort", cancel);
+            menuRoot.render(null);
+            if (restoreFocus && trigger instanceof HTMLElement) {
+              trigger.focus({ preventScroll: true });
+            }
+            resolve(selection);
+          };
+          const cancel = () => close(null, false);
+          cancelMenu = cancel;
+          signal.addEventListener("abort", cancel, { once: true });
+          menuRoot.render(
+            <WorkspaceActionMenu
+              key={++menuId}
+              {...(input as WorkspaceMenuRequest)}
+              boundary={document.body}
+              onClose={close}
+            />,
+          );
+        });
+      }
       if (method === "workspace.openMainView" && (input as { id: string }).id === view)
         onOpen?.((input as { params: unknown }).params);
       if (method === "fs.writeFile") {

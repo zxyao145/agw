@@ -721,9 +721,9 @@ export class ExtensionRuntime {
     return this.views.openWorkspaceMenu(request);
   }
 
-  public closeWorkspaceMenu(hostInstanceId: string, id: number, restoreFocus: boolean): void {
+  public closeWorkspaceMenu(hostInstanceId: string, id: number, restoreFocus: boolean): boolean {
     this.registry.assertHost(hostInstanceId);
-    this.views.closeWorkspaceMenu(id, restoreFocus);
+    return this.views.closeWorkspaceMenu(id, restoreFocus);
   }
 
   public setFrameBackground(hostInstanceId: string, color: string): void {

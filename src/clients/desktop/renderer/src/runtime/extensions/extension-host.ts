@@ -175,6 +175,7 @@ type PendingWorkspaceMenu = {
   menu: ExtensionHostSnapshot["workspaceMenu"];
   release(): void;
   resolve(selection: string | null): void;
+  reject(error: unknown): void;
 };
 
 type Deferred = {
@@ -500,9 +501,13 @@ export class ExtensionHost {
       const workspace = this.workspaceState();
       const previous = this.context.snapshot().workspace;
       const nextTabId = activeTabOf(this.tabs.getSnapshot().group)?.id;
-      if (activeTabId !== nextTabId || workspace.sidebarVisible !== previous.sidebarVisible ||
-          workspace.activeSidebarViewId !== previous.activeSidebarViewId ||
-          workspace.activeMainViewId !== previous.activeMainViewId) this.dismissWorkspaceMenu();
+      if (
+        activeTabId !== nextTabId ||
+        workspace.sidebarVisible !== previous.sidebarVisible ||
+        workspace.activeSidebarViewId !== previous.activeSidebarViewId ||
+        workspace.activeMainViewId !== previous.activeMainViewId
+      )
+        this.dismissWorkspaceMenu();
       activeTabId = nextTabId;
       this.updateFullViewFloatingChat();
       this.context.setWorkspace(workspace);
@@ -581,8 +586,11 @@ export class ExtensionHost {
         this.showMessageBox(owner, request),
       previewImage: (owner: SessionOwner, request: { src: string; name: string }) =>
         this.previewImage(owner, request),
-      showWorkspaceMenu: (owner: SessionOwner, request: WorkspaceMenuRequest, signal: AbortSignal) =>
-        this.showWorkspaceMenu(owner, request, signal),
+      showWorkspaceMenu: (
+        owner: SessionOwner,
+        request: WorkspaceMenuRequest,
+        signal: AbortSignal,
+      ) => this.showWorkspaceMenu(owner, request, signal),
       "floatingChat.register": (owner: SessionOwner, context: Record<string, string>) =>
         this.registerExtensionFloatingChat(owner, context),
       "floatingChat.setContext": (owner: SessionOwner, context: Record<string, string>) =>
@@ -2482,47 +2490,67 @@ export class ExtensionHost {
         menu: null,
         release: () => signal.removeEventListener("abort", abort),
         resolve,
+        reject,
       };
       this.workspaceMenu = pending;
       signal.addEventListener("abort", abort, { once: true });
-      void this.bridge.openExtensionWorkspaceMenu(this.hostInstanceId, {
-        id, frameId: owner.frameId, pageId: owner.pageId, anchor: request.anchor,
-      }).then((anchor) => {
-        if (this.workspaceMenu !== pending) return;
-        if (!anchor) {
-          this.closeWorkspaceMenu(id);
-          return;
-        }
-        pending.menu = { id, anchor, items: request.items };
-        this.publish();
-      }, (error: unknown) => {
-        if (this.workspaceMenu !== pending) return;
-        this.workspaceMenu = null;
-        pending.release();
-        reject(error);
-      });
+      void this.bridge
+        .openExtensionWorkspaceMenu(this.hostInstanceId, {
+          id,
+          frameId: owner.frameId,
+          pageId: owner.pageId,
+          anchor: request.anchor,
+        })
+        .then(
+          (anchor) => {
+            if (this.workspaceMenu !== pending) return;
+            if (!anchor) {
+              this.closeWorkspaceMenu(id);
+              return;
+            }
+            pending.menu = { id, anchor, items: request.items };
+            this.publish();
+          },
+          (error: unknown) => {
+            if (this.workspaceMenu !== pending) return;
+            this.workspaceMenu = null;
+            pending.release();
+            reject(error);
+          },
+        );
     });
   }
 
-  public closeWorkspaceMenu(id: number, selection: string | null = null, restoreFocus = false): void {
+  public closeWorkspaceMenu(
+    id: number,
+    selection: string | null = null,
+    restoreFocus = false,
+  ): void {
     const pending = this.workspaceMenu;
     if (pending?.id !== id) return;
-    if (selection !== null && !pending.menu?.items.some((item) =>
-      item.kind === "action" && item.id === selection && !item.disabled)) return;
+    if (
+      selection !== null &&
+      !pending.menu?.items.some(
+        (item) => item.kind === "action" && item.id === selection && !item.disabled,
+      )
+    )
+      return;
     this.workspaceMenu = null;
     pending.release();
     if (pending.menu) this.publish();
-    void this.bridge.closeExtensionWorkspaceMenu(this.hostInstanceId, id, restoreFocus)
-      .then(() => pending.resolve(selection), (error: unknown) => {
-        console.error("Unable to release the workspace menu.", error);
-        pending.resolve(null);
-      });
+    void this.bridge
+      .closeExtensionWorkspaceMenu(this.hostInstanceId, id, restoreFocus)
+      .then((closed) => pending.resolve(closed ? selection : null), pending.reject);
   }
 
   private dismissWorkspaceMenu(frameId?: string, pageId?: string): void {
     const pending = this.workspaceMenu;
-    if (pending && (frameId === undefined || pending.owner.frameId === frameId) &&
-        (pageId === undefined || pending.owner.pageId === pageId)) this.closeWorkspaceMenu(pending.id);
+    if (
+      pending &&
+      (frameId === undefined || pending.owner.frameId === frameId) &&
+      (pageId === undefined || pending.owner.pageId === pageId)
+    )
+      this.closeWorkspaceMenu(pending.id);
   }
 
   private setUnsaved(frameId: string, unsaved: boolean): void {

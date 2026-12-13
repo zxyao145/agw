@@ -1,9 +1,7 @@
 import * as React from "react";
 import {
   Checkbox as CheckboxPrimitive,
-  ContextMenu as ContextMenuPrimitive,
   Dialog as DialogPrimitive,
-  DropdownMenu as DropdownMenuPrimitive,
   Popover as PopoverPrimitive,
   RadioGroup as RadioGroupPrimitive,
   Select as SelectPrimitive,
@@ -206,124 +204,6 @@ export function Tabs({
     </TabsPrimitive.Root>
   );
 }
-
-function DropdownRoot(props: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root {...props} />;
-}
-
-function DropdownTrigger(props: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
-  return <DropdownMenuPrimitive.Trigger {...props} />;
-}
-
-function DropdownContent({
-  children,
-  ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
-  return (
-    <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content
-        className="ui-menu-content"
-        sideOffset={4}
-        collisionPadding={POPUP_COLLISION_PADDING}
-        {...props}
-      >
-        {children}
-      </DropdownMenuPrimitive.Content>
-    </DropdownMenuPrimitive.Portal>
-  );
-}
-
-function DropdownItem({
-  children,
-  className,
-  disabledReason,
-  destructive = false,
-  ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
-  disabledReason?: string;
-  destructive?: boolean;
-}) {
-  return (
-    <DropdownMenuPrimitive.Item
-      className={["ui-menu-item", destructive && "ui-menu-item-destructive", className]
-        .filter(Boolean)
-        .join(" ")}
-      title={disabledReason}
-      aria-description={disabledReason}
-      {...props}
-    >
-      {children}
-    </DropdownMenuPrimitive.Item>
-  );
-}
-
-function DropdownSeparator(props: React.ComponentProps<typeof DropdownMenuPrimitive.Separator>) {
-  return <DropdownMenuPrimitive.Separator className="ui-menu-separator" {...props} />;
-}
-
-export const Menu = {
-  Root: DropdownRoot,
-  Trigger: DropdownTrigger,
-  Content: DropdownContent,
-  Item: DropdownItem,
-  Separator: DropdownSeparator,
-};
-
-function ContextRoot(props: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  return <ContextMenuPrimitive.Root {...props} />;
-}
-
-function ContextTrigger(props: React.ComponentProps<typeof ContextMenuPrimitive.Trigger>) {
-  return <ContextMenuPrimitive.Trigger {...props} />;
-}
-
-function ContextContent(props: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
-  return (
-    <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Content
-        className="ui-menu-content"
-        collisionPadding={POPUP_COLLISION_PADDING}
-        {...props}
-      />
-    </ContextMenuPrimitive.Portal>
-  );
-}
-
-function ContextItem({
-  children,
-  className,
-  disabledReason,
-  destructive = false,
-  ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Item> & {
-  disabledReason?: string;
-  destructive?: boolean;
-}) {
-  return (
-    <ContextMenuPrimitive.Item
-      className={["ui-menu-item", destructive && "ui-menu-item-destructive", className]
-        .filter(Boolean)
-        .join(" ")}
-      title={disabledReason}
-      aria-description={disabledReason}
-      {...props}
-    >
-      {children}
-    </ContextMenuPrimitive.Item>
-  );
-}
-
-function ContextSeparator(props: React.ComponentProps<typeof ContextMenuPrimitive.Separator>) {
-  return <ContextMenuPrimitive.Separator className="ui-menu-separator" {...props} />;
-}
-
-export const ContextMenu = {
-  Root: ContextRoot,
-  Trigger: ContextTrigger,
-  Content: ContextContent,
-  Item: ContextItem,
-  Separator: ContextSeparator,
-};
 
 export function Dialog({
   open,

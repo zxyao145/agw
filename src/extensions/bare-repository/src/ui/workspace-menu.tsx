@@ -1,5 +1,12 @@
 import type { ExtensionApi, WorkspaceMenuAnchor, WorkspaceMenuItem } from "@agw/extension-sdk";
-import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { errorMessage } from "../view";
 import { IconButton } from "./index";
 
@@ -24,11 +31,14 @@ export function contextMenuAnchor(event: MouseEvent | KeyboardEvent): WorkspaceM
 export function useWorkspaceMenu(api: ExtensionApi) {
   const current = useRef<AbortController | null>(null);
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => () => {
-    const menu = current.current;
-    current.current = null;
-    menu?.abort();
-  }, []);
+  useEffect(
+    () => () => {
+      const menu = current.current;
+      current.current = null;
+      menu?.abort();
+    },
+    [],
+  );
 
   function open(trigger: HTMLElement, anchor: WorkspaceMenuAnchor, entries: readonly Entry[]) {
     current.current?.abort();
@@ -41,14 +51,16 @@ export function useWorkspaceMenu(api: ExtensionApi) {
     });
     trigger.focus({ preventScroll: true });
     setExpanded(true);
-    void api.ui.showWorkspaceMenu({ anchor, items }, { signal: controller.signal })
+    void api.ui
+      .showWorkspaceMenu({ anchor, items }, { signal: controller.signal })
       .then((id) => {
         if (id !== null && !controller.signal.aborted && trigger.isConnected) {
           entries.find((entry) => entry?.id === id && !entry.disabled)?.run();
         }
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) api.ui.notify({ type: "error", message: errorMessage(error) });
+        if (!controller.signal.aborted)
+          api.ui.notify({ type: "error", message: errorMessage(error) });
       })
       .finally(() => {
         if (current.current !== controller) return;

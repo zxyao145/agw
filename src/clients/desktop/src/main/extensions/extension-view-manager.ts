@@ -332,12 +332,18 @@ export class ExtensionViewManager {
       };
       if (this.workspaceMenu?.frame === frame) {
         const previous = frame.view.getBounds();
-        if (!update.visible || previous.x !== bounds.x || previous.y !== bounds.y ||
-            previous.width !== bounds.width || previous.height !== bounds.height) {
+        if (
+          !update.visible ||
+          previous.x !== bounds.x ||
+          previous.y !== bounds.y ||
+          previous.width !== bounds.width ||
+          previous.height !== bounds.height
+        ) {
           this.dismissWorkspaceMenu();
         }
       }
-      if (!update.visible && this.workspaceMenuFocus?.frame === frame) this.workspaceMenuFocus = null;
+      if (!update.visible && this.workspaceMenuFocus?.frame === frame)
+        this.clearWorkspaceMenuFocus();
       frame.view.setBounds(bounds);
       frame.view.setVisible(frame.visibility.setLayoutVisible(update.visible));
     }
@@ -403,10 +409,18 @@ export class ExtensionViewManager {
     const { frameId, pageId, id, anchor } = request;
     const window = this.options.getMainWindow();
     const frame = this.frames.get(frameId);
-    if (!window || window.isDestroyed() || !window.isFocused() ||
-        !frame?.inWindow || !frame.view.getVisible() ||
-        !this.options.registry.isCurrentPage(frameId, pageId)) return null;
+    if (
+      !window ||
+      window.isDestroyed() ||
+      !window.isFocused() ||
+      !frame?.inWindow ||
+      !frame.view.getVisible() ||
+      !this.options.registry.isCurrentPage(frameId, pageId)
+    )
+      return null;
 
+    // 原生视图的 bounds 使用 DIP，锚点在两个页面中使用各自的 CSS 像素。
+    // Native view bounds use DIP; the anchor uses the CSS pixels of each page.
     const bounds = frame.view.getBounds();
     const viewZoom = frame.view.webContents.getZoomFactor();
     const hostZoom = window.webContents.getZoomFactor();
@@ -438,30 +452,58 @@ export class ExtensionViewManager {
     return position;
   }
 
-  public closeWorkspaceMenu(id: number, restoreFocus: boolean): void {
+  public closeWorkspaceMenu(id: number, restoreFocus: boolean): boolean {
     const menu = this.workspaceMenu;
-    if (menu?.id !== id) return;
+    if (menu?.id !== id) return false;
     this.workspaceMenu = null;
     menu.window.off("blur", this.dismissWorkspaceMenu);
-    if (!restoreFocus) return;
-    this.workspaceMenuFocus = menu;
-    if (!menu.frame.visibility.isObscured) this.restoreWorkspaceMenuFocus();
+    if (restoreFocus) {
+      this.workspaceMenuFocus = menu;
+      if (menu.frame.visibility.isObscured) {
+        menu.window.webContents.on("input-event", this.cancelWorkspaceMenuFocusOnInput);
+        menu.window.once("blur", this.clearWorkspaceMenuFocus);
+      } else {
+        this.restoreWorkspaceMenuFocus();
+      }
+    }
+    return true;
   }
 
   private dismissWorkspaceMenu = (): void => {
-    this.workspaceMenuFocus = null;
+    this.clearWorkspaceMenuFocus();
     const menu = this.workspaceMenu;
     if (!menu) return;
     this.closeWorkspaceMenu(menu.id, false);
-    this.options.emit({ type: "workspace-menu-dismissed", extensionId: menu.frame.instanceId, id: menu.id });
+    this.options.emit({
+      type: "workspace-menu-dismissed",
+      extensionId: menu.frame.instanceId,
+      id: menu.id,
+    });
+  };
+
+  private cancelWorkspaceMenuFocusOnInput = (_event: Electron.Event, input: Electron.InputEvent) => {
+    if (input.type === "mouseDown" || input.type === "keyDown") this.clearWorkspaceMenuFocus();
+  };
+
+  private clearWorkspaceMenuFocus = (): void => {
+    const owner = this.workspaceMenuFocus;
+    this.workspaceMenuFocus = null;
+    if (owner && !owner.window.isDestroyed()) {
+      owner.window.webContents.off("input-event", this.cancelWorkspaceMenuFocusOnInput);
+      owner.window.off("blur", this.clearWorkspaceMenuFocus);
+    }
   };
 
   private restoreWorkspaceMenuFocus(): void {
     const owner = this.workspaceMenuFocus;
-    this.workspaceMenuFocus = null;
-    if (owner && !owner.window.isDestroyed() && owner.window.isFocused() &&
-        owner.window.webContents.isFocused() &&
-        this.options.registry.isCurrentPage(owner.frame.frameId, owner.pageId)) {
+    this.clearWorkspaceMenuFocus();
+    if (
+      owner &&
+      !owner.window.isDestroyed() &&
+      owner.window.isFocused() &&
+      owner.window.webContents.isFocused() &&
+      this.options.registry.isCurrentPage(owner.frame.frameId, owner.pageId)
+    ) {
       this.focus(owner.frame.frameId);
     }
   }
@@ -533,7 +575,7 @@ export class ExtensionViewManager {
     const frame = this.frames.get(frameId);
     if (!frame) return;
     if (this.workspaceMenu?.frame === frame) this.dismissWorkspaceMenu();
-    if (this.workspaceMenuFocus?.frame === frame) this.workspaceMenuFocus = null;
+    if (this.workspaceMenuFocus?.frame === frame) this.clearWorkspaceMenuFocus();
     this.frames.delete(frameId);
     this.options.registry.unregister(frameId);
     frame.visibility.destroy();

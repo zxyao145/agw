@@ -315,7 +315,6 @@ button.ui-ref-chip {
 }
 
 .ui-tooltip,
-.ui-menu-content,
 .ui-popover,
 .ui-ref-picker-content,
 .ui-select-content {
@@ -338,61 +337,6 @@ button.ui-ref-chip {
 
 .ui-tooltip-arrow {
   fill: var(--popover);
-}
-
-.ui-menu-content {
-  --ui-menu-available-width: var(
-    --radix-dropdown-menu-content-available-width,
-    var(--radix-context-menu-content-available-width)
-  );
-  --ui-menu-available-height: var(
-    --radix-dropdown-menu-content-available-height,
-    var(--radix-context-menu-content-available-height)
-  );
-  min-width: min(180px, var(--ui-menu-available-width));
-  max-width: var(--ui-menu-available-width);
-  max-height: min(70vh, 420px, var(--ui-menu-available-height));
-  overflow: auto;
-  padding: 4px;
-}
-
-.ui-menu-item {
-  position: relative;
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  border: 0;
-  border-radius: calc(var(--radius) - 2px);
-  padding: 6px 8px;
-  background: transparent;
-  color: var(--foreground);
-  cursor: pointer;
-  font-size: 14px;
-  outline: none;
-  text-align: left;
-  user-select: none;
-}
-
-.ui-menu-item[data-highlighted],
-.ui-menu-item[data-state="open"] {
-  background: var(--accent);
-}
-
-.ui-menu-item[data-disabled] {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.ui-menu-item-destructive {
-  color: var(--destructive);
-}
-
-.ui-menu-separator {
-  height: 1px;
-  margin: 4px 2px;
-  border: 0;
-  background: var(--border);
 }
 
 .ui-popover,

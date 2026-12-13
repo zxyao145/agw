@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Cloud,
   CloudDownload,
+  Download,
   File,
   Folder,
   FolderGit2,
@@ -25,7 +26,15 @@ import {
   MoreHorizontal,
   Plus,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { repositoryFileTabOptions } from "./file-tab-options";
 import {
   CloneDialog,
@@ -230,7 +239,12 @@ function BranchRow({
   const showContextMenu = (event: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>) => {
     if (actions.length === 0) return;
     event.preventDefault();
-    const trigger = event.currentTarget.querySelector<HTMLElement>(".branch-row:not(:disabled)");
+    const button =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("button:not(:disabled)")
+        : null;
+    const trigger =
+      button ?? event.currentTarget.querySelector<HTMLElement>(".branch-row:not(:disabled)");
     open(trigger ?? event.currentTarget, contextMenuAnchor(event), actions);
   };
   return (
@@ -283,9 +297,7 @@ function BranchRow({
           {branchCounts(branch) && (
             <span className="branch-row-counts">{branchCounts(branch)}</span>
           )}
-          {branch.name === defaultBranch && (
-            <span className="branch-row-default">default</span>
-          )}
+          {branch.name === defaultBranch && <span className="branch-row-default">default</span>}
           {dirty && <i className="branch-row-dirty" title="Uncommitted changes" />}
         </Button>
         <WorkspaceMenuButton
@@ -902,10 +914,11 @@ function RepositorySidebar({
   function actionsFor(row: BranchRowData): WorkspaceMenuAction[] {
     if (!repo || !branchList) return [];
     const checkout = row.location;
+    const isLinkedWorktree = row.kind === "worktree" && !!checkout && checkout !== repo.path;
     const canDeleteBranch =
       row.kind !== "remote" && !row.detached && row.branch.name !== branchList.defaultBranch;
     const removeActions: WorkspaceMenuAction[] = [];
-    if (row.kind === "worktree" && checkout && checkout !== repo.path) {
+    if (isLinkedWorktree) {
       removeActions.push({
         id: "delete-directory",
         label: "Delete Directory",
@@ -1041,7 +1054,7 @@ function RepositorySidebar({
           ),
       });
     }
-    if (canDeleteBranch) {
+    if (canDeleteBranch && !isLinkedWorktree) {
       actions.push({
         id: "delete-branch",
         label: "Delete",
@@ -1132,7 +1145,9 @@ function RepositorySidebar({
                 label: "Clone repository…",
                 icon: "Download",
                 disabled: singleRoot,
-                disabledReason: singleRoot ? "The Project root is already a repository." : undefined,
+                disabledReason: singleRoot
+                  ? "The Project root is already a repository."
+                  : undefined,
                 run: () => setDialog({ kind: "clone" }),
               },
             ]}

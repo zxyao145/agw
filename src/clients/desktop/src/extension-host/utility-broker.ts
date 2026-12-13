@@ -499,7 +499,11 @@ export class UtilityExtensionBroker {
     return value;
   }
 
-  private async requestWorkbench<T>(method: string, args: unknown[], signal?: AbortSignal): Promise<T> {
+  private async requestWorkbench<T>(
+    method: string,
+    args: unknown[],
+    signal?: AbortSignal,
+  ): Promise<T> {
     assertRpcControlOnly({ kind: "request", id: 1, method, params: args });
     const value = await this.workbench.request<T>(method, args, { signal });
     assertRpcControlOnly({ kind: "response", id: 1, ok: true, value });

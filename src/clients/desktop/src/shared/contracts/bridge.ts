@@ -186,7 +186,11 @@ export type AgwDesktopBridge = {
     hostInstanceId: string,
     request: OpenExtensionWorkspaceMenu,
   ): Promise<WorkspaceMenuAnchor | null>;
-  closeExtensionWorkspaceMenu(hostInstanceId: string, id: number, restoreFocus: boolean): Promise<void>;
+  closeExtensionWorkspaceMenu(
+    hostInstanceId: string,
+    id: number,
+    restoreFocus: boolean,
+  ): Promise<boolean>;
   setExtensionFrameBackground(hostInstanceId: string, color: string): Promise<void>;
   destroyExtensionFrame(hostInstanceId: string, frameId: string): Promise<void>;
   terminateExtensionFrameProcess(hostInstanceId: string, frameId: string): Promise<void>;

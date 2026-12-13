@@ -1,0 +1,5 @@
+@import "tailwindcss" source(none);
+@import "../../../packages/components/src/ui-tokens/tokens.css";
+
+@source "../../../desktop/renderer/src/runtime/components/workspace/workspace-action-menu.tsx";
+@source "../../../packages/components/src/ui-web/shadcn/dropdown-menu.tsx";

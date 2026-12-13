@@ -415,7 +415,12 @@ function objectFields(value: unknown, path: string): Record<string, unknown> {
 function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
   const { anchor: rawAnchor, items: rawItems } = objectFields(value, "menu");
   const { kind, x, y, width, height } = objectFields(rawAnchor, "menu.anchor");
-  if (typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y)) {
+  if (
+    typeof x !== "number" ||
+    !Number.isFinite(x) ||
+    typeof y !== "number" ||
+    !Number.isFinite(y)
+  ) {
     throw invalidArgument("The menu anchor must have finite coordinates.");
   }
   let anchor: WorkspaceMenuAnchor;
@@ -423,12 +428,18 @@ function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
     anchor = { kind, x, y };
   } else if (
     kind === "rect" &&
-    typeof width === "number" && Number.isFinite(width) && width > 0 &&
-    typeof height === "number" && Number.isFinite(height) && height > 0
+    typeof width === "number" &&
+    Number.isFinite(width) &&
+    width > 0 &&
+    typeof height === "number" &&
+    Number.isFinite(height) &&
+    height > 0
   ) {
     anchor = { kind, x, y, width, height };
   } else {
-    throw invalidArgument("The menu anchor must be a point or a rectangle with positive dimensions.");
+    throw invalidArgument(
+      "The menu anchor must be a point or a rectangle with positive dimensions.",
+    );
   }
   if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 64) {
     throw invalidArgument("A workspace menu must contain 1 to 64 items.");
@@ -436,7 +447,10 @@ function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
   const ids = new Set<string>();
   const items = rawItems.map((rawItem: unknown, index): WorkspaceMenuItem => {
     const path = `menu.items[${index}]`;
-    const { kind, id, label, icon, disabled, disabledReason, destructive } = objectFields(rawItem, path);
+    const { kind, id, label, icon, disabled, disabledReason, destructive } = objectFields(
+      rawItem,
+      path,
+    );
     if (kind === "separator") return { kind };
     if (kind !== "action" || !isText(id, 1, 64) || !isText(label, 1, 160)) {
       throw invalidArgument(`${path} must be an action with an ID and a label, or a separator.`);
@@ -448,8 +462,10 @@ function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
     if (disabledReason !== undefined && !isText(disabledReason, 1, 255)) {
       throw invalidArgument(`${path}.disabledReason must contain 1 to 255 characters.`);
     }
-    if ((disabled !== undefined && typeof disabled !== "boolean") ||
-        (destructive !== undefined && typeof destructive !== "boolean")) {
+    if (
+      (disabled !== undefined && typeof disabled !== "boolean") ||
+      (destructive !== undefined && typeof destructive !== "boolean")
+    ) {
       throw invalidArgument(`${path}.disabled and destructive must be booleans.`);
     }
     ids.add(id);
@@ -1724,10 +1740,21 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "ui.showWorkspaceMenu": (connection, params, signal) => {
-        if (connection.kind !== "sidebarView" && connection.kind !== "mainView" && connection.kind !== "fileViewer") {
-          throw createExtensionError("ERR_UNSUPPORTED_OPERATION", "Only workspace views can open workspace menus.");
+        if (
+          connection.kind !== "sidebarView" &&
+          connection.kind !== "mainView" &&
+          connection.kind !== "fileViewer"
+        ) {
+          throw createExtensionError(
+            "ERR_UNSUPPORTED_OPERATION",
+            "Only workspace views can open workspace menus.",
+          );
         }
-        return this.options.showWorkspaceMenu(this.owner(connection), toWorkspaceMenuRequest(params), signal);
+        return this.options.showWorkspaceMenu(
+          this.owner(connection),
+          toWorkspaceMenuRequest(params),
+          signal,
+        );
       },
       "ui.previewImage": (connection, params) => {
         if (connection.kind === "background") {

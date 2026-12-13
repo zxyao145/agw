@@ -890,7 +890,10 @@ function HistoryPage({
   const mergeSelected = selectedCommits.some((commit) => commit.parents.length > 1);
   const cherryPickCommits = [...selectedCommits].reverse();
 
-  function showCommitMenu(event: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>, commit: RepositoryCommit) {
+  function showCommitMenu(
+    event: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>,
+    commit: RepositoryCommit,
+  ) {
     event.preventDefault();
     const selected = selectedIds.has(commit.id);
     if (!selected) selectOnlyCommit(commit.id);
@@ -902,7 +905,9 @@ function HistoryPage({
         disabled: !branches || hasMergeCommit,
         disabledReason: !branches
           ? "Branch information is unavailable."
-          : hasMergeCommit ? "Merge commits cannot be cherry-picked." : undefined,
+          : hasMergeCommit
+            ? "Merge commits cannot be cherry-picked."
+            : undefined,
         run: () => setCherryPickOpen(true),
       },
       {
@@ -914,7 +919,11 @@ function HistoryPage({
         },
       },
       null,
-      { id: "copy-hash", label: "Copy commit hash", run: () => copyText(api, commit.id, "Commit hash copied.") },
+      {
+        id: "copy-hash",
+        label: "Copy commit hash",
+        run: () => copyText(api, commit.id, "Commit hash copied."),
+      },
       { id: "copy-message", label: "Copy message", run: () => copyCommitMessage(commit.id) },
     ]);
   }

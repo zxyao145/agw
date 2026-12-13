@@ -35,7 +35,11 @@ const { values } = parseArgs({
   args,
   options: { scenario: { type: "string", default: "full" } },
 });
-if (!["full", "frame-visibility", "server-extension", "local-skills"].includes(values.scenario)) {
+if (
+  !["full", "frame-visibility", "server-extension", "local-skills", "workspace-menu"].includes(
+    values.scenario,
+  )
+) {
   throw new Error(`Unknown extension test scenario: ${values.scenario}`);
 }
 

@@ -1431,9 +1431,9 @@ test("Sidebar_FeatureWithoutCommitsAhead_AllowsSubmittingMergeIntoDefaultBranch"
   const before = git("rev-parse", "main");
   await page.locator('[data-branch="261130-feature"]').click({ button: "right" });
   const merge = page.getByRole("menuitem", { name: "Merge into default branch", exact: true });
-  await page.getByRole("menuitem", { name: "Delete", exact: true }).waitFor();
   await page.getByRole("menuitem", { name: "Delete Directory", exact: true }).waitFor();
   await page.getByRole("menuitem", { name: "Delete Directory & Branch", exact: true }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
   assert.equal(await merge.isEnabled(), true);
   await merge.click();
   const submit = page.getByRole("button", { name: "Merge", exact: true });
@@ -1476,10 +1476,8 @@ test("RebaseDialog_UpstreamSelection_SubmitsDirectlyToRebase", async (t) => {
 });
 
 test("Sidebar_LocalBranch_UsesShortMenuLabelsAndDeletesAfterConfirmation", async (t) => {
-  const { page, errors, rpcRequests, projectId, git, answerMessageBoxes } = await openRepository(
-    t,
-    "sidebar",
-  );
+  const { page, errors, rpcRequests, projectId, git, answerMessageBoxes, beforeRequest } =
+    await openRepository(t, "sidebar");
   const row = page.locator('[data-branch="A"]');
   const deleteBranch = page.getByRole("menuitem", { name: "Delete", exact: true });
   await row.click();
@@ -1488,9 +1486,19 @@ test("Sidebar_LocalBranch_UsesShortMenuLabelsAndDeletesAfterConfirmation", async
   for (const name of ["Merge into", "Rebase", "New branch"])
     await page.getByRole("menuitem", { name, exact: true }).waitFor();
 
-  answerMessageBoxes(0);
-  await deleteBranch.click();
-  await page.getByRole("menu").waitFor({ state: "hidden" });
+  const confirmation = Promise.withResolvers<void>();
+  beforeRequest(({ method }) => {
+    if (method === "dialog.showMessageBox") return confirmation.promise;
+  });
+  try {
+    answerMessageBoxes(0);
+    await deleteBranch.click();
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    await page.locator('main.sidebar[aria-busy="true"]').waitFor();
+  } finally {
+    confirmation.resolve();
+    beforeRequest(undefined);
+  }
   await page.locator('main.sidebar[aria-busy="false"]').waitFor();
   assert.equal(rpcRequests.filter(({ method }) => method === "dialog.showMessageBox").length, 1);
   assert.equal(git("branch", "--list", "A"), "A");
@@ -1548,7 +1556,7 @@ test(
     assert.equal(git("rev-parse", "A"), tip);
 
     await worktree.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Delete Directory & Branch", exact: true }).click();
     assert.deepEqual(await success.promise, { type: "success", message: "Branch A deleted." });
     await branch.waitFor({ state: "detached" });
     assert.equal(git("branch", "--list", "A"), "");
@@ -1583,15 +1591,35 @@ test(
   },
 );
 
-test("Sidebar_ContextMenuInNarrowView_StaysInsideTheView", async (t) => {
+test("Sidebar_ContextMenuByTheDivider_UsesTheWorkspaceViewport", async (t) => {
   const { page, errors, row } = await openNarrowSidebarWithLongBranch(t);
+  await page.setViewportSize({ width: 640, height: 600 });
+  const sidebar = page.locator("#root");
+  await sidebar.evaluate((element) => {
+    element.style.width = "200px";
+  });
   const box = (await row.boundingBox())!;
-  await row.click({ button: "right", position: { x: 140 - box.x, y: box.height / 2 } });
+  await row.click({ button: "right", position: { x: box.width - 6, y: box.height / 2 } });
   await assertMenuInsideViewport(page);
+  const action = page.getByRole("menuitem", { name: "Show history" });
+  const sidebarRight = await sidebar.evaluate((element) => element.getBoundingClientRect().right);
+  const { x, width } = (await action.boundingBox())!;
+  assert.ok(x + width / 2 > sidebarRight);
+  assert.equal(
+    await action.locator("span").evaluate((label) => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getClientRects().length;
+    }),
+    1,
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("menu").waitFor({ state: "hidden" });
+  assert.equal(await row.evaluate((element) => document.activeElement === element), true);
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_BranchActionsInNarrowView_StaysInsideTheView", async (t) => {
+test("Sidebar_BranchActionsInNarrowWorkspace_StaysInsideTheViewport", async (t) => {
   const { page, errors, branch } = await openNarrowSidebarWithLongBranch(t);
   await page.getByRole("button", { name: `Actions for ${branch}` }).click();
   await assertMenuInsideViewport(page);
@@ -1605,6 +1633,8 @@ test("Sidebar_LinkedWorktreeOutsideFeatureDirectory_OffersBothDeletionModes", as
   await page.reload();
   const worktree = page.getByRole("region", { name: "Worktrees" }).locator('[data-branch="A"]');
   await worktree.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete Directory & Branch", exact: true }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
   answerMessageBoxes(1);
   await page.getByRole("menuitem", { name: "Delete Directory", exact: true }).click();
 

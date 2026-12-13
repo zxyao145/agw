@@ -51,10 +51,12 @@ export function WorkspaceActionMenu({
         }}
       >
         {items.map((item, index) => {
-          if (item.kind === "separator") return <DropdownMenuSeparator key={`separator:${index}`} />;
-          const Icon = item.icon && Object.hasOwn(icons, item.icon)
-            ? icons[item.icon as keyof typeof icons]
-            : null;
+          if (item.kind === "separator")
+            return <DropdownMenuSeparator key={`separator:${index}`} />;
+          const Icon =
+            item.icon && Object.hasOwn(icons, item.icon)
+              ? icons[item.icon as keyof typeof icons]
+              : null;
           return (
             <DropdownMenuItem
               key={`action:${item.id}`}
