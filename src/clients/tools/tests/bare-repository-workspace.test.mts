@@ -818,7 +818,7 @@ test(
     await list.press("Enter");
     await page
       .getByRole("list", { name: "Unstaged", exact: true })
-      .getByRole("button", { name: /z-root\.txt/u })
+      .getByText("z-root.txt", { exact: true })
       .waitFor();
     assert.equal(await list.getAttribute("aria-pressed"), "true");
     await treeButton.press("Enter");
@@ -862,13 +862,16 @@ test(
     await tree.press("ArrowRight");
     const deleted = tree.getByRole("treeitem", { name: "README.md (Deleted)" });
     assert.equal(await activePath(), "README.md");
-    assert.equal(await deleted.getAttribute("aria-disabled"), "true");
+    const openedDeletion = Promise.withResolvers<Record<string, unknown>>();
+    beforeRequest(({ method, input }) => {
+      if (method === "workspace.openFile") openedDeletion.resolve(input);
+    });
     await tree.press("Enter");
-    await deleted.dblclick({ force: true });
-    assert.equal(
-      rpcRequests.some(({ method }) => method === "workspace.openFile"),
-      false,
-    );
+    assert.deepEqual(await openedDeletion.promise, {
+      uri: `agw-cloud://local/${projectId}/workspace/project/README.md`,
+      options: { preview: true, diffScope: "staged" },
+    });
+    assert.equal(await deleted.getAttribute("aria-selected"), "true");
     assert.equal(
       rpcRequests.some(({ method, input }) => method === "repositories.tree" && input.path !== ""),
       false,
@@ -935,8 +938,10 @@ test(
 );
 
 test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000 }, async (t) => {
-  const { page, workspace, projectId, git, beforeRequest, rpcRequests, errors } =
-    await openRepository(t, "sidebar");
+  const { page, workspace, projectId, git, beforeRequest, errors } = await openRepository(
+    t,
+    "sidebar",
+  );
   git("rm", "README.md");
   await writeFile(resolve(workspace, "project/README.md"), "Recreated\n");
   await page.reload();
@@ -947,16 +952,22 @@ test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000
   const deleted = tree.getByRole("treeitem", { name: "README.md (Deleted)" });
   const recreated = tree.getByRole("treeitem", { name: "README.md (Untracked)" });
   await recreated.waitFor();
-  assert.equal(await deleted.getAttribute("aria-disabled"), "true");
   await tree.press("Home");
   await tree.press("ArrowRight");
   assert.equal(await tree.getAttribute("aria-activedescendant"), await deleted.getAttribute("id"));
-  await tree.press("Enter");
-  assert.ok(rpcRequests.every(({ method }) => method !== "workspace.openFile"));
-
-  const opened = Promise.withResolvers<unknown>();
+  const stagedDiff = Promise.withResolvers<Record<string, unknown>>();
+  const unstagedDiff = Promise.withResolvers<Record<string, unknown>>();
   beforeRequest(({ method, input }) => {
-    if (method === "workspace.openFile") opened.resolve(input.uri);
+    if (method !== "workspace.openFile") return;
+    const options = input.options as { diffScope: string };
+    if (options.diffScope === "staged") stagedDiff.resolve(input);
+    else unstagedDiff.resolve(input);
+  });
+  const uri = `agw-cloud://local/${projectId}/workspace/project/README.md`;
+  await tree.press("Enter");
+  assert.deepEqual(await stagedDiff.promise, {
+    uri,
+    options: { preview: true, diffScope: "staged" },
   });
   await tree.press("ArrowDown");
   await tree.press("ArrowRight");
@@ -965,7 +976,10 @@ test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000
     await recreated.getAttribute("id"),
   );
   await tree.press("Enter");
-  assert.equal(await opened.promise, `agw-cloud://local/${projectId}/workspace/project/README.md`);
+  assert.deepEqual(await unstagedDiff.promise, {
+    uri,
+    options: { preview: true, diffScope: "unstaged" },
+  });
   await modes.getByRole("button", { name: "List" }).click();
   await modes.getByRole("button", { name: "Tree" }).click();
   await recreated.waitFor();
@@ -1006,10 +1020,71 @@ test("Sidebar_ChangesModes_ShowAFileInBothStagingGroups", async (t) => {
   await page.getByRole("button", { name: "Staged 1 file", exact: true }).click();
   const stagedList = page.getByRole("list", { name: "Staged", exact: true });
   const unstagedList = page.getByRole("list", { name: "Unstaged", exact: true });
-  await stagedList.getByRole("button", { name: /both\.txt/u }).waitFor();
-  await unstagedList.getByRole("button", { name: /both\.txt/u }).waitFor();
+  await stagedList.getByText("both.txt", { exact: true }).waitFor();
+  await unstagedList.getByText("both.txt", { exact: true }).waitFor();
   assert.equal(await stagedList.locator(".status").textContent(), "A");
   assert.equal(await unstagedList.locator(".status").textContent(), "M");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", async (t) => {
+  const { page, workspace, git, errors } = await openRepository(t, "sidebar");
+  const checkout = resolve(workspace, "project");
+  const directory = resolve(checkout, "src/nested");
+  await mkdir(directory, { recursive: true });
+  await writeFile(resolve(directory, "one.txt"), "One\n");
+  await writeFile(resolve(directory, "two.txt"), "Two\n");
+  await writeFile(resolve(checkout, "pending.txt"), "Pending\n");
+  await writeFile(resolve(checkout, "README.md"), "Index\n");
+  git("add", "README.md");
+  await writeFile(resolve(checkout, "README.md"), "Working\n");
+
+  await page.reload();
+  await page.addStyleTag({ url: "/__agw/theme-defaults.css" });
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+  const folder = tree.getByRole("treeitem", { name: "src/nested (2 files)", exact: true });
+  const colors = await folder.locator(".changes-tree-folder-icon").evaluate((element) => {
+    const reference = document.createElement("span");
+    reference.style.color = "var(--color-blue-500)";
+    element.after(reference);
+    const folder = getComputedStyle(element).color;
+    const expectedFolder = getComputedStyle(reference).color;
+    reference.style.color = "var(--foreground)";
+    const expectedAction = getComputedStyle(reference).color;
+    reference.remove();
+    return { folder, expectedFolder, expectedAction };
+  });
+  const stageDirectory = folder.getByRole("button", { name: "Stage src/nested", exact: true });
+  assert.equal(colors.folder, colors.expectedFolder);
+  assert.equal(
+    await stageDirectory.locator("svg").evaluate((element) => getComputedStyle(element).color),
+    colors.expectedAction,
+  );
+  await stageDirectory.click();
+  await tree.getByRole("treeitem", { name: "Staged (3 files)", exact: true }).waitFor();
+  assert.equal(git("show", ":README.md"), "Index");
+  assert.equal(
+    git("diff", "--cached", "--name-only"),
+    "README.md\nsrc/nested/one.txt\nsrc/nested/two.txt",
+  );
+  await folder.getByRole("button", { name: "Unstage src/nested", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "Staged (1 file)", exact: true }).waitFor();
+
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  const unstaged = page.getByRole("region", { name: "Unstaged", exact: true });
+  const staged = page.getByRole("region", { name: "Staged", exact: true });
+  await unstaged.getByRole("button", { name: "Stage pending.txt", exact: true }).press("Enter");
+  await staged.getByRole("button", { name: "Unstage pending.txt", exact: true }).waitFor();
+  await staged.getByRole("button", { name: "Unstage pending.txt", exact: true }).click();
+  await unstaged.getByRole("button", { name: "Stage pending.txt", exact: true }).waitFor();
+  await unstaged.getByRole("button", { name: "Stage All", exact: true }).click();
+  await staged.getByRole("button", { name: "Staged 4 files", exact: true }).waitFor();
+  assert.equal(git("show", ":README.md"), "Working");
+  await staged.getByRole("button", { name: "Unstage All", exact: true }).click();
+  await unstaged.getByRole("button", { name: "Unstaged 4 files", exact: true }).waitFor();
+  assert.equal(git("diff", "--cached", "--name-only"), "");
+  assert.match(git("diff", "README.md"), /\+Working/u);
   assert.deepEqual(errors, []);
 });
 
@@ -1438,6 +1513,75 @@ test("Sidebar_LocalBranch_UsesShortMenuLabelsAndDeletesAfterConfirmation", async
   );
   assert.deepEqual(errors, []);
 });
+
+test(
+  "Sidebar_DeleteBranch_WorktreeChangesReportErrorToastThenAllowRetry",
+  { timeout: 20_000 },
+  async (t) => {
+    const { page, errors, git, workspace, beforeRequest, answerMessageBoxes } =
+      await openRepository(t, "sidebar");
+    const checkout = resolve(workspace, ".worktrees", "late-checkout");
+    const branch = page.locator('[data-branch="A"]');
+    const tip = git("rev-parse", "A");
+    const failure = Promise.withResolvers<Record<string, unknown>>();
+    const success = Promise.withResolvers<Record<string, unknown>>();
+    let checkoutAdded = false;
+    beforeRequest(({ method, input }) => {
+      if (method === "repositories.delete-branch" && !checkoutAdded) {
+        git("worktree", "add", checkout, "A");
+        checkoutAdded = true;
+      }
+      if (method === "ui.notify" && input.type === "error") failure.resolve(input);
+      if (method === "ui.notify" && input.type === "success") success.resolve(input);
+    });
+
+    answerMessageBoxes(1);
+    await branch.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    const notification = await failure.promise;
+    assert.match(String(notification.message), /4090025/u);
+    assert.match(String(notification.message), /The worktrees for A changed/u);
+    const worktree = page.getByRole("region", { name: "Worktrees" }).locator('[data-branch="A"]');
+    await worktree.waitFor();
+    await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.equal(git("rev-parse", "A"), tip);
+
+    await worktree.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    assert.deepEqual(await success.promise, { type: "success", message: "Branch A deleted." });
+    await branch.waitFor({ state: "detached" });
+    assert.equal(git("branch", "--list", "A"), "");
+    await assert.rejects(access(checkout), { code: "ENOENT" });
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "Sidebar_NewBranch_InvalidNameReportsErrorToastAndKeepsInput",
+  { timeout: 20_000 },
+  async (t) => {
+    const { page, errors, beforeRequest } = await openRepository(t, "sidebar");
+    const failure = Promise.withResolvers<Record<string, unknown>>();
+    beforeRequest(({ method, input }) => {
+      if (method === "ui.notify" && input.type === "error") failure.resolve(input);
+    });
+
+    await page.locator('[data-branch="A"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New branch", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "New branch" });
+    const name = dialog.getByLabel("Name");
+    await name.fill("invalid..name");
+    await dialog.getByRole("button", { name: "Create branch" }).click();
+    assert.match(
+      String((await failure.promise).message),
+      /A valid literal branch name is required/u,
+    );
+    assert.equal(await name.inputValue(), "invalid..name");
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.deepEqual(errors, []);
+  },
+);
 
 test("Sidebar_ContextMenuInNarrowView_StaysInsideTheView", async (t) => {
   const { page, errors, row } = await openNarrowSidebarWithLongBranch(t);

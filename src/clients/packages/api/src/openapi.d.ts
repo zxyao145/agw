@@ -6085,6 +6085,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/files/repositories/set-changes-staged": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["SetChangesStagedRequest"];
+          "text/json": components["schemas"]["SetChangesStagedRequest"];
+          "application/*+json": components["schemas"]["SetChangesStagedRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryChange[]"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryChange[]"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryChange[]"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/files/repositories/blob": {
     parameters: {
       query?: never;
@@ -12692,6 +12768,16 @@ export interface components {
       apiMajorVersion: number;
       initialized: boolean;
       serverId?: null | string;
+    };
+    SetChangesStagedRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      branch: string;
+      /** @description 省略时操作整个分组。Omit to act on the entire group. */
+      path?: null | string;
+      staged: boolean;
+      directory?: null | boolean;
     };
     /** @enum {unknown} */
     SkillKind: "BuiltIn" | "Local" | "Remote";

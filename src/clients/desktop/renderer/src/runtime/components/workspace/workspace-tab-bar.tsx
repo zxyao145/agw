@@ -103,7 +103,10 @@ function describeFile(
   const directoryName = context.directories.find(
     (directory) => directory.id === tab.directoryId,
   )?.name;
-  const showDiff = shouldShowFileDiff(context.onlyDiff === true || tab.diffScope !== null, tab.diffFileView);
+  const showDiff = shouldShowFileDiff(
+    context.onlyDiff === true || tab.diffScope !== null,
+    tab.diffFileView,
+  );
   return {
     title,
     description: fileDescription(tab, filesByName.get(title) ?? [], directoryName),

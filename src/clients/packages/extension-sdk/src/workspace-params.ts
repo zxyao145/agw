@@ -39,7 +39,10 @@ export function isWorkspaceJsonValue(
 
 export function workspaceOpenOptions(value: unknown, kind: "view"): OpenMainViewOptions;
 export function workspaceOpenOptions(value: unknown, kind: "file"): OpenFileOptions;
-export function workspaceOpenOptions(value: unknown, kind: "view" | "file"): OpenMainViewOptions | OpenFileOptions {
+export function workspaceOpenOptions(
+  value: unknown,
+  kind: "view" | "file",
+): OpenMainViewOptions | OpenFileOptions {
   const invalid = (reason: string) => createExtensionError("ERR_INVALID_ARGUMENT", reason);
   if (!isPlainObject(value)) throw invalid("options must be a plain object.");
   const allowed = kind === "view" ? ["preview", "key", "title"] : ["preview", "diffScope"];

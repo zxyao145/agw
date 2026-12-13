@@ -58,6 +58,7 @@ function snapshot(overrides: Partial<ExtensionHostSnapshot> = {}): ExtensionHost
     saveStatuses: {},
     fileHeaderItems: {},
     imagePreview: null,
+    workspaceMenu: null,
     floatingChat: null,
     floatingChatButton: null,
     ...overrides,

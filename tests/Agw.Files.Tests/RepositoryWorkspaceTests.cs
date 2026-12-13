@@ -1164,6 +1164,33 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     }
 
     [Fact]
+    public async Task SetChangesStagedAsync_CheckoutOutsideProject_RejectsChangesToItsIndex()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        var main = Path.Combine(fixture.Root, "alpha");
+        var external = Path.Combine(Path.GetDirectoryName(fixture.Root)!, "external-checkout");
+        await WorkspaceFixture.GitAsync(main, "worktree", "add", "-b", "outside", external);
+        await File.WriteAllTextAsync(Path.Combine(external, "README.md"), "Working version", Token);
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.SetChangesStagedAsync(
+                fixture.Root,
+                "alpha",
+                "outside",
+                null,
+                staged: true,
+                directory: false,
+                Token
+            )
+        );
+
+        Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, error.Code);
+        Assert.Empty(await WorkspaceFixture.GitAsync(external, "diff", "--cached", "--name-only"));
+        Assert.Equal("Working version", await File.ReadAllTextAsync(Path.Combine(external, "README.md"), Token));
+    }
+
+    [Fact]
     public async Task CheckoutAsync_LocalAndRemoteBranches_SwitchesProjectCheckoutAndTracksRemote()
     {
         using var fixture = await CreateFixtureAsync();

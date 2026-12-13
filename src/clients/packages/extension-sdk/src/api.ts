@@ -309,6 +309,11 @@ export interface ExtensionApi {
      * Opens an `http:` or `https:` URL in the system browser. URLs on approved hosts open directly; others need the user's confirmation.
      */
     openExternal(url: string): Promise<void>;
+    /** 显示工作台操作菜单，返回选中的条目 ID 或 null。Shows a workbench action menu and returns the selected ID or null. */
+    showWorkspaceMenu(
+      request: WorkspaceMenuRequest,
+      options?: { signal?: AbortSignal },
+    ): Promise<string | null>;
     /**
      * 在 Desktop 窗口上显示图片预览，与聊天中的图片预览相同：滚轮与按钮缩放，拖动平移，右键菜单复制或另存图片，点击背景
      * 或 `Esc` 关闭。用户关闭时 resolve；同一时间只有一个预览，新的预览替换当前预览，被替换的调用 resolve；发出调用的页面
@@ -340,6 +345,29 @@ export interface ExtensionApi {
     apply(): Disposable;
   };
 }
+
+/** 来源视图的 CSS 像素坐标。Coordinates in CSS pixels within the originating view. */
+export type WorkspaceMenuAnchor =
+  | { kind: "point"; x: number; y: number }
+  | { kind: "rect"; x: number; y: number; width: number; height: number };
+
+export type WorkspaceMenuItem =
+  | {
+      kind: "action";
+      id: string;
+      label: string;
+      /** Lucide 图标名称。A Lucide icon name. */
+      icon?: string;
+      disabled?: boolean;
+      disabledReason?: string;
+      destructive?: boolean;
+    }
+  | { kind: "separator" };
+
+export type WorkspaceMenuRequest = {
+  anchor: WorkspaceMenuAnchor;
+  items: readonly WorkspaceMenuItem[];
+};
 
 export type FloatingButtonOptions = {
   /** 按钮提示文字与无障碍名称。The button tooltip and accessible name. */

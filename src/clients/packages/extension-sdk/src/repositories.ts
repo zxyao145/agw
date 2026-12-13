@@ -260,11 +260,13 @@ export interface RepositoryWorkspaceApi {
     repository: string;
     branch: string;
   }): Promise<RepositoryChange[]>;
-  setChangesStaged(input: RepositoryInput & {
-    branch: string;
-    path?: string;
-    staged: boolean;
-    directory?: boolean;
-  }): Promise<RepositoryChange[]>;
+  setChangesStaged(
+    input: RepositoryInput & {
+      branch: string;
+      path?: string;
+      staged: boolean;
+      directory?: boolean;
+    },
+  ): Promise<RepositoryChange[]>;
   blob(input: RepositoryInput & { ref: string; path: string }): Promise<RepositoryBlob>;
 }

@@ -28,6 +28,7 @@ import {
   type HostContext,
   type OpenFileOptions,
   normalizeFloatingChatContext,
+  type WorkspaceMenuRequest,
 } from "@agw/extension-sdk";
 import { DEFAULT_THEME_ID } from "@desktop/shared/appearance";
 import { extensionDisplayName } from "@desktop/shared/extension-manifest";
@@ -133,6 +134,7 @@ export type ExtensionHostSnapshot = {
   fileHeaderItems: Readonly<Record<string, readonly FileHeaderItem[]>>;
   /** 视图请求的图片预览（`ui.previewImage`）；没有时为 null。The image preview a view requested (`ui.previewImage`), or null. */
   imagePreview: ExtensionImagePreview | null;
+  workspaceMenu: (WorkspaceMenuRequest & { id: number }) | null;
   floatingChat: FloatingChatSnapshot | null;
   floatingChatButton: { owner: string; obscured: boolean } | null;
 };
@@ -164,6 +166,15 @@ type PendingImagePreview = {
   pageId: string;
   resolve(): void;
   reject(error: Error): void;
+};
+
+type PendingWorkspaceMenu = {
+  id: number;
+  owner: SessionOwner;
+  scope: { serverId: string; projectId: string | null };
+  menu: ExtensionHostSnapshot["workspaceMenu"];
+  release(): void;
+  resolve(selection: string | null): void;
 };
 
 type Deferred = {
@@ -366,6 +377,8 @@ export class ExtensionHost {
   /** 显示中的图片预览，同一时间只有一个。The image preview showing; only one at a time. */
   private imagePreview: PendingImagePreview | null = null;
   private nextImagePreviewId = 1;
+  private workspaceMenu: PendingWorkspaceMenu | null = null;
+  private nextWorkspaceMenuId = 1;
   private floatingChat: FloatingChatSnapshot | null = null;
   private fullViewFloatingChat: FullViewFloatingChat | null = null;
   private showingFullWorkspace = false;
@@ -390,6 +403,7 @@ export class ExtensionHost {
     saveStatuses: {},
     fileHeaderItems: {},
     imagePreview: null,
+    workspaceMenu: null,
     floatingChat: null,
     floatingChatButton: null,
   };
@@ -481,9 +495,17 @@ export class ExtensionHost {
     });
     this.layout = new WorkspaceLayoutStore(this.registry, this.tabs);
     this.context = new ContextService(options.app, this.workspaceState());
+    let activeTabId = activeTabOf(this.tabs.getSnapshot().group)?.id;
     const workspaceChanged = () => {
+      const workspace = this.workspaceState();
+      const previous = this.context.snapshot().workspace;
+      const nextTabId = activeTabOf(this.tabs.getSnapshot().group)?.id;
+      if (activeTabId !== nextTabId || workspace.sidebarVisible !== previous.sidebarVisible ||
+          workspace.activeSidebarViewId !== previous.activeSidebarViewId ||
+          workspace.activeMainViewId !== previous.activeMainViewId) this.dismissWorkspaceMenu();
+      activeTabId = nextTabId;
       this.updateFullViewFloatingChat();
-      this.context.setWorkspace(this.workspaceState());
+      this.context.setWorkspace(workspace);
     };
     this.layout.subscribe(workspaceChanged);
     this.tabs.subscribe(workspaceChanged);
@@ -493,6 +515,7 @@ export class ExtensionHost {
     this.context.subscribe((context) => {
       const scopeChanged = (scope: { serverId: string; projectId: string | null }) =>
         scope.projectId !== (context.project?.id ?? null) || scope.serverId !== context.server.id;
+      if (this.workspaceMenu && scopeChanged(this.workspaceMenu.scope)) this.dismissWorkspaceMenu();
       if (
         (this.floatingChatScope && scopeChanged(this.floatingChatScope)) ||
         (this.fullViewFloatingChat && scopeChanged(this.fullViewFloatingChat.contextScope)) ||
@@ -558,6 +581,8 @@ export class ExtensionHost {
         this.showMessageBox(owner, request),
       previewImage: (owner: SessionOwner, request: { src: string; name: string }) =>
         this.previewImage(owner, request),
+      showWorkspaceMenu: (owner: SessionOwner, request: WorkspaceMenuRequest, signal: AbortSignal) =>
+        this.showWorkspaceMenu(owner, request, signal),
       "floatingChat.register": (owner: SessionOwner, context: Record<string, string>) =>
         this.registerExtensionFloatingChat(owner, context),
       "floatingChat.setContext": (owner: SessionOwner, context: Record<string, string>) =>
@@ -1504,6 +1529,7 @@ export class ExtensionHost {
 
   public reportLayout(frameId: string, bounds: ExtensionFrameBounds, visible: boolean): void {
     if (!this.desktopBridge) return;
+    if (!visible) this.dismissWorkspaceMenu(frameId);
     this.pendingLayout.set(frameId, { bounds, visible });
     if (this.layoutFlushScheduled) return;
     this.layoutFlushScheduled = true;
@@ -1945,6 +1971,7 @@ export class ExtensionHost {
       this.publish();
       this.dismissMessageBoxes(frame.frameId);
       this.dismissImagePreview(frame.frameId);
+      this.dismissWorkspaceMenu(frame.frameId);
       // 让待处理的 RPC 拒绝响应先发出，再销毁页面。Let pending RPC rejections be sent before destroying the page.
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (frame.handshakeTimer !== null) clearTimeout(frame.handshakeTimer);
@@ -2213,6 +2240,9 @@ export class ExtensionHost {
   private onMainEvent(event: ExtensionEvent): void {
     const instanceId = event.instanceId ?? event.extensionId;
     switch (event.type) {
+      case "workspace-menu-dismissed":
+        this.closeWorkspaceMenu(event.id);
+        return;
       case "file-change":
         this.sendToWorkbench("emit", event.frameId, event.pageId, "fs.changed", {
           watchId: event.watchId,
@@ -2288,6 +2318,7 @@ export class ExtensionHost {
         void this.fail(instanceId, { code: event.code, message: event.message });
         return;
       case "extension-host-exited":
+        this.dismissWorkspaceMenu();
         this.workbench.close();
         this.hostRecovery = this.clearExitedHost(event.restarting);
         return;
@@ -2429,6 +2460,71 @@ export class ExtensionHost {
     return preview;
   }
 
+  private showWorkspaceMenu(
+    owner: SessionOwner,
+    request: WorkspaceMenuRequest,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    const frame = this.frames.get(owner.frameId);
+    if (!frame?.loaded || frame.closing !== null || frame.pageId !== owner.pageId) {
+      throw createExtensionError("ERR_FRAME_GONE", "The frame is gone.");
+    }
+    if (signal.aborted) return Promise.resolve(null);
+    this.dismissWorkspaceMenu();
+    const { server, project } = this.context.snapshot();
+    const id = this.nextWorkspaceMenuId++;
+    return new Promise((resolve, reject) => {
+      const abort = () => this.closeWorkspaceMenu(id);
+      const pending: PendingWorkspaceMenu = {
+        id,
+        owner,
+        scope: { serverId: server.id, projectId: project?.id ?? null },
+        menu: null,
+        release: () => signal.removeEventListener("abort", abort),
+        resolve,
+      };
+      this.workspaceMenu = pending;
+      signal.addEventListener("abort", abort, { once: true });
+      void this.bridge.openExtensionWorkspaceMenu(this.hostInstanceId, {
+        id, frameId: owner.frameId, pageId: owner.pageId, anchor: request.anchor,
+      }).then((anchor) => {
+        if (this.workspaceMenu !== pending) return;
+        if (!anchor) {
+          this.closeWorkspaceMenu(id);
+          return;
+        }
+        pending.menu = { id, anchor, items: request.items };
+        this.publish();
+      }, (error: unknown) => {
+        if (this.workspaceMenu !== pending) return;
+        this.workspaceMenu = null;
+        pending.release();
+        reject(error);
+      });
+    });
+  }
+
+  public closeWorkspaceMenu(id: number, selection: string | null = null, restoreFocus = false): void {
+    const pending = this.workspaceMenu;
+    if (pending?.id !== id) return;
+    if (selection !== null && !pending.menu?.items.some((item) =>
+      item.kind === "action" && item.id === selection && !item.disabled)) return;
+    this.workspaceMenu = null;
+    pending.release();
+    if (pending.menu) this.publish();
+    void this.bridge.closeExtensionWorkspaceMenu(this.hostInstanceId, id, restoreFocus)
+      .then(() => pending.resolve(selection), (error: unknown) => {
+        console.error("Unable to release the workspace menu.", error);
+        pending.resolve(null);
+      });
+  }
+
+  private dismissWorkspaceMenu(frameId?: string, pageId?: string): void {
+    const pending = this.workspaceMenu;
+    if (pending && (frameId === undefined || pending.owner.frameId === frameId) &&
+        (pageId === undefined || pending.owner.pageId === pageId)) this.closeWorkspaceMenu(pending.id);
+  }
+
   private setUnsaved(frameId: string, unsaved: boolean): void {
     if (this.unsavedFrames.has(frameId) === unsaved) return;
     const frame = this.frames.get(frameId);
@@ -2532,6 +2628,7 @@ export class ExtensionHost {
     frame.loaded = false;
     this.dismissMessageBoxes(frame.frameId, pageId);
     this.dismissImagePreview(frame.frameId, pageId);
+    this.dismissWorkspaceMenu(frame.frameId, pageId);
     this.setUnsaved(frame.frameId, false);
     this.setSaveStatus(frame.frameId, null);
     this.setFileHeaderItems(frame.frameId, []);
@@ -2739,6 +2836,7 @@ export class ExtensionHost {
         }),
       ),
       imagePreview: this.imagePreview?.preview ?? null,
+      workspaceMenu: this.workspaceMenu?.menu ?? null,
       floatingChat: this.showingFullWorkspace
         ? (this.fullViewFloatingChat?.chat ?? null)
         : this.floatingChat,

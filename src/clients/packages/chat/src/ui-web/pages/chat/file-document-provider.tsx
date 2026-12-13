@@ -136,7 +136,11 @@ function useFileContent(
 }
 
 export function FileDocumentProvider(props: FileDocumentProviderProps) {
-  const { projectDirectories, selectedProjectId: projectId, onlyDiff: projectOnlyDiff } = useChatProject();
+  const {
+    projectDirectories,
+    selectedProjectId: projectId,
+    onlyDiff: projectOnlyDiff,
+  } = useChatProject();
   const { directoryId, path, diffScope, diffFileView, readSourceContent, onDiffFileViewChange } =
     props;
   const directory = projectDirectories.find((item) => item.id === directoryId);

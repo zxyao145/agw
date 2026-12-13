@@ -44,6 +44,9 @@ import {
   normalizeFloatingChatContext,
   type ThemeChangedNotification,
   type ThemeInfo,
+  type WorkspaceMenuAnchor,
+  type WorkspaceMenuItem,
+  type WorkspaceMenuRequest,
 } from "@agw/extension-sdk";
 import {
   type HostPermission,
@@ -171,6 +174,11 @@ export type ExtensionBridgeBrokerOptions = {
   confirmOpenExternal(extensionId: string, url: string): Promise<boolean>;
   /** 在宿主的确认队列中显示消息框，返回按钮下标。Shows a message box in the host's confirmation queue and returns the button index. */
   showMessageBox(owner: SessionOwner, request: MessageBoxRequest): Promise<number>;
+  showWorkspaceMenu(
+    owner: SessionOwner,
+    request: WorkspaceMenuRequest,
+    signal: AbortSignal,
+  ): Promise<string | null>;
   /** 在宿主窗口上显示图片预览，用户关闭时完成。Shows an image preview over the host window; settles when the user closes it. */
   previewImage(owner: SessionOwner, request: ImagePreviewRequest): Promise<void>;
   floatingChat: {
@@ -402,6 +410,53 @@ function objectFields(value: unknown, path: string): Record<string, unknown> {
     throw invalidArgument(`${path} must be an object.`);
   }
   return value as Record<string, unknown>;
+}
+
+function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
+  const { anchor: rawAnchor, items: rawItems } = objectFields(value, "menu");
+  const { kind, x, y, width, height } = objectFields(rawAnchor, "menu.anchor");
+  if (typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y)) {
+    throw invalidArgument("The menu anchor must have finite coordinates.");
+  }
+  let anchor: WorkspaceMenuAnchor;
+  if (kind === "point") {
+    anchor = { kind, x, y };
+  } else if (
+    kind === "rect" &&
+    typeof width === "number" && Number.isFinite(width) && width > 0 &&
+    typeof height === "number" && Number.isFinite(height) && height > 0
+  ) {
+    anchor = { kind, x, y, width, height };
+  } else {
+    throw invalidArgument("The menu anchor must be a point or a rectangle with positive dimensions.");
+  }
+  if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 64) {
+    throw invalidArgument("A workspace menu must contain 1 to 64 items.");
+  }
+  const ids = new Set<string>();
+  const items = rawItems.map((rawItem: unknown, index): WorkspaceMenuItem => {
+    const path = `menu.items[${index}]`;
+    const { kind, id, label, icon, disabled, disabledReason, destructive } = objectFields(rawItem, path);
+    if (kind === "separator") return { kind };
+    if (kind !== "action" || !isText(id, 1, 64) || !isText(label, 1, 160)) {
+      throw invalidArgument(`${path} must be an action with an ID and a label, or a separator.`);
+    }
+    if (ids.has(id)) throw invalidArgument(`${path}.id is already used in this menu.`);
+    if (icon !== undefined && !isText(icon, 1, 64)) {
+      throw invalidArgument(`${path}.icon must be a Lucide icon name.`);
+    }
+    if (disabledReason !== undefined && !isText(disabledReason, 1, 255)) {
+      throw invalidArgument(`${path}.disabledReason must contain 1 to 255 characters.`);
+    }
+    if ((disabled !== undefined && typeof disabled !== "boolean") ||
+        (destructive !== undefined && typeof destructive !== "boolean")) {
+      throw invalidArgument(`${path}.disabled and destructive must be booleans.`);
+    }
+    ids.add(id);
+    return { kind, id, label, icon, disabled, disabledReason, destructive };
+  });
+  if (ids.size === 0) throw invalidArgument("A workspace menu must include an action.");
+  return { anchor, items };
 }
 
 /**
@@ -1667,6 +1722,12 @@ export class ExtensionBridgeBroker {
         }
         await bridge().openExternal(params.url);
         return null;
+      },
+      "ui.showWorkspaceMenu": (connection, params, signal) => {
+        if (connection.kind !== "sidebarView" && connection.kind !== "mainView" && connection.kind !== "fileViewer") {
+          throw createExtensionError("ERR_UNSUPPORTED_OPERATION", "Only workspace views can open workspace menus.");
+        }
+        return this.options.showWorkspaceMenu(this.owner(connection), toWorkspaceMenuRequest(params), signal);
       },
       "ui.previewImage": (connection, params) => {
         if (connection.kind === "background") {

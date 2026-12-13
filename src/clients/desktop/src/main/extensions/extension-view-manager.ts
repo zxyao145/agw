@@ -5,6 +5,7 @@ import {
   type MessagePortMain,
   WebContentsView,
 } from "electron";
+import type { WorkspaceMenuAnchor } from "@agw/extension-sdk";
 
 import type {
   CreateExtensionFrameRequest,
@@ -12,6 +13,7 @@ import type {
   ExtensionFrameLayoutUpdate,
   ExtensionFrameObscureRequest,
   ExtensionFrameSnapshot,
+  OpenExtensionWorkspaceMenu,
 } from "../../shared/contracts";
 import type { HostPermission } from "../../shared/extension-host-permissions";
 import type { ExtensionProcessPage } from "../../shared/extension-process";
@@ -67,12 +69,16 @@ type FrameView = {
   osProcessId: number;
 };
 
+type WorkspaceMenuOwner = { frame: FrameView; pageId: string; window: BrowserWindow };
+
 const JPEG_QUALITY = 85;
 
 /** 主进程持有的 extension frame。Extension frames owned by the main process. */
 export class ExtensionViewManager {
   private readonly frames = new Map<string, FrameView>();
   private readonly terminatedProcesses = new Set<number>();
+  private workspaceMenu: (WorkspaceMenuOwner & { id: number }) | null = null;
+  private workspaceMenuFocus: WorkspaceMenuOwner | null = null;
 
   public constructor(private readonly options: ExtensionViewManagerOptions) {}
 
@@ -318,12 +324,21 @@ export class ExtensionViewManager {
     for (const update of updates) {
       const frame = this.frames.get(update.frameId);
       if (!frame || !frame.inWindow) continue;
-      frame.view.setBounds({
+      const bounds = {
         x: Math.round(update.bounds.x * zoom),
         y: Math.round(update.bounds.y * zoom),
         width: Math.max(0, Math.round(update.bounds.width * zoom)),
         height: Math.max(0, Math.round(update.bounds.height * zoom)),
-      });
+      };
+      if (this.workspaceMenu?.frame === frame) {
+        const previous = frame.view.getBounds();
+        if (!update.visible || previous.x !== bounds.x || previous.y !== bounds.y ||
+            previous.width !== bounds.width || previous.height !== bounds.height) {
+          this.dismissWorkspaceMenu();
+        }
+      }
+      if (!update.visible && this.workspaceMenuFocus?.frame === frame) this.workspaceMenuFocus = null;
+      frame.view.setBounds(bounds);
       frame.view.setVisible(frame.visibility.setLayoutVisible(update.visible));
     }
   }
@@ -380,6 +395,74 @@ export class ExtensionViewManager {
       const frame = this.frames.get(frameId);
       if (!frame || !frame.inWindow) continue;
       frame.view.setVisible(frame.visibility.reveal());
+      if (this.workspaceMenuFocus?.frame === frame) this.restoreWorkspaceMenuFocus();
+    }
+  }
+
+  public openWorkspaceMenu(request: OpenExtensionWorkspaceMenu): WorkspaceMenuAnchor | null {
+    const { frameId, pageId, id, anchor } = request;
+    const window = this.options.getMainWindow();
+    const frame = this.frames.get(frameId);
+    if (!window || window.isDestroyed() || !window.isFocused() ||
+        !frame?.inWindow || !frame.view.getVisible() ||
+        !this.options.registry.isCurrentPage(frameId, pageId)) return null;
+
+    const bounds = frame.view.getBounds();
+    const viewZoom = frame.view.webContents.getZoomFactor();
+    const hostZoom = window.webContents.getZoomFactor();
+    const x = anchor.x * viewZoom;
+    const y = anchor.y * viewZoom;
+    let position: WorkspaceMenuAnchor;
+    if (anchor.kind === "point") {
+      if (x < 0 || y < 0 || x > bounds.width || y > bounds.height) return null;
+      position = { kind: "point", x: (bounds.x + x) / hostZoom, y: (bounds.y + y) / hostZoom };
+    } else {
+      const left = Math.max(0, x);
+      const top = Math.max(0, y);
+      const right = Math.min(bounds.width, x + anchor.width * viewZoom);
+      const bottom = Math.min(bounds.height, y + anchor.height * viewZoom);
+      if (right <= left || bottom <= top) return null;
+      position = {
+        kind: "rect",
+        x: (bounds.x + left) / hostZoom,
+        y: (bounds.y + top) / hostZoom,
+        width: (right - left) / hostZoom,
+        height: (bottom - top) / hostZoom,
+      };
+    }
+
+    this.dismissWorkspaceMenu();
+    this.workspaceMenu = { frame, pageId, window, id };
+    window.once("blur", this.dismissWorkspaceMenu);
+    window.webContents.focus();
+    return position;
+  }
+
+  public closeWorkspaceMenu(id: number, restoreFocus: boolean): void {
+    const menu = this.workspaceMenu;
+    if (menu?.id !== id) return;
+    this.workspaceMenu = null;
+    menu.window.off("blur", this.dismissWorkspaceMenu);
+    if (!restoreFocus) return;
+    this.workspaceMenuFocus = menu;
+    if (!menu.frame.visibility.isObscured) this.restoreWorkspaceMenuFocus();
+  }
+
+  private dismissWorkspaceMenu = (): void => {
+    this.workspaceMenuFocus = null;
+    const menu = this.workspaceMenu;
+    if (!menu) return;
+    this.closeWorkspaceMenu(menu.id, false);
+    this.options.emit({ type: "workspace-menu-dismissed", extensionId: menu.frame.instanceId, id: menu.id });
+  };
+
+  private restoreWorkspaceMenuFocus(): void {
+    const owner = this.workspaceMenuFocus;
+    this.workspaceMenuFocus = null;
+    if (owner && !owner.window.isDestroyed() && owner.window.isFocused() &&
+        owner.window.webContents.isFocused() &&
+        this.options.registry.isCurrentPage(owner.frame.frameId, owner.pageId)) {
+      this.focus(owner.frame.frameId);
     }
   }
 
@@ -449,6 +532,8 @@ export class ExtensionViewManager {
   public destroy(frameId: string): void {
     const frame = this.frames.get(frameId);
     if (!frame) return;
+    if (this.workspaceMenu?.frame === frame) this.dismissWorkspaceMenu();
+    if (this.workspaceMenuFocus?.frame === frame) this.workspaceMenuFocus = null;
     this.frames.delete(frameId);
     this.options.registry.unregister(frameId);
     frame.visibility.destroy();
@@ -502,6 +587,11 @@ export class ExtensionViewManager {
 
   private attachListeners(frame: FrameView): void {
     const contents = frame.view.webContents;
+    if (frame.inWindow) {
+      contents.on("before-mouse-event", (_event, mouse) => {
+        if (mouse.type === "mouseDown" || mouse.type === "mouseWheel") this.dismissWorkspaceMenu();
+      });
+    }
     const blockNavigation = (url: string, isMainFrame: boolean, preventDefault: () => void) => {
       if (
         isNavigationAllowed(

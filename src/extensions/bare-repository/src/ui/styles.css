@@ -1522,6 +1522,10 @@ main.sidebar {
   margin-inline-start: auto;
 }
 
+.changes-tree-row > .ui-icon-button svg {
+  color: inherit;
+}
+
 .changes-tree-row > .status + .ui-icon-button {
   margin-inline-start: 0;
 }

@@ -360,6 +360,7 @@ export function createExtensionApi(
       },
       closeFloatingPopup: () => call("ui.closeFloatingPopup"),
       openExternal: (url) => call("ui.openExternal", { url }),
+      showWorkspaceMenu: (request, options) => call("ui.showWorkspaceMenu", request, options?.signal),
       previewImage: (image) => call("ui.previewImage", image),
     },
     theme: {

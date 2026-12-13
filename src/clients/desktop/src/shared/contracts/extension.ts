@@ -6,6 +6,7 @@ import type {
   ExtensionPermission,
   FileChangeEvent,
   FileStat,
+  WorkspaceMenuAnchor,
 } from "@agw/extension-sdk";
 
 export type ExtensionValidation = "valid" | "invalid" | "incompatible";
@@ -157,6 +158,13 @@ export type ExtensionFrameLayoutUpdate = {
   visible: boolean;
 };
 
+export type OpenExtensionWorkspaceMenu = {
+  id: number;
+  frameId: string;
+  pageId: string;
+  anchor: WorkspaceMenuAnchor;
+};
+
 export type ExtensionFrameSnapshot = {
   frameId: string;
   snapshot: string | null;
@@ -304,6 +312,7 @@ export type ExtensionEvent = (
       extensionId: string;
       frameId: string;
     }
+  | { type: "workspace-menu-dismissed"; extensionId: string; id: number }
   | {
       type: "request-blocked";
       extensionId: string;

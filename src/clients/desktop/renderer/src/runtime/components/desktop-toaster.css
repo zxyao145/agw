@@ -1,5 +1,3 @@
-/* 通知保持在标题栏内，原生扩展视图可以继续接收输入。
-   Keep toasts inside the title bar so native extension views can keep receiving input. */
 .agw-desktop-toaster[data-sonner-toaster] {
   --agw-toast-height: calc(var(--agw-titlebar-height) - 6px);
   height: var(--agw-titlebar-height);
@@ -8,7 +6,6 @@
 }
 
 .agw-desktop-toaster [data-sonner-toast][data-styled="true"] {
-  top: 3px;
   height: var(--agw-toast-height);
   max-height: var(--agw-toast-height);
   padding-block: 2px;

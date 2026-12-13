@@ -11,7 +11,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { changesNodePath, changesTreeRows, type ChangeGroupScope, type ChangesNode, type ChangesTreeRow } from "../git/changes-tree";
+import {
+  changesNodePath,
+  changesTreeRows,
+  type ChangeGroupScope,
+  type ChangesNode,
+  type ChangesTreeRow,
+} from "../git/changes-tree";
 import { Button } from ".";
 
 type Change = RepositoryChange | RepositoryCommitFile;
@@ -172,7 +178,10 @@ function useChangesTree<T extends Change>({
   const [focus, setFocus] = useState<TreeFocus | null>(null);
   const rows = useMemo(() => changesTreeRows(nodes, collapsed), [nodes, collapsed]);
   const selectedIndex = rows.findIndex(
-    ({ node, group }) => node.kind === "file" && node.path === selectedPath && (selectedGroup == null || group === selectedGroup),
+    ({ node, group }) =>
+      node.kind === "file" &&
+      node.path === selectedPath &&
+      (selectedGroup == null || group === selectedGroup),
   );
   const selectedKey = selectedIndex < 0 ? "" : rowKey(rows[selectedIndex]!);
   const selectedPathKey = rows[selectedIndex]?.pathKey;
@@ -370,7 +379,11 @@ function ChangesTreeItemContent({
         <span className="chevron-space" />
       )}
       {node.kind !== "group" && (
-        <Icon className={folder ? "changes-tree-icon changes-tree-folder-icon" : "changes-tree-icon"} size={16} aria-hidden="true" />
+        <Icon
+          className={folder ? "changes-tree-icon changes-tree-folder-icon" : "changes-tree-icon"}
+          size={16}
+          aria-hidden="true"
+        />
       )}
       <span className="name">{node.name}</span>
       {folder ? (

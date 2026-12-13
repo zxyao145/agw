@@ -13,6 +13,7 @@ import type {
   HostConfirmationRequest,
   ExtensionInstallSource,
   ExtensionOpenDialogOptions,
+  OpenExtensionWorkspaceMenu,
   ServerExtensionArchive,
   ServerExtensionCatalog,
   ServerExtensionOrigin,
@@ -196,6 +197,12 @@ export function registerExtensionIpc({
   );
   handle("agw:focus-extension-frame", (hostInstanceId: string, frameId: string) =>
     runtime.focusFrame(hostInstanceId, frameId),
+  );
+  handle("agw:open-extension-workspace-menu", (hostInstanceId: string, request: OpenExtensionWorkspaceMenu) =>
+    runtime.openWorkspaceMenu(hostInstanceId, request),
+  );
+  handle("agw:close-extension-workspace-menu", (hostInstanceId: string, id: number, restoreFocus: boolean) =>
+    runtime.closeWorkspaceMenu(hostInstanceId, id, restoreFocus),
   );
   handle("agw:set-extension-frame-background", (hostInstanceId: string, color: string) =>
     runtime.setFrameBackground(hostInstanceId, color),

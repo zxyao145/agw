@@ -274,6 +274,8 @@ export class UtilityExtensionBroker {
         this.requestWorkbench<boolean>("confirmOpenExternal", [extensionId, url]),
       showMessageBox: (owner, request) =>
         this.requestWorkbench<number>("showMessageBox", [owner, request]),
+      showWorkspaceMenu: (owner, request, signal) =>
+        this.requestWorkbench<string | null>("showWorkspaceMenu", [owner, request], signal),
       previewImage: (owner, request) => this.previewImage(owner, request),
       floatingChat: {
         register: (owner, context) =>
@@ -497,9 +499,9 @@ export class UtilityExtensionBroker {
     return value;
   }
 
-  private async requestWorkbench<T>(method: string, args: unknown[]): Promise<T> {
+  private async requestWorkbench<T>(method: string, args: unknown[], signal?: AbortSignal): Promise<T> {
     assertRpcControlOnly({ kind: "request", id: 1, method, params: args });
-    const value = await this.workbench.request<T>(method, args);
+    const value = await this.workbench.request<T>(method, args, { signal });
     assertRpcControlOnly({ kind: "response", id: 1, ok: true, value });
     return value;
   }

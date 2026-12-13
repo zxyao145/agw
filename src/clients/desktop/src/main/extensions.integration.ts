@@ -1922,7 +1922,7 @@ async function hostOverlays(): Promise<void> {
   const mainSnapshot = `[data-frame-id="${main.frameId}"] img`;
   await untilHost(`!document.querySelector('${mainSnapshot}')`, "the dialog snapshot to go away");
 
-  // 长通知可以在标题栏内滚动。Long toasts scroll within the title bar.
+  // 长通知在窗口顶部下方显示，并且可以滚动。Long toasts appear below the window top and can scroll.
   await api(main, `api.ui.notify({ type: "info", message: "Overlay toast ".repeat(60) });`);
   await untilHost(
     `(() => {
@@ -1931,23 +1931,24 @@ async function hostOverlays(): Promise<void> {
     })()`,
     "the toast to finish appearing",
   );
-  assert.equal(main.view.getVisible(), true, await overlayState(main));
-  assert.equal(
-    await evalHost<boolean>(`Boolean(document.querySelector('${mainSnapshot}'))`),
-    false,
+  await until(() => !main.view.getVisible(), "the toast to cover the main view");
+  await untilHost(
+    `Boolean(document.querySelector('${mainSnapshot}'))`,
+    "the snapshot behind the toast",
   );
   assert.equal(
     await evalHost<boolean>(`(() => {
       const content = document.querySelector('[data-sonner-toast] [data-content]');
       content.scrollTop = content.scrollHeight;
       const toast = content.closest('[data-sonner-toast]').getBoundingClientRect();
-      const titleBar = document.querySelector('.agw-titlebar').getBoundingClientRect();
-      return toast.top >= titleBar.top && toast.bottom <= titleBar.bottom && content.scrollTop > 0;
+      return toast.top === 100 && content.scrollTop > 0;
     })()`),
     true,
   );
   await clickHost("[data-sonner-toast] [data-close-button]");
   await untilHost(`!document.querySelector('[data-sonner-toast]')`, "the toast to close");
+  await until(() => main.view.getVisible(), "the main view after the toast closes");
+  await untilHost(`!document.querySelector('${mainSnapshot}')`, "the toast snapshot to go away");
 
   // 快速打开并关闭菜单 20 次。Open and close a menu 20 times quickly.
   await evalHost(`(async () => {

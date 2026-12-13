@@ -56,6 +56,7 @@ import { reloadExtensionView } from "./extension-view";
 import { LeftSidebar } from "./left-sidebar";
 import { MainWorkspace, type MainWorkspaceProps } from "./main-workspace";
 import { Ribbon } from "./ribbon";
+import { WorkspaceActionMenu } from "./workspace-action-menu";
 import { WorkspaceIconView } from "./workspace-icon";
 
 type ChatProjectModel = ReturnType<typeof useChatProject>;
@@ -565,8 +566,14 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
   const floatingChat = group?.floatingChat;
   const { sidebarVisible, activeSidebarViewId } = props.state.layout;
   const unreadNotificationCount = useNotificationsUnreadCount();
+  const [boundary, setBoundary] = React.useState<HTMLDivElement | null>(null);
+  const menu = props.state.snapshot.workspaceMenu;
+  React.useEffect(() => {
+    if (isReconnecting && menu) props.host.closeWorkspaceMenu(menu.id);
+  }, [isReconnecting, menu, props.host]);
   return (
     <div
+      ref={setBoundary}
       className="relative flex h-full min-h-0 w-full"
       inert={isReconnecting}
       aria-hidden={isReconnecting}
@@ -599,6 +606,17 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
           <MainWorkspace {...main} />
         </ColResizeSplit.Right>
       </ColResizeSplit>
+      {menu && boundary && !isReconnecting && (
+        <WorkspaceActionMenu
+          key={menu.id}
+          anchor={menu.anchor}
+          items={menu.items}
+          boundary={boundary}
+          onClose={(selection, restoreFocus) =>
+            props.host.closeWorkspaceMenu(menu.id, selection, restoreFocus)
+          }
+        />
+      )}
       {scope && floatingChat ? (
         <DesktopFloatingChat
           key={JSON.stringify([scope.serverId, scope.projectId])}

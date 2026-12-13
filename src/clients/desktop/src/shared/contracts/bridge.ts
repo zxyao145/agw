@@ -1,4 +1,4 @@
-import type { FloatingButtonOptions } from "@agw/extension-sdk";
+import type { FloatingButtonOptions, WorkspaceMenuAnchor } from "@agw/extension-sdk";
 import type { ConfirmationAnswer, HostConfirmationRequest } from "./confirmation";
 import type { FloatingChatButtonRequest } from "./floating-chat";
 import type { DesktopRuntimeState } from "./runtime";
@@ -19,6 +19,7 @@ import type {
   ExtensionFrameLayoutUpdate,
   ExtensionFrameObscureRequest,
   ExtensionFrameSnapshot,
+  OpenExtensionWorkspaceMenu,
   ExtensionHttpRequest,
   ExtensionHttpResult,
   ExtensionInstallPreview,
@@ -181,6 +182,11 @@ export type AgwDesktopBridge = {
   ): Promise<void>;
   revealExtensionFrames(hostInstanceId: string, frameIds: string[]): Promise<void>;
   focusExtensionFrame(hostInstanceId: string, frameId: string): Promise<void>;
+  openExtensionWorkspaceMenu(
+    hostInstanceId: string,
+    request: OpenExtensionWorkspaceMenu,
+  ): Promise<WorkspaceMenuAnchor | null>;
+  closeExtensionWorkspaceMenu(hostInstanceId: string, id: number, restoreFocus: boolean): Promise<void>;
   setExtensionFrameBackground(hostInstanceId: string, color: string): Promise<void>;
   destroyExtensionFrame(hostInstanceId: string, frameId: string): Promise<void>;
   terminateExtensionFrameProcess(hostInstanceId: string, frameId: string): Promise<void>;

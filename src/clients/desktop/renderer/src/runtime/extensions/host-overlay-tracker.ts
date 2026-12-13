@@ -34,7 +34,13 @@ const MODAL_SLOTS: ReadonlySet<string> = new Set([
   "drawer-overlay",
 ]);
 
-export const OVERLAY_SELECTOR = OVERLAY_SLOTS.map((slot) => `[data-slot="${slot}"]`).join(",");
+const DESKTOP_TOAST_SLOT = "desktop-toast";
+const ACTIVE_DESKTOP_TOAST =
+  '.agw-desktop-toaster [data-sonner-toast][data-visible="true"][data-mounted="true"][data-removed="false"]';
+export const OVERLAY_SELECTOR = [
+  ...OVERLAY_SLOTS.map((slot) => `[data-slot="${slot}"]`),
+  ACTIVE_DESKTOP_TOAST,
+].join(",");
 
 export type OverlayArea = {
   left: number;
@@ -61,7 +67,7 @@ export function findOpenOverlays(document: Document): OverlayArea[] {
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return [];
     if (view.getComputedStyle(element).visibility === "hidden") return [];
-    const slot = element.dataset.slot!;
+    const slot = element.dataset.slot ?? DESKTOP_TOAST_SLOT;
     return [
       {
         left: rect.left,
@@ -163,7 +169,8 @@ export class HostOverlayTracker {
       return [{ frameId, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }];
     });
     const obscured = computeObscuredFrames(overlays, frames, this.obscureAll);
-    const buttonObscured = this.obscureAll || overlays.length > 0;
+    const buttonObscured =
+      this.obscureAll || overlays.some((overlay) => overlay.slot !== DESKTOP_TOAST_SLOT);
     const key = `${buttonObscured}:${[...obscured].sort().join(",")}`;
     if (key !== this.last) {
       this.last = key;

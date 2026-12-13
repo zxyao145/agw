@@ -35,7 +35,7 @@ async function waitForToast(page: Awaited<ReturnType<typeof open>>) {
   );
 }
 
-test("DesktopToaster_NoticeOverlapsTitleBarButton_StillLetsTheButtonReceiveClicks", async (t) => {
+test("DesktopToaster_NotificationTypes_Start100PixelsBelowTheWindowTop", async (t) => {
   const page = await open(t);
   const toast = page.locator(activeToast);
   const project = page.getByRole("button", { name: "Open project", exact: true });
@@ -47,16 +47,21 @@ test("DesktopToaster_NoticeOverlapsTitleBarButton_StillLetsTheButtonReceiveClick
     const bounds = await toast.boundingBox();
     const button = await project.boundingBox();
     assert.ok(bounds && button);
-    assert.ok(button.x >= bounds.x && button.x + button.width <= bounds.x + bounds.width);
-    assert.ok(
-      button.y + button.height / 2 >= bounds.y &&
-        button.y + button.height / 2 <= bounds.y + bounds.height,
-    );
+    assert.equal(bounds.y, 100);
+    assert.ok(button.y + button.height <= bounds.y);
     await project.click({ timeout: 1_000 });
     assert.equal(await page.getByLabel("Project opens").textContent(), String(index + 1));
     await toast.getByRole("button", { name: "Close toast" }).click();
     await toast.waitFor({ state: "detached" });
   }
+});
+
+test("DesktopToaster_NarrowWindow_KeepsTheTopOffset", async (t) => {
+  const page = await open(t);
+  await page.setViewportSize({ width: 560, height: 400 });
+  await page.getByRole("button", { name: "Error", exact: true }).click();
+  await waitForToast(page);
+  assert.equal((await page.locator(activeToast).boundingBox())?.y, 100);
 });
 
 test("DesktopToaster_LongNotice_ScrollsAndCanBeDismissed", async (t) => {

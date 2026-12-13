@@ -20,6 +20,7 @@ type OperationDialogProps = {
   branches: RepositoryBranchList;
   open: boolean;
   onClose(): void;
+  onError?(caught: unknown): void;
   onSuccess?(): void;
 };
 
@@ -111,8 +112,12 @@ function useOperation({
   projectId,
   repository,
   onClose,
+  onError,
   onSuccess,
-}: Pick<OperationDialogProps, "api" | "projectId" | "repository" | "onClose" | "onSuccess">) {
+}: Pick<
+  OperationDialogProps,
+  "api" | "projectId" | "repository" | "onClose" | "onError" | "onSuccess"
+>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -124,7 +129,8 @@ function useOperation({
       try {
         value = await operation();
       } catch (caught) {
-        setError(errorMessage(caught));
+        if (onError) onError(caught);
+        else setError(errorMessage(caught));
         setBusy(false);
         return null;
       }
@@ -135,7 +141,7 @@ function useOperation({
       onClose();
       return value;
     },
-    [api, onClose, onSuccess, projectId, repository],
+    [api, onClose, onError, onSuccess, projectId, repository],
   );
 
   return { busy, error, run };
@@ -165,6 +171,7 @@ export function MergeDialog({
   initialSource,
   sourceDirty = false,
   onClose,
+  onError,
   onSuccess,
 }: OperationDialogProps & {
   initialTarget?: string;
@@ -190,7 +197,7 @@ export function MergeDialog({
       branches.remote.some((branch) => branch.name === source),
     ),
   );
-  const operation = useOperation({ api, projectId, repository, onClose, onSuccess });
+  const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
   const groups = useMemo(() => branchOptions(branches), [branches]);
   const local = Boolean(branchByName(branches, source));
   const remote = branches.remote.some((branch) => branch.name === source);
@@ -285,13 +292,14 @@ export function RebaseDialog({
   initialTarget,
   initialUpstream,
   onClose,
+  onError,
   onSuccess,
 }: OperationDialogProps & { initialTarget?: string; initialUpstream?: string }) {
   const [target, setTarget] = useState(initialTarget ?? branches.defaultBranch);
   const [upstream, setUpstream] = useState(
     initialUpstream ?? branchByName(branches, target)?.upstream ?? "",
   );
-  const operation = useOperation({ api, projectId, repository, onClose, onSuccess });
+  const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
   const groups = useMemo(() => branchOptions(branches), [branches]);
   const targetProblem = targetError(branches, target);
 
@@ -442,6 +450,7 @@ export function NewBranchDialog({
   initialStartPoint,
   fixedStartPoint = false,
   onClose,
+  onError,
   onSuccess,
 }: OperationDialogProps & {
   initialStartPoint?: string;
@@ -460,7 +469,8 @@ export function NewBranchDialog({
     try {
       await api.repositories.createBranch({ projectId, repository, name: branch, startPoint });
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (onError) onError(caught);
+      else setError(errorMessage(caught));
       setBusy(false);
       return;
     }
@@ -536,13 +546,14 @@ export function UpdateRemoteDialog({
   open,
   initialTarget,
   onClose,
+  onError,
   onSuccess,
 }: OperationDialogProps & { initialTarget?: string }) {
   const [branches, setBranches] = useState(initialBranches);
   const [target, setTarget] = useState(initialTarget ?? initialBranches.defaultBranch);
   const [remote, setRemote] = useState("");
   const [mode, setMode] = useState<"only" | "merge" | "rebase">("only");
-  const operation = useOperation({ api, projectId, repository, onClose, onSuccess });
+  const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
   const remoteGroups = useMemo(() => remoteOptions(branches), [branches]);
   const targetProblem = targetError(branches, target);
   const selectedRemote = remote || defaultRemote(branches, target);
