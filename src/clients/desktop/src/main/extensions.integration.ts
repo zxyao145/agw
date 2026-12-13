@@ -7861,20 +7861,37 @@ async function themeSelection(): Promise<void> {
     "Manage opens the Extensions page with only theme extensions, and the type Select lists file viewers and then every extension ordered by name",
   );
 
-  // 卡片按 gallery 排列，每张不窄于 400px：默认窗口宽度下每行两张，最小窗口宽度下每行一张。
-  // Cards form a gallery, each at least 400px wide: two per row at the default window width, one at the minimum width.
+  // 卡片占满内容区，随可用宽度显示两列或三列。The gallery fills the content area and uses two or three columns.
   const galleryColumns = (columns: number) => `(() => {
-    const rects = [...document.querySelectorAll('[data-testid="extension-gallery"] > [data-extension-id]')].map((card) => card.getBoundingClientRect());
-    return rects.length > ${columns} && new Set(rects.map((rect) => rect.left)).size === ${columns} && rects.every((rect) => rect.width >= 400);
+    const gallery = document.querySelector('[data-testid="extension-gallery"]');
+    const main = gallery.closest("main");
+    const { paddingLeft, paddingRight } = getComputedStyle(main);
+    const availableWidth = main.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+    const rects = [...gallery.children].map((card) => card.getBoundingClientRect());
+    return rects.length > ${columns}
+      && new Set(rects.map((rect) => rect.left)).size === ${columns}
+      && Math.abs(gallery.getBoundingClientRect().width - availableWidth) <= 1;
   })()`;
   const mainWindow = hooks.mainWindow()!;
   const [windowWidth, windowHeight] = mainWindow.getSize();
-  await untilHost(galleryColumns(2), "two gallery columns at the default window width");
-  mainWindow.setSize(980, windowHeight);
-  await untilHost(galleryColumns(1), "one gallery column at the minimum window width");
-  mainWindow.setSize(windowWidth, windowHeight);
+  const minimumWidth = mainWindow.getMinimumSize()[0]!;
+  const contents = mainWindow.webContents;
+  const zoom = contents.getZoomFactor();
+  try {
+    mainWindow.setSize(minimumWidth, windowHeight);
+    await untilHost(
+      `innerWidth <= ${minimumWidth} && ${galleryColumns(2)}`,
+      "two gallery columns at the minimum window width",
+    );
+    // 缩小页面以测试超宽内容区。Zoom out to test a wide content area on any display.
+    contents.setZoomFactor(mainWindow.getContentSize()[0]! / 2048);
+    await untilHost(galleryColumns(3), "three gallery columns at a wide content width");
+  } finally {
+    contents.setZoomFactor(zoom);
+    mainWindow.setSize(windowWidth, windowHeight);
+  }
   await untilHost(galleryColumns(2), "two gallery columns after restoring the window width");
-  pass("the Extensions page lays cards out as a gallery of columns at least 400px wide");
+  pass("the Extensions gallery fills the content area with two or three columns");
 
   await installFromFolder(join(config.fixtures, EXTENSION_IDS.contrastTheme), "Contrast Themes");
   await untilStatus(EXTENSION_IDS.contrastTheme, "Disabled");
