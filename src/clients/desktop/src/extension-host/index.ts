@@ -48,6 +48,15 @@ parent.on(
             } else if (name === "dropWorkbench") {
               workbench?.dispose();
               workbench = undefined;
+            } else if (name === "pausePageHeartbeat") {
+              const { frameId, pageId, paused } = value as {
+                frameId: string;
+                pageId: string;
+                paused: boolean;
+              };
+              workbench?.pauseHeartbeat(frameId, pageId, paused);
+            } else if (name === "setSleeping") {
+              workbench?.setSleeping(value === true);
             }
           },
         },

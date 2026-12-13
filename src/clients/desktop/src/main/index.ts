@@ -14,6 +14,7 @@ import {
   Menu,
   net,
   Notification,
+  powerMonitor,
   protocol,
   safeStorage,
   session,
@@ -200,10 +201,29 @@ function appIconPath(): string {
     : resolve(__dirname, "..", "..", "assets", "agw-logo.png");
 }
 
-function isTrustedRenderer(url: string): boolean {
-  if (url.startsWith("agw://app/")) return true;
-  const developmentUrl = process.env.AGW_RENDERER_URL;
-  return Boolean(developmentUrl && url.startsWith(developmentUrl));
+function developmentRenderer(): URL | null {
+  const configured = app.isPackaged ? undefined : process.env.AGW_RENDERER_URL;
+  if (!configured) return null;
+  const url = new URL(configured);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
+    throw new Error("The development renderer requires an HTTP origin.");
+  return url;
+}
+
+function rendererOrigin(): string {
+  return developmentRenderer()?.origin ?? "agw://app";
+}
+
+function rendererSession(): Electron.Session {
+  return developmentRenderer()
+    ? session.fromPartition("persist:agw-workbench-development")
+    : session.defaultSession;
+}
+
+function isTrustedRenderer(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password && `${url.protocol}//${url.host}` === rendererOrigin();
 }
 
 function assertTrustedSender(url: string): void {
@@ -212,7 +232,10 @@ function assertTrustedSender(url: string): void {
 }
 
 function senderUrl(event: IpcMainInvokeEvent): string {
-  return event.senderFrame?.url ?? event.sender.getURL();
+  const frame = event.senderFrame;
+  if (!frame || event.sender !== mainWindow?.webContents || frame !== event.sender.mainFrame)
+    throw new Error("Desktop IPC requires the main workbench document.");
+  return frame.url;
 }
 
 let oidcLogin: DesktopOidcLogin | null = null;
@@ -310,7 +333,7 @@ async function runtimeState(): Promise<DesktopRuntimeState> {
 }
 
 function registerStaticProtocol(): void {
-  protocol.handle("agw", async (request) => {
+  const handler = async (request: Request) => {
     const url = new URL(request.url);
     if (url.hostname === "extension-preview") {
       const file = extensionRuntime.previewPath(url);
@@ -338,21 +361,21 @@ function registerStaticProtocol(): void {
     } catch {
       return new Response("Not found", { status: 404 });
     }
-  });
+  };
+  protocol.handle("agw", handler);
+  const workbench = rendererSession();
+  if (workbench !== session.defaultSession) workbench.protocol.handle("agw", handler);
 }
 
 async function prepareRendererSession(): Promise<void> {
-  if (!app.isPackaged && process.env.AGW_RENDERER_URL) {
-    await session.defaultSession.clearCache();
+  if (developmentRenderer()) {
+    await rendererSession().clearCache();
   }
 }
 
 async function loadRenderer(pathname = "/desktop/chat/"): Promise<void> {
   if (!mainWindow) return;
-  const developmentUrl = process.env.AGW_RENDERER_URL;
-  const target = developmentUrl
-    ? new URL(pathname, developmentUrl).toString()
-    : `agw://app${pathname}`;
+  const target = new URL(pathname, rendererOrigin()).href;
   await loadTrustedRendererUrl(target);
 }
 
@@ -502,6 +525,7 @@ function createMainWindow(): BrowserWindow {
     trafficLightPosition: process.platform === "darwin" ? { x: 18, y: 12 } : undefined,
     backgroundColor: "#0b0c0f",
     webPreferences: {
+      session: rendererSession(),
       preload: resolve(__dirname, "..", "preload", "index.js"),
       contextIsolation: true,
       nodeIntegration: false,
@@ -509,7 +533,10 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  extensionRuntime.iframes?.watchWindow(window.webContents);
+  window.webContents.setWindowOpenHandler(({ url, referrer }) => {
+    if (!isTrustedRenderer(referrer.url) || window.webContents.focusedFrame?.parent)
+      return { action: "deny" };
     const externalUrl = getExternalHttpUrl(url);
     if (externalUrl) {
       void shell
@@ -518,8 +545,8 @@ function createMainWindow(): BrowserWindow {
     }
     return { action: "deny" };
   });
-  window.webContents.on("will-navigate", (event, target) => {
-    if (!isTrustedRenderer(target)) event.preventDefault();
+  window.webContents.on("will-navigate", (event) => {
+    if (!isTrustedRenderer(event.url)) event.preventDefault();
   });
   // 文件查看器有未保存修改时，关闭窗口、退出或刷新前由用户确认。preventDefault 表示继续卸载。
   // With unsaved file viewer changes, closing, quitting or reloading asks the user first; preventDefault continues the unload.
@@ -1106,6 +1133,12 @@ void app
       sdkDirectory: extensionSdkRoot(),
       bundledExtensionsDirectory: bundledExtensionsRoot(),
       extensionPreloadPath: resolve(__dirname, "..", "preload", "extension.js"),
+      iframeHost: {
+        hostOrigin: rendererOrigin(),
+        containerUrl: new URL("/extension-container.html", rendererOrigin()).href,
+        popupPreloadPath: resolve(__dirname, "..", "preload", "extension-popup.js"),
+        storagePreloadPath: resolve(__dirname, "..", "preload", "extension-storage.js"),
+      },
       floatingButtonPage,
       settings: settingsStore,
       confirmations: confirmationService,
@@ -1123,6 +1156,9 @@ void app
       .catch((error: unknown) => console.error("Unable to initialize the extension host", error));
 
     registerStaticProtocol();
+    extensionRuntime.configureWorkbenchSession(rendererSession());
+    powerMonitor.on("suspend", () => extensionRuntime.setSleeping(true));
+    powerMonitor.on("resume", () => extensionRuntime.setSleeping(false));
     registerIpc();
     registerExtensionIpc({
       runtime: extensionRuntime,

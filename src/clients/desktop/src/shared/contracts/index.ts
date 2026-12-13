@@ -8,6 +8,7 @@ export type {
 } from "./bridge";
 export type {
   CreateExtensionFrameRequest,
+  ExtensionFrameMount,
   ExtensionActivation,
   ExtensionCaller,
   ExtensionDialogFilter,

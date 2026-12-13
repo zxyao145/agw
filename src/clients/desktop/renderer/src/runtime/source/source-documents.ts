@@ -57,7 +57,7 @@ export class SourceDocuments {
     return this.get(tabId)?.state.unsaved ?? false;
   }
 
-  public dispose(): void {
-    for (const id of this.entries.keys()) this.release(id, false);
+  public dispose(keepUnsaved = false): void {
+    for (const id of this.entries.keys()) this.release(id, keepUnsaved);
   }
 }

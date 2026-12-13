@@ -59,6 +59,7 @@ export class ExtensionLayoutSampler {
     const view = document.defaultView!;
     this.resizeObserver = new view.ResizeObserver(() => this.schedule());
     view.addEventListener("resize", () => this.schedule());
+    document.addEventListener("scroll", () => this.schedule(), true);
     document.addEventListener("visibilitychange", () => this.onVisibilityChange());
     document.fonts.addEventListener("loadingdone", () => this.schedule());
   }

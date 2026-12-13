@@ -1,5 +1,5 @@
 import {
-  BrowserWindow,
+  type BrowserWindow,
   type IpcMainEvent,
   MessageChannelMain,
   type MessagePortMain,
@@ -18,17 +18,13 @@ import type {
 import type { HostPermission } from "../../shared/extension-host-permissions";
 import type { ExtensionProcessPage } from "../../shared/extension-process";
 import { installWorkspaceCloseShortcut } from "../app-menu";
-import {
-  FLOATING_POPUP_MIN_SIZE,
-  floatingPopupBounds,
-  setFloatingButtonExpanded,
-} from "./extension-floating-button";
+import { createFloatingPopupWindow, type FloatingPopupTarget } from "./extension-floating-button";
 import type { ExtensionSessionFactory } from "./extension-session";
 import { type ExtensionFrameRegistry, type RegisteredFrame } from "./extension-frame-registry";
 import { FrameVisibility } from "./extension-frame-visibility";
 import { extensionSessionId } from "./extension-session-identity";
-import { EXTENSION_SCHEME, isNavigationAllowed } from "./extension-network-rules";
-import { serverExtensionOriginUrl, serverExtensionReleaseUrl } from "../../shared/extension-urls";
+import { isNavigationAllowed } from "./extension-network-rules";
+import { extensionFrameUrl } from "../../shared/extension-urls";
 
 export type ExtensionViewManagerOptions = {
   getMainWindow(): BrowserWindow | null;
@@ -44,14 +40,6 @@ export type ExtensionViewManagerOptions = {
   onViewAdded?(): void;
 };
 
-type FloatingPopupTarget = {
-  anchor: BrowserWindow;
-  title: string;
-  width: number;
-  height: number;
-  resizable: boolean;
-};
-
 type FrameView = {
   frameId: string;
   instanceId: string;
@@ -63,9 +51,7 @@ type FrameView = {
   view: WebContentsView;
   visibility: FrameVisibility;
   inWindow: boolean;
-  popup:
-    | (FloatingPopupTarget & { window: BrowserWindow; anchoredBounds: Electron.Rectangle | null })
-    | null;
+  popup: ReturnType<typeof createFloatingPopupWindow> | null;
   osProcessId: number;
 };
 
@@ -117,32 +103,9 @@ export class ExtensionViewManager {
     const contents = view.webContents;
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
-    let popup: FrameView["popup"] = null;
-    if (popupTarget) {
-      const bounds = floatingPopupBounds(popupTarget.anchor, popupTarget.width, popupTarget.height);
-      const { resizable } = popupTarget;
-      popup = {
-        ...popupTarget,
-        anchoredBounds: null,
-        window: new BrowserWindow({
-          ...bounds,
-          title: popupTarget.title,
-          show: false,
-          frame: false,
-          transparent: !resizable,
-          backgroundColor: resizable ? request.backgroundColor : "#00000000",
-          alwaysOnTop: true,
-          skipTaskbar: true,
-          resizable,
-          fullscreenable: false,
-          ...(resizable && {
-            maximizable: false,
-            minWidth: Math.min(bounds.width, FLOATING_POPUP_MIN_SIZE.width),
-            minHeight: Math.min(bounds.height, FLOATING_POPUP_MIN_SIZE.height),
-          }),
-        }),
-      };
-    }
+    const popup = popupTarget
+      ? createFloatingPopupWindow(popupTarget, request.backgroundColor)
+      : null;
 
     const frame: FrameView = {
       frameId: request.frameId,
@@ -172,7 +135,7 @@ export class ExtensionViewManager {
     this.attachListeners(frame);
 
     if (popup) {
-      const { window: popupWindow, anchor } = popup;
+      const { window: popupWindow } = popup;
       view.setBackgroundColor("#00000000");
       popupWindow.contentView.addChildView(view);
       const fillPopup = () => {
@@ -181,14 +144,7 @@ export class ExtensionViewManager {
       };
       fillPopup();
       popupWindow.on("resize", fillPopup);
-      const followAnchor = () => {
-        if (popupWindow.isVisible()) this.positionFloatingPopup(frame);
-      };
-      anchor.on("move", followAnchor);
-      popupWindow.on("show", () => setFloatingButtonExpanded(anchor, true));
       popupWindow.once("closed", () => {
-        anchor.off("move", followAnchor);
-        setFloatingButtonExpanded(anchor, false);
         if (!this.frames.has(frame.frameId)) return;
         this.options.emit({
           type: "floating-popup-closed",
@@ -209,23 +165,12 @@ export class ExtensionViewManager {
       );
       if (dialog) window.contentView.addChildView(dialog.view);
     }
-    const url =
-      request.releaseHash === null
-        ? new URL(
-            isBackground ? "__agw/background.html" : request.entry!,
-            `${EXTENSION_SCHEME}://${sessionId}/`,
-          ).toString()
-        : isBackground
-          ? new URL(
-              `/__agw/releases/${request.releaseHash}/${request.extensionId}/__agw/background.html`,
-              serverExtensionOriginUrl(request.instanceId),
-            ).toString()
-          : serverExtensionReleaseUrl(
-              request.instanceId,
-              request.extensionId,
-              request.releaseHash,
-              request.entry!,
-            );
+    const url = extensionFrameUrl(
+      request.instanceId,
+      request.extensionId,
+      request.releaseHash,
+      request.entry,
+    );
     contents.loadURL(url).catch((error: Error) => {
       if (!this.frames.has(request.frameId)) return;
       this.options.emit({
@@ -493,7 +438,10 @@ export class ExtensionViewManager {
     });
   };
 
-  private cancelWorkspaceMenuFocusOnInput = (_event: Electron.Event, input: Electron.InputEvent) => {
+  private cancelWorkspaceMenuFocusOnInput = (
+    _event: Electron.Event,
+    input: Electron.InputEvent,
+  ) => {
     if (input.type === "mouseDown" || input.type === "keyDown") this.clearWorkspaceMenuFocus();
   };
 
@@ -525,7 +473,7 @@ export class ExtensionViewManager {
     if (frame?.popup) {
       const { anchor, window } = frame.popup;
       if (anchor.isDestroyed() || window.isDestroyed()) return;
-      this.positionFloatingPopup(frame);
+      frame.popup.position();
       window.show();
       window.focus();
       frame.view.webContents.focus();
@@ -539,30 +487,6 @@ export class ExtensionViewManager {
     )
       return;
     frame.view.webContents.focus();
-  }
-
-  private positionFloatingPopup(frame: FrameView): void {
-    const popup = frame.popup;
-    if (!popup || popup.anchor.isDestroyed() || popup.window.isDestroyed()) return;
-    const current = popup.window.getBounds();
-    const anchored = popup.anchoredBounds;
-    if (
-      popup.resizable &&
-      anchored &&
-      (current.x !== anchored.x ||
-        current.y !== anchored.y ||
-        current.width !== anchored.width ||
-        current.height !== anchored.height)
-    )
-      return;
-
-    const bounds = floatingPopupBounds(popup.anchor, popup.width, popup.height);
-    if (current.width === bounds.width && current.height === bounds.height) {
-      popup.window.setPosition(bounds.x, bounds.y);
-    } else {
-      popup.window.setBounds(bounds);
-    }
-    popup.anchoredBounds = popup.window.getBounds();
   }
 
   public setBackground(color: string): void {
@@ -648,6 +572,7 @@ export class ExtensionViewManager {
     }
     const blockNavigation = (url: string, isMainFrame: boolean, preventDefault: () => void) => {
       if (
+        this.options.apiVersion(frame.instanceId, frame.releaseHash) === 1 &&
         isNavigationAllowed(
           frame.instanceId,
           this.options.hostPermissions(frame.instanceId, contents.id),

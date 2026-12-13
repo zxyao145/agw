@@ -10,7 +10,8 @@ test("imageMimeType_EveryManifestPattern_HasAnImageType", async () => {
   const manifest = JSON.parse(
     await readFile(new URL("../manifest.json", import.meta.url), "utf8"),
   ) as ExtensionManifest;
-  const patterns = manifest.contributes!.fileViewers!.flatMap((viewer) => viewer.patterns);
+  const patterns = manifest.desktop?.contributes?.fileViewers?.flatMap((viewer) => viewer.patterns);
+  assert.ok(patterns);
   assert.ok(patterns.length > 0);
   for (const pattern of patterns) {
     assert.match(pattern, /^\*\.[a-z]+$/u);

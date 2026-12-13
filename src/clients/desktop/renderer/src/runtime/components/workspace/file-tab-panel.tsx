@@ -125,6 +125,7 @@ function fileViewerControls(
   | "onReloadFileViewerDocument"
   | "renderFileViewerInfo"
   | "onSelectFileViewerItem"
+  | "onRestoreFileViewerFocus"
 > {
   const renderFileViewer: ChatFilePaneProps["renderFileViewer"] = (viewerId) => {
     const view = viewFor(viewerId);
@@ -156,6 +157,8 @@ function fileViewerControls(
     },
     onSelectFileViewerItem: (viewerId, itemId, entryId) =>
       host.selectFileHeaderItem(instanceKeyOf(viewerId), itemId, entryId),
+    onRestoreFileViewerFocus: (viewerId) =>
+      active && host.restoreFileViewerFocus(instanceKeyOf(viewerId)),
   };
 }
 

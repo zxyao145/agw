@@ -5,6 +5,29 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 
 export const SERVER_EXTENSION_RELEASE_PATH_PREFIX = "/__agw/releases/";
 
+/** WHATWG URL 在 Node 中将自定义 scheme 的 origin 序列化为 null。Node serializes custom URL origins as null. */
+export function extensionOrigin(instanceId: string): string {
+  return `agw-extension://${instanceId}`;
+}
+
+export function extensionFrameUrl(
+  instanceId: string,
+  extensionId: string,
+  releaseHash: string | null,
+  entry: string | null,
+): string {
+  if (entry === null) {
+    const root =
+      releaseHash === null
+        ? `${extensionOrigin(instanceId)}/`
+        : `${extensionOrigin(instanceId)}${SERVER_EXTENSION_RELEASE_PATH_PREFIX}${releaseHash}/${extensionId}/`;
+    return new URL("__agw/background.html", root).href;
+  }
+  return releaseHash === null
+    ? new URL(entry, `${extensionOrigin(instanceId)}/`).href
+    : serverExtensionReleaseUrl(instanceId, extensionId, releaseHash, entry);
+}
+
 export function serverExtensionOriginUrl(instanceId: string): string {
   if (!isServerExtensionInstanceId(instanceId)) {
     throw new Error("Invalid Server extension instance id.");

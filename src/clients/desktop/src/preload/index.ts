@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { EXTENSION_HOST_PORT_CHANNEL } from "../shared/extension-process";
+import { createExtensionIframePreload } from "./extension-iframe";
 
 import type {
   AgwDesktopBridge,
@@ -18,6 +19,8 @@ import type {
   UninstallResult,
   WorkspaceCommand,
 } from "../shared/contracts";
+
+const embedded = process.isMainFrame ? createExtensionIframePreload() : null;
 
 // 主进程交付的 extension 端口转交给宿主页面。Hands extension ports from the main process to the host page.
 ipcRenderer.on("agw:extension-port", (event, data: Omit<ExtensionPortMessage, "type">) => {
@@ -148,6 +151,10 @@ const bridge: AgwDesktopBridge = {
     ipcRenderer.invoke("agw:dismiss-host-confirmation", clientId),
   createExtensionFrame: (hostInstanceId, request) =>
     ipcRenderer.invoke("agw:create-extension-frame", hostInstanceId, request),
+  mountExtensionFrame: (frameId, mount) => {
+    if (!embedded) throw new Error("Only the workbench can mount an extension iframe.");
+    return embedded.mount(frameId, mount);
+  },
   updateExtensionFrameLayout: (hostInstanceId, updates) =>
     ipcRenderer.invoke("agw:update-extension-frame-layout", hostInstanceId, updates),
   obscureExtensionFrames: (hostInstanceId, frameIds) =>
@@ -203,7 +210,7 @@ const bridge: AgwDesktopBridge = {
   },
 };
 
-contextBridge.exposeInMainWorld("agwDesktop", bridge);
+if (process.isMainFrame) contextBridge.exposeInMainWorld("agwDesktop", bridge);
 
 const floatingChatHost: AgwFloatingChatHostBridge = {
   update: (hostInstanceId, request) =>
@@ -214,4 +221,4 @@ const floatingChatHost: AgwFloatingChatHostBridge = {
     return () => ipcRenderer.off("agw:floating-chat-open", handler);
   },
 };
-contextBridge.exposeInMainWorld("agwFloatingChatHost", floatingChatHost);
+if (process.isMainFrame) contextBridge.exposeInMainWorld("agwFloatingChatHost", floatingChatHost);

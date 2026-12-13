@@ -140,3 +140,25 @@ test("unregistered frames are no longer found by WebContents", () => {
   assert.equal(registry.recordHello(11), null);
   assert.equal(registry.recordNavigation(11), null);
 });
+
+test("embedded pages bind to a unique node in their own window and commit once", () => {
+  const registry = createRegistry();
+  const native = registry.get("frame-1")!;
+  registry.register({ ...native, frameId: "embedded-a", webContentsId: 20 }, true);
+  registry.register({ ...native, frameId: "embedded-b", webContentsId: 20 }, true);
+  registry.register({ ...native, frameId: "embedded-c", webContentsId: 21 }, true);
+  assert.equal(registry.commitEmbedded("embedded-a"), null);
+  assert.equal(registry.bindEmbedded("embedded-a", 8), true);
+  assert.equal(registry.bindEmbedded("embedded-a", 9), false);
+  assert.equal(registry.bindEmbedded("embedded-b", 8), false);
+  assert.equal(registry.bindEmbedded("embedded-c", 8), true);
+  assert.equal(registry.findEmbedded(20, 8)?.frameId, "embedded-a");
+  assert.equal(registry.findEmbedded(21, 8)?.frameId, "embedded-c");
+  assert.equal(registry.recordHello(20), null);
+  const pageId = registry.commitEmbedded("embedded-a");
+  assert.ok(pageId);
+  assert.equal(registry.commitEmbedded("embedded-a"), null);
+  registry.unregister("embedded-a");
+  assert.equal(registry.bindEmbedded("embedded-b", 8), true);
+  assert.equal(registry.isCurrentPage("embedded-b", pageId), false);
+});

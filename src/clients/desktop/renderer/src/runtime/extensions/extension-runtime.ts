@@ -29,9 +29,10 @@ export function getExtensionRuntime(): ExtensionRuntime {
       else toast(message, options);
     },
   });
-  const tracker = new HostOverlayTracker(document, (frameIds, buttonObscured) =>
-    host.setObscuredFrames(frameIds, buttonObscured),
-  );
+  const tracker = new HostOverlayTracker(document, (frameIds, buttonObscured, modal) => {
+    host.setObscuredFrames(frameIds, buttonObscured);
+    host.setIframeModal(modal);
+  });
   const layout = createLayoutSampler(host, tracker);
   runtime = { host, tracker, layout };
   return runtime;
@@ -43,7 +44,7 @@ export function createLayoutSampler(
   tracker: HostOverlayTracker,
 ): ExtensionLayoutSampler {
   return new ExtensionLayoutSampler(document, (frameId, layout, element) => {
-    host.reportLayout(frameId, layout.bounds, layout.visible);
-    tracker.setFrameElement(frameId, layout.visible ? element : null);
+    host.reportLayout(frameId, layout.bounds, layout.visible, element);
+    tracker.setFrameElement(frameId, layout.visible && !host.isIframe(frameId) ? element : null);
   });
 }

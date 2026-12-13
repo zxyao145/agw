@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   EXTENSION_FLOATING_BUTTON_CHANNEL,
   EXTENSION_FLOATING_BUTTON_SWITCH,
+  type FloatingChatButtonDrag,
   type FloatingChatButtonViewState,
 } from "../../shared/contracts/floating-chat";
 import { isLocalId } from "../../shared/extension-manifest";
@@ -38,6 +39,90 @@ const buttonBase = buttonAction.omit({ command: true }).extend({
 });
 const BUTTON_VIEW_PADDING = 16;
 export const FLOATING_POPUP_MIN_SIZE = { width: 280, height: 220 };
+
+export type FloatingPopupTarget = {
+  anchor: BrowserWindow;
+  title: string;
+  width: number;
+  height: number;
+  resizable: boolean;
+};
+
+export function createFloatingPopupWindow(
+  target: FloatingPopupTarget,
+  color: string,
+  webPreferences?: Electron.WebPreferences,
+) {
+  const { anchor, width, height, resizable, title } = target;
+  const bounds = floatingPopupBounds(anchor, width, height);
+  const window = new BrowserWindow({
+    ...bounds,
+    title,
+    show: false,
+    frame: false,
+    transparent: !resizable,
+    backgroundColor: resizable ? color : "#00000000",
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable,
+    fullscreenable: false,
+    ...(resizable && {
+      maximizable: false,
+      minWidth: Math.min(bounds.width, FLOATING_POPUP_MIN_SIZE.width),
+      minHeight: Math.min(bounds.height, FLOATING_POPUP_MIN_SIZE.height),
+    }),
+    webPreferences,
+  });
+  let anchoredBounds: Electron.Rectangle | null = null;
+  const position = () => {
+    if (anchor.isDestroyed() || window.isDestroyed()) return;
+    const current = window.getBounds();
+    if (
+      resizable &&
+      anchoredBounds &&
+      (current.x !== anchoredBounds.x ||
+        current.y !== anchoredBounds.y ||
+        current.width !== anchoredBounds.width ||
+        current.height !== anchoredBounds.height)
+    )
+      return;
+    const next = floatingPopupBounds(anchor, width, height);
+    if (current.width === next.width && current.height === next.height)
+      window.setPosition(next.x, next.y);
+    else window.setBounds(next);
+    anchoredBounds = window.getBounds();
+  };
+  const followAnchor = () => {
+    if (window.isVisible()) position();
+  };
+  let dragStart: FloatingChatDragStart | null = null;
+  const drag = ({ phase, screenX, screenY }: FloatingChatButtonDrag) => {
+    if (window.isDestroyed() || !window.isVisible()) return;
+    if (phase === "start") {
+      const { x, y } = window.getBounds();
+      dragStart = { x, y, screenX, screenY };
+      return;
+    }
+    if (dragStart && phase !== "cancel") {
+      const area = screen.getDisplayNearestPoint({
+        x: Math.round(screenX),
+        y: Math.round(screenY),
+      }).workArea;
+      const start = { ...dragStart, x: dragStart.x - area.x, y: dragStart.y - area.y };
+      const next = positionForDrag(start, screenX, screenY, area, window.getBounds());
+      window.setPosition(area.x + next.x, area.y + next.y);
+    }
+    if (phase !== "move") dragStart = null;
+  };
+  window.on("blur", () => (dragStart = null));
+  anchor.on("move", followAnchor);
+  window.on("show", () => setFloatingButtonExpanded(anchor, true));
+  window.once("closed", () => {
+    anchor.off("move", followAnchor);
+    setFloatingButtonExpanded(anchor, false);
+  });
+  return { window, anchor, position, drag };
+}
 const popupOptions = z.strictObject({
   view: buttonAction.shape.command,
   width: z.number().int().min(FLOATING_POPUP_MIN_SIZE.width).max(720).default(440),

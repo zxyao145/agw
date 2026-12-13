@@ -1,23 +1,11 @@
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { desktopPackageManifest } from "@agw/extension-sdk/desktop-package";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   base: "./",
-  plugins: [
-    react(),
-    {
-      name: "agw-extension-package",
-      async generateBundle() {
-        this.emitFile({
-          type: "asset",
-          fileName: "manifest.json",
-          source: await readFile(new URL("./manifest.json", import.meta.url), "utf8"),
-        });
-      },
-    },
-  ],
+  plugins: [react(), desktopPackageManifest(new URL("./manifest.json", import.meta.url))],
   build: {
     outDir: "dist",
     emptyOutDir: true,

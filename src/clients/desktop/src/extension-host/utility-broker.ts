@@ -94,6 +94,7 @@ type ActivePage = {
   lastAcknowledged: number;
   lastPong: number;
   terminating: boolean;
+  heartbeatPaused: boolean;
 };
 type OpenFileCheck = { check(): void };
 type ChatListener = {
@@ -195,6 +196,7 @@ export class UtilityExtensionBroker {
   private readonly executionService: ExtensionExecutionService;
   private readonly workbench: RpcEndpoint;
   private readonly heartbeatTimer: ReturnType<typeof setInterval>;
+  private sleeping = false;
   private readonly native: RpcEndpoint;
   private readonly hostInstanceId: string;
   private readonly previews: PreviewStore;
@@ -345,6 +347,24 @@ export class UtilityExtensionBroker {
     void this.executionClosePage(frameId, active.pageId).catch((error: unknown) => {
       console.error(`Unable to close execution sessions for ${frameId}.`, error);
     });
+  }
+
+  public pauseHeartbeat(frameId: string, pageId: string, paused: boolean): void {
+    const pending = this.pendingPages.get(pageKey(frameId, pageId));
+    if (pending) pending.page.heartbeatPaused = paused;
+    const page = this.activePages.get(frameId);
+    if (page?.pageId === pageId && page.heartbeatPaused !== paused) {
+      page.heartbeatPaused = paused;
+      page.lastPong = performance.now();
+    }
+  }
+
+  public setSleeping(sleeping: boolean): void {
+    this.sleeping = sleeping;
+    if (!sleeping) {
+      const now = performance.now();
+      for (const page of this.activePages.values()) page.lastPong = now;
+    }
   }
 
   public fileChanged(event: Extract<ExtensionEvent, { type: "file-change" }>): void {
@@ -674,6 +694,11 @@ export class UtilityExtensionBroker {
         this.markClosing(frameId);
         return null;
       }
+      case "settleSettingsWrites": {
+        const [frameId] = tuple<[string]>(value, 1);
+        await this.broker.settleSettingsWrites(frameId);
+        return null;
+      }
       case "execution.abortPendingCreations": {
         const [frameId, reason] = tuple<[string, Error]>(value, 2);
         this.executionAbortPendingCreations(frameId, reason);
@@ -805,6 +830,7 @@ export class UtilityExtensionBroker {
       lastAcknowledged: 0,
       lastPong: performance.now(),
       terminating: false,
+      heartbeatPaused: pending.page.heartbeatPaused === true,
     });
     connection.resolve(null);
   }
@@ -842,9 +868,10 @@ export class UtilityExtensionBroker {
   }
 
   private heartbeat(): void {
+    if (this.sleeping) return;
     const now = performance.now();
     for (const [frameId, active] of this.activePages) {
-      if (active.terminating) continue;
+      if (active.terminating || active.heartbeatPaused) continue;
       if (now - active.lastPong >= HEARTBEAT_TIMEOUT_MS) {
         active.terminating = true;
         this.terminatePage(frameId, active.pageId);

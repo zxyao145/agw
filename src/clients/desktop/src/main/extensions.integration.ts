@@ -19,7 +19,9 @@ import {
   dialog,
   nativeImage,
   session,
+  webContents,
   type WebContents,
+  type WebFrameMain,
   WebContentsView,
 } from "electron";
 import iconv from "iconv-lite";
@@ -63,7 +65,11 @@ let createdWebContents = 0;
 app.on("web-contents-created", (_event, contents) => {
   createdWebContents += 1;
   contents.on("console-message", (event) => {
-    consoleMessages.push({ url: contents.getURL(), level: event.level, message: event.message });
+    consoleMessages.push({
+      url: event.frame?.url ?? contents.getURL(),
+      level: event.level,
+      message: event.message,
+    });
   });
   contents.on("render-process-gone", (_goneEvent, details) => {
     console.log(`[render-process-gone] ${contents.getURL()} ${JSON.stringify(details)}`);
@@ -74,6 +80,19 @@ app.on("web-contents-created", (_event, contents) => {
 
 function pass(message: string): void {
   console.log(`PASS ${message}`);
+}
+
+/** 小尺寸虚拟屏幕可能已达到窗口最小高度。A small virtual display can start at the window's minimum height. */
+function shortenWindow(window: BrowserWindow, pixels: number): () => void {
+  const [width, height] = window.getSize();
+  const [minimumWidth, minimumHeight] = window.getMinimumSize();
+  const shorter = height - pixels;
+  if (shorter < minimumHeight) window.setMinimumSize(minimumWidth, shorter);
+  window.setSize(width, shorter);
+  return () => {
+    if (shorter < minimumHeight) window.setMinimumSize(minimumWidth, minimumHeight);
+    window.setSize(width, height);
+  };
 }
 
 async function until<T>(
@@ -118,11 +137,11 @@ async function overlayState(frame: FrameHandle): Promise<string> {
         views: window.contentView.children.map((view) => ({
           bounds: view.getBounds(),
           visible: view.getVisible(),
-          target: view === frame.view,
+          target: !frame.embedded && view === frame.view,
         })),
       }
     : null;
-  return `overlays ${overlays}; slot ${slot}; visible ${frame.view.getVisible()}; visibility ${JSON.stringify(visibility)}; document ${documentState}; frameDocument ${frameDocumentState}; window ${JSON.stringify(windowState)}`;
+  return `overlays ${overlays}; slot ${slot}; visible ${await frame.visible()}; visibility ${JSON.stringify(visibility)}; document ${documentState}; frameDocument ${frameDocumentState}; window ${JSON.stringify(windowState)}`;
 }
 
 /** 占位组件中的截图已加载。The snapshot in the frame's slot has loaded. */
@@ -245,8 +264,9 @@ async function setInput(selector: string, value: string): Promise<void> {
 
 function frames(extensionId?: string) {
   return runtime()
-    .views.list()
-    .filter((frame) => extensionId === undefined || frame.extensionId === extensionId);
+    .registry.all()
+    .filter((frame) => extensionId === undefined || frame.extensionId === extensionId)
+    .map((frame) => new FrameHandle(frame, runtime().views.get(frame.frameId)?.view));
 }
 
 function frameOf(extensionId: string, kind: string) {
@@ -275,7 +295,161 @@ async function untilViewerFrame(extensionId: string, viewerId: string) {
   }, `${extensionId} ${viewerId} frame`);
 }
 
-type FrameHandle = { frameId: string; view: WebContentsView };
+type FrameMouseInput = {
+  type: "mouseMove" | "mouseDown" | "mouseUp" | "mouseWheel";
+  x: number;
+  y: number;
+  button?: "left" | "right";
+  clickCount?: number;
+  deltaX?: number;
+  deltaY?: number;
+  modifiers?: ("meta" | "control" | "shift" | "alt" | "leftbuttondown")[];
+};
+
+const BROWSER_MOUSE_TYPE = {
+  mouseMove: "mouseMoved",
+  mouseDown: "mousePressed",
+  mouseUp: "mouseReleased",
+  mouseWheel: "mouseWheel",
+} as const;
+
+function browserModifiers(modifiers: readonly string[] = []): number {
+  return (
+    (modifiers.includes("alt") ? 1 : 0) |
+    (modifiers.includes("control") ? 2 : 0) |
+    (modifiers.includes("meta") ? 4 : 0) |
+    (modifiers.includes("shift") ? 8 : 0)
+  );
+}
+
+function browserDebugger(contents: WebContents): Electron.Debugger {
+  const debuggerApi = contents.debugger;
+  if (!debuggerApi.isAttached()) debuggerApi.attach("1.3");
+  return debuggerApi;
+}
+
+class FrameHandle {
+  public readonly frameId: string;
+  public readonly kind: import("@agw/extension-sdk").ExtensionFrameKind;
+  public readonly embedded: boolean;
+  private readonly selector: string;
+
+  public constructor(
+    private readonly registration: import("./extensions/extension-frame-registry").RegisteredFrame,
+    private readonly nativeView?: WebContentsView,
+  ) {
+    this.frameId = registration.frameId;
+    this.kind = registration.kind;
+    this.embedded = !nativeView;
+    this.selector = `iframe[data-extension-iframe="${registration.frameId}"]`;
+  }
+
+  public get view(): WebContentsView {
+    assert.ok(this.nativeView, `Frame ${this.frameId} is embedded in the workbench DOM.`);
+    return this.nativeView;
+  }
+
+  public get contents(): WebContents {
+    const contents = webContents.fromId(this.registration.webContentsId);
+    assert.ok(contents, `The owner of frame ${this.frameId} is closed.`);
+    return contents;
+  }
+
+  public get page(): WebFrameMain {
+    const root = this.contents.mainFrame;
+    if (!this.embedded) return root;
+    const child = root.frames.find(
+      (frame) => frame.frameTreeNodeId === this.registration.frameTreeNodeId,
+    );
+    assert.ok(
+      child && this.registration.pageId,
+      `Frame ${this.frameId} has no committed document.`,
+    );
+    return child;
+  }
+
+  public async focused(): Promise<boolean> {
+    if (!this.embedded) return this.contents.isFocused();
+    return this.contents.executeJavaScript(
+      `document.activeElement?.matches(${JSON.stringify(this.selector)}) === true`,
+    );
+  }
+
+  public async focus(): Promise<void> {
+    this.contents.focus();
+    if (!this.embedded) return;
+    // 握手期间 iframe 仍不可交互。The iframe stays inert until its view has loaded.
+    await until(
+      () =>
+        this.contents.executeJavaScript(`(() => {
+        const frame = document.querySelector(${JSON.stringify(this.selector)});
+        if (!frame || frame.closest("[inert]")) return false;
+        if (document.activeElement !== frame) frame.focus();
+        return document.activeElement === frame;
+      })()`),
+      `focus on iframe ${this.frameId}`,
+      undefined,
+      () => overlayState(this),
+    );
+  }
+
+  public async visible(): Promise<boolean> {
+    if (!this.embedded) return this.view.getVisible();
+    const owner = webContents.fromId(this.registration.webContentsId);
+    return (
+      !!owner &&
+      (await owner.executeJavaScript(`
+      document.querySelector(${JSON.stringify(this.selector)})?.checkVisibility({
+        visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true
+      }) === true`))
+    );
+  }
+
+  public async bounds(): Promise<Electron.Rectangle> {
+    if (!this.embedded) return this.view.getBounds();
+    const scale = this.contents.getZoomFactor();
+    const rect = (await this.contents.executeJavaScript(
+      `document.querySelector(${JSON.stringify(this.selector)}).getBoundingClientRect().toJSON()`,
+    )) as Electron.Rectangle;
+    return {
+      x: rect.x * scale,
+      y: rect.y * scale,
+      width: rect.width * scale,
+      height: rect.height * scale,
+    };
+  }
+
+  public async point(point: { x: number; y: number }, css = false) {
+    if (!this.embedded) return point;
+    const bounds = await this.bounds();
+    const zoom = this.contents.getZoomFactor();
+    const x = bounds.x / (css ? zoom : 1) + point.x * (css ? 1 : zoom);
+    const y = bounds.y / (css ? zoom : 1) + point.y * (css ? 1 : zoom);
+    return css ? { x, y } : { x: Math.round(x), y: Math.round(y) };
+  }
+
+  public async mouse(input: FrameMouseInput): Promise<void> {
+    if (!this.embedded) {
+      this.contents.sendInputEvent(input);
+      return;
+    }
+    // CDP 通过 Chromium 的命中测试把输入路由给跨进程 iframe。CDP routes input to out-of-process iframes through Chromium hit testing.
+    let buttons = 0;
+    if (input.type === "mouseDown") buttons = input.button === "right" ? 2 : 1;
+    if (input.modifiers?.includes("leftbuttondown")) buttons |= 1;
+    await browserDebugger(this.contents).sendCommand("Input.dispatchMouseEvent", {
+      ...(await this.point(input, true)),
+      type: BROWSER_MOUSE_TYPE[input.type],
+      button: input.button ?? "none",
+      buttons,
+      clickCount: input.clickCount ?? 0,
+      // Electron 滚轮事件与 CDP 的滚动方向相反。Electron and CDP use opposite wheel delta signs.
+      deltaX: -(input.deltaX ?? 0),
+      deltaY: -(input.deltaY ?? 0),
+      modifiers: browserModifiers(input.modifiers),
+    });
+  }
+}
 
 async function evalFrame<T>(frame: FrameHandle, code: string): Promise<T> {
   // 页面所在进程结束时 executeJavaScript 不会返回，所以限定等待时间；返回后清除计时器。executeJavaScript never settles
@@ -291,10 +465,7 @@ async function evalFrame<T>(frame: FrameHandle, code: string): Promise<T> {
     );
   });
   try {
-    return await Promise.race([
-      frame.view.webContents.executeJavaScript(code, true) as Promise<T>,
-      timeout,
-    ]);
+    return await Promise.race([frame.page.executeJavaScript(code, true) as Promise<T>, timeout]);
   } finally {
     clearTimeout(timer);
   }
@@ -605,6 +776,10 @@ async function untilStatus(id: string, status: string, timeoutMs = 20_000): Prom
     async () => (await extensionStatus(id)) === status,
     `${id} to be ${status}`,
     timeoutMs,
+    () =>
+      evalHost<string>(
+        `document.querySelector('[data-extension-id="${id}"]')?.innerText ?? "The extension card is missing."`,
+      ),
   );
 }
 
@@ -668,6 +843,7 @@ async function boot(): Promise<void> {
     config.phase === "first" ||
     config.phase === "isolation" ||
     config.phase === "frame-visibility" ||
+    config.phase === "iframe-editors" ||
     config.phase === "workspace-menu" ||
     config.phase === "server-extension" ||
     config.phase === "local-skills"
@@ -766,7 +942,10 @@ async function textCodecBridge(): Promise<void> {
 
 async function bareRepositoryWorkflow(): Promise<void> {
   await goToChat();
-  await clickHost(`.agw-ribbon [data-entry-id="${EXTENSION_IDS.bareRepository}:repositories"]`);
+  await showSidebarView(
+    `${EXTENSION_IDS.bareRepository}:explorer`,
+    `${EXTENSION_IDS.bareRepository}:repositories`,
+  );
   let sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
   await until(
     () => evalFrame<boolean>(sidebar, 'Boolean(document.querySelector(".sidebar-empty button"))'),
@@ -842,8 +1021,10 @@ async function bareRepositoryWorkflow(): Promise<void> {
       frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
       return tabId;
     };
+    const gitDialog = () => untilFrame(EXTENSION_IDS.bareRepository, "workspaceDialog");
     // 等待弹窗输入框出现，再用原生 setter 加 input 事件填写。Wait for the dialog inputs, then fill them with the native setter and input events.
-    const fill = async (fields: Record<string, string>, dialogFrame = frame) => {
+    const fill = async (fields: Record<string, string>) => {
+      const dialogFrame = await gitDialog();
       await until(
         () =>
           evalFrame<boolean>(
@@ -863,44 +1044,35 @@ async function bareRepositoryWorkflow(): Promise<void> {
         }
       })()`,
       );
+      return dialogFrame;
     };
-    const submitDialog = async (label: string, dialogFrame = frame) => {
+    const submitDialog = async (label: string) => {
+      const dialogFrame = await gitDialog();
+      const submit = `document.querySelector('[role="dialog"] .ui-dialog-footer button.ui-button-primary:not(:disabled)')`;
       await until(
-        () =>
-          evalFrame<boolean>(
-            dialogFrame,
-            'Boolean(document.querySelector(\'[role="dialog"] form button[type="submit"]:not(:disabled)\'))',
-          ),
+        () => evalFrame<boolean>(dialogFrame, `Boolean(${submit})`),
         `${label}: the dialog is ready to submit`,
       );
-      await evalFrame(
-        dialogFrame,
-        "document.querySelector('[role=\"dialog\"] form').requestSubmit()",
-      );
+      await clickInFrame(dialogFrame, submit);
+      // 文件操作在虚拟机中可能超过普通界面等待时间。Git mutations can outlast the default UI wait in the VM.
       await until(
-        () =>
-          evalFrame<boolean>(
-            dialogFrame,
-            '!document.querySelector(\'[role="dialog"]\') && document.querySelector("main").getAttribute("aria-busy") !== "true"',
-          ),
+        () => !runtime().registry.get(dialogFrame.frameId),
         label,
-        undefined,
+        45_000,
         () =>
           evalFrame<string>(
             dialogFrame,
             `JSON.stringify({
               dialog: document.querySelector('[role="dialog"]')?.textContent?.trim() ?? null,
               error: document.querySelector('[role="dialog"] [role="alert"]')?.textContent?.trim() ?? null,
-              dialogBusy: document.querySelector('[role="dialog"] form')?.getAttribute("aria-busy") ?? null,
-              mainBusy: document.querySelector("main")?.getAttribute("aria-busy") ?? null,
             })`,
           ),
       );
     };
     const url = `git://127.0.0.1:${port}/repository-seed`;
     await clickInFrame(sidebar, 'document.querySelector(".sidebar-empty button")');
-    await fill({ url, name: "module-alpha" }, sidebar);
-    await submitDialog("module-alpha cloned from the Git sidebar", sidebar);
+    await fill({ url, name: "module-alpha" });
+    await submitDialog("module-alpha cloned from the Git sidebar");
     const managerTab = await openManager();
     assert.equal(
       await evalHost<string | null>(
@@ -927,19 +1099,23 @@ async function bareRepositoryWorkflow(): Promise<void> {
     await clickInFrame(frame, button("Clone"));
     await fill({ url, name: "module-beta" });
     await submitDialog("module-beta cloned through the extension");
-    assert.deepEqual(
-      await evalFrame<string[]>(
-        frame,
-        '[...document.querySelectorAll("li[data-repository]")].map((item) => item.dataset.repository)',
-      ),
-      ["module-alpha", "module-beta"],
+    await until(
+      async () =>
+        isDeepStrictEqual(
+          await evalFrame<string[]>(
+            frame,
+            '[...document.querySelectorAll("li[data-repository]")].map((item) => item.dataset.repository)',
+          ),
+          ["module-alpha", "module-beta"],
+        ),
+      "both cloned repositories in the Git management view",
     );
     for (const name of ["module-alpha", "module-beta"]) {
       git(join(config.projectDirectory, name), "config", "user.name", "Agw Tests");
       git(join(config.projectDirectory, name), "config", "user.email", "tests@agw.local");
     }
     await clickInFrame(frame, "document.querySelector('button[aria-label=\"New feature\"]')");
-    await fill({ name: "add-extensions" });
+    const featureDialog = await fill({ name: "add-extensions" });
     const repositoryCheckboxes = `[...document.querySelectorAll('[role="dialog"] .choice:not(.all) [role="checkbox"]')]
       .map((checkbox) => ({ value: checkbox.getAttribute("aria-label").split(" ")[0], checked: checkbox.getAttribute("aria-checked") === "true", disabled: checkbox.matches(":disabled"), ariaChecked: checkbox.getAttribute("aria-checked") }))
       .sort((left, right) => left.value.localeCompare(right.value))`;
@@ -947,14 +1123,14 @@ async function bareRepositoryWorkflow(): Promise<void> {
       async () => {
         const choices = await evalFrame<
           { value: string; checked: boolean; disabled: boolean; ariaChecked: string | null }[]
-        >(frame, repositoryCheckboxes);
+        >(featureDialog, repositoryCheckboxes);
         return choices.length === 2 && choices.every((choice) => !choice.disabled) ? choices : null;
       },
       "both enabled repository choices in the feature dialog",
       undefined,
       () =>
         evalFrame<string>(
-          frame,
+          featureDialog,
           `JSON.stringify({
             choices: ${repositoryCheckboxes},
             selectAllDisabled: document.querySelector('[role="dialog"] .choice.all [role="checkbox"]')?.disabled ?? null,
@@ -966,19 +1142,19 @@ async function bareRepositoryWorkflow(): Promise<void> {
       ["module-alpha", "module-beta"],
     );
     await clickInFrame(
-      frame,
+      featureDialog,
       `document.querySelector('[role="dialog"] .choice.all [role="checkbox"]')`,
     );
     const selectedRepositories = await until(
       async () => {
         const choices = await evalFrame<
           { value: string; checked: boolean; disabled: boolean; ariaChecked: string | null }[]
-        >(frame, repositoryCheckboxes);
+        >(featureDialog, repositoryCheckboxes);
         return choices.length === 2 && choices.every((choice) => choice.checked) ? choices : null;
       },
       "both feature repository checkboxes to be checked",
       undefined,
-      () => evalFrame<string>(frame, `JSON.stringify(${repositoryCheckboxes})`),
+      () => evalFrame<string>(featureDialog, `JSON.stringify(${repositoryCheckboxes})`),
     );
     assert.deepEqual(
       selectedRepositories.map(({ value, checked }) => ({ value, checked })),
@@ -988,9 +1164,13 @@ async function bareRepositoryWorkflow(): Promise<void> {
       ],
     );
     await submitDialog("two feature worktrees");
-    const feature = await evalFrame<string>(
-      frame,
-      'document.querySelector(".nav-item[data-feature][aria-current=page]").dataset.feature',
+    const feature = await until(
+      () =>
+        evalFrame<string>(
+          frame,
+          'document.querySelector(".nav-item[data-feature][aria-current=page]")?.dataset.feature',
+        ),
+      "the newly selected feature",
     );
     assert.match(feature, /^\d{6}-add-extensions$/u);
     assert.equal(
@@ -1033,28 +1213,27 @@ async function bareRepositoryWorkflow(): Promise<void> {
         () =>
           evalFrame<boolean>(
             sidebar,
-            `Boolean(${trigger}) && ${trigger}.getAttribute("aria-expanded") !== "true"`,
+            `Boolean(${trigger}) && ${trigger}.getAttribute("aria-expanded") !== "true" && document.querySelector(".sidebar").getAttribute("aria-busy") !== "true"`,
           ),
         "the repository picker",
       );
-      await evalFrame(
-        sidebar,
-        `(() => {
-          ${trigger}.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false, pointerType: "mouse" }));
-          return true;
-        })()`,
-      );
+      await focusHostWindow();
+      await sidebar.focus();
+      await evalFrame(sidebar, `${trigger}.focus(); true`);
+      await pressKey(sidebar, "Enter");
       const option = `[...document.querySelectorAll('[role="option"]')].find((item) => item.textContent.trim().startsWith(${JSON.stringify(value)}))`;
-      await until(() => evalFrame<boolean>(sidebar, `Boolean(${option})`), `the ${value} option`);
-      await evalFrame(
-        sidebar,
-        `(() => {
-          const option = ${option};
-          option.focus();
-          option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-          return true;
-        })()`,
+      await until(
+        () =>
+          evalFrame<boolean>(
+            sidebar,
+            `${trigger}.getAttribute("aria-expanded") === "true" && Boolean(${option})`,
+          ),
+        `the ${value} option`,
+        undefined,
+        () => overlayState(sidebar),
       );
+      await evalFrame(sidebar, `(${option}).focus(); true`);
+      await pressKey(sidebar, "Enter");
       await until(
         () =>
           evalFrame<boolean>(
@@ -1181,20 +1360,10 @@ async function bareRepositoryWorkflow(): Promise<void> {
     );
     await writeFile(join(tree, "draft.md"), "draft\n");
     await clickInFrame(sidebar, tab("Changes"));
+    const draftChange = `document.querySelector('[role="tree"][aria-label="Uncommitted changes"] [data-path="draft.md"] .name')`;
     await until(
-      () =>
-        evalFrame<boolean>(
-          sidebar,
-          'document.querySelector(".changes .name")?.textContent === "draft.md"',
-        ),
+      () => evalFrame<boolean>(sidebar, `${draftChange}?.textContent === "draft.md"`),
       "one uncommitted change",
-    );
-    assert.equal(
-      await evalFrame<string>(
-        sidebar,
-        'document.querySelector(".changes .tree-item .name").textContent',
-      ),
-      "draft.md",
     );
     pass(
       "the Bare Repository sidebar browses a branch that is not checked out read-only and lists a worktree's uncommitted changes",
@@ -1212,12 +1381,13 @@ async function bareRepositoryWorkflow(): Promise<void> {
     await clickInFrame(sidebar, tab("Branches"));
     await sidebarMenu("More", "Refresh");
     await sidebarMenu("Actions for A", "Merge into");
-    await clickInFrame(sidebar, button("From"));
+    const mergeDialog = await gitDialog();
+    await clickInFrame(mergeDialog, button("From"));
     await clickInFrame(
-      sidebar,
+      mergeDialog,
       `[...document.querySelectorAll('[role="option"]')].find((option) => option.querySelector('span')?.textContent.trim() === "B")`,
     );
-    await submitDialog("B merged into the unchecked-out A branch", sidebar);
+    await submitDialog("B merged into the unchecked-out A branch");
     assert.deepEqual(git(main, "show", "-s", "--format=%P", "A").split(" "), [trunk, branchB]);
     assert.equal(git(main, "show", "A:only-on-B.txt"), "B branch content");
     assert.equal(git(main, "branch", "--show-current"), "trunk");
@@ -1248,21 +1418,21 @@ async function bareRepositoryWorkflow(): Promise<void> {
       "the empty root project",
     );
     await clickInFrame(sidebar, 'document.querySelector(".sidebar-empty button")');
-    await fill({ url }, sidebar);
-    await clickInFrame(sidebar, button("Destination"));
+    const rootCloneDialog = await fill({ url });
+    await clickInFrame(rootCloneDialog, button("Destination"));
     await clickInFrame(
-      sidebar,
+      rootCloneDialog,
       `[...document.querySelectorAll('[role="option"]')].find((item) => item.textContent.trim() === "Project root")`,
     );
     await until(
       () =>
         evalFrame<boolean>(
-          sidebar,
+          rootCloneDialog,
           `${button("Destination")}?.textContent.trim() === "Project root" && !document.querySelector('[role="dialog"] input[name=name]')`,
         ),
       "the root clone destination",
     );
-    await submitDialog("the repository cloned from the Git sidebar into the project root", sidebar);
+    await submitDialog("the repository cloned from the Git sidebar into the project root");
     assert.equal(existsSync(join(rootDirectory, ".git")), true);
     git(rootDirectory, "config", "user.name", "Agw Tests");
     git(rootDirectory, "config", "user.email", "tests@agw.local");
@@ -1305,7 +1475,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
       () =>
         evalFrame<boolean>(
           sidebar,
-          'document.querySelector(".changes .name")?.textContent === "root.txt"',
+          `Boolean(document.querySelector('[role="tree"][aria-label="Uncommitted changes"] [data-path="root.txt"]'))`,
         ),
       "the root file in Changes",
     );
@@ -1326,18 +1496,22 @@ async function bareRepositoryWorkflow(): Promise<void> {
       "the root default branch synced",
     );
     await clickInFrame(frame, button("New feature"));
-    await fill({ name: "root-feature" });
+    const rootFeatureDialog = await fill({ name: "root-feature" });
     assert.equal(
       await evalFrame<boolean>(
-        frame,
+        rootFeatureDialog,
         `document.querySelector('[role="dialog"] .choice:not(.all) [role="checkbox"]')?.getAttribute('aria-checked') === 'true'`,
       ),
       true,
     );
     await submitDialog("the root feature created with the repository selected");
-    const rootFeature = await evalFrame<string>(
-      frame,
-      'document.querySelector(".nav-item[data-feature][aria-current=page]").dataset.feature',
+    const rootFeature = await until(
+      () =>
+        evalFrame<string>(
+          frame,
+          'document.querySelector(".nav-item[data-feature][aria-current=page]")?.dataset.feature',
+        ),
+      "the newly selected root feature",
     );
     const rootWorktree = join(rootDirectory, ".worktrees", rootFeature);
     assert.equal(existsSync(join(rootWorktree, ".git")), true);
@@ -1396,7 +1570,7 @@ async function bareRepositoryWorkspaceMenus(
     target.sendInputEvent({ type: "mouseUp", ...point, button, clickCount: 1 });
   };
   const rightClick = async (frame: FrameHandle, element: string) => {
-    await until(() => frame.view.getVisible(), "the menu source to be visible");
+    await until(() => frame.visible(), "the menu source to be visible");
     const point = await until(
       () =>
         evalFrame<{ x: number; y: number } | null>(
@@ -1412,21 +1586,24 @@ async function bareRepositoryWorkspaceMenus(
         ),
       "a right-click point near the edge of the source view",
     );
-    frame.view.webContents.focus();
-    sendClick(frame.view.webContents, point, "right");
+    await frame.focus();
+    await clickFrameAt(frame, point, "right");
   };
 
   await focusHostWindow();
   const splitter = await hostCenter(
     `document.querySelector('[data-testid="split-resize-handle"]')`,
   );
-  const initialWidth = sidebar.view.getBounds().width;
+  const initialWidth = (await sidebar.bounds()).width;
   const narrower = { x: splitter.x - 110, y: splitter.y };
   contents.sendInputEvent({ type: "mouseMove", ...splitter });
   contents.sendInputEvent({ type: "mouseDown", ...splitter, button: "left", clickCount: 1 });
   contents.sendInputEvent({ type: "mouseMove", ...narrower, modifiers: ["leftbuttondown"] });
   contents.sendInputEvent({ type: "mouseUp", ...narrower, button: "left", clickCount: 1 });
-  await until(() => sidebar.view.getBounds().width < initialWidth, "the narrower Git sidebar");
+  await until(
+    async () => (await sidebar.bounds()).width < initialWidth,
+    "the narrower Git sidebar",
+  );
 
   const zoom = contents.getZoomFactor();
   const originalScale = await evalHost<number>("window.devicePixelRatio");
@@ -1438,8 +1615,12 @@ async function bareRepositoryWorkspaceMenus(
       const width = await evalHost<number>(
         `document.querySelector('[data-frame-id="${sidebar.frameId}"]').getBoundingClientRect().width`,
       );
-      return Math.abs(sidebar.view.getBounds().width - width * factor) <= 1;
+      return Math.abs((await sidebar.bounds()).width - width * factor) <= 1;
     }, "the zoomed sidebar bounds");
+    // 等待缩放后的 iframe 位置提交给合成器。Wait for the compositor to receive the zoomed iframe position.
+    await evalHost(
+      "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+    );
   };
   await setWorkbenchZoom(1.2);
   await rightClick(sidebar, branch);
@@ -1449,20 +1630,30 @@ async function bareRepositoryWorkspaceMenus(
   );
   pressHostKey("Escape");
   await menuClosed();
-  await until(() => sidebar.view.webContents.isFocused(), "focus to return to the Git sidebar");
-  assert.equal(await evalFrame(sidebar, `document.activeElement === ${branch}`), true);
+  await until(
+    async () =>
+      (await sidebar.focused()) &&
+      (await evalFrame(sidebar, `document.activeElement === ${branch}`)),
+    "focus to return to the Git branch",
+    undefined,
+    () =>
+      evalFrame(
+        sidebar,
+        `JSON.stringify({ tag: document.activeElement?.tagName, branch: document.activeElement?.dataset?.branch })`,
+      ),
+  );
   await setWorkbenchZoom(zoom);
 
   await rightClick(sidebar, branch);
   await until(
-    async () => !main.view.getVisible() && (await evalHost<boolean>(snapshotLoaded(main.frameId))),
+    async () => (await main.visible()) && !(await evalHost<boolean>(snapshotLoaded(main.frameId))),
     "the menu to cover the main Git view",
     undefined,
     () => overlayState(main),
   );
   const historyItem = workspaceMenuAction("Show history");
   const historyPoint = await hostCenter(historyItem);
-  const sidebarBounds = sidebar.view.getBounds();
+  const sidebarBounds = await sidebar.bounds();
   assert.ok(historyPoint.x > (sidebarBounds.x + sidebarBounds.width) / contents.getZoomFactor());
   assert.equal(
     await evalHost(`(() => {
@@ -1502,37 +1693,49 @@ async function bareRepositoryWorkspaceMenus(
     `Boolean(${workspaceMenuAction("Copy branch name")})`,
     "the workspace branch button menu",
   );
-  for (const key of "cop") pressHostKey(key);
+  await untilHost(
+    `Boolean(${OPEN_WORKSPACE_MENU}?.contains(document.activeElement))`,
+    "focus inside the workspace branch button menu",
+  );
+  for (const key of "cop") await pressBrowserKey(contents, key);
   await untilHost(
     `document.activeElement === ${workspaceMenuAction("Copy branch name")}`,
     "the highlighted Copy branch name action",
   );
-  pressHostKey("Enter");
+  await pressBrowserKey(contents, "Enter");
   await menuClosed();
   await until(
     async () => (await clipboard.readText()) === "trunk",
     "the branch name copied by keyboard",
   );
 
-  const cancellations = api<(string | null)[]>(
+  const cancellations = evalFrame<(string | null)[]>(
     sidebar,
-    `const anchor = { kind: "point", x: 20, y: 150 };
-    return Promise.all(["First menu", "Replacement menu"].map((label) =>
-      api.ui.showWorkspaceMenu({ anchor, items: [{ kind: "action", id: label, label }] })));`,
+    `(async () => {
+      const api = await (await import("/__agw/sdk.js")).connect();
+      const anchor = { kind: "point", x: 20, y: 150 };
+      return Promise.all(["First menu", "Replacement menu"].map((label) =>
+        api.ui.showWorkspaceMenu({ anchor, items: [{ kind: "action", id: label, label }] })));
+    })()`,
   );
-  await untilHost(
-    `Boolean(${workspaceMenuAction("Replacement menu")}) && !${workspaceMenuAction("First menu")}`,
-    "only the replacement menu",
-  );
-  pressHostKey("Escape");
-  assert.deepEqual(await cancellations, [null, null]);
+  const [menuResults] = await Promise.all([
+    cancellations,
+    (async () => {
+      await untilHost(
+        `Boolean(${workspaceMenuAction("Replacement menu")}) && !${workspaceMenuAction("First menu")}`,
+        "only the replacement menu",
+      );
+      pressHostKey("Escape");
+    })(),
+  ]);
+  assert.deepEqual(menuResults, [null, null]);
   pass(
     "Git extension menus use the workbench bounds, layer over other views, and restore keyboard focus",
   );
 
   const verifyDialog = async (title: string) => {
     const frame = await untilFrame(EXTENSION_IDS.bareRepository, "workspaceDialog");
-    await until(() => frame.view.getVisible(), "the visible workbench dialog");
+    await until(() => frame.visible(), "the visible workbench dialog");
     const panel = await until(
       () =>
         evalFrame<{ right: number } | null>(
@@ -1546,27 +1749,25 @@ async function bareRepositoryWorkspaceMenus(
         ),
       title,
     );
-    const bounds = frame.view.getBounds();
-    const side = sidebar.view.getBounds();
-    const layers = hooks.mainWindow()!.contentView.children;
-    assert.ok(layers.indexOf(frame.view) > layers.indexOf(sidebar.view));
-    assert.ok(layers.indexOf(frame.view) > layers.indexOf(history.view));
+    const bounds = await frame.bounds();
+    const side = await sidebar.bounds();
+    assert.equal(await evalHost(`document.querySelector("#agw-extension-frames").inert`), true);
     const overlayWidth = await evalHost<number>(
       `document.querySelector('[data-workspace-dialog]').getBoundingClientRect().width`,
     );
     assert.ok(Math.abs(bounds.width - overlayWidth * contents.getZoomFactor()) <= 1);
-    assert.ok(
-      bounds.x + panel.right * frame.view.webContents.getZoomFactor() > side.x + side.width,
-    );
+    assert.ok(bounds.x + panel.right * frame.contents.getZoomFactor() > side.x + side.width);
     assert.equal(
       await evalFrame(frame, `getComputedStyle(document.body).backgroundColor`),
       "rgba(0, 0, 0, 0)",
     );
     assert.equal(
-      await evalHost(`getComputedStyle(document.querySelector('[data-frame-id="${frame.frameId}"]')).backgroundColor`),
+      await evalHost(
+        `getComputedStyle(document.querySelector('[data-extension-iframe="${frame.frameId}"]')).backgroundColor`,
+      ),
       "rgba(0, 0, 0, 0)",
     );
-    await until(() => frame.view.webContents.isFocused(), "keyboard focus in the workbench dialog");
+    await until(() => frame.focused(), "keyboard focus in the workbench dialog");
     return frame;
   };
   const dialogClosed = () =>
@@ -1578,12 +1779,9 @@ async function bareRepositoryWorkspaceMenus(
   await rightClick(sidebar, branch);
   sendClick(contents, await hostCenter(workspaceMenuAction("Rebase")), "left");
   const rebase = await verifyDialog("Rebase trunk");
-  pressKey(rebase, "Escape");
+  await pressKey(rebase, "Escape");
   await dialogClosed();
-  await until(
-    () => sidebar.view.webContents.isFocused(),
-    "focus to return to the sidebar after Rebase",
-  );
+  await until(() => sidebar.focused(), "focus to return to the sidebar after Rebase");
 
   await rightClick(history, commit);
   sendClick(
@@ -1597,17 +1795,14 @@ async function bareRepositoryWorkspaceMenus(
     `[...document.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')`,
   );
   await dialogClosed();
-  pass("Git forms from the sidebar and Main Workspace share the same native workbench overlay");
+  pass("Git forms from the sidebar and Main Workspace share the same workbench dialog");
 }
 
 /**
- * 焦点从 extension 侧栏回到宿主页面时，上次点击的 Ribbon 项收到 focus 但不打开提示，侧栏不换成截图；悬停打开提示时侧栏
- * 换成截图，侧栏区域之后变化时截图保持截取时的尺寸，不被拉伸。
- * When focus returns from an extension sidebar to the host page, the Ribbon item clicked last receives focus but opens
- * no tooltip, so the sidebar keeps its live view; hovering opens the tooltip and swaps the sidebar for a snapshot,
- * which keeps its captured size when the sidebar area changes afterwards instead of stretching.
+ * 焦点返回宿主时 Ribbon 提示保持关闭。悬停打开提示后，侧栏 iframe 继续显示并随挂载区域调整尺寸。
+ * The Ribbon tooltip stays closed when focus returns to the host. Hovering opens the tooltip over the live, resizing sidebar iframe.
  */
-async function sidebarFocusAndSnapshotSize(): Promise<void> {
+async function sidebarFocusAndLayout(): Promise<void> {
   await goToChat();
   const entry = `${EXTENSION_IDS.bareRepository}:repositories`;
   const item = `document.querySelector('.agw-ribbon [data-entry-id="${entry}"]')`;
@@ -1637,13 +1832,8 @@ async function sidebarFocusAndSnapshotSize(): Promise<void> {
   host().sendInputEvent({ type: "mouseMove", ...away });
   await untilHost(`!${tooltipOpen}`, "the hover tooltip to close");
 
-  await evalHost(
-    `window.__ribbonRefocused = false; ${item}.addEventListener("focus", () => { window.__ribbonRefocused = true; }, { once: true }); true`,
-  );
-  sidebar.view.webContents.focus();
-  await untilHost("!document.hasFocus()", "the extension sidebar to take focus");
-  await focusHostWindow();
-  await untilHost("window.__ribbonRefocused", "focus to return to the Ribbon item");
+  await sidebar.focus();
+  await evalHost(`${item}.focus(); true`);
   await delay(600);
   assert.equal(await evalHost<boolean>(tooltipOpen), false);
   assert.equal(await evalHost<boolean>(`${slot}.classList.contains("is-snapshot")`), false);
@@ -1654,9 +1844,9 @@ async function sidebarFocusAndSnapshotSize(): Promise<void> {
   host().sendInputEvent({ type: "mouseMove", ...point });
   await until(
     async () =>
-      !sidebar.view.getVisible() &&
-      (await evalHost<boolean>(`${tooltipOpen} && ${snapshotLoaded(sidebar.frameId)}`)),
-    "the hover tooltip and the sidebar snapshot",
+      (await sidebar.visible()) &&
+      (await evalHost<boolean>(`${tooltipOpen} && !${snapshotLoaded(sidebar.frameId)}`)),
+    "the hover tooltip above the sidebar iframe",
     undefined,
     () => overlayState(sidebar),
   );
@@ -1664,8 +1854,8 @@ async function sidebarFocusAndSnapshotSize(): Promise<void> {
   // Tooltip 完成定位前已经有尺寸。等待动画结束并确认坐标能命中提示框。
   // Tooltip content has bounds before positioning completes. Wait for the animation and a hit-tested point.
   const tooltipPoint = await until(
-    () => {
-      if (sidebar.view.getVisible()) return null;
+    async () => {
+      if (!(await sidebar.visible())) return null;
       return evalHost<{ x: number; y: number } | null>(`(() => {
         const content = ${ribbonTooltip};
         if (!content?.matches('[data-slot="tooltip-content"]:not([data-state="closed"])')) return null;
@@ -1697,27 +1887,34 @@ async function sidebarFocusAndSnapshotSize(): Promise<void> {
           const rect = element.getBoundingClientRect();
           return { width: Math.round(rect.width), height: Math.round(rect.height) };
         };
-        return { slot: box(area), image: box(area.querySelector("img")) };
+        return { slot: box(area), image: box(document.querySelector('[data-extension-iframe="${sidebar.frameId}"]')) };
       })()`,
     );
   const captured = await sizes();
   assert.deepEqual(captured.image, captured.slot);
   const window = hooks.mainWindow()!;
-  const [width, height] = window.getSize();
-  window.setSize(width, height - 80);
+  const restoreSize = shortenWindow(window, 80);
   try {
-    const resized = await until(async () => {
-      const current = await sizes();
-      return current.slot.height < captured.slot.height ? current : null;
-    }, "the sidebar to get shorter");
-    assert.deepEqual(resized.image, captured.image);
+    await until(
+      async () => {
+        const current = await sizes();
+        return (
+          current.slot.height < captured.slot.height &&
+          isDeepStrictEqual(current.image, current.slot)
+        );
+      },
+      "the sidebar to get shorter",
+      undefined,
+      async () =>
+        JSON.stringify({ before: captured, after: await sizes(), window: window.getSize() }),
+    );
   } finally {
-    window.setSize(width, height);
+    restoreSize();
   }
   host().sendInputEvent({ type: "mouseMove", ...away });
   await until(
     async () =>
-      sidebar.view.getVisible() &&
+      (await sidebar.visible()) &&
       (await evalHost<boolean>(
         `!${tooltipOpen} && ${slot}?.classList.contains("is-snapshot") === false`,
       )),
@@ -1725,9 +1922,7 @@ async function sidebarFocusAndSnapshotSize(): Promise<void> {
     undefined,
     () => overlayState(sidebar),
   );
-  pass(
-    "the sidebar snapshot keeps its captured size and the live view returns after one pointer move",
-  );
+  pass("the sidebar iframe follows its slot while the workbench draws a tooltip above it");
   await showSidebarView("agw.conversations", "agw.ribbon.conversations");
 }
 
@@ -1877,15 +2072,17 @@ async function processIsolation(): Promise<void> {
   pass("extension frames run in their own processes and partitions");
 }
 
+function extensionHostPid(): number | undefined {
+  return app
+    .getAppMetrics()
+    .find(
+      (metric) =>
+        metric.type === "Utility" &&
+        (metric.name === "Agw Extension Host" || metric.serviceName === "Agw Extension Host"),
+    )?.pid;
+}
+
 async function utilityRecovery(): Promise<void> {
-  const extensionHostPid = () =>
-    app
-      .getAppMetrics()
-      .find(
-        (metric) =>
-          metric.type === "Utility" &&
-          (metric.name === "Agw Extension Host" || metric.serviceName === "Agw Extension Host"),
-      )?.pid;
   const pid = await until(extensionHostPid, "the Extension Host utility process");
   const background = await untilFrame(EXTENSION_IDS.sample, "background");
   const workbench = host();
@@ -1929,7 +2126,7 @@ async function assertBoundsMatch(
   await until(async () => {
     const slot = await slotBounds(frame.frameId);
     const zoom = host().getZoomFactor();
-    const bounds = frame.view.getBounds();
+    const bounds = await frame.bounds();
     return (
       Math.abs(bounds.x - slot.x * zoom) <= 1 &&
       Math.abs(bounds.y - slot.y * zoom) <= 1 &&
@@ -2049,10 +2246,18 @@ async function eventsViewLayout(): Promise<void> {
   assert.ok(workspaceText.includes(`Showing 1–20 of ${firstPage.total}`));
   assert.equal(await evalHost<boolean>(`Boolean(${pagination})`), true);
 
-  host().setZoomFactor(0.75);
-  await untilHost("window.innerWidth > 1800", "the zoomed-out host");
-  const widths = await evalHost<{ main: number; scroller: number; client: number; page: number }>(
-    `(() => {
+  const initialZoom = host().getZoomFactor();
+  const initialWidth = await evalHost<number>("window.innerWidth");
+  const wideZoom = Math.min(0.75, initialZoom * (initialWidth / 1840));
+  try {
+    host().setZoomFactor(wideZoom);
+    await untilHost("window.innerWidth > 1800", "the zoomed-out host");
+    const widths = await evalHost<{
+      main: number;
+      scroller: number;
+      client: number;
+      page: number;
+    }>(`(() => {
       const page = ${page};
       const scroller = page.parentElement;
       return {
@@ -2061,13 +2266,17 @@ async function eventsViewLayout(): Promise<void> {
         client: scroller.clientWidth,
         page: page.getBoundingClientRect().width,
       };
-    })()`,
-  );
-  host().setZoomFactor(1);
-  await untilHost("window.innerWidth <= 1440", "the host at zoom 1");
-  assert.ok(widths.main > 1300, `the zoomed-out Main Workspace is wider than 1300: ${widths.main}`);
-  assert.ok(Math.abs(widths.scroller - widths.main) <= 1, JSON.stringify(widths));
-  assert.ok(Math.abs(widths.page - widths.client) <= 1, JSON.stringify(widths));
+    })()`);
+    assert.ok(
+      widths.main > 1300,
+      `the zoomed-out Main Workspace is wider than 1300: ${widths.main}`,
+    );
+    assert.ok(Math.abs(widths.scroller - widths.main) <= 1, JSON.stringify(widths));
+    assert.ok(Math.abs(widths.page - widths.client) <= 1, JSON.stringify(widths));
+  } finally {
+    host().setZoomFactor(initialZoom);
+  }
+  await untilHost(`window.innerWidth === ${initialWidth}`, "the host at its original zoom");
 
   const position = () =>
     evalHost<{
@@ -2240,7 +2449,12 @@ async function leaveChatRoute(): Promise<void> {
     "the Settings button opens the Appearance page",
   );
   await until(
-    () => frames().every((frame) => frame.kind === "background" || !frame.view.getVisible()),
+    async () =>
+      (
+        await Promise.all(
+          frames().map(async (frame) => frame.kind === "background" || !(await frame.visible())),
+        )
+      ).every(Boolean),
     "extension views to be hidden",
   );
   await openSettingsPage("/extensions/");
@@ -2494,11 +2708,7 @@ type NativeMouse = (
   y: number,
 ) => Promise<{ x: number; y: number }>;
 
-async function checkFloatingChat(): Promise<void> {
-  if (process.platform !== "darwin") {
-    await floatingChat();
-    return;
-  }
+async function withNativeMouse(run: (input: NativeMouse) => Promise<void>): Promise<void> {
   const driver = spawn(join(__dirname, "native-mouse"), [], { stdio: ["pipe", "pipe", "inherit"] });
   const closed = once(driver, "close");
   const responses = createInterface({ input: driver.stdout })[Symbol.asyncIterator]();
@@ -2510,7 +2720,7 @@ async function checkFloatingChat(): Promise<void> {
   };
   const cursor = await input("position", 0, 0);
   try {
-    await floatingChat(input);
+    await run(input);
   } finally {
     await input("up", cursor.x, cursor.y);
     await input("move", cursor.x, cursor.y);
@@ -2518,6 +2728,11 @@ async function checkFloatingChat(): Promise<void> {
     const [exitCode] = await closed;
     assert.equal(exitCode, 0);
   }
+}
+
+async function checkFloatingChat(): Promise<void> {
+  if (process.platform === "darwin") await withNativeMouse(floatingChat);
+  else await floatingChat();
 }
 
 async function floatingChat(nativeMouse?: NativeMouse): Promise<void> {
@@ -2847,7 +3062,7 @@ async function floatingChat(nativeMouse?: NativeMouse): Promise<void> {
     `document.querySelector('.agw-main-workspace').getBoundingClientRect().left`,
   );
   assert.ok(mixedLeft.left < workspaceLeft);
-  assert.ok(mixed.view.getVisible());
+  assert.ok(await mixed.visible());
   await openMenuAndWait(MORE_BUTTON);
   await until(
     () => !nativeButton()?.getVisible(),
@@ -2855,10 +3070,7 @@ async function floatingChat(nativeMouse?: NativeMouse): Promise<void> {
   );
   await pressEscape();
   await until(buttonBounds, "the Chat icon after dismissing the file menu");
-  await until(
-    () => mixed.view.getVisible(),
-    "Mixed to remain interactive after dismissing the menu",
-  );
+  await until(() => mixed.visible(), "Mixed to remain interactive after dismissing the menu");
   await dragAndSnap("right", 0.58, "Mixed");
 
   await clickButton();
@@ -2870,12 +3082,12 @@ async function floatingChat(nativeMouse?: NativeMouse): Promise<void> {
   );
   await closeChat("the Mixed Chat panel to close");
   await until(
-    () => mixed.view.getVisible() && buttonFocused(),
+    async () => (await mixed.visible()) && buttonFocused(),
     "the Mixed view and Chat button to regain focus",
   );
 
   await selectViewer("source");
-  await until(() => !mixed.view.getVisible(), "Mixed to hide safely");
+  await until(async () => !(await mixed.visible()), "Mixed to hide safely");
   await selectViewer(MIXED_VIEWER);
   const restoredMixed = await mixedShowing("true", "Mixed to show again for floating Chat");
   await until(buttonBounds, "the Mixed Chat button after showing the viewer");
@@ -2888,7 +3100,7 @@ async function floatingChat(nativeMouse?: NativeMouse): Promise<void> {
   );
   await closeChat("the restored Mixed Chat panel to close");
   await until(
-    () => restoredMixed.view.getVisible() && buttonFocused(),
+    async () => (await restoredMixed.visible()) && buttonFocused(),
     "the restored Mixed view and Chat button to regain focus",
   );
 
@@ -2905,7 +3117,7 @@ async function floatingChat(nativeMouse?: NativeMouse): Promise<void> {
   );
   await closeChat("the switched-file Mixed Chat panel to close");
   await until(
-    () => switchedMixed.view.getVisible() && buttonFocused(),
+    async () => (await switchedMixed.visible()) && buttonFocused(),
     "the switched Mixed view and Chat button to regain focus",
   );
 
@@ -3821,6 +4033,39 @@ async function busyExtension(): Promise<void> {
   await goToChat();
 }
 
+async function unresponsiveIframe(): Promise<void> {
+  await openFileInTree("readme.md");
+  await selectViewer(MIXED_VIEWER);
+  const editor = await untilViewerFrame(EXTENSION_IDS.markdown, "markdown");
+  const editorPage = runtime().registry.get(editor.frameId)?.pageId;
+  const sidebarId = `${EXTENSION_IDS.bareRepository}:explorer`;
+  await showSidebarView(sidebarId, `${EXTENSION_IDS.bareRepository}:repositories`);
+  const sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
+  assert.ok(editor.embedded && sidebar.embedded && editorPage);
+  await focusHostWindow();
+  await until(() => sidebar.visible(), "the Git iframe to become visible");
+  const workbench = host();
+  const workbenchPid = workbench.getOSProcessId();
+  // 让一个 iframe 的页面线程停止响应心跳。Block the page thread so this iframe stops answering heartbeats.
+  void evalFrame(
+    sidebar,
+    "(() => { const end = performance.now() + 25_000; while (performance.now() < end) {} })()",
+  ).catch(() => undefined);
+  await until(
+    () => runtime().registry.get(sidebar.frameId) === undefined,
+    "the unresponsive iframe registration to be removed",
+    35_000,
+  );
+  assert.equal(host(), workbench);
+  assert.equal(workbench.getOSProcessId(), workbenchPid);
+  assert.equal(runtime().registry.get(editor.frameId)?.pageId, editorPage);
+  await clickText("Reload view", `document.querySelector('[data-extension-view="${sidebarId}"]')`);
+  const replacement = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
+  assert.notEqual(replacement.frameId, sidebar.frameId);
+  await until(() => replacement.visible(), "the reloaded Git iframe to become visible");
+  pass("the heartbeat removes and reloads only the hung iframe while the workbench stays alive");
+}
+
 async function badView(): Promise<void> {
   await enable(EXTENSION_IDS.badView, "Bad View");
   await untilStatus(EXTENSION_IDS.badView, "Active");
@@ -4220,15 +4465,20 @@ async function monacoDiffAndComments(): Promise<void> {
   const project = config.projectDirectory;
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "core.autocrlf=false", ...args], { cwd: project, stdio: "pipe" });
-  const readmePath = join(project, "readme.md");
-  const logoPath = join(project, "images", "logo.png");
-  const readme = await readFile(readmePath, "utf8");
-  const logo = await readFile(logoPath);
-  const diffPath = join(project, "extension-diff-fixture.txt");
+  const diffFile = "extension-diff-fixture.txt";
+  const markdownFile = "extension-diff-fixture.md";
+  const imageFile = "extension-diff-fixture.png";
+  const fixtureFiles = [diffFile, markdownFile, imageFile];
+  const diffPath = join(project, diffFile);
+  const markdownPath = join(project, markdownFile);
+  const imagePath = join(project, imageFile);
+  const markdown = await readFile(join(project, "readme.md"), "utf8");
   try {
     await writeFile(diffPath, "before\n");
+    await writeFile(markdownPath, markdown);
+    await copyFile(join(project, "images", "logo.png"), imagePath);
     git("init", "--quiet");
-    git("add", "extension-diff-fixture.txt", "readme.md", "images/logo.png");
+    git("add", ...fixtureFiles);
     git(
       "-c",
       "user.name=Agw Tests",
@@ -4242,17 +4492,14 @@ async function monacoDiffAndComments(): Promise<void> {
       "fixture",
     );
     await writeFile(diffPath, "before\nchanged line\n");
-    await writeFile(readmePath, `${readme}changed line\n`);
-    await copyFile(resolve("assets", "tray-icon.png"), logoPath);
-    await clickFileInTree("extension-diff-fixture.txt");
+    await writeFile(markdownPath, `${markdown}changed line\n`);
+    await copyFile(resolve("assets", "tray-icon.png"), imagePath);
+    await showSidebarView("agw.files", "agw.ribbon.files");
     await clickHost("#diff-mode");
     // 等变更树加载完成，再点击 Unstaged 中的文件。Wait for the change tree, then click the file under Unstaged.
     await untilHost(`Boolean(${treeItem("Unstaged")})`, "the Unstaged group");
-    await clickFileInTree("extension-diff-fixture.txt");
-    await untilHost(
-      shownFileIs("extension-diff-fixture.txt"),
-      "the diff view to show its fixture file",
-    );
+    await clickFileInTree(diffFile);
+    await untilHost(shownFileIs(diffFile), "the diff view to show its fixture file");
     await untilHost(
       `Boolean(document.querySelector('${FILE_DIFF} .line-insert'))`,
       "the inserted line in the diff",
@@ -4301,21 +4548,27 @@ async function monacoDiffAndComments(): Promise<void> {
       `!document.querySelector('${ACTIVE_WORKSPACE}')?.textContent.includes("1 code comment")`,
       "the cleared code comment",
     );
-    await clickFileInTree("readme.md");
-    await untilHost(shownFileIs("readme.md"), "the diff view to show readme.md");
-    await diffModeFileView(readmePath, readme);
+    await clickFileInTree(markdownFile);
+    await untilHost(shownFileIs(markdownFile), "the diff view to show its Markdown fixture");
+    await diffModeFileView(markdownPath, markdown, imageFile);
     await clickHost("#diff-mode");
     await untilHost(
       `document.querySelector("#diff-mode")?.getAttribute("aria-checked") === "false"`,
       "Diff mode off",
     );
+    for (const file of fixtureFiles) {
+      const tabId = await evalHost<string | null>(
+        `${workspaceTabWithTitle(file)}?.dataset.tabId ?? null`,
+      );
+      if (!tabId) continue;
+      await closeWorkspaceTab(tabId);
+      await untilHost(`!document.querySelector('${workspaceTab(tabId)}')`, `${file} to close`);
+    }
     pass(
       "Diff mode shows a working-tree change in Monaco's diff editor with its worker, and a modified-side comment becomes a pending code comment",
     );
   } finally {
-    await writeFile(readmePath, readme);
-    await writeFile(logoPath, logo);
-    await rm(diffPath, { force: true });
+    await Promise.all(fixtureFiles.map((file) => rm(join(project, file), { force: true })));
     await rm(join(project, ".git"), { recursive: true, force: true });
   }
 }
@@ -4324,7 +4577,11 @@ const VIEW_FILE_BUTTON = `${ACTIVE_WORKSPACE} button[aria-label="View file"]`;
 const VIEW_UNSAVED_FILE_BUTTON = `${ACTIVE_WORKSPACE} button[aria-label="View file, unsaved changes"]`;
 const VIEW_CHANGES_BUTTON = `${ACTIVE_WORKSPACE} button[aria-label="View changes"]`;
 
-async function diffModeFileView(readmePath: string, readme: string): Promise<void> {
+async function diffModeFileView(
+  markdownPath: string,
+  markdown: string,
+  imageFile: string,
+): Promise<void> {
   await clickHost(VIEW_FILE_BUTTON);
   await untilHost(selectedViewerIs(MIXED_VIEWER), "the Mixed viewer in Diff mode");
   assert.deepEqual(await evalHost<string[]>(FILE_VIEWER_TABS), [
@@ -4336,9 +4593,9 @@ async function diffModeFileView(readmePath: string, readme: string): Promise<voi
     `Boolean(document.querySelector('${VIEW_CHANGES_BUTTON}'))`,
     "the View changes button",
   );
-  await diffModeSourceEdits(readmePath, readme);
+  await diffModeSourceEdits(markdownPath, markdown);
 
-  await clickFileInTree("images/logo.png");
+  await clickFileInTree(imageFile);
   await untilHost(
     `document.querySelector('${ACTIVE_WORKSPACE}')?.textContent.includes("Binary file; its contents are not shown.")`,
     "the binary diff",
@@ -4347,12 +4604,12 @@ async function diffModeFileView(readmePath: string, readme: string): Promise<voi
   await untilHost(selectedViewerIs(IMAGE_VIEWER), "the Image viewer in Diff mode");
   assert.deepEqual(await evalHost<string[]>(FILE_VIEWER_TABS), [IMAGE_VIEWER, "source"]);
   pass(
-    "Diff mode switches to the file view: readme.md opens in Mixed, Source edits survive returning to the diff " +
+    "Diff mode switches to the file view: Markdown opens in Mixed, Source edits survive returning to the diff " +
       "and a save shows in it, and a changed image opens in the Image viewer",
   );
 }
 
-async function diffModeSourceEdits(readmePath: string, readme: string): Promise<void> {
+async function diffModeSourceEdits(markdownPath: string, markdown: string): Promise<void> {
   await selectViewer("source");
   await untilHost(sourceIncludes("changed line"), "the file text in Source");
   await focusSourceEditor();
@@ -4377,8 +4634,8 @@ async function diffModeSourceEdits(readmePath: string, readme: string): Promise<
   await focusSourceEditor();
   saveInSource();
   await untilFileText(
-    readmePath,
-    `${readme}changed line\nfile view edit`,
+    markdownPath,
+    `${markdown}changed line\nfile view edit`,
     "the saved file view edit",
   );
   await untilHost(saveStatusIs("saved"), "the saved Source status");
@@ -4540,7 +4797,7 @@ async function textEditorPreview(): Promise<void> {
   // 重新加载的查看器显示后再打开菜单：遮挡开始时 view 还没有显示就直接隐藏，没有截图。Open the menu once the
   // reloaded viewer shows: a view that is not showing yet when obscuring starts is hidden at once, without a snapshot.
   await until(
-    () => preview.view.getVisible(),
+    () => preview.visible(),
     "the reloaded preview to show",
     undefined,
     () => overlayState(preview),
@@ -4550,16 +4807,16 @@ async function textEditorPreview(): Promise<void> {
     `${MORE_MENU_INFO}?.includes("Preview") && ${MORE_MENU_INFO}.includes("Markdown")`,
     "the viewer info in the More menu",
   );
-  // 菜单盖住查看器时换成已画出的截图，页面不重新加载。Under the menu the viewer swaps to a painted snapshot without reloading.
-  await until(() => !preview.view.getVisible(), "the preview to be replaced by its snapshot");
+  // 菜单覆盖 iframe 时保留文档与位置。The menu overlays the iframe while its document stays in place.
+  assert.equal(await preview.visible(), true);
   assert.equal(
     await evalHost<boolean>(snapshotLoaded(preview.frameId)),
-    true,
+    false,
     await overlayState(preview),
   );
   await pressEscape();
   await untilHost(`!${OPEN_MENU}`, "the More menu to close");
-  await until(() => preview.view.getVisible(), "the preview to show again");
+  await until(() => preview.visible(), "the preview after the More menu closes");
   await untilHost(
     `!document.querySelector('[data-frame-id="${preview.frameId}"] img')`,
     "the preview snapshot to go away",
@@ -4578,7 +4835,7 @@ async function textEditorPreview(): Promise<void> {
   await selectViewer("source");
   await untilHost(sourceIncludes("[Notes](docs/notes.md)"), "the Markdown source");
   // 切换到 Source 时查看器隐藏并保留页面。Switching to Source hides the viewer and keeps its page.
-  await until(() => !preview.view.getVisible(), "the preview to hide");
+  await until(async () => !(await preview.visible()), "the preview to hide");
   assert.ok(runtime().registry.get(preview.frameId)?.pageId);
   // 源码中的长行不撑宽主区；Source 时标题行仍有切换按钮与 "More"，都在窗口内可以点到。
   // Long source lines do not widen the main workspace; with Source the title row keeps the switch and "More", both
@@ -4611,7 +4868,7 @@ async function textEditorPreview(): Promise<void> {
   await untilHost(sourceIncludes("Reloaded source line."), "the reloaded source");
   await writeFile(guidePath, guide);
   await selectPreview();
-  await until(() => preview.view.getVisible(), "the preview to show again");
+  await until(() => preview.visible(), "the preview to show again");
 
   await evalFrame(preview, `document.querySelector('a[href="docs/notes.md"]').click(); true`);
   await selectedWorkspaceTab("agw.file", workspaceTabWithTitle("notes.md"));
@@ -4699,17 +4956,71 @@ const DRAWN_PIXELS = `(() => {
   return count;
 })()`;
 
+/** 将按键发送到 Chromium 中当前聚焦的元素。Dispatches a key to Chromium's focused element. */
+async function pressBrowserKey(
+  contents: WebContents,
+  keyCode: string,
+  modifiers: ("meta" | "control" | "shift" | "alt")[] = [],
+): Promise<void> {
+  const key = keyCode === "Right" ? "ArrowRight" : keyCode;
+  const specialKeys: Record<string, number> = { Enter: 13, Escape: 27, End: 35, ArrowRight: 39 };
+  const upper = key.toUpperCase();
+  const text = modifiers.some((modifier) => modifier !== "shift")
+    ? undefined
+    : key.length === 1
+      ? modifiers.includes("shift")
+        ? upper
+        : key
+      : key === "Enter"
+        ? "\r"
+        : undefined;
+  const params = {
+    key: text && key.length === 1 ? text : key,
+    code: key.length === 1 ? `Key${upper}` : key,
+    windowsVirtualKeyCode: specialKeys[key] ?? upper.charCodeAt(0),
+    modifiers: browserModifiers(modifiers),
+  };
+  const debuggerApi = browserDebugger(contents);
+  await debuggerApi.sendCommand("Input.dispatchKeyEvent", {
+    ...params,
+    type: text ? "keyDown" : "rawKeyDown",
+    text,
+  });
+  await debuggerApi.sendCommand("Input.dispatchKeyEvent", { ...params, type: "keyUp" });
+}
+
 /** 在 frame 中按下并松开一个键。Presses and releases a key in a frame. */
-function pressKey(
+async function pressKey(
   frame: FrameHandle,
   keyCode: string,
   modifiers: ("meta" | "control" | "shift" | "alt")[] = [],
-): void {
-  const contents = frame.view.webContents;
-  contents.focus();
+): Promise<void> {
+  const contents = frame.contents;
+  await frame.focus();
+  const workspaceShortcut =
+    (frame.kind === "workspaceDialog" && keyCode === "Escape") ||
+    (keyCode === "w" && modifiers.length === 1 && modifiers[0] === MOD);
+  if (frame.embedded && !workspaceShortcut) return pressBrowserKey(contents, keyCode, modifiers);
   contents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
   if (modifiers.length === 0) contents.sendInputEvent({ type: "char", keyCode });
   contents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+}
+
+function* dragEvents(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+): Generator<FrameMouseInput> {
+  yield { type: "mouseMove", ...start };
+  yield { type: "mouseDown", ...start, button: "left", clickCount: 1 };
+  for (let step = 1; step <= 5; step += 1) {
+    yield {
+      type: "mouseMove",
+      x: Math.round(start.x + ((end.x - start.x) * step) / 5),
+      y: Math.round(start.y + ((end.y - start.y) * step) / 5),
+      modifiers: ["leftbuttondown"],
+    };
+  }
+  yield { type: "mouseUp", ...end, button: "left", clickCount: 1 };
 }
 
 /** 向 WebContents 发送鼠标拖动事件。Drags with the left button in a WebContents. */
@@ -4718,20 +5029,36 @@ function drag(
   start: { x: number; y: number },
   end: { x: number; y: number },
 ) {
-  contents.sendInputEvent({ type: "mouseMove", ...start });
-  contents.sendInputEvent({ type: "mouseDown", ...start, button: "left", clickCount: 1 });
-  for (let step = 1; step <= 5; step += 1) {
-    contents.sendInputEvent({
-      type: "mouseMove",
-      x: Math.round(start.x + ((end.x - start.x) * step) / 5),
-      y: Math.round(start.y + ((end.y - start.y) * step) / 5),
-      modifiers: ["leftbuttondown"],
-    });
-  }
-  contents.sendInputEvent({ type: "mouseUp", ...end, button: "left", clickCount: 1 });
+  for (const event of dragEvents(start, end)) contents.sendInputEvent(event);
+}
+
+async function dragFrame(
+  frame: FrameHandle,
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+) {
+  if (frame.embedded)
+    await evalHost(
+      "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+    );
+  for (const event of dragEvents(start, end)) await frame.mouse(event);
 }
 
 async function excalidrawEditor(): Promise<void> {
+  const drawOnCanvas = async (
+    frame: FrameHandle,
+    start: { x: number; y: number },
+    end: { x: number; y: number },
+  ) => {
+    const hit = `document.elementFromPoint(${start.x}, ${start.y})`;
+    await until(
+      () => evalFrame(frame, `${hit}?.matches("canvas.excalidraw__canvas.interactive") === true`),
+      "the interactive Excalidraw canvas at the drag origin",
+      undefined,
+      () => evalFrame(frame, `${hit}?.className.toString() ?? "No element"`),
+    );
+    await dragFrame(frame, start, end);
+  };
   const diagramPath = join(config.projectDirectory, "diagram.excalidraw");
   const diagramTab = await openFileInTree("diagram.excalidraw");
   await untilHost(
@@ -4754,10 +5081,10 @@ async function excalidrawEditor(): Promise<void> {
     ["More", true],
   ]);
   await selectViewer(EXCALIDRAW_VIEWER);
-  await until(() => editor.view.getVisible(), "the editor to show again");
+  await until(() => editor.visible(), "the editor to show again");
   pass("with Source selected the Excalidraw file keeps the switch and the More menu");
 
-  pressKey(editor, "r");
+  await pressKey(editor, "r");
   await until(
     () =>
       evalFrame<boolean>(
@@ -4766,9 +5093,9 @@ async function excalidrawEditor(): Promise<void> {
       ),
     "the rectangle tool",
   );
-  const { width, height } = editor.view.getBounds();
+  const { width, height } = await editor.bounds();
   const start = { x: Math.round(width * 0.55), y: Math.round(height * 0.65) };
-  drag(editor.view.webContents, start, { x: start.x + 120, y: start.y + 80 });
+  await drawOnCanvas(editor, start, { x: start.x + 120, y: start.y + 80 });
   await untilHost(UNSAVED_MARKER, "the unsaved marker");
 
   await openFileInTree("guide.md");
@@ -4800,9 +5127,9 @@ async function excalidrawEditor(): Promise<void> {
   // unsaved rectangle and the canvas stay.
   const drawn = await evalFrame<number>(editor, DRAWN_PIXELS);
   await selectViewer("source");
-  await until(() => !editor.view.getVisible(), "the editor to hide");
+  await until(async () => !(await editor.visible()), "the editor to hide");
   await selectViewer(EXCALIDRAW_VIEWER);
-  await until(() => editor.view.getVisible(), "the editor to show again");
+  await until(() => editor.visible(), "the editor to show again");
   await delay(500);
   assert.equal(await evalHost<boolean>(UNSAVED_MARKER), true);
   assert.equal(await evalFrame<number>(editor, DRAWN_PIXELS), drawn);
@@ -4835,16 +5162,16 @@ async function excalidrawEditor(): Promise<void> {
     downloads.push(item.getFilename());
     item.cancel();
   };
-  editor.view.webContents.session.on("will-download", onDownload);
+  editor.contents.session.on("will-download", onDownload);
   try {
-    pressKey(editor, "s", [MOD, "shift"]);
+    await pressKey(editor, "s", [MOD, "shift"]);
     await until(
       () => evalFrame<boolean>(editor, "window.__saveAsKeys.length > 0"),
       "the Mod+Shift+S keydown",
     );
     await delay(1000);
   } finally {
-    editor.view.webContents.session.off("will-download", onDownload);
+    editor.contents.session.off("will-download", onDownload);
   }
   console.log(`showSaveFilePicker in the Excalidraw page: ${pickerSupported}`);
   assert.deepEqual(
@@ -4872,7 +5199,7 @@ async function excalidrawEditor(): Promise<void> {
   );
   pass("Mod+Shift+S in Excalidraw opens no save dialog and writes nothing");
 
-  pressKey(editor, "s", [MOD]);
+  await pressKey(editor, "s", [MOD]);
   await until(async () => {
     const scene = JSON.parse(await readFile(diagramPath, "utf8")) as {
       elements: { type: string; isDeleted: boolean }[];
@@ -4883,7 +5210,7 @@ async function excalidrawEditor(): Promise<void> {
   assert.equal(noConfirmation(), true);
   await openFileInTree("guide.md");
   assert.equal(noConfirmation(), true);
-  await until(() => !editor.view.getVisible(), "the Excalidraw frame to hide");
+  await until(async () => !(await editor.visible()), "the Excalidraw frame to hide");
   pass("saving writes the new element and later file changes need no confirmation");
 
   // 冲突：保存时磁盘上的场景已被其他写入方修改。A conflict: the scene on disk was changed by another writer.
@@ -4891,10 +5218,14 @@ async function excalidrawEditor(): Promise<void> {
   const conflicted = await untilViewerFrame(EXTENSION_IDS.excalidraw, "editor");
   assert.equal(conflicted.frameId, editor.frameId);
   await until(
-    async () => (await evalFrame<number>(conflicted, DRAWN_PIXELS)) > 0,
+    () =>
+      evalFrame<boolean>(
+        conflicted,
+        `(${DRAWN_PIXELS}) > 0 && !document.querySelector(".editor > .status.overlay")`,
+      ),
     "the saved diagram on the canvas",
   );
-  pressKey(conflicted, "r");
+  await pressKey(conflicted, "r");
   await until(
     () =>
       evalFrame<boolean>(
@@ -4903,9 +5234,9 @@ async function excalidrawEditor(): Promise<void> {
       ),
     "the rectangle tool",
   );
-  const bounds = conflicted.view.getBounds();
-  const third = { x: Math.round(bounds.width * 0.25), y: Math.round(bounds.height * 0.7) };
-  drag(conflicted.view.webContents, third, { x: third.x + 100, y: third.y + 60 });
+  const bounds = await conflicted.bounds();
+  const third = { x: Math.round(bounds.width * 0.55), y: Math.round(bounds.height * 0.45) };
+  await drawOnCanvas(conflicted, third, { x: third.x + 100, y: third.y + 60 });
   await untilHost(UNSAVED_MARKER, "the unsaved marker for the conflict");
   type Scene = typeof DIAGRAM_ON_DISK;
   const readScene = async () => JSON.parse(await readFile(diagramPath, "utf8")) as Scene;
@@ -4916,7 +5247,7 @@ async function excalidrawEditor(): Promise<void> {
     ...DIAGRAM_ON_DISK,
     elements: [{ id: "disk", type: "diamond", x: 100, y: 300, width: 80, height: 80 }],
   });
-  pressKey(conflicted, "s", [MOD]);
+  await pressKey(conflicted, "s", [MOD]);
   await expectConflictDialog("Excalidraw", "diagram.excalidraw", conflicted);
   await answerConfirmation("Overwrite");
   await untilHost(`!${UNSAVED_MARKER}`, "the unsaved marker to clear");
@@ -4938,7 +5269,7 @@ async function excalidrawEditor(): Promise<void> {
   // 没有修改时重新显示读取磁盘上的新场景，未保存标记不出现。Showing again with no changes reads the new scene from
   // disk without the unsaved marker appearing.
   await selectViewer("source");
-  await until(() => !conflicted.view.getVisible(), "the editor to hide");
+  await until(async () => !(await conflicted.visible()), "the editor to hide");
   const beforeRefresh = await evalFrame<number>(conflicted, DRAWN_PIXELS);
   await writeScene({
     ...overwritten,
@@ -4971,9 +5302,9 @@ async function excalidrawEditor(): Promise<void> {
 
   // Reload 放弃画布上的修改并显示磁盘上的场景，载入后不出现未保存标记。Reload discards the canvas changes and shows the
   // scene on disk, with no unsaved marker after loading.
-  pressKey(conflicted, "r");
-  const fourth = { x: Math.round(bounds.width * 0.25), y: Math.round(bounds.height * 0.3) };
-  drag(conflicted.view.webContents, fourth, { x: fourth.x + 100, y: fourth.y + 60 });
+  await pressKey(conflicted, "r");
+  const fourth = { x: Math.round(bounds.width * 0.55), y: Math.round(bounds.height * 0.3) };
+  await drawOnCanvas(conflicted, fourth, { x: fourth.x + 100, y: fourth.y + 60 });
   await untilHost(UNSAVED_MARKER, "the unsaved marker for another rectangle");
   const beforeReload = await evalFrame<number>(conflicted, DRAWN_PIXELS);
   const reloaded = {
@@ -4981,7 +5312,7 @@ async function excalidrawEditor(): Promise<void> {
     elements: [{ id: "reloaded", type: "rectangle", x: 0, y: 0, width: 120, height: 90 }],
   };
   await writeScene(reloaded);
-  pressKey(conflicted, "s", [MOD]);
+  await pressKey(conflicted, "s", [MOD]);
   await expectConflictDialog("Excalidraw", "diagram.excalidraw", conflicted);
   await answerConfirmation("Reload");
   await untilHost(`!${UNSAVED_MARKER}`, "the unsaved marker to clear after Reload");
@@ -5003,7 +5334,7 @@ async function excalidrawEditor(): Promise<void> {
 
   await openFileInTree("guide.md");
   assert.equal(noConfirmation(), true);
-  await until(() => !conflicted.view.getVisible(), "the Excalidraw frame to hide");
+  await until(async () => !(await conflicted.visible()), "the Excalidraw frame to hide");
   pass("after an Overwrite or a Reload, other files open without confirmation");
 
   await openFileInTree("blank.excalidraw");
@@ -5115,6 +5446,19 @@ function centerOf(frame: FrameHandle, element: string) {
   );
 }
 
+async function clickFrameAt(
+  frame: FrameHandle,
+  point: { x: number; y: number },
+  button: "left" | "right" = "left",
+  modifiers: ("meta" | "control")[] = [],
+  clickCount = 1,
+) {
+  const position = { x: Math.round(point.x), y: Math.round(point.y), modifiers };
+  await frame.mouse({ type: "mouseMove", ...position });
+  await frame.mouse({ type: "mouseDown", ...position, button, clickCount });
+  await frame.mouse({ type: "mouseUp", ...position, button, clickCount });
+}
+
 /** 用鼠标点击 frame 中可以点到的元素。Clicks a hittable element in a frame with the mouse. */
 async function clickInFrame(
   frame: FrameHandle,
@@ -5125,13 +5469,11 @@ async function clickInFrame(
   const window = hooks.mainWindow()!;
   app.focus({ steal: true });
   window.focus();
-  // sendInputEvent 直接发送给目标 WebContents，窗口失去系统焦点后仍可点击可见的视图。
-  // sendInputEvent targets the WebContents directly, including when its visible window is unfocused.
   await until(
     async () =>
       window.isVisible() &&
       !window.isMinimized() &&
-      frame.view.getVisible() &&
+      (await frame.visible()) &&
       (await evalFrame<boolean>(frame, `document.visibilityState === "visible"`)),
     `frame ${frame.frameId} to be visible before clicking ${element}`,
     undefined,
@@ -5170,13 +5512,8 @@ async function clickInFrame(
     undefined,
     () => overlayState(frame),
   );
-  const contents = frame.view.webContents;
-  contents.focus();
-  const x = Math.round(point.x);
-  const y = Math.round(point.y);
-  contents.sendInputEvent({ type: "mouseMove", x, y, modifiers });
-  contents.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1, modifiers });
-  contents.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1, modifiers });
+  await frame.focus();
+  await clickFrameAt(frame, point, "left", modifiers);
 }
 
 /**
@@ -5185,7 +5522,7 @@ async function clickInFrame(
  * it on selectionchange.
  */
 async function placeCaret(frame: FrameHandle, element: string, after?: string): Promise<void> {
-  frame.view.webContents.focus();
+  await frame.focus();
   await evalFrame(
     frame,
     `(() => {
@@ -5220,7 +5557,7 @@ async function placeCaret(frame: FrameHandle, element: string, after?: string): 
 
 /** 选中可编辑区域中元素里的文字 text。Selects the text in an element of an editable area. */
 async function selectTextIn(frame: FrameHandle, element: string, text: string): Promise<void> {
-  frame.view.webContents.focus();
+  await frame.focus();
   await evalFrame(
     frame,
     `(() => {
@@ -5244,12 +5581,20 @@ async function selectTextIn(frame: FrameHandle, element: string, text: string): 
 
 /** 向 frame 中获得焦点的元素输入文字。Types text into the focused element of a frame. */
 async function typeIn(frame: FrameHandle, text: string): Promise<void> {
-  frame.view.webContents.focus();
-  await frame.view.webContents.insertText(text);
+  await frame.focus();
+  if (frame.embedded) {
+    // 在 iframe 文档内触发输入，使用该编辑器的选区。Insert text in the iframe document using the editor's selection.
+    assert.equal(
+      await evalFrame(frame, `document.execCommand("insertText", false, ${JSON.stringify(text)})`),
+      true,
+    );
+    return;
+  }
+  await frame.contents.insertText(text);
 }
 
-function saveIn(frame: FrameHandle): void {
-  pressKey(frame, "s", [MOD]);
+function saveIn(frame: FrameHandle): Promise<void> {
+  return pressKey(frame, "s", [MOD]);
 }
 
 /** 在宿主页面按下并松开一个键，焦点所在的元素接收。Presses and releases a key in the host page's focused element. */
@@ -5415,34 +5760,32 @@ async function expectConflictDialog(
     clickable: [true, true, true],
     focused: "Cancel",
   });
-  if (frame !== null) assert.equal(frame.view.getVisible(), true);
+  if (frame !== null) assert.equal(await frame.visible(), true);
 }
 
 /** 页面中运行的 worker 的脚本地址（通过 DevTools 协议）。Script URLs of the workers running in a page (through CDP). */
 async function workerUrls(contents: WebContents): Promise<string[]> {
-  const debuggerApi = contents.debugger;
-  debuggerApi.attach("1.3");
+  const debuggerApi = browserDebugger(contents);
+  const urls: string[] = [];
+  const onMessage = (_event: unknown, method: string, params: { targetInfo?: { url: string } }) => {
+    if (method === "Target.attachedToTarget" && params.targetInfo) urls.push(params.targetInfo.url);
+  };
+  debuggerApi.on("message", onMessage);
   try {
-    const urls: string[] = [];
-    const onMessage = (
-      _event: unknown,
-      method: string,
-      params: { targetInfo?: { url: string } },
-    ) => {
-      if (method === "Target.attachedToTarget" && params.targetInfo)
-        urls.push(params.targetInfo.url);
-    };
-    debuggerApi.on("message", onMessage);
     await debuggerApi.sendCommand("Target.setAutoAttach", {
       autoAttach: true,
       waitForDebuggerOnStart: false,
       flatten: true,
     });
     await delay(300);
-    debuggerApi.off("message", onMessage);
     return urls;
   } finally {
-    debuggerApi.detach();
+    debuggerApi.off("message", onMessage);
+    await debuggerApi.sendCommand("Target.setAutoAttach", {
+      autoAttach: false,
+      waitForDebuggerOnStart: false,
+      flatten: true,
+    });
   }
 }
 
@@ -5559,7 +5902,7 @@ async function textEditorMarkdown(): Promise<void> {
   await writeFile(projectPath("notes/added.md"), "added on disk\n");
   await delay(500);
   assert.equal(await evalHost<boolean>(`Boolean(${treeItem("added.md")})`), false);
-  saveIn(mixed);
+  await saveIn(mixed);
   await untilHost(`!${unsavedIn(MIXED_VIEWER)}`, "the unsaved marker to clear");
   const typed = original.replace("at the end.\n", "at the end. Typed in Mixed.\n");
   await untilFileText(path, typed, "the paragraph edit on disk");
@@ -5575,7 +5918,7 @@ async function textEditorMarkdown(): Promise<void> {
   );
   await typeIn(mixed, "-v2");
   await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved marker for the definition");
-  saveIn(mixed);
+  await saveIn(mixed);
   await untilHost(`!${unsavedIn(MIXED_VIEWER)}`, "the unsaved marker to clear");
   const definition = typed.replace(
     "[docs]: https://example.com/first\n",
@@ -5602,7 +5945,7 @@ async function textEditorMarkdown(): Promise<void> {
     "the Heading 2 block",
   );
   await typeIn(mixed, "New section");
-  saveIn(mixed);
+  await saveIn(mixed);
   await untilHost(`!${unsavedIn(MIXED_VIEWER)}`, "the unsaved marker to clear");
   const heading = `${definition}\n## New section\n`;
   await untilFileText(path, heading, "the new heading on disk");
@@ -5625,7 +5968,7 @@ async function textEditorMarkdown(): Promise<void> {
   );
   await clickInFrame(mixed, mixedTaskCheckbox);
   await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved marker for the checkbox");
-  saveIn(mixed);
+  await saveIn(mixed);
   await untilHost(`!${unsavedIn(MIXED_VIEWER)}`, "the unsaved marker to clear");
   const checked = heading.replace("- [ ] open task", "- [x] open task");
   await untilFileText(path, checked, "the checked task on disk");
@@ -5696,12 +6039,13 @@ async function dragBlock(
   block: string,
   target: string,
 ): Promise<{ x: number; y: number }> {
-  const contents = frame.view.webContents;
-  const debuggerApi = contents.debugger;
-  debuggerApi.attach("1.3");
+  const debuggerApi = browserDebugger(frame.contents);
   try {
-    const mouse = (params: Record<string, unknown>) =>
-      debuggerApi.sendCommand("Input.dispatchMouseEvent", params);
+    const mouse = async (params: Record<string, unknown> & { x: number; y: number }) =>
+      debuggerApi.sendCommand("Input.dispatchMouseEvent", {
+        ...params,
+        ...(await frame.point(params, true)),
+      });
     const blockPoint = await until(() => centerOf(frame, block), "the block to drag");
     await evalFrame(
       frame,
@@ -5755,8 +6099,9 @@ async function dragBlock(
         throw new Error("The drag did not start from the handle.");
       }),
     ]);
+    const drop = await frame.point(end, true);
     for (const type of ["dragEnter", "dragOver", "drop"]) {
-      await debuggerApi.sendCommand("Input.dispatchDragEvent", { type, x: end.x, y: end.y, data });
+      await debuggerApi.sendCommand("Input.dispatchDragEvent", { type, ...drop, data });
     }
     await mouse({
       type: "mouseReleased",
@@ -5857,8 +6202,8 @@ async function textEditorTypography(): Promise<void> {
       return true;
     })()`,
   );
-  mixed.view.webContents.focus();
-  mixed.view.webContents.sendInputEvent({
+  await mixed.focus();
+  await mixed.mouse({
     type: "mouseMove",
     x: Math.round(insertAbovePoint.x),
     y: Math.round(insertAbovePoint.y),
@@ -5929,7 +6274,7 @@ async function textEditorTypography(): Promise<void> {
     () => centerOf(mixed, mixedBlock("Top paragraph", "p")),
     "the paragraph to hover",
   );
-  mixed.view.webContents.sendInputEvent({
+  await mixed.mouse({
     type: "mouseMove",
     x: Math.round(block.x),
     y: Math.round(block.y),
@@ -6052,11 +6397,13 @@ const DRAG_HANDLE_BUTTON = `document.querySelector(".drag-handle .chrome-button"
  * block's first-line center and that every handle button has the paragraph handle button's x.
  */
 async function checkFirstLineHandles(frame: FrameHandle, size: string): Promise<void> {
-  const debuggerApi = frame.view.webContents.debugger;
-  debuggerApi.attach("1.3");
+  const debuggerApi = browserDebugger(frame.contents);
   try {
-    const moveMouse = (point: { x: number; y: number }) =>
-      debuggerApi.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    const moveMouse = async (point: { x: number; y: number }) =>
+      debuggerApi.sendCommand("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        ...(await frame.point(point, true)),
+      });
     // 滚动区域的左上角在内容列的内边距中，不在编辑器元素上（手柄只响应编辑器元素上的鼠标）：滚动期间鼠标停留在这里，
     // 不会悬停到别的块上。The scroll area's top-left corner lies in the content column's padding, off the editor element
     // (the handle follows the mouse over the editor element only); the mouse rests there while scrolling, so it hovers
@@ -6208,7 +6555,7 @@ async function dragHandleFirstLine(): Promise<void> {
   const mixed = await openFirstLine();
   // 排版检查在同一个编辑器中留下打开的手柄菜单，菜单打开时手柄锁定；Escape 关闭菜单。The typography check leaves the
   // handle menu open in the same editor, which locks the handle; Escape closes the menu.
-  pressKey(mixed, "Escape");
+  await pressKey(mixed, "Escape");
   await until(
     () => evalFrame<boolean>(mixed, `!document.querySelector(".drag-handle .popup-menu")`),
     "the drag-handle menu to close",
@@ -6334,6 +6681,16 @@ function outlineLayoutCheck(viewer: OutlineViewer, assertion: string): string {
   })()`;
 }
 
+function outlineLayoutState(frame: FrameHandle, viewer: OutlineViewer): Promise<string> {
+  return evalFrame<string>(
+    frame,
+    outlineLayoutCheck(
+      viewer,
+      "JSON.stringify({ innerWidth, visible, layout, documentColumn, outlineBox })",
+    ),
+  );
+}
+
 async function outlinePreview(): Promise<FrameHandle> {
   await selectPreview();
   const frame = await untilViewerFrame(EXTENSION_IDS.markdown, "preview");
@@ -6351,6 +6708,8 @@ async function markdownOutline(): Promise<void> {
   await until(
     () => evalFrame<boolean>(preview, visibleOutlineLayout("preview")),
     "the Preview outline layout",
+    undefined,
+    () => outlineLayoutState(preview, "preview"),
   );
   pass("Preview lists levels 1–4 and shows the outline beside the document");
   await checkPreviewOutlineJumps(preview);
@@ -6427,10 +6786,8 @@ const PREVIEW_OUTLINE_VIEWPORT = `(() => {
 
 async function checkPreviewOutlineHeight(preview: FrameHandle): Promise<void> {
   const before = await evalFrame<PreviewOutlineViewport>(preview, PREVIEW_OUTLINE_VIEWPORT);
-  const window = hooks.mainWindow()!;
-  const [width, height] = window.getSize();
+  const restoreSize = shortenWindow(hooks.mainWindow()!, 120);
   try {
-    window.setSize(width, height - 120);
     await until(async () => {
       const resized = await evalFrame<PreviewOutlineViewport>(preview, PREVIEW_OUTLINE_VIEWPORT);
       return (
@@ -6444,7 +6801,7 @@ async function checkPreviewOutlineHeight(preview: FrameHandle): Promise<void> {
       );
     }, "the current Preview heading to follow a height-only resize at the same scroll position");
   } finally {
-    window.setSize(width, height);
+    restoreSize();
   }
   await until(
     () => evalFrame<boolean>(preview, `${CURRENT_OUTLINE_ITEM} === "Last"`),
@@ -6503,7 +6860,7 @@ async function checkMixedOutline(): Promise<void> {
     "the renamed heading in Mixed and its outline",
   );
   await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved heading edit");
-  saveIn(mixed);
+  await saveIn(mixed);
   await untilHost(savedIn(MIXED_VIEWER), "the saved heading edit");
   pass(
     "Mixed jumps and focuses the heading start, and updates the outline when the heading is edited",
@@ -6524,7 +6881,7 @@ async function checkMixedEmptyOutline(): Promise<void> {
   })()`;
   const before = await evalFrame<{ left: number; width: number }>(plain, columnRect);
   await placeCaret(plain, lastParagraph);
-  pressKey(plain, "Enter");
+  await pressKey(plain, "Enter");
   await until(
     () =>
       evalFrame<boolean>(
@@ -6560,7 +6917,7 @@ async function checkMixedEmptyOutline(): Promise<void> {
   const after = await evalFrame<typeof before>(plain, columnRect);
   assert.ok(Math.abs(after.left - before.left) <= 0.5);
   assert.ok(Math.abs(after.width - before.width) <= 0.5);
-  saveIn(plain);
+  await saveIn(plain);
   await untilHost(savedIn(MIXED_VIEWER), "the saved new heading");
   pass("Mixed keeps the content column in place when its empty outline gains the first heading");
 }
@@ -6638,12 +6995,25 @@ async function checkOutlineWidths(frame: FrameHandle, viewer: OutlineViewer): Pr
         && Math.abs((documentColumn.left - layout.left) - (outlineBox.left - documentColumn.right)) <= 1`,
     },
   ];
-  const contents = frame.view.webContents;
-  const viewWidth = frame.view.getBounds().width;
-  const innerWidth = await evalFrame<number>(frame, "innerWidth");
+  const contents = frame.contents;
+  const zoom = contents.getZoomFactor();
+  await until(
+    async () =>
+      (await frame.visible()) && (await evalFrame<boolean>(frame, visibleOutlineLayout(viewer))),
+    `the ${viewer} outline before changing zoom`,
+    undefined,
+    () => outlineLayoutState(frame, viewer),
+  );
+  const outerWidth = (await contents.executeJavaScript("innerWidth")) as number;
+  const innerWidth = await evalFrame<number>(
+    frame,
+    `(async () => { await ${NEXT_RENDERED_FRAME}; return innerWidth; })()`,
+  );
+  // iframe 缩放时工作台也缩放，侧栏仍占用其 CSS 宽度。The workbench zooms with the iframe, and its sidebar retains its CSS width.
+  const workbenchInsets = outerWidth - innerWidth;
   try {
     for (const { width, label, assertion } of ranges) {
-      contents.setZoomFactor(viewWidth / width);
+      contents.setZoomFactor((outerWidth * zoom) / (width + workbenchInsets));
       await until(
         () =>
           evalFrame<boolean>(
@@ -6651,15 +7021,24 @@ async function checkOutlineWidths(frame: FrameHandle, viewer: OutlineViewer): Pr
             `${visibleOutlineLayout(viewer)} && ${outlineLayoutCheck(viewer, assertion)}`,
           ),
         `the ${label} ${viewer} outline at a ${width}px page`,
+        undefined,
+        () => outlineLayoutState(frame, viewer),
       );
     }
   } finally {
-    contents.setZoomFactor(1);
+    contents.setZoomFactor(zoom);
   }
   await until(
     () =>
-      evalFrame<boolean>(frame, `innerWidth === ${innerWidth} && ${visibleOutlineLayout(viewer)}`),
-    `the ${viewer} outline at zoom 1`,
+      Math.abs(contents.getZoomFactor() - zoom) < 0.001 &&
+      evalFrame<boolean>(
+        frame,
+        `Math.abs(innerWidth - ${innerWidth}) <= 1 && ${visibleOutlineLayout(viewer)}`,
+      ),
+    `the ${viewer} outline at its original zoom`,
+    undefined,
+    async () =>
+      `initial width ${innerWidth}, zoom ${zoom} → ${contents.getZoomFactor()}; ${await outlineLayoutState(frame, viewer)}`,
   );
 }
 
@@ -6735,7 +7114,48 @@ async function markdownOutlineResize(): Promise<void> {
   await focusHostWindow();
   const handle = await centerOf(mixed, OUTLINE_RESIZER);
   assert.ok(handle?.hit, "the resize handle on the outline's left edge can be hit");
-  drag(mixed.view.webContents, handle, { x: handle.x - 100, y: handle.y });
+  await evalFrame(
+    mixed,
+    `(() => {
+      window.outlinePointerEvents = [];
+      for (const kind of ["pointerdown", "pointermove", "pointerup", "gotpointercapture", "lostpointercapture"]) {
+        document.addEventListener(kind, (event) => {
+          window.outlinePointerEvents.push({ kind, target: event.target.className, x: event.clientX, y: event.clientY, button: event.button, buttons: event.buttons });
+        }, true);
+      }
+    })()`,
+  );
+  const end = { x: handle.x - 100, y: handle.y };
+  if (process.platform === "darwin") {
+    // 用系统鼠标验证跨进程 iframe 内的指针捕获。Verify pointer capture in the out-of-process iframe with the native mouse.
+    await withNativeMouse(async (input) => {
+      const { x, y } = hooks.mainWindow()!.getContentBounds();
+      const start = await mixed.point(handle);
+      const finish = await mixed.point(end);
+      await input("move", x + start.x, y + start.y);
+      await until(
+        () => evalFrame<boolean>(mixed, `${OUTLINE_RESIZER}.matches(":hover")`),
+        "the native pointer to reach the Mixed outline handle",
+      );
+      await input("down", x + start.x, y + start.y);
+      await until(
+        () =>
+          evalFrame<boolean>(
+            mixed,
+            'document.documentElement.hasAttribute("data-outline-resizing")',
+          ),
+        "the Mixed outline handle to start resizing",
+        undefined,
+        async () => JSON.stringify(await evalFrame(mixed, "window.outlinePointerEvents")),
+      );
+      for (const progress of [0.2, 0.4, 0.6, 0.8, 1]) {
+        const dragX = start.x + Math.round((finish.x - start.x) * progress);
+        await input("drag", x + dragX, y + start.y);
+        await delay(32);
+      }
+      await input("up", x + finish.x, y + finish.y);
+    });
+  } else await dragFrame(mixed, handle, end);
   const widened = await until(
     async () => {
       const state = await evalFrame<OutlineState>(mixed, OUTLINE_STATE);
@@ -6747,7 +7167,13 @@ async function markdownOutlineResize(): Promise<void> {
     },
     "the Mixed outline 100px wider with its left edge under the pointer",
     undefined,
-    async () => JSON.stringify(await evalFrame<OutlineState>(mixed, OUTLINE_STATE)),
+    async () =>
+      JSON.stringify({
+        state: await evalFrame<OutlineState>(mixed, OUTLINE_STATE),
+        events: await evalFrame(mixed, "window.outlinePointerEvents"),
+        handle,
+        workbenchPoint: await mixed.point(handle, true),
+      }),
   );
   const preview = await outlinePreview();
   await until(
@@ -6767,21 +7193,32 @@ async function markdownOutlineResize(): Promise<void> {
     `Boolean(${mixedBlock("Outline sample", "h1")})`,
     "outline.md in Mixed for the keyboard",
   );
-  assert.equal(
-    await evalFrame<boolean>(
-      mixed,
-      `(${OUTLINE_RESIZER}.focus(), document.activeElement === ${OUTLINE_RESIZER})`,
-    ),
-    true,
+  await focusHostWindow();
+  await mixed.focus();
+  await evalFrame(mixed, `${OUTLINE_RESIZER}.focus()`);
+  const outlineFocused = `document.hasFocus() && document.activeElement === ${OUTLINE_RESIZER}`;
+  await until(
+    () => evalFrame<boolean>(mixed, outlineFocused),
+    "the Mixed outline resizer to own keyboard focus",
   );
-  pressKey(mixed, "End");
-  const widest = await until(async () => {
-    const state = await evalFrame<OutlineState>(mixed, OUTLINE_STATE);
-    const width = String(Math.round(state.width));
-    return Math.abs(state.column - 480) <= 1 && state.stored === width && state.valueNow === width
-      ? state
-      : null;
-  }, "End to leave the content column at its 480px minimum");
+  await pressKey(mixed, "End");
+  const outlineDiagnostics = () =>
+    evalFrame<string>(
+      mixed,
+      `JSON.stringify({ state: ${OUTLINE_STATE}, focused: ${outlineFocused}, max: ${OUTLINE_RESIZER}.getAttribute("aria-valuemax") })`,
+    );
+  const widest = await until(
+    async () => {
+      const state = await evalFrame<OutlineState>(mixed, OUTLINE_STATE);
+      const width = String(Math.round(state.width));
+      return Math.abs(state.column - 480) <= 1 && state.stored === width && state.valueNow === width
+        ? state
+        : null;
+    },
+    "End to leave the content column at its 480px minimum",
+    undefined,
+    outlineDiagnostics,
+  );
   const window = hooks.mainWindow()!;
   const [width, height] = window.getSize();
   const shrink = Math.min(
@@ -6806,7 +7243,7 @@ async function markdownOutlineResize(): Promise<void> {
     "the outline back at its End width",
   );
   // sendInputEvent 中右方向键的键名为 Right。sendInputEvent names the right arrow key Right.
-  pressKey(mixed, "Right");
+  await pressKey(mixed, "Right");
   const narrower = String(Math.round(widest.width) - 16);
   await until(
     async () => {
@@ -6819,34 +7256,14 @@ async function markdownOutlineResize(): Promise<void> {
     },
     "ArrowRight to narrow the outline by 16px",
     undefined,
-    async () =>
-      JSON.stringify({
-        state: await evalFrame<OutlineState>(mixed, OUTLINE_STATE),
-        focused: await evalFrame<boolean>(mixed, `document.activeElement === ${OUTLINE_RESIZER}`),
-      }),
+    outlineDiagnostics,
   );
   pass(
     "End keeps the 480px content column, a narrower window takes width from the outline, and ArrowRight narrows it",
   );
 
   const point = (await centerOf(mixed, OUTLINE_RESIZER))!;
-  const contents = mixed.view.webContents;
-  for (const clickCount of [1, 2]) {
-    contents.sendInputEvent({
-      type: "mouseDown",
-      x: point.x,
-      y: point.y,
-      button: "left",
-      clickCount,
-    });
-    contents.sendInputEvent({
-      type: "mouseUp",
-      x: point.x,
-      y: point.y,
-      button: "left",
-      clickCount,
-    });
-  }
+  for (const clickCount of [1, 2]) await clickFrameAt(mixed, point, "left", [], clickCount);
   await until(
     () =>
       evalFrame<boolean>(
@@ -6948,7 +7365,7 @@ async function checkPreviewSearch(): Promise<void> {
     "the rendered diagram in Preview",
   );
   await evalFrame(preview, "window.scrollTo(0, 0)");
-  pressKey(preview, "f", [MOD]);
+  await pressKey(preview, "f", [MOD]);
   await until(
     () => evalFrame<boolean>(preview, findInputFocused("Find")),
     "the Preview find input",
@@ -6970,7 +7387,7 @@ async function checkPreviewSearch(): Promise<void> {
   );
   pass("Preview finds the visible text only, leaving out the rendered diagram's source and SVG");
 
-  pressKey(preview, "Enter");
+  await pressKey(preview, "Enter");
   await until(
     () =>
       evalFrame<boolean>(
@@ -6982,7 +7399,7 @@ async function checkPreviewSearch(): Promise<void> {
     undefined,
     findDiagnostics(preview, PREVIEW_CURRENT_MATCH),
   );
-  pressKey(preview, "Enter", ["shift"]);
+  await pressKey(preview, "Enter", ["shift"]);
   await until(
     () => evalFrame<boolean>(preview, `${FIND_COUNT} === "1 of 3" && ${visible}`),
     "the first Preview match again",
@@ -6993,7 +7410,7 @@ async function checkPreviewSearch(): Promise<void> {
     "Preview's Enter and Shift+Enter move between matches and scroll the current one into view, also sideways in code",
   );
 
-  pressKey(preview, "Escape");
+  await pressKey(preview, "Escape");
   await until(
     () =>
       evalFrame<boolean>(
@@ -7014,7 +7431,7 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
   );
   await evalFrame(mixed, `document.querySelector(".edit-scroll").scrollTo(0, 0)`);
   await placeCaret(mixed, mixedBlock("Search sample", "h1"));
-  pressKey(mixed, "f", [MOD]);
+  await pressKey(mixed, "f", [MOD]);
   await until(() => evalFrame<boolean>(mixed, findInputFocused("Find")), "the Mixed find input");
   await typeIn(mixed, "needle");
   const visible = currentMatchVisible(MIXED_CURRENT_MATCH, ".edit-scroll");
@@ -7040,7 +7457,7 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
     ),
     true,
   );
-  pressKey(mixed, "Enter");
+  await pressKey(mixed, "Enter");
   await until(
     () =>
       evalFrame<boolean>(
@@ -7052,7 +7469,7 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
     undefined,
     findDiagnostics(mixed, MIXED_CURRENT_MATCH),
   );
-  pressKey(mixed, "Enter");
+  await pressKey(mixed, "Enter");
   await until(
     () =>
       evalFrame<boolean>(
@@ -7064,7 +7481,7 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
     undefined,
     findDiagnostics(mixed, MIXED_CURRENT_MATCH),
   );
-  pressKey(mixed, "Enter");
+  await pressKey(mixed, "Enter");
   await until(
     () => evalFrame<boolean>(mixed, `${FIND_COUNT} === "4 of 4" && ${visible}`),
     "the last Mixed match",
@@ -7098,14 +7515,14 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
   }
   pass("below 960px the find bar shows in full at the top right of the page");
 
-  if (process.platform === "darwin") pressKey(mixed, "f", ["meta", "alt"]);
-  else pressKey(mixed, "h", ["control"]);
+  if (process.platform === "darwin") await pressKey(mixed, "f", ["meta", "alt"]);
+  else await pressKey(mixed, "h", ["control"]);
   await until(
     () => evalFrame<boolean>(mixed, findInputFocused("Replace")),
     "the Mixed replace input",
   );
   await typeIn(mixed, "pin");
-  pressKey(mixed, "Enter");
+  await pressKey(mixed, "Enter");
   await until(
     () =>
       evalFrame<boolean>(
@@ -7114,15 +7531,15 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
       ),
     "the last match replaced",
   );
-  pressKey(mixed, "Enter", [MOD]);
+  await pressKey(mixed, "Enter", [MOD]);
   await until(() => evalFrame<boolean>(mixed, `${FIND_COUNT} === "No results"`), "Replace All");
   await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved replacements");
-  saveIn(mixed);
+  await saveIn(mixed);
   await untilHost(`!${unsavedIn(MIXED_VIEWER)}`, "the saved replacements");
   await untilFileText(path, original.replaceAll("needle", "pin"), "the replacements on disk");
   pass("Mixed replaces one match and then all of them, and saves only the replaced text");
 
-  pressKey(mixed, "Escape");
+  await pressKey(mixed, "Escape");
   await until(
     () =>
       evalFrame<boolean>(
@@ -7131,7 +7548,7 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
       ),
     "the closed Mixed find bar with the editor focused",
   );
-  pressKey(mixed, "z", [MOD]);
+  await pressKey(mixed, "z", [MOD]);
   await until(
     () =>
       evalFrame<boolean>(
@@ -7140,7 +7557,7 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
       ),
     "Replace All undone in one step",
   );
-  saveIn(mixed);
+  await saveIn(mixed);
   await untilFileText(
     path,
     original.replace("The last needle", "The last pin"),
@@ -9163,10 +9580,10 @@ async function excalidrawThemes(): Promise<void> {
   );
   const editor = await untilViewerFrame(EXTENSION_IDS.excalidraw, "editor");
   await until(async () => (await evalFrame<number>(editor, DRAWN_PIXELS)) > 0, "the diagram");
-  pressKey(editor, "r");
-  const { width, height } = editor.view.getBounds();
+  await pressKey(editor, "r");
+  const { width, height } = await editor.bounds();
   const start = { x: Math.round(width * 0.6), y: Math.round(height * 0.6) };
-  drag(editor.view.webContents, start, { x: start.x + 90, y: start.y + 60 });
+  await dragFrame(editor, start, { x: start.x + 90, y: start.y + 60 });
   await untilHost(UNSAVED_MARKER, "the unsaved marker");
   const drawn = await evalFrame<number>(editor, DRAWN_PIXELS);
   // 悬停一个工具按钮，打开主菜单。Hover a tool button and open the main menu.
@@ -9174,7 +9591,7 @@ async function excalidrawThemes(): Promise<void> {
     editor,
     `(() => { const rect = document.querySelector('[data-testid="toolbar-ellipse"]').closest("label").getBoundingClientRect(); return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }; })()`,
   );
-  editor.view.webContents.sendInputEvent({ type: "mouseMove", ...toolPoint });
+  await editor.mouse({ type: "mouseMove", ...toolPoint });
   await evalFrame(
     editor,
     `document.querySelector('[data-testid="main-menu-trigger"]').click(); true`,
@@ -9265,8 +9682,8 @@ async function excalidrawThemes(): Promise<void> {
     }, `${themeId} in the Excalidraw dialog`);
     await check(`${themeId} light with the help dialog open`);
   }
-  pressKey(editor, "Escape");
-  pressKey(editor, "s", [MOD]);
+  await pressKey(editor, "Escape");
+  await pressKey(editor, "s", [MOD]);
   await untilHost(`!${UNSAVED_MARKER}`, "the saved diagram");
   pass(
     "in both modes Default, Soft and the test theme recolor Excalidraw's toolbar, menu, properties panel, tools, Save button and dialogs through the host variables, while the frame, canvas and unsaved changes stay",
@@ -9416,9 +9833,8 @@ async function imageViewer(): Promise<void> {
     y: Math.round(visibleTop + (visibleBottom - visibleTop) / 3),
   };
   const under = imagePointAt(beforeWheel, point);
-  const contents = viewer.view.webContents;
-  contents.sendInputEvent({ type: "mouseMove", ...point });
-  contents.sendInputEvent({
+  await viewer.mouse({ type: "mouseMove", ...point });
+  await viewer.mouse({
     type: "mouseWheel",
     ...point,
     deltaX: 0,
@@ -9436,7 +9852,7 @@ async function imageViewer(): Promise<void> {
 
   // 4：拖动按位移滚动显示区。Dragging scrolls the display area by the pointer movement.
   const beforeDrag = wheeled.stage!;
-  drag(viewer.view.webContents, point, { x: point.x - 60, y: point.y - 40 });
+  await dragFrame(viewer, point, { x: point.x - 60, y: point.y - 40 });
   const dragged = await untilState(
     (current) => !current.dragging && current.stage!.scrollTop !== beforeDrag.scrollTop,
     "the drag to scroll",
@@ -9844,7 +10260,11 @@ async function mixedEncodingInfo(): Promise<void> {
     "edit.md saved from More",
   );
   await untilHost(`!${unsavedIn(MIXED_VIEWER)}`, "the unsaved marker to clear");
-  pressKey(mixed, "z", [MOD]);
+  await until(
+    () => evalFrame<boolean>(mixed, `document.hasFocus() && document.activeElement === ${EDITOR}`),
+    "the More menu to return focus to Mixed after saving",
+  );
+  await pressKey(mixed, "z", [MOD]);
   await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved marker after undoing");
   await chooseFileHeaderEntry("Save");
   await untilFileText(path, original, "edit.md restored");
@@ -9890,7 +10310,7 @@ async function mixedInteractions(): Promise<void> {
   const recordWindow = (_event: Electron.Event, window: BrowserWindow) => {
     openedWindows.push(window.id);
   };
-  const mixedUrl = mixed.view.webContents.getURL();
+  const mixedUrl = mixed.page.url;
   const link = (text: string) =>
     `[...document.querySelectorAll(".ProseMirror a")].find((element) => element.textContent === ${JSON.stringify(text)})`;
   app.on("browser-window-created", recordWindow);
@@ -9907,7 +10327,7 @@ async function mixedInteractions(): Promise<void> {
     await untilHost(shownFileIs("readme.md"), "readme.md opened from the Mixed link");
     assert.equal(BrowserWindow.getAllWindows().length, windows);
     assert.deepEqual(openedWindows, [confirmationId]);
-    assert.equal(mixed.view.webContents.getURL(), mixedUrl);
+    assert.equal(mixed.page.url, mixedUrl);
   } finally {
     app.off("browser-window-created", recordWindow);
   }
@@ -9981,7 +10401,7 @@ async function mixedInteractions(): Promise<void> {
   // The `/` menu's Image: text typed before the place while the address input is open still leaves the image in the
   // paragraph where `/` was typed.
   await placeCaret(mixed, mixedBlock("Source line.", "p"));
-  pressKey(mixed, "Enter");
+  await pressKey(mixed, "Enter");
   const lastBlock = `${EDITOR}.lastElementChild`;
   await until(
     () =>
@@ -10013,7 +10433,7 @@ async function mixedInteractions(): Promise<void> {
   );
   await evalFrame(mixed, `${addressInput}.focus(); true`);
   await typeIn(mixed, "https://example.com/later.png");
-  pressKey(mixed, "Enter");
+  await pressKey(mixed, "Enter");
   const laterImage = `document.querySelector('.ProseMirror .edit-image .image-placeholder[title="https://example.com/later.png"]')`;
   await until(
     () => evalFrame<boolean>(mixed, `!${addressInput} && Boolean(${laterImage})`),
@@ -10327,9 +10747,9 @@ async function sourceEditing(): Promise<void> {
  */
 async function conflictsAndRefresh(): Promise<void> {
   const appPath = projectPath("src/app.ts");
-  await openFileInTree("src/app.ts");
-  await sourceShowing(sourceIncludes("function add(a: number"), "app.ts in Source");
   const saved = await readFile(appPath, "utf8");
+  await openFileInTree("src/app.ts");
+  await sourceShowing(`(${SOURCE_TEXT}) === ${JSON.stringify(saved)}`, "app.ts in Source");
 
   // 1-3：磁盘被修改后保存显示冲突对话框，Cancel 保留修改。Saving after the disk changed shows the conflict dialog;
   // Cancel keeps the changes.
@@ -10476,7 +10896,7 @@ async function todoEditorFixture(): Promise<void> {
   await evalFrame(todo, focusEnd);
   await typeIn(todo, "- ship it\n");
   await untilHost(unsavedIn(TODO_VIEWER), "the unsaved marker in todo-editor");
-  saveIn(todo);
+  await saveIn(todo);
   await untilHost(`!${unsavedIn(TODO_VIEWER)}`, "the unsaved marker to clear");
   await untilFileText(listPath, "- buy milk\n- write tests\n- ship it\n", "the saved list.todo");
   pass("typing in todo-editor shows the unsaved marker, and Cmd/Ctrl+S saves the file");
@@ -10487,7 +10907,7 @@ async function todoEditorFixture(): Promise<void> {
   await evalFrame(todo, focusEnd);
   await typeIn(todo, "- more\n");
   await untilHost(unsavedIn(TODO_VIEWER), "the unsaved marker in todo-editor");
-  saveIn(todo);
+  await saveIn(todo);
   await expectConflictDialog("Todo Editor", "list.todo", todo);
   await answerConfirmation("Reload");
   await until(
@@ -10524,68 +10944,23 @@ async function todoEditorFixture(): Promise<void> {
 
 /* ---------- 性能测试 Performance ---------- */
 
-// 在每个新文档中最先执行：收到 view.onLoad 时记录时间，之后每一帧检查查看器是否可以输入，可以输入时强制完成布局并记录耗时。
-// Runs first in every new document: records the time when view.onLoad arrives, then checks every frame whether the
-// viewer accepts input, and once it does forces layout and records the duration.
-function openProbe(ready: string): string {
-  return `(() => {
-    const addEventListener = MessagePort.prototype.addEventListener;
-    MessagePort.prototype.addEventListener = function (type, listener, options) {
-      if (type === "message" && !this.__agwOpenProbe) {
-        this.__agwOpenProbe = true;
-        addEventListener.call(this, "message", (event) => {
-          const data = event.data;
-          if (data?.kind !== "request" || data.method !== "view.onLoad" || window.__agwOpenStart !== undefined) return;
-          window.__agwOpenStart = performance.now();
-          const poll = () => {
-            if (!(${ready})) {
-              requestAnimationFrame(poll);
-              return;
-            }
-            document.body.getBoundingClientRect();
-            window.__agwOpenTime = performance.now() - window.__agwOpenStart;
-          };
-          requestAnimationFrame(poll);
-        });
-      }
-      return addEventListener.call(this, type, listener, options);
+/** 测量宿主重载后，新文档从导航到可以输入的耗时。Measures time from navigation to readiness after a host reload. */
+async function measureOpen(frame: FrameHandle, ready: string) {
+  await chooseFileHeaderEntry("Reload view");
+  await until(() => !runtime().registry.get(frame.frameId), "the previous viewer to close");
+  const current = await untilViewerFrame(EXTENSION_IDS.markdown, "markdown");
+  const time = await evalFrame<number>(
+    current,
+    `new Promise((resolve) => {
+    const poll = () => {
+      if (!(${ready})) return requestAnimationFrame(poll);
+      document.body.getBoundingClientRect();
+      resolve(performance.now());
     };
-  })();`;
-}
-
-/**
- * 重新加载查看器页面，测量从 `onLoad` 到可以输入的时间（毫秒）。
- * Reloads the viewer page and measures the milliseconds from `onLoad` until it accepts input.
- */
-async function measureOpen(frame: FrameHandle, ready: string): Promise<number> {
-  const debuggerApi = frame.view.webContents.debugger;
-  debuggerApi.attach("1.3");
-  try {
-    await debuggerApi.sendCommand("Page.enable");
-    const { identifier } = (await debuggerApi.sendCommand("Page.addScriptToEvaluateOnNewDocument", {
-      source: openProbe(ready),
-    })) as { identifier: string };
-    const previousPage = runtime().registry.get(frame.frameId)!.pageId;
-    void evalFrame(frame, "location.reload()").catch(() => undefined);
-    const time = await until(
-      async () => {
-        const page = runtime().registry.get(frame.frameId)?.pageId;
-        if (!page || page === previousPage) return null;
-        return evalFrame<number | null>(frame, "window.__agwOpenTime ?? null");
-      },
-      "the reloaded viewer to accept input",
-      120_000,
-      async () =>
-        `page ${runtime().registry.get(frame.frameId)?.pageId} (before ${previousPage}); ${await evalFrame<string>(
-          frame,
-          `JSON.stringify({ start: window.__agwOpenStart ?? null, time: window.__agwOpenTime ?? null, hidden: document.querySelector(".edit-scroll")?.hidden ?? null, blocks: document.querySelector(".ProseMirror")?.childElementCount ?? null, url: location.href })`,
-        )}`,
-    );
-    await debuggerApi.sendCommand("Page.removeScriptToEvaluateOnNewDocument", { identifier });
-    return time;
-  } finally {
-    debuggerApi.detach();
-  }
+    poll();
+  })`,
+  );
+  return { current, time };
 }
 
 /**
@@ -10635,7 +11010,7 @@ async function measureKeystroke(frame: FrameHandle, element: string): Promise<nu
       return true;
     })()`,
   );
-  pressKey(frame, "q");
+  await pressKey(frame, "q");
   const result = await evalFrame<number | object>(frame, "window.__agwKeystroke");
   if (typeof result !== "number")
     throw new Error(`The keystroke was not shown: ${JSON.stringify(result)}`);
@@ -10690,7 +11065,7 @@ async function measureSave(
       return true;
     })()`,
   );
-  saveIn(frame);
+  await saveIn(frame);
   const end = await evalHost<number | null>("window.__agwSaved");
   const result = await evalFrame<{ start: number | null; longestTask: number }>(
     frame,
@@ -10713,7 +11088,7 @@ async function measureSave(
         toasts: [...document.querySelectorAll('[data-sonner-toast]')].map((toast) => toast.textContent),
       };
     })()`);
-    const url = frame.view.webContents.getURL();
+    const url = frame.page.url;
     const errors = consoleMessages
       .filter((entry) => entry.url === url && entry.level === "error")
       .slice(-5);
@@ -10770,9 +11145,13 @@ async function performancePhase(): Promise<void> {
   for (const input of inputs.markdown) {
     await openFileInTree(input.path);
     await untilHost(selectedViewerIs(MIXED_VIEWER), `the Mixed tab for ${input.path}`);
-    const mixed = await mixedShowing("true", input.path);
+    let mixed = await mixedShowing("true", input.path);
     const opens: number[] = [];
-    for (let run = 0; run < 3; run += 1) opens.push(await measureOpen(mixed, MIXED_READY));
+    for (let run = 0; run < 3; run += 1) {
+      const measured = await measureOpen(mixed, MIXED_READY);
+      mixed = measured.current;
+      opens.push(measured.time);
+    }
     // 文档中间的 paragraph；表格组中 paragraph 都在单元格内。The paragraph in the middle of the document; in the tables
     // composition every paragraph is inside a cell.
     const paragraphs = input.kind === "tables" ? ".ProseMirror td" : ".ProseMirror > p";
@@ -11065,7 +11444,12 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
     `${EXTENSION_IDS.bareRepository}:repositories`,
   );
   const sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
-  await clickInFrame(sidebar, `document.querySelector('button[data-branch="tab-fixture"]')`);
+  const fixtureBranch = `document.querySelector('button[data-branch="tab-fixture"]')`;
+  await clickInFrame(sidebar, fixtureBranch);
+  await until(
+    () => evalFrame<boolean>(sidebar, `${fixtureBranch}?.getAttribute("aria-current") === "true"`),
+    "the fixture branch to be selected",
+  );
   await clickInFrame(
     sidebar,
     `[...document.querySelectorAll('[role="tab"]')].find((tab) => (tab.getAttribute('aria-label') ?? tab.textContent.trim()) === "Files")`,
@@ -11103,7 +11487,7 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   assert.notEqual(alphaTab, betaTab);
   assert.notEqual(alphaFrame.frameId, betaFrame.frameId);
   await until(
-    () => !runtime().views.get(alphaFrame.frameId),
+    () => !runtime().registry.get(alphaFrame.frameId),
     "the hidden repository file view to unload",
   );
   await activateWorkspaceTab(alphaTab, repositoryView);
@@ -11127,8 +11511,8 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   const retained = await untilViewerFrame(EXTENSION_IDS.markdown, "markdown");
   assert.equal(retained.frameId, thirdFrame.frameId);
   await until(
-    () =>
-      retained.view.getVisible() &&
+    async () =>
+      (await retained.visible()) &&
       evalFrame<boolean>(
         retained,
         `document.visibilityState === "visible" && Boolean(${editedParagraph})`,
@@ -11148,7 +11532,7 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
       ),
     "the restored Markdown editor to be the active element",
   );
-  pressKey(retained, "w", [MOD]);
+  await pressKey(retained, "w", [MOD]);
   await expectConfirmation(
     "discard-unsaved",
     ["tabs-gamma.md"],
@@ -11528,7 +11912,11 @@ async function hostReloads(): Promise<void> {
       "the pending request",
     );
     const neverClosed = before.neverClosed;
-    const oldViews = frames().map((frame) => frame.view);
+    const previousFrames = frames();
+    const oldViews = previousFrames.filter((frame) => !frame.embedded).map((frame) => frame.view);
+    const oldIframes = previousFrames
+      .filter((frame) => frame.embedded)
+      .map((frame) => frame.frameId);
     const oldContents = oldViews.map((view) => view.webContents);
     const proxyPorts = runtime().egressProxyPorts();
     assert.ok(proxyPorts.length > 0, "there are extension proxies to close");
@@ -11537,6 +11925,10 @@ async function hostReloads(): Promise<void> {
     await until(
       () => oldContents.every((contents) => contents.isDestroyed()),
       "old extension WebContents to be destroyed",
+    );
+    await until(
+      () => oldIframes.every((frameId) => !runtime().registry.get(frameId)),
+      "old iframe registrations to be released",
     );
     const children = hooks.mainWindow()!.contentView.children;
     assert.ok(
@@ -11625,7 +12017,7 @@ async function safeMode(): Promise<void> {
     60_000,
   );
   await delay(1000);
-  assert.equal(runtime().views.list().length, 0);
+  assert.equal(runtime().registry.all().length, 0);
   assert.equal(runtime().egressProxyPorts().length, 0);
   await goToExtensions();
   await untilHost(
@@ -11772,10 +12164,11 @@ async function restartPhase(): Promise<void> {
   await clickHost("#extension-delete-data");
   await clickText("Uninstall", OPEN_DIALOG);
   await until(
-    () => !existsSync(join(config.userData, "extensions", "packages", EXTENSION_IDS.sample)),
-    "the install directory to be removed",
+    () =>
+      !existsSync(join(config.userData, "extensions", "packages", EXTENSION_IDS.sample)) &&
+      !existsSync(storage(EXTENSION_IDS.sample)),
+    "the install and data directories to be removed",
   );
-  assert.equal(existsSync(storage(EXTENSION_IDS.sample)), false);
   pass("disabling removes entries and frames, and uninstalling with data removes both directories");
 
   await enable(EXTENSION_IDS.bareRepository, "Git");
@@ -11841,6 +12234,7 @@ async function serverExtensionLifecycle(): Promise<void> {
   );
   await clickHost(ribbonEntry);
   const firstFrame = await untilFrame(id, "mainView");
+  assert.equal(firstFrame.embedded, config.phase === "server-extension");
   assert.equal(await api<string>(firstFrame, "return api.manifest.version;"), versionV1);
   assert.deepEqual(
     await api(
@@ -11976,6 +12370,10 @@ async function serverExtensionContextSwitchRace(): Promise<void> {
     "the updated Server catalog request to reach the proxy",
     60_000,
   );
+  const pausePid =
+    process.platform === "win32"
+      ? null
+      : await until(extensionHostPid, "the Extension Host that caches Server packages");
   await setServerCatalogDelay(false);
   const stagingEntry = await until(
     async () =>
@@ -11984,11 +12382,17 @@ async function serverExtensionContextSwitchRace(): Promise<void> {
     60_000,
   );
 
-  await switchServerProfile("Local", "readme.md");
-  assert.ok(
-    (await serverPackageStagingEntries()).includes(stagingEntry),
-    "the Server catalog application should still be in flight after the profile switch",
-  );
+  // 暂停实际写入缓存的进程，直到配置切换完成。Pause the process writing the real cache until the profile switch completes.
+  if (pausePid !== null) process.kill(pausePid, "SIGSTOP");
+  try {
+    await switchServerProfile("Local", "readme.md");
+    assert.ok(
+      (await serverPackageStagingEntries()).includes(stagingEntry),
+      "the Server catalog application should still be in flight after the profile switch",
+    );
+  } finally {
+    if (pausePid !== null) process.kill(pausePid, "SIGCONT");
+  }
   const staleRelease = await until(
     async () => {
       const pendingStages = await serverPackageStagingEntries();
@@ -12015,18 +12419,12 @@ async function serverExtensionContextSwitchRace(): Promise<void> {
     `!document.querySelector(${JSON.stringify(`.agw-ribbon [data-entry-id="${dirtyFrameRegistration.instanceId}:open"]`)})`,
     "the unavailable Server ribbon contribution to be withdrawn",
   );
-  const contextError = (error: unknown) =>
-    ["ERR_CONNECTION_CHANGED", "ERR_EXTENSION_DISABLED"].includes(
-      (error as { code?: string }).code ?? "",
-    );
-  await assert.rejects(
-    api(dirtyFrame, 'return await api.chat.composer.insertText("new Server");'),
+  const contextError = /^ERR_(?:CONNECTION_CHANGED|EXTENSION_DISABLED)$/u;
+  assert.match(
+    await errorCode(dirtyFrame, 'await api.chat.composer.insertText("new Server")'),
     contextError,
   );
-  await assert.rejects(
-    api(dirtyFrame, "return await window.floatingChatHandle.open();"),
-    contextError,
-  );
+  assert.match(await errorCode(dirtyFrame, "await window.floatingChatHandle.open()"), contextError);
   await api(dirtyFrame, "await api.workspace.setUnsavedChanges(false); return true;");
   await goToChat();
   await until(
@@ -12185,6 +12583,7 @@ async function serverExtensionRestart(): Promise<void> {
   );
   await clickHost(ribbonEntry);
   const frame = await untilFrame(id, "mainView");
+  assert.equal(frame.embedded, config.phase === "server-restart");
   assert.equal(await api<string>(frame, "return api.manifest.version;"), versionV2);
   assert.deepEqual(
     await api(
@@ -12297,7 +12696,7 @@ async function run(): Promise<void> {
   await boot();
   if (config.phase === "isolation") {
     await bundledDefaults();
-    await sidebarFocusAndSnapshotSize();
+    await sidebarFocusAndLayout();
     await enableSample();
     await utilityRecovery();
     await busyExtension();
@@ -12312,6 +12711,20 @@ async function run(): Promise<void> {
     await bareRepositoryWorkflow();
     return;
   }
+  if (config.phase === "iframe-editors") {
+    await bundledDefaults();
+    await imageViewer();
+    await excalidrawEditor();
+    await textEditorPreview();
+    await textEditorMarkdown();
+    await mixedEncodingInfo();
+    await mixedInteractions();
+    await markdownOutline();
+    await markdownSearch();
+    await markdownOutlineResize();
+    await conflictsAndRefresh();
+    return;
+  }
   if (config.phase === "server-extension") {
     await serverExtensionLifecycle();
     await serverExtensionContextSwitchRace();
@@ -12323,11 +12736,11 @@ async function run(): Promise<void> {
   }
   if (config.phase === "frame-visibility") {
     await bundledDefaults();
-    await sidebarFocusAndSnapshotSize();
+    await sidebarFocusAndLayout();
     await enableSample();
     await processIsolation();
     await viewsAndLayout();
-    return;
+    await unresponsiveIframe();
     await bareRepositoryWorkflow();
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const settings = await openTextEditorSettings();
@@ -12423,10 +12836,10 @@ async function run(): Promise<void> {
   await serverExtensionLifecycle();
 }
 
-void run().then(
-  () => app.exit(0),
-  (error: unknown) => {
+void run()
+  .then(() => writeFile(join(__dirname, `${config.phase}.complete`), ""))
+  .then(() => app.exit(0))
+  .catch((error: unknown) => {
     console.error(error);
     app.exit(1);
-  },
-);
+  });

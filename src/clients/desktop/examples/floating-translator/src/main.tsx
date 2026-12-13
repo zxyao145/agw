@@ -170,14 +170,7 @@ function Translator({ api, floatingPopup }: { api: ExtensionApi; floatingPopup: 
         </Button>
       </header>
 
-      <form
-        id="translation-form"
-        className="grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1.2fr)] px-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void runTranslation();
-        }}
-      >
+      <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1.2fr)] px-4">
         <section className="min-h-0 border-b border-border py-3">
           <Label className="sr-only" htmlFor="translation-source">
             原文
@@ -221,7 +214,7 @@ function Translator({ api, floatingPopup }: { api: ExtensionApi; floatingPopup: 
             </p>
           )}
         </section>
-      </form>
+      </div>
 
       <footer className="flex min-w-0 items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2">
         <Button size="sm" variant="ghost" disabled={!result} onClick={() => void copyResult()}>
@@ -241,11 +234,11 @@ function Translator({ api, floatingPopup }: { api: ExtensionApi; floatingPopup: 
           {Array.from(source).length.toLocaleString("zh-CN")} 字符
         </span>
         <Button
-          form="translation-form"
-          type="submit"
+          type="button"
           size="sm"
           className="shrink-0"
           disabled={!canTranslate}
+          onClick={() => void runTranslation()}
         >
           翻译
         </Button>

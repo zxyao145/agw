@@ -24,8 +24,7 @@ const sdkEntry = resolve(
   "sdk",
   "index.ts",
 );
-// 当前只有 Extension API 版本 1。Only Extension API version 1 exists today.
-const manifestVersion = 1;
+const desktopApiVersions = [1, 2];
 
 export const extensionSdkDirectory = join(desktopDirectory, "resources", "extension-sdk");
 
@@ -62,29 +61,12 @@ export async function writeThemeDefaults(outputDirectory) {
 }
 
 export async function buildExtensionSdk() {
-  const outputDirectory = join(extensionSdkDirectory, `v${manifestVersion}`);
-  await rm(outputDirectory, { recursive: true, force: true });
-  await mkdir(outputDirectory, { recursive: true });
-
-  await build({
-    entryPoints: [sdkEntry],
-    outfile: join(outputDirectory, "sdk.js"),
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    target: "es2022",
-    logLevel: "warning",
-  });
-
   // SDK 的 tsconfig 把 `@agw/execution-types` 映射到源码，这些类型因此作为本地文件打包进 sdk.d.ts。
   // The SDK tsconfig maps `@agw/execution-types` to its sources, so those types are bundled into sdk.d.ts as local files.
   const [declarations] = generateDtsBundle(
     [{ filePath: sdkEntry, output: { noBanner: true, exportReferencedTypes: true } }],
     { preferredConfigPath: join(desktopDirectory, "scripts", "extension-sdk-dts.tsconfig.json") },
   );
-  await writeFile(join(outputDirectory, "sdk.d.ts"), declarations, "utf8");
-  await copyTypographyStylesheet(outputDirectory);
-  await writeThemeDefaults(outputDirectory);
 
   const schemaModule = join(
     desktopDirectory,
@@ -104,11 +86,26 @@ export async function buildExtensionSdk() {
   const { extensionManifestJsonSchema } = await import(
     `${pathToFileURL(schemaModule).href}?t=${Date.now()}`
   );
-  await writeFile(
-    join(outputDirectory, "manifest.schema.json"),
-    `${JSON.stringify(extensionManifestJsonSchema(), null, 2)}\n`,
-    "utf8",
-  );
+  const schema = `${JSON.stringify(extensionManifestJsonSchema(), null, 2)}\n`;
+  for (const apiVersion of desktopApiVersions) {
+    const outputDirectory = join(extensionSdkDirectory, `v${apiVersion}`);
+    await rm(outputDirectory, { recursive: true, force: true });
+    await mkdir(outputDirectory, { recursive: true });
+    await build({
+      entryPoints: [sdkEntry],
+      outfile: join(outputDirectory, "sdk.js"),
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      target: "es2022",
+      logLevel: "warning",
+      define: { __AGW_DESKTOP_API_VERSION__: String(apiVersion) },
+    });
+    await writeFile(join(outputDirectory, "sdk.d.ts"), declarations, "utf8");
+    await writeFile(join(outputDirectory, "manifest.schema.json"), schema, "utf8");
+    await copyTypographyStylesheet(outputDirectory);
+    await writeThemeDefaults(outputDirectory);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

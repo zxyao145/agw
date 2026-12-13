@@ -1,29 +1,22 @@
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { desktopPackageManifest } from "@agw/extension-sdk/desktop-package";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
 const require = createRequire(import.meta.url);
-const manifestPath = fileURLToPath(new URL("./manifest.json", import.meta.url));
 // Excalidraw 的 JS 按 `<EXCALIDRAW_ASSET_PATH>/fonts/<字体>/<文件>` 加载字体，这些路径不经过打包器。
 // Excalidraw's JS loads fonts from `<EXCALIDRAW_ASSET_PATH>/fonts/<family>/<file>`, paths the bundler does not see.
 const fontsDirectory = join(dirname(require.resolve("@excalidraw/excalidraw")), "fonts");
 
 /**
- * 把 manifest.json 与 Excalidraw 字体（`fonts/`）放进产物，`dist/` 是完整的 extension 包。
- * Emits manifest.json and the Excalidraw fonts (`fonts/`), so `dist/` is a complete extension package.
+ * 把 Excalidraw 字体（`fonts/`）放进产物。Emits the Excalidraw fonts (`fonts/`).
  */
-function extensionPackage(): Plugin {
+function excalidrawFonts(): Plugin {
   return {
-    name: "agw-extension-package",
+    name: "agw-excalidraw-fonts",
     async generateBundle() {
-      this.emitFile({
-        type: "asset",
-        fileName: "manifest.json",
-        source: await readFile(manifestPath),
-      });
       const entries = await readdir(fontsDirectory, { recursive: true, withFileTypes: true });
       for (const entry of entries.filter((item) => item.isFile())) {
         const path = join(entry.parentPath, entry.name);
@@ -39,7 +32,11 @@ function extensionPackage(): Plugin {
 
 export default defineConfig({
   base: "./",
-  plugins: [react(), extensionPackage()],
+  plugins: [
+    react(),
+    excalidrawFonts(),
+    desktopPackageManifest(new URL("./manifest.json", import.meta.url)),
+  ],
   build: {
     outDir: "dist",
     emptyOutDir: true,

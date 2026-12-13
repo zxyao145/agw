@@ -14,6 +14,7 @@ export type RegisteredFrame = {
   kind: ExtensionFrameKind;
   viewId: string | null;
   webContentsId: number;
+  frameTreeNodeId?: number;
   /** 当前页面；页面被替换后、新页面握手前为 null。The current page; null between replacement and the new page's handshake. */
   pageId: string | null;
   /** 当前页面对应的文档序号。The document index of the current page. */
@@ -39,6 +40,7 @@ export class ExtensionFrameRegistry {
   private host: string | null = null;
   private readonly frames = new Map<string, RegisteredFrame>();
   private readonly byWebContents = new Map<number, string>();
+  private readonly embedded = new Set<string>();
 
   public constructor(private readonly createPageId: () => string = randomUUID) {}
 
@@ -82,6 +84,7 @@ export class ExtensionFrameRegistry {
       | "viewId"
       | "webContentsId"
     >,
+    embedded = false,
   ): RegisteredFrame {
     if (this.frames.has(frame.frameId)) throw new Error(`Frame ${frame.frameId} already exists.`);
     const registered: RegisteredFrame = {
@@ -93,7 +96,8 @@ export class ExtensionFrameRegistry {
       hellos: 0,
     };
     this.frames.set(frame.frameId, registered);
-    this.byWebContents.set(frame.webContentsId, frame.frameId);
+    if (embedded) this.embedded.add(frame.frameId);
+    else this.byWebContents.set(frame.webContentsId, frame.frameId);
     return registered;
   }
 
@@ -101,7 +105,7 @@ export class ExtensionFrameRegistry {
     const frame = this.frames.get(frameId);
     if (!frame) return undefined;
     this.frames.delete(frameId);
-    this.byWebContents.delete(frame.webContentsId);
+    if (!this.embedded.delete(frameId)) this.byWebContents.delete(frame.webContentsId);
     return frame;
   }
 
@@ -112,6 +116,40 @@ export class ExtensionFrameRegistry {
   public findByWebContents(webContentsId: number): RegisteredFrame | undefined {
     const frameId = this.byWebContents.get(webContentsId);
     return frameId === undefined ? undefined : this.frames.get(frameId);
+  }
+
+  public bindEmbedded(frameId: string, frameTreeNodeId: number): boolean {
+    const frame = this.frames.get(frameId);
+    if (
+      !frame ||
+      !this.embedded.has(frameId) ||
+      frame.frameTreeNodeId !== undefined ||
+      this.findEmbedded(frame.webContentsId, frameTreeNodeId)
+    )
+      return false;
+    frame.frameTreeNodeId = frameTreeNodeId;
+    return true;
+  }
+
+  public findEmbedded(webContentsId: number, frameTreeNodeId: number): RegisteredFrame | undefined {
+    for (const frameId of this.embedded) {
+      const frame = this.frames.get(frameId);
+      if (frame?.webContentsId === webContentsId && frame.frameTreeNodeId === frameTreeNodeId)
+        return frame;
+    }
+    return undefined;
+  }
+
+  public commitEmbedded(frameId: string): string | null {
+    const frame = this.frames.get(frameId);
+    if (
+      !frame ||
+      !this.embedded.has(frameId) ||
+      frame.frameTreeNodeId === undefined ||
+      frame.pageId !== null
+    )
+      return null;
+    return (frame.pageId = this.createPageId());
   }
 
   public framesOf(instanceId: string): RegisteredFrame[] {

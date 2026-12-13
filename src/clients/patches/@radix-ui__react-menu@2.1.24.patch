@@ -1,0 +1,38 @@
+diff --git a/dist/index.js b/dist/index.js
+index b3f6113cdcdb157f778848ad88bc816ac5bacbf1..f462efe169ae4025103e0ba6642e823100f368ce 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -278,11 +278,12 @@ var MenuContentImpl = /* @__PURE__ */ React.forwardRef(
+       const values = items.map((item) => item.textValue);
+       const nextMatch = getNextMatch(values, search, currentMatch);
+       const newItem = items.find((item) => item.textValue === nextMatch)?.ref.current;
+-      (/* @__PURE__ */ __name((function updateSearch(value) {
++      function updateSearch(value) {
+         searchRef.current = value;
+         window.clearTimeout(timerRef.current);
+         if (value !== "") timerRef.current = window.setTimeout(() => updateSearch(""), 1e3);
+-      }), "updateSearch"))(search);
++      }
++      updateSearch(search);
+       if (newItem) {
+         setTimeout(() => newItem.focus());
+       }
+diff --git a/dist/index.mjs b/dist/index.mjs
+index cd4303a0124fd5593f3dbd392d1803e994ce2bfb..4d7accf24276890eb7fd418916619e565c9e1834 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -212,11 +212,12 @@ var MenuContentImpl = /* @__PURE__ */ React.forwardRef(
+       const values = items.map((item) => item.textValue);
+       const nextMatch = getNextMatch(values, search, currentMatch);
+       const newItem = items.find((item) => item.textValue === nextMatch)?.ref.current;
+-      (/* @__PURE__ */ __name((function updateSearch(value) {
++      function updateSearch(value) {
+         searchRef.current = value;
+         window.clearTimeout(timerRef.current);
+         if (value !== "") timerRef.current = window.setTimeout(() => updateSearch(""), 1e3);
+-      }), "updateSearch"))(search);
++      }
++      updateSearch(search);
+       if (newItem) {
+         setTimeout(() => newItem.focus());
+       }

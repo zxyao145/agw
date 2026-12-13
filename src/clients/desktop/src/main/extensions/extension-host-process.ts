@@ -39,6 +39,7 @@ type RunningHost = {
 export class ExtensionHostProcess {
   private host: RunningHost | null = null;
   private stopping = false;
+  private sleeping = false;
 
   public constructor(
     private readonly previewRoot: string,
@@ -65,6 +66,12 @@ export class ExtensionHostProcess {
 
   public emit(name: string, data: unknown): void {
     this.host?.native?.emit(name, data);
+  }
+
+  public setSleeping(sleeping: boolean): void {
+    this.sleeping = sleeping;
+    if (!sleeping && this.host) this.host.lastPong = performance.now();
+    this.emit("setSleeping", sleeping);
   }
 
   public async request<T>(method: string, args: unknown, signal?: AbortSignal): Promise<T> {
@@ -171,6 +178,7 @@ export class ExtensionHostProcess {
   }
 
   private ping(host: RunningHost): void {
+    if (this.sleeping) return;
     if (performance.now() - host.lastPong >= EXTENSION_HEARTBEAT_TIMEOUT_MS) {
       host.child.kill();
     } else if (host.native) {

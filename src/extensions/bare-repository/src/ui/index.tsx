@@ -244,18 +244,17 @@ export function Dialog({
     onOpenChange(nextOpen);
   }
 
-  function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function submit() {
     if (!busy && !submitDisabledReason) onSubmit?.();
   }
 
   const disabledReason = busy ? busyLabel : submitDisabledReason;
   const submitButton = submitLabel && (
     <Button
-      type="submit"
       variant="primary"
       disabled={Boolean(disabledReason)}
       aria-description={disabledReason}
+      onClick={submit}
     >
       {busy && <Spinner label={busyLabel} />}
       {busy ? busyLabel : submitLabel}
@@ -276,7 +275,26 @@ export function Dialog({
             if (busy && !cancellable) event.preventDefault();
           }}
         >
-          <form onSubmit={submit}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.key !== "Enter" ||
+                !(event.target instanceof HTMLInputElement) ||
+                event.target.type !== "text" ||
+                event.target.closest('[role="combobox"]')
+              )
+                return;
+              // iframe 禁止原生提交，保留文本输入的 Enter 操作。The iframe blocks native submissions, so handle Enter for text inputs.
+              event.preventDefault();
+              submit();
+            }}
+          >
             <header className="ui-dialog-header">
               <div>
                 <DialogPrimitive.Title className="ui-dialog-title">{title}</DialogPrimitive.Title>
