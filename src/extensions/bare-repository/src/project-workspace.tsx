@@ -24,21 +24,14 @@ import {
   Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  CloneDialog,
-  FeatureDialog,
-  SwitchBranchDialog,
-  confirmDeleteFeature,
-  isoDate,
-} from "./dialogs";
-import { MergeDialog } from "./operation-dialogs";
-import { readProxyUrl } from "./proxy-settings";
+import { confirmDeleteFeature } from "./dialogs";
 import { ProxySettingsForm } from "./proxy-settings-form";
 import { errorMessage, type OpenRequest } from "./view";
 import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
 import { fetchRepositoryRefs } from "./repository-refs";
 import { openHistory } from "./repository-views";
 import { Badge as UiBadge, Button, IconButton, InlineAlert, Spinner } from "./ui";
+import { GitWorkspaceDialog, type GitDialogRequest } from "./workspace-dialog";
 
 /**
  * 侧边栏打开管理视图时的参数：打开弹窗或选中 feature。Params when the sidebar opens the management view: open a dialog
@@ -157,14 +150,12 @@ export function ProjectWorkspace({
     operation: () => Promise<T>,
     done = "",
     changedRepositories: readonly string[] = [],
-    signal?: AbortSignal,
   ): Promise<T | null> {
     setPending((previous) => new Set(previous).add(key));
     setErrors((previous) => without(previous, key));
     setNotice("");
     try {
       const value = await operation();
-      if (signal?.aborted) return null;
       if (active.current) {
         if (isRepositoryWorkspaceState(value)) {
           setState(value);
@@ -182,8 +173,7 @@ export function ProjectWorkspace({
       }
       return value;
     } catch (caught) {
-      if (active.current && !signal?.aborted)
-        setErrors((previous) => ({ ...previous, [key]: errorMessage(caught) }));
+      if (active.current) setErrors((previous) => ({ ...previous, [key]: errorMessage(caught) }));
       return null;
     } finally {
       if (active.current)
@@ -225,6 +215,29 @@ export function ProjectWorkspace({
   const mainDefaults = new Map(repositories.map((repo) => [repo.name, repo]));
   const busy = pending.size > 0;
   const deleting = pending.has(DELETE_FEATURE);
+  let form: GitDialogRequest | null = null;
+  if (dialog?.kind === "clone") {
+    if (!singleRoot) form = dialog;
+  } else if (dialog?.kind === "feature") {
+    const editing = state.features.find((item) => item.name === dialog.feature);
+    form = {
+      ...dialog,
+      repositories: repositories.filter(
+        (repo) => !repo.error && !editing?.repositories.some((item) => item.name === repo.name),
+      ),
+      existingFeatures: state.features.map((item) => item.name),
+    };
+  } else if (dialog?.kind === "switch") {
+    form = {
+      kind: "switch",
+      feature: dialog.feature,
+      repository: dialog.repo.name,
+      current: dialog.repo.branch,
+      branches: dialog.branches,
+    };
+  } else if (dialog?.kind === "merge") {
+    form = { ...dialog, repository: dialog.repo };
+  }
 
   async function deleteFeature(item: WorkspaceFeature) {
     const confirmed = await confirmDeleteFeature(api, item);
@@ -384,9 +397,7 @@ export function ProjectWorkspace({
                 ? "The root checkout cannot be read."
                 : !repo.branch
                   ? "This worktree has a detached HEAD."
-                  : repo.ahead === 0
-                    ? `No commits ahead of ${main.defaultBranch}.`
-                    : "";
+                  : "";
             return (
               <Row
                 key={key}
@@ -647,103 +658,17 @@ export function ProjectWorkspace({
         </nav>
         {content}
       </div>
-      {dialog?.kind === "clone" && !singleRoot && (
-        <CloneDialog
-          busy={pending.has(DIALOG)}
-          error={errors[DIALOG]}
-          onClose={closeDialog}
-          onSubmit={async (input, signal) => {
-            if (
-              await run(
-                DIALOG,
-                async () =>
-                  api.repositories.clone(
-                    { projectId: project.id, ...input, proxyUrl: await readProxyUrl(api, signal) },
-                    { signal },
-                  ),
-                "Repository cloned.",
-                [],
-                signal,
-              )
-            )
-              closeDialog();
-          }}
-        />
-      )}
-      {dialog?.kind === "feature" && (
-        <FeatureDialog
-          feature={dialog.feature}
-          repositories={repositories.filter(
-            (repo) =>
-              !repo.error &&
-              !state.features
-                .find((item) => item.name === dialog.feature)
-                ?.repositories.some((entry) => entry.name === repo.name),
-          )}
-          busy={pending.has(DIALOG)}
-          error={errors[DIALOG]}
-          onClose={closeDialog}
-          onSubmit={async (input) => {
-            const before = new Set(state.features.map((item) => item.name));
-            const value = await run(
-              DIALOG,
-              () =>
-                api.repositories.createFeature({
-                  projectId: project.id,
-                  feature: dialog.feature,
-                  date: isoDate(),
-                  ...input,
-                }),
-              "Feature worktrees created.",
-              input.repositories,
-            );
-            if (!value) return;
-            const created =
-              dialog.feature ?? value.features.find((item) => !before.has(item.name))?.name;
-            if (created) setSelection({ kind: "feature", name: created });
-            closeDialog();
-          }}
-        />
-      )}
-      {dialog?.kind === "switch" && (
-        <SwitchBranchDialog
-          repository={dialog.repo.name}
-          current={dialog.repo.branch}
-          branches={dialog.branches}
-          busy={pending.has(DIALOG)}
-          error={errors[DIALOG]}
-          onClose={closeDialog}
-          onSubmit={async (input) => {
-            if (
-              await run(
-                DIALOG,
-                () =>
-                  api.repositories.switchBranch({
-                    projectId: project.id,
-                    feature: dialog.feature,
-                    repository: dialog.repo.name,
-                    ...input,
-                  }),
-                `${dialog.repo.name} switched to ${input.branch}.`,
-                [dialog.repo.name],
-              )
-            )
-              closeDialog();
-          }}
-        />
-      )}
-      {dialog?.kind === "merge" && (
-        <MergeDialog
+      {form && dialog && (
+        <GitWorkspaceDialog
           api={api}
-          projectId={project.id}
-          repository={dialog.repo}
-          branches={dialog.branches}
-          open
-          initialTarget={dialog.target}
-          initialSource={dialog.source}
-          sourceDirty={dialog.sourceDirty}
+          identity={dialog}
+          request={form}
           onClose={closeDialog}
-          onSuccess={() => void refresh()}
+          onSuccess={(result) => {
+            if (result.message) setNotice(result.message);
+            if (result.feature) setSelection({ kind: "feature", name: result.feature });
+            void refresh();
+          }}
         />
       )}
     </main>

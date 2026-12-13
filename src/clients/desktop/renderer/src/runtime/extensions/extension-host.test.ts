@@ -60,6 +60,7 @@ let views: ViewModule;
 let main: ReturnType<typeof createMainProcess>;
 let host: ExtensionHost;
 let holdTabRead: Promise<void> | null = null;
+const focusedFrames: string[] = [];
 
 before(async () => {
   environment = await environmentReady;
@@ -70,6 +71,10 @@ before(async () => {
     storageDirectory: "/data/sample",
     workspaceTabsDirectory: (await scratchReady).path,
     channels: {
+      updateExtensionFrameLayout: async () => undefined,
+      focusExtensionFrame: async (_hostId, frameId) => {
+        focusedFrames.push(frameId);
+      },
       listExtensions: async () => [
         installed,
         { ...installed, source: "server", instanceId: "sample-server" },
@@ -287,6 +292,43 @@ test("an extension frame loads with its tab parameters and receives a reopen", a
   host.reopenView(key, tab.params);
   await until(() => page.calls.length === 3, "the second show");
   assert.deepEqual(page.calls.at(-1), { method: "view.onShow", params: { params: { a: 2 } } });
+});
+
+test("a workspace dialog returns its result to the source view and cancels when the workspace switches", async () => {
+  const view = "sample:main";
+  await host.layout.openMainView(view);
+  const key = tabInstanceKey(host.tabs.getSnapshot().group!.activeTabId!);
+  acquire(key, view);
+  const source = await until(() => pageOf(key), "the main view");
+  await until(() => hooks(source).includes("view.onShow"), "the loaded main view");
+  const sourceApi = await source.api;
+
+  const result = sourceApi.ui.showWorkspaceDialog("main", { branch: "topic" });
+  const frameId = await until(() => host.getSnapshot().workspaceDialog?.frameId, "the dialog");
+  const dialog = main.pages.get(frameId)!;
+  assert.deepEqual(dialog.calls[0], {
+    method: "view.onLoad",
+    params: { params: { branch: "topic" } },
+  });
+  host.reportLayout(frameId, { x: 0, y: 0, width: 0, height: 0 }, false);
+  assert.equal(host.getSnapshot().workspaceDialog?.frameId, frameId);
+  host.reportLayout(frameId, { x: 0, y: 44, width: 800, height: 620 }, true);
+  await until(() => focusedFrames.includes(frameId), "focus in the dialog");
+  await (await dialog.api).ui.closeWorkspaceDialog({ branch: "topic" });
+  assert.deepEqual(await result, { branch: "topic" });
+  assert.equal(host.getSnapshot().workspaceDialog, null);
+  assert.ok(main.destroyed.includes(frameId));
+  assert.equal(focusedFrames.at(-1), host.frameIdOf(key));
+
+  const cancellation = sourceApi.ui.showWorkspaceDialog("main");
+  const canceledId = await until(
+    () => host.getSnapshot().workspaceDialog?.frameId,
+    "the second dialog",
+  );
+  host.tabs.openJobs();
+  assert.equal(await cancellation, null);
+  assert.equal(host.getSnapshot().workspaceDialog, null);
+  assert.ok(main.destroyed.includes(canceledId));
 });
 
 test("the workspace context reports the active view and null for an empty group", async () => {

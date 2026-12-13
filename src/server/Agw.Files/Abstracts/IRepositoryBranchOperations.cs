@@ -38,7 +38,13 @@ public interface IRepositoryBranchOperations
         CancellationToken ct
     );
 
-    Task<RepositoryBranchList> DeleteBranchAsync(string root, string repository, string name, CancellationToken ct);
+    Task<RepositoryBranchList> DeleteBranchAsync(
+        string root,
+        string repository,
+        string name,
+        CancellationToken ct,
+        IReadOnlyList<string>? expectedWorktreePaths = null
+    );
 
     Task<RepositoryBranchList> FetchAsync(string root, string repository, string? proxyUrl, CancellationToken ct);
 

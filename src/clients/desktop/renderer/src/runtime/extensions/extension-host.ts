@@ -11,6 +11,7 @@ import type {
   ExtensionSafeModeState,
   HostConfirmationRequest,
   InstalledExtension,
+  JsonValue,
   ServerExtensionArchive,
   ServerExtensionCatalog,
   ServerExtensionOrigin,
@@ -28,6 +29,7 @@ import {
   type HostContext,
   type OpenFileOptions,
   normalizeFloatingChatContext,
+  type WorkspaceMenuRequest,
 } from "@agw/extension-sdk";
 import { DEFAULT_THEME_ID } from "@desktop/shared/appearance";
 import { extensionDisplayName } from "@desktop/shared/extension-manifest";
@@ -133,6 +135,8 @@ export type ExtensionHostSnapshot = {
   fileHeaderItems: Readonly<Record<string, readonly FileHeaderItem[]>>;
   /** 视图请求的图片预览（`ui.previewImage`）；没有时为 null。The image preview a view requested (`ui.previewImage`), or null. */
   imagePreview: ExtensionImagePreview | null;
+  workspaceMenu: (WorkspaceMenuRequest & { id: number }) | null;
+  workspaceDialog: Pick<HostFrameState, "frameId" | "snapshot"> | null;
   floatingChat: FloatingChatSnapshot | null;
   floatingChatButton: { owner: string; obscured: boolean } | null;
 };
@@ -142,6 +146,16 @@ export type FloatingChatSnapshot = {
   context: Record<string, string>;
   ownerFrameId: string | null;
   ownerPageId: string | null;
+};
+
+type PendingWorkspaceDialog = {
+  owner: SessionOwner;
+  scope: { serverId: string; projectId: string | null };
+  frame: HostFrame | null;
+  focused: boolean;
+  failure?: ExtensionFailure;
+  result: PromiseWithResolvers<JsonValue>;
+  release(): void;
 };
 
 type FullViewFloatingChat = {
@@ -164,6 +178,16 @@ type PendingImagePreview = {
   pageId: string;
   resolve(): void;
   reject(error: Error): void;
+};
+
+type PendingWorkspaceMenu = {
+  id: number;
+  owner: SessionOwner;
+  scope: { serverId: string; projectId: string | null };
+  menu: ExtensionHostSnapshot["workspaceMenu"];
+  release(): void;
+  resolve(selection: string | null): void;
+  reject(error: unknown): void;
 };
 
 type Deferred = {
@@ -366,6 +390,9 @@ export class ExtensionHost {
   /** 显示中的图片预览，同一时间只有一个。The image preview showing; only one at a time. */
   private imagePreview: PendingImagePreview | null = null;
   private nextImagePreviewId = 1;
+  private workspaceMenu: PendingWorkspaceMenu | null = null;
+  private nextWorkspaceMenuId = 1;
+  private workspaceDialog: PendingWorkspaceDialog | null = null;
   private floatingChat: FloatingChatSnapshot | null = null;
   private fullViewFloatingChat: FullViewFloatingChat | null = null;
   private showingFullWorkspace = false;
@@ -390,6 +417,8 @@ export class ExtensionHost {
     saveStatuses: {},
     fileHeaderItems: {},
     imagePreview: null,
+    workspaceMenu: null,
+    workspaceDialog: null,
     floatingChat: null,
     floatingChatButton: null,
   };
@@ -481,9 +510,23 @@ export class ExtensionHost {
     });
     this.layout = new WorkspaceLayoutStore(this.registry, this.tabs);
     this.context = new ContextService(options.app, this.workspaceState());
+    let activeTabId = activeTabOf(this.tabs.getSnapshot().group)?.id;
     const workspaceChanged = () => {
+      const workspace = this.workspaceState();
+      const previous = this.context.snapshot().workspace;
+      const nextTabId = activeTabOf(this.tabs.getSnapshot().group)?.id;
+      if (
+        activeTabId !== nextTabId ||
+        workspace.sidebarVisible !== previous.sidebarVisible ||
+        workspace.activeSidebarViewId !== previous.activeSidebarViewId ||
+        workspace.activeMainViewId !== previous.activeMainViewId
+      ) {
+        this.dismissWorkspaceMenu();
+        this.dismissWorkspaceDialog();
+      }
+      activeTabId = nextTabId;
       this.updateFullViewFloatingChat();
-      this.context.setWorkspace(this.workspaceState());
+      this.context.setWorkspace(workspace);
     };
     this.layout.subscribe(workspaceChanged);
     this.tabs.subscribe(workspaceChanged);
@@ -493,6 +536,9 @@ export class ExtensionHost {
     this.context.subscribe((context) => {
       const scopeChanged = (scope: { serverId: string; projectId: string | null }) =>
         scope.projectId !== (context.project?.id ?? null) || scope.serverId !== context.server.id;
+      if (this.workspaceMenu && scopeChanged(this.workspaceMenu.scope)) this.dismissWorkspaceMenu();
+      if (this.workspaceDialog && scopeChanged(this.workspaceDialog.scope))
+        this.dismissWorkspaceDialog();
       if (
         (this.floatingChatScope && scopeChanged(this.floatingChatScope)) ||
         (this.fullViewFloatingChat && scopeChanged(this.fullViewFloatingChat.contextScope)) ||
@@ -558,6 +604,19 @@ export class ExtensionHost {
         this.showMessageBox(owner, request),
       previewImage: (owner: SessionOwner, request: { src: string; name: string }) =>
         this.previewImage(owner, request),
+      showWorkspaceMenu: (
+        owner: SessionOwner,
+        request: WorkspaceMenuRequest,
+        signal: AbortSignal,
+      ) => this.showWorkspaceMenu(owner, request, signal),
+      showWorkspaceDialog: (
+        owner: SessionOwner,
+        view: string,
+        params: JsonValue,
+        signal: AbortSignal,
+      ) => this.showWorkspaceDialog(owner, view, params, signal),
+      closeWorkspaceDialog: (owner: SessionOwner, result: JsonValue) =>
+        this.closeWorkspaceDialog(owner, result),
       "floatingChat.register": (owner: SessionOwner, context: Record<string, string>) =>
         this.registerExtensionFloatingChat(owner, context),
       "floatingChat.setContext": (owner: SessionOwner, context: Record<string, string>) =>
@@ -830,7 +889,7 @@ export class ExtensionHost {
   }
 
   public openFloatingChatButton(owner: string): void {
-    if (this.floatingChatButtonObscured) return;
+    if (this.floatingChatButtonObscured || this.workspaceDialog?.frame?.loaded) return;
     if (this.showingFullWorkspace) {
       const full = this.fullViewFloatingChat;
       if (full?.buttonOwner === owner) {
@@ -856,7 +915,12 @@ export class ExtensionHost {
     const owner = this.showingFullWorkspace
       ? this.fullViewFloatingChat?.buttonOwner
       : this.offeredFloatingChat()?.owner;
-    return owner ? { owner, obscured: this.floatingChatButtonObscured } : null;
+    return owner
+      ? {
+          owner,
+          obscured: this.floatingChatButtonObscured || this.workspaceDialog?.frame?.loaded === true,
+        }
+      : null;
   }
 
   private offeredFloatingChat() {
@@ -1504,6 +1568,11 @@ export class ExtensionHost {
 
   public reportLayout(frameId: string, bounds: ExtensionFrameBounds, visible: boolean): void {
     if (!this.desktopBridge) return;
+    if (!visible) {
+      this.dismissWorkspaceMenu(frameId);
+      const dialog = this.workspaceDialog;
+      if (dialog?.frame?.frameId !== frameId || dialog.focused) this.dismissWorkspaceDialog(frameId);
+    }
     this.pendingLayout.set(frameId, { bounds, visible });
     if (this.layoutFlushScheduled) return;
     this.layoutFlushScheduled = true;
@@ -1511,8 +1580,22 @@ export class ExtensionHost {
       this.layoutFlushScheduled = false;
       const updates = [...this.pendingLayout].map(([id, layout]) => ({ frameId: id, ...layout }));
       this.pendingLayout.clear();
-      if (updates.length > 0)
-        void this.bridge.updateExtensionFrameLayout(this.hostInstanceId, updates);
+      if (updates.length === 0) return;
+      const updated = this.bridge.updateExtensionFrameLayout(this.hostInstanceId, updates);
+      const dialog = this.workspaceDialog;
+      const dialogFrame = dialog?.frame;
+      if (
+        dialog &&
+        dialogFrame &&
+        !dialog.focused &&
+        updates.some((update) => update.frameId === dialogFrame.frameId && update.visible)
+      ) {
+        dialog.focused = true;
+        void updated.then(() => {
+          if (this.workspaceDialog === dialog)
+            return this.bridge.focusExtensionFrame(this.hostInstanceId, dialogFrame.frameId);
+        });
+      } else void updated;
     });
   }
 
@@ -1945,6 +2028,7 @@ export class ExtensionHost {
       this.publish();
       this.dismissMessageBoxes(frame.frameId);
       this.dismissImagePreview(frame.frameId);
+      this.dismissWorkspaceMenu(frame.frameId);
       // 让待处理的 RPC 拒绝响应先发出，再销毁页面。Let pending RPC rejections be sent before destroying the page.
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (frame.handshakeTimer !== null) clearTimeout(frame.handshakeTimer);
@@ -1988,6 +2072,7 @@ export class ExtensionHost {
       if (frame.tabId !== null && frame.releaseWhenClean) this.forgetUnusedScope(frame.tabId);
       this.publish();
     })();
+    this.dismissWorkspaceDialog(frame.frameId);
     return frame.closing;
   }
 
@@ -2005,7 +2090,11 @@ export class ExtensionHost {
       await this.fail(frame.extensionId, failure);
       return;
     }
-    this.instanceErrors.set(frame.instanceKey, { extensionId: frame.extensionId, failure });
+    if (frame.kind === "workspaceDialog") {
+      if (this.workspaceDialog?.frame === frame) this.workspaceDialog.failure = failure;
+    } else {
+      this.instanceErrors.set(frame.instanceKey, { extensionId: frame.extensionId, failure });
+    }
     await this.closeFrame(frame, "frame-unloaded", false);
   }
 
@@ -2213,6 +2302,9 @@ export class ExtensionHost {
   private onMainEvent(event: ExtensionEvent): void {
     const instanceId = event.instanceId ?? event.extensionId;
     switch (event.type) {
+      case "workspace-menu-dismissed":
+        this.closeWorkspaceMenu(event.id);
+        return;
       case "file-change":
         this.sendToWorkbench("emit", event.frameId, event.pageId, "fs.changed", {
           watchId: event.watchId,
@@ -2288,6 +2380,8 @@ export class ExtensionHost {
         void this.fail(instanceId, { code: event.code, message: event.message });
         return;
       case "extension-host-exited":
+        this.dismissWorkspaceMenu();
+        this.dismissWorkspaceDialog();
         this.workbench.close();
         this.hostRecovery = this.clearExitedHost(event.restarting);
         return;
@@ -2429,6 +2523,198 @@ export class ExtensionHost {
     return preview;
   }
 
+  private showWorkspaceMenu(
+    owner: SessionOwner,
+    request: WorkspaceMenuRequest,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    const frame = this.frames.get(owner.frameId);
+    if (!frame?.loaded || frame.closing !== null || frame.pageId !== owner.pageId) {
+      throw createExtensionError("ERR_FRAME_GONE", "The frame is gone.");
+    }
+    if (signal.aborted || this.workspaceDialog) return Promise.resolve(null);
+    this.dismissWorkspaceMenu();
+    const { server, project } = this.context.snapshot();
+    const id = this.nextWorkspaceMenuId++;
+    return new Promise((resolve, reject) => {
+      const abort = () => this.closeWorkspaceMenu(id);
+      const pending: PendingWorkspaceMenu = {
+        id,
+        owner,
+        scope: { serverId: server.id, projectId: project?.id ?? null },
+        menu: null,
+        release: () => signal.removeEventListener("abort", abort),
+        resolve,
+        reject,
+      };
+      this.workspaceMenu = pending;
+      signal.addEventListener("abort", abort, { once: true });
+      void this.bridge
+        .openExtensionWorkspaceMenu(this.hostInstanceId, {
+          id,
+          frameId: owner.frameId,
+          pageId: owner.pageId,
+          anchor: request.anchor,
+        })
+        .then(
+          (anchor) => {
+            if (this.workspaceMenu !== pending) return;
+            if (!anchor) {
+              this.closeWorkspaceMenu(id);
+              return;
+            }
+            pending.menu = { id, anchor, items: request.items };
+            this.publish();
+          },
+          (error: unknown) => {
+            if (this.workspaceMenu !== pending) return;
+            this.workspaceMenu = null;
+            pending.release();
+            reject(error);
+          },
+        );
+    });
+  }
+
+  public closeWorkspaceMenu(
+    id: number,
+    selection: string | null = null,
+    restoreFocus = false,
+  ): void {
+    const pending = this.workspaceMenu;
+    if (pending?.id !== id) return;
+    if (
+      selection !== null &&
+      !pending.menu?.items.some(
+        (item) => item.kind === "action" && item.id === selection && !item.disabled,
+      )
+    )
+      return;
+    this.workspaceMenu = null;
+    pending.release();
+    if (pending.menu) this.publish();
+    void this.bridge
+      .closeExtensionWorkspaceMenu(this.hostInstanceId, id, restoreFocus)
+      .then((closed) => pending.resolve(closed ? selection : null), pending.reject);
+  }
+
+  private dismissWorkspaceMenu(frameId?: string, pageId?: string): void {
+    const pending = this.workspaceMenu;
+    if (
+      pending &&
+      (frameId === undefined || pending.owner.frameId === frameId) &&
+      (pageId === undefined || pending.owner.pageId === pageId)
+    )
+      this.closeWorkspaceMenu(pending.id);
+  }
+
+  private async showWorkspaceDialog(
+    owner: SessionOwner,
+    viewId: string,
+    params: JsonValue,
+    signal: AbortSignal,
+  ): Promise<JsonValue> {
+    const source = this.frames.get(owner.frameId);
+    if (!source?.loaded || !source.shown || source.closing || source.pageId !== owner.pageId)
+      throw createExtensionError(
+        "ERR_FRAME_GONE",
+        "The view that opened the dialog is unavailable.",
+      );
+    const view = this.records
+      .get(source.instanceId)
+      ?.activeInstalled.manifest?.contributes?.mainViews?.find((entry) => entry.id === viewId);
+    if (!view) throw createExtensionError("ERR_INVALID_ARGUMENT", "Unknown workspace dialog view.");
+    if (signal.aborted) return null;
+    this.dismissWorkspaceMenu();
+    this.dismissWorkspaceDialog();
+    const { server, project } = this.context.snapshot();
+    const abort = () => void this.finishWorkspaceDialog(pending, null, false);
+    const pending: PendingWorkspaceDialog = {
+      owner,
+      scope: { serverId: server.id, projectId: project?.id ?? null },
+      frame: null,
+      focused: false,
+      result: Promise.withResolvers(),
+      release: () => signal.removeEventListener("abort", abort),
+    };
+    this.workspaceDialog = pending;
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      const frame = await this.createFrame({
+        extensionId: source.instanceId,
+        kind: "workspaceDialog",
+        viewId: extensionViewId(source.instanceId, view.id),
+        entry: view.entry,
+        params,
+      });
+      if (this.workspaceDialog !== pending) {
+        await this.closeFrame(frame, "frame-unloaded", true);
+        return null;
+      }
+      pending.frame = frame;
+      await frame.handshake.promise;
+      if (this.workspaceDialog === pending) await this.loadView(frame);
+      if (this.workspaceDialog === pending && !frame.loaded)
+        throw createExtensionError("ERR_UNAVAILABLE", "The workspace dialog did not load.");
+      if (this.workspaceDialog === pending) this.publish();
+    } catch (error) {
+      if (!pending.failure && (signal.aborted || this.workspaceDialog !== pending)) return null;
+      await this.finishWorkspaceDialog(pending, null, true);
+      throw error;
+    }
+    const result = await pending.result.promise;
+    if (pending.failure) throw createExtensionError(pending.failure.code, pending.failure.message);
+    return result;
+  }
+
+  private closeWorkspaceDialog(owner: SessionOwner, result: JsonValue): void {
+    const pending = this.workspaceDialog;
+    if (pending?.frame?.frameId !== owner.frameId || pending.frame.pageId !== owner.pageId)
+      throw createExtensionError("ERR_FRAME_GONE", "The workspace dialog is gone.");
+    void this.finishWorkspaceDialog(pending, result, true);
+  }
+
+  public dismissWorkspaceDialog(frameId?: string, pageId?: string): void {
+    const pending = this.workspaceDialog;
+    if (!pending) return;
+    const matches = (id: string, page: string | null) =>
+      frameId === id && (pageId === undefined || pageId === page);
+    if (
+      frameId === undefined ||
+      matches(pending.owner.frameId, pending.owner.pageId) ||
+      (pending.frame && matches(pending.frame.frameId, pending.frame.pageId))
+    )
+      void this.finishWorkspaceDialog(pending, null, false);
+  }
+
+  private async finishWorkspaceDialog(
+    pending: PendingWorkspaceDialog,
+    result: JsonValue,
+    restoreFocus: boolean,
+  ): Promise<void> {
+    if (this.workspaceDialog !== pending) return;
+    this.workspaceDialog = null;
+    pending.release();
+    this.publish();
+    try {
+      if (pending.frame && !pending.frame.closing)
+        await this.closeFrame(pending.frame, "frame-unloaded", true);
+      const source = this.frames.get(pending.owner.frameId);
+      if (
+        restoreFocus &&
+        !this.workspaceDialog &&
+        source?.shown &&
+        !source.closing &&
+        source.pageId === pending.owner.pageId
+      )
+        await this.bridge.focusExtensionFrame(this.hostInstanceId, source.frameId);
+    } catch (error) {
+      console.error("Could not close a workspace dialog.", error);
+    } finally {
+      pending.result.resolve(result);
+    }
+  }
+
   private setUnsaved(frameId: string, unsaved: boolean): void {
     if (this.unsavedFrames.has(frameId) === unsaved) return;
     const frame = this.frames.get(frameId);
@@ -2509,9 +2795,13 @@ export class ExtensionHost {
         "ERR_UNAVAILABLE",
         `The tab group for this file is unavailable (${extensionId}).`,
       );
+    const diffScope = options.diffScope ?? null;
     this.tabs.openFile(
-      { directoryId: location.directoryId, path: location.path, diffScope: null },
-      { preview: options.preview ?? false },
+      { directoryId: location.directoryId, path: location.path, diffScope },
+      {
+        preview: options.preview ?? false,
+        replaceDiffView: diffScope !== null,
+      },
     );
   }
 
@@ -2523,11 +2813,14 @@ export class ExtensionHost {
   /** 已完成握手的页面被新文档替换。A connected page was replaced by a new document. */
   private async pageReplaced(frame: HostFrame, pageId: string): Promise<void> {
     if (frame.pageId !== pageId) return;
+    this.dismissWorkspaceDialog(frame.frameId, pageId);
+    if (frame.closing) return;
     frame.pageId = null;
     this.clearFloatingChatOwner(frame.frameId, pageId);
     frame.loaded = false;
     this.dismissMessageBoxes(frame.frameId, pageId);
     this.dismissImagePreview(frame.frameId, pageId);
+    this.dismissWorkspaceMenu(frame.frameId, pageId);
     this.setUnsaved(frame.frameId, false);
     this.setSaveStatus(frame.frameId, null);
     this.setFileHeaderItems(frame.frameId, []);
@@ -2709,6 +3002,7 @@ export class ExtensionHost {
 
   private publish(): void {
     this.resumeFloatingChatOwner();
+    const dialog = this.workspaceDialog?.frame;
     this.snapshot = {
       started: this.started,
       safeMode: this.safeMode,
@@ -2735,6 +3029,10 @@ export class ExtensionHost {
         }),
       ),
       imagePreview: this.imagePreview?.preview ?? null,
+      workspaceMenu: this.workspaceMenu?.menu ?? null,
+      workspaceDialog: dialog?.loaded
+        ? { frameId: dialog.frameId, snapshot: dialog.snapshot }
+        : null,
       floatingChat: this.showingFullWorkspace
         ? (this.fullViewFloatingChat?.chat ?? null)
         : this.floatingChat,

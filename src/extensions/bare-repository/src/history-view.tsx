@@ -33,7 +33,6 @@ import {
   Avatar,
   Badge,
   Button,
-  ContextMenu,
   EmptyState,
   IconButton,
   InlineAlert,
@@ -45,6 +44,7 @@ import {
   Tooltip,
   VirtualList,
 } from "./ui";
+import { contextMenuAnchor, isContextMenuKey, useWorkspaceMenu } from "./ui/workspace-menu";
 import { CodeLines, renderHighlightedLine } from "./git/code-lines";
 import { copyText } from "./git/copy";
 import { buildChangesTree, changesTreeRows } from "./git/changes-tree";
@@ -75,7 +75,7 @@ import {
   type HistoryColumn,
   type HistoryColumnWidths,
 } from "./history-columns";
-import { CherryPickDialog, NewBranchDialog } from "./operation-dialogs";
+import { GitWorkspaceDialog } from "./workspace-dialog";
 import { listenForRefsChanged } from "./refs-events";
 import { openCompare, openHistory, type HistoryParams } from "./repository-views";
 import {
@@ -364,6 +364,7 @@ function HistoryPage({
   project: ContextProject;
   request: OpenRequest;
 }) {
+  const { open: openWorkspaceMenu } = useWorkspaceMenu(api);
   const [params, setParams] = useState<HistoryParams | null>(() =>
     isHistoryParams(request.params) ? request.params : null,
   );
@@ -889,6 +890,44 @@ function HistoryPage({
   const mergeSelected = selectedCommits.some((commit) => commit.parents.length > 1);
   const cherryPickCommits = [...selectedCommits].reverse();
 
+  function showCommitMenu(
+    event: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>,
+    commit: RepositoryCommit,
+  ) {
+    event.preventDefault();
+    const selected = selectedIds.has(commit.id);
+    if (!selected) selectOnlyCommit(commit.id);
+    const hasMergeCommit = selected ? mergeSelected : commit.parents.length > 1;
+    openWorkspaceMenu(event.currentTarget, contextMenuAnchor(event), [
+      {
+        id: "cherry-pick",
+        label: "Cherry-pick to…",
+        disabled: !branches || hasMergeCommit,
+        disabledReason: !branches
+          ? "Branch information is unavailable."
+          : hasMergeCommit
+            ? "Merge commits cannot be cherry-picked."
+            : undefined,
+        run: () => setCherryPickOpen(true),
+      },
+      {
+        id: "new-branch",
+        label: "New branch from this commit…",
+        run: () => {
+          setNewBranchStart(commit.id);
+          setNewBranchOpen(true);
+        },
+      },
+      null,
+      {
+        id: "copy-hash",
+        label: "Copy commit hash",
+        run: () => copyText(api, commit.id, "Commit hash copied."),
+      },
+      { id: "copy-message", label: "Copy message", run: () => copyCommitMessage(commit.id) },
+    ]);
+  }
+
   if (!params)
     return (
       <main className="history-page">
@@ -945,96 +984,57 @@ function HistoryPage({
             const graph = graphRows[index];
             if (!graph) return null;
             return (
-              <ContextMenu.Root key={commit.id}>
-                <ContextMenu.Trigger asChild>
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={selectedIds.has(commit.id)}
-                    className={`history-commit-row${selectedIds.has(commit.id) ? " selected" : ""}`}
-                    data-testid="history-commit"
-                    data-commit-id={commit.id}
-                    onClick={(event) => selectCommit(commit, index, event)}
-                    onContextMenu={() => {
-                      if (!selectedIds.has(commit.id)) selectOnlyCommit(commit.id);
-                    }}
-                    onKeyDown={(event) => {
-                      if (
-                        event.target === event.currentTarget &&
-                        (event.key === "Enter" || event.key === " ")
-                      ) {
-                        event.preventDefault();
-                        selectOnlyCommit(commit.id);
-                      }
-                    }}
-                  >
-                    <GraphView row={graph} columns={graphColumns} visibleWidth={graphWidth} />
-                    <span className="history-commit-description">
-                      <CommitRefs commit={commit} branches={branches} />
-                      <span className="history-commit-subject" title={commit.subject}>
-                        {commit.subject}
-                      </span>
-                    </span>
-                    <span className="history-commit-author">
-                      <Avatar name={commit.authorName} email={commit.authorEmail} />
-                      <span className="history-commit-author-name">{commit.authorName}</span>
-                    </span>
-                    <Tooltip content={formatCommitDateTooltip(commit.committedAt)}>
-                      <time className="history-date-column" dateTime={commit.committedAt}>
-                        {formatHistoryListDate(commit.committedAt)}
-                      </time>
-                    </Tooltip>
-                    <span className="history-commit-hash">
-                      <code>{commit.id.slice(0, 7)}</code>
-                      <IconButton
-                        aria-label="Copy commit hash"
-                        tooltip="Copy commit hash"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          copyText(api, commit.id, "Commit hash copied.");
-                        }}
-                      >
-                        <Copy size={13} />
-                      </IconButton>
-                    </span>
-                  </div>
-                </ContextMenu.Trigger>
-                <ContextMenu.Content>
-                  <ContextMenu.Item
-                    disabled={
-                      !branches ||
-                      (selectedIds.has(commit.id) ? mergeSelected : commit.parents.length > 1)
-                    }
-                    disabledReason={
-                      !branches
-                        ? "Branch information is unavailable."
-                        : (selectedIds.has(commit.id) ? mergeSelected : commit.parents.length > 1)
-                          ? "Merge commits cannot be cherry-picked."
-                          : undefined
-                    }
-                    onSelect={() => setCherryPickOpen(true)}
-                  >
-                    Cherry-pick to…
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    onSelect={() => {
-                      setNewBranchStart(commit.id);
-                      setNewBranchOpen(true);
+              <div
+                key={commit.id}
+                role="button"
+                tabIndex={0}
+                aria-haspopup="menu"
+                aria-pressed={selectedIds.has(commit.id)}
+                className={`history-commit-row${selectedIds.has(commit.id) ? " selected" : ""}`}
+                data-testid="history-commit"
+                data-commit-id={commit.id}
+                onClick={(event) => selectCommit(commit, index, event)}
+                onContextMenu={(event) => showCommitMenu(event, commit)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (isContextMenuKey(event)) {
+                    showCommitMenu(event, commit);
+                  } else if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    selectOnlyCommit(commit.id);
+                  }
+                }}
+              >
+                <GraphView row={graph} columns={graphColumns} visibleWidth={graphWidth} />
+                <span className="history-commit-description">
+                  <CommitRefs commit={commit} branches={branches} />
+                  <span className="history-commit-subject" title={commit.subject}>
+                    {commit.subject}
+                  </span>
+                </span>
+                <span className="history-commit-author">
+                  <Avatar name={commit.authorName} email={commit.authorEmail} />
+                  <span className="history-commit-author-name">{commit.authorName}</span>
+                </span>
+                <Tooltip content={formatCommitDateTooltip(commit.committedAt)}>
+                  <time className="history-date-column" dateTime={commit.committedAt}>
+                    {formatHistoryListDate(commit.committedAt)}
+                  </time>
+                </Tooltip>
+                <span className="history-commit-hash">
+                  <code>{commit.id.slice(0, 7)}</code>
+                  <IconButton
+                    aria-label="Copy commit hash"
+                    tooltip="Copy commit hash"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      copyText(api, commit.id, "Commit hash copied.");
                     }}
                   >
-                    New branch from this commit…
-                  </ContextMenu.Item>
-                  <ContextMenu.Separator />
-                  <ContextMenu.Item
-                    onSelect={() => copyText(api, commit.id, "Commit hash copied.")}
-                  >
-                    Copy commit hash
-                  </ContextMenu.Item>
-                  <ContextMenu.Item onSelect={() => copyCommitMessage(commit.id)}>
-                    Copy message
-                  </ContextMenu.Item>
-                </ContextMenu.Content>
-              </ContextMenu.Root>
+                    <Copy size={13} />
+                  </IconButton>
+                </span>
+              </div>
             );
           }}
         />
@@ -1540,26 +1540,28 @@ function HistoryPage({
         second={detailPane}
       />
       {branches && newBranchOpen && (
-        <NewBranchDialog
+        <GitWorkspaceDialog
           api={api}
-          projectId={project.id}
-          repository={params.repository}
-          branches={branches}
-          open
-          initialStartPoint={newBranchStart || undefined}
-          fixedStartPoint={Boolean(newBranchStart)}
+          request={{
+            kind: "new-branch",
+            repository: params.repository,
+            branches,
+            startPoint: newBranchStart || undefined,
+            fixedStartPoint: Boolean(newBranchStart),
+          }}
           onClose={() => setNewBranchOpen(false)}
           onSuccess={() => void refresh()}
         />
       )}
       {branches && cherryPickOpen && (
-        <CherryPickDialog
+        <GitWorkspaceDialog
           api={api}
-          projectId={project.id}
-          repository={params.repository}
-          branches={branches}
-          commits={cherryPickCommits}
-          open
+          request={{
+            kind: "cherry-pick",
+            repository: params.repository,
+            branches,
+            commits: cherryPickCommits,
+          }}
           onClose={() => setCherryPickOpen(false)}
           onSuccess={() => void refresh()}
         />

@@ -28,6 +28,7 @@ export default defineConfig({
         file: fileURLToPath(new URL("./file.html", import.meta.url)),
         history: fileURLToPath(new URL("./history.html", import.meta.url)),
         compare: fileURLToPath(new URL("./compare.html", import.meta.url)),
+        workspaceDialog: fileURLToPath(new URL("./workspace-dialog.html", import.meta.url)),
       },
       external: ["@agw/extension-sdk"],
       output: { paths: { "@agw/extension-sdk": "/__agw/sdk.js" } },

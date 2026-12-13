@@ -83,6 +83,14 @@ public sealed class RepositoryWorkspaceAppService
             ct
         );
 
+    public Task<RepositoryWorkspaceState> CheckoutAsync(
+        Guid projectId,
+        string repository,
+        string name,
+        bool remote,
+        CancellationToken ct
+    ) => RunAsync(projectId, root => _workspace.CheckoutAsync(root, repository, name, remote, ct), ct);
+
     public Task<RepositoryWorkspaceState> RestoreDefaultBranchAsync(
         Guid projectId,
         string repository,
@@ -110,6 +118,25 @@ public sealed class RepositoryWorkspaceAppService
         string branch,
         CancellationToken ct
     ) => await _workspace.ListChangesAsync(await _resolver.ResolveAsync(projectId, ct), repository, branch, ct);
+
+    public async Task<RepositoryChange[]> SetChangesStagedAsync(
+        Guid projectId,
+        string repository,
+        string branch,
+        string? path,
+        bool staged,
+        bool directory,
+        CancellationToken ct
+    ) =>
+        await _workspace.SetChangesStagedAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            branch,
+            path,
+            staged,
+            directory,
+            ct
+        );
 
     public async Task<RepositoryBlob> ReadBlobAsync(
         Guid projectId,

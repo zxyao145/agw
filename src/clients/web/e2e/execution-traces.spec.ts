@@ -14,9 +14,16 @@ const rootSpanId = "eee19b7ec3c1b100";
 const stepSpanId = "0000000000000002";
 const toolSpanId = "0000000000000003";
 const segmentSpanId = "0000000000000005";
+const firstModelSpanId = "0000000000000006";
+const secondModelSpanId = "0000000000000007";
+const failedToolSpanId = "0000000000000008";
 const startedAt = "2026-11-28T10:20:08.000Z";
 const partialTraceTitle = "Trace data is partial.";
 const toolResult = JSON.stringify({ details: "x".repeat(3_072) });
+const systemInstructions = "# Review\n  Keep the original order.";
+const longReply = Array.from({ length: 8 }, (_, index) => `Second reply line ${index + 1}`).join(
+  "\n",
+);
 
 const test = standaloneHostTest.extend({
   standaloneServerArgs: [
@@ -143,7 +150,10 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
   await expect(page).toHaveURL(new RegExp(`[?&]node=tool%3A${toolSpanId}(?:&|$)`));
   await expect(page.getByRole("heading", { name: "inspect_order" })).toBeVisible();
   await expect(page.getByText("Content not recorded", { exact: true })).toBeVisible();
-  await expect(page.getByText("Hide full content", { exact: true })).toHaveCSS("cursor", "pointer");
+  const expandContent = page.getByRole("button", { name: "Expand full content", exact: true });
+  await expect(expandContent).toHaveCSS("cursor", "pointer");
+  await expandContent.press("Enter");
+  await expect(page.getByRole("button", { name: "Hide full content", exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "inspect_order" })).toBeVisible();
 
@@ -163,6 +173,101 @@ test("trace deep link restores a keyboard-selected tool and the filtered list pa
   await expect(traceLink).toBeFocused();
   expect(new URL(page.url()).searchParams.get("conversationId")).toBe(conversationId);
   expect(new URL(page.url()).searchParams.get("fromUtc")).toBe(startedAt);
+});
+
+test("paired call rows locate the selected reply and keep the step available", async ({
+  page,
+  standaloneHost,
+}, testInfo) => {
+  const { root, origin } = standaloneHost;
+  const { userId } = await readApiResult<{ userId: string }>(
+    await page.request.get(`${origin}/api/auth/session`),
+  );
+  const traceId = randomUUID().replaceAll("-", "");
+  seedTurnPage(root, userId, traceId);
+  await exportTempoTrace(traceId, true, true);
+  await expect
+    .poll(async () => {
+      const detail = await readApiResult<{ nodes: { key: string }[] }>(
+        await page.request.get(`${origin}/api/execution-traces/detail?turnId=${turnId}`),
+      );
+      return detail.nodes.some((node) => node.key === `model-response:${secondModelSpanId}`);
+    })
+    .toBe(true);
+
+  await page.goto(`/traces/detail/?turnId=${turnId}`);
+  const secondInput = page.getByRole("button", { name: "Call 02 Input", exact: true });
+  const secondResponse = page.getByRole("button", { name: "Call 02 Response", exact: true });
+  const secondCall = page
+    .getByRole("listitem")
+    .filter({ has: secondResponse })
+    .filter({ has: page.getByText("Call 02", { exact: true }) })
+    .last();
+  const input = page.locator(`[id="trace-content-model-input:${secondModelSpanId}"]`);
+  const response = page.locator(`[id="trace-content-model-response:${secondModelSpanId}"]`);
+  const stepsTab = page.getByRole("tab", { name: "Steps", exact: true });
+  const detailsTab = page.getByRole("tab", { name: "Details", exact: true });
+  const isNarrow = testInfo.project.name === "mobile-chromium";
+
+  await expect(secondCall.getByRole("button")).toHaveCount(2);
+  await expect(secondCall).toHaveCSS("height", "32px");
+  await secondInput.press("Enter");
+  await expect(input.getByText("User message for second call", { exact: true })).toBeInViewport();
+  const systemPrompt = input.getByRole("button", { name: "System prompt", exact: true });
+  await expect(systemPrompt).toHaveAttribute("aria-expanded", "false");
+  await systemPrompt.press("Space");
+  await expect(input.getByText("# Review Keep the original order.", { exact: true })).toBeVisible();
+  if (isNarrow) {
+    await expect(detailsTab).toHaveAttribute("aria-selected", "true");
+    await stepsTab.press("Enter");
+  }
+
+  await secondResponse.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`[?&]node=model-response%3A${secondModelSpanId}(?:&|$)`));
+  const show = response.getByRole("button", { name: "Expand full content", exact: true });
+  await expect(show).toBeInViewport();
+  const payload = response.locator(`[id="${await show.getAttribute("aria-controls")}"]`);
+  await expect(payload).toContainText("Second reply line 1");
+  await expect(payload).toHaveCSS("max-height", "80px");
+  await expect(payload).toHaveCSS("overflow-y", "clip");
+  await expect(payload).toHaveCSS("font-size", "14px");
+  await expect
+    .poll(() =>
+      response.evaluate((element) => {
+        const viewport = element.closest('[aria-label="Trace content"]')!;
+        return Math.abs(element.getBoundingClientRect().top - viewport.getBoundingClientRect().top);
+      }),
+    )
+    .toBeLessThanOrEqual(1);
+
+  await show.press("Enter");
+  await expect(payload).toHaveCSS("max-height", "none");
+  await expect(payload).toContainText("Second reply line 8");
+  await expect(response.getByText(longReply, { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "JSON", exact: true }).press("Enter");
+  await expect(payload).toContainText('"role":"assistant"');
+  await expect(payload).toHaveCSS("font-size", "12px");
+  await page.getByRole("button", { name: "Text", exact: true }).press("Enter");
+  await expect(payload).toContainText("Second reply line 1");
+
+  await page.reload();
+  await expect(response.getByText(longReply, { exact: true })).toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Call 01", exact: true })).toHaveCount(1);
+  if (isNarrow) await stepsTab.press("Enter");
+  await expect(secondResponse).toHaveAttribute("aria-current", "true");
+
+  const tools = page.getByRole("button", { name: "Select inspect_order", exact: true });
+  await expect(tools).toHaveCount(2);
+  const failedTool = tools.filter({ hasText: "Failed" });
+  await expect(failedTool).toContainText("200 ms");
+  await failedTool.press("Enter");
+  const failure = page.locator(`[id="trace-content-tool:${failedToolSpanId}"]`);
+  await expect(failure).toHaveCSS("padding-top", "24px");
+  await expect(response.locator("..")).toHaveCSS("padding-bottom", "24px");
+  await expect(failure.getByText("Order lookup failed", { exact: true })).toBeInViewport();
+  await expect(failure.getByText("Call ID: check-order-second", { exact: true })).toBeVisible();
+  await expect(failure.getByText("Error code: ORDER_NOT_FOUND", { exact: true })).toBeVisible();
+  await expect(failure.getByText("No response recorded", { exact: true })).toBeVisible();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -281,16 +386,20 @@ function seedTurnPage(root: string, owner: string, traceId = randomUUID().replac
   }
 }
 
-async function exportTempoTrace(traceId: string, includeFinishSpan = true) {
+async function exportTempoTrace(
+  traceId: string,
+  includeFinishSpan = true,
+  includeModelCalls = false,
+) {
   const result = await fetch(`${executionTraceServices.tempo.http}/v1/traces`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(tempoTrace(traceId, includeFinishSpan)),
+    body: JSON.stringify(tempoTrace(traceId, includeFinishSpan, includeModelCalls)),
   });
   expect(result.ok, await result.text()).toBe(true);
 }
 
-function tempoTrace(traceId: string, includeFinishSpan: boolean) {
+function tempoTrace(traceId: string, includeFinishSpan: boolean, includeModelCalls: boolean) {
   const endTime = Date.now();
   const span = {
     traceId,
@@ -328,8 +437,26 @@ function tempoTrace(traceId: string, includeFinishSpan: boolean) {
                 spanId: toolSpanId,
                 parentSpanId: stepSpanId,
                 name: "execute_tool inspect_order",
+                startTimeUnixNano: `${endTime - 700}000000`,
                 attributes: [attribute("gen_ai.tool.call.result", toolResult)],
               },
+              ...(includeModelCalls
+                ? [
+                    {
+                      ...span,
+                      spanId: failedToolSpanId,
+                      parentSpanId: stepSpanId,
+                      name: "execute_tool inspect_order",
+                      startTimeUnixNano: `${endTime - 200}000000`,
+                      status: { code: 2, message: "Order lookup failed" },
+                      attributes: [
+                        attribute("gen_ai.tool.call.id", "check-order-second"),
+                        attribute("gen_ai.tool.call.arguments", '{"id":"missing"}'),
+                        attribute("error.type", "ORDER_NOT_FOUND"),
+                      ],
+                    },
+                  ]
+                : []),
               ...(includeFinishSpan
                 ? [
                     {
@@ -342,6 +469,52 @@ function tempoTrace(traceId: string, includeFinishSpan: boolean) {
                 : []),
             ],
           },
+          ...(includeModelCalls
+            ? [
+                {
+                  scope: { name: "Agw.GenAI" },
+                  spans: [
+                    {
+                      spanId: firstModelSpanId,
+                      start: 950,
+                      input: "User message for first call",
+                      reply: "First call reply",
+                    },
+                    {
+                      spanId: secondModelSpanId,
+                      start: 500,
+                      input: "User message for second call",
+                      reply: longReply,
+                    },
+                  ].map(({ spanId, start, input, reply }) => ({
+                    ...span,
+                    spanId,
+                    parentSpanId: stepSpanId,
+                    name: "chat",
+                    startTimeUnixNano: `${endTime - start}000000`,
+                    attributes: [
+                      attribute("gen_ai.response.model", "trace-test-model"),
+                      attribute(
+                        "gen_ai.system_instructions",
+                        JSON.stringify([{ type: "text", content: systemInstructions }]),
+                      ),
+                      attribute(
+                        "gen_ai.input.messages",
+                        JSON.stringify([
+                          { role: "user", parts: [{ type: "text", content: input }] },
+                        ]),
+                      ),
+                      attribute(
+                        "gen_ai.output.messages",
+                        JSON.stringify([
+                          { role: "assistant", parts: [{ type: "text", content: reply }] },
+                        ]),
+                      ),
+                    ],
+                  })),
+                },
+              ]
+            : []),
         ],
       },
     ],

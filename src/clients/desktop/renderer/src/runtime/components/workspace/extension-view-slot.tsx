@@ -12,6 +12,7 @@ export type ExtensionViewSlotProps = {
   frameId: string;
   /** 截图（宿主弹出层遮住视图期间）。The snapshot shown while a host overlay covers the view. */
   snapshot: string | null;
+  className?: string;
 };
 
 /**
@@ -19,7 +20,13 @@ export type ExtensionViewSlotProps = {
  * The extension view placeholder: registers with the shared measurement, and the `WebContentsView` follows its area
  * and visibility. Unmounting only hides the frame.
  */
-export function ExtensionViewSlot({ host, layout, frameId, snapshot }: ExtensionViewSlotProps) {
+export function ExtensionViewSlot({
+  host,
+  layout,
+  frameId,
+  snapshot,
+  className,
+}: ExtensionViewSlotProps) {
   const ref = React.useRef<HTMLDivElement>(null);
 
   React.useLayoutEffect(() => {
@@ -31,7 +38,7 @@ export function ExtensionViewSlot({ host, layout, frameId, snapshot }: Extension
   return (
     <div
       ref={ref}
-      className={cn("agw-extension-view-slot", snapshot && "is-snapshot")}
+      className={cn("agw-extension-view-slot", snapshot && "is-snapshot", className)}
       data-frame-id={frameId}
     >
       {snapshot ? (

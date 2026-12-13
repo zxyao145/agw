@@ -6085,6 +6085,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/files/repositories/set-changes-staged": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["SetChangesStagedRequest"];
+          "text/json": components["schemas"]["SetChangesStagedRequest"];
+          "application/*+json": components["schemas"]["SetChangesStagedRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryChange[]"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryChange[]"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryChange[]"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/files/repositories/blob": {
     parameters: {
       query?: never;
@@ -6572,6 +6648,82 @@ export interface paths {
           "application/json": components["schemas"]["RootRepositoryRequest"];
           "text/json": components["schemas"]["RootRepositoryRequest"];
           "application/*+json": components["schemas"]["RootRepositoryRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+            "application/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+            "text/json": components["schemas"]["ApiResultOfRepositoryWorkspaceState"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/checkout": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["CheckoutBranchRequest"];
+          "text/json": components["schemas"]["CheckoutBranchRequest"];
+          "application/*+json": components["schemas"]["CheckoutBranchRequest"];
         };
       };
       responses: {
@@ -10656,6 +10808,13 @@ export interface components {
       currentPassword: null | string;
       newPassword: string;
     };
+    CheckoutBranchRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      name: string;
+      remote: boolean;
+    };
     CherryPickRequest: {
       /** Format: uuid */
       projectId: string;
@@ -10902,6 +11061,7 @@ export interface components {
       projectId: string;
       repository: string;
       name: string;
+      expectedWorktreePaths?: null | string[];
     };
     DeleteFeatureRequest: {
       /** Format: uuid */
@@ -12422,6 +12582,7 @@ export interface components {
       upstreamGone: boolean;
       checkout?: null | string;
       checkedOutOutsideProject: boolean;
+      linkedWorktreePaths?: string[];
     };
     /** @description 仓库中的本地与远程跟踪分支。The local and remote-tracking branches in a repository. */
     RepositoryBranchList: {
@@ -12446,6 +12607,8 @@ export interface components {
     RepositoryChange: {
       path: string;
       status: string;
+      stagedStatus?: null | string;
+      unstagedStatus?: null | string;
     };
     /** @description Git 提交字段与引用标记。Git commit fields and reference decorations. */
     RepositoryCommit: {
@@ -12605,6 +12768,16 @@ export interface components {
       apiMajorVersion: number;
       initialized: boolean;
       serverId?: null | string;
+    };
+    SetChangesStagedRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      branch: string;
+      /** @description 省略时操作整个分组。Omit to act on the entire group. */
+      path?: null | string;
+      staged: boolean;
+      directory?: null | boolean;
     };
     /** @enum {unknown} */
     SkillKind: "BuiltIn" | "Local" | "Remote";

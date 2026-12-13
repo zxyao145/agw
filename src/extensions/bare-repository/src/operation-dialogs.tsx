@@ -4,7 +4,6 @@ import type {
   RepositoryBranchList,
   RepositoryBranchUpdate,
   RepositoryCommit,
-  RepositoryCompare,
   RepositoryFastForward,
 } from "@agw/extension-sdk";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -21,7 +20,8 @@ type OperationDialogProps = {
   branches: RepositoryBranchList;
   open: boolean;
   onClose(): void;
-  onSuccess?(): void;
+  onError?(caught: unknown): void;
+  onSuccess?(message: string): void;
 };
 
 function branchOptions(branches: RepositoryBranchList): RefPickerGroup[] {
@@ -112,8 +112,12 @@ function useOperation({
   projectId,
   repository,
   onClose,
+  onError,
   onSuccess,
-}: Pick<OperationDialogProps, "api" | "projectId" | "repository" | "onClose" | "onSuccess">) {
+}: Pick<
+  OperationDialogProps,
+  "api" | "projectId" | "repository" | "onClose" | "onError" | "onSuccess"
+>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -125,18 +129,20 @@ function useOperation({
       try {
         value = await operation();
       } catch (caught) {
-        setError(errorMessage(caught));
+        if (onError) onError(caught);
+        else setError(errorMessage(caught));
         setBusy(false);
         return null;
       }
       setBusy(false);
-      api.ui.notify({ type: "success", message: successMessage(value) });
+      const message = successMessage(value);
       broadcastRefsChanged(api, projectId, repository);
-      onSuccess?.();
+      if (onSuccess) onSuccess(message);
+      else api.ui.notify({ type: "success", message });
       onClose();
       return value;
     },
-    [api, onClose, onSuccess, projectId, repository],
+    [api, onClose, onError, onSuccess, projectId, repository],
   );
 
   return { busy, error, run };
@@ -166,6 +172,7 @@ export function MergeDialog({
   initialSource,
   sourceDirty = false,
   onClose,
+  onError,
   onSuccess,
 }: OperationDialogProps & {
   initialTarget?: string;
@@ -191,42 +198,17 @@ export function MergeDialog({
       branches.remote.some((branch) => branch.name === source),
     ),
   );
-  const [comparison, setComparison] = useState<RepositoryCompare | null>(null);
-  const [comparisonError, setComparisonError] = useState("");
-  const operation = useOperation({ api, projectId, repository, onClose, onSuccess });
+  const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
   const groups = useMemo(() => branchOptions(branches), [branches]);
   const local = Boolean(branchByName(branches, source));
   const remote = branches.remote.some((branch) => branch.name === source);
   const targetProblem = targetError(branches, target);
+  const showMessage = fastForward !== "only";
 
   useEffect(() => {
     setFastForward(local ? "never" : "allow");
     setMessage(mergeMessage(source, target, local, remote));
   }, [local, remote, source, target]);
-
-  useEffect(() => {
-    if (!open || !target || !source) {
-      setComparison(null);
-      setComparisonError("");
-      return;
-    }
-    let active = true;
-    setComparison(null);
-    setComparisonError("");
-    api.repositories
-      .compare({ projectId, repository, left: target, right: source })
-      .then((value) => active && setComparison(value))
-      .catch((caught: unknown) => active && setComparisonError(errorMessage(caught)));
-    return () => {
-      active = false;
-    };
-  }, [api, open, projectId, repository, source, target]);
-
-  const alreadyUpdated = comparison?.right.count === 0;
-  const canFastForward = comparison?.left.count === 0;
-  const diverged = Boolean(comparison && comparison.left.count > 0 && comparison.right.count > 0);
-  const fastForwardOnlyBlocked = fastForward === "only" && diverged;
-  const showMessage = fastForward === "never" || !canFastForward;
 
   return (
     <Dialog
@@ -237,20 +219,9 @@ export function MergeDialog({
       title={`Merge into ${target || "branch"}`}
       size="md"
       busy={operation.busy}
-      error={operation.error || comparisonError}
+      error={operation.error}
       submitLabel="Merge"
-      submitDisabledReason={
-        targetProblem ||
-        (!source
-          ? "Choose a source reference."
-          : !comparison
-            ? "A comparison is required."
-            : alreadyUpdated
-              ? "Already up to date."
-              : fastForwardOnlyBlocked
-                ? "The branches have diverged."
-                : undefined)
-      }
+      submitDisabledReason={targetProblem || (!source ? "Choose a source reference." : undefined)}
       onSubmit={() =>
         void operation.run(
           () =>
@@ -262,12 +233,7 @@ export function MergeDialog({
               fastForward,
               message: showMessage ? message : undefined,
             }),
-          (update) =>
-            updateMessage(
-              `Merged ${source} into ${target}`,
-              update,
-              showMessage ? undefined : comparison?.right.count,
-            ),
+          (update) => updateMessage(`Merged ${source} into ${target}`, update),
         )
       }
     >
@@ -303,31 +269,9 @@ export function MergeDialog({
         items={[
           { value: "never", label: "Create a merge commit" },
           { value: "allow", label: "Fast-forward when possible" },
-          {
-            value: "only",
-            label: "Fast-forward only",
-            description: fastForwardOnlyBlocked
-              ? `${target} and ${source} have diverged.`
-              : undefined,
-          },
+          { value: "only", label: "Fast-forward only" },
         ]}
       />
-      {alreadyUpdated && <p>Already up to date.</p>}
-      {comparison && !alreadyUpdated && (
-        <div className="operation-preview" aria-label="Merge preview">
-          <p>
-            {comparison.right.count} commits from {source} will be included.
-          </p>
-          <ul>
-            {comparison.right.commits.slice(0, 5).map((commit) => (
-              <li key={commit.id}>{commit.subject}</li>
-            ))}
-          </ul>
-          {comparison.right.count > 5 && (
-            <small>And {comparison.right.count - 5} more commits.</small>
-          )}
-        </div>
-      )}
       {showMessage && (
         <TextField
           label="Message"
@@ -349,45 +293,16 @@ export function RebaseDialog({
   initialTarget,
   initialUpstream,
   onClose,
+  onError,
   onSuccess,
 }: OperationDialogProps & { initialTarget?: string; initialUpstream?: string }) {
   const [target, setTarget] = useState(initialTarget ?? branches.defaultBranch);
   const [upstream, setUpstream] = useState(
     initialUpstream ?? branchByName(branches, target)?.upstream ?? "",
   );
-  const [comparison, setComparison] = useState<RepositoryCompare | null>(null);
-  const [comparisonError, setComparisonError] = useState("");
-  const operation = useOperation({ api, projectId, repository, onClose, onSuccess });
+  const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
   const groups = useMemo(() => branchOptions(branches), [branches]);
   const targetProblem = targetError(branches, target);
-
-  useEffect(() => {
-    if (!open || !target || !upstream) {
-      setComparison(null);
-      setComparisonError("");
-      return;
-    }
-    let active = true;
-    setComparison(null);
-    setComparisonError("");
-    api.repositories
-      .compare({ projectId, repository, left: upstream, right: target })
-      .then((value) => active && setComparison(value))
-      .catch((caught: unknown) => active && setComparisonError(errorMessage(caught)));
-    return () => {
-      active = false;
-    };
-  }, [api, open, projectId, repository, target, upstream]);
-
-  const replay =
-    comparison?.right.commits.filter((commit) => !commit.equivalent && commit.parents.length < 2)
-      .length ?? 0;
-  const skipped = comparison?.right.commits.filter((commit) => commit.equivalent).length ?? 0;
-  const droppedMerges =
-    comparison?.right.commits.filter((commit) => commit.parents.length > 1).length ?? 0;
-  const canChange = Boolean(
-    comparison && (comparison.left.count > 0 || skipped > 0 || droppedMerges > 0 || replay > 0),
-  );
 
   return (
     <Dialog
@@ -398,22 +313,15 @@ export function RebaseDialog({
       title={`Rebase ${target || "branch"}`}
       size="md"
       busy={operation.busy}
-      error={operation.error || comparisonError}
+      error={operation.error}
       submitLabel="Rebase"
       submitDisabledReason={
-        targetProblem ||
-        (!upstream
-          ? "Choose an upstream reference."
-          : !comparison
-            ? "A comparison is required."
-            : !canChange
-              ? "Already up to date."
-              : undefined)
+        targetProblem || (!upstream ? "Choose an upstream reference." : undefined)
       }
       onSubmit={() =>
         void operation.run(
           () => api.repositories.rebase({ projectId, repository, target, upstream }),
-          (update) => updateMessage(`Rebased ${target} onto ${upstream}`, update, replay),
+          (update) => updateMessage(`Rebased ${target} onto ${upstream}`, update),
         )
       }
     >
@@ -437,19 +345,10 @@ export function RebaseDialog({
         />
       </label>
       <WhatWillHappen branches={branches} target={target} />
-      <p>
-        Replaying {replay} commits, skipping {skipped} equivalent commits, and dropping{" "}
-        {droppedMerges} merge commits.
-      </p>
       <InlineAlert tone="warning">
         Rebasing rewrites the commits of {target}. If it was pushed, pushing it again needs a force
         push.
       </InlineAlert>
-      {comparison?.left.count === 0 && comparison.right.count === 0 && (
-        <p>
-          {target} is already up to date with {upstream}.
-        </p>
-      )}
     </Dialog>
   );
 }
@@ -552,6 +451,7 @@ export function NewBranchDialog({
   initialStartPoint,
   fixedStartPoint = false,
   onClose,
+  onError,
   onSuccess,
 }: OperationDialogProps & {
   initialStartPoint?: string;
@@ -570,15 +470,17 @@ export function NewBranchDialog({
     try {
       await api.repositories.createBranch({ projectId, repository, name: branch, startPoint });
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (onError) onError(caught);
+      else setError(errorMessage(caught));
       setBusy(false);
       return;
     }
     setBusy(false);
     saveSidebarSelection(projectId, { repository, branch });
-    api.ui.notify({ type: "success", message: `Created branch ${branch}.` });
+    const message = `Created branch ${branch}.`;
     broadcastRefsChanged(api, projectId, repository, branch);
-    onSuccess?.();
+    if (onSuccess) onSuccess(message);
+    else api.ui.notify({ type: "success", message });
     onClose();
   }
 
@@ -646,71 +548,36 @@ export function UpdateRemoteDialog({
   open,
   initialTarget,
   onClose,
+  onError,
   onSuccess,
 }: OperationDialogProps & { initialTarget?: string }) {
   const [branches, setBranches] = useState(initialBranches);
   const [target, setTarget] = useState(initialTarget ?? initialBranches.defaultBranch);
   const [remote, setRemote] = useState("");
   const [mode, setMode] = useState<"only" | "merge" | "rebase">("only");
-  const [fetching, setFetching] = useState(false);
-  const [fetchError, setFetchError] = useState("");
-  const [comparison, setComparison] = useState<RepositoryCompare | null>(null);
-  const [comparisonError, setComparisonError] = useState("");
-  const operation = useOperation({ api, projectId, repository, onClose, onSuccess });
+  const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
   const remoteGroups = useMemo(() => remoteOptions(branches), [branches]);
   const targetProblem = targetError(branches, target);
-  const remoteChoices = remoteGroups.flatMap((group) => group.options);
-  const remoteBranch = remoteChoices.find((branch) => branch.value === remote);
+  const selectedRemote = remote || defaultRemote(branches, target);
 
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    setFetching(true);
-    setFetchError("");
-    void fetchRepositoryRefs(api, projectId, repository, controller.signal)
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        setBranches(value);
-        setRemote(defaultRemote(value, target));
-      })
-      .catch((caught: unknown) => {
-        if (!controller.signal.aborted) setFetchError(errorMessage(caught));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setFetching(false);
-      });
-    return () => controller.abort();
-  }, [api, open, projectId, repository]);
+  async function updateFromRemote() {
+    const fetched = await fetchRepositoryRefs(api, projectId, repository);
+    setBranches(fetched);
+    const source = selectedRemote || defaultRemote(fetched, target);
+    if (!source) throw new Error("Choose a remote branch.");
 
-  useEffect(() => {
-    if (!open || !target || !remote) {
-      setComparison(null);
-      return;
-    }
-    let active = true;
-    setComparison(null);
-    setComparisonError("");
-    api.repositories
-      .compare({ projectId, repository, left: target, right: remote })
-      .then((value) => active && setComparison(value))
-      .catch((caught: unknown) => active && setComparisonError(errorMessage(caught)));
-    return () => {
-      active = false;
-    };
-  }, [api, open, projectId, remote, repository, target]);
-
-  const diverged = Boolean(comparison && comparison.left.count > 0 && comparison.right.count > 0);
-  const alreadyUpdated = comparison?.right.count === 0;
-  const modeItems = [
-    {
-      value: "only",
-      label: "Fast-forward only",
-      disabled: diverged,
-      description: diverged ? `${target} and ${remote} have diverged.` : undefined,
-    },
-    { value: "merge", label: "Merge" },
-    { value: "rebase", label: "Rebase" },
-  ];
+    const update =
+      mode === "rebase"
+        ? await api.repositories.rebase({ projectId, repository, target, upstream: source })
+        : await api.repositories.merge({
+            projectId,
+            repository,
+            target,
+            source,
+            fastForward: mode === "only" ? "only" : "allow",
+          });
+    return { update, source };
+  }
 
   return (
     <Dialog
@@ -720,46 +587,13 @@ export function UpdateRemoteDialog({
       }}
       title={`Update ${target || "branch"} from remote`}
       size="md"
-      busy={fetching || operation.busy}
-      cancellable
-      error={operation.error || fetchError || comparisonError}
+      busy={operation.busy}
+      error={operation.error}
       submitLabel="Update"
-      submitDisabledReason={
-        targetProblem ||
-        (!remote
-          ? "Choose a remote branch."
-          : !comparison
-            ? "A comparison is required."
-            : alreadyUpdated
-              ? "Already up to date."
-              : mode === "only" && diverged
-                ? "Choose Merge or Rebase for diverged branches."
-                : undefined)
-      }
+      submitDisabledReason={targetProblem}
       onSubmit={() =>
-        void operation.run(
-          () =>
-            mode === "rebase"
-              ? api.repositories.rebase({ projectId, repository, target, upstream: remote })
-              : api.repositories.merge({
-                  projectId,
-                  repository,
-                  target,
-                  source: remote,
-                  fastForward: mode === "only" ? "only" : "allow",
-                }),
-          (update) =>
-            updateMessage(
-              `Updated ${target} from ${remote}`,
-              update,
-              mode === "rebase"
-                ? comparison?.right.commits.filter(
-                    (commit) => !commit.equivalent && commit.parents.length < 2,
-                  ).length
-                : mode === "merge" && diverged
-                  ? undefined
-                  : comparison?.right.count,
-            ),
+        void operation.run(updateFromRemote, ({ update, source }) =>
+          updateMessage(`Updated ${target} from ${source}`, update),
         )
       }
     >
@@ -771,7 +605,7 @@ export function UpdateRemoteDialog({
           value={target}
           onValueChange={(value) => {
             setTarget(value);
-            setRemote(defaultRemote(branches, value));
+            setRemote("");
             setMode("only");
           }}
         />
@@ -781,30 +615,23 @@ export function UpdateRemoteDialog({
         <RefPicker
           aria-label="Remote"
           groups={remoteGroups}
-          value={remote}
+          value={selectedRemote}
           onValueChange={setRemote}
-          disabled={fetching || remoteChoices.length === 0}
-          placeholder="Select remote branch"
+          disabled={remoteGroups.length === 0}
+          placeholder="Find matching branch on update"
         />
       </label>
       <WhatWillHappen branches={branches} target={target} />
-      {comparison && (
-        <p>
-          {comparison.right.count} incoming commits from {remoteBranch?.label ?? remote}.
-          {comparison.left.count > 0 && ` ${comparison.left.count} local commits.`}
-        </p>
-      )}
       <RadioGroup
         label="Update mode"
         value={mode}
         onValueChange={(value) => setMode(value as typeof mode)}
-        items={modeItems}
+        items={[
+          { value: "only", label: "Fast-forward only" },
+          { value: "merge", label: "Merge" },
+          { value: "rebase", label: "Rebase" },
+        ]}
       />
-      {alreadyUpdated && (
-        <p>
-          {target} is already up to date with {remote}.
-        </p>
-      )}
     </Dialog>
   );
 }

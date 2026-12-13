@@ -48,6 +48,12 @@
         "icon": "GitCompareArrows",
         "entry": "compare.html",
         "retainContextWhenHidden": true
+      },
+      {
+        "id": "operation-dialog",
+        "title": "Git operation",
+        "icon": "GitBranch",
+        "entry": "workspace-dialog.html"
       }
     ]
   },

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Agw.Files.Abstracts;
+using Agw.Files.Infrastructure.Storage;
 using Agw.Shared.Exceptions;
 
 namespace Agw.Files.Infrastructure.Git;
@@ -37,6 +38,10 @@ public sealed class RepositoryHistory : IRepositoryHistory
         );
         var records = ParseRefRecords(output);
         var defaultBranch = await _refs.DefaultBranchAsync(main, ct);
+        var mainPath = PhysicalPaths.ResolveContent(main);
+        var linkedWorktrees = (await _refs.ListBranchCheckoutsAsync(main, ct))
+            .Where(checkout => !checkout.IsMainWorktree && !RepositoryLayout.IsSamePath(checkout.Path, mainPath))
+            .ToLookup(checkout => checkout.Branch, checkout => checkout.Path, StringComparer.Ordinal);
         var local = new List<(RepositoryBranch Branch, int Order)>();
         var remote = new List<RepositoryBranch>();
         foreach (var fields in records)
@@ -44,7 +49,11 @@ public sealed class RepositoryHistory : IRepositoryHistory
             var fullName = fields[0];
             if (fullName.StartsWith(GitRefs.LocalReferencePrefix, StringComparison.Ordinal))
             {
-                var branch = CreateBranch(root, fullName[GitRefs.LocalReferencePrefix.Length..], fields);
+                var name = fullName[GitRefs.LocalReferencePrefix.Length..];
+                var branch = CreateBranch(root, name, fields) with
+                {
+                    LinkedWorktreePaths = linkedWorktrees[name].ToArray(),
+                };
                 var order =
                     branch.Name == defaultBranch ? 0
                     : branch.Checkout is not null || branch.CheckedOutOutsideProject ? 1

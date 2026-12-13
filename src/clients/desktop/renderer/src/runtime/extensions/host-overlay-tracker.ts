@@ -34,9 +34,12 @@ const MODAL_SLOTS: ReadonlySet<string> = new Set([
   "drawer-overlay",
 ]);
 
+const DESKTOP_TOAST_SLOT = "desktop-toast";
+const ACTIVE_DESKTOP_TOAST =
+  '.agw-desktop-toaster [data-sonner-toast][data-visible="true"][data-mounted="true"][data-removed="false"]';
 export const OVERLAY_SELECTOR = [
   ...OVERLAY_SLOTS.map((slot) => `[data-slot="${slot}"]`),
-  "[data-sonner-toast]",
+  ACTIVE_DESKTOP_TOAST,
 ].join(",");
 
 export type OverlayArea = {
@@ -54,6 +57,7 @@ export type FrameArea = {
   top: number;
   right: number;
   bottom: number;
+  workspaceDialog?: boolean;
 };
 
 /** 在整个文档中查找打开且可见的弹出层。Finds open, visible overlays anywhere in the document. */
@@ -64,7 +68,7 @@ export function findOpenOverlays(document: Document): OverlayArea[] {
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return [];
     if (view.getComputedStyle(element).visibility === "hidden") return [];
-    const slot = element.dataset.slot ?? "sonner-toast";
+    const slot = element.dataset.slot ?? DESKTOP_TOAST_SLOT;
     return [
       {
         left: rect.left,
@@ -88,8 +92,8 @@ function overlaps(left: OverlayArea, right: FrameArea): boolean {
 }
 
 /**
- * 与弹出层重叠的 frame 需要换成截图；模态遮罩或 `obscureAll` 使全部可见 frame 都需要截图。
- * Frames overlapping an overlay need a snapshot; a modal overlay or `obscureAll` covers every visible frame.
+ * 模态遮罩覆盖全部视图，工作台表单保持在非模态弹出层上方。
+ * Modal overlays cover every view. A workbench dialog stays above non-modal overlays.
  */
 export function computeObscuredFrames(
   overlays: readonly OverlayArea[],
@@ -101,7 +105,9 @@ export function computeObscuredFrames(
   }
   return new Set(
     frames
-      .filter((frame) => overlays.some((overlay) => overlaps(overlay, frame)))
+      .filter(
+        (frame) => !frame.workspaceDialog && overlays.some((overlay) => overlaps(overlay, frame)),
+      )
       .map((frame) => frame.frameId),
   );
 }
@@ -163,10 +169,20 @@ export class HostOverlayTracker {
     const frames = [...this.frameElements].flatMap(([frameId, element]): FrameArea[] => {
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return [];
-      return [{ frameId, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }];
+      return [
+        {
+          frameId,
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          workspaceDialog: element.closest("[data-workspace-dialog]") !== null,
+        },
+      ];
     });
     const obscured = computeObscuredFrames(overlays, frames, this.obscureAll);
-    const buttonObscured = this.obscureAll || overlays.length > 0;
+    const buttonObscured =
+      this.obscureAll || overlays.some((overlay) => overlay.slot !== DESKTOP_TOAST_SLOT);
     const key = `${buttonObscured}:${[...obscured].sort().join(",")}`;
     if (key !== this.last) {
       this.last = key;

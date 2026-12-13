@@ -186,7 +186,12 @@ async function clickText(text: string, scope = "document"): Promise<void> {
 // 关闭动画期间旧菜单仍在 DOM 中，只在打开的菜单内查找。A closing menu stays in the DOM, so search only the open one.
 const OPEN_MENU = `document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]')`;
 const OPEN_CONTEXT_MENU = `document.querySelector('[data-slot="context-menu-content"][data-state="open"]')`;
+const OPEN_WORKSPACE_MENU = `document.querySelector('[data-workspace-action-menu]')`;
 const OPEN_DIALOG = `document.querySelector('[data-slot="dialog-content"][data-state="open"]')`;
+
+function workspaceMenuAction(label: string): string {
+  return `[...(${OPEN_WORKSPACE_MENU}?.querySelectorAll('[role="menuitem"]') ?? [])].find((item) => item.textContent.trim() === ${JSON.stringify(label)})`;
+}
 
 /**
  * Radix 菜单按 pointerdown 打开。关闭动画期间旧内容仍在监听 pointerdown，会把刚打开的菜单当作外部点击关闭，所以先等它卸载。
@@ -663,6 +668,7 @@ async function boot(): Promise<void> {
     config.phase === "first" ||
     config.phase === "isolation" ||
     config.phase === "frame-visibility" ||
+    config.phase === "workspace-menu" ||
     config.phase === "server-extension" ||
     config.phase === "local-skills"
   ) {
@@ -827,10 +833,7 @@ async function bareRepositoryWorkflow(): Promise<void> {
       `[...document.querySelectorAll('button')].find((button) => (button.getAttribute('aria-label') ?? button.textContent.trim()) === ${JSON.stringify(label)})`;
     const sidebarMenu = async (trigger: string, label: string) => {
       await clickInFrame(sidebar, button(trigger));
-      await clickInFrame(
-        sidebar,
-        `[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === ${JSON.stringify(label)})`,
-      );
+      await clickHostElement(workspaceMenuAction(label));
     };
     const managerView = `${EXTENSION_IDS.bareRepository}:repositories`;
     const openManager = async () => {
@@ -917,6 +920,10 @@ async function bareRepositoryWorkflow(): Promise<void> {
       "the Git management heading",
     );
     pass("the Git sidebar clones a repository and opens Manage repositories");
+    if (config.phase === "workspace-menu") {
+      await bareRepositoryWorkspaceMenus(sidebar, frame);
+      return;
+    }
     await clickInFrame(frame, button("Clone"));
     await fill({ url, name: "module-beta" });
     await submitDialog("module-beta cloned through the extension");
@@ -1369,6 +1376,228 @@ async function bareRepositoryWorkflow(): Promise<void> {
   }
   await disable(EXTENSION_IDS.bareRepository);
   await untilStatus(EXTENSION_IDS.bareRepository, "Disabled");
+}
+
+async function bareRepositoryWorkspaceMenus(
+  sidebar: FrameHandle,
+  main: FrameHandle,
+): Promise<void> {
+  const contents = host();
+  const branch = `document.querySelector('button[data-branch="trunk"]')`;
+  const filter = `document.querySelector('input[aria-label="Filter branches"]')`;
+  const menuClosed = () => untilHost(`!${OPEN_WORKSPACE_MENU}`, "the workspace menu to close");
+  const sendClick = (
+    target: WebContents,
+    point: { x: number; y: number },
+    button: "left" | "right",
+  ) => {
+    target.sendInputEvent({ type: "mouseMove", ...point });
+    target.sendInputEvent({ type: "mouseDown", ...point, button, clickCount: 1 });
+    target.sendInputEvent({ type: "mouseUp", ...point, button, clickCount: 1 });
+  };
+  const rightClick = async (frame: FrameHandle, element: string) => {
+    await until(() => frame.view.getVisible(), "the menu source to be visible");
+    const point = await until(
+      () =>
+        evalFrame<{ x: number; y: number } | null>(
+          frame,
+          `(() => {
+            const target = ${element};
+            if (!target) return null;
+            const bounds = target.getBoundingClientRect();
+            const x = Math.floor(Math.min(bounds.right, innerWidth) - 8);
+            const y = Math.floor(bounds.top + bounds.height / 2);
+            return target.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+          })()`,
+        ),
+      "a right-click point near the edge of the source view",
+    );
+    frame.view.webContents.focus();
+    sendClick(frame.view.webContents, point, "right");
+  };
+
+  await focusHostWindow();
+  const splitter = await hostCenter(
+    `document.querySelector('[data-testid="split-resize-handle"]')`,
+  );
+  const initialWidth = sidebar.view.getBounds().width;
+  const narrower = { x: splitter.x - 110, y: splitter.y };
+  contents.sendInputEvent({ type: "mouseMove", ...splitter });
+  contents.sendInputEvent({ type: "mouseDown", ...splitter, button: "left", clickCount: 1 });
+  contents.sendInputEvent({ type: "mouseMove", ...narrower, modifiers: ["leftbuttondown"] });
+  contents.sendInputEvent({ type: "mouseUp", ...narrower, button: "left", clickCount: 1 });
+  await until(() => sidebar.view.getBounds().width < initialWidth, "the narrower Git sidebar");
+
+  const zoom = contents.getZoomFactor();
+  const originalScale = await evalHost<number>("window.devicePixelRatio");
+  const setWorkbenchZoom = async (factor: number) => {
+    contents.setZoomFactor(factor);
+    const scale = (originalScale * factor) / zoom;
+    await untilHost(`Math.abs(window.devicePixelRatio - ${scale}) < 0.01`, "the workbench zoom");
+    await until(async () => {
+      const width = await evalHost<number>(
+        `document.querySelector('[data-frame-id="${sidebar.frameId}"]').getBoundingClientRect().width`,
+      );
+      return Math.abs(sidebar.view.getBounds().width - width * factor) <= 1;
+    }, "the zoomed sidebar bounds");
+  };
+  await setWorkbenchZoom(1.2);
+  await rightClick(sidebar, branch);
+  await untilHost(
+    `Boolean(${workspaceMenuAction("Show history")})`,
+    "the workspace branch context menu",
+  );
+  pressHostKey("Escape");
+  await menuClosed();
+  await until(() => sidebar.view.webContents.isFocused(), "focus to return to the Git sidebar");
+  assert.equal(await evalFrame(sidebar, `document.activeElement === ${branch}`), true);
+  await setWorkbenchZoom(zoom);
+
+  await rightClick(sidebar, branch);
+  await until(
+    async () => !main.view.getVisible() && (await evalHost<boolean>(snapshotLoaded(main.frameId))),
+    "the menu to cover the main Git view",
+    undefined,
+    () => overlayState(main),
+  );
+  const historyItem = workspaceMenuAction("Show history");
+  const historyPoint = await hostCenter(historyItem);
+  const sidebarBounds = sidebar.view.getBounds();
+  assert.ok(historyPoint.x > (sidebarBounds.x + sidebarBounds.width) / contents.getZoomFactor());
+  assert.equal(
+    await evalHost(`(() => {
+      const range = document.createRange();
+      range.selectNodeContents((${historyItem}).lastElementChild);
+      return range.getClientRects().length;
+    })()`),
+    1,
+  );
+  sendClick(contents, historyPoint, "left");
+  const history = await untilViewerFrame(EXTENSION_IDS.bareRepository, "history");
+  const commit = `document.querySelector('[data-testid="history-commit"]')`;
+  await rightClick(history, commit);
+  await untilHost(
+    `Boolean(${workspaceMenuAction("Copy commit hash")})`,
+    "the workspace commit context menu",
+  );
+  assert.equal(
+    await evalHost(`(() => {
+      const menu = ${OPEN_WORKSPACE_MENU};
+      const rect = menu.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    })()`),
+    true,
+  );
+  await clickInFrame(sidebar, filter);
+  await menuClosed();
+  assert.equal(await evalFrame(sidebar, `document.activeElement === ${filter}`), true);
+
+  await clickInFrame(sidebar, `document.querySelector('button[aria-label="New"]')`);
+  await untilHost(`Boolean(${workspaceMenuAction("New branch…")})`, "the workspace toolbar menu");
+  pressHostKey("Down");
+  pressHostKey("Escape");
+  await menuClosed();
+  await clickInFrame(sidebar, `document.querySelector('button[aria-label="Actions for trunk"]')`);
+  await untilHost(
+    `Boolean(${workspaceMenuAction("Copy branch name")})`,
+    "the workspace branch button menu",
+  );
+  for (const key of "cop") pressHostKey(key);
+  await untilHost(
+    `document.activeElement === ${workspaceMenuAction("Copy branch name")}`,
+    "the highlighted Copy branch name action",
+  );
+  pressHostKey("Enter");
+  await menuClosed();
+  await until(
+    async () => (await clipboard.readText()) === "trunk",
+    "the branch name copied by keyboard",
+  );
+
+  const cancellations = api<(string | null)[]>(
+    sidebar,
+    `const anchor = { kind: "point", x: 20, y: 150 };
+    return Promise.all(["First menu", "Replacement menu"].map((label) =>
+      api.ui.showWorkspaceMenu({ anchor, items: [{ kind: "action", id: label, label }] })));`,
+  );
+  await untilHost(
+    `Boolean(${workspaceMenuAction("Replacement menu")}) && !${workspaceMenuAction("First menu")}`,
+    "only the replacement menu",
+  );
+  pressHostKey("Escape");
+  assert.deepEqual(await cancellations, [null, null]);
+  pass(
+    "Git extension menus use the workbench bounds, layer over other views, and restore keyboard focus",
+  );
+
+  const verifyDialog = async (title: string) => {
+    const frame = await untilFrame(EXTENSION_IDS.bareRepository, "workspaceDialog");
+    await until(() => frame.view.getVisible(), "the visible workbench dialog");
+    const panel = await until(
+      () =>
+        evalFrame<{ right: number } | null>(
+          frame,
+          `(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        if (!dialog || dialog.querySelector('h2')?.textContent !== ${JSON.stringify(title)}) return null;
+        const rect = dialog.getBoundingClientRect();
+        return { right: rect.right };
+      })()`,
+        ),
+      title,
+    );
+    const bounds = frame.view.getBounds();
+    const side = sidebar.view.getBounds();
+    const layers = hooks.mainWindow()!.contentView.children;
+    assert.ok(layers.indexOf(frame.view) > layers.indexOf(sidebar.view));
+    assert.ok(layers.indexOf(frame.view) > layers.indexOf(history.view));
+    const overlayWidth = await evalHost<number>(
+      `document.querySelector('[data-workspace-dialog]').getBoundingClientRect().width`,
+    );
+    assert.ok(Math.abs(bounds.width - overlayWidth * contents.getZoomFactor()) <= 1);
+    assert.ok(
+      bounds.x + panel.right * frame.view.webContents.getZoomFactor() > side.x + side.width,
+    );
+    assert.equal(
+      await evalFrame(frame, `getComputedStyle(document.body).backgroundColor`),
+      "rgba(0, 0, 0, 0)",
+    );
+    assert.equal(
+      await evalHost(`getComputedStyle(document.querySelector('[data-frame-id="${frame.frameId}"]')).backgroundColor`),
+      "rgba(0, 0, 0, 0)",
+    );
+    await until(() => frame.view.webContents.isFocused(), "keyboard focus in the workbench dialog");
+    return frame;
+  };
+  const dialogClosed = () =>
+    until(
+      () => !frameOf(EXTENSION_IDS.bareRepository, "workspaceDialog"),
+      "the Git workbench dialog to close",
+    );
+
+  await rightClick(sidebar, branch);
+  sendClick(contents, await hostCenter(workspaceMenuAction("Rebase")), "left");
+  const rebase = await verifyDialog("Rebase trunk");
+  pressKey(rebase, "Escape");
+  await dialogClosed();
+  await until(
+    () => sidebar.view.webContents.isFocused(),
+    "focus to return to the sidebar after Rebase",
+  );
+
+  await rightClick(history, commit);
+  sendClick(
+    contents,
+    await hostCenter(workspaceMenuAction("New branch from this commit…")),
+    "left",
+  );
+  const newBranch = await verifyDialog("New branch");
+  await clickInFrame(
+    newBranch,
+    `[...document.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')`,
+  );
+  await dialogClosed();
+  pass("Git forms from the sidebar and Main Workspace share the same native workbench overlay");
 }
 
 /**
@@ -1919,15 +2148,36 @@ async function hostOverlays(): Promise<void> {
   );
   await pressEscape();
   await until(() => main.view.getVisible(), "the main view after the dialog closes");
+  const mainSnapshot = `[data-frame-id="${main.frameId}"] img`;
+  await untilHost(`!document.querySelector('${mainSnapshot}')`, "the dialog snapshot to go away");
 
-  // 通知显示在标题栏位置；多行内容使它向下延伸到视图上。The toast sits at the title bar; many lines make it reach the view.
+  // 长通知在窗口顶部下方显示，并且可以滚动。Long toasts appear below the window top and can scroll.
   await api(main, `api.ui.notify({ type: "info", message: "Overlay toast ".repeat(60) });`);
-  await untilHost(`Boolean(document.querySelector('[data-sonner-toast]'))`, "the toast");
-  const state = () => overlayState(main);
-  await until(() => !main.view.getVisible(), "the toast to cover the main view", 20_000, state);
+  await untilHost(
+    `(() => {
+      const toast = document.querySelector('[data-sonner-toast][data-mounted="true"]');
+      return toast && toast.getAnimations().length === 0;
+    })()`,
+    "the toast to finish appearing",
+  );
+  await until(() => !main.view.getVisible(), "the toast to cover the main view");
+  await untilHost(
+    `Boolean(document.querySelector('${mainSnapshot}'))`,
+    "the snapshot behind the toast",
+  );
+  assert.equal(
+    await evalHost<boolean>(`(() => {
+      const content = document.querySelector('[data-sonner-toast] [data-content]');
+      content.scrollTop = content.scrollHeight;
+      const toast = content.closest('[data-sonner-toast]').getBoundingClientRect();
+      return toast.top === 100 && content.scrollTop > 0;
+    })()`),
+    true,
+  );
   await clickHost("[data-sonner-toast] [data-close-button]");
   await untilHost(`!document.querySelector('[data-sonner-toast]')`, "the toast to close");
-  await until(() => main.view.getVisible(), "the main view after the toast", 20_000, state);
+  await until(() => main.view.getVisible(), "the main view after the toast closes");
+  await untilHost(`!document.querySelector('${mainSnapshot}')`, "the toast snapshot to go away");
 
   // 快速打开并关闭菜单 20 次。Open and close a menu 20 times quickly.
   await evalHost(`(async () => {
@@ -1940,7 +2190,7 @@ async function hostOverlays(): Promise<void> {
     return true;
   })()`);
   await delay(1500);
-  assert.equal(main.view.getVisible(), true, await state());
+  assert.equal(main.view.getVisible(), true, await overlayState(main));
   assert.equal(
     await evalHost<boolean>(
       `Boolean(document.querySelector('[data-frame-id="${main.frameId}"] img'))`,
@@ -12038,6 +12288,11 @@ async function run(): Promise<void> {
   }
   if (config.phase === "local-skills") {
     await localSkillsImport();
+    return;
+  }
+  if (config.phase === "workspace-menu") {
+    await bundledDefaults();
+    await bareRepositoryWorkflow();
     return;
   }
   if (config.phase === "server-extension") {

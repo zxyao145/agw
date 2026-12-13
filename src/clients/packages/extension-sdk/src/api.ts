@@ -309,6 +309,22 @@ export interface ExtensionApi {
      * Opens an `http:` or `https:` URL in the system browser. URLs on approved hosts open directly; others need the user's confirmation.
      */
     openExternal(url: string): Promise<void>;
+    /** 显示工作台操作菜单，返回选中的条目 ID 或 null。Shows a workbench action menu and returns the selected ID or null. */
+    showWorkspaceMenu(
+      request: WorkspaceMenuRequest,
+      options?: { signal?: AbortSignal },
+    ): Promise<string | null>;
+    /**
+     * 把自身在 `mainViews` 声明的视图作为工作台表单打开。关闭后返回 JSON 结果，取消时返回 null。
+     * Opens the extension's own view declared in `mainViews` as a workbench dialog. Returns its JSON result, or null on cancellation.
+     */
+    showWorkspaceDialog<Result = unknown>(
+      view: string,
+      params?: unknown,
+      options?: { signal?: AbortSignal },
+    ): Promise<Result | null>;
+    /** 关闭当前工作台表单并返回 JSON 结果。Closes the current workbench dialog with a JSON result. */
+    closeWorkspaceDialog(result?: unknown): Promise<void>;
     /**
      * 在 Desktop 窗口上显示图片预览，与聊天中的图片预览相同：滚轮与按钮缩放，拖动平移，右键菜单复制或另存图片，点击背景
      * 或 `Esc` 关闭。用户关闭时 resolve；同一时间只有一个预览，新的预览替换当前预览，被替换的调用 resolve；发出调用的页面
@@ -340,6 +356,29 @@ export interface ExtensionApi {
     apply(): Disposable;
   };
 }
+
+/** 来源视图的 CSS 像素坐标。Coordinates in CSS pixels within the originating view. */
+export type WorkspaceMenuAnchor =
+  | { kind: "point"; x: number; y: number }
+  | { kind: "rect"; x: number; y: number; width: number; height: number };
+
+export type WorkspaceMenuItem =
+  | {
+      kind: "action";
+      id: string;
+      label: string;
+      /** Lucide 图标名称。A Lucide icon name. */
+      icon?: string;
+      disabled?: boolean;
+      disabledReason?: string;
+      destructive?: boolean;
+    }
+  | { kind: "separator" };
+
+export type WorkspaceMenuRequest = {
+  anchor: WorkspaceMenuAnchor;
+  items: readonly WorkspaceMenuItem[];
+};
 
 export type FloatingButtonOptions = {
   /** 按钮提示文字与无障碍名称。The button tooltip and accessible name. */
@@ -499,9 +538,11 @@ export interface WorkspaceState {
 export interface OpenFileOptions {
   /** 以预览标签打开，缺省为 false。Opens a preview tab; false by default. */
   preview?: boolean;
+  /** 打开对应的 Git Diff。Opens the corresponding Git diff. */
+  diffScope?: "staged" | "unstaged";
 }
 
-export interface OpenMainViewOptions extends OpenFileOptions {
+export interface OpenMainViewOptions extends Pick<OpenFileOptions, "preview"> {
   /** 区分同一视图的多个标签，长度为 1 至 256。Distinguishes tabs of one view, 1 to 256 characters. */
   key?: string;
   /** 标签标题，长度为 1 至 100。The tab title, 1 to 100 characters. */
@@ -948,6 +989,7 @@ export type ExtensionFrameKind =
   | "background"
   | "sidebarView"
   | "mainView"
+  | "workspaceDialog"
   | "floatingPopup"
   | "fileViewer"
   | "settings";

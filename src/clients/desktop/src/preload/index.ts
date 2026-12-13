@@ -158,6 +158,10 @@ const bridge: AgwDesktopBridge = {
     ipcRenderer.invoke("agw:reveal-extension-frames", hostInstanceId, frameIds),
   focusExtensionFrame: (hostInstanceId, frameId) =>
     ipcRenderer.invoke("agw:focus-extension-frame", hostInstanceId, frameId),
+  openExtensionWorkspaceMenu: (hostInstanceId, request) =>
+    ipcRenderer.invoke("agw:open-extension-workspace-menu", hostInstanceId, request),
+  closeExtensionWorkspaceMenu: (hostInstanceId, id, restoreFocus) =>
+    ipcRenderer.invoke("agw:close-extension-workspace-menu", hostInstanceId, id, restoreFocus),
   setExtensionFrameBackground: (hostInstanceId, color) =>
     ipcRenderer.invoke("agw:set-extension-frame-background", hostInstanceId, color),
   destroyExtensionFrame: (hostInstanceId, frameId) =>

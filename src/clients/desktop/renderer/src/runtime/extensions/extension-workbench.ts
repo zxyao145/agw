@@ -154,7 +154,7 @@ export class ExtensionWorkbench {
         continue;
       }
       try {
-        action.resolve(this.actions.get(action.method)!(...action.args));
+        action.resolve(this.actions.get(action.method)!(...action.args, action.signal as never));
       } catch (error) {
         action.reject(error);
       }

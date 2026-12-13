@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
@@ -814,9 +814,11 @@ test(
     const view = page.getByRole("group", { name: "Changes view" });
     const list = view.getByRole("button", { name: "List" });
     const treeButton = view.getByRole("button", { name: "Tree" });
+    assert.equal(await treeButton.getAttribute("aria-pressed"), "true");
+    await list.press("Enter");
     await page
-      .getByRole("list", { name: "Uncommitted changes" })
-      .getByRole("button", { name: /z-root\.txt/u })
+      .getByRole("list", { name: "Unstaged", exact: true })
+      .getByText("z-root.txt", { exact: true })
       .waitFor();
     assert.equal(await list.getAttribute("aria-pressed"), "true");
     await treeButton.press("Enter");
@@ -830,8 +832,14 @@ test(
         (element) =>
           document.getElementById(element.getAttribute("aria-activedescendant")!)?.dataset.path,
       );
+    const focusFirstUnstagedDirectory = async () => {
+      await tree.press("Home");
+      await tree.press("ArrowDown");
+      await tree.press("ArrowDown");
+      await tree.press("ArrowRight");
+    };
     await alpha.waitFor();
-    await tree.press("Home");
+    await focusFirstUnstagedDirectory();
     assert.equal(await activePath(), "alpha");
     await tree.press("ArrowRight");
     assert.equal(await activePath(), "alpha/deep/same.txt");
@@ -850,16 +858,20 @@ test(
     });
     await alpha.waitFor();
     assert.equal(await activePath(), "z-root.txt");
-    await tree.press("ArrowUp");
+    await tree.press("Home");
+    await tree.press("ArrowRight");
     const deleted = tree.getByRole("treeitem", { name: "README.md (Deleted)" });
     assert.equal(await activePath(), "README.md");
-    assert.equal(await deleted.getAttribute("aria-disabled"), "true");
+    const openedDeletion = Promise.withResolvers<Record<string, unknown>>();
+    beforeRequest(({ method, input }) => {
+      if (method === "workspace.openFile") openedDeletion.resolve(input);
+    });
     await tree.press("Enter");
-    await deleted.dblclick({ force: true });
-    assert.equal(
-      rpcRequests.some(({ method }) => method === "workspace.openFile"),
-      false,
-    );
+    assert.deepEqual(await openedDeletion.promise, {
+      uri: `agw-cloud://local/${projectId}/workspace/project/README.md`,
+      options: { preview: true, diffScope: "staged" },
+    });
+    assert.equal(await deleted.getAttribute("aria-selected"), "true");
     assert.equal(
       rpcRequests.some(({ method, input }) => method === "repositories.tree" && input.path !== ""),
       false,
@@ -872,7 +884,7 @@ test(
       if ((input.options as { preview: boolean }).preview) opened.resolve(input);
       else pinned.resolve(input);
     });
-    await tree.press("Home");
+    await focusFirstUnstagedDirectory();
     await tree.press("ArrowRight");
     await tree.press("ArrowRight");
     await tree.press("Enter");
@@ -926,8 +938,10 @@ test(
 );
 
 test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000 }, async (t) => {
-  const { page, workspace, projectId, git, beforeRequest, rpcRequests, errors } =
-    await openRepository(t, "sidebar");
+  const { page, workspace, projectId, git, beforeRequest, errors } = await openRepository(
+    t,
+    "sidebar",
+  );
   git("rm", "README.md");
   await writeFile(resolve(workspace, "project/README.md"), "Recreated\n");
   await page.reload();
@@ -938,23 +952,34 @@ test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000
   const deleted = tree.getByRole("treeitem", { name: "README.md (Deleted)" });
   const recreated = tree.getByRole("treeitem", { name: "README.md (Untracked)" });
   await recreated.waitFor();
-  assert.equal(await deleted.getAttribute("aria-disabled"), "true");
   await tree.press("Home");
+  await tree.press("ArrowRight");
   assert.equal(await tree.getAttribute("aria-activedescendant"), await deleted.getAttribute("id"));
-  await tree.press("Enter");
-  assert.ok(rpcRequests.every(({ method }) => method !== "workspace.openFile"));
-
-  const opened = Promise.withResolvers<unknown>();
+  const stagedDiff = Promise.withResolvers<Record<string, unknown>>();
+  const unstagedDiff = Promise.withResolvers<Record<string, unknown>>();
   beforeRequest(({ method, input }) => {
-    if (method === "workspace.openFile") opened.resolve(input.uri);
+    if (method !== "workspace.openFile") return;
+    const options = input.options as { diffScope: string };
+    if (options.diffScope === "staged") stagedDiff.resolve(input);
+    else unstagedDiff.resolve(input);
+  });
+  const uri = `agw-cloud://local/${projectId}/workspace/project/README.md`;
+  await tree.press("Enter");
+  assert.deepEqual(await stagedDiff.promise, {
+    uri,
+    options: { preview: true, diffScope: "staged" },
   });
   await tree.press("ArrowDown");
+  await tree.press("ArrowRight");
   assert.equal(
     await tree.getAttribute("aria-activedescendant"),
     await recreated.getAttribute("id"),
   );
   await tree.press("Enter");
-  assert.equal(await opened.promise, `agw-cloud://local/${projectId}/workspace/project/README.md`);
+  assert.deepEqual(await unstagedDiff.promise, {
+    uri,
+    options: { preview: true, diffScope: "unstaged" },
+  });
   await modes.getByRole("button", { name: "List" }).click();
   await modes.getByRole("button", { name: "Tree" }).click();
   await recreated.waitFor();
@@ -963,6 +988,103 @@ test("Sidebar_ChangesTree_RecreatedPathCanBeOpenedByKeyboard", { timeout: 20_000
     await tree.getAttribute("aria-activedescendant"),
     await recreated.getAttribute("id"),
   );
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_ChangesModes_ShowAFileInBothStagingGroups", async (t) => {
+  const { page, workspace, git, errors } = await openRepository(t, "sidebar");
+  const directory = resolve(workspace, "project/src");
+  await mkdir(directory);
+  await writeFile(resolve(directory, "both.txt"), "Staged\n");
+  git("add", "src/both.txt");
+  await writeFile(resolve(directory, "both.txt"), "Unstaged\n");
+  await page.reload();
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+
+  const modes = page.getByRole("group", { name: "Changes view" });
+  assert.equal(
+    await modes.getByRole("button", { name: "Tree" }).getAttribute("aria-pressed"),
+    "true",
+  );
+  const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+  const stagedGroup = tree.getByRole("treeitem", { name: "Staged (1 file)", exact: true });
+  const unstagedGroup = tree.getByRole("treeitem", { name: "Unstaged (1 file)", exact: true });
+  const staged = tree.getByRole("treeitem", { name: "src/both.txt (Added)" });
+  const unstaged = tree.getByRole("treeitem", { name: "src/both.txt (Modified)" });
+  await staged.waitFor();
+  await unstaged.waitFor();
+  await stagedGroup.click();
+  await staged.waitFor({ state: "detached" });
+  assert.equal(await unstagedGroup.getAttribute("aria-expanded"), "true");
+  await modes.getByRole("button", { name: "List" }).click();
+  await page.getByRole("button", { name: "Staged 1 file", exact: true }).click();
+  const stagedList = page.getByRole("list", { name: "Staged", exact: true });
+  const unstagedList = page.getByRole("list", { name: "Unstaged", exact: true });
+  await stagedList.getByText("both.txt", { exact: true }).waitFor();
+  await unstagedList.getByText("both.txt", { exact: true }).waitFor();
+  assert.equal(await stagedList.locator(".status").textContent(), "A");
+  assert.equal(await unstagedList.locator(".status").textContent(), "M");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", async (t) => {
+  const { page, workspace, git, errors } = await openRepository(t, "sidebar");
+  const checkout = resolve(workspace, "project");
+  const directory = resolve(checkout, "src/nested");
+  await mkdir(directory, { recursive: true });
+  await writeFile(resolve(directory, "one.txt"), "One\n");
+  await writeFile(resolve(directory, "two.txt"), "Two\n");
+  await writeFile(resolve(checkout, "pending.txt"), "Pending\n");
+  await writeFile(resolve(checkout, "README.md"), "Index\n");
+  git("add", "README.md");
+  await writeFile(resolve(checkout, "README.md"), "Working\n");
+
+  await page.reload();
+  await page.addStyleTag({ url: "/__agw/theme-defaults.css" });
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+  const folder = tree.getByRole("treeitem", { name: "src/nested (2 files)", exact: true });
+  const colors = await folder.locator(".changes-tree-folder-icon").evaluate((element) => {
+    const reference = document.createElement("span");
+    reference.style.color = "var(--color-blue-500)";
+    element.after(reference);
+    const folder = getComputedStyle(element).color;
+    const expectedFolder = getComputedStyle(reference).color;
+    reference.style.color = "var(--foreground)";
+    const expectedAction = getComputedStyle(reference).color;
+    reference.remove();
+    return { folder, expectedFolder, expectedAction };
+  });
+  const stageDirectory = folder.getByRole("button", { name: "Stage src/nested", exact: true });
+  assert.equal(colors.folder, colors.expectedFolder);
+  assert.equal(
+    await stageDirectory.locator("svg").evaluate((element) => getComputedStyle(element).color),
+    colors.expectedAction,
+  );
+  await stageDirectory.click();
+  await tree.getByRole("treeitem", { name: "Staged (3 files)", exact: true }).waitFor();
+  assert.equal(git("show", ":README.md"), "Index");
+  assert.equal(
+    git("diff", "--cached", "--name-only"),
+    "README.md\nsrc/nested/one.txt\nsrc/nested/two.txt",
+  );
+  await folder.getByRole("button", { name: "Unstage src/nested", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "Staged (1 file)", exact: true }).waitFor();
+
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  const unstaged = page.getByRole("region", { name: "Unstaged", exact: true });
+  const staged = page.getByRole("region", { name: "Staged", exact: true });
+  await unstaged.getByRole("button", { name: "Stage pending.txt", exact: true }).press("Enter");
+  await staged.getByRole("button", { name: "Unstage pending.txt", exact: true }).waitFor();
+  await staged.getByRole("button", { name: "Unstage pending.txt", exact: true }).click();
+  await unstaged.getByRole("button", { name: "Stage pending.txt", exact: true }).waitFor();
+  await unstaged.getByRole("button", { name: "Stage All", exact: true }).click();
+  await staged.getByRole("button", { name: "Staged 4 files", exact: true }).waitFor();
+  assert.equal(git("show", ":README.md"), "Working");
+  await staged.getByRole("button", { name: "Unstage All", exact: true }).click();
+  await unstaged.getByRole("button", { name: "Unstaged 4 files", exact: true }).waitFor();
+  assert.equal(git("diff", "--cached", "--name-only"), "");
+  assert.match(git("diff", "README.md"), /\+Working/u);
   assert.deepEqual(errors, []);
 });
 
@@ -984,6 +1106,8 @@ test(
     const untracked = tree.getByRole("treeitem", { name: "target.txt (Untracked)" });
     await untracked.waitFor();
     await tree.press("Home");
+    await tree.press("ArrowDown");
+    await tree.press("ArrowRight");
     await tree.press("ArrowDown");
     assert.equal(
       await tree.getAttribute("aria-activedescendant"),
@@ -1282,8 +1406,11 @@ test("Sidebar_SelectBranch_KeepsTheBranchListWithoutLoadingIt", { timeout: 20_00
 test("MergeDialog_LocalSource_SubmitsTargetSourceModeAndMessage", async (t) => {
   const { page, errors, rpcRequests, projectId, git } = await openRepository(t, "merge");
   await page.getByLabel("Message", { exact: true }).fill("Merge B into A after review");
-  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  const submit = page.getByRole("button", { name: "Merge", exact: true });
+  assert.equal(await submit.isEnabled(), true);
+  await submit.click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.ok(rpcRequests.every(({ method }) => method !== "repositories.compare"));
   assert.deepEqual(rpcRequests.at(-1), {
     method: "repositories.merge",
     input: {
@@ -1299,21 +1426,69 @@ test("MergeDialog_LocalSource_SubmitsTargetSourceModeAndMessage", async (t) => {
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_FeatureWithoutCommitsAhead_DisablesMergeIntoDefaultBranch", async (t) => {
-  const { page, errors } = await openRepository(t, "sidebar-feature");
+test("Sidebar_FeatureWithoutCommitsAhead_AllowsSubmittingMergeIntoDefaultBranch", async (t) => {
+  const { page, errors, rpcRequests, git } = await openRepository(t, "sidebar-feature");
+  const before = git("rev-parse", "main");
   await page.locator('[data-branch="261130-feature"]').click({ button: "right" });
   const merge = page.getByRole("menuitem", { name: "Merge into default branch", exact: true });
-  assert.equal(await merge.isDisabled(), true);
-  assert.equal(await merge.getAttribute("title"), "No commits ahead of main.");
+  await page.getByRole("menuitem", { name: "Delete Directory", exact: true }).waitFor();
+  await page.getByRole("menuitem", { name: "Delete Directory & Branch", exact: true }).waitFor();
   assert.equal(await page.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
+  assert.equal(await merge.isEnabled(), true);
+  await merge.click();
+  const submit = page.getByRole("button", { name: "Merge", exact: true });
+  assert.equal(await submit.isEnabled(), true);
+  await submit.click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.deepEqual(
+    rpcRequests
+      .map(({ method }) => method)
+      .filter((method) => method === "repositories.merge" || method === "repositories.compare"),
+    ["repositories.merge"],
+  );
+  assert.equal(git("rev-parse", "main"), before);
+  assert.deepEqual(errors, []);
+});
+
+test("RebaseDialog_WorkspaceWidthPreservesUpstreamSelectionAndSubmission", async (t) => {
+  const { page, errors, rpcRequests, projectId, git, newer } = await openRepository(t, "sidebar");
+  await page.setViewportSize({ width: 760, height: 690 });
+  const sidebar = page.locator("#root");
+  await sidebar.evaluate((element) => {
+    element.style.width = "220px";
+  });
+  await page.locator('[data-branch="A"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rebase", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Rebase A" });
+  await dialog.waitFor();
+  const bounds = (await dialog.boundingBox())!;
+  const sidebarRight = await sidebar.evaluate((element) => element.getBoundingClientRect().right);
+  assert.ok(bounds.x + bounds.width > sidebarRight);
+  assert.equal(Math.round(bounds.x + bounds.width / 2), 380);
+  await page.getByRole("button", { name: "Onto", exact: true }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  const submit = page.getByRole("button", { name: "Rebase", exact: true });
+  assert.equal(await submit.isEnabled(), true);
+  await submit.click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.deepEqual(
+    rpcRequests.filter(
+      ({ method }) => method === "repositories.rebase" || method === "repositories.compare",
+    ),
+    [
+      {
+        method: "repositories.rebase",
+        input: { projectId, repository: "project", target: "A", upstream: "B" },
+      },
+    ],
+  );
+  assert.equal(git("rev-parse", "A"), newer);
   assert.deepEqual(errors, []);
 });
 
 test("Sidebar_LocalBranch_UsesShortMenuLabelsAndDeletesAfterConfirmation", async (t) => {
-  const { page, errors, rpcRequests, projectId, git, answerMessageBoxes } = await openRepository(
-    t,
-    "sidebar",
-  );
+  const { page, errors, rpcRequests, projectId, git, answerMessageBoxes, beforeRequest } =
+    await openRepository(t, "sidebar");
   const row = page.locator('[data-branch="A"]');
   const deleteBranch = page.getByRole("menuitem", { name: "Delete", exact: true });
   await row.click();
@@ -1322,9 +1497,19 @@ test("Sidebar_LocalBranch_UsesShortMenuLabelsAndDeletesAfterConfirmation", async
   for (const name of ["Merge into", "Rebase", "New branch"])
     await page.getByRole("menuitem", { name, exact: true }).waitFor();
 
-  answerMessageBoxes(0);
-  await deleteBranch.click();
-  await page.getByRole("menu").waitFor({ state: "hidden" });
+  const confirmation = Promise.withResolvers<void>();
+  beforeRequest(({ method }) => {
+    if (method === "dialog.showMessageBox") return confirmation.promise;
+  });
+  try {
+    answerMessageBoxes(0);
+    await deleteBranch.click();
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    await page.locator('main.sidebar[aria-busy="true"]').waitFor();
+  } finally {
+    confirmation.resolve();
+    beforeRequest(undefined);
+  }
   await page.locator('main.sidebar[aria-busy="false"]').waitFor();
   assert.equal(rpcRequests.filter(({ method }) => method === "dialog.showMessageBox").length, 1);
   assert.equal(git("branch", "--list", "A"), "A");
@@ -1341,37 +1526,128 @@ test("Sidebar_LocalBranch_UsesShortMenuLabelsAndDeletesAfterConfirmation", async
     [
       {
         method: "repositories.delete-branch",
-        input: { projectId, repository: "project", name: "A" },
+        input: { projectId, repository: "project", name: "A", expectedWorktreePaths: [] },
       },
     ],
   );
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_ContextMenuInNarrowView_StaysInsideTheView", async (t) => {
+test(
+  "Sidebar_DeleteBranch_WorktreeChangesReportErrorToastThenAllowRetry",
+  { timeout: 20_000 },
+  async (t) => {
+    const { page, errors, git, workspace, beforeRequest, answerMessageBoxes } =
+      await openRepository(t, "sidebar");
+    const checkout = resolve(workspace, ".worktrees", "late-checkout");
+    const branch = page.locator('[data-branch="A"]');
+    const tip = git("rev-parse", "A");
+    const failure = Promise.withResolvers<Record<string, unknown>>();
+    const success = Promise.withResolvers<Record<string, unknown>>();
+    let checkoutAdded = false;
+    beforeRequest(({ method, input }) => {
+      if (method === "repositories.delete-branch" && !checkoutAdded) {
+        git("worktree", "add", checkout, "A");
+        checkoutAdded = true;
+      }
+      if (method === "ui.notify" && input.type === "error") failure.resolve(input);
+      if (method === "ui.notify" && input.type === "success") success.resolve(input);
+    });
+
+    answerMessageBoxes(1);
+    await branch.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    const notification = await failure.promise;
+    assert.match(String(notification.message), /4090025/u);
+    assert.match(String(notification.message), /The worktrees for A changed/u);
+    const worktree = page.getByRole("region", { name: "Worktrees" }).locator('[data-branch="A"]');
+    await worktree.waitFor();
+    await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.equal(git("rev-parse", "A"), tip);
+
+    await worktree.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete Directory & Branch", exact: true }).click();
+    assert.deepEqual(await success.promise, { type: "success", message: "Branch A deleted." });
+    await branch.waitFor({ state: "detached" });
+    assert.equal(git("branch", "--list", "A"), "");
+    await assert.rejects(access(checkout), { code: "ENOENT" });
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "Sidebar_NewBranch_InvalidNameReportsErrorToastAndKeepsInput",
+  { timeout: 20_000 },
+  async (t) => {
+    const { page, errors, beforeRequest } = await openRepository(t, "sidebar");
+    const failure = Promise.withResolvers<Record<string, unknown>>();
+    beforeRequest(({ method, input }) => {
+      if (method === "ui.notify" && input.type === "error") failure.resolve(input);
+    });
+
+    await page.locator('[data-branch="A"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New branch", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "New branch" });
+    const name = dialog.getByLabel("Name");
+    await name.fill("invalid..name");
+    await dialog.getByRole("button", { name: "Create branch" }).click();
+    assert.match(
+      String((await failure.promise).message),
+      /A valid literal branch name is required/u,
+    );
+    assert.equal(await name.inputValue(), "invalid..name");
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test("Sidebar_ContextMenuByTheDivider_UsesTheWorkspaceViewport", async (t) => {
   const { page, errors, row } = await openNarrowSidebarWithLongBranch(t);
+  await page.setViewportSize({ width: 640, height: 600 });
+  const sidebar = page.locator("#root");
+  await sidebar.evaluate((element) => {
+    element.style.width = "200px";
+  });
   const box = (await row.boundingBox())!;
-  await row.click({ button: "right", position: { x: 140 - box.x, y: box.height / 2 } });
+  await row.click({ button: "right", position: { x: box.width - 6, y: box.height / 2 } });
   await assertMenuInsideViewport(page);
+  const action = page.getByRole("menuitem", { name: "Show history" });
+  const sidebarRight = await sidebar.evaluate((element) => element.getBoundingClientRect().right);
+  const { x, width } = (await action.boundingBox())!;
+  assert.ok(x + width / 2 > sidebarRight);
+  assert.equal(
+    await action.locator("span").evaluate((label) => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getClientRects().length;
+    }),
+    1,
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("menu").waitFor({ state: "hidden" });
+  assert.equal(await row.evaluate((element) => document.activeElement === element), true);
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_BranchActionsInNarrowView_StaysInsideTheView", async (t) => {
+test("Sidebar_BranchActionsInNarrowWorkspace_StaysInsideTheViewport", async (t) => {
   const { page, errors, branch } = await openNarrowSidebarWithLongBranch(t);
   await page.getByRole("button", { name: `Actions for ${branch}` }).click();
   await assertMenuInsideViewport(page);
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_LinkedWorktreeOutsideFeatureDirectory_RemovesWorktreeAndKeepsBranch", async (t) => {
+test("Sidebar_LinkedWorktreeOutsideFeatureDirectory_OffersBothDeletionModes", async (t) => {
   const { page, errors, git, workspace, answerMessageBoxes } = await openRepository(t, "sidebar");
   const checkout = ".worktree/alternate";
   git("worktree", "add", resolve(workspace, checkout), "A");
   await page.reload();
   const worktree = page.getByRole("region", { name: "Worktrees" }).locator('[data-branch="A"]');
   await worktree.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete Directory & Branch", exact: true }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
   answerMessageBoxes(1);
-  await page.getByRole("menuitem", { name: "Remove worktree…" }).click();
+  await page.getByRole("menuitem", { name: "Delete Directory", exact: true }).click();
 
   await worktree.waitFor({ state: "detached" });
   await page
@@ -1380,6 +1656,52 @@ test("Sidebar_LinkedWorktreeOutsideFeatureDirectory_RemovesWorktreeAndKeepsBranc
     .waitFor();
   assert.equal(git("branch", "--list", "A"), "A");
   assert.doesNotMatch(git("worktree", "list", "--porcelain"), /\.worktree\/alternate/u);
+  await assert.rejects(access(resolve(workspace, checkout)), { code: "ENOENT" });
+
+  git("worktree", "add", resolve(workspace, checkout), "A");
+  await page.reload();
+  await worktree.click({ button: "right" });
+  answerMessageBoxes(1);
+  await page.getByRole("menuitem", { name: "Delete Directory & Branch", exact: true }).click();
+  await worktree.waitFor({ state: "detached" });
+  assert.equal(git("branch", "--list", "A"), "");
+  await assert.rejects(access(resolve(workspace, checkout)), { code: "ENOENT" });
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_BranchCheckedOutOutsideProject_DeletesBranchAndWorktreeAfterConfirmation", async (t) => {
+  const { page, errors, git, workspace, rpcRequests, answerMessageBoxes } = await openRepository(
+    t,
+    "sidebar",
+  );
+  const checkout = `${workspace}-external`;
+  git("worktree", "add", checkout, "A");
+  await page.reload();
+  const branch = page
+    .getByRole("region", { name: "Local", exact: true })
+    .locator('[data-branch="A"]');
+  await branch.click({ button: "right" });
+  answerMessageBoxes(1);
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await branch.waitFor({ state: "detached" });
+  const confirmation = rpcRequests.find(({ method }) => method === "dialog.showMessageBox")!.input;
+  assert.ok(String(confirmation.detail).includes(checkout.split("\\").join("/")));
+  assert.equal(git("branch", "--list", "A"), "");
+  await assert.rejects(access(checkout), { code: "ENOENT" });
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_BranchMenu_CheckoutComesFirstAndSwitchesTheMainDirectory", async (t) => {
+  const { page, git, errors } = await openRepository(t, "sidebar");
+  await page.locator('[data-branch="A"]').click({ button: "right" });
+  const checkout = page.getByRole("menuitem").first();
+  assert.equal((await checkout.textContent())?.trim(), "Checkout");
+  await checkout.click();
+  await page
+    .getByRole("region", { name: "Worktrees" })
+    .locator('[data-branch="A"][aria-current="true"]')
+    .waitFor();
+  assert.equal(git("branch", "--show-current"), "A");
   assert.deepEqual(errors, []);
 });
 
@@ -1442,10 +1764,17 @@ test("Sidebar_DetachedMainCheckout_OpensNoMenu", async (t) => {
   assert.deepEqual(errors, []);
 });
 
-test("UpdateRemoteDialog_FetchesWithProxyThenFastForwards", async (t) => {
+test("UpdateRemoteDialog_OnSubmit_FetchesWithProxyThenFastForwards", async (t) => {
   const { page, errors, rpcRequests, projectId, proxyUrl, requests, git, newer } =
     await openRepository(t, "update-fast-forward");
-  await page.getByRole("button", { name: "Update", exact: true }).click();
+  const submit = page.getByRole("button", { name: "Update", exact: true });
+  assert.equal(await submit.isEnabled(), true);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(
+    rpcRequests.filter(({ method }) => method !== "repositories.branches"),
+    [],
+  );
+  await submit.click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.deepEqual(
     rpcRequests.filter(({ method }) => method !== "repositories.branches"),
@@ -1453,10 +1782,6 @@ test("UpdateRemoteDialog_FetchesWithProxyThenFastForwards", async (t) => {
       {
         method: "repositories.fetch",
         input: { projectId, repository: "project", proxyUrl },
-      },
-      {
-        method: "repositories.compare",
-        input: { projectId, repository: "project", left: "A", right: "origin/A" },
       },
       {
         method: "repositories.merge",
@@ -1475,16 +1800,22 @@ test("UpdateRemoteDialog_FetchesWithProxyThenFastForwards", async (t) => {
   assert.deepEqual(errors, []);
 });
 
-test("UpdateRemoteDialog_DivergedBranches_SubmitsChosenRebaseAfterFetch", async (t) => {
+test("UpdateRemoteDialog_DivergedBranches_ReportsConflictAfterSubmitAndAllowsRebase", async (t) => {
   const { page, errors, rpcRequests, projectId, proxyUrl, newer, git } = await openRepository(
     t,
     "update-rebase",
   );
-  await page.getByText(/2 incoming commits/).waitFor();
-  assert.equal(await page.getByRole("radio", { name: /Fast-forward only/ }).isDisabled(), true);
-  assert.equal(await page.getByRole("button", { name: "Update", exact: true }).isDisabled(), true);
+  const before = git("rev-parse", "A");
+  const submit = page.getByRole("button", { name: "Update", exact: true });
+  assert.equal(await submit.isEnabled(), true);
+  await submit.click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /have diverged/ })
+    .waitFor();
+  assert.equal(git("rev-parse", "A"), before);
   await page.getByRole("radio", { name: "Rebase", exact: true }).click();
-  await page.getByRole("button", { name: "Update", exact: true }).click();
+  await submit.click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.deepEqual(
     rpcRequests.filter(({ method }) => method !== "repositories.branches"),
@@ -1494,8 +1825,18 @@ test("UpdateRemoteDialog_DivergedBranches_SubmitsChosenRebaseAfterFetch", async 
         input: { projectId, repository: "project", proxyUrl },
       },
       {
-        method: "repositories.compare",
-        input: { projectId, repository: "project", left: "A", right: "origin/A" },
+        method: "repositories.merge",
+        input: {
+          projectId,
+          repository: "project",
+          target: "A",
+          source: "origin/A",
+          fastForward: "only",
+        },
+      },
+      {
+        method: "repositories.fetch",
+        input: { projectId, repository: "project", proxyUrl },
       },
       {
         method: "repositories.rebase",
@@ -1508,19 +1849,15 @@ test("UpdateRemoteDialog_DivergedBranches_SubmitsChosenRebaseAfterFetch", async 
   assert.deepEqual(errors, []);
 });
 
-test("UpdateRemoteDialog_ModeOptions_CentreTheMarkAndUse14pxTextWith12pxHints", async (t) => {
+test("UpdateRemoteDialog_ModeOptions_CentreTheMarkAndUse14pxText", async (t) => {
   const { page, errors } = await openRepository(t, "update-rebase");
-  await page.getByText(/2 incoming commits/).waitFor();
   await page.getByRole("radio", { name: "Rebase", exact: true }).click();
   const dialog = await page.getByRole("dialog").evaluate((element) => ({
     options: [...element.querySelectorAll(".ui-radio-option")].map((option) => {
       const radio = option.querySelector('[role="radio"]')!.getBoundingClientRect();
       const mark = option.querySelector(".ui-radio-indicator")?.getBoundingClientRect();
-      const hint = option.querySelector(":scope > small");
       return {
         label: getComputedStyle(option.querySelector(":scope > span")!).fontSize,
-        hint: hint ? getComputedStyle(hint).fontSize : null,
-        opacity: getComputedStyle(option).opacity,
         size: [radio.width, radio.height],
         markOffset: mark
           ? [
@@ -1539,11 +1876,11 @@ test("UpdateRemoteDialog_ModeOptions_CentreTheMarkAndUse14pxTextWith12pxHints", 
     explanation: getComputedStyle(element.querySelector(".ui-what-will-happen")!).fontSize,
   }));
   assert.deepEqual(
-    dialog.options.map(({ label, hint, opacity, size }) => [label, hint, opacity, size]),
+    dialog.options.map(({ label, size }) => [label, size]),
     [
-      ["14px", "12px", "0.55", [16, 16]],
-      ["14px", null, "1", [16, 16]],
-      ["14px", null, "1", [16, 16]],
+      ["14px", [16, 16]],
+      ["14px", [16, 16]],
+      ["14px", [16, 16]],
     ],
   );
   const offsets = dialog.options.map(({ markOffset }) => markOffset);
@@ -1612,7 +1949,6 @@ test("NewBranchDialog_SelectedStartPoint_SubmitsNameAndRef", async (t) => {
 test("MergeDialog_TargetOutsideProject_DisablesSubmission", async (t) => {
   const { page, errors } = await openRepository(t, "external-target");
   await page.getByText("Branch A is checked out outside the Project.").waitFor();
-  await page.getByLabel("Merge preview").waitFor();
   assert.equal(await page.getByRole("button", { name: "Merge", exact: true }).isDisabled(), true);
   assert.deepEqual(errors, []);
 });
@@ -1641,6 +1977,34 @@ test("NewBranchDialog_OpenedFromCommit_KeepsCommitAsStartPoint", async (t) => {
     },
   ]);
   assert.equal(git("rev-parse", "from-commit"), newer);
+  assert.deepEqual(errors, []);
+});
+
+test("ProjectWorkspace_FeatureWithoutCommitsAhead_AllowsSubmittingMerge", async (t) => {
+  const { page, errors, rpcRequests, git, workspace } = await openRepository(t, "sync-diverged");
+  const before = git("rev-parse", "main");
+  const feature = "261130-feature";
+  git("worktree", "add", "-b", feature, resolve(workspace, ".worktrees", feature, "project"));
+  await page.reload();
+  await page
+    .getByRole("navigation", { name: "Workspace" })
+    .getByRole("button", { name: /261130-feature/ })
+    .click();
+  const merge = page.getByRole("button", { name: "Merge", exact: true });
+  assert.equal(await merge.isEnabled(), true);
+  await merge.click();
+  const dialog = page.getByRole("dialog", { name: "Merge into main" });
+  const submit = dialog.getByRole("button", { name: "Merge", exact: true });
+  assert.equal(await submit.isEnabled(), true);
+  await submit.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(
+    rpcRequests
+      .map(({ method }) => method)
+      .filter((method) => method === "repositories.merge" || method === "repositories.compare"),
+    ["repositories.merge"],
+  );
+  assert.equal(git("rev-parse", "main"), before);
   assert.deepEqual(errors, []);
 });
 

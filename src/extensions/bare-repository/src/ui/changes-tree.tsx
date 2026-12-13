@@ -8,9 +8,16 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
-import { changesTreeRows, type ChangesNode, type ChangesTreeRow } from "../git/changes-tree";
+import {
+  changesNodePath,
+  changesTreeRows,
+  type ChangeGroupScope,
+  type ChangesNode,
+  type ChangesTreeRow,
+} from "../git/changes-tree";
 import { Button } from ".";
 
 type Change = RepositoryChange | RepositoryCommitFile;
@@ -71,27 +78,33 @@ export function changeKey(change: Change) {
   return `${change.status}:${change.path}`;
 }
 
-function nodeKey(node: ChangesNode<Change>) {
-  return node.kind === "directory" ? `directory:${node.path}` : `file:${changeKey(node.file)}`;
+function rowKey({ node, pathKey }: ChangesTreeRow<Change>) {
+  return node.kind === "file" ? `file:${node.file.status}:${pathKey}` : `${node.kind}:${pathKey}`;
 }
 
-type TreeFocus = { key: string; filePath?: string };
+type TreeFocus = { key: string; filePath?: string; pathKey?: string };
 
-function nodeFocus(node: ChangesNode<Change>): TreeFocus {
-  return { key: nodeKey(node), filePath: node.kind === "file" ? node.path : undefined };
+function rowFocus(row: ChangesTreeRow<Change>): TreeFocus {
+  return row.node.kind === "file"
+    ? { key: rowKey(row), filePath: row.node.path, pathKey: row.pathKey }
+    : { key: rowKey(row) };
 }
 
 function findFocusedRow(rows: readonly ChangesTreeRow<Change>[], focus: TreeFocus | null) {
   if (!focus) return -1;
   let matchingIndex = -1;
+  let matchingGroupIndex = -1;
   let matchingPaths = 0;
-  for (const [index, { node }] of rows.entries()) {
-    if (nodeKey(node) === focus.key) return index;
+  for (const [index, row] of rows.entries()) {
+    if (rowKey(row) === focus.key) return index;
+    const { node } = row;
     if (node.kind === "file" && node.path === focus.filePath) {
+      if (row.pathKey !== node.path && row.pathKey === focus.pathKey) matchingGroupIndex = index;
       matchingIndex = index;
       matchingPaths += 1;
     }
   }
+  if (matchingGroupIndex >= 0) return matchingGroupIndex;
   return matchingPaths === 1 ? matchingIndex : -1;
 }
 
@@ -103,15 +116,16 @@ type ChangesTreeProps<T extends Change> = {
   nodes: readonly ChangesNode<T>[];
   collapsed: ReadonlySet<string>;
   selectedPath: string;
+  selectedGroup?: ChangeGroupScope | null;
   label: string;
-  isDisabled?(file: T): boolean;
+  renderAction?(row: ChangesTreeRow<T>): ReactNode;
   onCollapsedChange(paths: ReadonlySet<string>): void;
-  onOpen(file: T): void;
-  onPin?(file: T): void;
+  onOpen(file: T, row: ChangesTreeRow<T>): void;
+  onPin?(file: T, row: ChangesTreeRow<T>): void;
 };
 
 export function ChangesTree<T extends Change>(props: ChangesTreeProps<T>) {
-  const { rows, treeRef, activeIndex, virtualizer, clickRow, handleKeyDown } =
+  const { rows, treeRef, activeIndex, selectedIndex, virtualizer, clickRow, handleKeyDown } =
     useChangesTree(props);
   const id = useId();
   return (
@@ -141,8 +155,8 @@ export function ChangesTree<T extends Change>(props: ChangesTreeProps<T>) {
             start={start}
             active={index === activeIndex}
             collapsed={props.collapsed}
-            selectedPath={props.selectedPath}
-            isDisabled={props.isDisabled}
+            selected={index === selectedIndex}
+            action={props.renderAction?.(rows[index]!)}
             onActivate={clickRow}
             onPin={props.onPin}
           />
@@ -156,7 +170,7 @@ function useChangesTree<T extends Change>({
   nodes,
   collapsed,
   selectedPath,
-  isDisabled,
+  selectedGroup,
   onCollapsedChange,
   onOpen,
 }: ChangesTreeProps<T>) {
@@ -164,36 +178,44 @@ function useChangesTree<T extends Change>({
   const [focus, setFocus] = useState<TreeFocus | null>(null);
   const rows = useMemo(() => changesTreeRows(nodes, collapsed), [nodes, collapsed]);
   const selectedIndex = rows.findIndex(
-    ({ node }) => node.kind === "file" && node.path === selectedPath && !isDisabled?.(node.file),
+    ({ node, group }) =>
+      node.kind === "file" &&
+      node.path === selectedPath &&
+      (selectedGroup == null || group === selectedGroup),
   );
-  const selectedKey = selectedIndex < 0 ? "" : nodeKey(rows[selectedIndex]!.node);
+  const selectedKey = selectedIndex < 0 ? "" : rowKey(rows[selectedIndex]!);
+  const selectedPathKey = rows[selectedIndex]?.pathKey;
   const focusedIndex = findFocusedRow(rows, focus);
-  const focusedKey = focusedIndex >= 0 ? nodeKey(rows[focusedIndex]!.node) : "";
+  const focusedKey = focusedIndex >= 0 ? rowKey(rows[focusedIndex]!) : "";
+  const focusedPathKey = rows[focusedIndex]?.pathKey;
   const activeIndex = focusedIndex >= 0 ? focusedIndex : Math.max(0, selectedIndex);
   const virtualizer = useChangesVirtualizer(rows, treeRef, activeIndex);
 
   useEffect(() => {
-    if (focus && focusedKey && focus.key !== focusedKey) setFocus({ ...focus, key: focusedKey });
-  }, [focus, focusedKey]);
+    if (focus && focusedKey && focus.key !== focusedKey)
+      setFocus({ key: focusedKey, filePath: focus.filePath, pathKey: focusedPathKey });
+  }, [focus, focusedKey, focusedPathKey]);
 
   useEffect(() => {
     if (selectedIndex >= 0 && document.activeElement !== treeRef.current) {
-      setFocus({ key: selectedKey, filePath: selectedPath });
+      setFocus({ key: selectedKey, filePath: selectedPath, pathKey: selectedPathKey });
       virtualizer.scrollToIndex(selectedIndex);
     }
-  }, [selectedIndex, selectedKey, selectedPath, virtualizer]);
+  }, [selectedIndex, selectedKey, selectedPath, selectedPathKey, virtualizer]);
 
-  function activate(node: ChangesNode<T>) {
-    if (node.kind === "directory") {
+  function activate(row: ChangesTreeRow<T>) {
+    const { node, pathKey } = row;
+    if (node.kind !== "file") {
       const paths = new Set(collapsed);
-      if (!paths.delete(node.path)) paths.add(node.path);
+      if (!paths.delete(pathKey)) paths.add(pathKey);
       onCollapsedChange(paths);
-    } else if (!isDisabled?.(node.file)) {
-      onOpen(node.file);
+    } else {
+      onOpen(node.file, row);
     }
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
     const row = rows[activeIndex];
     if (!row) return;
     const target = treeKeyTarget(
@@ -201,23 +223,23 @@ function useChangesTree<T extends Change>({
       row,
       activeIndex,
       rows.length - 1,
-      collapsed.has(row.node.path),
+      collapsed.has(row.pathKey),
     );
     if (target === undefined) return;
     event.preventDefault();
-    if (target === "activate") activate(row.node);
+    if (target === "activate") activate(row);
     const next = target === "activate" ? activeIndex : target;
-    setFocus(nodeFocus(rows[next]!.node));
+    setFocus(rowFocus(rows[next]!));
     virtualizer.scrollToIndex(next);
   }
 
-  function clickRow(node: ChangesNode<T>) {
-    setFocus(nodeFocus(node));
+  function clickRow(row: ChangesTreeRow<T>) {
+    setFocus(rowFocus(row));
     treeRef.current!.focus({ preventScroll: true });
-    activate(node);
+    activate(row);
   }
 
-  return { rows, treeRef, activeIndex, virtualizer, clickRow, handleKeyDown };
+  return { rows, treeRef, activeIndex, selectedIndex, virtualizer, clickRow, handleKeyDown };
 }
 
 function useChangesVirtualizer<T extends Change>(
@@ -229,7 +251,7 @@ function useChangesVirtualizer<T extends Change>(
     count: rows.length,
     getScrollElement: () => treeRef.current,
     estimateSize: () => 28,
-    getItemKey: (index) => nodeKey(rows[index]!.node),
+    getItemKey: (index) => rowKey(rows[index]!),
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
       if (activeIndex >= range.count || indexes.includes(activeIndex)) return indexes;
@@ -255,10 +277,10 @@ function treeKeyTarget(
     case "End":
       return last;
     case "ArrowRight":
-      if (node.kind === "file") return current;
+      if (node.kind === "file" || node.children.length === 0) return current;
       return collapsed ? "activate" : current + 1;
     case "ArrowLeft":
-      if (node.kind === "directory" && !collapsed) return "activate";
+      if (node.kind !== "file" && !collapsed) return "activate";
       return parent < 0 ? current : parent;
     case "Enter":
     case " ":
@@ -274,8 +296,8 @@ function ChangesTreeItem<T extends Change>({
   start,
   active,
   collapsed,
-  selectedPath,
-  isDisabled,
+  selected,
+  action,
   onActivate,
   onPin,
 }: {
@@ -284,23 +306,20 @@ function ChangesTreeItem<T extends Change>({
   start: number;
   active: boolean;
   collapsed: ReadonlySet<string>;
-  selectedPath: string;
-  isDisabled?(file: T): boolean;
-  onActivate(node: ChangesNode<T>): void;
-  onPin?(file: T): void;
+  selected: boolean;
+  action?: ReactNode;
+  onActivate(row: ChangesTreeRow<T>): void;
+  onPin?(file: T, row: ChangesTreeRow<T>): void;
 }) {
-  const { node, depth, position, siblingCount } = row;
-  const folder = node.kind === "directory";
-  const expanded = folder && !collapsed.has(node.path);
-  const disabled = !folder && isDisabled?.(node.file);
-  const fullPath = folder
-    ? node.path.slice(0, node.path.lastIndexOf("/") + 1) + node.name
-    : node.path;
+  const { node, depth, position, siblingCount, pathKey, group } = row;
+  const folder = node.kind !== "file";
+  const expanded = folder && !collapsed.has(pathKey);
+  const fullPath = node.kind === "group" ? node.name : changesNodePath(node);
   const stats = !folder && isCommitFile(node.file) ? node.file : null;
   return (
     <div
       id={id}
-      className="ui-virtual-list-row tree-item changes-tree-row"
+      className={`ui-virtual-list-row tree-item changes-tree-row${node.kind === "group" ? " changes-tree-group" : ""}${group ? " file-diff-row" : ""}`}
       style={{
         transform: `translateY(${start}px)`,
         paddingInlineStart: `min(${8 + depth * 14}px, var(--changes-tree-indent-limit, 40%))`,
@@ -311,26 +330,26 @@ function ChangesTreeItem<T extends Change>({
       aria-posinset={position}
       aria-setsize={siblingCount}
       aria-expanded={folder ? expanded : undefined}
-      aria-selected={folder || disabled ? undefined : selectedPath === node.path}
-      aria-disabled={disabled || undefined}
+      aria-selected={folder ? undefined : selected}
+      data-deleted={node.kind === "file" && node.file.status === "deleted" ? true : undefined}
       data-active={active ? "true" : undefined}
       data-testid={stats ? "history-file" : undefined}
       data-path={node.path}
       title={fullPath}
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => onActivate(node)}
+      onClick={() => onActivate(row)}
       onDoubleClick={() => {
-        if (!folder && !disabled) onPin?.(node.file);
+        if (!folder) onPin?.(node.file, row);
       }}
     >
       <ChangesTreeItemContent node={node} stats={stats} expanded={expanded} />
+      {action}
     </div>
   );
 }
 
 function describeChange(node: ChangesNode<Change>, stats: RepositoryCommitFile | null) {
-  if (node.kind === "directory")
-    return `${node.fileCount} ${node.fileCount === 1 ? "file" : "files"}`;
+  if (node.kind !== "file") return `${node.fileCount} ${node.fileCount === 1 ? "file" : "files"}`;
   return [
     statusLabels[node.file.status],
     stats?.additions != null && `${stats.additions} additions`,
@@ -349,7 +368,7 @@ function ChangesTreeItemContent({
   stats: RepositoryCommitFile | null;
   expanded: boolean;
 }) {
-  const folder = node.kind === "directory";
+  const folder = node.kind !== "file";
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const Icon = folder ? (expanded ? FolderOpen : Folder) : File;
   return (
@@ -359,7 +378,13 @@ function ChangesTreeItemContent({
       ) : (
         <span className="chevron-space" />
       )}
-      <Icon className="changes-tree-icon" size={16} aria-hidden="true" />
+      {node.kind !== "group" && (
+        <Icon
+          className={folder ? "changes-tree-icon changes-tree-folder-icon" : "changes-tree-icon"}
+          size={16}
+          aria-hidden="true"
+        />
+      )}
       <span className="name">{node.name}</span>
       {folder ? (
         <span className="changes-tree-count">{describeChange(node, null)}</span>

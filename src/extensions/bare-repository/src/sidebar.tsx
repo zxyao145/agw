@@ -15,36 +15,35 @@ import {
   ChevronRight,
   Cloud,
   CloudDownload,
-  Copy,
   Download,
   File,
   Folder,
   FolderGit2,
   FolderOpen,
   GitBranch,
-  GitMerge,
   Home,
+  Minus,
   MoreHorizontal,
-  Network,
   Plus,
-  RefreshCw,
-  RotateCcw,
-  Settings2,
-  Trash2,
-  Undo2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { repositoryFileTabOptions } from "./file-tab-options";
 import {
-  CloneDialog,
-  FeatureDialog,
-  SwitchBranchDialog,
-  confirmDeleteFeature,
-  isoDate,
-} from "./dialogs";
-import { readProxyUrl } from "./proxy-settings";
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
+import { repositoryFileTabOptions } from "./file-tab-options";
+import { confirmDeleteFeature } from "./dialogs";
 import { copyText } from "./git/copy";
-import { buildChangesTree, changesTreeRows } from "./git/changes-tree";
+import {
+  buildChangesTree,
+  changesNodePath,
+  changesTreeRows,
+  type ChangeGroupScope,
+} from "./git/changes-tree";
 import {
   CHANGE_STATUS_LETTERS,
   changeKey,
@@ -52,12 +51,6 @@ import {
   ChangesTree,
   type ChangesMode,
 } from "./ui/changes-tree";
-import {
-  MergeDialog,
-  NewBranchDialog,
-  RebaseDialog,
-  UpdateRemoteDialog,
-} from "./operation-dialogs";
 import { errorMessage, startView, type OpenRequest } from "./view";
 import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
 import { fetchRepositoryRefs, remoteBranchName, REPOSITORY_POLL_MS } from "./repository-refs";
@@ -69,11 +62,9 @@ import {
 } from "./sidebar-selection";
 import {
   Button,
-  ContextMenu,
   EmptyState,
   IconButton,
   InlineAlert,
-  Menu,
   Select,
   SelectContent,
   SelectItem,
@@ -83,6 +74,14 @@ import {
   Spinner,
   Tabs,
 } from "./ui";
+import {
+  contextMenuAnchor,
+  isContextMenuKey,
+  useWorkspaceMenu,
+  WorkspaceMenuButton,
+  type WorkspaceMenuAction,
+} from "./ui/workspace-menu";
+import { GitWorkspaceDialog, type GitDialogRequest } from "./workspace-dialog";
 import "./ui/styles.css";
 
 type BranchRowData = {
@@ -91,14 +90,6 @@ type BranchRowData = {
   location?: string;
   feature?: string;
   detached?: boolean;
-};
-type BranchAction = {
-  label: string;
-  run: () => void;
-  disabled?: boolean;
-  disabledReason?: string;
-  icon?: React.ReactNode;
-  destructive?: boolean;
 };
 type SidebarDialog =
   | { kind: "clone" }
@@ -164,6 +155,7 @@ function detachedWorktree(path: string, feature?: string): BranchRowData {
       upstreamGone: false,
       checkout: path,
       checkedOutOutsideProject: false,
+      linkedWorktreePaths: [],
     },
     kind: "worktree",
     location: path,
@@ -212,33 +204,8 @@ function groupByFilter(rows: readonly BranchRowData[], filter: string): BranchRo
   );
 }
 
-function menuItems(actions: readonly BranchAction[], context: boolean) {
-  return actions.map((action) => {
-    const common = {
-      key: action.label,
-      disabled: action.disabled,
-      disabledReason: action.disabledReason,
-      onSelect: action.run,
-    };
-    return context ? (
-      <ContextMenu.Item
-        {...common}
-        destructive={action.destructive}
-        key={`context-${action.label}`}
-      >
-        {action.icon}
-        {action.label}
-      </ContextMenu.Item>
-    ) : (
-      <Menu.Item {...common} destructive={action.destructive} key={`menu-${action.label}`}>
-        {action.icon}
-        {action.label}
-      </Menu.Item>
-    );
-  });
-}
-
 function BranchRow({
+  api,
   row,
   selected,
   dirty,
@@ -246,82 +213,93 @@ function BranchRow({
   onSelect,
   actions,
 }: {
+  api: ExtensionApi;
   row: BranchRowData;
   selected: boolean;
   dirty: boolean;
   defaultBranch: string;
   onSelect(pinned: boolean): void;
-  actions: readonly BranchAction[];
+  actions: readonly WorkspaceMenuAction[];
 }) {
   const branch = row.branch;
   const label = row.kind === "remote" ? remoteBranchName(branch.name) : branch.name;
+  const { open } = useWorkspaceMenu(api);
+  const showContextMenu = (event: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>) => {
+    if (actions.length === 0) return;
+    event.preventDefault();
+    const button =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("button:not(:disabled)")
+        : null;
+    const trigger =
+      button ?? event.currentTarget.querySelector<HTMLElement>(".branch-row:not(:disabled)");
+    open(trigger ?? event.currentTarget, contextMenuAnchor(event), actions);
+  };
   return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger asChild disabled={actions.length === 0}>
-        <div className="branch-row-wrap">
-          <Menu.Root>
-            <div className="branch-row-container">
-              <Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                className="branch-row"
-                data-branch={branch.name}
-                data-selected={selected || undefined}
-                aria-current={selected ? "true" : undefined}
-                title={
-                  row.detached
-                    ? "Detached HEAD"
-                    : row.kind === "worktree"
-                      ? `${row.location || "Project root"}\n${branchTitle(branch)}`
-                      : branchTitle(branch)
-                }
-                disabled={row.detached}
-                onClick={() => onSelect(false)}
-                onDoubleClick={() => onSelect(true)}
-              >
-                {row.kind === "worktree" ? (
-                  row.feature ? (
-                    <FolderGit2 size={13} />
-                  ) : (
-                    <Home size={13} />
-                  )
-                ) : row.kind === "remote" ? (
-                  <Cloud size={13} />
-                ) : (
-                  <GitBranch size={13} />
-                )}
-                <span className="branch-row-name">{label}</span>
-                {row.kind === "worktree" && (
-                  <span className="branch-row-path" title={row.location || "Project root"}>
-                    {row.location || "Project root"}
-                  </span>
-                )}
-                {branchCounts(branch) && (
-                  <span className="branch-row-counts">{branchCounts(branch)}</span>
-                )}
-                {branch.name === defaultBranch && (
-                  <span className="branch-row-default">default</span>
-                )}
-                {dirty && <i className="branch-row-dirty" title="Uncommitted changes" />}
-              </Button>
-              <Menu.Trigger asChild>
-                <IconButton
-                  aria-label={`Actions for ${branch.name}`}
-                  tooltip="Branch actions"
-                  className="branch-row-menu-trigger"
-                  disabled={actions.length === 0}
-                >
-                  <MoreHorizontal size={14} />
-                </IconButton>
-              </Menu.Trigger>
-            </div>
-            <Menu.Content align="end">{menuItems(actions, false)}</Menu.Content>
-          </Menu.Root>
-        </div>
-      </ContextMenu.Trigger>
-      <ContextMenu.Content>{menuItems(actions, true)}</ContextMenu.Content>
-    </ContextMenu.Root>
+    <div
+      className="branch-row-wrap"
+      tabIndex={row.detached && actions.length > 0 ? -1 : undefined}
+      onContextMenu={showContextMenu}
+      onKeyDown={(event) => {
+        if (isContextMenuKey(event)) showContextMenu(event);
+      }}
+    >
+      <div className="branch-row-container">
+        <Button
+          variant="ghost"
+          size="sm"
+          type="button"
+          className="branch-row"
+          data-branch={branch.name}
+          data-selected={selected || undefined}
+          aria-current={selected ? "true" : undefined}
+          aria-haspopup={actions.length > 0 ? "menu" : undefined}
+          title={
+            row.detached
+              ? "Detached HEAD"
+              : row.kind === "worktree"
+                ? `${row.location || "Project root"}\n${branchTitle(branch)}`
+                : branchTitle(branch)
+          }
+          disabled={row.detached}
+          onClick={() => onSelect(false)}
+          onDoubleClick={() => onSelect(true)}
+        >
+          {row.kind === "worktree" ? (
+            row.feature ? (
+              <FolderGit2 size={13} />
+            ) : (
+              <Home size={13} />
+            )
+          ) : row.kind === "remote" ? (
+            <Cloud size={13} />
+          ) : (
+            <GitBranch size={13} />
+          )}
+          <span className="branch-row-name">{label}</span>
+          {row.kind === "worktree" && (
+            <span className="branch-row-path" title={row.location || "Project root"}>
+              {row.location || "Project root"}
+            </span>
+          )}
+          {branchCounts(branch) && (
+            <span className="branch-row-counts">{branchCounts(branch)}</span>
+          )}
+          {branch.name === defaultBranch && <span className="branch-row-default">default</span>}
+          {dirty && <i className="branch-row-dirty" title="Uncommitted changes" />}
+        </Button>
+        <WorkspaceMenuButton
+          api={api}
+          aria-label={`Actions for ${branch.name}`}
+          tooltip="Branch actions"
+          className="branch-row-menu-trigger"
+          disabled={actions.length === 0}
+          entries={actions}
+        >
+          <MoreHorizontal size={14} />
+        </WorkspaceMenuButton>
+      </div>
+    </div>
   );
 }
 
@@ -387,10 +365,38 @@ function RepositorySidebar({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [checkout, setCheckout] = useState<string | null>(null);
   const [changes, setChanges] = useState<RepositoryChange[]>([]);
-  const [changesMode, setChangesMode] = useState<ChangesMode>("list");
+  const [changesMode, setChangesMode] = useState<ChangesMode>("tree");
   const [collapsedChanges, setCollapsedChanges] = useState<ReadonlySet<string>>(new Set());
-  const changesTree = useMemo(() => buildChangesTree(changes), [changes]);
+  const changeGroups = useMemo(
+    () =>
+      (
+        [
+          ["staged", "Staged", "stagedStatus"],
+          ["unstaged", "Unstaged", "unstagedStatus"],
+        ] as const
+      ).map(([id, label, scope]) => ({
+        id,
+        label,
+        files: changes.flatMap((change) => {
+          const status = change[scope];
+          return status ? [{ ...change, status }] : [];
+        }),
+      })),
+    [changes],
+  );
+  const changesTree = useMemo(
+    () =>
+      changeGroups.map(({ id, label, files }) => ({
+        kind: "group" as const,
+        path: id,
+        name: label,
+        fileCount: files.length,
+        children: buildChangesTree(files),
+      })),
+    [changeGroups],
+  );
   const [selectedPath, setSelectedPath] = useState("");
+  const [selectedDiffScope, setSelectedDiffScope] = useState<ChangeGroupScope | null>(null);
   const [dialog, setDialog] = useState<SidebarDialog | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const generation = useRef(0);
@@ -400,19 +406,29 @@ function RepositorySidebar({
   const branchesGeneration = useRef(0);
   const active = useRef(true);
 
-  const loadState = useCallback(async () => {
-    try {
-      const value = await api.repositories.get(project.id);
-      if (active.current) {
-        setState(value);
-        setError("");
+  const notifyOperationError = useCallback(
+    (caught: unknown) => {
+      if (active.current) api.ui.notify({ type: "error", message: errorMessage(caught) });
+    },
+    [api],
+  );
+
+  const loadState = useCallback(
+    async (onError = (caught: unknown) => setError(errorMessage(caught))) => {
+      try {
+        const value = await api.repositories.get(project.id);
+        if (active.current) {
+          setState(value);
+          setError("");
+        }
+        return value;
+      } catch (caught) {
+        if (active.current) onError(caught);
+        return null;
       }
-      return value;
-    } catch (caught) {
-      if (active.current) setError(errorMessage(caught));
-      return null;
-    }
-  }, [api, project.id]);
+    },
+    [api, project.id],
+  );
 
   useEffect(() => {
     active.current = true;
@@ -438,7 +454,10 @@ function RepositorySidebar({
   }, [state, repo, branchList]);
 
   const loadBranches = useCallback(
-    async (repository = repo?.name) => {
+    async (
+      repository = repo?.name,
+      onError = (caught: unknown) => setError(errorMessage(caught)),
+    ) => {
       if (!repository) return null;
       const gen = branchesGeneration.current;
       try {
@@ -446,7 +465,7 @@ function RepositorySidebar({
         if (gen === branchesGeneration.current) setBranchList(value);
         return value;
       } catch (caught) {
-        if (gen === branchesGeneration.current) setError(errorMessage(caught));
+        if (gen === branchesGeneration.current) onError(caught);
         return null;
       }
     },
@@ -454,7 +473,11 @@ function RepositorySidebar({
   );
 
   const loadDirectory = useCallback(
-    async (path: string, gen: number) => {
+    async (
+      path: string,
+      gen: number,
+      onError = (caught: unknown) => setTreeError(errorMessage(caught)),
+    ) => {
       if (!repo || !branch) return null;
       try {
         const value = await api.repositories.tree({
@@ -472,7 +495,7 @@ function RepositorySidebar({
         return value;
       } catch (caught) {
         if (gen !== generation.current) return null;
-        setTreeError(errorMessage(caught));
+        onError(caught);
         if (path !== "")
           setExpanded((previous) => {
             const next = new Set(previous);
@@ -485,43 +508,58 @@ function RepositorySidebar({
     [api, project.id, repo?.name, branch],
   );
 
-  const loadChanges = useCallback(async () => {
-    if (!repo || !branch) return;
-    const gen = generation.current;
-    const requests = changesRequests.current;
-    const requestId = ++requests.issued;
-    const acceptResponse = () => {
-      if (gen !== generation.current || requestId <= requests.handled) return false;
-      requests.handled = requestId;
-      return true;
-    };
-    try {
-      const value = await api.repositories.changes({
-        projectId: project.id,
-        repository: repo.name,
-        branch,
-      });
-      if (acceptResponse()) {
-        setChanges(value);
-        setChangesError("");
+  const loadChanges = useCallback(
+    async (onError = (caught: unknown) => setChangesError(errorMessage(caught))) => {
+      if (!repo || !branch) return;
+      const gen = generation.current;
+      const requests = changesRequests.current;
+      const requestId = ++requests.issued;
+      const acceptResponse = () => {
+        if (gen !== generation.current || requestId <= requests.handled) return false;
+        requests.handled = requestId;
+        return true;
+      };
+      try {
+        const value = await api.repositories.changes({
+          projectId: project.id,
+          repository: repo.name,
+          branch,
+        });
+        if (acceptResponse()) {
+          setChanges(value);
+          setChangesError("");
+        }
+      } catch (caught) {
+        if (acceptResponse()) onError(caught);
       }
-    } catch (caught) {
-      if (acceptResponse()) setChangesError(errorMessage(caught));
-    }
-  }, [api, project.id, repo?.name, branch]);
+    },
+    [api, project.id, repo?.name, branch],
+  );
 
-  const refresh = useCallback(async () => {
-    const gen = generation.current;
-    if (!(await loadState()) || gen !== generation.current) return;
-    await Promise.all([
-      loadBranches(),
-      loadChanges(),
-      (async () => {
-        if (await loadDirectory("", gen))
-          await Promise.all([...expanded].map((path) => loadDirectory(path, gen)));
-      })(),
-    ]);
-  }, [expanded, loadBranches, loadChanges, loadDirectory, loadState]);
+  const refresh = useCallback(
+    async (onError?: (caught: unknown) => void) => {
+      const gen = generation.current;
+      if (!(await loadState(onError)) || gen !== generation.current) return;
+      await Promise.all([
+        loadBranches(undefined, onError),
+        loadChanges(onError),
+        (async () => {
+          if (await loadDirectory("", gen, onError))
+            await Promise.all([...expanded].map((path) => loadDirectory(path, gen, onError)));
+        })(),
+      ]);
+    },
+    [expanded, loadBranches, loadChanges, loadDirectory, loadState],
+  );
+
+  function refreshFromMenu() {
+    let reported = false;
+    void refresh((caught) => {
+      if (reported) return;
+      reported = true;
+      notifyOperationError(caught);
+    });
+  }
 
   useEffect(() => {
     if (!repo) return;
@@ -541,6 +579,7 @@ function RepositorySidebar({
     setTreeError("");
     setChangesError("");
     setSelectedPath("");
+    setSelectedDiffScope(null);
     void loadDirectory("", gen);
     void loadChanges();
   }, [repo?.name, branch, loadDirectory, loadChanges]);
@@ -549,8 +588,8 @@ function RepositorySidebar({
     setCollapsedChanges((previous) => {
       if (previous.size === 0) return previous;
       const paths = new Set(
-        changesTreeRows(changesTree).flatMap(({ node }) =>
-          node.kind === "directory" && previous.has(node.path) ? [node.path] : [],
+        changesTreeRows(changesTree).flatMap(({ node, pathKey }) =>
+          node.kind !== "file" && previous.has(pathKey) ? [pathKey] : [],
         ),
       );
       return paths.size === previous.size ? previous : paths;
@@ -584,17 +623,48 @@ function RepositorySidebar({
     [api, project.id, refresh],
   );
 
-  async function openFile(path: string, pinned: boolean) {
+  async function setChangesStaged(staged: boolean, path?: string, directory?: boolean) {
+    if (!repo || checkout === null || busy) return;
+    const gen = generation.current;
+    setBusy(true);
+    setError("");
+    try {
+      const value = await api.repositories.setChangesStaged({
+        projectId: project.id,
+        repository: repo.name,
+        branch,
+        path,
+        staged,
+        directory,
+      });
+      if (!active.current || gen !== generation.current) return;
+      const requests = changesRequests.current;
+      requests.handled = requests.issued;
+      setChanges(value);
+      setChangesError("");
+    } catch (caught) {
+      if (gen === generation.current) notifyOperationError(caught);
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  }
+
+  async function openFile(
+    path: string,
+    pinned: boolean,
+    diffScope: ChangeGroupScope | null = null,
+  ) {
     if (!repo) return;
     setSelectedPath(path);
+    setSelectedDiffScope(diffScope);
     try {
       const treeGeneration = generation.current;
-      const root = await loadDirectory("", treeGeneration);
+      const root = await loadDirectory("", treeGeneration, notifyOperationError);
       if (!root || treeGeneration !== generation.current) return;
       if (root.checkout !== null)
         await api.workspace.openFile(
           cloudUri(serverId, project.id, root.checkout === "" ? path : `${root.checkout}/${path}`),
-          { preview: !pinned },
+          { preview: !pinned, ...(diffScope && { diffScope }) },
         );
       else {
         const file = { repository: repo.name, ref: branch, path };
@@ -603,7 +673,7 @@ function RepositorySidebar({
         await api.workspace.openMainView("file", file, options);
       }
     } catch (caught) {
-      setError(errorMessage(caught));
+      notifyOperationError(caught);
     }
   }
 
@@ -617,20 +687,18 @@ function RepositorySidebar({
       return;
     }
     setExpanded((previous) => new Set(previous).add(path));
-    if (!tree.has(path)) void loadDirectory(path, generation.current);
+    if (!tree.has(path)) void loadDirectory(path, generation.current, notifyOperationError);
   }
 
   async function runWorkspace(
     operation: () => Promise<RepositoryWorkspaceState>,
     successMessage: string,
     changedRepositories: readonly string[],
-    signal?: AbortSignal,
   ): Promise<RepositoryWorkspaceState | null> {
     setBusy(true);
     setError("");
     try {
       const value = await operation();
-      if (signal?.aborted) return null;
       setState(value);
       api.ui.notify({ type: "success", message: successMessage });
       const repositoriesToRefresh = changedRepositories.length
@@ -640,7 +708,7 @@ function RepositorySidebar({
         broadcastRefsChanged(api, project.id, repository);
       return value;
     } catch (caught) {
-      if (!signal?.aborted) setError(errorMessage(caught));
+      notifyOperationError(caught);
       return null;
     } finally {
       setBusy(false);
@@ -657,7 +725,7 @@ function RepositorySidebar({
       if (gen === branchesGeneration.current) setBranchList(value);
       api.ui.notify({ type: "success", message: `Fetched ${repo.name}.` });
     } catch (caught) {
-      setError(errorMessage(caught));
+      notifyOperationError(caught);
     } finally {
       setBusy(false);
     }
@@ -669,7 +737,7 @@ function RepositorySidebar({
     try {
       await openHistory(api, { repository: repo.name, ref: row.branch.name }, !pinned);
     } catch (caught) {
-      setError(errorMessage(caught));
+      notifyOperationError(caught);
     }
   }
 
@@ -711,31 +779,40 @@ function RepositorySidebar({
     if (!repo || !branchList) return;
     const right = row.branch.upstream ?? branchList.defaultBranch;
     void openCompare(api, { repository: repo.name, left: row.branch.name, right }).catch(
-      (caught: unknown) => {
-        setError(errorMessage(caught));
-      },
+      notifyOperationError,
     );
   }
 
   async function deleteFeature(feature: WorkspaceFeature) {
-    const confirmed = await confirmDeleteFeature(api, feature);
-    if (!confirmed) return;
-    await runWorkspace(
-      () =>
-        api.repositories.deleteFeature({
-          projectId: project.id,
-          feature: feature.name,
-          ...confirmed,
-        }),
-      `Feature ${feature.name} deleted.`,
-      feature.repositories.map((item) => item.name),
-    );
+    try {
+      const confirmed = await confirmDeleteFeature(api, feature);
+      if (!confirmed) return;
+      await runWorkspace(
+        () =>
+          api.repositories.deleteFeature({
+            projectId: project.id,
+            feature: feature.name,
+            ...confirmed,
+          }),
+        `Feature ${feature.name} deleted.`,
+        feature.repositories.map((item) => item.name),
+      );
+    } catch (caught) {
+      notifyOperationError(caught);
+    }
   }
 
   async function deleteBranch(row: BranchRowData) {
-    if (!repo || row.kind !== "local") return;
+    if (!repo || row.kind === "remote" || row.detached) return;
     const repository = repo.name;
     const name = row.branch.name;
+    const worktrees = row.branch.linkedWorktreePaths;
+    const detail = [
+      row.location === repo.path && `The main directory will switch to ${repo.defaultBranch}.`,
+      worktrees.length > 0 && ["Worktree directories to delete", ...worktrees].join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const gen = branchesGeneration.current;
     setBusy(true);
     setError("");
@@ -743,42 +820,69 @@ function RepositorySidebar({
       const confirmed = await api.dialog.showMessageBox({
         type: "warning",
         message: `Delete branch "${name}"?`,
+        ...(detail && { detail }),
         buttons: ["Cancel", "Delete branch"],
         defaultId: 0,
         cancelId: 0,
       });
-      if (confirmed !== 1) return;
+      if (confirmed !== 1 || !active.current) return;
       const value = await api.repositories.deleteBranch({
         projectId: project.id,
         repository,
         name,
+        expectedWorktreePaths: worktrees,
       });
       if (gen === branchesGeneration.current) {
         branchesGeneration.current += 1;
         setBranchList(value);
       }
       api.ui.notify({ type: "success", message: `Branch ${name} deleted.` });
-      broadcastRefsChanged(api, project.id, repository);
       if (selectionRef.current?.repository === repository && selectionRef.current.branch === name) {
         const fallbackBranch =
           value.local.find((branch) => branch.checkout === repo.path)?.name ?? value.defaultBranch;
         select(repository, fallbackBranch);
       }
+      broadcastRefsChanged(api, project.id, repository);
     } catch (caught) {
-      setError(errorMessage(caught));
+      notifyOperationError(caught);
+      if (active.current) await refresh();
     } finally {
       setBusy(false);
     }
+  }
+
+  async function checkoutBranch(row: BranchRowData) {
+    if (!repo) return;
+    const repository = repo.name;
+    const previousSelection = selectionRef.current;
+    const value = await runWorkspace(
+      () =>
+        api.repositories.checkout({
+          projectId: project.id,
+          repository,
+          name: row.branch.name,
+          remote: row.kind === "remote",
+        }),
+      `Checked out ${row.branch.name}.`,
+      [repository],
+    );
+    const branch = value?.repositories.find((item) => item.name === repository)?.branch;
+    if (
+      branch &&
+      (selectionRef.current === previousSelection ||
+        selectionRef.current?.repository === repository)
+    )
+      select(repository, branch);
   }
 
   async function removeWorktree(repository: string, checkout: string) {
     try {
       const decision = await api.dialog.showMessageBox({
         type: "warning",
-        message: `Remove worktree ${checkout}?`,
+        message: `Delete directory ${checkout}?`,
         detail:
           "This removes the worktree directory. Local branches are kept. Commit or stash any changes before removing it.",
-        buttons: ["Cancel", "Remove worktree"],
+        buttons: ["Cancel", "Delete Directory"],
         defaultId: 0,
         cancelId: 0,
       });
@@ -789,77 +893,102 @@ function RepositorySidebar({
         [repository],
       );
     } catch (caught) {
-      if (active.current) setError(errorMessage(caught));
+      notifyOperationError(caught);
     }
   }
 
-  function actionsFor(row: BranchRowData): BranchAction[] {
+  function actionsFor(row: BranchRowData): WorkspaceMenuAction[] {
     if (!repo || !branchList) return [];
     const checkout = row.location;
-    const removeAction: BranchAction[] =
-      row.kind === "worktree" && checkout && checkout !== repo.path
-        ? [
-            {
-              label: "Remove worktree…",
-              icon: <Trash2 size={14} />,
-              disabled: busy,
-              destructive: true,
-              run: () => void removeWorktree(repo.name, checkout),
-            },
-          ]
-        : [];
+    const isLinkedWorktree = row.kind === "worktree" && !!checkout && checkout !== repo.path;
+    const canDeleteBranch =
+      row.kind !== "remote" && !row.detached && row.branch.name !== branchList.defaultBranch;
+    const removeActions: WorkspaceMenuAction[] = [];
+    if (isLinkedWorktree) {
+      removeActions.push({
+        id: "delete-directory",
+        label: "Delete Directory",
+        icon: "Trash2",
+        disabled: busy,
+        destructive: true,
+        run: () => void removeWorktree(repo.name, checkout),
+      });
+      if (canDeleteBranch)
+        removeActions.push({
+          id: "delete-directory-and-branch",
+          label: "Delete Directory & Branch",
+          icon: "Trash2",
+          disabled: busy,
+          destructive: true,
+          run: () => void deleteBranch(row),
+        });
+    }
     if (row.detached) {
-      if (!row.feature) return removeAction;
+      if (!row.feature) return removeActions;
       const feature = state!.features.find((item) => item.name === row.feature)!;
       return [
-        ...removeAction,
+        ...removeActions,
         {
+          id: "delete-feature",
           label: "Delete feature…",
-          icon: <Trash2 size={14} />,
+          icon: "Trash2",
           run: () => void deleteFeature(feature),
         },
       ];
     }
     const isMainCheckout = row.kind === "worktree" && !row.feature && row.location === repo.path;
     const sourceCheckout = row.kind === "worktree" ? row.feature : undefined;
-    const actions: BranchAction[] = [
+    const actions: WorkspaceMenuAction[] = [
       {
+        id: "checkout",
+        label: "Checkout",
+        icon: "GitBranch",
+        disabled: busy,
+        run: () => void checkoutBranch(row),
+      },
+      {
+        id: "show-history",
         label: "Show history",
-        icon: <GitBranch size={14} />,
+        icon: "GitBranch",
         run: () => void openHistoryFor(row, true),
       },
-      { label: "Compare with…", icon: <GitMerge size={14} />, run: () => compareWith(row) },
+      { id: "compare", label: "Compare with…", icon: "GitMerge", run: () => compareWith(row) },
       ...(row.kind === "remote"
         ? []
         : [
             {
+              id: "update-remote",
               label: "Update from remote…",
-              icon: <RefreshCw size={14} />,
+              icon: "RefreshCw",
               run: () => void showDialog("update-remote", row),
             },
           ]),
       {
+        id: "merge",
         label: "Merge into",
-        icon: <GitMerge size={14} />,
+        icon: "GitMerge",
         run: () => void showDialog("merge", row),
       },
       ...(row.kind === "remote"
         ? []
         : [
             {
+              id: "rebase",
               label: "Rebase",
-              icon: <GitBranch size={14} />,
+              icon: "GitBranch",
               run: () => void showDialog("rebase", row),
             },
           ]),
       {
+        id: "new-branch",
         label: "New branch",
-        icon: <Plus size={14} />,
+        icon: "Plus",
         run: () => void showDialog("new-branch", row),
       },
       {
+        id: "copy-branch",
         label: "Copy branch name",
-        icon: <Copy size={14} />,
+        icon: "Copy",
         run: () => void copyText(api, row.branch.name, `Copied ${row.branch.name}.`),
       },
     ];
@@ -869,16 +998,15 @@ function RepositorySidebar({
         .repositories.find((item) => item.name === repo.name)!;
       actions.push(
         {
+          id: "merge-default",
           label: "Merge into default branch",
-          icon: <GitMerge size={14} />,
-          disabled: feature.ahead === 0,
-          disabledReason:
-            feature.ahead === 0 ? `No commits ahead of ${repo.defaultBranch}.` : undefined,
+          icon: "GitMerge",
           run: () => void showDialog("merge", row, repo.defaultBranch, row.branch.name),
         },
         {
+          id: "switch-branch",
           label: "Switch branch…",
-          icon: <GitBranch size={14} />,
+          icon: "GitBranch",
           disabled: branchDirty(state!, repo, row),
           disabledReason: branchDirty(state!, repo, row)
             ? "Commit the worktree changes first."
@@ -895,8 +1023,9 @@ function RepositorySidebar({
     }
     if (isMainCheckout && row.branch.name !== repo.defaultBranch) {
       actions.push({
+        id: "restore-default",
         label: "Restore default branch",
-        icon: <Undo2 size={14} />,
+        icon: "Undo2",
         disabled: repo.dirty,
         disabledReason: repo.dirty ? "Commit or stash the changes first." : undefined,
         run: () =>
@@ -911,20 +1040,17 @@ function RepositorySidebar({
           ),
       });
     }
-    if (
-      row.kind === "local" &&
-      row.branch.name !== branchList.defaultBranch &&
-      !row.branch.checkedOutOutsideProject
-    ) {
+    if (canDeleteBranch && !isLinkedWorktree) {
       actions.push({
+        id: "delete-branch",
         label: "Delete",
-        icon: <Trash2 size={14} />,
+        icon: "Trash2",
         destructive: true,
         disabled: busy,
         run: () => void deleteBranch(row),
       });
     }
-    actions.push(...removeAction);
+    actions.push(...removeActions);
     return actions;
   }
 
@@ -945,6 +1071,40 @@ function RepositorySidebar({
 
   const allWorktrees = groupByFilter(checkouts.worktrees, filter);
   const allLocal = groupByFilter(checkouts.local, filter);
+  let form: GitDialogRequest | null = null;
+  if (dialog?.kind === "clone") {
+    if (!singleRoot) form = { kind: "clone", notifyErrors: true };
+  } else if (dialog?.kind === "feature") {
+    form = {
+      kind: "feature",
+      notifyErrors: true,
+      repositories: repositories.filter((item) => !item.error),
+      existingFeatures: state.features.map((item) => item.name),
+      selectedRepository: repo?.name,
+    };
+  } else if (dialog?.kind === "switch") {
+    form = {
+      kind: "switch",
+      notifyErrors: true,
+      feature: dialog.feature,
+      repository: dialog.repo.name,
+      current: dialog.repo.branch,
+      branches: dialog.branches,
+    };
+  } else if (dialog && repo) {
+    form = {
+      ...dialog,
+      repository: repo.name,
+      notifyErrors: true,
+      ...(dialog.kind === "merge" && {
+        sourceDirty: state.features.some((feature) =>
+          feature.repositories.some(
+            (item) => item.name === repo.name && item.branch === dialog.source && item.dirty,
+          ),
+        ),
+      }),
+    };
+  }
 
   return (
     <main className="sidebar" aria-busy={busy}>
@@ -980,53 +1140,67 @@ function RepositorySidebar({
               {busy ? <Spinner label="Fetching" /> : <CloudDownload size={15} />}
             </IconButton>
           )}
-          <Menu.Root>
-            <Menu.Trigger asChild>
-              <IconButton aria-label="New" tooltip="New" disabled={!repo}>
-                <Plus size={15} />
-              </IconButton>
-            </Menu.Trigger>
-            <Menu.Content align="end">
-              <Menu.Item disabled={!repo} onSelect={() => void showDialog("new-branch")}>
-                <GitBranch size={14} /> New branch…
-              </Menu.Item>
-              <Menu.Item disabled={!repo} onSelect={() => setDialog({ kind: "feature" })}>
-                <FolderGit2 size={14} /> New feature…
-              </Menu.Item>
-              <Menu.Item
-                disabled={singleRoot}
-                disabledReason={
-                  singleRoot ? "The Project root is already a repository." : undefined
-                }
-                onSelect={() => setDialog({ kind: "clone" })}
-              >
-                <Download size={14} /> Clone repository…
-              </Menu.Item>
-            </Menu.Content>
-          </Menu.Root>
-          <Menu.Root>
-            <Menu.Trigger asChild>
-              <IconButton aria-label="More" tooltip="More">
-                <MoreHorizontal size={15} />
-              </IconButton>
-            </Menu.Trigger>
-            <Menu.Content align="end">
-              <Menu.Item onSelect={() => void api.workspace.openMainView("repositories", {})}>
-                <Settings2 size={14} /> Manage repositories
-              </Menu.Item>
-              <Menu.Item
-                onSelect={() =>
-                  void api.workspace.openMainView("repositories", { section: "proxy" })
-                }
-              >
-                <Network size={14} /> Proxy settings
-              </Menu.Item>
-              <Menu.Separator />
-              <Menu.Item onSelect={() => void refresh()}>
-                <RotateCcw size={14} /> Refresh
-              </Menu.Item>
-            </Menu.Content>
-          </Menu.Root>
+          <WorkspaceMenuButton
+            api={api}
+            aria-label="New"
+            tooltip="New"
+            disabled={!repo}
+            entries={[
+              {
+                id: "new-branch",
+                label: "New branch…",
+                icon: "GitBranch",
+                disabled: !repo,
+                run: () => void showDialog("new-branch"),
+              },
+              {
+                id: "new-feature",
+                label: "New feature…",
+                icon: "FolderGit2",
+                disabled: !repo,
+                run: () => setDialog({ kind: "feature" }),
+              },
+              {
+                id: "clone",
+                label: "Clone repository…",
+                icon: "Download",
+                disabled: singleRoot,
+                disabledReason: singleRoot
+                  ? "The Project root is already a repository."
+                  : undefined,
+                run: () => setDialog({ kind: "clone" }),
+              },
+            ]}
+          >
+            <Plus size={15} />
+          </WorkspaceMenuButton>
+          <WorkspaceMenuButton
+            api={api}
+            aria-label="More"
+            tooltip="More"
+            entries={[
+              {
+                id: "manage-repositories",
+                label: "Manage repositories",
+                icon: "Settings2",
+                run: () =>
+                  void api.workspace.openMainView("repositories", {}).catch(notifyOperationError),
+              },
+              {
+                id: "proxy-settings",
+                label: "Proxy settings",
+                icon: "Network",
+                run: () =>
+                  void api.workspace
+                    .openMainView("repositories", { section: "proxy" })
+                    .catch(notifyOperationError),
+              },
+              null,
+              { id: "refresh", label: "Refresh", icon: "RotateCcw", run: refreshFromMenu },
+            ]}
+          >
+            <MoreHorizontal size={15} />
+          </WorkspaceMenuButton>
         </div>
       </header>
       {error && (
@@ -1092,6 +1266,7 @@ function RepositorySidebar({
                     }
                     renderRow={(row) => (
                       <BranchRow
+                        api={api}
                         row={row}
                         selected={branch === row.branch.name}
                         dirty={branchDirty(state, repo, row)}
@@ -1108,6 +1283,7 @@ function RepositorySidebar({
                     onToggle={() => setCollapsed((previous) => toggleCollapsed(previous, "local"))}
                     renderRow={(row) => (
                       <BranchRow
+                        api={api}
                         row={row}
                         selected={branch === row.branch.name}
                         dirty={false}
@@ -1130,6 +1306,7 @@ function RepositorySidebar({
                         }
                         renderRow={(row) => (
                           <BranchRow
+                            api={api}
                             row={row}
                             selected={branch === row.branch.name}
                             dirty={false}
@@ -1160,55 +1337,65 @@ function RepositorySidebar({
               {tab === "changes" ? (
                 <>
                   <ChangesModeButtons mode={changesMode} onChange={setChangesMode} />
-                  {changesMode === "tree" && !changesError && changes.length > 0 ? (
-                    <ChangesTree
-                      key={JSON.stringify([repo.name, branch])}
-                      nodes={changesTree}
-                      collapsed={collapsedChanges}
-                      label="Uncommitted changes"
-                      selectedPath={selectedPath}
-                      isDisabled={(change) => change.status === "deleted"}
-                      onCollapsedChange={setCollapsedChanges}
-                      onOpen={(change) => void openFile(change.path, false)}
-                      onPin={(change) => void openFile(change.path, true)}
-                    />
+                  {changesError ? (
+                    <InlineAlert tone="error" className="inset">
+                      {changesError}
+                    </InlineAlert>
                   ) : (
-                    <ul className="changes" aria-label="Uncommitted changes">
-                      {changesError ? (
-                        <li>
-                          <InlineAlert tone="error">{changesError}</InlineAlert>
-                        </li>
-                      ) : changes.length === 0 ? (
-                        <li className="hint">No uncommitted changes.</li>
+                    <>
+                      {changes.length === 0 && <p className="hint">No uncommitted changes.</p>}
+                      {changesMode === "tree" ? (
+                        <ChangesTree
+                          key={JSON.stringify([repo.name, branch])}
+                          nodes={changesTree}
+                          collapsed={collapsedChanges}
+                          label="Uncommitted changes"
+                          selectedPath={selectedPath}
+                          selectedGroup={selectedDiffScope}
+                          renderAction={({ node, group }) =>
+                            group && (
+                              <ChangeIndexButton
+                                staged={group === "unstaged"}
+                                path={node.kind === "group" ? undefined : changesNodePath(node)}
+                                directory={node.kind === "directory"}
+                                disabled={
+                                  busy ||
+                                  checkout === null ||
+                                  (node.kind === "group" && node.fileCount === 0)
+                                }
+                                onChange={setChangesStaged}
+                              />
+                            )
+                          }
+                          onCollapsedChange={setCollapsedChanges}
+                          onOpen={(change, row) => void openFile(change.path, false, row.group)}
+                          onPin={(change, row) => void openFile(change.path, true, row.group)}
+                        />
                       ) : (
-                        changes.map((change) => (
-                          <li key={changeKey(change)}>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="tree-item"
-                              aria-current={selectedPath === change.path ? "true" : undefined}
-                              disabled={change.status === "deleted"}
-                              title={
-                                change.status === "deleted"
-                                  ? `${change.path} (deleted)`
-                                  : change.path
+                        <div className="sidebar-changes">
+                          {changeGroups.map(({ id, label, files }) => (
+                            <SidebarChangesGroup
+                              key={id}
+                              label={label}
+                              files={files}
+                              staged={id === "unstaged"}
+                              disabled={busy || checkout === null}
+                              open={!collapsedChanges.has(id)}
+                              selectedPath={selectedDiffScope === id ? selectedPath : ""}
+                              onToggle={() =>
+                                setCollapsedChanges((previous) => {
+                                  const next = new Set(previous);
+                                  if (!next.delete(id)) next.add(id);
+                                  return next;
+                                })
                               }
-                              onClick={() => void openFile(change.path, false)}
-                              onDoubleClick={() => void openFile(change.path, true)}
-                            >
-                              <span className={`status ${change.status}`}>
-                                {CHANGE_STATUS_LETTERS[change.status]}
-                              </span>
-                              <span className="name">{change.path.split("/").at(-1)}</span>
-                              <span className="dir">
-                                {change.path.split("/").slice(0, -1).join("/")}
-                              </span>
-                            </Button>
-                          </li>
-                        ))
+                              onOpen={(path, pinned) => void openFile(path, pinned, id)}
+                              onChange={setChangesStaged}
+                            />
+                          ))}
+                        </div>
                       )}
-                    </ul>
+                    </>
                   )}
                 </>
               ) : (
@@ -1238,132 +1425,16 @@ function RepositorySidebar({
           )}
         </>
       )}
-      {dialog?.kind === "clone" && !singleRoot && (
-        <CloneDialog
-          busy={busy}
-          error={error || undefined}
+      {form && dialog && (
+        <GitWorkspaceDialog
+          api={api}
+          identity={dialog}
+          request={form}
           onClose={() => setDialog(null)}
-          onSubmit={async (input, signal) => {
-            const value = await runWorkspace(
-              async () =>
-                api.repositories.clone(
-                  { projectId: project.id, ...input, proxyUrl: await readProxyUrl(api, signal) },
-                  { signal },
-                ),
-              "Repository cloned.",
-              [],
-              signal,
-            );
-            if (value) setDialog(null);
+          onSuccess={(result) => {
+            if (result.checkout) select(result.checkout.name, result.checkout.branch);
+            if (form.kind !== "new-branch") void refresh();
           }}
-        />
-      )}
-      {dialog?.kind === "feature" && (
-        <FeatureDialog
-          repositories={repositories.filter((item) => !item.error)}
-          busy={busy}
-          error={error || undefined}
-          onClose={() => setDialog(null)}
-          onSubmit={async (input) => {
-            const before = new Set(state.features.map((item) => item.name));
-            const value = await runWorkspace(
-              () =>
-                api.repositories.createFeature({
-                  projectId: project.id,
-                  date: isoDate(),
-                  ...input,
-                }),
-              "Feature worktrees created.",
-              input.repositories,
-            );
-            if (!value) return;
-            const created = value.features.find((item) => !before.has(item.name));
-            const checkout =
-              created?.repositories.find((item) => item.name === repo?.name) ??
-              created?.repositories[0];
-            if (checkout?.branch) select(checkout.name, checkout.branch);
-            setDialog(null);
-          }}
-        />
-      )}
-      {dialog?.kind === "switch" && (
-        <SwitchBranchDialog
-          repository={dialog.repo.name}
-          current={dialog.repo.branch}
-          branches={dialog.branches}
-          busy={busy}
-          error={error || undefined}
-          onClose={() => setDialog(null)}
-          onSubmit={async (input) => {
-            const value = await runWorkspace(
-              () =>
-                api.repositories.switchBranch({
-                  projectId: project.id,
-                  feature: dialog.feature,
-                  repository: dialog.repo.name,
-                  ...input,
-                }),
-              `${dialog.repo.name} switched to ${input.branch}.`,
-              [dialog.repo.name],
-            );
-            if (value) setDialog(null);
-          }}
-        />
-      )}
-      {dialog?.kind === "merge" && (
-        <MergeDialog
-          api={api}
-          projectId={project.id}
-          repository={repo!.name}
-          branches={dialog.branches}
-          open
-          initialTarget={dialog.target}
-          initialSource={dialog.source}
-          onClose={() => setDialog(null)}
-          onSuccess={() => void refresh()}
-          sourceDirty={Boolean(
-            state.features.some((feature) =>
-              feature.repositories.some(
-                (item) => item.name === repo?.name && item.branch === dialog.source && item.dirty,
-              ),
-            ),
-          )}
-        />
-      )}
-      {dialog?.kind === "rebase" && (
-        <RebaseDialog
-          api={api}
-          projectId={project.id}
-          repository={repo!.name}
-          branches={dialog.branches}
-          open
-          initialTarget={dialog.target}
-          initialUpstream={dialog.upstream}
-          onClose={() => setDialog(null)}
-          onSuccess={() => void refresh()}
-        />
-      )}
-      {dialog?.kind === "new-branch" && (
-        <NewBranchDialog
-          api={api}
-          projectId={project.id}
-          repository={repo!.name}
-          branches={dialog.branches}
-          open
-          initialStartPoint={dialog.startPoint}
-          onClose={() => setDialog(null)}
-        />
-      )}
-      {dialog?.kind === "update-remote" && (
-        <UpdateRemoteDialog
-          api={api}
-          projectId={project.id}
-          repository={repo!.name}
-          branches={dialog.branches}
-          open
-          initialTarget={dialog.target}
-          onClose={() => setDialog(null)}
-          onSuccess={() => void refresh()}
         />
       )}
     </main>
@@ -1374,6 +1445,118 @@ function toggleCollapsed(previous: ReadonlySet<string>, key: string): ReadonlySe
   const next = new Set(previous);
   if (!next.delete(key)) next.add(key);
   return next;
+}
+
+function SidebarChangesGroup({
+  label,
+  files,
+  staged,
+  disabled,
+  open,
+  selectedPath,
+  onToggle,
+  onOpen,
+  onChange,
+}: {
+  label: string;
+  files: readonly RepositoryChange[];
+  staged: boolean;
+  disabled: boolean;
+  open: boolean;
+  selectedPath: string;
+  onToggle(): void;
+  onOpen(path: string, pinned: boolean): void;
+  onChange(staged: boolean, path?: string, directory?: boolean): void;
+}) {
+  return (
+    <section className="sidebar-change-group" aria-label={label}>
+      <div className="sidebar-change-line">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="tree-item sidebar-change-heading"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {label}
+          <span className="sidebar-change-count">
+            {files.length} {files.length === 1 ? "file" : "files"}
+          </span>
+        </Button>
+        <ChangeIndexButton
+          staged={staged}
+          disabled={disabled || files.length === 0}
+          onChange={onChange}
+        />
+      </div>
+      {open && files.length > 0 && (
+        <ul className="changes" aria-label={label}>
+          {files.map((change) => (
+            <li
+              key={changeKey(change)}
+              className="sidebar-change-line file-diff-row"
+              data-deleted={change.status === "deleted" || undefined}
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                className="tree-item"
+                aria-current={selectedPath === change.path ? "true" : undefined}
+                title={change.status === "deleted" ? `${change.path} (deleted)` : change.path}
+                onClick={() => onOpen(change.path, false)}
+                onDoubleClick={() => onOpen(change.path, true)}
+              >
+                <File size={16} aria-hidden="true" />
+                <span className="name">{change.path.split("/").at(-1)}</span>
+                <span className="dir">{change.path.split("/").slice(0, -1).join("/")}</span>
+                <span className={`status ${change.status}`}>
+                  {CHANGE_STATUS_LETTERS[change.status]}
+                </span>
+              </Button>
+              <ChangeIndexButton
+                staged={staged}
+                path={change.path}
+                disabled={disabled}
+                onChange={onChange}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function ChangeIndexButton({
+  staged,
+  path,
+  directory,
+  disabled,
+  onChange,
+}: {
+  staged: boolean;
+  path?: string;
+  directory?: boolean;
+  disabled: boolean;
+  onChange(staged: boolean, path?: string, directory?: boolean): void;
+}) {
+  const label = `${staged ? "Stage" : "Unstage"} ${path ?? "All"}`;
+  return (
+    <IconButton
+      variant="ghost"
+      aria-label={label}
+      tooltip={label}
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onChange(staged, path, directory);
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      {staged ? <Plus size={14} /> : <Minus size={14} />}
+    </IconButton>
+  );
 }
 
 function TreeLevel({

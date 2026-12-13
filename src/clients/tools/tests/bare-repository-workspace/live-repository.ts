@@ -137,9 +137,14 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
     await page.exposeFunction(
       "requestRepositoryFixture",
       async (method: string, input: Record<string, unknown>) => {
-        if (method === "ui.notify") return null;
+        if (method === "ui.notify") {
+          await beforeRequest?.({ method, input });
+          return null;
+        }
         if (method === "dialog.showMessageBox") {
-          rpcRequests.push({ method, input });
+          const request = { method, input };
+          rpcRequests.push(request);
+          await beforeRequest?.(request);
           assert.ok(messageBoxResponse !== undefined, "The test did not answer the message box.");
           return messageBoxResponse;
         }

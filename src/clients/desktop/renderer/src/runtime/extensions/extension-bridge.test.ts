@@ -312,6 +312,9 @@ async function createHarness(permissions: ExtensionPermission[], options: Harnes
     showMessageBox: () => {
       throw new Error("The confirmation queue is not part of this test.");
     },
+    showWorkspaceMenu: () => assert.fail("Unexpected workspace menu request."),
+    showWorkspaceDialog: () => assert.fail("Unexpected workspace dialog request."),
+    closeWorkspaceDialog: () => assert.fail("Unexpected workspace dialog closure."),
     // 预览的显示与关闭属于 ExtensionHost，这里只记录检查后的请求。Showing and closing previews belong to
     // ExtensionHost; this records the checked requests only.
     previewImage: async (owner, request) => {
@@ -1069,6 +1072,36 @@ test("previewImage checks the image, transfers its bytes to the host, and is for
     { code: "ERR_UNSUPPORTED_OPERATION" },
   );
   assert.deepEqual(background.imagePreviews, []);
+});
+
+test("ShowWorkspaceMenu_InvalidRequests_DoNotReachTheWorkbench", async () => {
+  const { api } = await createHarness([]);
+  const anchor = { kind: "point", x: 20, y: 40 } as const;
+  const action = { kind: "action", id: "show-history", label: "Show history" } as const;
+  await assert.rejects(api.ui.showWorkspaceMenu({ anchor, items: [action, action] }), {
+    code: "ERR_INVALID_ARGUMENT",
+    message: /already used/u,
+  });
+  await assert.rejects(
+    api.ui.showWorkspaceMenu({ anchor: { ...anchor, x: Infinity }, items: [action] }),
+    { code: "ERR_INVALID_ARGUMENT", message: /finite coordinates/u },
+  );
+  const background = await createHarness([], { kind: "background" });
+  await assert.rejects(background.api.ui.showWorkspaceMenu({ anchor, items: [action] }), {
+    code: "ERR_UNSUPPORTED_OPERATION",
+  });
+});
+
+test("WorkspaceDialog_OnlyDeclaredViewsCanOpenAndOnlyDialogPagesCanClose", async () => {
+  const { api } = await createHarness([]);
+  await assert.rejects(api.ui.showWorkspaceDialog("missing"), {
+    code: "ERR_INVALID_ARGUMENT",
+  });
+  await assert.rejects(api.ui.closeWorkspaceDialog(), { code: "ERR_UNSUPPORTED_OPERATION" });
+  const background = await createHarness([], { kind: "background" });
+  await assert.rejects(background.api.ui.showWorkspaceDialog("missing"), {
+    code: "ERR_UNSUPPORTED_OPERATION",
+  });
 });
 
 test("readTextDocument detects encodings, BOMs and line endings of cloud files", async () => {

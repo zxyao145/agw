@@ -28,6 +28,7 @@ import type {
   ExtensionSaveDialogOptions,
   ExtensionSettings,
   ExtensionWatchRequest,
+  OpenExtensionWorkspaceMenu,
   TextEncodingInfo,
   InstalledExtension,
   SaveExtensionSdkTypesResult,
@@ -672,6 +673,14 @@ export class ExtensionRuntime {
         resizable: button.popup.resizable,
       });
     } else {
+      if (request.kind === "workspaceDialog") {
+        const view = entry.manifest.contributes?.mainViews?.find(
+          (item) => item.id === request.viewId,
+        );
+        if (!view || request.entry !== view.entry) {
+          throw new Error("A workspace dialog must match a declared main view.");
+        }
+      }
       this.views.create(request);
     }
     const settings = this.extensionSettings[request.instanceId];
@@ -713,6 +722,16 @@ export class ExtensionRuntime {
   public focusFrame(hostInstanceId: string, frameId: string): void {
     this.registry.assertHost(hostInstanceId);
     this.views.focus(frameId);
+  }
+
+  public openWorkspaceMenu(hostInstanceId: string, request: OpenExtensionWorkspaceMenu) {
+    this.registry.assertHost(hostInstanceId);
+    return this.views.openWorkspaceMenu(request);
+  }
+
+  public closeWorkspaceMenu(hostInstanceId: string, id: number, restoreFocus: boolean): boolean {
+    this.registry.assertHost(hostInstanceId);
+    return this.views.closeWorkspaceMenu(id, restoreFocus);
   }
 
   public setFrameBackground(hostInstanceId: string, color: string): void {

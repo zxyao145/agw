@@ -43,6 +43,24 @@ public sealed class RepositoryWorkspaceController : ControllerBase
         CancellationToken ct
     ) => ApiResult.Ok(await _service.ListChangesAsync(projectId, repository, branch, ct));
 
+    [HttpPost("set-changes-staged")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryChange[]>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetChangesStagedAsync(
+        [FromBody] SetChangesStagedRequest request,
+        CancellationToken ct
+    ) =>
+        ApiResult.Ok(
+            await _service.SetChangesStagedAsync(
+                request.ProjectId,
+                request.Repository,
+                request.Branch,
+                request.Path,
+                request.Staged,
+                request.Directory == true,
+                ct
+            )
+        );
+
     [HttpGet("blob")]
     [ProducesResponseType(typeof(ApiResult<RepositoryBlob>), StatusCodes.Status200OK)]
     public async Task<IActionResult> BlobAsync(
@@ -121,4 +139,11 @@ public sealed class RepositoryWorkspaceController : ControllerBase
     [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]
     public async Task<IActionResult> RestoreAsync([FromBody] RootRepositoryRequest request, CancellationToken ct) =>
         ApiResult.Ok(await _service.RestoreDefaultBranchAsync(request.ProjectId, request.Repository, ct));
+
+    [HttpPost("checkout")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryWorkspaceState>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CheckoutAsync([FromBody] CheckoutBranchRequest request, CancellationToken ct) =>
+        ApiResult.Ok(
+            await _service.CheckoutAsync(request.ProjectId, request.Repository, request.Name, request.Remote, ct)
+        );
 }

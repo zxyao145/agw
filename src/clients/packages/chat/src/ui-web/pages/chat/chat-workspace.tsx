@@ -558,7 +558,7 @@ export function ChatFilePane({
       selectedFile={document.path}
       isLoadingContent={document.isLoadingContent}
       contentError={document.contentError}
-      onlyDiff={workspace.onlyDiff}
+      onlyDiff={document.onlyDiff}
       diffFileView={document.diffFileView}
       onDiffFileViewChange={document.setDiffFileView}
       diffContentData={document.diffContentData}

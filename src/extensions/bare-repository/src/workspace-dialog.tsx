@@ -1,0 +1,262 @@
+import type {
+  ExtensionApi,
+  RepositoryBranchList,
+  RepositoryCommit,
+  RepositoryWorkspaceState,
+  WorkspaceRepository,
+} from "@agw/extension-sdk";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { CloneDialog, FeatureDialog, isoDate, SwitchBranchDialog } from "./dialogs";
+import {
+  CherryPickDialog,
+  MergeDialog,
+  NewBranchDialog,
+  RebaseDialog,
+  UpdateRemoteDialog,
+} from "./operation-dialogs";
+import { readProxyUrl } from "./proxy-settings";
+import { broadcastRefsChanged } from "./refs-events";
+import { errorMessage } from "./view";
+
+export type GitDialogRequest = { notifyErrors?: boolean } & (
+  | { kind: "clone" }
+  | {
+      kind: "feature";
+      feature?: string;
+      repositories: WorkspaceRepository[];
+      existingFeatures: string[];
+      selectedRepository?: string;
+    }
+  | { kind: "switch"; feature: string; repository: string; current: string; branches: string[] }
+  | ({ repository: string; branches: RepositoryBranchList } & (
+      | { kind: "merge"; target: string; source?: string; sourceDirty?: boolean }
+      | { kind: "rebase"; target: string; upstream?: string }
+      | { kind: "new-branch"; startPoint?: string; fixedStartPoint?: boolean }
+      | { kind: "update-remote"; target: string }
+      | { kind: "cherry-pick"; commits: readonly RepositoryCommit[]; target?: string }
+    ))
+);
+
+export type GitDialogResult = {
+  message?: string;
+  feature?: string;
+  checkout?: { name: string; branch: string };
+};
+
+export function GitWorkspaceDialog({
+  api,
+  request,
+  identity,
+  onClose,
+  onSuccess,
+}: {
+  api: ExtensionApi;
+  request: GitDialogRequest;
+  identity?: object;
+  onClose(): void;
+  onSuccess?(result: GitDialogResult): void;
+}) {
+  const handleResult = useEffectEvent((result: GitDialogResult | null) => {
+    if (result) {
+      if (result.message) api.ui.notify({ type: "success", message: result.message });
+      onSuccess?.(result);
+    }
+    onClose();
+  });
+  const open = useEffectEvent((signal: AbortSignal) =>
+    api.ui.showWorkspaceDialog<GitDialogResult>(
+      "operation-dialog",
+      JSON.parse(JSON.stringify(request)),
+      { signal },
+    ),
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    void open(controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted) handleResult(result);
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        api.ui.notify({ type: "error", message: errorMessage(error) });
+        handleResult(null);
+      },
+    );
+    return () => controller.abort();
+  }, [api, identity]);
+  return null;
+}
+
+export function GitDialogContent({
+  api,
+  projectId,
+  request,
+  onClose,
+}: {
+  api: ExtensionApi;
+  projectId: string;
+  request: GitDialogRequest;
+  onClose(result: GitDialogResult | null): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const completed = useRef<GitDialogResult | null>(null);
+  const notifyError = (caught: unknown) =>
+    api.ui.notify({ type: "error", message: errorMessage(caught) });
+  const cancel = () => onClose(null);
+
+  async function run(
+    operation: () => Promise<RepositoryWorkspaceState>,
+    message: string,
+    repositories: string[],
+    result?: (state: RepositoryWorkspaceState) => GitDialogResult,
+    signal?: AbortSignal,
+  ) {
+    setBusy(true);
+    setError("");
+    try {
+      const state = await operation();
+      if (signal?.aborted) return;
+      for (const repository of new Set(
+        repositories.length ? repositories : state.repositories.map((item) => item.name),
+      ))
+        broadcastRefsChanged(api, projectId, repository);
+      onClose({ message, ...result?.(state) });
+    } catch (caught) {
+      if (signal?.aborted) return;
+      if (request.notifyErrors) notifyError(caught);
+      setError(errorMessage(caught));
+      setBusy(false);
+    }
+  }
+
+  if (request.kind === "clone")
+    return (
+      <CloneDialog
+        busy={busy}
+        error={error}
+        onClose={cancel}
+        onSubmit={(input, signal) =>
+          void run(
+            async () =>
+              api.repositories.clone(
+                { projectId, ...input, proxyUrl: await readProxyUrl(api, signal) },
+                { signal },
+              ),
+            "Repository cloned.",
+            [],
+            undefined,
+            signal,
+          )
+        }
+      />
+    );
+  if (request.kind === "feature")
+    return (
+      <FeatureDialog
+        feature={request.feature}
+        repositories={request.repositories}
+        busy={busy}
+        error={error}
+        onClose={cancel}
+        onSubmit={(input) =>
+          void run(
+            () =>
+              api.repositories.createFeature({
+                projectId,
+                feature: request.feature,
+                date: isoDate(),
+                ...input,
+              }),
+            "Feature worktrees created.",
+            input.repositories,
+            (state) => {
+              const feature = request.feature
+                ? state.features.find((item) => item.name === request.feature)
+                : state.features.find((item) => !request.existingFeatures.includes(item.name));
+              if (!feature) return {};
+              const checkout =
+                feature.repositories.find((item) => item.name === request.selectedRepository) ??
+                feature.repositories[0];
+              return {
+                feature: feature.name,
+                ...(checkout?.branch && {
+                  checkout: { name: checkout.name, branch: checkout.branch },
+                }),
+              };
+            },
+          )
+        }
+      />
+    );
+  if (request.kind === "switch")
+    return (
+      <SwitchBranchDialog
+        repository={request.repository}
+        current={request.current}
+        branches={request.branches}
+        busy={busy}
+        error={error}
+        onClose={cancel}
+        onSubmit={(input) =>
+          void run(
+            () =>
+              api.repositories.switchBranch({
+                projectId,
+                feature: request.feature,
+                repository: request.repository,
+                ...input,
+              }),
+            `${request.repository} switched to ${input.branch}.`,
+            [request.repository],
+          )
+        }
+      />
+    );
+
+  const operation = {
+    api,
+    projectId,
+    repository: request.repository,
+    branches: request.branches,
+    open: true,
+    onClose: () => onClose(completed.current),
+    onError: request.notifyErrors ? notifyError : undefined,
+    onSuccess: (message: string) => {
+      completed.current = { message };
+    },
+  };
+  switch (request.kind) {
+    case "merge":
+      return (
+        <MergeDialog
+          {...operation}
+          initialTarget={request.target}
+          initialSource={request.source}
+          sourceDirty={request.sourceDirty}
+        />
+      );
+    case "rebase":
+      return (
+        <RebaseDialog
+          {...operation}
+          initialTarget={request.target}
+          initialUpstream={request.upstream}
+        />
+      );
+    case "new-branch":
+      return (
+        <NewBranchDialog
+          {...operation}
+          initialStartPoint={request.startPoint}
+          fixedStartPoint={request.fixedStartPoint}
+        />
+      );
+    case "update-remote":
+      return <UpdateRemoteDialog {...operation} initialTarget={request.target} />;
+    case "cherry-pick":
+      return (
+        <CherryPickDialog {...operation} commits={request.commits} initialTarget={request.target} />
+      );
+  }
+}

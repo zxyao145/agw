@@ -68,6 +68,37 @@ public sealed record RootRepositoryRequest
     public string Repository { get; init; } = "";
 }
 
+public sealed record SetChangesStagedRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Branch { get; init; }
+
+    /// <summary>省略时操作整个分组。Omit to act on the entire group.</summary>
+    public string? Path { get; init; }
+
+    public required bool Staged { get; init; }
+
+    public bool? Directory { get; init; }
+}
+
+public sealed record CheckoutBranchRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Name { get; init; }
+
+    public bool Remote { get; init; }
+}
+
 public sealed record FetchRepositoryRequest
 {
     public required Guid ProjectId { get; init; }
@@ -100,6 +131,8 @@ public sealed record DeleteBranchRequest
 
     [Required]
     public required string Name { get; init; }
+
+    public string[]? ExpectedWorktreePaths { get; init; }
 }
 
 public sealed record MergeBranchRequest

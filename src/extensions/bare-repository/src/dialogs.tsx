@@ -59,7 +59,7 @@ export function CloneDialog({
   onClose,
 }: {
   busy: boolean;
-  error: string | undefined;
+  error?: string;
   onSubmit: (input: { url: string; name?: string; intoRoot: boolean }, signal: AbortSignal) => void;
   onClose: () => void;
 }) {
@@ -149,7 +149,7 @@ export function FeatureDialog({
   feature?: string;
   repositories: WorkspaceRepository[];
   busy: boolean;
-  error: string | undefined;
+  error?: string;
   onSubmit: (input: { name?: string; repositories: string[] }) => void;
   onClose: () => void;
 }) {
@@ -251,7 +251,7 @@ export function SwitchBranchDialog({
   current: string;
   branches: string[];
   busy: boolean;
-  error: string | undefined;
+  error?: string;
   onSubmit: (input: { branch: string; createBranch: boolean }) => void;
   onClose: () => void;
 }) {

@@ -1,66 +1,68 @@
 import type { ExecutionTraceContent } from "./execution-trace-types";
 
+export type TraceContentFormat = "text" | "json";
+
 export type TraceContentView = {
   values: string[];
+  kind: TraceContentFormat | "placeholder";
   truncated: boolean;
+};
+
+type TraceContentOptions = {
+  format?: TraceContentFormat;
+  modelContent?: "instructions" | "messages";
+  nullAsValue?: boolean;
+  missingLabel?: string;
 };
 
 export function getTraceContentView(
   content: ExecutionTraceContent,
   emptyLabel: string,
-  nullAsValue = false,
-  messageArray = false,
-  missingLabel = "Content not recorded",
+  {
+    format = "text",
+    modelContent,
+    nullAsValue = false,
+    missingLabel = "Content not recorded",
+  }: TraceContentOptions = {},
 ): TraceContentView {
-  if (!content.recorded) {
-    return { values: [missingLabel], truncated: content.truncated };
-  }
+  const view = (values: string[], kind: TraceContentView["kind"]): TraceContentView => ({
+    values,
+    kind,
+    truncated: content.truncated,
+  });
 
-  if (content.value === null || content.value === undefined) {
-    return {
-      values: [nullAsValue ? "null" : emptyLabel],
-      truncated: content.truncated,
-    };
-  }
+  if (!content.recorded) return view([missingLabel], "placeholder");
 
-  if (content.value === "") {
-    return { values: ['""'], truncated: content.truncated };
+  const raw = content.value;
+  if (raw == null) {
+    return nullAsValue ? view(["null"], "json") : view([emptyLabel], "placeholder");
   }
+  if (raw === "") return view(['""'], format);
 
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(content.value);
-    if (Array.isArray(parsed)) {
-      if (!messageArray) {
-        return {
-          values: [JSON.stringify(parsed, null, 2)],
-          truncated: content.truncated,
-        };
-      }
-
-      const messages = parsed
-        .map(formatMessage)
-        .filter((message): message is string => message !== undefined);
-      return {
-        values: messages.length === 0 ? [emptyLabel] : messages,
-        truncated: content.truncated,
-      };
-    }
-    if (parsed === null && !nullAsValue) {
-      return { values: [emptyLabel], truncated: content.truncated };
-    }
-    if (typeof parsed === "string") {
-      return {
-        values: [parsed === "" ? '""' : parsed],
-        truncated: content.truncated,
-      };
-    }
-    return {
-      values: [JSON.stringify(parsed, null, 2)],
-      truncated: content.truncated,
-    };
+    parsed = JSON.parse(raw);
   } catch {
-    return { values: [content.value], truncated: content.truncated };
+    return view([format === "json" && !content.truncated ? JSON.stringify(raw) : raw], format);
   }
+
+  if (format === "json") return view([raw], "json");
+  if (parsed === null && !nullAsValue) return view([emptyLabel], "placeholder");
+  if (typeof parsed === "string") return view([parsed || '""'], "text");
+
+  if (modelContent === "instructions") {
+    const instructions = getTraceMessageText(parsed);
+    if (instructions !== undefined) return view([instructions || '""'], "text");
+  }
+
+  if (modelContent && Array.isArray(parsed)) {
+    const messages = parsed
+      .map(formatMessage)
+      .filter((message): message is string => message !== undefined);
+    return messages.length > 0 ? view(messages, "text") : view([emptyLabel], "placeholder");
+  }
+
+  return view([JSON.stringify(parsed, null, 2)], "json");
 }
 
 export function getTraceMessageText(value: unknown): string | undefined {

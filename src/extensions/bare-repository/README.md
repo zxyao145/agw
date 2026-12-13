@@ -8,11 +8,13 @@ Creating merge commits, cherry-picking, and replaying commits during a rebase re
 
 Pick a repository. The **Branches** tab shows worktrees, local branches, and remote-tracking branches, with upstream and checkout information. Select a branch to open its history in a preview tab, or double-click to pin the tab. Use a branch's menu to compare it, update it from a remote branch, or create a branch from it.
 
-- **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. The **Changes** tab shows uncommitted changes in **List** or **Tree** view and refreshes every few seconds while the sidebar is visible.
+- **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. **Changes** defaults to **Tree** and groups changes under **Staged** and **Unstaged** in both **Tree** and **List**. Selecting a change opens the corresponding diff in Desktop. Use **Stage** or **Unstage** on a file, on a directory in **Tree**, or on the whole group. Changes refresh after each operation and every few seconds while the sidebar is visible.
 - **Other branches** are read-only. The Files tab shows the committed tree, and selecting a file opens its committed content in the read-only **Repository File** view. Binary files and files over 2 MiB are not shown.
 - **Detached HEAD worktrees** are listed with their location and cannot be selected. The menu of a feature worktree offers **Delete feature**, which works like the management view's **Delete feature**.
 
-**Delete** in a local branch's menu removes the branch after confirmation if Git considers it merged. Git protects checked-out branches, and the extension protects the default branch. **Remove worktree** removes a clean linked worktree from the Project and keeps its branch. It also works for detached feature worktrees.
+**Checkout** switches the repository's main directory to the selected branch. A remote branch uses a corresponding local tracking branch.
+
+**Delete** removes a merged local non-default branch and its linked worktrees after confirmation. **Delete Directory** removes a clean linked worktree and keeps its branch. **Delete Directory & Branch** removes the branch and its linked worktrees. Detached worktrees can use **Delete Directory**.
 
 **Fetch** refreshes remote-tracking branches. The **New** menu offers **New branch**, **New feature**, and **Clone repository**. **Manage repositories** and **Proxy settings** are in the **More** menu.
 
@@ -22,7 +24,7 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 
 **Compare** shows the common ancestor and the commits unique to each reference. Equivalent patches are marked with `=`. Select commits from one side to open them in History or cherry-pick them onto the other side when it is a local branch.
 
-**Update from remote** fetches `origin` and compares the selected local branch against a remote-tracking branch. Apply a fast-forward, merge, or rebase from the comparison. **New branch** creates a branch at the selected reference and leaves the current checkout in place.
+**Update from remote** fetches `origin` when you select **Update**, then applies the selected fast-forward, merge, or rebase mode. If you leave the remote branch unset, the update uses the branch's upstream or a matching branch on `origin`. **New branch** creates a branch at the selected reference and leaves the current checkout in place.
 
 Merge, rebase, and cherry-pick move the local target branch. If the target is checked out in the Project, its worktree is updated and unrelated local changes keep their staging state. Conflicting updates and targets checked out outside the Project are rejected.
 

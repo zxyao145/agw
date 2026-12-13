@@ -125,6 +125,77 @@ public static partial class RepositoryLayout
     public static bool IsDirectory(string path) =>
         Directory.Exists(path) && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
 
+    internal static bool IsSamePath(string left, string right) =>
+        Path.GetFullPath(left).Equals(Path.GetFullPath(right), PathComparison);
+
+    internal static async Task RequireCleanAsync(GitCli git, string path, CancellationToken ct)
+    {
+        var changes = await git.RunCheckedAsync(
+            path,
+            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"],
+            ct
+        );
+        if (changes.Length > 0)
+            throw new AgwException(
+                ErrorCodes.RepositoryStateConflict,
+                $"Commit or stash local changes before continuing: {path}."
+            );
+        foreach (
+            var marker in new[] { "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply" }
+        )
+            if (await HasGitPathAsync(git, path, marker, ct))
+                throw new AgwException(
+                    ErrorCodes.RepositoryStateConflict,
+                    $"Finish the current Git operation before continuing: {path}."
+                );
+    }
+
+    internal static async Task RequireRemovableWorktreeAsync(
+        GitCli git,
+        string worktree,
+        bool discardChanges,
+        CancellationToken ct
+    )
+    {
+        if (!discardChanges)
+            await RequireCleanAsync(git, worktree, ct);
+        if (await HasGitPathAsync(git, worktree, "locked", ct))
+            throw new AgwException(
+                ErrorCodes.RepositoryStateConflict,
+                $"Unlock this worktree before removing it: {worktree}."
+            );
+        var submodules = await git.RunCheckedAsync(
+            worktree,
+            ["submodule", "foreach", "--quiet", "echo initialized"],
+            ct
+        );
+        if (submodules.Trim().Length > 0)
+            throw new AgwException(
+                ErrorCodes.RepositoryStateConflict,
+                $"Deinitialize submodules before deleting this worktree: {worktree}."
+            );
+    }
+
+    internal static async Task RemoveWorktreeDirectoryAsync(
+        GitCli git,
+        string root,
+        string main,
+        string worktree,
+        CancellationToken ct
+    )
+    {
+        await git.RunCheckedAsync(main, ["worktree", "remove", "--", worktree], ct);
+        var parent = Path.GetDirectoryName(worktree)!;
+        var features = Path.Combine(PhysicalPaths.ResolveContent(root), WorktreesDirectory);
+        if (
+            Path.GetDirectoryName(parent) is { } ancestor
+            && IsSamePath(ancestor, features)
+            && Directory.Exists(parent)
+            && !Directory.EnumerateFileSystemEntries(parent).Any()
+        )
+            Directory.Delete(parent);
+    }
+
     public static string[] ListDirectories(string path) =>
         !Directory.Exists(path)
             ? []

@@ -18,6 +18,7 @@ export type {
   ExtensionFrameLayoutUpdate,
   ExtensionFrameObscureRequest,
   ExtensionFrameSnapshot,
+  OpenExtensionWorkspaceMenu,
   ExtensionGrants,
   ExtensionHttpRequest,
   ExtensionHttpResult,

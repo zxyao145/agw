@@ -53,9 +53,11 @@ import {
 import type { ChatSelection, DesktopChatActions } from "./chat-tab-panel";
 import { DesktopFloatingChat } from "./desktop-floating-chat";
 import { reloadExtensionView } from "./extension-view";
+import { ExtensionViewSlot } from "./extension-view-slot";
 import { LeftSidebar } from "./left-sidebar";
 import { MainWorkspace, type MainWorkspaceProps } from "./main-workspace";
 import { Ribbon } from "./ribbon";
+import { WorkspaceActionMenu } from "./workspace-action-menu";
 import { WorkspaceIconView } from "./workspace-icon";
 
 type ChatProjectModel = ReturnType<typeof useChatProject>;
@@ -565,47 +567,82 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
   const floatingChat = group?.floatingChat;
   const { sidebarVisible, activeSidebarViewId } = props.state.layout;
   const unreadNotificationCount = useNotificationsUnreadCount();
+  const [boundary, setBoundary] = React.useState<HTMLDivElement | null>(null);
+  const menu = props.state.snapshot.workspaceMenu;
+  const dialog = props.state.snapshot.workspaceDialog;
+  React.useEffect(() => {
+    if (isReconnecting && menu) props.host.closeWorkspaceMenu(menu.id);
+  }, [isReconnecting, menu, props.host]);
+  React.useEffect(() => {
+    if (isReconnecting && dialog) props.host.dismissWorkspaceDialog();
+  }, [isReconnecting, dialog, props.host]);
   return (
     <div
+      ref={setBoundary}
       className="relative flex h-full min-h-0 w-full"
       inert={isReconnecting}
       aria-hidden={isReconnecting}
     >
       <NotificationsLiveSync desktopBridge={desktopBridge} serverId={serverId} />
-      <Ribbon
-        entries={registry.ribbon}
-        sidebarVisible={sidebarVisible}
-        activeSidebarViewId={activeSidebarViewId}
-        activeMainViewId={activeMainViewId}
-        unreadNotificationCount={unreadNotificationCount}
-        onSelect={(entry) => runWorkspaceAction(props.host, entry, {})}
-        onReloadSidebarView={(viewId) => {
-          const view = registry.views.get(viewId);
-          if (view) void reloadExtensionView(props.host, view, sidebarInstanceKey(viewId));
-        }}
-      />
-      <ColResizeSplit>
-        {sidebarVisible ? (
-          <ColResizeSplit.Left defaultPanelWidth={320}>
-            <DesktopWorkspaceSidebar
-              main={main}
-              getGroup={getGroup}
-              serverId={serverId}
-              registry={registry}
-            />
-          </ColResizeSplit.Left>
-        ) : null}
-        <ColResizeSplit.Right>
-          <MainWorkspace {...main} />
-        </ColResizeSplit.Right>
-      </ColResizeSplit>
+      <div className="contents" inert={dialog !== null}>
+        <Ribbon
+          entries={registry.ribbon}
+          sidebarVisible={sidebarVisible}
+          activeSidebarViewId={activeSidebarViewId}
+          activeMainViewId={activeMainViewId}
+          unreadNotificationCount={unreadNotificationCount}
+          onSelect={(entry) => runWorkspaceAction(props.host, entry, {})}
+          onReloadSidebarView={(viewId) => {
+            const view = registry.views.get(viewId);
+            if (view) void reloadExtensionView(props.host, view, sidebarInstanceKey(viewId));
+          }}
+        />
+        <ColResizeSplit>
+          {sidebarVisible ? (
+            <ColResizeSplit.Left defaultPanelWidth={320}>
+              <DesktopWorkspaceSidebar
+                main={main}
+                getGroup={getGroup}
+                serverId={serverId}
+                registry={registry}
+              />
+            </ColResizeSplit.Left>
+          ) : null}
+          <ColResizeSplit.Right>
+            <MainWorkspace {...main} />
+          </ColResizeSplit.Right>
+        </ColResizeSplit>
+      </div>
+      {menu && boundary && !isReconnecting && (
+        <WorkspaceActionMenu
+          key={menu.id}
+          anchor={menu.anchor}
+          items={menu.items}
+          boundary={boundary}
+          onClose={(selection, restoreFocus) =>
+            props.host.closeWorkspaceMenu(menu.id, selection, restoreFocus)
+          }
+        />
+      )}
+      {dialog && !isReconnecting && (
+        <div className="absolute inset-0 z-50 flex" data-workspace-dialog>
+          <ExtensionViewSlot
+            key={dialog.frameId}
+            host={props.host}
+            layout={props.viewLayout}
+            frameId={dialog.frameId}
+            snapshot={dialog.snapshot}
+            className="bg-transparent"
+          />
+        </div>
+      )}
       {scope && floatingChat ? (
         <DesktopFloatingChat
           key={JSON.stringify([scope.serverId, scope.projectId])}
           host={main.host}
           snapshot={main.snapshot}
           floatingChat={floatingChat}
-          visible={floatingVisible}
+          visible={floatingVisible && dialog === null}
           {...main.getChatActions(floatingChat.conversationId)}
           onSelectionChange={(selection) => main.onChatSelection(floatingChat.draftId, selection)}
         />

@@ -1,4 +1,4 @@
-import type { OpenMainViewOptions } from "./api";
+import type { OpenFileOptions, OpenMainViewOptions } from "./api";
 import { createExtensionError } from "./rpc";
 
 export type JsonValue =
@@ -37,10 +37,15 @@ export function isWorkspaceJsonValue(
   return valid;
 }
 
-export function workspaceOpenOptions(value: unknown, kind: "view" | "file"): OpenMainViewOptions {
+export function workspaceOpenOptions(value: unknown, kind: "view"): OpenMainViewOptions;
+export function workspaceOpenOptions(value: unknown, kind: "file"): OpenFileOptions;
+export function workspaceOpenOptions(
+  value: unknown,
+  kind: "view" | "file",
+): OpenMainViewOptions | OpenFileOptions {
   const invalid = (reason: string) => createExtensionError("ERR_INVALID_ARGUMENT", reason);
   if (!isPlainObject(value)) throw invalid("options must be a plain object.");
-  const allowed = kind === "view" ? ["preview", "key", "title"] : ["preview"];
+  const allowed = kind === "view" ? ["preview", "key", "title"] : ["preview", "diffScope"];
   const unexpected = Reflect.ownKeys(value).some(
     (key) => typeof key !== "string" || !allowed.includes(key),
   );
@@ -49,6 +54,12 @@ export function workspaceOpenOptions(value: unknown, kind: "view" | "file"): Ope
   if (value.preview !== undefined) {
     if (typeof value.preview !== "boolean") throw invalid("preview must be a boolean.");
     options.preview = value.preview;
+  }
+  if (kind === "file") {
+    if (value.diffScope === undefined) return options;
+    if (value.diffScope !== "staged" && value.diffScope !== "unstaged")
+      throw invalid("diffScope must be staged or unstaged.");
+    return { ...options, diffScope: value.diffScope };
   }
   for (const [field, limit] of [
     ["key", MAX_EXTENSION_TAB_KEY_LENGTH],
