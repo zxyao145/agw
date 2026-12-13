@@ -1205,6 +1205,20 @@ nav {
   justify-self: start;
 }
 
+.git-extension-settings {
+  padding: 16px 20px;
+}
+
+.git-extension-settings form {
+  display: grid;
+  max-width: 420px;
+  gap: 8px;
+}
+
+.git-extension-settings form > button[type="submit"] {
+  justify-self: start;
+}
+
 main.sidebar {
   display: flex;
   width: 100%;
@@ -1401,12 +1415,17 @@ main.sidebar {
   margin: 6px 8px;
 }
 
-.sidebar-commit-message {
-  display: flex;
+.sidebar-commit-form {
+  display: grid;
   min-width: 0;
   flex: none;
-  align-items: center;
+  gap: 6px;
   margin: 6px 12px 4px;
+}
+
+.sidebar-commit-message {
+  display: flex;
+  align-items: flex-start;
   padding-inline-end: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1417,16 +1436,24 @@ main.sidebar {
   border-color: var(--ring);
 }
 
-.sidebar-commit-message > .ui-input {
+.sidebar-commit-message > textarea {
   min-width: 0;
+  min-height: 30px;
+  max-height: calc(10lh + 8px);
   flex: 1;
   border: 0;
   padding: 4px 8px;
+  overflow-y: auto;
+  resize: none;
   background: transparent;
+  color: inherit;
+  field-sizing: content;
+  font: inherit;
   font-size: 13px;
+  line-height: 18px;
 }
 
-.sidebar-commit-message > .ui-input:focus-visible {
+.sidebar-commit-message > textarea:focus-visible {
   outline: none;
 }
 

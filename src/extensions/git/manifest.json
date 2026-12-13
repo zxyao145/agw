@@ -60,7 +60,8 @@
           "icon": "GitBranch",
           "entry": "workspace-dialog.html"
         }
-      ]
+      ],
+      "settings": { "entry": "settings.html" }
     },
     "permissions": ["context.project", "project.repositories", "clipboard.write"]
   }

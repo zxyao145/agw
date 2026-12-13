@@ -7,7 +7,7 @@ import {
   type BrowserFixture,
   startBrowserFixture,
 } from "../../packages/test-harness/src/browser-fixture";
-import { startStandaloneHost } from "../../web/e2e/standalone-host";
+import { readApiResult, startStandaloneHost } from "../../web/e2e/standalone-host";
 import { DETACHED_FEATURE, openLiveRepository } from "./bare-repository-workspace/live-repository";
 
 let fixture: BrowserFixture;
@@ -1023,7 +1023,10 @@ test(
   "Sidebar_CommitMessage_CommitsTheStagedVersionWithTheShortcut",
   { timeout: 30_000 },
   async (t) => {
-    const { page, workspace, git, errors } = await openRepository(t, "sidebar");
+    const { page, workspace, git, beforeRequest, rpcRequests, errors } = await openRepository(
+      t,
+      "sidebar",
+    );
     const directory = resolve(workspace, "project/src");
     await mkdir(directory);
     await writeFile(resolve(directory, "both.txt"), "Staged\n");
@@ -1045,20 +1048,99 @@ test(
 
     const message = page.getByRole("textbox", { name: "Commit message", exact: true });
     const generate = page.getByRole("button", { name: "Generate commit message" });
+    const commit = page.getByRole("button", { name: "Commit", exact: true });
+    assert.equal(await commit.isDisabled(), true);
+
+    const missingModel = Promise.withResolvers<void>();
+    beforeRequest(({ method, input }) => {
+      if (
+        method === "ui.notify" &&
+        input.message === "Choose a commit message model in Git settings."
+      )
+        missingModel.resolve();
+    });
+    await generate.click();
+    await missingModel.promise;
+    assert.ok(!rpcRequests.some(({ method }) => method === "repositories.generate-commit-message"));
+
+    await message.fill("Wrapped text ".repeat(300));
+    const size = await message.evaluate((element: HTMLTextAreaElement) => {
+      const style = getComputedStyle(element);
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      return {
+        visibleLines: (element.clientHeight - padding) / parseFloat(style.lineHeight),
+        scrolls: element.scrollHeight > element.clientHeight,
+      };
+    });
+    assert.deepEqual(size, { visibleLines: 10, scrolls: true });
     await message.fill("Add staged version");
     const head = git("rev-parse", "HEAD");
     await message.press("Enter");
     assert.equal(git("rev-parse", "HEAD"), head);
+    assert.equal(await message.inputValue(), "Add staged version\n");
+    const multiline = "Add staged version\n\nKeep the original staged contents.";
+    await message.fill(multiline);
+    assert.equal(await commit.isEnabled(), true);
     await message.press("ControlOrMeta+Enter");
     await tree.getByRole("treeitem", { name: "Staged (0 files)", exact: true }).waitFor();
     assert.equal(await message.inputValue(), "");
     assert.equal(await generate.isDisabled(), true);
-    assert.equal(git("log", "-1", "--format=%s"), "Add staged version");
+    assert.equal(git("log", "-1", "--format=%B"), multiline);
     assert.equal(git("show", "HEAD:src/both.txt"), "Staged");
     assert.match(git("diff", "--", "src/both.txt"), /\+Unstaged/u);
     assert.deepEqual(errors, []);
   },
 );
+
+test("GitSettings_CommitMessageModel_SavesAndReloadsWithoutAProject", async (t) => {
+  const { page, errors } = await openRepository(t, "settings");
+  const { requestToken } = await readApiResult<{ requestToken: string }>(
+    await page.request.get(`${host.origin}/api/auth/antiforgery`),
+  );
+  const headers = { "X-CSRF-TOKEN": requestToken };
+  const { id: providerId } = await readApiResult<{ id: string }>(
+    await page.request.post(`${host.origin}/api/providers`, {
+      headers,
+      data: {
+        name: "Local Ollama",
+        providerType: "OllamaNative",
+        endpoint: "http://127.0.0.1:11434",
+        authConfigs: [],
+      },
+    }),
+  );
+  const { id: modelId } = await readApiResult<{ id: string }>(
+    await page.request.post(`${host.origin}/api/models`, {
+      headers,
+      data: { name: "qwen3:0.6b", maxContextWindowTokens: 8192, maxOutputTokens: 512 },
+    }),
+  );
+  await readApiResult(
+    await page.request.post(`${host.origin}/api/model-providers`, {
+      headers,
+      data: {
+        providerId,
+        modelId,
+        inputPrice: 0,
+        outputPrice: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        rpsLimit: 0,
+      },
+    }),
+  );
+
+  await page.reload();
+  const model = page.getByRole("combobox", { name: "Generate commit message model" });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await model.click();
+  await page.getByRole("option", { name: "qwen3:0.6b · Local Ollama" }).click();
+  await save.click();
+  await page.getByRole("status").filter({ hasText: "Saved." }).waitFor();
+  await page.reload();
+  await model.filter({ hasText: "qwen3:0.6b · Local Ollama" }).waitFor();
+  assert.deepEqual(errors, []);
+});
 
 test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", async (t) => {
   const { page, workspace, git, errors } = await openRepository(t, "sidebar");

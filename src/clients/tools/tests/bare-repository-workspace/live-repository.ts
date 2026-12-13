@@ -154,7 +154,7 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
           await beforeRequest?.(request);
           return null;
         }
-        if (method === "fs.writeFile" || method === "fs.readFile") {
+        if (method === "fs.writeFile" || method === "fs.readFile" || method === "fs.exists") {
           const { data, ...params } = input;
           const result = await filesystem.execute(
             { extensionId: "bare-repository", grantedPermissions: [], storageDirectory: storage },
@@ -164,7 +164,10 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
                   operation: "writeFile",
                   data: Uint8Array.from(data as number[]),
                 } as ExtensionFileSystemRequest)
-              : ({ ...params, operation: "readFile" } as ExtensionFileSystemRequest),
+              : ({
+                  ...params,
+                  operation: method === "fs.exists" ? "exists" : "readFile",
+                } as ExtensionFileSystemRequest),
           );
           return result instanceof Uint8Array ? [...result] : result;
         }

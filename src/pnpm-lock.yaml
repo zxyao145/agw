@@ -1731,6 +1731,9 @@ importers:
 
   extensions/git:
     devDependencies:
+      '@agw/components':
+        specifier: workspace:*
+        version: link:../../clients/packages/components
       '@agw/extension-sdk':
         specifier: workspace:*
         version: link:../../clients/packages/extension-sdk

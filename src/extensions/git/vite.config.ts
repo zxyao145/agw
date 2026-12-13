@@ -13,6 +13,7 @@ export default defineConfig({
       input: {
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
         sidebar: fileURLToPath(new URL("./sidebar.html", import.meta.url)),
+        settings: fileURLToPath(new URL("./settings.html", import.meta.url)),
         file: fileURLToPath(new URL("./file.html", import.meta.url)),
         history: fileURLToPath(new URL("./history.html", import.meta.url)),
         compare: fileURLToPath(new URL("./compare.html", import.meta.url)),

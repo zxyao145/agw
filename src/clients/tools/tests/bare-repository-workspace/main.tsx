@@ -58,7 +58,12 @@ declare global {
 
 function repositoryWelcome(): ExtensionWelcome {
   return {
-    frame: { frameId: "component-test", kind: "mainView", viewId: "repositories", params: {} },
+    frame: {
+      frameId: "component-test",
+      kind: view === "settings" ? "settings" : "mainView",
+      viewId: "repositories",
+      params: {},
+    },
     manifest: {
       manifestVersion: 1,
       id: "bare-repository",
@@ -74,7 +79,9 @@ function repositoryWelcome(): ExtensionWelcome {
         storageUri: search.get("storageUri")!,
       },
       server: { id: "local", name: "Local", kind: "local" },
-      project: { id: projectId, name: "Project A", description: null, directories: [] },
+      ...(view !== "settings" && {
+        project: { id: projectId, name: "Project A", description: null, directories: [] },
+      }),
       workspace: { sidebarVisible: true, activeSidebarViewId: "", activeMainViewId: "" },
     },
     theme: { id: "default", title: "Default", kind: "light", tokens: {} },
@@ -189,6 +196,7 @@ async function startRepositoryView() {
   window.addEventListener("message", transferPort);
   if (view === "history") await import("../../../../extensions/git/src/history-view");
   else if (view === "compare") await import("../../../../extensions/git/src/compare-view");
+  else if (view === "settings") await import("../../../../extensions/git/src/settings");
   else await import("../../../../extensions/git/src/sidebar");
   const api = await connect();
   if (view === "history") await openHistory(api, { repository, ref: "A" });
@@ -287,7 +295,7 @@ function App() {
   );
 }
 
-if (view === "history" || view === "compare" || view.startsWith("sidebar"))
+if (view === "history" || view === "compare" || view === "settings" || view.startsWith("sidebar"))
   void startRepositoryView();
 else
   createRoot(document.getElementById("root")!).render(

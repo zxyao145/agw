@@ -1,3 +1,4 @@
+import { Textarea } from "@agw/components";
 import type {
   ContextProject,
   ExtensionApi,
@@ -11,6 +12,7 @@ import type {
   WorkspaceRepository,
 } from "@agw/extension-sdk";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Cloud,
@@ -37,6 +39,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
+import { readCommitMessageModel } from "./commit-message-settings";
 import { repositoryFileTabOptions } from "./file-tab-options";
 import { confirmDeleteFeature } from "./dialogs";
 import { copyText } from "./git/copy";
@@ -69,7 +72,6 @@ import {
   Skeleton,
   Spinner,
   Tabs,
-  TextField,
 } from "./ui";
 import {
   contextMenuAnchor,
@@ -363,7 +365,7 @@ function RepositorySidebar({
   const [checkout, setCheckout] = useState<string | null>(null);
   const [changes, setChanges] = useState<RepositoryChange[]>([]);
   const [commitMessage, setCommitMessage] = useState("");
-  const commitMessageInput = useRef<HTMLInputElement>(null);
+  const commitMessageInput = useRef<HTMLTextAreaElement>(null);
   const [generatingMessage, setGeneratingMessage] = useState(false);
   const [collapsedChanges, setCollapsedChanges] = useState<ReadonlySet<string>>(new Set());
   const hasStagedChanges = changes.some((change) => change.stagedStatus);
@@ -685,31 +687,18 @@ function RepositorySidebar({
     if (!repo || checkout === null || !hasStagedChanges || busy) return;
     const gen = generation.current;
     const isCurrent = () => active.current && gen === generation.current;
-    const { x, y, width, height } = trigger.getBoundingClientRect();
     setBusy(true);
     setGeneratingMessage(true);
     try {
-      const models = await api.repositories.listCommitMessageModels();
+      const modelProviderId = await readCommitMessageModel(api, serverId);
       if (!isCurrent() || !trigger.isConnected) return;
-      if (!models.length) {
+      if (!modelProviderId) {
         api.ui.notify({
           type: "info",
-          message: "Configure a model provider to generate a commit message.",
+          message: "Choose a commit message model in Git settings.",
         });
         return;
       }
-      const modelProviderId =
-        models.length === 1
-          ? models[0]!.id
-          : await api.ui.showWorkspaceMenu({
-              anchor: { kind: "rect", x, y, width, height },
-              items: models.map(({ id, modelName, providerName }) => ({
-                kind: "action",
-                id,
-                label: `${modelName} · ${providerName}`,
-              })),
-            });
-      if (!modelProviderId || !isCurrent()) return;
       const message = await api.repositories.generateCommitMessage({
         projectId: project.id,
         repository: repo.name,
@@ -1421,10 +1410,13 @@ function RepositorySidebar({
               </div>
               {tab === "changes" ? (
                 <>
-                  <div
-                    className="sidebar-commit-message"
-                    role="group"
+                  <form
+                    className="sidebar-commit-form"
                     aria-label="Commit changes"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void commitChanges();
+                    }}
                     onKeyDown={(event) => {
                       if (
                         event.key !== "Enter" ||
@@ -1436,30 +1428,43 @@ function RepositorySidebar({
                       if (!event.repeat) void commitChanges();
                     }}
                   >
-                    <TextField
-                      ref={commitMessageInput}
-                      aria-label="Commit message"
-                      aria-keyshortcuts="Meta+Enter Control+Enter"
-                      placeholder={`Message (${navigator.platform.startsWith("Mac") ? "⌘Enter" : "Ctrl+Enter"} to commit)`}
-                      value={commitMessage}
-                      onChange={(event) => setCommitMessage(event.target.value)}
-                      disabled={checkout === null}
-                    />
-                    <IconButton
-                      variant="ghost"
-                      aria-label="Generate commit message"
-                      aria-busy={generatingMessage}
-                      tooltip="Generate commit message from staged changes"
-                      disabled={busy || checkout === null || !hasStagedChanges}
-                      onClick={(event) => void generateCommitMessage(event.currentTarget)}
+                    <div className="sidebar-commit-message">
+                      <Textarea
+                        ref={commitMessageInput}
+                        aria-label="Commit message"
+                        aria-keyshortcuts="Meta+Enter Control+Enter"
+                        placeholder={`Message (${navigator.platform.startsWith("Mac") ? "⌘Enter" : "Ctrl+Enter"} to commit)`}
+                        rows={1}
+                        value={commitMessage}
+                        onChange={(event) => setCommitMessage(event.target.value)}
+                        disabled={checkout === null}
+                      />
+                      <IconButton
+                        variant="ghost"
+                        aria-label="Generate commit message"
+                        aria-busy={generatingMessage}
+                        tooltip="Generate commit message from staged changes"
+                        disabled={busy || checkout === null || !hasStagedChanges}
+                        onClick={(event) => void generateCommitMessage(event.currentTarget)}
+                      >
+                        {generatingMessage ? (
+                          <Spinner label="Generating commit message" />
+                        ) : (
+                          <Sparkles size={14} />
+                        )}
+                      </IconButton>
+                    </div>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      disabled={
+                        busy || checkout === null || !hasStagedChanges || !commitMessage.trim()
+                      }
                     >
-                      {generatingMessage ? (
-                        <Spinner label="Generating commit message" />
-                      ) : (
-                        <Sparkles size={14} />
-                      )}
-                    </IconButton>
-                  </div>
+                      <Check size={14} aria-hidden="true" />
+                      Commit
+                    </Button>
+                  </form>
                   {changesError ? (
                     <InlineAlert tone="error" className="inset">
                       {changesError}
