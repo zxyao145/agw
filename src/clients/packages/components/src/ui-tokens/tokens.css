@@ -372,8 +372,13 @@ div[role="option"]:hover {
     scrollbar-width: none;
   }
 
+  .agw-project-tab-list {
+    @apply flex shrink-0 items-center gap-1;
+    -webkit-app-region: no-drag;
+  }
+
   .agw-project-tab {
-    @apply flex h-8 max-w-44 shrink-0 items-center rounded-[9px] border border-transparent text-muted-foreground transition-colors;
+    @apply relative flex h-8 max-w-44 shrink-0 items-center rounded-[9px] border border-transparent text-muted-foreground transition-colors;
     -webkit-app-region: no-drag;
   }
 
@@ -386,7 +391,7 @@ div[role="option"]:hover {
   }
 
   .agw-project-tab > a {
-    @apply flex min-w-0 flex-1 items-center gap-2 px-2.5 text-sm font-medium;
+    @apply flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 text-sm font-medium;
   }
 
   .agw-project-tab > a > span:nth-child(2) {
@@ -556,15 +561,19 @@ div[role="option"]:hover {
     @apply size-2 rounded-full bg-current;
   }
 
-  .agw-workspace-tab.insert-before::before,
-  .agw-workspace-tab.insert-after::after {
+  .agw-tab-drag-handle {
+    @apply -mr-1 -ml-2.5 flex h-full shrink-0 cursor-grab items-center pr-1 pl-2.5 select-none active:cursor-grabbing;
+  }
+
+  :is(.agw-workspace-tab, .agw-project-tab).insert-before::before,
+  :is(.agw-workspace-tab, .agw-project-tab).insert-after::after {
     @apply pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-primary content-[''];
   }
 
-  .agw-workspace-tab.insert-before::before {
+  :is(.agw-workspace-tab, .agw-project-tab).insert-before::before {
     left: 0;
   }
-  .agw-workspace-tab.insert-after::after {
+  :is(.agw-workspace-tab, .agw-project-tab).insert-after::after {
     right: 0;
   }
 
