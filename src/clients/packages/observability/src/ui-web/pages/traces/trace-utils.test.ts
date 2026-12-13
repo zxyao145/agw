@@ -12,11 +12,13 @@ import {
   formatTraceDateTime,
   getDefaultTraceNode,
   getPaginationMeta,
+  getTraceCallNumbers,
   getTraceNodeAncestors,
   getTraceNodeDetailKey,
   getTraceReturnTo,
   getTraceStatusLabel,
   getTraceTargetLabel,
+  groupTraceTreeRows,
   parseTraceListState,
   shortenTraceId,
 } from "./trace-utils.ts";
@@ -221,6 +223,62 @@ test("trace tree keeps same-numbered Steps in their own Segments", () => {
     { node: nodes[0], children: [{ node: nodes[1], children: [] }] },
     { node: nodes[2], children: [{ node: nodes[3], children: [] }] },
   ]);
+});
+
+test("call rows pair matching spans in tree order and keep same-name tools and partial calls", () => {
+  const firstInput = { key: "model-input:one", kind: "model-input", label: "Model input" };
+  const firstResponse = {
+    key: "model-response:one",
+    kind: "model-response",
+    label: "Model response",
+  };
+  const secondInput = { key: "model-input:two", kind: "model-input", label: "Model input" };
+  const secondResponse = {
+    key: "model-response:two",
+    kind: "model-response",
+    label: "Model response",
+  };
+  const thirdResponse = {
+    key: "model-response:three",
+    kind: "model-response",
+    label: "Model response",
+  };
+  const firstTool = { key: "tool:one", kind: "tool", label: "inspect_order" };
+  const secondTool = { key: "tool:two", kind: "tool", label: "inspect_order" };
+  const tree = buildTraceTree([
+    firstInput,
+    secondInput,
+    firstResponse,
+    secondResponse,
+    firstTool,
+    secondTool,
+    thirdResponse,
+  ]);
+
+  assert.deepEqual(groupTraceTreeRows(tree), [
+    { kind: "model-call", key: "one", input: firstInput, response: firstResponse },
+    { kind: "model-call", key: "two", input: secondInput, response: secondResponse },
+    { kind: "node", item: { node: firstTool, children: [] } },
+    { kind: "node", item: { node: secondTool, children: [] } },
+    { kind: "model-call", key: "three", response: thirdResponse },
+  ]);
+
+  assert.deepEqual(
+    getTraceCallNumbers([
+      { ...firstInput, detailKey: "step" },
+      { ...firstResponse, detailKey: "step" },
+      { ...secondInput, detailKey: "step", parentKey: firstTool.key },
+      { ...secondResponse, detailKey: "step", parentKey: firstTool.key },
+      { ...thirdResponse, detailKey: "another-step" },
+    ]),
+    new Map([
+      [firstInput.key, 1],
+      [firstResponse.key, 1],
+      [secondInput.key, 2],
+      [secondResponse.key, 2],
+      [thirdResponse.key, 1],
+    ]),
+  );
 });
 
 test("without a Step, selection uses the first detail group and skips Segment wrappers", () => {

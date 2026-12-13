@@ -190,6 +190,72 @@ export type TraceTreeItem = {
   children: TraceTreeItem[];
 };
 
+type TraceModelCallRow = {
+  kind: "model-call";
+  key: string;
+  input?: ExecutionTraceTreeNode;
+  response?: ExecutionTraceTreeNode;
+};
+
+export function formatTraceCallLabel(number: number): string {
+  return `Call ${String(number).padStart(2, "0")}`;
+}
+
+function getModelSpanId({ key, kind }: ExecutionTraceTreeNode): string | undefined {
+  if ((kind === "model-input" || kind === "model-response") && key.startsWith(`${kind}:`)) {
+    return key.slice(kind.length + 1);
+  }
+  return undefined;
+}
+
+export function getTraceCallNumbers(nodes: ExecutionTraceTreeNode[]): Map<string, number> {
+  const counts = new Map<string | null | undefined, number>();
+  const bySpan = new Map<string, number>();
+  const byKey = new Map<string, number>();
+
+  for (const node of nodes) {
+    const spanId = getModelSpanId(node);
+    if (!spanId) continue;
+
+    let number = bySpan.get(spanId);
+    if (number === undefined) {
+      const owner = node.detailKey ?? node.parentKey;
+      number = (counts.get(owner) ?? 0) + 1;
+      counts.set(owner, number);
+      bySpan.set(spanId, number);
+    }
+    byKey.set(node.key, number);
+  }
+
+  return byKey;
+}
+
+export function groupTraceTreeRows(items: TraceTreeItem[]) {
+  const rows: (TraceModelCallRow | { kind: "node"; item: TraceTreeItem })[] = [];
+  const calls = new Map<string, TraceModelCallRow>();
+
+  for (const item of items) {
+    const { node } = item;
+    const key = getModelSpanId(node);
+    if (!key) {
+      rows.push({ kind: "node", item });
+      continue;
+    }
+
+    let call = calls.get(key);
+    if (!call) {
+      call = { kind: "model-call", key };
+      calls.set(key, call);
+      rows.push(call);
+    }
+
+    if (node.kind === "model-input") call.input = node;
+    else call.response = node;
+  }
+
+  return rows;
+}
+
 export function buildTraceTree(nodes: ExecutionTraceTreeNode[]): TraceTreeItem[] {
   const items = new Map(nodes.map((node) => [node.key, { node, children: [] as TraceTreeItem[] }]));
   const roots: TraceTreeItem[] = [];
