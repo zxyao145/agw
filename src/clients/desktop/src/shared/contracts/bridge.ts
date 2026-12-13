@@ -11,6 +11,7 @@ import type { PersistedTabGroup, WorkspaceCommand } from "./workspace-tabs";
 import type { LocalSkillPackage, LocalSkillScan } from "./local-skills";
 import type {
   CreateExtensionFrameRequest,
+  ExtensionFrameMount,
   ExtensionActivation,
   ExtensionCaller,
   ExtensionEvent,
@@ -166,7 +167,11 @@ export type AgwDesktopBridge = {
   confirmHostAction(request: HostConfirmationRequest): Promise<ConfirmationAnswer>;
   /** 撤回宿主页面请求的消息框，按取消回答。Withdraws a message box the host page requested, answering it as canceled. */
   dismissHostConfirmation(clientId: string): Promise<void>;
-  createExtensionFrame(hostInstanceId: string, request: CreateExtensionFrameRequest): Promise<void>;
+  createExtensionFrame(
+    hostInstanceId: string,
+    request: CreateExtensionFrameRequest,
+  ): Promise<ExtensionFrameMount | void>;
+  mountExtensionFrame(frameId: string, mount: ExtensionFrameMount): Promise<void>;
   updateExtensionFrameLayout(
     hostInstanceId: string,
     updates: ExtensionFrameLayoutUpdate[],

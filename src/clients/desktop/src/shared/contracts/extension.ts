@@ -179,6 +179,13 @@ export type ExtensionFrameObscureRequest = {
 };
 
 /** 主窗口 preload 交给宿主页面的端口消息。Port message the main-window preload hands to the host page. */
+export type ExtensionFrameMount = {
+  mountId: string;
+  url: string;
+  title: string;
+  allow: string;
+};
+
 export type ExtensionPortMessage = {
   type: "agw:extension-port";
   instanceId: string;
@@ -313,6 +320,7 @@ export type ExtensionEvent = (
       frameId: string;
     }
   | { type: "workspace-menu-dismissed"; extensionId: string; id: number }
+  | { type: "iframe-dialog-escape"; extensionId: string; frameId: string; pageId: string }
   | {
       type: "request-blocked";
       extensionId: string;

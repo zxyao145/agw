@@ -11,8 +11,8 @@ import { HOST_PERMISSION_PATTERN } from "./extension-host-permissions";
 export const EXTENSION_MANIFEST_VERSION_MIN = 1;
 export const EXTENSION_MANIFEST_VERSION_CURRENT = 2;
 export const EXTENSION_DESKTOP_API_VERSION_MIN = 1;
-export const EXTENSION_DESKTOP_API_VERSION_CURRENT = 1;
-export const EXTENSION_SDK_API_VERSION_CURRENT = 1;
+export const EXTENSION_DESKTOP_API_VERSION_CURRENT = 2;
+export const EXTENSION_SDK_API_VERSION_CURRENT = 2;
 
 // 包路径：根目录内的相对 POSIX 路径，不以 `/` 开头，不含 `\`、`.`/`..` 段与空段，不以 `__agw/` 开头。
 // Package path: a relative POSIX path inside the root without a leading `/`, `\`, `.`/`..` or empty segments, and not under `__agw/`.

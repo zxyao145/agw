@@ -46,7 +46,13 @@ type InstallJournal =
       phase: "swapping" | "committed";
       hasPrevious: boolean;
     }
-  | { operation: "uninstall"; extensionId: string; deleteData: boolean; phase: "removing" };
+  | {
+      operation: "uninstall";
+      extensionId: string;
+      deleteData: boolean;
+      phase: "removing";
+      bundled?: boolean;
+    };
 
 export type ExtensionInstallerOptions = {
   /** `<userData>/extensions/packages`，暂存目录 `.staging` 也在这里。Also holds the `.staging` directory. */
@@ -61,6 +67,7 @@ export type ExtensionInstallerOptions = {
   };
   /** 清除该 extension 的 session 数据。Clears the extension's session data. */
   clearSessionData?(extensionId: string): Promise<void>;
+  finishDataRemoval?(extensionId: string): Promise<void>;
   log?(message: string): void;
   /** 压缩包上限，默认 10,000 个条目、500 MB。Archive limits; defaults are 10,000 entries and 500 MB. */
   archiveLimits?: ArchiveLimits;
@@ -69,6 +76,7 @@ export type ExtensionInstallerOptions = {
 export type ExtensionInstallerHooks = {
   settings?: NonNullable<ExtensionInstallerOptions["settings"]>;
   clearSessionData?: NonNullable<ExtensionInstallerOptions["clearSessionData"]>;
+  finishDataRemoval?: NonNullable<ExtensionInstallerOptions["finishDataRemoval"]>;
   log?: ExtensionInstallerOptions["log"];
 };
 
@@ -134,7 +142,13 @@ export class ExtensionInstaller {
     if (!settings || !clearSessionData) {
       throw new Error("Extension installer settings and session hooks are required.");
     }
-    this.options = { ...options, settings, clearSessionData, log: hooks.log ?? options.log };
+    this.options = {
+      ...options,
+      settings,
+      clearSessionData,
+      finishDataRemoval: hooks.finishDataRemoval ?? options.finishDataRemoval,
+      log: hooks.log ?? options.log,
+    };
     this.stagingDirectory = join(options.packagesDirectory, ".staging");
   }
 
@@ -283,8 +297,15 @@ export class ExtensionInstaller {
    */
   public removeBundled(extensionId: string, deleteData: boolean): Promise<void> {
     return this.serialize(async () => {
-      await this.options.settings.removeBundledExtension(extensionId);
-      if (deleteData) await this.deleteData(extensionId);
+      const uninstallId = randomUUID();
+      await writeJsonFile(this.journalFile(uninstallId), {
+        operation: "uninstall",
+        extensionId,
+        deleteData,
+        phase: "removing",
+        bundled: true,
+      } satisfies InstallJournal);
+      await this.finishUninstall(uninstallId, extensionId, deleteData, true);
     });
   }
 
@@ -347,12 +368,12 @@ export class ExtensionInstaller {
       return { extensionId: journal.extensionId, operation: "install", outcome: "completed" };
     }
 
-    if (await exists(target)) {
+    if (!journal.bundled && (await exists(target))) {
       await rm(directory, { recursive: true, force: true });
       this.options.log?.(`Extension ${journal.extensionId}: unfinished uninstall discarded.`);
       return null;
     }
-    await this.finishUninstall(installId, journal.extensionId, journal.deleteData);
+    await this.finishUninstall(installId, journal.extensionId, journal.deleteData, journal.bundled);
     this.options.log?.(`Extension ${journal.extensionId}: unfinished uninstall completed.`);
     return { extensionId: journal.extensionId, operation: "uninstall", outcome: "completed" };
   }
@@ -361,16 +382,19 @@ export class ExtensionInstaller {
     uninstallId: string,
     extensionId: string,
     deleteData: boolean,
+    bundled = false,
   ): Promise<void> {
-    await this.options.settings.removeExtension(extensionId);
+    if (bundled) await this.options.settings.removeBundledExtension(extensionId);
+    else await this.options.settings.removeExtension(extensionId);
     if (deleteData) await this.deleteData(extensionId);
     await rm(this.installDirectory(uninstallId), { recursive: true, force: true });
   }
 
   /** 删除存储目录与 session 数据。Deletes the storage directory and session data. */
   private async deleteData(extensionId: string): Promise<void> {
-    await rm(join(this.options.dataDirectory, extensionId), { recursive: true, force: true });
     await this.options.clearSessionData(extensionId);
+    await rm(join(this.options.dataDirectory, extensionId), { recursive: true, force: true });
+    await this.options.finishDataRemoval?.(extensionId);
   }
 
   private async preview(installId: string): Promise<PreparedExtensionInstall> {

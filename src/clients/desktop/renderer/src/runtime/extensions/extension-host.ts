@@ -32,7 +32,7 @@ import {
   type WorkspaceMenuRequest,
 } from "@agw/extension-sdk";
 import { DEFAULT_THEME_ID } from "@desktop/shared/appearance";
-import { extensionDisplayName } from "@desktop/shared/extension-manifest";
+import { desktopApiVersion, extensionDisplayName } from "@desktop/shared/extension-manifest";
 import { parseHostPermissions } from "@desktop/shared/extension-host-permissions";
 import { sameWorkspaceTabScope } from "@desktop/shared/contracts/workspace-tabs";
 import { EXTENSION_HOST_PORT_CHANNEL } from "@desktop/shared/extension-process";
@@ -55,6 +55,11 @@ import {
   workspaceViewParams,
 } from "./extension-bridge-broker";
 import type { SessionOwner } from "./execution-service";
+import {
+  EXTENSION_IFRAME_LAYER,
+  iframeMenuAnchor,
+  setIframeLayout,
+} from "./extension-iframe-layout";
 import { ExtensionWorkbench } from "./extension-workbench";
 import {
   BUILT_IN_VIEWS,
@@ -73,6 +78,7 @@ export const HANDSHAKE_TIMEOUT_MS = 15_000;
 export const ACTIVATION_HOOK_TIMEOUT_MS = 15_000;
 export const DEACTIVATE_TIMEOUT_MS = 5_000;
 export const UNLOAD_TIMEOUT_MS = 1_000;
+const FOCUS_TIMEOUT_MS = 1_000;
 const MAX_BLOCKED_REQUESTS = 20;
 
 export type ExtensionRuntimeStatus =
@@ -137,6 +143,7 @@ export type ExtensionHostSnapshot = {
   imagePreview: ExtensionImagePreview | null;
   workspaceMenu: (WorkspaceMenuRequest & { id: number }) | null;
   workspaceDialog: Pick<HostFrameState, "frameId" | "snapshot"> | null;
+  iframeDialog?: { frameId: string; title: string };
   floatingChat: FloatingChatSnapshot | null;
   floatingChatButton: { owner: string; obscured: boolean } | null;
 };
@@ -153,6 +160,7 @@ type PendingWorkspaceDialog = {
   scope: { serverId: string; projectId: string | null };
   frame: HostFrame | null;
   focused: boolean;
+  closing: boolean;
   failure?: ExtensionFailure;
   result: PromiseWithResolvers<JsonValue>;
   release(): void;
@@ -240,6 +248,11 @@ type HostFrame = {
   closing: Promise<void> | null;
   shown: boolean;
   loaded: boolean;
+  embedded: boolean;
+  iframe?: HTMLIFrameElement;
+  iframeSlot?: { element?: HTMLElement; bounds: ExtensionFrameBounds; visible: boolean };
+  dialogMount?: PromiseWithResolvers<HTMLElement>;
+  dialogTitle?: string;
   snapshot: string | null;
   /** 主进程遮挡请求的序号，画出截图后用它隐藏 view。The main-process obscure token used to hide the view once painted. */
   snapshotToken: number;
@@ -393,6 +406,7 @@ export class ExtensionHost {
   private workspaceMenu: PendingWorkspaceMenu | null = null;
   private nextWorkspaceMenuId = 1;
   private workspaceDialog: PendingWorkspaceDialog | null = null;
+  private iframeFocusAfterModal: SessionOwner | null = null;
   private floatingChat: FloatingChatSnapshot | null = null;
   private fullViewFloatingChat: FullViewFloatingChat | null = null;
   private showingFullWorkspace = false;
@@ -1469,8 +1483,8 @@ export class ExtensionHost {
     });
   }
 
-  /** 外壳挂载；卸载时关闭全部视图 frame（下一轮执行，StrictMode 重新挂载会取消）。Shell mount; unmount closes every view frame. */
-  public attachWorkspace(): () => void {
+  /** 连接页临时替换工作台时保留未保存文件。Keep unsaved files when the connection screen temporarily replaces the workspace. */
+  public attachWorkspace(isWorkspaceRoute: () => boolean): () => void {
     this.workspaceHolds += 1;
     if (this.workspaceReleaseTimer !== null) {
       clearTimeout(this.workspaceReleaseTimer);
@@ -1482,11 +1496,15 @@ export class ExtensionHost {
       this.workspaceReleaseTimer = setTimeout(() => {
         this.workspaceReleaseTimer = null;
         this.clearFloatingChat();
+        const keepUnsaved = isWorkspaceRoute();
         for (const frame of this.instanceFrames.values()) {
-          if (frame.kind !== "settings" && frame.kind !== "floatingPopup")
-            void this.closeFrame(frame, "frame-unloaded", true);
+          if (frame.kind === "settings" || frame.kind === "floatingPopup") continue;
+          if (keepUnsaved && this.unsavedFrames.has(frame.frameId)) {
+            frame.releaseWhenClean = true;
+            void this.hideView(frame.instanceKey);
+          } else void this.closeFrame(frame, "frame-unloaded", true);
         }
-        this.sourceDocuments.dispose();
+        this.sourceDocuments.dispose(keepUnsaved);
       }, 0);
     };
   }
@@ -1566,12 +1584,83 @@ export class ExtensionHost {
     return this.instanceFrames.get(instanceKey)?.frameId ?? null;
   }
 
-  public reportLayout(frameId: string, bounds: ExtensionFrameBounds, visible: boolean): void {
+  public isIframe(frameId: string): boolean {
+    return this.frames.get(frameId)?.embedded === true;
+  }
+
+  public setIframeModal(modal: boolean): void {
+    const layer = document.getElementById(EXTENSION_IFRAME_LAYER);
+    if (layer && layer.inert !== modal) layer.inert = modal;
+    if (!modal && this.iframeFocusAfterModal) {
+      const owner = this.iframeFocusAfterModal;
+      this.iframeFocusAfterModal = null;
+      void this.restoreIframeFocus(owner);
+    }
+  }
+
+  public attachIframeDialog(frameId: string, element: HTMLElement | null): void {
+    if (element) this.frames.get(frameId)?.dialogMount?.resolve(element);
+  }
+
+  public focusIframe(frameId: string): boolean {
+    const frame = this.frames.get(frameId);
+    const iframe = frame?.iframe;
+    if (!frame?.loaded || frame.closing || !iframe?.isConnected || iframe.closest("[inert]"))
+      return false;
+    iframe.focus();
+    return document.activeElement === iframe;
+  }
+
+  public restoreFileViewerFocus(instanceKey: string): boolean {
+    const frame = this.instanceFrames.get(instanceKey);
+    if (frame?.kind !== "fileViewer" || !frame.shown || !frame.pageId) return false;
+    return this.restoreIframeFocus({ frameId: frame.frameId, pageId: frame.pageId }) !== null;
+  }
+
+  private restoreIframeFocus({
+    frameId,
+    pageId,
+  }: Pick<SessionOwner, "frameId" | "pageId">): Promise<void> | null {
+    if (this.frames.get(frameId)?.pageId !== pageId || !this.focusIframe(frameId)) return null;
+    return withTimeout(
+      this.workbench.request<void>("call", frameId, "view.restoreFocus", {}),
+      FOCUS_TIMEOUT_MS,
+      "FOCUS_TIMEOUT",
+      "Restoring extension focus timed out.",
+    ).catch((error: unknown) => console.warn("Could not restore extension focus.", error));
+  }
+
+  public cancelIframeDialog(frameId: string): void {
+    const pending = this.workspaceDialog;
+    if (pending?.frame?.frameId === frameId) void this.finishWorkspaceDialog(pending, null, true);
+  }
+
+  private updateIframeLayout(frame: HostFrame): void {
+    if (!frame.iframe || !frame.iframeSlot) return;
+    const { bounds, element, visible } = frame.iframeSlot;
+    const shown = frame.shown && frame.loaded && !frame.closing && visible && element?.isConnected;
+    setIframeLayout(frame.iframe, bounds, shown ? element : undefined);
+  }
+
+  public reportLayout(
+    frameId: string,
+    bounds: ExtensionFrameBounds,
+    visible: boolean,
+    element?: HTMLElement,
+  ): void {
     if (!this.desktopBridge) return;
     if (!visible) {
       this.dismissWorkspaceMenu(frameId);
       const dialog = this.workspaceDialog;
-      if (dialog?.frame?.frameId !== frameId || dialog.focused) this.dismissWorkspaceDialog(frameId);
+      if (dialog?.frame?.frameId !== frameId || dialog.focused)
+        this.dismissWorkspaceDialog(frameId);
+    }
+    const frame = this.frames.get(frameId);
+    if (frame?.embedded) {
+      frame.iframeSlot = { bounds, visible, element };
+      this.dismissWorkspaceMenu(frameId);
+      this.updateIframeLayout(frame);
+      return;
     }
     this.pendingLayout.set(frameId, { bounds, visible });
     if (this.layoutFlushScheduled) return;
@@ -1611,7 +1700,7 @@ export class ExtensionHost {
       this.publish();
     }
     for (const frame of this.frames.values()) {
-      if (frame.kind === "background" || frame.kind === "floatingPopup") continue;
+      if (frame.embedded || frame.kind === "background" || frame.kind === "floatingPopup") continue;
       const wanted = frameIds.has(frame.frameId);
       if (wanted && !frame.wantsObscured) {
         frame.wantsObscured = true;
@@ -1941,8 +2030,10 @@ export class ExtensionHost {
     const installed = this.records.get(extensionId)?.activeInstalled;
     if (!installed) throw new Error(`Extension instance ${extensionId} is not installed.`);
     const frame = this.registerFrame(page, installed);
+    const dialog = kind === "workspaceDialog" ? this.workspaceDialog : null;
+    if (dialog) dialog.frame = frame;
     try {
-      await this.bridge.createExtensionFrame(this.hostInstanceId, {
+      const mount = await this.bridge.createExtensionFrame(this.hostInstanceId, {
         instanceId: frame.instanceId,
         extensionId: installed.id,
         origin: frame.origin,
@@ -1954,6 +2045,32 @@ export class ExtensionHost {
         backgroundColor: this.themeBackground,
         ...(page.floatingButtonId === undefined ? {} : { floatingButtonId: page.floatingButtonId }),
       });
+      if (mount && !frame.closing) {
+        let layer = document.getElementById(EXTENSION_IFRAME_LAYER);
+        if (dialog) {
+          frame.dialogMount = Promise.withResolvers<HTMLElement>();
+          frame.dialogTitle = mount.title;
+          this.publish();
+          layer = await Promise.race([
+            frame.dialogMount.promise,
+            frame.handshake.promise.then(() => {
+              throw new Error("The workspace dialog lost its mount.");
+            }),
+          ]);
+        }
+        if (frame.closing) return frame;
+        if (!layer?.isConnected) throw new Error("The extension iframe container is unavailable.");
+        const iframe = document.createElement("iframe");
+        iframe.dataset.extensionIframe = frame.frameId;
+        iframe.setAttribute("sandbox", "allow-scripts allow-same-origin");
+        iframe.className = dialog ? "block size-full border-0" : "fixed border-0";
+        iframe.inert = true;
+        iframe.tabIndex = -1;
+        iframe.style.visibility = "hidden";
+        frame.iframe = iframe;
+        layer.append(iframe);
+        await this.bridge.mountExtensionFrame(frame.frameId, mount);
+      }
     } catch (error) {
       if (frame.kind !== "background" && !frame.closing)
         await this.frameFailed(frame, failureOf(error, "LOAD_FAILED"));
@@ -1990,6 +2107,10 @@ export class ExtensionHost {
       closing: null,
       shown: kind !== "background",
       loaded: false,
+      embedded:
+        kind !== "background" &&
+        !!installed.manifest &&
+        desktopApiVersion(installed.manifest) === 2,
       snapshot: null,
       snapshotToken: 0,
       wantsObscured: false,
@@ -2024,6 +2145,7 @@ export class ExtensionHost {
     hooks: boolean,
   ): Promise<void> {
     frame.closing ??= (async () => {
+      if (frame.iframe) frame.iframe.inert = true;
       this.clearFloatingChatOwner(frame.frameId);
       this.publish();
       this.dismissMessageBoxes(frame.frameId);
@@ -2036,6 +2158,14 @@ export class ExtensionHost {
         frame.handshake.reject(createExtensionError("ERR_FRAME_CLOSING", "The frame is closing."));
       await this.cleanupWorkbench("setClosing", frame.frameId);
       const connected = frame.pageId !== null && this.workbench.attached;
+      if (frame.kind === "settings" && connected && hooks) {
+        await withTimeout(
+          this.workbench.request("settleSettingsWrites", frame.frameId),
+          UNLOAD_TIMEOUT_MS,
+          "SETTINGS_SAVE_TIMEOUT",
+          "Saving extension settings did not finish.",
+        ).catch(() => toast.error("Could not finish saving extension settings."));
+      }
       await this.cleanupWorkbench(
         "execution.closeFrame",
         frame.frameId,
@@ -2059,6 +2189,7 @@ export class ExtensionHost {
       await this.bridge
         .destroyExtensionFrame(this.hostInstanceId, frame.frameId)
         .catch(() => undefined);
+      frame.iframe?.remove();
       this.sendToWorkbench("disconnect", frame.frameId);
       await this.bridge
         .releaseExtensionFrameResources(this.hostInstanceId, frame.extensionId, frame.frameId)
@@ -2120,7 +2251,10 @@ export class ExtensionHost {
       const wasShown = existing.shown;
       existing.releaseWhenClean = false;
       existing.shown = true;
-      if (!wasShown) this.publish();
+      if (!wasShown) {
+        this.updateIframeLayout(existing);
+        this.publish();
+      }
       // 文件查看器从隐藏变为显示时收到 onShow；释放计时器被取消时 frame 一直显示，不重复发送。
       // File viewers get onShow when they go from hidden to shown; after a canceled release timer the frame stayed
       // shown, so nothing is sent again.
@@ -2179,7 +2313,15 @@ export class ExtensionHost {
     try {
       const loadedParams = frame.params;
       await this.workbench.request("call", frame.frameId, "view.onLoad", { params: loadedParams });
+      if (frame.closing) return;
       frame.loaded = true;
+      if (frame.iframe) {
+        if (frame.kind === "workspaceDialog") {
+          frame.iframe.inert = false;
+          frame.iframe.tabIndex = 0;
+          frame.iframe.style.visibility = "visible";
+        } else this.updateIframeLayout(frame);
+      }
       // 文件查看器在 onLoad 中收到文件；onLoad 期间文件变化时补发 onShow。
       // File viewers get their file in onLoad; a file change during onLoad is sent with onShow.
       if (frame.kind === "fileViewer") {
@@ -2201,6 +2343,7 @@ export class ExtensionHost {
     const frame = this.instanceFrames.get(instanceKey);
     if (!frame || frame.closing || !frame.shown) return;
     frame.shown = false;
+    this.updateIframeLayout(frame);
     const view = frame.viewId && this.registry.view(frame.viewId);
     // 保留页面的主区视图与文件查看器只隐藏。Retained main views and file viewers are only hidden.
     if (
@@ -2235,7 +2378,7 @@ export class ExtensionHost {
             }
         )
       | null;
-    if (event.source !== window) return;
+    if (event.source !== window || event.origin !== window.location.origin) return;
     if (
       data?.type === EXTENSION_HOST_PORT_CHANNEL &&
       data.hostInstanceId === this.hostInstanceId &&
@@ -2339,6 +2482,10 @@ export class ExtensionHost {
         if (frame?.kind === "floatingPopup") void this.closeFrame(frame, "frame-unloaded", true);
         return;
       }
+      case "iframe-dialog-escape":
+        if (this.frames.get(event.frameId)?.pageId === event.pageId)
+          this.cancelIframeDialog(event.frameId);
+        return;
       case "request-blocked": {
         const record = this.records.get(instanceId);
         if (!record) return;
@@ -2533,46 +2680,65 @@ export class ExtensionHost {
       throw createExtensionError("ERR_FRAME_GONE", "The frame is gone.");
     }
     if (signal.aborted || this.workspaceDialog) return Promise.resolve(null);
+    const embeddedAnchor =
+      frame.iframe && frame.iframeSlot?.element
+        ? iframeMenuAnchor(frame.iframe, frame.iframeSlot.element, request.anchor)
+        : null;
+    if (frame.embedded && !embeddedAnchor) return Promise.resolve(null);
     this.dismissWorkspaceMenu();
     const { server, project } = this.context.snapshot();
     const id = this.nextWorkspaceMenuId++;
     return new Promise((resolve, reject) => {
       const abort = () => this.closeWorkspaceMenu(id);
+      const focusLeftMenu = (event: FocusEvent) => {
+        if (event.target instanceof HTMLIFrameElement) abort();
+      };
       const pending: PendingWorkspaceMenu = {
         id,
         owner,
         scope: { serverId: server.id, projectId: project?.id ?? null },
         menu: null,
-        release: () => signal.removeEventListener("abort", abort),
+        release: () => {
+          signal.removeEventListener("abort", abort);
+          if (frame.embedded) {
+            window.removeEventListener("blur", abort);
+            document.removeEventListener("focusin", focusLeftMenu);
+          }
+        },
         resolve,
         reject,
       };
       this.workspaceMenu = pending;
       signal.addEventListener("abort", abort, { once: true });
-      void this.bridge
-        .openExtensionWorkspaceMenu(this.hostInstanceId, {
-          id,
-          frameId: owner.frameId,
-          pageId: owner.pageId,
-          anchor: request.anchor,
-        })
-        .then(
-          (anchor) => {
-            if (this.workspaceMenu !== pending) return;
-            if (!anchor) {
-              this.closeWorkspaceMenu(id);
-              return;
-            }
-            pending.menu = { id, anchor, items: request.items };
-            this.publish();
-          },
-          (error: unknown) => {
-            if (this.workspaceMenu !== pending) return;
-            this.workspaceMenu = null;
-            pending.release();
-            reject(error);
-          },
-        );
+      if (frame.embedded) {
+        window.addEventListener("blur", abort);
+        document.addEventListener("focusin", focusLeftMenu);
+      }
+      const position = frame.embedded
+        ? Promise.resolve(embeddedAnchor)
+        : this.bridge.openExtensionWorkspaceMenu(this.hostInstanceId, {
+            id,
+            frameId: owner.frameId,
+            pageId: owner.pageId,
+            anchor: request.anchor,
+          });
+      void position.then(
+        (anchor) => {
+          if (this.workspaceMenu !== pending) return;
+          if (!anchor) {
+            this.closeWorkspaceMenu(id);
+            return;
+          }
+          pending.menu = { id, anchor, items: request.items };
+          this.publish();
+        },
+        (error: unknown) => {
+          if (this.workspaceMenu !== pending) return;
+          this.workspaceMenu = null;
+          pending.release();
+          reject(error);
+        },
+      );
     });
   }
 
@@ -2593,6 +2759,18 @@ export class ExtensionHost {
     this.workspaceMenu = null;
     pending.release();
     if (pending.menu) this.publish();
+    if (this.frames.get(pending.owner.frameId)?.embedded) {
+      if (restoreFocus) {
+        requestAnimationFrame(() => {
+          if (this.workspaceMenu) pending.resolve(selection);
+          else
+            void Promise.resolve(this.restoreIframeFocus(pending.owner)).then(() =>
+              pending.resolve(selection),
+            );
+        });
+      } else pending.resolve(selection);
+      return;
+    }
     void this.bridge
       .closeExtensionWorkspaceMenu(this.hostInstanceId, id, restoreFocus)
       .then((closed) => pending.resolve(closed ? selection : null), pending.reject);
@@ -2626,7 +2804,17 @@ export class ExtensionHost {
     if (!view) throw createExtensionError("ERR_INVALID_ARGUMENT", "Unknown workspace dialog view.");
     if (signal.aborted) return null;
     this.dismissWorkspaceMenu();
-    this.dismissWorkspaceDialog();
+    while (this.workspaceDialog) {
+      const previous = this.workspaceDialog;
+      void this.finishWorkspaceDialog(previous, null, false);
+      await previous.result.promise;
+      if (signal.aborted) return null;
+    }
+    if (!source.shown || source.closing || source.pageId !== owner.pageId)
+      throw createExtensionError(
+        "ERR_FRAME_GONE",
+        "The view that opened the dialog is unavailable.",
+      );
     const { server, project } = this.context.snapshot();
     const abort = () => void this.finishWorkspaceDialog(pending, null, false);
     const pending: PendingWorkspaceDialog = {
@@ -2634,6 +2822,7 @@ export class ExtensionHost {
       scope: { serverId: server.id, projectId: project?.id ?? null },
       frame: null,
       focused: false,
+      closing: false,
       result: Promise.withResolvers(),
       release: () => signal.removeEventListener("abort", abort),
     };
@@ -2647,18 +2836,22 @@ export class ExtensionHost {
         entry: view.entry,
         params,
       });
-      if (this.workspaceDialog !== pending) {
+      if (pending.closing || this.workspaceDialog !== pending) {
         await this.closeFrame(frame, "frame-unloaded", true);
         return null;
       }
       pending.frame = frame;
       await frame.handshake.promise;
-      if (this.workspaceDialog === pending) await this.loadView(frame);
+      if (this.workspaceDialog === pending && !pending.closing) await this.loadView(frame);
       if (this.workspaceDialog === pending && !frame.loaded)
         throw createExtensionError("ERR_UNAVAILABLE", "The workspace dialog did not load.");
       if (this.workspaceDialog === pending) this.publish();
     } catch (error) {
-      if (!pending.failure && (signal.aborted || this.workspaceDialog !== pending)) return null;
+      if (
+        !pending.failure &&
+        (signal.aborted || pending.closing || this.workspaceDialog !== pending)
+      )
+        return null;
       await this.finishWorkspaceDialog(pending, null, true);
       throw error;
     }
@@ -2692,13 +2885,17 @@ export class ExtensionHost {
     result: JsonValue,
     restoreFocus: boolean,
   ): Promise<void> {
-    if (this.workspaceDialog !== pending) return;
-    this.workspaceDialog = null;
+    if (this.workspaceDialog !== pending || pending.closing) return;
+    pending.closing = true;
     pending.release();
-    this.publish();
     try {
-      if (pending.frame && !pending.frame.closing)
-        await this.closeFrame(pending.frame, "frame-unloaded", true);
+      // 保留挂载点直到 onUnload 和端口清理结束。Keep the mount until onUnload and port cleanup finish.
+      if (pending.frame)
+        await this.closeFrame(pending.frame, "frame-unloaded", true).catch((error: unknown) => {
+          console.error("Could not release a workspace dialog.", error);
+        });
+      this.workspaceDialog = null;
+      this.publish();
       const source = this.frames.get(pending.owner.frameId);
       if (
         restoreFocus &&
@@ -2707,7 +2904,10 @@ export class ExtensionHost {
         !source.closing &&
         source.pageId === pending.owner.pageId
       )
-        await this.bridge.focusExtensionFrame(this.hostInstanceId, source.frameId);
+        if (source.embedded) {
+          if (source.iframe?.closest("[inert]")) this.iframeFocusAfterModal = pending.owner;
+          else await this.restoreIframeFocus(pending.owner);
+        } else await this.bridge.focusExtensionFrame(this.hostInstanceId, source.frameId);
     } catch (error) {
       console.error("Could not close a workspace dialog.", error);
     } finally {
@@ -3033,6 +3233,11 @@ export class ExtensionHost {
       workspaceDialog: dialog?.loaded
         ? { frameId: dialog.frameId, snapshot: dialog.snapshot }
         : null,
+      ...(dialog?.dialogTitle
+        ? {
+            iframeDialog: { frameId: dialog.frameId, title: dialog.dialogTitle },
+          }
+        : {}),
       floatingChat: this.showingFullWorkspace
         ? (this.fullViewFloatingChat?.chat ?? null)
         : this.floatingChat,

@@ -11,6 +11,7 @@ export type IntegrationConfig = {
     | "restart"
     | "performance"
     | "frame-visibility"
+    | "iframe-editors"
     | "workspace-menu"
     | "local-skills"
     | "server-extension"

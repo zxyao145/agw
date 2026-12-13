@@ -7,12 +7,13 @@ import { useDesktopTheme } from "../appearance/theme-provider";
 import { useDesktopRuntime } from "../runtime-provider";
 import { normalizeBaseUrl } from "./context-service";
 import { ExtensionImagePreview } from "./extension-image-preview";
+import { EXTENSION_IFRAME_LAYER } from "./extension-iframe-layout";
 import { type ExtensionRuntime, getExtensionRuntime } from "./extension-runtime";
 import { ServerExtensionSync } from "./server-extension-sync";
 
 const ExtensionHostContext = React.createContext<ExtensionRuntime | null>(null);
 
-function isChatPath(pathname: string | null): boolean {
+export function isChatPath(pathname: string | null): boolean {
   return (pathname ?? "").replace(/\/+$/u, "") === "/desktop/chat";
 }
 
@@ -112,6 +113,7 @@ export function ExtensionHostProvider({ children }: { children: React.ReactNode 
   return (
     <ExtensionHostContext value={value}>
       {children}
+      <div id={EXTENSION_IFRAME_LAYER} className="pointer-events-none fixed inset-0 z-[1]" />
       {value ? <ExtensionImagePreview host={value.host} /> : null}
     </ExtensionHostContext>
   );

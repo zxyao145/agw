@@ -250,6 +250,8 @@ test("manifest v2 requires a Desktop target and file checksums", () => {
 test("Desktop API version is checked independently from the manifest format", () => {
   const manifest = sampleManifestV2();
   (manifest.desktop as { apiVersion: number }).apiVersion = 2;
+  assert.equal(evaluateExtensionManifest(manifest, APP_VERSION).validation, "valid");
+  (manifest.desktop as { apiVersion: number }).apiVersion = 3;
   const result = evaluateExtensionManifest(manifest, APP_VERSION);
 
   assert.equal(result.validation, "incompatible");

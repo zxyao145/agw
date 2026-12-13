@@ -20,3 +20,23 @@ export function buildExtensionCsp(grantedHostPermissions: readonly string[]): st
     "frame-ancestors 'none'",
   ].join("; ");
 }
+
+export const EXTENSION_CONNECTION_ALLOWLIST = "(response-origin); webrtc=block";
+
+export function buildRestrictedExtensionCsp(frameAncestor: string): string {
+  return [
+    "default-src 'none'",
+    `frame-ancestors ${frameAncestor}`,
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "worker-src 'none'",
+    "frame-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "object-src 'none'",
+  ].join("; ");
+}

@@ -6,23 +6,28 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, screen, webContents } from "electron";
 
 import { FLOATING_CHAT_PAGE_URL } from "./floating-chat/floating-chat-protocol";
 
 const extensionId = "01a173b5-526c-74d8-864c-b89171be84ac";
+const translatorId = "01a25d80-7cc4-7743-a3a9-afacf26e998e";
 const label = "Extension shortcut";
 const userData = join(__dirname, "user-data");
 const storage = join(userData, "extensions", "data", extensionId);
 
-async function until<T>(read: () => T | Promise<T>, description: string): Promise<NonNullable<T>> {
+async function until<T>(
+  read: () => T | Promise<T>,
+  description: string | (() => string | Promise<string>),
+): Promise<NonNullable<T>> {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     const value = await read();
     if (value) return value;
     await delay(25);
   }
-  throw new Error(`Timed out waiting for ${description}.`);
+  const details = typeof description === "function" ? await description() : description;
+  throw new Error(`Timed out waiting for ${details}.`);
 }
 
 async function run(): Promise<void> {
@@ -122,10 +127,21 @@ async function run(): Promise<void> {
     await input("down", x, y);
     await input("up", x, y);
   };
-  const clickButton = async (target: BrowserWindow) => {
+  const pointAtButton = async (target: BrowserWindow) => {
     await focusInput(target);
     const { x, y, width, height } = target.getContentBounds();
-    await click(x + width / 2, y + height / 2);
+    const center = { x: x + width / 2, y: y + height / 2 };
+    await input("move", center.x, center.y);
+    await until(
+      () => target.webContents.executeJavaScript('Boolean(document.querySelector("button:hover"))'),
+      `${target.getTitle()} to receive the native pointer`,
+    );
+    return center;
+  };
+  const clickButton = async (target: BrowserWindow) => {
+    const center = await pointAtButton(target);
+    await input("down", center.x, center.y);
+    await input("up", center.x, center.y);
   };
   const cursor = await input("position");
   try {
@@ -162,18 +178,22 @@ async function run(): Promise<void> {
     }
     await input("up", x - 96, y - 96);
     await until(
-      () => Math.abs(button.getBounds().x - (bounds.x - 96)) <= 1,
-      "the button to move across the desktop",
+      async () =>
+        Math.abs(button.getBounds().x - (bounds.x - 96)) <= 1 &&
+        (await button.webContents.executeJavaScript(
+          'document.querySelector("button").style.cursor === "grab"',
+        )),
+      "the button to move across the desktop and end its drag",
     );
     assert.equal(await readFile(clickFile, "utf8"), "1");
 
-    await focusInput(button);
-    const movedButton = button.getContentBounds();
-    const menuX = movedButton.x + movedButton.width / 2;
-    const menuY = movedButton.y + movedButton.height / 2;
-    await input("move", menuX, menuY);
+    const { x: menuX, y: menuY } = await pointAtButton(button);
+    let menuRequested = false;
+    button.webContents.once("context-menu", () => (menuRequested = true));
     await input("rightDown", menuX, menuY);
+    await delay(75);
     await input("rightUp", menuX, menuY);
+    await until(() => menuRequested, "the native context-menu event on the system button");
     await delay(250);
     // macOS 的下方向键与 Return 选择菜单项。Arrow Down and Return select the menu item on macOS.
     await input("key", 0, 0, 125);
@@ -198,11 +218,19 @@ async function run(): Promise<void> {
       height: 38,
       centered: true,
     });
-    const popupFrame = () =>
-      hooks
+    const popupFrame = () => {
+      const frame = hooks
         .extensionRuntime()
-        .views.list()
-        .find((frame) => frame.popup?.anchor === translator);
+        .registry.framesOf(translatorId)
+        .find((entry) => entry.kind === "floatingPopup" && entry.pageId);
+      const owner = frame && webContents.fromId(frame.webContentsId);
+      if (!owner) return null;
+      const popup = BrowserWindow.fromWebContents(owner);
+      const page = owner.mainFrame.frames.find(
+        (child) => child.frameTreeNodeId === frame.frameTreeNodeId,
+      );
+      return popup && page ? { frame, window: popup, page } : null;
+    };
     const waitExpanded = (expanded: boolean) =>
       until(
         () =>
@@ -212,10 +240,18 @@ async function run(): Promise<void> {
         `the translator button to report expanded=${expanded}`,
       );
     await waitExpanded(false);
+    const buttonBounds = translator.getBounds();
+    const { workArea: buttonArea } = screen.getDisplayMatching(buttonBounds);
+    // 从工作区内侧打开弹窗，让实体鼠标手势避开屏幕边缘的系统区域。Open the popup inside the work area to keep native gestures clear of system UI near the screen edge.
+    translator.setPosition(
+      buttonArea.x + Math.round((buttonArea.width - buttonBounds.width) / 2),
+      buttonArea.y + buttonArea.height - buttonBounds.height - 24,
+    );
     await clickButton(translator);
     await waitExpanded(true);
     const frame = await until(popupFrame, "the translation popup frame");
-    const popup = frame.popup!.window;
+    const popup = frame.window;
+    assert.equal(popup.webContents.session, window.webContents.session);
     assert.equal(popup.getParentWindow(), null);
     await focusInput(translator);
     const before = popup.getBounds();
@@ -239,11 +275,18 @@ async function run(): Promise<void> {
       const pointer = await input("position");
       await input("up", pointer.x, pointer.y);
     }
+    await until(
+      () =>
+        translator.webContents.executeJavaScript(
+          'document.querySelector("button").style.cursor === "grab"',
+        ),
+      "the translator button to end its drag",
+    );
     assert.equal(popup.isVisible(), true);
     assert.equal(window.isVisible(), false);
 
-    const contents = frame.view.webContents;
-    await focusInput(popup, contents);
+    const { page: contents } = frame;
+    await focusInput(popup);
     const dragPopup = async (
       x: number,
       y: number,
@@ -255,31 +298,73 @@ async function run(): Promise<void> {
       await delay(75);
       await input("down", x, y);
       try {
-        await input("drag", x + dx / 2, y + dy / 2);
-        await delay(50);
-        await input("drag", x + dx, y + dy);
-        await until(
-          () => {
-            const bounds = popup.getBounds();
-            return (
-              Math.abs(bounds.x - expected.x) <= 1 &&
-              Math.abs(bounds.y - expected.y) <= 1 &&
-              Math.abs(bounds.width - expected.width) <= 1 &&
-              Math.abs(bounds.height - expected.height) <= 1
-            );
-          },
-          `popup bounds ${JSON.stringify(expected)} after dragging from (${x}, ${y})`,
-        );
+        // 给 AppKit 时间开始原生拖动，之后逐步移动指针。Let AppKit start the native drag before moving in steps.
+        await delay(75);
+        for (const progress of [0.1, 0.3, 0.6, 1]) {
+          await input("drag", x + dx * progress, y + dy * progress);
+          await delay(55);
+        }
       } finally {
         await input("up", x + dx, y + dy);
       }
+      await until(
+        () => {
+          const bounds = popup.getBounds();
+          return (
+            Math.abs(bounds.x - expected.x) <= 1 &&
+            Math.abs(bounds.y - expected.y) <= 1 &&
+            Math.abs(bounds.width - expected.width) <= 1 &&
+            Math.abs(bounds.height - expected.height) <= 1
+          );
+        },
+        () =>
+          `popup bounds ${JSON.stringify(expected)} after dragging from (${x}, ${y}); got ${JSON.stringify(popup.getBounds())}`,
+      );
     };
+    const elementBounds = (popup: BrowserWindow, selector: string): Promise<Electron.Rectangle> =>
+      popup.webContents.executeJavaScript(`(() => {
+        const { x, y, width, height } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return { x, y, width, height };
+      })()`);
     const initialPopup = popup.getBounds();
-    await dragPopup(initialPopup.x + initialPopup.width - 60, initialPopup.y + 24, -80, -80, {
+    const popupContent = popup.getContentBounds();
+    const dragStrip = await elementBounds(popup, "#agw-extension-popup-drag");
+    assert.ok(dragStrip.height > 0);
+    const { workArea } = screen.getDisplayMatching(initialPopup);
+    // 窗口在多次拉伸后也留在工作区内侧。Keep the window inside the work area after all the resize gestures.
+    const resizeStep = { width: 18, height: 8 };
+    const resizeOrigin = {
       ...initialPopup,
-      x: initialPopup.x - 80,
-      y: initialPopup.y - 80,
-    });
+      x: workArea.x + Math.round((workArea.width - initialPopup.width) / 2),
+      y: workArea.y + Math.round((workArea.height - initialPopup.height) / 2),
+    };
+    assert.notDeepEqual(resizeOrigin, initialPopup, "the popup moves before the resize gestures");
+    const dragX = popupContent.x + dragStrip.x + dragStrip.width / 2;
+    const dragY = popupContent.y + dragStrip.y + dragStrip.height / 2;
+    await input("move", dragX, dragY);
+    await until(
+      () =>
+        popup.webContents.executeJavaScript(
+          'Boolean(document.querySelector("#agw-extension-popup-drag:hover"))',
+        ),
+      async () =>
+        `the floating popup drag strip at (${dragX}, ${dragY}) to receive the native pointer (${JSON.stringify(
+          {
+            pointer: await input("position"),
+            bounds: popup.getContentBounds(),
+            hovered: await popup.webContents.executeJavaScript(
+              `[...document.querySelectorAll(":hover")].map(element => element.id || element.tagName)`,
+            ),
+          },
+        )})`,
+    );
+    await dragPopup(
+      dragX,
+      dragY,
+      resizeOrigin.x - initialPopup.x,
+      resizeOrigin.y - initialPopup.y,
+      resizeOrigin,
+    );
 
     for (const [horizontal, vertical] of [
       [0, -1],
@@ -294,11 +379,13 @@ async function run(): Promise<void> {
       const { x, y, width, height } = popup.getBounds();
       const resizeX = x + (horizontal < 0 ? -1 : horizontal > 0 ? width + 1 : width / 2);
       const resizeY = y + (vertical < 0 ? -1 : vertical > 0 ? height + 1 : height / 2);
-      await dragPopup(resizeX, resizeY, horizontal * 18, vertical * 16, {
-        x: x + Math.min(0, horizontal) * 18,
-        y: y + Math.min(0, vertical) * 16,
-        width: width + Math.abs(horizontal) * 18,
-        height: height + Math.abs(vertical) * 16,
+      const dx = horizontal * resizeStep.width;
+      const dy = vertical * resizeStep.height;
+      await dragPopup(resizeX, resizeY, dx, dy, {
+        x: x + Math.min(0, dx),
+        y: y + Math.min(0, dy),
+        width: width + Math.abs(dx),
+        height: height + Math.abs(dy),
       });
     }
 
@@ -313,27 +400,28 @@ async function run(): Promise<void> {
     );
 
     const adjustedPopup = popup.getBounds();
-    assert.deepEqual(frame.view.getBounds(), {
+    assert.deepEqual(await elementBounds(popup, "iframe"), {
       x: 0,
-      y: 0,
+      y: dragStrip.height,
       width: adjustedPopup.width,
-      height: adjustedPopup.height,
+      height: adjustedPopup.height - dragStrip.height,
     });
     const buttonMove = once(translator, "move");
     const buttonPosition = translator.getBounds();
     translator.setPosition(buttonPosition.x - 16, buttonPosition.y - 16);
     await buttonMove;
-    hooks.extensionRuntime().views.focus(frame.frameId);
+    hooks.extensionRuntime().iframes!.focusPopup(frame.frame.frameId);
     assert.deepEqual(popup.getBounds(), adjustedPopup);
 
     const openLanguages = async () => {
-      await focusInput(popup, contents);
-      const center = await contents.executeJavaScript(`(() => {
+      await focusInput(popup);
+      const center = (await contents.executeJavaScript(`(() => {
         const { x, y, width, height } = document.querySelector('#translation-language').getBoundingClientRect();
         return { x: x + width / 2, y: y + height / 2 };
-      })()`);
+      })()`)) as { x: number; y: number };
       const { x, y } = popup.getContentBounds();
-      await click(x + center.x, y + center.y);
+      const bounds = await elementBounds(popup, "iframe");
+      await click(x + bounds.x + center.x, y + bounds.y + center.y);
       await until(
         () =>
           contents.executeJavaScript(
@@ -346,7 +434,7 @@ async function run(): Promise<void> {
     const options = (): Promise<string[]> =>
       contents.executeJavaScript(
         "Array.from(document.querySelectorAll('[data-slot=combobox-item]'), (item) => item.textContent.trim())",
-      );
+      ) as Promise<string[]>;
     await until(async () => (await options()).length === 10, "all ten translation languages");
     assert.deepEqual(await options(), [
       "简体中文",
@@ -396,21 +484,25 @@ async function run(): Promise<void> {
     await clickButton(translator);
     await waitExpanded(true);
     const reopened = await until(popupFrame, "the popup to reopen");
-    const reopenedBounds = reopened.popup!.window.getBounds();
+    const reopenedBounds = reopened.window.getBounds();
     const movedAnchor = translator.getBounds();
     assert.equal(reopenedBounds.width, before.width);
     assert.equal(reopenedBounds.height, before.height);
     assert.ok(Math.abs(reopenedBounds.x - before.x - (movedAnchor.x - anchor.x)) <= 1);
     assert.ok(Math.abs(reopenedBounds.y - before.y - (movedAnchor.y - anchor.y)) <= 1);
-    const closeButton = await reopened.view.webContents.executeJavaScript(`(() => {
+    const closeButton = (await reopened.page.executeJavaScript(`(() => {
       const { x, y, width, height } = document.querySelector('header > button').getBoundingClientRect();
       return { x: x + width / 2, y: y + height / 2 };
-    })()`);
-    await click(reopenedBounds.x + closeButton.x, reopenedBounds.y + closeButton.y);
+    })()`)) as { x: number; y: number };
+    const reopenedFrameBounds = await elementBounds(reopened.window, "iframe");
+    await click(
+      reopenedBounds.x + reopenedFrameBounds.x + closeButton.x,
+      reopenedBounds.y + reopenedFrameBounds.y + closeButton.y,
+    );
     await waitExpanded(false);
     assert.equal(window.isVisible(), false);
     console.log(
-      "PASS translator popup follows its button, moves from the header, resizes on all sides and corners, and keeps its controls usable",
+      "PASS translator popup follows its button, moves from the drag strip, resizes on all sides and corners, and keeps its controls usable",
     );
   } finally {
     await input("move", cursor.x, cursor.y);

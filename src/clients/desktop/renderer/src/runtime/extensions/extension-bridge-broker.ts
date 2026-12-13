@@ -97,6 +97,7 @@ export type FrameConnectionInfo = {
 type FrameConnection = FrameConnectionInfo & {
   endpoint: RpcEndpoint;
   controllers: Set<AbortController>;
+  settingsWrites: Set<Promise<unknown>>;
   /** `chat.observe` 的 subscriptionId 与取消订阅的函数。`chat.observe` subscription ids and their unsubscribe functions. */
   chatSubscriptions: Map<string, () => void>;
   disposeContext: () => void;
@@ -692,6 +693,7 @@ export class ExtensionBridgeBroker {
     const connection = {
       ...info,
       controllers,
+      settingsWrites: new Set(),
       chatSubscriptions: new Map(),
       boundContext: currentContext,
     } as FrameConnection;
@@ -727,6 +729,14 @@ export class ExtensionBridgeBroker {
   public isConnected(frameId: string, pageId?: string): boolean {
     const connection = this.connections.get(frameId);
     return connection !== undefined && (pageId === undefined || connection.pageId === pageId);
+  }
+
+  public async settleSettingsWrites(frameId: string): Promise<void> {
+    const connection = this.connections.get(frameId);
+    if (connection?.kind !== "settings") return;
+    const results = await Promise.allSettled(connection.settingsWrites);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
   }
 
   /**
@@ -967,6 +977,21 @@ export class ExtensionBridgeBroker {
   ) {
     const handler = this.handlers[method];
     if (!handler) throw createExtensionError("ERR_UNKNOWN_METHOD", `Unknown method: ${method}`);
+    if (this.connections.get(connection.frameId) !== connection)
+      throw createExtensionError("ERR_FRAME_GONE", "The calling page is gone.");
+    if (
+      connection.kind === "settings" &&
+      (method === "fs.writeFile" || method === "fs.writeTextDocument")
+    ) {
+      if (this.options.isFrameClosing(connection.frameId)) throw frameClosing();
+      const result = Promise.resolve(handler(connection, (params ?? {}) as never, signal));
+      connection.settingsWrites.add(result);
+      try {
+        return await result;
+      } finally {
+        connection.settingsWrites.delete(result);
+      }
+    }
     return handler(connection, (params ?? {}) as never, signal);
   }
 

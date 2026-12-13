@@ -9,7 +9,8 @@ import { writeFile } from "node:fs/promises";
 import { DEFAULT_APPEARANCE } from "../../shared/appearance";
 import type { AppearanceSettings } from "../../shared/contracts";
 import { createScratchDirectory } from "../scratch-directory.test-helper";
-import { declaredGrants, readExtensionDirectory } from "../extensions/extension-catalog";
+import { evaluateExtensionManifest, extensionDisplayName } from "../../shared/extension-manifest";
+import { declaredGrants } from "../extensions/extension-catalog";
 import { extensionInstanceId } from "../extensions/extension-instance";
 import { DesktopSettingsStore, type SecretCodec } from "./settings-store";
 
@@ -532,17 +533,16 @@ test("uninstalling a bundled extension records it and keeps it from coming back"
 test("upgrading the bundled Git name preserves prior extension states by manifest id", async () => {
   const scratch = await createScratchDirectory("settings-bundled-git-upgrade");
   try {
-    const bundledDirectory = fileURLToPath(
-      new URL("../../../../../extensions/bare-repository/", import.meta.url),
+    const manifest = fileURLToPath(
+      new URL("../../../../../extensions/bare-repository/manifest.json", import.meta.url),
     );
-    const bundled = await readExtensionDirectory(
-      bundledDirectory,
+    const bundled = evaluateExtensionManifest(
+      JSON.parse(await readFile(manifest, "utf8")),
       "0.1.0",
-      BARE_REPOSITORY_EXTENSION_ID,
     );
     assert.equal(bundled.validation, "valid");
     assert.equal(bundled.manifest?.id, BARE_REPOSITORY_EXTENSION_ID);
-    assert.equal(bundled.manifest?.name, "Git");
+    assert.equal(extensionDisplayName(bundled.manifest), "Git");
     if (!bundled.manifest) throw new Error("The bundled Git manifest was not loaded.");
     const declared = new Map([[BARE_REPOSITORY_EXTENSION_ID, declaredGrants(bundled.manifest)]]);
     const settingsFile = join(scratch.path, "settings.json");

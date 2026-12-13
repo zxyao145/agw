@@ -175,6 +175,7 @@ export function createMainProcess(
   const displayPort = (data: unknown, port?: MessagePort) => {
     window.dispatchEvent(
       new window.MessageEvent("message", {
+        origin: window.location.origin,
         data,
         source: window as unknown as Window,
         ports: port ? [port] : [],

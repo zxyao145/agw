@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,7 +15,11 @@ import {
   serverExtensionReleaseUrl,
 } from "../../shared/extension-urls";
 import { isPathInside } from "./extension-catalog";
-import { buildExtensionCsp } from "./extension-csp";
+import {
+  buildExtensionCsp,
+  buildRestrictedExtensionCsp,
+  EXTENSION_CONNECTION_ALLOWLIST,
+} from "./extension-csp";
 
 /** 协议处理函数读取的 extension 当前状态。The extension's current state read by the protocol handler. */
 export type ExtensionProtocolState = {
@@ -33,6 +38,8 @@ export type ExtensionProtocolOptions = {
   sdkDirectory: string;
   /** 生产环境为 `net.fetch`。`net.fetch` in production. */
   fetchFile(fileUrl: string): Promise<Response>;
+  frameAncestor?: string;
+  activeReleaseHash?(): string | null | undefined;
 };
 
 /**
@@ -101,26 +108,50 @@ function notFound(): Response {
 export function createExtensionProtocolHandler(
   options: ExtensionProtocolOptions,
 ): (request: Request) => Promise<Response> {
-  const respond = (state: ExtensionProtocolState, body: BodyInit | null, path: string) =>
-    new Response(body, {
+  const respond = (state: ExtensionProtocolState, body: BodyInit | null, path: string) => {
+    const restricted = desktopApiVersion(state.manifest) === 2;
+    return new Response(body, {
       status: 200,
       headers: {
         "Content-Type": contentType(path),
-        "Content-Security-Policy": buildExtensionCsp(state.grantedHostPermissions),
+        "Content-Security-Policy": restricted
+          ? buildRestrictedExtensionCsp(options.frameAncestor ?? "'none'")
+          : buildExtensionCsp(state.grantedHostPermissions),
         "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "no-cache",
+        "Cache-Control": restricted ? "no-store" : "no-cache",
+        ...(restricted && { "Connection-Allowlist": EXTENSION_CONNECTION_ALLOWLIST }),
       },
     });
+  };
 
-  const serveFile = async (state: ExtensionProtocolState, file: string, path: string) => {
+  const serveFile = async (
+    state: ExtensionProtocolState,
+    file: string,
+    path: string,
+    checksum?: string,
+  ) => {
     const source = await options.fetchFile(pathToFileURL(file).toString());
     if (!source.ok) return notFound();
+    if (checksum) {
+      const bytes = await source.arrayBuffer();
+      if (createHash("sha256").update(new Uint8Array(bytes)).digest("hex") !== checksum)
+        return notFound();
+      return respond(state, bytes, path);
+    }
     return respond(state, source.body, path);
   };
 
   return async (request) => {
     const url = new URL(request.url);
-    if (url.host !== options.extensionId) return notFound();
+    if (
+      url.protocol !== "agw-extension:" ||
+      url.host !== options.extensionId ||
+      url.username ||
+      url.password ||
+      url.port ||
+      (request.method !== "GET" && request.method !== "HEAD")
+    )
+      return notFound();
 
     let path: string;
     try {
@@ -129,6 +160,7 @@ export function createExtensionProtocolHandler(
       return notFound();
     }
 
+    const activeRelease = options.activeReleaseHash?.();
     let releaseHash: string | null = null;
     let releaseExtensionId: string | null = null;
     if (path.startsWith(RELEASE_PATH_PREFIX)) {
@@ -138,7 +170,7 @@ export function createExtensionProtocolHandler(
       releaseExtensionId = release.extensionId;
       path = release.packagePath;
       if (!path.startsWith(RESERVED_PREFIX) && !isValidPackagePath(path)) return notFound();
-    } else {
+    } else if (activeRelease === undefined && !options.frameAncestor) {
       const release = releasePathFromReferrer(request, options.extensionId);
       if (release) {
         releaseHash = release.releaseHash;
@@ -146,21 +178,35 @@ export function createExtensionProtocolHandler(
       }
     }
 
+    if (options.frameAncestor && activeRelease === undefined) return notFound();
+    if (activeRelease !== undefined) {
+      if (
+        path.startsWith(RESERVED_PREFIX) &&
+        path !== "__agw/background.html" &&
+        releaseHash === null
+      )
+        releaseHash = activeRelease;
+      if (releaseHash !== activeRelease) return notFound();
+    }
     const state = options.getState(releaseHash);
     if (!state || (releaseExtensionId !== null && state.manifest.id !== releaseExtensionId)) {
       return notFound();
     }
 
+    const restricted = desktopApiVersion(state.manifest) === 2;
+    if (options.frameAncestor && !restricted) return notFound();
+    if (restricted && !state.enabled) return notFound();
+
     if (path.startsWith(RESERVED_PREFIX)) {
       const name = path.slice(RESERVED_PREFIX.length);
       if (name === "background.html") {
-        if (state.manifest.background === undefined) return notFound();
+        if (options.frameAncestor || state.manifest.background === undefined) return notFound();
         const backgroundScript =
           releaseHash === null
             ? `/${state.manifest.background}`
             : serverExtensionReleaseUrl(
                 options.extensionId,
-                releaseExtensionId!,
+                state.manifest.id,
                 releaseHash,
                 state.manifest.background,
               );
@@ -184,6 +230,7 @@ export function createExtensionProtocolHandler(
     }
 
     if (!state.enabled || !isValidPackagePath(path)) return notFound();
+    if (restricted && !Object.hasOwn(state.manifest.files ?? {}, path)) return notFound();
     let rootRealPath: string;
     let fileRealPath: string;
     try {
@@ -196,6 +243,11 @@ export function createExtensionProtocolHandler(
     }
     if (!isPathInside(rootRealPath, fileRealPath)) return notFound();
     if (!(await stat(fileRealPath)).isFile()) return notFound();
-    return serveFile(state, fileRealPath, path);
+    return serveFile(
+      state,
+      fileRealPath,
+      path,
+      restricted ? state.manifest.files![path] : undefined,
+    );
   };
 }

@@ -8,7 +8,7 @@ import {
   type Disposable,
   type ExtensionApi,
 } from "@agw/extension-sdk";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { readPreferences, savePreferences, useServerProfileId } from "./preferences";
@@ -57,8 +57,7 @@ function Settings({ api }: { api: ExtensionApi }) {
 
   const current = options?.serverId === serverId ? options : null;
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function save() {
     const agent = current?.agents.find((item) => item.id === agentId);
     if (!projectId || !agent || saving || api.context.get().server.id !== serverId) return;
     setSaving(true);
@@ -82,7 +81,7 @@ function Settings({ api }: { api: ExtensionApi }) {
   return (
     <main className="grid max-w-md gap-4 p-4 text-foreground">
       <h1 className="text-base font-semibold">悬浮翻译</h1>
-      <form className="grid gap-3" onSubmit={(event) => void save(event)}>
+      <div className="grid gap-3">
         <SearchableSelect
           id="translator-project"
           label="执行项目"
@@ -134,14 +133,19 @@ function Settings({ api }: { api: ExtensionApi }) {
           <p className="text-sm text-muted-foreground">请在当前 Server 中添加项目和 Agent。</p>
         )}
         <div className="flex items-center gap-2">
-          <Button type="submit" size="sm" disabled={saving || !current || !projectId || !agentId}>
+          <Button
+            type="button"
+            size="sm"
+            disabled={saving || !current || !projectId || !agentId}
+            onClick={() => void save()}
+          >
             保存配置
           </Button>
           <span className="text-xs text-muted-foreground" role="status">
             {status}
           </span>
         </div>
-      </form>
+      </div>
     </main>
   );
 }

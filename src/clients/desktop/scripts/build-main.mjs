@@ -11,6 +11,8 @@ export const mainBuildOptions = {
     "extension-host/index": "src/extension-host/index.ts",
     "preload/index": "src/preload/index.ts",
     "preload/extension": "src/preload/extension.ts",
+    "preload/extension-popup": "src/preload/extension-popup.ts",
+    "preload/extension-storage": "src/preload/extension-storage.ts",
     "preload/confirmation": "src/preload/confirmation.ts",
     "preload/floating-chat": "src/preload/floating-chat.ts",
   },

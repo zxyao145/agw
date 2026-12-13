@@ -230,7 +230,7 @@ test("the / menu's image address input follows later edits and closes once its p
   });
   await act(async () => {
     setInput(input, "a.png");
-    input.form!.requestSubmit();
+    input.form!.querySelector("button")!.click();
   });
   assert.deepEqual(
     [editor.state.doc.child(0).textContent, editor.state.doc.child(1).firstChild?.attrs.src],
@@ -326,7 +326,7 @@ test("Mod+K and the link popover add, open, edit and remove links", async () => 
   assert.ok(linkInput, "Mod+K opens the link input");
   await act(async () => {
     setInput(linkInput, "docs/guide.md");
-    linkInput.form!.requestSubmit();
+    linkInput.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
   assert.deepEqual(linkOf(document, "docs")?.href, "docs/guide.md");
 

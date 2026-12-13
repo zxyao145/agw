@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
@@ -190,6 +191,48 @@ test("responses carry the CSP, nosniff and no-cache headers", async () => {
     );
     assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
     assert.equal(response.headers.get("Cache-Control"), "no-cache");
+  } finally {
+    await dispose();
+  }
+});
+
+test("API 2 serves the active package with a local-only policy and verifies each resource", async () => {
+  const { state, dispose } = await createHandler();
+  try {
+    const entry = state.current!;
+    const file = join(entry.rootDirectory, "index.html");
+    entry.manifest = {
+      ...entry.manifest,
+      manifestVersion: 2,
+      desktop: { apiVersion: 2 },
+      files: {
+        "index.html": createHash("sha256")
+          .update(await readFile(file))
+          .digest("hex"),
+      },
+    };
+    let active: null | undefined = null;
+    const handler = createExtensionProtocolHandler({
+      extensionId: EXTENSION_ID,
+      getState: () => entry,
+      activeReleaseHash: () => active,
+      frameAncestor: "agw://app",
+      sdkDirectory: join(entry.rootDirectory, "..", "..", "extension-sdk"),
+      fetchFile: nodeFetchFile,
+    });
+    const response = await handler(get(`${ORIGIN}/index.html`));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Connection-Allowlist"), "(response-origin); webrtc=block");
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    const policy = response.headers.get("Content-Security-Policy")!;
+    assert.match(policy, /frame-ancestors agw:\/\/app;.*worker-src 'none'/u);
+    assert.doesNotMatch(policy, /api\.example\.com/u);
+    assert.equal((await handler(get(`${ORIGIN}/lib/app.mjs`))).status, 404);
+    assert.equal((await handler(get(`${ORIGIN}/__agw/background.html`))).status, 404);
+    await writeFile(file, "<!doctype html><title>Changed</title>");
+    assert.equal((await handler(get(`${ORIGIN}/index.html`))).status, 404);
+    active = undefined;
+    assert.equal((await handler(get(`${ORIGIN}/index.html`))).status, 404);
   } finally {
     await dispose();
   }

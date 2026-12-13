@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { getApiErrorMessage } from "@agw/api";
+import { cn, Dialog, DialogContent, DialogTitle } from "@agw/components";
 import {
   buildChatHref,
   ChatProjectProvider,
@@ -31,7 +32,7 @@ import {
 import { formatCloudUri } from "../../extensions/cloud-file-system";
 import { toContextProject, toContextTarget } from "../../extensions/extension-bridge-broker";
 import type { ExtensionHost } from "../../extensions/extension-host";
-import { useExtensionRuntime } from "../../extensions/extension-host-provider";
+import { isChatPath, useExtensionRuntime } from "../../extensions/extension-host-provider";
 import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-sampler";
 import type { HostOverlayTracker } from "../../extensions/host-overlay-tracker";
 import { BUILT_IN_VIEWS, sidebarInstanceKey } from "../../extensions/workspace-ids";
@@ -98,7 +99,7 @@ function useWorkspaceTabGroup(
     () => (projectId ? { serverId, projectId } : null),
     [serverId, projectId],
   );
-  React.useEffect(() => host.attachWorkspace(), [host]);
+  React.useEffect(() => host.attachWorkspace(() => isChatPath(window.location.pathname)), [host]);
   React.useEffect(
     () => () => {
       void host.tabs.setScope(null);
@@ -570,12 +571,18 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
   const [boundary, setBoundary] = React.useState<HTMLDivElement | null>(null);
   const menu = props.state.snapshot.workspaceMenu;
   const dialog = props.state.snapshot.workspaceDialog;
+  const iframeDialog = props.state.snapshot.iframeDialog;
+  const dialogReady = !!iframeDialog && dialog?.frameId === iframeDialog.frameId && !isReconnecting;
+  const host = props.host;
+  React.useLayoutEffect(() => {
+    if (dialogReady && iframeDialog) host.focusIframe(iframeDialog.frameId);
+  }, [dialogReady, iframeDialog?.frameId, host]);
   React.useEffect(() => {
     if (isReconnecting && menu) props.host.closeWorkspaceMenu(menu.id);
   }, [isReconnecting, menu, props.host]);
   React.useEffect(() => {
-    if (isReconnecting && dialog) props.host.dismissWorkspaceDialog();
-  }, [isReconnecting, dialog, props.host]);
+    if (isReconnecting && (dialog || iframeDialog)) props.host.dismissWorkspaceDialog();
+  }, [isReconnecting, dialog, iframeDialog, props.host]);
   return (
     <div
       ref={setBoundary}
@@ -624,7 +631,7 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
           }
         />
       )}
-      {dialog && !isReconnecting && (
+      {dialog && !iframeDialog && !isReconnecting && (
         <div className="absolute inset-0 z-50 flex" data-workspace-dialog>
           <ExtensionViewSlot
             key={dialog.frameId}
@@ -635,6 +642,31 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
             className="bg-transparent"
           />
         </div>
+      )}
+      {iframeDialog && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) host.cancelIframeDialog(iframeDialog.frameId);
+          }}
+        >
+          <DialogContent
+            size="fullscreen"
+            showCloseButton={false}
+            data-workspace-dialog
+            aria-describedby={undefined}
+            className={cn("rounded-none bg-transparent p-0", !dialogReady && "invisible")}
+            overlayClassName={dialogReady ? undefined : "invisible"}
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            <DialogTitle className="sr-only">{iframeDialog.title}</DialogTitle>
+            <div
+              className="min-h-0 flex-1"
+              ref={(element) => host.attachIframeDialog(iframeDialog.frameId, element)}
+            />
+          </DialogContent>
+        </Dialog>
       )}
       {scope && floatingChat ? (
         <DesktopFloatingChat

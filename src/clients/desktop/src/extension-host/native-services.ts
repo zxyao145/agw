@@ -365,6 +365,9 @@ export class ExtensionNativeServices {
         clearSessionData: async (extensionId) => {
           await this.native.request("clearExtensionSessionData", { extensionId });
         },
+        finishDataRemoval: async (extensionId) => {
+          await this.native.request("finishExtensionDataRemoval", { extensionId });
+        },
         log: (message) => {
           void this.native.request("extensionServiceLog", { message });
         },

@@ -1,11 +1,5 @@
 import type { EditorView } from "@tiptap/pm/view";
-import {
-  useState,
-  type ComponentProps,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 
 // 浮层与工具条共用的部件。Parts shared by the popovers and toolbars.
 
@@ -65,26 +59,35 @@ export function AddressForm({
   children?: ReactNode;
 }) {
   const [address, setAddress] = useState(initial);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    onApply(address.trim());
-  };
+  const submit = () => onApply(address.trim());
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
     onCancel();
   };
   return (
-    <form className="address-form" onSubmit={submit} onKeyDown={onKeyDown}>
+    <form
+      className="address-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+      onKeyDown={onKeyDown}
+    >
       <input
         aria-label={label}
         placeholder={label}
         value={address}
         autoFocus
         onChange={(event) => setAddress(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          submit();
+        }}
       />
       {children}
-      <button type="submit" className="menu-button">
+      <button type="button" className="menu-button" onClick={submit}>
         Apply
       </button>
       {onRemove ? (

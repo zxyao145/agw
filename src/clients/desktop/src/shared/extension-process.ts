@@ -7,7 +7,10 @@ export const EXTENSION_HOST_PORT_CHANNEL = "agw:extension-host-port";
 export const EXTENSION_HEARTBEAT_INTERVAL_MS = 5_000;
 export const EXTENSION_HEARTBEAT_TIMEOUT_MS = 15_000;
 
-export type ExtensionProcessPage = ExtensionPortMessage & { kind: ExtensionFrameKind };
+export type ExtensionProcessPage = ExtensionPortMessage & {
+  kind: ExtensionFrameKind;
+  heartbeatPaused?: boolean;
+};
 
 export type ExtensionProcessMessage =
   | { type: "native"; previewDirectory: string }

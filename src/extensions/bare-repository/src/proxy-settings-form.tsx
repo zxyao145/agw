@@ -1,5 +1,5 @@
 import type { ContextProject, ExtensionApi } from "@agw/extension-sdk";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 
 import { readProxyUrl, writeProxyUrl } from "./proxy-settings";
 import { Button, InlineAlert, TextField } from "./ui";
@@ -35,8 +35,8 @@ export function ProxySettingsForm({
     return () => controller.abort();
   }, [api]);
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
+  async function save(form: HTMLFormElement | null) {
+    if (loading || saving || !form?.reportValidity()) return;
     setSaving(true);
     setSaved(false);
     setError("");
@@ -61,7 +61,13 @@ export function ProxySettingsForm({
         Used by Clone, Fetch, Update from remote, Sync and Sync all. The proxy address must be
         reachable from that Server.
       </p>
-      <form onSubmit={(event) => void save(event)} aria-busy={loading || saving}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save(event.currentTarget);
+        }}
+        aria-busy={loading || saving}
+      >
         <fieldset disabled={loading || saving}>
           <TextField
             label="Proxy URL"
@@ -72,6 +78,11 @@ export function ProxySettingsForm({
               setProxyUrl(event.target.value);
               setSaved(false);
             }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void save(event.currentTarget.form);
+            }}
             placeholder="http://127.0.0.1:7890"
             aria-describedby="proxy-help"
           />
@@ -79,7 +90,7 @@ export function ProxySettingsForm({
             HTTP, HTTPS, SOCKS4 and SOCKS5 proxy URLs are supported. Leave empty to use the Server's
             existing Git proxy configuration.
           </p>
-          <Button type="submit" variant="primary">
+          <Button variant="primary" onClick={(event) => void save(event.currentTarget.form)}>
             {saving ? "Saving…" : "Save"}
           </Button>
         </fieldset>

@@ -129,6 +129,8 @@ interface FileContentProps extends ProjectFileScope {
    * without a submenu.
    */
   onSelectFileViewerItem?: (viewerId: string, itemId: string, entryId: string | null) => void;
+  /** 菜单操作结束后恢复查看器焦点。Restores viewer focus after its menu action. */
+  onRestoreFileViewerFocus?: (viewerId: string) => boolean;
   /**
    * 用户为当前文件类型设置的默认查看器 id，或 "source"；匹配时初始选中它，非空时 "More" 菜单提供 "Reset default"。
    * The user's default viewer id for the file type, or "source"; selected initially when it matches, and a non-null value adds "Reset default" to the "More" menu.
@@ -165,10 +167,12 @@ export default function FileContent({
   editableSource,
   renderFileViewerInfo,
   onSelectFileViewerItem,
+  onRestoreFileViewerFocus,
   defaultFileViewerId,
   onSetDefaultFileViewer,
   renderSourceAccessory,
 }: FileContentProps) {
+  const viewerToFocus = React.useRef<string | null>(null);
   // Word wrap 在切换文件后保持。Word wrap stays across files.
   const [wordWrap, setWordWrap] = React.useState(false);
   // 编辑器能格式化时为执行格式化的函数。A function that formats while the editor can.
@@ -235,9 +239,10 @@ export default function FileContent({
       <FileViewerMenuEntries
         key={item.id}
         entries={[item]}
-        onSelect={(entryId) =>
-          onSelectFileViewerItem!(activeViewerId, item.id, item.menu ? entryId : null)
-        }
+        onSelect={(entryId) => {
+          viewerToFocus.current = activeViewerId;
+          onSelectFileViewerItem!(activeViewerId, item.id, item.menu ? entryId : null);
+        }}
       />
     ));
   // Source 的条目（设计文档第 4 节）：Format 与 Save 只在编辑器显示可编辑文档时出现；Word wrap 在 Web 与 Desktop 都有。
@@ -423,7 +428,18 @@ export default function FileContent({
                               <MoreHorizontal className="size-3.5" />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
+                          <DropdownMenuContent
+                            align="end"
+                            onCloseAutoFocus={(event) => {
+                              const viewerId = viewerToFocus.current;
+                              viewerToFocus.current = null;
+                              if (
+                                viewerId === activeViewerId &&
+                                onRestoreFileViewerFocus?.(viewerId)
+                              )
+                                event.preventDefault();
+                            }}
+                          >
                             {moreMenuGroups.map((group, index) => (
                               <React.Fragment key={index}>
                                 {index > 0 ? <DropdownMenuSeparator /> : null}

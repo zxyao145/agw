@@ -520,6 +520,7 @@ export type ChatFilePaneProps = {
   renderSourceAccessory?: () => React.ReactNode;
   /** 用户选择了查看器在 "More" 菜单中的条目。The user chose one of the viewer's items in the "More" menu. */
   onSelectFileViewerItem?: (viewerId: string, itemId: string, entryId: string | null) => void;
+  onRestoreFileViewerFocus?: (viewerId: string) => boolean;
   /** 用户为当前文件类型设置的默认查看器 id，或 "source"。The user's default viewer id for the file type, or "source". */
   defaultFileViewerId?: string | null;
   /** 把当前查看器设为默认，null 表示删除设置。Sets the current viewer as the default; null removes the setting. */
@@ -537,6 +538,7 @@ export function ChatFilePane({
   renderFileViewerInfo,
   renderSourceAccessory,
   onSelectFileViewerItem,
+  onRestoreFileViewerFocus,
   defaultFileViewerId,
   onSetDefaultFileViewer,
   editableSource,
@@ -575,6 +577,7 @@ export function ChatFilePane({
       renderFileViewerInfo={renderFileViewerInfo}
       renderSourceAccessory={renderSourceAccessory}
       onSelectFileViewerItem={onSelectFileViewerItem}
+      onRestoreFileViewerFocus={onRestoreFileViewerFocus}
       defaultFileViewerId={defaultFileViewerId}
       onSetDefaultFileViewer={onSetDefaultFileViewer}
     />

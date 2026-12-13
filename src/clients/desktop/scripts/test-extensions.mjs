@@ -36,9 +36,14 @@ const { values } = parseArgs({
   options: { scenario: { type: "string", default: "full" } },
 });
 if (
-  !["full", "frame-visibility", "server-extension", "local-skills", "workspace-menu"].includes(
-    values.scenario,
-  )
+  ![
+    "full",
+    "frame-visibility",
+    "iframe-editors",
+    "server-extension",
+    "local-skills",
+    "workspace-menu",
+  ].includes(values.scenario)
 ) {
   throw new Error(`Unknown extension test scenario: ${values.scenario}`);
 }
@@ -355,7 +360,7 @@ async function buildServerExtensionPackages(serverOutputDirectory) {
         entryType: "Agw.Extensions.Runtime.Tests.Fixture.TestExtension",
       },
       desktop: {
-        apiVersion: 1,
+        apiVersion: values.scenario === "server-extension" ? 2 : 1,
         permissions: ["context.user", "chat.composer"],
         contributes: {
           ribbon: [
@@ -916,7 +921,7 @@ async function main() {
   await rm(root, { recursive: true, force: true });
   await mkdir(join(root, "logs"), { recursive: true });
 
-  if (process.platform === "darwin" && values.scenario === "full") {
+  if (process.platform === "darwin" && ["full", "iframe-editors"].includes(values.scenario)) {
     await run("xcrun", ["swiftc", "scripts/native-mouse.swift", "-o", join(root, "native-mouse")]);
   }
 
@@ -1124,6 +1129,11 @@ async function main() {
     await run(electron, [entry], {
       cwd: desktopDirectory,
       ...(home ? { env: { ...process.env, HOME: home, USERPROFILE: home } } : {}),
+    });
+    await readFile(join(root, `${phase}.complete`)).catch((cause) => {
+      throw new Error(`Electron exited before completing the ${phase} integration phase.`, {
+        cause,
+      });
     });
     if (phase === "first" || phase === "server-extension") {
       await switchServerExtensionVersion("1.0.1");

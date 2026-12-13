@@ -2,8 +2,11 @@ import type { BackgroundDefinition, ExtensionApi, ExtensionWelcome, ViewDefiniti
 import { createExtensionError, RpcEndpoint, type RpcPort } from "../rpc";
 import { createExtensionApi, type EventRouter } from "./api";
 
-/** SDK 对应的 Extension API 版本。The Extension API version of this SDK. */
-export const SDK_MANIFEST_VERSION = 1;
+declare const __AGW_DESKTOP_API_VERSION__: number;
+
+/** SDK 对应的 Desktop API 版本。The Desktop API version of this SDK. */
+export const SDK_MANIFEST_VERSION =
+  typeof __AGW_DESKTOP_API_VERSION__ === "number" ? __AGW_DESKTOP_API_VERSION__ : 1;
 
 type Connection = {
   endpoint: RpcEndpoint;
@@ -16,6 +19,7 @@ const definitions: { background: BackgroundDefinition | null; view: ViewDefiniti
   view: null,
 };
 let connection: Promise<Connection> | null = null;
+let focusedControl: HTMLElement | null = null;
 
 export function registerBackground(definition: BackgroundDefinition): void {
   definitions.background = definition;
@@ -27,22 +31,39 @@ export function registerView(definition: ViewDefinition): void {
 
 /** 等待 preload 转交的端口。Waits for the port the preload hands over. */
 function receivePort(): Promise<MessagePort> {
-  return new Promise((resolve) => {
+  const embedded = SDK_MANIFEST_VERSION === 2 && window.parent !== window;
+  const host = embedded ? window.parent : window;
+  const origin = embedded ? location.ancestorOrigins[0] : location.origin;
+  if (!origin || origin === "null") {
+    return Promise.reject(
+      createExtensionError("ERR_NOT_READY", "The extension host origin is unavailable."),
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      window.removeEventListener("message", onMessage);
+      reject(createExtensionError("ERR_NOT_READY", "The extension host handshake timed out."));
+    }, 15_000);
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: unknown } | null;
+      const data = event.data as Record<string, unknown> | null;
       if (
-        event.source !== window ||
+        event.source !== host ||
+        event.origin !== origin ||
         data?.type !== "agw-extension/port" ||
+        Object.keys(data).length !== 1 ||
         event.ports.length !== 1
       )
         return;
       window.removeEventListener("message", onMessage);
+      window.clearTimeout(timeout);
       resolve(event.ports[0]);
     };
     window.addEventListener("message", onMessage);
-    window.postMessage(
-      { type: "agw-extension/hello", manifestVersion: SDK_MANIFEST_VERSION },
-      location.origin,
+    host.postMessage(
+      embedded
+        ? { type: "agw-extension/hello", apiVersion: SDK_MANIFEST_VERSION }
+        : { type: "agw-extension/hello", manifestVersion: SDK_MANIFEST_VERSION },
+      origin,
     );
   });
 }
@@ -82,6 +103,14 @@ async function handleHostRequest(
       return null;
     case "view.onHide":
       view?.onHide?.();
+      return null;
+    case "view.restoreFocus":
+      if (
+        document.hasFocus() &&
+        document.activeElement === document.body &&
+        focusedControl?.isConnected
+      )
+        focusedControl.focus({ preventScroll: true });
       return null;
     case "view.onUnload":
       await view?.onUnload?.();
@@ -130,6 +159,13 @@ export function connect(): Promise<ExtensionApi> {
     const welcomeData = await welcome;
     router.delete("welcome");
     api = createExtensionApi(endpoint, welcomeData, router);
+    if (SDK_MANIFEST_VERSION === 2 && window.parent !== window) {
+      // 切换到宿主弹层时，Chromium 会清除子文档中的焦点。Chromium clears focus in the child document when a host overlay takes it.
+      document.addEventListener("focusin", (event) => {
+        if (event.target instanceof HTMLElement && event.target !== document.body)
+          focusedControl = event.target;
+      });
+    }
     forwardUncaughtErrors(endpoint);
     return { endpoint, api, welcome: welcomeData };
   })();

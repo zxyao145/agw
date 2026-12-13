@@ -66,18 +66,20 @@ interface DialogContentProps
     React.ComponentProps<typeof DialogPrimitive.Content>,
     VariantProps<typeof dialogVariants> {
   showCloseButton?: boolean;
+  overlayClassName?: string;
 }
 
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  overlayClassName,
   size,
   ...props
 }: DialogContentProps) {
   return (
     <DialogPortal data-slot="dialog-portal">
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         data-size={size}

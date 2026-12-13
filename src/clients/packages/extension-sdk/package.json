@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./ui": "./src/ui.tsx",
     "./ui.css": "./src/ui.css",
+    "./desktop-package": "./build/desktop-package.ts",
     "./workspace-params": "./src/workspace-params.ts"
   },
   "scripts": {

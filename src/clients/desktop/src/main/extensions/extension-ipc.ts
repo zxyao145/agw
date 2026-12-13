@@ -50,6 +50,8 @@ export function registerExtensionIpc({
   assertTrusted,
   runtimeState,
 }: ExtensionIpcOptions): void {
+  runtime.iframes?.registerIpc();
+  runtime.storageDocuments?.registerIpc();
   const handle = <A extends unknown[], R>(
     channel: string,
     handler: (...args: A) => R | Promise<R>,

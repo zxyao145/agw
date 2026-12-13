@@ -74,10 +74,14 @@ export function sendWorkspaceCommand(contents: WebContents, command: WorkspaceCo
   if (!contents.isDestroyed()) contents.send("agw:workspace-command", command);
 }
 
-export function installWorkspaceCloseShortcut(contents: WebContents, window: BrowserWindow): void {
+export function installWorkspaceCloseShortcut(
+  contents: WebContents,
+  window: BrowserWindow,
+  isWorkspaceView: () => boolean = () => true,
+): void {
   // 嵌入视图的关闭快捷键交给工作区。Route the embedded view's close shortcut to the workbench.
   contents.on("before-input-event", (event, input) => {
-    if (!isWorkspaceCloseShortcut(input, process.platform)) return;
+    if (!isWorkspaceCloseShortcut(input, process.platform) || !isWorkspaceView()) return;
     event.preventDefault();
     if (!input.isAutoRepeat && !window.isDestroyed()) {
       sendWorkspaceCommand(window.webContents, "closeTab");
