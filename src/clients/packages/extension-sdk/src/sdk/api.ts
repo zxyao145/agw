@@ -248,6 +248,10 @@ export function createExtensionApi(
         return createSession(sessionId, conversationId, readOnly);
       },
     },
+    models: {
+      list: (options) => call("models.list", {}, options?.signal),
+      generateText: (request, options) => call("models.generateText", request, options?.signal),
+    },
     repositories: {
       get: (projectId) => call("repositories.get", { projectId }),
       clone: (input, options) => call("repositories.clone", input, options?.signal),
@@ -272,6 +276,7 @@ export function createExtensionApi(
       changes: (input) => call("repositories.changes", input),
       setChangesStaged: (input) => call("repositories.set-changes-staged", input),
       commitChanges: (input) => call("repositories.commit-changes", input),
+      commitChangesWithOptions: (input) => call("repositories.commit-changes-with-options", input),
       listCommitMessageModels: () => call("repositories.list-commit-message-models", {}),
       generateCommitMessage: (input) => call("repositories.generate-commit-message", input),
       blob: (input) => call("repositories.blob", input),
@@ -363,7 +368,8 @@ export function createExtensionApi(
       },
       closeFloatingPopup: () => call("ui.closeFloatingPopup"),
       openExternal: (url) => call("ui.openExternal", { url }),
-      showWorkspaceMenu: (request, options) => call("ui.showWorkspaceMenu", request, options?.signal),
+      showWorkspaceMenu: (request, options) =>
+        call("ui.showWorkspaceMenu", request, options?.signal),
       showWorkspaceDialog: (view, params, options) =>
         call("ui.showWorkspaceDialog", { view, params: params ?? null }, options?.signal),
       closeWorkspaceDialog: (result) => call("ui.closeWorkspaceDialog", result ?? null),

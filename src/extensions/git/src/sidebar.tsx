@@ -1414,10 +1414,6 @@ function RepositorySidebar({
                   <form
                     className="sidebar-commit-form"
                     aria-label="Commit changes"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void commitChanges();
-                    }}
                     onKeyDown={(event) => {
                       if (
                         event.key !== "Enter" ||
@@ -1456,11 +1452,12 @@ function RepositorySidebar({
                       </IconButton>
                     </div>
                     <Button
-                      type="submit"
+                      type="button"
                       variant="primary"
                       disabled={
                         busy || checkout === null || !hasStagedChanges || !commitMessage.trim()
                       }
+                      onClick={() => void commitChanges()}
                     >
                       <Check size={14} aria-hidden="true" />
                       Commit

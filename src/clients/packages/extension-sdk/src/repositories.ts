@@ -1,3 +1,5 @@
+import type { ModelProviderOption } from "./models";
+
 /** 项目目录或其子目录中的主工作副本。A main checkout in the Project directory or one of its subdirectories. */
 export interface WorkspaceRepository {
   name: string;
@@ -177,11 +179,7 @@ interface RepositoryInput {
   repository: string;
 }
 
-export interface RepositoryCommitMessageModel {
-  id: string;
-  modelName: string;
-  providerName: string;
-}
+export type RepositoryCommitMessageModel = ModelProviderOption;
 
 export interface RepositoryWorkspaceApi {
   /** 这些方法需要 project.repositories；项目所有权由 Server 校验。Requires project.repositories; the Server checks project ownership. */
@@ -275,6 +273,15 @@ export interface RepositoryWorkspaceApi {
     },
   ): Promise<RepositoryChange[]>;
   commitChanges(input: RepositoryInput & { branch: string; message: string }): Promise<void>;
+  /** 留空消息时，Amend 沿用上一条提交消息。An empty message keeps the previous message when amending. */
+  commitChangesWithOptions(
+    input: RepositoryInput & {
+      branch: string;
+      message: string;
+      amend?: boolean;
+      noVerify?: boolean;
+    },
+  ): Promise<void>;
   listCommitMessageModels(): Promise<RepositoryCommitMessageModel[]>;
   generateCommitMessage(
     input: RepositoryInput & { branch: string; modelProviderId: string; instructions?: string },

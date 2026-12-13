@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdir, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -1089,6 +1089,85 @@ test(
     assert.equal(git("log", "-1", "--format=%B"), multiline);
     assert.equal(git("show", "HEAD:src/both.txt"), "Staged");
     assert.match(git("diff", "--", "src/both.txt"), /\+Unstaged/u);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "Sidebar_CommitOptions_AmendsAndSkipsHooksOnlyWhenSelected",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, workspace, git, beforeRequest, errors } = await openRepository(t, "sidebar");
+    const checkout = resolve(workspace, "project");
+    const hooks = resolve(checkout, ".git/hooks");
+    const hookLog = resolve(checkout, ".git/commit-hooks");
+    await mkdir(hooks, { recursive: true });
+    git("config", "core.hooksPath", ".git/hooks");
+    for (const hook of ["pre-commit", "commit-msg"]) {
+      await writeFile(
+        resolve(hooks, hook),
+        `#!/bin/sh\nprintf '%s\\n' '${hook}' >> .git/commit-hooks\n`,
+        {
+          mode: 0o700,
+        },
+      );
+    }
+
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    const message = page.getByRole("textbox", { name: "Commit message", exact: true });
+    const options = page.getByRole("button", { name: "Commit options" });
+    const staged = page.getByRole("treeitem", { name: "Staged (1 file)", exact: true });
+    const file = resolve(checkout, "README.md");
+    const initial = git("rev-parse", "HEAD");
+
+    async function stage(content: string) {
+      await writeFile(file, content);
+      git("add", "README.md");
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
+      await staged.waitFor();
+    }
+
+    async function commit(label: string, draft: string, successMessage: string) {
+      await message.fill(draft);
+      const done = Promise.withResolvers<void>();
+      beforeRequest(({ method, input }) => {
+        if (method === "ui.notify" && input.message === successMessage) done.resolve();
+      });
+      await options.click();
+      const item = page.getByRole("menuitem", { name: label, exact: true });
+      await item.click();
+      await done.promise;
+      assert.equal(await message.inputValue(), "");
+    }
+
+    await stage("First version\n");
+    await commit("Commit", "Update README", "Changes committed.");
+    assert.equal(git("rev-parse", "HEAD^"), initial);
+    assert.equal(git("log", "-1", "--format=%B"), "Update README");
+
+    await writeFile(file, "Unstaged version\n");
+    await commit("Commit (Amend)", "Rename the README commit", "Commit amended.");
+    assert.equal(git("rev-parse", "HEAD^"), initial);
+    assert.equal(git("show", "HEAD:README.md"), "First version");
+    assert.equal(git("log", "-1", "--format=%B"), "Rename the README commit");
+
+    const amended = git("rev-parse", "HEAD");
+    await stage("Second version\n");
+    await commit("Commit (No Verify)", "Update README again", "Changes committed.");
+    assert.equal(git("rev-parse", "HEAD^"), amended);
+    assert.equal(git("log", "-1", "--format=%B"), "Update README again");
+
+    await stage("Amended version\n");
+    await writeFile(file, "Unstaged version\n");
+    await commit("Commit (Amend, No Verify)", "", "Commit amended.");
+    assert.equal(git("rev-parse", "HEAD^"), amended);
+    assert.equal(git("log", "-1", "--format=%B"), "Update README again");
+    assert.equal(git("show", "HEAD:README.md"), "Amended version");
+    assert.match(git("diff", "--", "README.md"), /\+Unstaged version/u);
+    assert.equal(
+      await readFile(hookLog, "utf8"),
+      "pre-commit\ncommit-msg\npre-commit\ncommit-msg\n",
+    );
     assert.deepEqual(errors, []);
   },
 );

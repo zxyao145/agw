@@ -1,13 +1,17 @@
 import type { ExtensionApi } from "@agw/extension-sdk";
 import { useCallback, useSyncExternalStore } from "react";
+import { z } from "zod";
 
-export type TranslationPreferences = { projectId: string; agentId: string; agentName: string };
-type ServerPreferences = Record<string, TranslationPreferences>;
+const preferencesSchema = z.object({
+  modelProviderId: z.string(),
+  modelName: z.string(),
+  instructions: z.string(),
+});
+export type TranslationPreferences = z.infer<typeof preferencesSchema>;
 
-async function readFile(api: ExtensionApi, uri: string): Promise<ServerPreferences> {
-  return (await api.fs.exists(uri))
-    ? (JSON.parse(await api.fs.readTextFile(uri)) as ServerPreferences)
-    : {};
+function preferencesUri(api: ExtensionApi, serverId: string): string {
+  const { storageUri } = api.context.get().extension;
+  return `${storageUri.replace(/\/+$/u, "")}/translation-model-${encodeURIComponent(serverId)}.json`;
 }
 
 export function useServerProfileId(api: ExtensionApi): string {
@@ -25,9 +29,9 @@ export async function readPreferences(
   api: ExtensionApi,
   serverId: string,
 ): Promise<TranslationPreferences | null> {
-  const { extension } = api.context.get();
-  const profiles = await readFile(api, `${extension.storageUri}/settings.json`);
-  return Object.hasOwn(profiles, serverId) ? profiles[serverId] : null;
+  const uri = preferencesUri(api, serverId);
+  if (!(await api.fs.exists(uri))) return null;
+  return preferencesSchema.parse(JSON.parse(await api.fs.readTextFile(uri)));
 }
 
 export async function savePreferences(
@@ -35,10 +39,7 @@ export async function savePreferences(
   serverId: string,
   preferences: TranslationPreferences,
 ): Promise<void> {
-  const { extension } = api.context.get();
-  const uri = `${extension.storageUri}/settings.json`;
-  const profiles = await readFile(api, uri);
-  await api.fs.writeFile(uri, JSON.stringify({ ...profiles, [serverId]: preferences }, null, 2), {
+  await api.fs.writeFile(preferencesUri(api, serverId), JSON.stringify(preferences, null, 2), {
     overwrite: true,
   });
 }

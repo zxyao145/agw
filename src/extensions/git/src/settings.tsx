@@ -5,7 +5,7 @@ import {
   type RepositoryCommitMessageModel,
 } from "@agw/extension-sdk";
 import { RotateCcw } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   DEFAULT_COMMIT_INSTRUCTIONS,
@@ -61,8 +61,7 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
     setSaved(false);
   }
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
+  async function save() {
     if (disabled) return;
     setSaving(true);
     setError("");
@@ -81,10 +80,7 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
 
   return (
     <main className="git-extension-settings">
-      <form
-        onSubmit={(event) => void save(event)}
-        aria-busy={(models === null && !error) || saving}
-      >
+      <form aria-busy={(models === null && !error) || saving}>
         <label htmlFor="commit-message-model">Generate commit message model</label>
         {models && (
           <Select
@@ -139,7 +135,7 @@ function CommitMessageSettings({ api, serverId }: { api: ExtensionApi; serverId:
               Saved.
             </span>
           )}
-          <Button type="submit" variant="primary" disabled={disabled}>
+          <Button type="button" variant="primary" disabled={disabled} onClick={() => void save()}>
             {saving ? "Saving…" : "Save"}
           </Button>
         </div>

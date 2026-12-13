@@ -19,8 +19,10 @@ import type {
   InteractionResponse,
   PermissionMode,
 } from "@agw/execution-types";
+import type { ModelsApi } from "./models";
 import type { ExtensionPermission } from "./permissions";
 import type { RepositoryWorkspaceApi } from "./repositories";
+export type * from "./models";
 export type * from "./repositories";
 
 export type { ExecutionMessage, InteractionResponse, PermissionMode, ExtensionPermission };
@@ -283,6 +285,7 @@ export interface ExtensionApi {
     revealInFileManager(uri: string): Promise<void>;
   };
   readonly execution: ExecutionApi;
+  readonly models: ModelsApi;
   readonly repositories: RepositoryWorkspaceApi;
   readonly a2a: A2AApi;
   readonly server: ServerApi;
