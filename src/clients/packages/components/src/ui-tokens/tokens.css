@@ -403,7 +403,7 @@ div[role="option"]:hover {
   }
 
   .agw-project-tab > button svg {
-    @apply size-3;
+    @apply size-[15px];
   }
 
   .agw-status-dot {
@@ -545,7 +545,7 @@ div[role="option"]:hover {
   }
 
   .agw-workspace-tab-close > svg {
-    @apply size-3;
+    @apply size-[15px];
   }
 
   .agw-workspace-tab.is-unsaved .agw-workspace-tab-close > svg,

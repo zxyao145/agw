@@ -333,6 +333,17 @@ test("the six lists request page 1 with 20 rows first", async (context) => {
   }
 });
 
+test("the event preview follows the current page without filtering deliveries", async (context) => {
+  const { lastQuery } = await renderPage(context);
+  await screen.findByText("event-1");
+  assert.equal(screen.queryByText("Loading event…"), null);
+  await nextPage();
+  await screen.findByText("event-21");
+  await switchTab("Deliveries");
+  await screen.findByText("delivery-event-1-1");
+  assert.equal(lastQuery("/api/events/deliveries/list")?.has("eventId"), false);
+});
+
 test("choosing 100 rows requests page 1 and Next requests page 2", async (context) => {
   const sources = Array.from({ length: 230 }, (_, index) => newSource(index + 1));
   const { lastQuery } = await renderPage(context, { sources });

@@ -60,7 +60,7 @@ export function SubscriptionDialog(props: SubscriptionDialogProps) {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
         size="2xl"
-        className="max-h-[90vh] overflow-hidden"
+        className="max-h-[90vh] gap-3 overflow-hidden p-4"
         onEscapeKeyDown={(event) => {
           // 由来源下拉框处理 Escape。Let the source dropdown handle Escape.
           if (
