@@ -5,6 +5,7 @@ using Agw.Shared.Contracts;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
 using Agw.Shared.Data.Entities.Providers;
+using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Agw.Providers.Application;
@@ -67,6 +68,32 @@ public class ModelProviderAppService : IModelProviderAppService
             .Include(modelProvider => modelProvider.Model)
             .Include(modelProvider => modelProvider.Provider)
             .FirstOrDefaultAsync(modelProvider => modelProvider.Id == id && modelProvider.CreateBy == ownerUserId);
+    }
+
+    public async Task<Guid> ResolveModelProviderIdAsync(
+        Guid providerId,
+        string model,
+        CancellationToken cancellationToken
+    )
+    {
+        if (providerId == Guid.Empty || string.IsNullOrWhiteSpace(model))
+            throw new AgwException(ErrorCodes.InvalidParam, "A provider and model are required.");
+
+        var ownerUserId = ResolveOwnerUserId();
+        var ids = await _dbContext
+            .ModelProviders.Where(relation =>
+                relation.CreateBy == ownerUserId && relation.ProviderId == providerId && relation.Model!.Name == model
+            )
+            .Select(relation => relation.Id)
+            .Take(2)
+            .ToListAsync(cancellationToken);
+
+        return ids.Count switch
+        {
+            0 => throw new AgwException(ErrorCodes.ResourceNotFound, "The selected model provider is unavailable."),
+            1 => ids[0],
+            _ => throw new AgwException(ErrorCodes.InvalidParam, "Multiple bindings match the provider and model."),
+        };
     }
 
     public async Task<ModelProviderRelation> CreateAsync(

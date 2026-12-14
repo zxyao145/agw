@@ -352,6 +352,10 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
   const expand = header.getByRole("button", { name: "Expand commit details" });
   await showMore.waitFor();
   const identity = header.locator(".history-detail-identity");
+  assert.equal(
+    await collapse.evaluate((button) => button.matches(".history-detail-identity > :first-child")),
+    true,
+  );
   const hash = header.locator(".history-full-hash code");
   assert.equal(await hash.textContent(), longCommit);
   assert.equal(await paragraph.textContent(), "Commit subject\n\nLine 3\nLine 4\nLine 5\nLine 6");
@@ -750,11 +754,6 @@ test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t
     [layout.filter.left, layout.filter.right],
   );
 
-  // 测试页没有主题样式表，按宿主主题的方式提供 `--primary`。
-  // The test page has no theme stylesheet, so it provides `--primary` the way the host theme does.
-  await page.evaluate(() =>
-    document.documentElement.style.setProperty("--primary", "rgb(1, 2, 3)"),
-  );
   const row = page.locator('[data-branch="main"]');
   const highlight = () =>
     row.evaluate((element) => {
@@ -762,6 +761,8 @@ test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t
       const trigger = container.querySelector(".branch-row-menu-trigger")!;
       return {
         background: getComputedStyle(container).backgroundColor,
+        shadow: getComputedStyle(container).boxShadow,
+        padding: getComputedStyle(container).paddingBlock,
         rowRight: element.getBoundingClientRect().right,
         triggerRight: trigger.getBoundingClientRect().right,
         containerRight: container.getBoundingClientRect().right,
@@ -769,7 +770,15 @@ test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t
       };
     });
   const before = await highlight();
-  assert.notEqual(before.background, "rgba(0, 0, 0, 0)");
+  assert.equal(before.background, "rgb(246, 245, 250)");
+  assert.equal(before.shadow, "none");
+  assert.equal(before.padding, "2px");
+  const other = page.locator('[data-branch="A"]').first();
+  await other.hover();
+  assert.equal(
+    await other.evaluate((button) => getComputedStyle(button.parentElement!).backgroundColor),
+    before.background,
+  );
   assert.equal(before.opacity, "0");
   assert.ok(before.triggerRight <= before.containerRight, JSON.stringify(before));
   await row.hover();
@@ -1311,6 +1320,25 @@ test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", a
   });
   const stageDirectory = folder.getByRole("button", { name: "Stage src/nested", exact: true });
   assert.equal(colors.folder, colors.expectedFolder);
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  const files = page.getByRole("tree", { name: "Files", exact: true });
+  const src = files.locator('[data-path="src"]');
+  assert.equal(
+    await files
+      .locator('[data-path="README.md"] .name')
+      .evaluate((name) => getComputedStyle(name).color),
+    colors.expectedAction,
+  );
+  assert.equal(
+    await src.locator(".lucide-folder").evaluate((icon) => getComputedStyle(icon).color),
+    colors.expectedFolder,
+  );
+  await src.click();
+  assert.equal(
+    await src.locator(".lucide-folder-open").evaluate((icon) => getComputedStyle(icon).color),
+    colors.expectedFolder,
+  );
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
   assert.equal(
     await stageDirectory.locator("svg").evaluate((element) => getComputedStyle(element).color),
     colors.expectedAction,
@@ -1612,10 +1640,18 @@ test(
       rootTreeRequests,
     );
     await page.getByRole("tab", { name: "File tree" }).click();
-    await page
-      .getByRole("tree", { name: "Files at this commit" })
-      .getByRole("button", { name: "README.md", exact: true })
-      .waitFor();
+    const files = page.getByRole("tree", { name: "Files at this commit" });
+    const readme = files.getByRole("button", { name: "README.md", exact: true });
+    assert.equal(
+      await readme.evaluate((row) => getComputedStyle(row).backgroundColor),
+      "rgba(0, 0, 0, 0)",
+    );
+    assert.equal(
+      await files
+        .locator('[data-path="alpha"] .lucide-folder')
+        .evaluate((icon) => getComputedStyle(icon).color),
+      colors.expected,
+    );
     await page.getByRole("tab", { name: "Changes" }).click();
     assert.equal(await alpha.getAttribute("aria-expanded"), "false");
     await select(base);

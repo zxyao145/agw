@@ -12192,7 +12192,8 @@ export interface components {
     };
     ModelResponseRequest: {
       /** Format: uuid */
-      modelProviderId: string;
+      provider_id: string;
+      model: string;
       instructions?: null | string;
       /** Format: int32 */
       max_output_tokens?: null | number;

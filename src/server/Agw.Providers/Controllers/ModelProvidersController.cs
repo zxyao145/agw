@@ -75,12 +75,9 @@ public class ModelProvidersController : ControllerBase
         CancellationToken cancellationToken
     )
     {
-        var response = await generator.GenerateAsync(
-            request.ModelProviderId,
-            request.ToChatMessages(),
-            request.MaxOutputTokens,
-            cancellationToken
-        );
+        var messages = request.ToChatMessages();
+        var id = await _service.ResolveModelProviderIdAsync(request.ProviderId, request.Model, cancellationToken);
+        var response = await generator.GenerateAsync(id, messages, request.MaxOutputTokens, cancellationToken);
         return ApiResult.Ok(ModelResponse.FromChatResponse(response));
     }
 

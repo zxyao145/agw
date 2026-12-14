@@ -17,6 +17,10 @@
     --agw-prose-link: #2e82d2;
   }
 
+  :root[data-agw-document="extension"] {
+    -webkit-font-smoothing: antialiased;
+  }
+
   .dark {
     --agw-prose-link: #74b8f7;
   }

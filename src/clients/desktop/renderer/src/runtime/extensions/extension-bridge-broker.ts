@@ -1157,9 +1157,16 @@ export class ExtensionBridgeBroker {
         this.requirePermission(connection, "models");
         return this.tracked(connection, signal, (requestSignal) =>
           context.request(async (contextSignal) => {
+            const binding = await apiGet("/api/model-providers/{id}", {
+              params: { path: { id: params.modelProviderId } },
+              signal: contextSignal,
+            });
+            if (!binding?.model)
+              throw createExtensionError("ERR_SERVER", "The selected model is unavailable.");
             const response = await apiPost("/api/model-providers/responses", {
               body: {
-                modelProviderId: params.modelProviderId,
+                provider_id: binding.providerId,
+                model: binding.model.name,
                 input: params.userPrompt,
                 instructions: params.instructions,
               },

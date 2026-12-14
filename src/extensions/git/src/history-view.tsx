@@ -1116,6 +1116,16 @@ function HistoryPage({
       <section className="history-detail" aria-label="Commit details">
         <header className="history-detail-header" data-collapsed={detailsCollapsed || undefined}>
           <div className="history-detail-identity">
+            <IconButton
+              variant="ghost"
+              aria-label={detailsToggleLabel}
+              tooltip={detailsToggleLabel}
+              aria-expanded={!detailsCollapsed}
+              aria-controls={detailsBodyId}
+              onClick={() => setDetailsCollapsed((value) => !value)}
+            >
+              {detailsCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+            </IconButton>
             <div className="history-detail-authors">
               <div>
                 <Avatar name={headerCommit.authorName} email={headerCommit.authorEmail} />
@@ -1152,16 +1162,6 @@ function HistoryPage({
                 onClick={() => copyText(api, headerCommit.id, "Commit hash copied.")}
               >
                 <Copy size={14} />
-              </IconButton>
-              <IconButton
-                variant="ghost"
-                aria-label={detailsToggleLabel}
-                tooltip={detailsToggleLabel}
-                aria-expanded={!detailsCollapsed}
-                aria-controls={detailsBodyId}
-                onClick={() => setDetailsCollapsed((value) => !value)}
-              >
-                {detailsCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
               </IconButton>
             </span>
           </div>
