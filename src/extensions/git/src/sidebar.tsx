@@ -1688,7 +1688,7 @@ function TreeLevel({
               ) : (
                 <File size={14} />
               )}
-              <span className={`name${status ? ` ${status}` : ""}`}>{entry.name}</span>
+              <span className="name">{entry.name}</span>
               {status && !entry.isDirectory && (
                 <span className={`status ${status}`}>{CHANGE_STATUS_LETTERS[status]}</span>
               )}

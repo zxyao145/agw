@@ -3,6 +3,7 @@
 }
 
 :root {
+  --repo-branch-highlight: #f6f5fa;
   --repo-added: #16a34a;
   --repo-deleted: var(--destructive);
   --repo-modified: #d97706;
@@ -25,6 +26,7 @@
 }
 
 :root.dark {
+  --repo-branch-highlight: var(--accent);
   --repo-added: #4ade80;
   --repo-modified: #fbbf24;
   --repo-renamed: #60a5fa;
@@ -148,7 +150,8 @@ small {
   color: var(--background);
 }
 
-.ui-button:disabled {
+.ui-button:disabled,
+.sidebar-commit-actions > .ui-button:disabled + .ui-icon-button {
   opacity: 0.55;
 }
 
@@ -1321,6 +1324,16 @@ main.sidebar {
 .sidebar-tabs .ui-tab {
   flex: 1;
   justify-content: center;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.sidebar-tabs .ui-tab[data-state="inactive"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 10%, var(--muted));
+}
+
+.sidebar-tabs .ui-tab[data-state="active"]:hover {
+  background: var(--background);
 }
 
 .inset {
@@ -1402,18 +1415,31 @@ main.sidebar {
   text-align: left;
 }
 
+.history-tree-item {
+  background: transparent;
+  color: var(--foreground);
+}
+
 .tree-item:hover:not(:disabled) {
   background: var(--accent);
 }
 
-.tree-item svg {
+.tree .tree-item:hover,
+.tree-item[aria-current="true"],
+.history-tree-item:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.tree-item svg,
+.history-tree-item svg {
   flex: none;
   color: var(--muted-foreground);
 }
 
-.tree-item[aria-current="true"] {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  box-shadow: inset 2px 0 var(--primary);
+.tree .tree-item > :is(.lucide-folder, .lucide-folder-open),
+.history-tree-item > .lucide-folder {
+  color: var(--color-blue-500);
 }
 
 .chevron-space {
@@ -1630,27 +1656,21 @@ main.sidebar {
   margin-left: 0;
 }
 
-.status.modified,
-.name.modified {
+.status.modified {
   color: var(--repo-modified);
 }
 
 .status.added,
-.status.untracked,
-.name.added,
-.name.untracked {
+.status.untracked {
   color: var(--repo-added);
 }
 
 .status.deleted,
-.status.conflicted,
-.name.deleted,
-.name.conflicted {
+.status.conflicted {
   color: var(--repo-deleted);
 }
 
-.status.renamed,
-.name.renamed {
+.status.renamed {
   color: var(--repo-renamed);
 }
 
@@ -1780,16 +1800,13 @@ main.sidebar {
   display: flex;
   min-width: 0;
   align-items: center;
+  padding-block: 2px;
   border-radius: 4px;
 }
 
-.branch-row-container:hover {
-  background: var(--accent);
-}
-
+.branch-row-container:hover,
 .branch-row-container:has(> .branch-row[data-selected="true"]) {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  box-shadow: inset 2px 0 var(--primary);
+  background: var(--repo-branch-highlight);
 }
 
 .branch-row.ui-button {
