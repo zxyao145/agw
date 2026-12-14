@@ -12,7 +12,6 @@
     "format:check": "oxfmt -c ../../clients/.oxfmtrc.json --check ./src ./vite.config.ts *.json *.html"
   },
   "devDependencies": {
-    "@agw/components": "workspace:*",
     "@agw/extension-sdk": "workspace:*",
     "@tanstack/react-virtual": "catalog:",
     "@vitejs/plugin-react": "catalog:",

@@ -148,7 +148,8 @@ public sealed class ModelResponseTests
     public void ReadRequest_MissingContentType_RejectsRequest()
     {
         const string input = """[{"role":"user","content":[{"text":"hello"}]}]""";
-        Assert.Throws<JsonException>(() => ReadRequest(input));
+        var error = Assert.Throws<AgwException>(() => ReadRequest(input));
+        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
     }
 
     [Fact]

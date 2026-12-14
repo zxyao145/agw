@@ -115,7 +115,7 @@ internal abstract class TextOrArrayConverter<T>(Func<string, T> fromText) : Json
         }
         catch (NotSupportedException exception) when (typeof(T) == typeof(ModelInputContent))
         {
-            throw new JsonException("Each input content part requires a type.", exception);
+            throw new AgwException(ErrorCodes.InvalidParam, "Each input content part requires a type.", exception);
         }
     }
 

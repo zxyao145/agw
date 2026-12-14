@@ -332,7 +332,7 @@ Follow GitHubConnectionNativeCapabilityProvider: functions bind the account and 
 4. Test a read and a controlled write, including tool names, arguments, permissions, and errors. Tests use real implementations, never mocks or fake implementations; tests that need real accounts or OAuth authorization stay out of the default suite.
 5. Cover foreign ConnectionIds, unready accounts, expired credentials, invalid catalog fields, duplicate tool names, and configuration changes. Updating one user’s installation settings must affect only that user’s connections.
 
-There is currently no remote Marketplace download, signature, or automatic upgrade mechanism. Follow the [GitHub Native Provider](https://github.com/zxyao145/agw/blob/main/src/server/Agw.Integrations/Tools/GitHub/GitHubConnectionNativeCapabilityProvider.cs), [GitHub Invoker](https://github.com/zxyao145/agw/blob/main/src/server/Agw.Integrations/Tools/GitHub/GitHubConnectionInvoker.cs), and [capability-source definitions](https://github.com/zxyao145/agw/blob/main/src/server/Agw.Integrations/Domain/Plugins/CapabilitySourceDefinition.cs).
+There is currently no remote Marketplace download, signature, or automatic upgrade mechanism. Follow the [GitHub Native Provider](https://github.com/zxyao145/agw/blob/main/src/server/Agw.Integrations/Tools/GitHub/GitHubConnectionNativeCapabilityProvider.cs), [GitHub Invoker](https://github.com/zxyao145/agw/blob/main/src/server/Agw.Integrations/Tools/GitHub/GitHubConnectionInvoker.cs), and [capability-source definitions](https://github.com/zxyao145/agw/blob/main/src/server/Agw.Integrations.Contracts/Plugins/CapabilitySourceDefinition.cs).
 
 ## Server and Desktop extension SDKs
 

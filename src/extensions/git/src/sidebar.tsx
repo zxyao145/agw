@@ -1,4 +1,3 @@
-import { Textarea } from "@agw/components";
 import type {
   ContextProject,
   ExtensionApi,
@@ -11,6 +10,7 @@ import type {
   WorkspaceFeature,
   WorkspaceRepository,
 } from "@agw/extension-sdk";
+import { Textarea } from "@agw/extension-sdk/ui";
 import {
   Check,
   ChevronDown,

@@ -1,9 +1,9 @@
-import { Textarea } from "@agw/components";
 import {
   defineView,
   type ExtensionApi,
   type RepositoryCommitMessageModel,
 } from "@agw/extension-sdk";
+import { Textarea } from "@agw/extension-sdk/ui";
 import { RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
