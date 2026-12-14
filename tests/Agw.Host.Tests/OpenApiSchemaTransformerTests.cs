@@ -120,7 +120,8 @@ public sealed class OpenApiSchemaTransformerTests : IClassFixture<OpenApiDocumen
 
         var request = _fixture.Schemas.GetProperty("ModelResponseRequest");
         var required = request.GetProperty("required").EnumerateArray().Select(item => item.GetString());
-        Assert.Equal(["input", "modelProviderId"], required.Order(StringComparer.Ordinal));
+        Assert.Equal(["input", "model", "provider_id"], required.Order(StringComparer.Ordinal));
+        Assert.False(request.GetProperty("properties").TryGetProperty("modelProviderId", out _));
         Assert.True(request.GetProperty("properties").TryGetProperty("instructions", out _));
         var input = request.GetProperty("properties").GetProperty("input").GetProperty("oneOf");
         Assert.Equal(["string", "array"], input.EnumerateArray().Select(item => item.GetProperty("type").GetString()));

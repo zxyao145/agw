@@ -9,6 +9,8 @@ public interface IModelProviderAppService
 
     Task<ModelProviderRelation?> GetAsync(Guid id);
 
+    Task<Guid> ResolveModelProviderIdAsync(Guid providerId, string model, CancellationToken cancellationToken);
+
     Task<ModelProviderRelation> CreateAsync(
         ModelProviderCreateRequest request,
         CancellationToken cancellationToken = default

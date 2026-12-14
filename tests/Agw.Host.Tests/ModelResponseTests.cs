@@ -28,6 +28,60 @@ public sealed class ModelResponseTests
 
     public static bool OllamaEnabled => IsolatedTestConnections.OllamaModel is not null;
 
+    [Fact]
+    public async Task ResolveModelProviderIdAsync_ProviderAndName_RequireOneOwnedBinding()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var user = UserInfoUtil.Push(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "tester")], "Test"))
+        );
+        await using var host = await ModuleCompositionTestHost.CreateAsync();
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var providers = services.GetRequiredService<IProviderAppService>();
+        var relations = services.GetRequiredService<IModelProviderAppService>();
+        var provider = await providers.CreateAsync(
+            new ProviderCreateRequest(
+                "Local",
+                ProviderType.OllamaNative,
+                null,
+                "http://127.0.0.1:11434",
+                [],
+                ["alpha", "beta"]
+            ),
+            token
+        );
+        var binding = Assert.Single(
+            await relations.ListAsync(providerId: provider.Id),
+            item => item.Model!.Name == "alpha"
+        );
+        Assert.Equal(binding.Id, await relations.ResolveModelProviderIdAsync(provider.Id, "alpha", token));
+
+        async Task<int> FailureCode(Guid providerId, string model)
+        {
+            var error = await Assert.ThrowsAsync<AgwException>(() =>
+                relations.ResolveModelProviderIdAsync(providerId, model, token)
+            );
+            return error.Code;
+        }
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, await FailureCode(Guid.Empty, "alpha"));
+        Assert.Equal(ErrorCodes.InvalidParam.Code, await FailureCode(provider.Id, " "));
+        Assert.Equal(ErrorCodes.ResourceNotFound.Code, await FailureCode(provider.Id, "missing"));
+        Assert.Equal(ErrorCodes.ResourceNotFound.Code, await FailureCode(Guid.CreateVersion7(), "alpha"));
+        using (
+            UserInfoUtil.Push(
+                new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "other")], "Test"))
+            )
+        )
+        {
+            Assert.Equal(ErrorCodes.ResourceNotFound.Code, await FailureCode(provider.Id, "alpha"));
+        }
+
+        await relations.CreateAsync(new ModelProviderCreateRequest(binding.ModelId, provider.Id, 0, 0, 0, 0, 0), token);
+        Assert.Equal(ErrorCodes.InvalidParam.Code, await FailureCode(provider.Id, "alpha"));
+    }
+
     [Fact(SkipUnless = nameof(OllamaEnabled), Skip = "Set Model in .scratch/ollama-tests.json for local Ollama.")]
     public async Task GenerateAsync_LocalOllama_ReturnsStructuredResponseAndPlainCommitMessage()
     {
@@ -55,7 +109,8 @@ public sealed class ModelResponseTests
         var id = Assert.Single(await relations.ListAsync(providerId: provider.Id)).Id;
         var request = new ModelResponseRequest
         {
-            ModelProviderId = id,
+            ProviderId = provider.Id,
+            Model = model,
             Input = [new ModelInputMessage { Role = "user", Content = [new ModelInputText("Say hello.")] }],
         };
 
@@ -246,7 +301,8 @@ public sealed class ModelResponseTests
         JsonSerializer.Deserialize<ModelResponseRequest>(
             $$"""
             {
-              "modelProviderId": "{{Guid.CreateVersion7()}}",
+              "provider_id": "{{Guid.CreateVersion7()}}",
+              "model": "test-model",
               "instructions": "Translate",
               "input": {{input}},
               "max_output_tokens": 128

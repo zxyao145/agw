@@ -22644,14 +22644,18 @@
       },
       "ModelResponseRequest": {
         "required": [
-          "modelProviderId",
+          "provider_id",
+          "model",
           "input"
         ],
         "type": "object",
         "properties": {
-          "modelProviderId": {
+          "provider_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "model": {
+            "type": "string"
           },
           "instructions": {
             "type": [

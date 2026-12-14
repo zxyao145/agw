@@ -10,7 +10,10 @@ public sealed class ModelResponseRequest
 {
     private const string DefaultInstructions = "you are a helpful assistant";
 
-    public required Guid ModelProviderId { get; init; }
+    [JsonPropertyName("provider_id")]
+    public required Guid ProviderId { get; init; }
+
+    public required string Model { get; init; }
 
     public string? Instructions { get; init; }
 
