@@ -408,9 +408,14 @@ test("ConversationSidebar_ActiveHistoryAndRename_UsesTheLocalDateAndPreservesAct
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: "2024-02-29", exact: true }).waitFor();
 
-  await history.focus();
   const row = history.locator("..");
-  await row.getByRole("button", { name: "More conversation actions" }).click();
+  await history.hover();
+  const more = row.getByRole("button", { name: "More conversation actions" });
+  const rowBounds = await row.boundingBox();
+  const moreBounds = await more.boundingBox();
+  assert.ok(rowBounds && moreBounds);
+  assert.equal(moreBounds.x + moreBounds.width, rowBounds.x + rowBounds.width);
+  await more.click();
   await page.getByRole("menuitem", { name: "Inspect title" }).click();
   assert.equal(await page.getByLabel("Inspected title").textContent(), "Historical conversation");
   await history.focus();

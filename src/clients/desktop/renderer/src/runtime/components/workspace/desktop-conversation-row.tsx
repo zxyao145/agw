@@ -197,7 +197,7 @@ export function DesktopConversationRow({
               </div>
             </TooltipContent>
           </Tooltip>
-          <div className="absolute inset-y-0 right-7 hidden items-center group-hover:flex group-focus-within:flex has-[[data-state=open]]:flex">
+          <div className="absolute inset-y-0 right-0 hidden items-center group-hover:flex group-focus-within:flex has-[[data-state=open]]:flex">
             <div
               aria-hidden="true"
               className="pointer-events-none h-full w-6 bg-linear-to-r from-transparent to-accent"
