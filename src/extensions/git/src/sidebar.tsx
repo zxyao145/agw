@@ -43,6 +43,7 @@ import { readCommitMessageSettings } from "./commit-message-settings";
 import { repositoryFileTabOptions } from "./file-tab-options";
 import { confirmDeleteFeature } from "./dialogs";
 import { copyText } from "./git/copy";
+import { previewStaging, reconcileChanges, StagingQueue, type StageAction } from "./git/staging";
 import {
   buildChangesTree,
   changesNodePath,
@@ -349,21 +350,40 @@ function RepositorySidebar({
   request: OpenRequest;
 }) {
   const [state, setState] = useState<RepositoryWorkspaceState | null>(null);
+  const [selection, setSelection] = useState<SidebarSelection | null>(() =>
+    readSidebarSelection(project.id),
+  );
+  const repositories = state?.repositories.filter((repo) => !repo.error) ?? [];
+  const singleRoot = state?.repositories.some((repo) => repo.path === "") ?? false;
+  const repo = repositories.find((item) => item.name === selection?.repository) ?? repositories[0];
+  const branch =
+    repo && selection?.repository === repo.name && selection.branch
+      ? selection.branch
+      : repo?.branch || repo?.defaultBranch || "";
+  const currentTarget = useRef({ repository: repo?.name, branch });
   const [branchList, setBranchList] = useState<RepositoryBranchList | null>(null);
   const [error, setError] = useState("");
   const [treeError, setTreeError] = useState("");
   const [changesError, setChangesError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [selection, setSelection] = useState<SidebarSelection | null>(() =>
-    readSidebarSelection(project.id),
+  const [operationBusy, setBusy] = useState(false);
+  const [staging] = useState(() => new StagingQueue());
+  const [queued, setQueued] = useState<StageAction[]>([]);
+  const pending = useMemo(
+    () => queued.filter((action) => action.repository === repo?.name && action.branch === branch),
+    [queued, repo?.name, branch],
   );
+  const busy = operationBusy || pending.length > 0;
   const selectionRef = useRef(selection);
   const [tab, setTab] = useState("branches");
   const [filter, setFilter] = useState("");
   const [tree, setTree] = useState<ReadonlyMap<string, RepositoryTreeEntry[]>>(new Map());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [checkout, setCheckout] = useState<string | null>(null);
-  const [changes, setChanges] = useState<RepositoryChange[]>([]);
+  const [confirmedChanges, setChanges] = useState<RepositoryChange[]>([]);
+  const changes = useMemo(
+    () => previewStaging(confirmedChanges, pending),
+    [confirmedChanges, pending],
+  );
   const [commitMessage, setCommitMessage] = useState("");
   const commitMessageInput = useRef<HTMLTextAreaElement>(null);
   const [generatingMessage, setGeneratingMessage] = useState(false);
@@ -438,13 +458,6 @@ function RepositorySidebar({
     };
   }, [loadState, request]);
 
-  const repositories = state?.repositories.filter((repo) => !repo.error) ?? [];
-  const singleRoot = state?.repositories.some((repo) => repo.path === "") ?? false;
-  const repo = repositories.find((item) => item.name === selection?.repository) ?? repositories[0];
-  const branch =
-    repo && selection?.repository === repo.name && selection.branch
-      ? selection.branch
-      : repo?.branch || repo?.defaultBranch || "";
   const checkouts = useMemo(() => {
     if (!state || !repo || !branchList)
       return { worktrees: [], local: [], remote: new Map<string, BranchRowData[]>() };
@@ -524,7 +537,7 @@ function RepositorySidebar({
           branch,
         });
         if (acceptResponse()) {
-          setChanges(value);
+          setChanges((previous) => reconcileChanges(previous, value));
           setChangesError("");
         }
       } catch (caught) {
@@ -537,8 +550,8 @@ function RepositorySidebar({
   const refresh = useCallback(
     async (onError?: (caught: unknown) => void) => {
       const gen = generation.current;
-      if (!(await loadState(onError)) || gen !== generation.current) return;
       await Promise.all([
+        loadState(onError),
         loadBranches(undefined, onError),
         loadChanges(onError),
         (async () => {
@@ -567,6 +580,7 @@ function RepositorySidebar({
   }, [repo?.name, loadBranches]);
 
   useEffect(() => {
+    currentTarget.current = { repository: repo?.name, branch };
     if (!repo || !branch) return;
     const gen = ++generation.current;
     setTree(new Map());
@@ -596,12 +610,17 @@ function RepositorySidebar({
   }, [changesTree]);
 
   useEffect(() => {
-    if (generatingMessage) return;
+    if (busy) return;
+    let refreshing = false;
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState !== "visible" || refreshing) return;
+      refreshing = true;
+      void refresh().finally(() => {
+        refreshing = false;
+      });
     }, REPOSITORY_POLL_MS);
     return () => clearInterval(timer);
-  }, [generatingMessage, refresh]);
+  }, [busy, refresh]);
 
   function select(repository: string, branch: string) {
     const value = { repository, branch };
@@ -624,28 +643,31 @@ function RepositorySidebar({
   );
 
   async function setChangesStaged(staged: boolean, path?: string, directory?: boolean) {
-    if (!repo || checkout === null || busy) return;
-    const gen = generation.current;
-    setBusy(true);
+    if (!repo || checkout === null || operationBusy) return;
+    const action = { repository: repo.name, branch, path, staged, directory };
+    const isCurrent = () =>
+      active.current &&
+      currentTarget.current.repository === repo.name &&
+      currentTarget.current.branch === branch;
+    setQueued((previous) => [...previous, action]);
     setError("");
     try {
-      const value = await api.repositories.setChangesStaged({
-        projectId: project.id,
-        repository: repo.name,
-        branch,
-        path,
-        staged,
-        directory,
+      await staging.enqueue(action, async () => {
+        const value = await api.repositories.setChangesStaged({
+          projectId: project.id,
+          ...action,
+        });
+        if (!isCurrent()) return;
+        const requests = changesRequests.current;
+        requests.handled = requests.issued;
+        setChanges(value);
+        setChangesError("");
       });
-      if (!active.current || gen !== generation.current) return;
-      const requests = changesRequests.current;
-      requests.handled = requests.issued;
-      setChanges(value);
-      setChangesError("");
     } catch (caught) {
-      if (gen === generation.current) notifyOperationError(caught);
+      notifyOperationError(caught);
+      if (isCurrent()) void loadChanges();
     } finally {
-      if (active.current) setBusy(false);
+      if (active.current) setQueued((previous) => previous.filter((item) => item !== action));
     }
   }
 
@@ -738,7 +760,10 @@ function RepositorySidebar({
     setSelectedDiffScope(diffScope);
     try {
       const treeGeneration = generation.current;
-      const root = await loadDirectory("", treeGeneration, notifyOperationError);
+      const [root] = await Promise.all([
+        loadDirectory("", treeGeneration, notifyOperationError),
+        diffScope && staging.waitForPath(repo.name, branch, path),
+      ]);
       if (!root || treeGeneration !== generation.current) return;
       if (root.checkout !== null)
         await api.workspace.openFile(
@@ -1216,7 +1241,7 @@ function RepositorySidebar({
               disabled={busy}
               onClick={() => void runFetch()}
             >
-              {busy ? <Spinner label="Fetching" /> : <CloudDownload size={15} />}
+              {operationBusy ? <Spinner label="Fetching" /> : <CloudDownload size={15} />}
             </IconButton>
           )}
           <IconButton aria-label="Refresh" tooltip="Refresh" onClick={refreshFromToolbar}>
@@ -1524,7 +1549,7 @@ function RepositorySidebar({
                               path={node.kind === "group" ? undefined : changesNodePath(node)}
                               directory={node.kind === "directory"}
                               disabled={
-                                busy ||
+                                operationBusy ||
                                 checkout === null ||
                                 (node.kind === "group" && node.fileCount === 0)
                               }
