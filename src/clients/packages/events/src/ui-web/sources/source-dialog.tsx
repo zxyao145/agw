@@ -57,7 +57,7 @@ export function SourceDialog(props: SourceDialogProps) {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent size="2xl" className="max-h-[90vh] overflow-hidden">
+      <DialogContent size="2xl" className="max-h-[90vh] gap-3 overflow-hidden p-4">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>Configure how Agw receives events.</DialogDescription>

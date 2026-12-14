@@ -104,7 +104,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   });
   const isChatRoute = pathname === "/chat";
   const activeMenu = getActiveNavLabel(pathname, menus);
-  const isFullHeightRoute = isChatRoute || activeMenu?.url === APP_ROUTES.notifications.href;
+  const isFullHeightRoute =
+    isChatRoute ||
+    activeMenu?.url === APP_ROUTES.notifications.href ||
+    activeMenu?.url === APP_ROUTES.events.href;
   const [sidebarOpen, setSidebarOpen] = React.useState(pathname !== "/chat");
 
   React.useEffect(() => {
