@@ -13,6 +13,8 @@ export const PERMISSION_DESCRIPTIONS: Record<ExtensionPermission, string> = {
   "fs.cloud.write": "Write, delete or move files in your Projects on the current Server.",
   execution:
     "Run your Agents and Agentflows, and answer tool approvals and input requests for you.",
+  models:
+    "List your configured models and send text to a selected model through the current Server.",
   a2a: "Call the A2A endpoints of the current Server.",
   "chat.composer": "Insert text into the chat composer.",
   "chat.observe":

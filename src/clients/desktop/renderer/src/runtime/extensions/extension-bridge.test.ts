@@ -452,6 +452,17 @@ test("Uint8Array contents are transferred in both directions", async () => {
   assert.equal(outgoing.byteLength, 0);
 });
 
+test("Models_ExecutionAndRepositoryPermissions_RejectUnapprovedModelCalls", async () => {
+  const { api, server } = await createHarness(["execution", "project.repositories"]);
+  const requestCount = server.requests.length;
+  await assert.rejects(api.models.list(), { code: "ERR_PERMISSION_DENIED" });
+  await assert.rejects(
+    api.models.generateText({ modelProviderId: PROJECT, userPrompt: "Bonjour" }),
+    { code: "ERR_PERMISSION_DENIED" },
+  );
+  assert.equal(server.requests.length, requestCount);
+});
+
 test("repository operations require their approved permission before reaching the Server", async () => {
   const { api } = await createHarness(["context.project", "fs.cloud.write"]);
   const input = { projectId: PROJECT, repository: "alpha" };
@@ -480,6 +491,22 @@ test("repository operations require their approved permission before reaching th
     () => api.repositories.restoreDefaultBranch(input),
     () => api.repositories.tree({ ...input, ref: "main" }),
     () => api.repositories.changes({ ...input, branch: "main" }),
+    () => api.repositories.commitChanges({ ...input, branch: "main", message: "Update files" }),
+    () =>
+      api.repositories.commitChangesWithOptions({
+        ...input,
+        branch: "main",
+        message: "",
+        amend: true,
+        noVerify: true,
+      }),
+    () => api.repositories.listCommitMessageModels(),
+    () =>
+      api.repositories.generateCommitMessage({
+        ...input,
+        branch: "main",
+        modelProviderId: PROJECT,
+      }),
     () => api.repositories.blob({ ...input, ref: commit, path: "README.md" }),
     () => api.repositories.branches(input),
     () => api.repositories.log({ ...input, ref: "main", limit: 10 }),

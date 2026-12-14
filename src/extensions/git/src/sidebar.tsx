@@ -10,7 +10,9 @@ import type {
   WorkspaceFeature,
   WorkspaceRepository,
 } from "@agw/extension-sdk";
+import { Textarea } from "@agw/extension-sdk/ui";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Cloud,
@@ -25,6 +27,8 @@ import {
   Minus,
   MoreHorizontal,
   Plus,
+  RotateCcw,
+  Sparkles,
 } from "lucide-react";
 import {
   useCallback,
@@ -35,6 +39,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
+import { readCommitMessageSettings } from "./commit-message-settings";
 import { repositoryFileTabOptions } from "./file-tab-options";
 import { confirmDeleteFeature } from "./dialogs";
 import { copyText } from "./git/copy";
@@ -44,13 +49,7 @@ import {
   changesTreeRows,
   type ChangeGroupScope,
 } from "./git/changes-tree";
-import {
-  CHANGE_STATUS_LETTERS,
-  changeKey,
-  ChangesModeButtons,
-  ChangesTree,
-  type ChangesMode,
-} from "./ui/changes-tree";
+import { CHANGE_STATUS_LETTERS, ChangesTree } from "./ui/changes-tree";
 import { errorMessage, startView, type OpenRequest } from "./view";
 import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
 import { fetchRepositoryRefs, remoteBranchName, REPOSITORY_POLL_MS } from "./repository-refs";
@@ -365,35 +364,34 @@ function RepositorySidebar({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [checkout, setCheckout] = useState<string | null>(null);
   const [changes, setChanges] = useState<RepositoryChange[]>([]);
-  const [changesMode, setChangesMode] = useState<ChangesMode>("tree");
+  const [commitMessage, setCommitMessage] = useState("");
+  const commitMessageInput = useRef<HTMLTextAreaElement>(null);
+  const [generatingMessage, setGeneratingMessage] = useState(false);
   const [collapsedChanges, setCollapsedChanges] = useState<ReadonlySet<string>>(new Set());
-  const changeGroups = useMemo(
+  const hasStagedChanges = changes.some((change) => change.stagedStatus);
+  const commitUnavailable = busy || checkout === null;
+  const canCommit = !commitUnavailable && hasStagedChanges && !!commitMessage.trim();
+  const changesTree = useMemo(
     () =>
       (
         [
           ["staged", "Staged", "stagedStatus"],
           ["unstaged", "Unstaged", "unstagedStatus"],
         ] as const
-      ).map(([id, label, scope]) => ({
-        id,
-        label,
-        files: changes.flatMap((change) => {
+      ).map(([id, label, scope]) => {
+        const files = changes.flatMap((change) => {
           const status = change[scope];
           return status ? [{ ...change, status }] : [];
-        }),
-      })),
+        });
+        return {
+          kind: "group" as const,
+          path: id,
+          name: label,
+          fileCount: files.length,
+          children: buildChangesTree(files),
+        };
+      }),
     [changes],
-  );
-  const changesTree = useMemo(
-    () =>
-      changeGroups.map(({ id, label, files }) => ({
-        kind: "group" as const,
-        path: id,
-        name: label,
-        fileCount: files.length,
-        children: buildChangesTree(files),
-      })),
-    [changeGroups],
   );
   const [selectedPath, setSelectedPath] = useState("");
   const [selectedDiffScope, setSelectedDiffScope] = useState<ChangeGroupScope | null>(null);
@@ -552,7 +550,7 @@ function RepositorySidebar({
     [expanded, loadBranches, loadChanges, loadDirectory, loadState],
   );
 
-  function refreshFromMenu() {
+  function refreshFromToolbar() {
     let reported = false;
     void refresh((caught) => {
       if (reported) return;
@@ -575,6 +573,7 @@ function RepositorySidebar({
     setExpanded(new Set());
     setCheckout(null);
     setChanges([]);
+    setCommitMessage("");
     setCollapsedChanges(new Set());
     setTreeError("");
     setChangesError("");
@@ -597,11 +596,12 @@ function RepositorySidebar({
   }, [changesTree]);
 
   useEffect(() => {
+    if (generatingMessage) return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
     }, REPOSITORY_POLL_MS);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [generatingMessage, refresh]);
 
   function select(repository: string, branch: string) {
     const value = { repository, branch };
@@ -646,6 +646,85 @@ function RepositorySidebar({
       if (gen === generation.current) notifyOperationError(caught);
     } finally {
       if (active.current) setBusy(false);
+    }
+  }
+
+  async function commitChanges({ amend = false, noVerify = false } = {}) {
+    if (!repo || commitUnavailable) return;
+    if (!amend && !hasStagedChanges) {
+      api.ui.notify({ type: "info", message: "Stage changes before committing." });
+      return;
+    }
+    const message = commitMessage.trim();
+    if (!amend && !message) {
+      api.ui.notify({ type: "info", message: "Enter a commit message." });
+      return;
+    }
+    const gen = generation.current;
+    setBusy(true);
+    try {
+      const input = {
+        projectId: project.id,
+        repository: repo.name,
+        branch,
+        message,
+      };
+      if (amend || noVerify)
+        await api.repositories.commitChangesWithOptions({ ...input, amend, noVerify });
+      else await api.repositories.commitChanges(input);
+      if (!active.current) return;
+      if (gen === generation.current) {
+        const requests = changesRequests.current;
+        requests.handled = requests.issued;
+        setCommitMessage((draft) => (draft === commitMessage ? "" : draft));
+        await loadChanges(notifyOperationError);
+      }
+      api.ui.notify({ type: "success", message: amend ? "Commit amended." : "Changes committed." });
+      broadcastRefsChanged(api, project.id, repo.name);
+    } catch (caught) {
+      notifyOperationError(caught);
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  }
+
+  async function generateCommitMessage(trigger: HTMLButtonElement) {
+    if (!repo || checkout === null || !hasStagedChanges || busy) return;
+    const gen = generation.current;
+    const isCurrent = () => active.current && gen === generation.current;
+    setBusy(true);
+    setGeneratingMessage(true);
+    try {
+      const { modelProviderId, instructions } = await readCommitMessageSettings(api, serverId);
+      if (!isCurrent() || !trigger.isConnected) return;
+      if (!modelProviderId) {
+        api.ui.notify({
+          type: "info",
+          message: "Choose a commit message model in Git settings.",
+        });
+        return;
+      }
+      const message = await api.repositories.generateCommitMessage({
+        projectId: project.id,
+        repository: repo.name,
+        branch,
+        modelProviderId,
+        instructions,
+      });
+      if (isCurrent()) {
+        setCommitMessage((draft) => (draft === commitMessage ? message : draft));
+        const { activeElement } = document;
+        if (trigger.isConnected && (activeElement === trigger || activeElement === document.body)) {
+          commitMessageInput.current?.focus();
+        }
+      }
+    } catch (caught) {
+      if (isCurrent()) notifyOperationError(caught);
+    } finally {
+      if (active.current) {
+        setGeneratingMessage(false);
+        setBusy(false);
+      }
     }
   }
 
@@ -1140,6 +1219,9 @@ function RepositorySidebar({
               {busy ? <Spinner label="Fetching" /> : <CloudDownload size={15} />}
             </IconButton>
           )}
+          <IconButton aria-label="Refresh" tooltip="Refresh" onClick={refreshFromToolbar}>
+            <RotateCcw size={15} />
+          </IconButton>
           <WorkspaceMenuButton
             api={api}
             aria-label="New"
@@ -1195,8 +1277,6 @@ function RepositorySidebar({
                     .openMainView("repositories", { section: "proxy" })
                     .catch(notifyOperationError),
               },
-              null,
-              { id: "refresh", label: "Refresh", icon: "RotateCcw", run: refreshFromMenu },
             ]}
           >
             <MoreHorizontal size={15} />
@@ -1336,7 +1416,93 @@ function RepositorySidebar({
               </div>
               {tab === "changes" ? (
                 <>
-                  <ChangesModeButtons mode={changesMode} onChange={setChangesMode} />
+                  <form
+                    className="sidebar-commit-form"
+                    aria-label="Commit changes"
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "Enter" ||
+                        !(event.metaKey || event.ctrlKey) ||
+                        event.nativeEvent.isComposing
+                      )
+                        return;
+                      event.preventDefault();
+                      if (!event.repeat) void commitChanges();
+                    }}
+                  >
+                    <div className="sidebar-commit-message">
+                      <Textarea
+                        ref={commitMessageInput}
+                        aria-label="Commit message"
+                        aria-keyshortcuts="Meta+Enter Control+Enter"
+                        placeholder={`Message (${navigator.platform.startsWith("Mac") ? "⌘Enter" : "Ctrl+Enter"} to commit)`}
+                        rows={1}
+                        value={commitMessage}
+                        onChange={(event) => setCommitMessage(event.target.value)}
+                        disabled={checkout === null}
+                      />
+                      <IconButton
+                        variant="ghost"
+                        aria-label="Generate commit message"
+                        aria-busy={generatingMessage}
+                        tooltip="Generate commit message from staged changes"
+                        disabled={busy || checkout === null || !hasStagedChanges}
+                        onClick={(event) => void generateCommitMessage(event.currentTarget)}
+                      >
+                        {generatingMessage ? (
+                          <Spinner label="Generating commit message" />
+                        ) : (
+                          <Sparkles size={14} />
+                        )}
+                      </IconButton>
+                    </div>
+                    <div className="sidebar-commit-actions">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        disabled={!canCommit}
+                        onClick={() => void commitChanges()}
+                      >
+                        <Check size={14} aria-hidden="true" />
+                        Commit
+                      </Button>
+                      <WorkspaceMenuButton
+                        key={JSON.stringify([repo.name, branch])}
+                        api={api}
+                        aria-label="Commit options"
+                        tooltip="Commit options"
+                        variant="primary"
+                        size="md"
+                        disabled={commitUnavailable}
+                        entries={[
+                          {
+                            id: "commit",
+                            label: "Commit",
+                            disabled: !canCommit,
+                            run: () => void commitChanges(),
+                          },
+                          {
+                            id: "amend",
+                            label: "Commit (Amend)",
+                            run: () => void commitChanges({ amend: true }),
+                          },
+                          {
+                            id: "no-verify",
+                            label: "Commit (No Verify)",
+                            disabled: !canCommit,
+                            run: () => void commitChanges({ noVerify: true }),
+                          },
+                          {
+                            id: "amend-no-verify",
+                            label: "Commit (Amend, No Verify)",
+                            run: () => void commitChanges({ amend: true, noVerify: true }),
+                          },
+                        ]}
+                      >
+                        <ChevronDown size={14} aria-hidden="true" />
+                      </WorkspaceMenuButton>
+                    </div>
+                  </form>
                   {changesError ? (
                     <InlineAlert tone="error" className="inset">
                       {changesError}
@@ -1344,57 +1510,32 @@ function RepositorySidebar({
                   ) : (
                     <>
                       {changes.length === 0 && <p className="hint">No uncommitted changes.</p>}
-                      {changesMode === "tree" ? (
-                        <ChangesTree
-                          key={JSON.stringify([repo.name, branch])}
-                          nodes={changesTree}
-                          collapsed={collapsedChanges}
-                          label="Uncommitted changes"
-                          selectedPath={selectedPath}
-                          selectedGroup={selectedDiffScope}
-                          renderAction={({ node, group }) =>
-                            group && (
-                              <ChangeIndexButton
-                                staged={group === "unstaged"}
-                                path={node.kind === "group" ? undefined : changesNodePath(node)}
-                                directory={node.kind === "directory"}
-                                disabled={
-                                  busy ||
-                                  checkout === null ||
-                                  (node.kind === "group" && node.fileCount === 0)
-                                }
-                                onChange={setChangesStaged}
-                              />
-                            )
-                          }
-                          onCollapsedChange={setCollapsedChanges}
-                          onOpen={(change, row) => void openFile(change.path, false, row.group)}
-                          onPin={(change, row) => void openFile(change.path, true, row.group)}
-                        />
-                      ) : (
-                        <div className="sidebar-changes">
-                          {changeGroups.map(({ id, label, files }) => (
-                            <SidebarChangesGroup
-                              key={id}
-                              label={label}
-                              files={files}
-                              staged={id === "unstaged"}
-                              disabled={busy || checkout === null}
-                              open={!collapsedChanges.has(id)}
-                              selectedPath={selectedDiffScope === id ? selectedPath : ""}
-                              onToggle={() =>
-                                setCollapsedChanges((previous) => {
-                                  const next = new Set(previous);
-                                  if (!next.delete(id)) next.add(id);
-                                  return next;
-                                })
+                      <ChangesTree
+                        key={JSON.stringify([repo.name, branch])}
+                        nodes={changesTree}
+                        collapsed={collapsedChanges}
+                        label="Uncommitted changes"
+                        selectedPath={selectedPath}
+                        selectedGroup={selectedDiffScope}
+                        renderAction={({ node, group }) =>
+                          group && (
+                            <ChangeIndexButton
+                              staged={group === "unstaged"}
+                              path={node.kind === "group" ? undefined : changesNodePath(node)}
+                              directory={node.kind === "directory"}
+                              disabled={
+                                busy ||
+                                checkout === null ||
+                                (node.kind === "group" && node.fileCount === 0)
                               }
-                              onOpen={(path, pinned) => void openFile(path, pinned, id)}
                               onChange={setChangesStaged}
                             />
-                          ))}
-                        </div>
-                      )}
+                          )
+                        }
+                        onCollapsedChange={setCollapsedChanges}
+                        onOpen={(change, row) => void openFile(change.path, false, row.group)}
+                        onPin={(change, row) => void openFile(change.path, true, row.group)}
+                      />
                     </>
                   )}
                 </>
@@ -1445,87 +1586,6 @@ function toggleCollapsed(previous: ReadonlySet<string>, key: string): ReadonlySe
   const next = new Set(previous);
   if (!next.delete(key)) next.add(key);
   return next;
-}
-
-function SidebarChangesGroup({
-  label,
-  files,
-  staged,
-  disabled,
-  open,
-  selectedPath,
-  onToggle,
-  onOpen,
-  onChange,
-}: {
-  label: string;
-  files: readonly RepositoryChange[];
-  staged: boolean;
-  disabled: boolean;
-  open: boolean;
-  selectedPath: string;
-  onToggle(): void;
-  onOpen(path: string, pinned: boolean): void;
-  onChange(staged: boolean, path?: string, directory?: boolean): void;
-}) {
-  return (
-    <section className="sidebar-change-group" aria-label={label}>
-      <div className="sidebar-change-line">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="tree-item sidebar-change-heading"
-          aria-expanded={open}
-          onClick={onToggle}
-        >
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          {label}
-          <span className="sidebar-change-count">
-            {files.length} {files.length === 1 ? "file" : "files"}
-          </span>
-        </Button>
-        <ChangeIndexButton
-          staged={staged}
-          disabled={disabled || files.length === 0}
-          onChange={onChange}
-        />
-      </div>
-      {open && files.length > 0 && (
-        <ul className="changes" aria-label={label}>
-          {files.map((change) => (
-            <li
-              key={changeKey(change)}
-              className="sidebar-change-line file-diff-row"
-              data-deleted={change.status === "deleted" || undefined}
-            >
-              <Button
-                variant="ghost"
-                size="sm"
-                className="tree-item"
-                aria-current={selectedPath === change.path ? "true" : undefined}
-                title={change.status === "deleted" ? `${change.path} (deleted)` : change.path}
-                onClick={() => onOpen(change.path, false)}
-                onDoubleClick={() => onOpen(change.path, true)}
-              >
-                <File size={16} aria-hidden="true" />
-                <span className="name">{change.path.split("/").at(-1)}</span>
-                <span className="dir">{change.path.split("/").slice(0, -1).join("/")}</span>
-                <span className={`status ${change.status}`}>
-                  {CHANGE_STATUS_LETTERS[change.status]}
-                </span>
-              </Button>
-              <ChangeIndexButton
-                staged={staged}
-                path={change.path}
-                disabled={disabled}
-                onChange={onChange}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
 }
 
 function ChangeIndexButton({

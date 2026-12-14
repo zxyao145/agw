@@ -7,4 +7,5 @@ export {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Textarea,
 } from "@agw/components";

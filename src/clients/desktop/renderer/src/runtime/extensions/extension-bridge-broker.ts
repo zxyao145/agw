@@ -36,6 +36,8 @@ import {
   type FileHeaderMenuEntry,
   fromExtensionErrorData,
   type HostContext,
+  type ModelProviderOption,
+  type ModelTextGenerationRequest,
   type OpenFileOptions,
   type PreviewImageType,
   type OpenMainViewOptions,
@@ -240,6 +242,7 @@ const SERVER_BOUND_PERMISSIONS: ReadonlySet<ExtensionPermission> = new Set([
   "context.project",
   "context.agent",
   "execution",
+  "models",
   "a2a",
   "chat.composer",
   "chat.observe",
@@ -997,6 +1000,15 @@ export class ExtensionBridgeBroker {
 
   private createHandlers(): Record<string, RequestHandler> {
     const { bridge, context, layout, cloud, execution, a2a } = this.options;
+    const listModels = (connection: FrameConnection, signal: AbortSignal) =>
+      this.tracked(connection, signal, (requestSignal) =>
+        context.request(async (contextSignal) => {
+          const models = (await apiGet("/api/model-providers", {
+            signal: contextSignal,
+          })) as unknown as ModelProviderOption[];
+          return models.map(({ id, modelName, providerName }) => ({ id, modelName, providerName }));
+        }, requestSignal),
+      );
     // bridge 按需取得：只有已连接的 frame 才会调用，普通浏览器中没有 frame。
     // The bridge is resolved on use: only connected frames call it, and a browser has none.
     const local = <T>(
@@ -1076,6 +1088,9 @@ export class ExtensionBridgeBroker {
             "remove-worktree",
             "checkout",
             "set-changes-staged",
+            "commit-changes",
+            "commit-changes-with-options",
+            "generate-commit-message",
             "switch",
             "restore",
             "fetch",
@@ -1133,6 +1148,38 @@ export class ExtensionBridgeBroker {
           }) satisfies RequestHandler,
         ]),
       ),
+
+      "models.list": (connection, _params, signal) => {
+        this.requirePermission(connection, "models");
+        return listModels(connection, signal);
+      },
+      "models.generateText": (connection, params: ModelTextGenerationRequest, signal) => {
+        this.requirePermission(connection, "models");
+        return this.tracked(connection, signal, (requestSignal) =>
+          context.request(async (contextSignal) => {
+            const response = await apiPost("/api/model-providers/responses", {
+              body: {
+                modelProviderId: params.modelProviderId,
+                input: params.userPrompt,
+                instructions: params.instructions,
+              },
+              signal: contextSignal,
+            });
+            const text = response?.output
+              .flatMap((item) => (item.type === "message" ? item.content : []))
+              .filter((part) => part.type === "output_text")
+              .map((part) => part.text)
+              .join("");
+            if (!text?.trim())
+              throw createExtensionError("ERR_SERVER", "The model returned no text.");
+            return text;
+          }, requestSignal),
+        );
+      },
+      "repositories.list-commit-message-models": (connection, _params, signal) => {
+        this.requirePermission(connection, "project.repositories");
+        return listModels(connection, signal);
+      },
 
       "context.listProjects": (connection, _params, signal) => {
         this.requirePermission(connection, "context.project");

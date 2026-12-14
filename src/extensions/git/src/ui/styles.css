@@ -1205,6 +1205,52 @@ nav {
   justify-self: start;
 }
 
+.git-extension-settings {
+  max-width: none;
+  height: 100dvh;
+  padding: 16px 20px;
+}
+
+.git-extension-settings form {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.git-extension-settings label {
+  font-weight: 500;
+}
+
+.git-extension-settings .ui-select-trigger > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-instructions-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 8px;
+}
+
+.git-extension-settings textarea {
+  min-height: 8lh;
+  flex: 1;
+  padding: 12px;
+  resize: none;
+  field-sizing: fixed;
+  line-height: 1.5;
+}
+
+.git-extension-settings .actions {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
 main.sidebar {
   display: flex;
   width: 100%;
@@ -1401,37 +1447,79 @@ main.sidebar {
   margin: 6px 8px;
 }
 
-.sidebar-changes {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-}
-
-.sidebar-change-group .changes {
-  padding: 0;
-}
-
-.sidebar-change-line {
-  display: flex;
+.sidebar-commit-form {
+  display: grid;
   min-width: 0;
-  align-items: center;
-  padding-inline-end: 6px;
+  flex: none;
+  gap: 6px;
+  margin: 6px 12px 4px;
 }
 
-.sidebar-change-line > .tree-item {
+.sidebar-commit-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.sidebar-commit-actions > .ui-button:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.sidebar-commit-actions > .ui-icon-button {
+  width: 32px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start-color: color-mix(in srgb, var(--background) 30%, var(--primary));
+}
+
+.sidebar-commit-actions > .ui-button:focus-visible {
+  z-index: 1;
+}
+
+.sidebar-commit-message {
+  display: flex;
+  align-items: flex-start;
+  padding-inline-end: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+}
+
+.sidebar-commit-message:focus-within {
+  border-color: var(--ring);
+}
+
+.sidebar-commit-message > textarea {
+  min-width: 0;
+  min-height: 30px;
+  max-height: calc(10lh + 8px);
   flex: 1;
-  padding-inline-end: 5px;
+  border: 0;
+  padding: 4px 8px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  field-sizing: content;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
 }
 
-.sidebar-change-heading,
+.sidebar-commit-message > textarea:focus-visible {
+  outline: none;
+}
+
+.sidebar-commit-message > .ui-icon-button {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+
 .changes-tree-group {
   font-weight: 600;
-}
-
-.sidebar-change-count {
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
 }
 
 .changes-tree {
@@ -1460,7 +1548,6 @@ main.sidebar {
   outline-offset: -2px;
 }
 
-.sidebar-change-line > .ui-icon-button,
 .changes-tree-row > .ui-icon-button {
   width: 24px;
   height: 24px;
@@ -1479,12 +1566,11 @@ main.sidebar {
   margin-inline-start: 0;
 }
 
-.sidebar-change-line.file-diff-row:not(:hover):not(:focus-within) > .ui-icon-button,
 .changes-tree-row:not(.changes-tree-group):not(:hover):not(:focus-within) > .ui-icon-button {
   opacity: 0;
 }
 
-.file-diff-row .changes-tree-folder-icon {
+.changes-tree-row > .changes-tree-folder-icon {
   color: var(--color-blue-500);
 }
 

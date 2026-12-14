@@ -59,6 +59,7 @@ COPY src/sdks/pi-agent-sdk-csharp/src/PiAgentSdk.MAF/PiAgentSdk.MAF.csproj ./src
 RUN dotnet restore src/server/Agw.Standalone.Host/Agw.Standalone.Host.csproj
 COPY src/server ./src/server
 COPY src/sdks ./src/sdks
+COPY src/extensions/git/src/default-commit-instructions.txt ./src/extensions/git/src/
 RUN dotnet publish src/server/Agw.Standalone.Host/Agw.Standalone.Host.csproj -c Release \
     -o /out/standalone --no-restore --self-contained false -p:Version="$APP_VERSION" && \
     dotnet publish src/server/Agw.ControlPlane.Host/Agw.ControlPlane.Host.csproj -c Release \

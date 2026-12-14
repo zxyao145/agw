@@ -86,6 +86,45 @@ public sealed record SetChangesStagedRequest
     public bool? Directory { get; init; }
 }
 
+public sealed record CommitChangesRequest : IValidatableObject
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Branch { get; init; }
+
+    [Required(AllowEmptyStrings = true)]
+    public required string Message { get; init; }
+
+    public bool? Amend { get; init; }
+
+    public bool? NoVerify { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (Amend != true && string.IsNullOrWhiteSpace(Message))
+            yield return new ValidationResult("Enter a valid commit message.", [nameof(Message)]);
+    }
+}
+
+public sealed record GenerateCommitMessageRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Branch { get; init; }
+
+    public required Guid ModelProviderId { get; init; }
+
+    public string? Instructions { get; init; }
+}
+
 public sealed record CheckoutBranchRequest
 {
     public required Guid ProjectId { get; init; }

@@ -1,75 +1,74 @@
 import "./styles.css";
 
-import { Button, SearchableSelect } from "@agw/components";
+import { Button, Label, SearchableSelect, Textarea } from "@agw/components";
 import {
   defineView,
-  type ContextProject,
-  type ContextTarget,
   type Disposable,
   type ExtensionApi,
+  type ModelProviderOption,
 } from "@agw/extension-sdk";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { readPreferences, savePreferences, useServerProfileId } from "./preferences";
+import { DEFAULT_TRANSLATION_INSTRUCTIONS } from "./translate";
 
 function Settings({ api }: { api: ExtensionApi }) {
   const serverId = useServerProfileId(api);
-  const [options, setOptions] = useState<{
-    serverId: string;
-    projects: ContextProject[];
-    agents: ContextTarget[];
-  } | null>(null);
-  const [projectId, setProjectId] = useState("");
-  const [agentId, setAgentId] = useState("");
+  return <ModelSettings key={serverId} api={api} serverId={serverId} />;
+}
+
+function ModelSettings({ api, serverId }: { api: ExtensionApi; serverId: string }) {
+  const [models, setModels] = useState<ModelProviderOption[] | null>(null);
+  const [modelProviderId, setModelProviderId] = useState("");
+  const [instructions, setInstructions] = useState(DEFAULT_TRANSLATION_INSTRUCTIONS);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!serverId) return;
-    let active = true;
+    const controller = new AbortController();
     void Promise.all([
-      api.context.listProjects(),
-      api.context.listTargets(),
+      api.models.list({ signal: controller.signal }),
       readPreferences(api, serverId),
     ]).then(
-      ([projects, targets, saved]) => {
-        if (!active) return;
-        const agents = targets.filter((target) => target.type === "agent");
-        setOptions({ serverId, projects, agents });
-        setProjectId(
-          projects.find((project) => project.id === saved?.projectId)?.id ??
-            (projects.length === 1 ? projects[0].id : ""),
+      ([available, saved]) => {
+        if (controller.signal.aborted) return;
+        setModels(available);
+        setModelProviderId(
+          available.find((model) => model.id === saved?.modelProviderId)?.id ?? "",
         );
-        setAgentId(agents.find((agent) => agent.id === saved?.agentId)?.id ?? "");
-        setStatus("");
+        setInstructions(saved?.instructions.trim() || DEFAULT_TRANSLATION_INSTRUCTIONS);
         setError("");
       },
       (failure: unknown) => {
-        if (active) setError(failure instanceof Error ? failure.message : String(failure));
+        if (!controller.signal.aborted)
+          setError(failure instanceof Error ? failure.message : String(failure));
       },
     );
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [api, serverId]);
 
-  const current = options?.serverId === serverId ? options : null;
+  const selectedModel = models?.find((model) => model.id === modelProviderId);
+  const disabled = saving || models === null;
 
   async function save() {
-    const agent = current?.agents.find((item) => item.id === agentId);
-    if (!projectId || !agent || saving || api.context.get().server.id !== serverId) return;
+    if (!selectedModel || disabled || api.context.get().server.id !== serverId) return;
+    const prompt = instructions.trim() || DEFAULT_TRANSLATION_INSTRUCTIONS;
     setSaving(true);
     setError("");
     setStatus("");
     try {
       await savePreferences(api, serverId, {
-        projectId,
-        agentId,
-        agentName: agent.displayName ?? agent.name,
+        modelProviderId,
+        modelName: selectedModel.modelName,
+        instructions: prompt,
       });
-      if (api.context.get().server.id === serverId) setStatus("已保存");
+      if (api.context.get().server.id === serverId) {
+        setInstructions(prompt);
+        setStatus("已保存");
+      }
     } catch (failure) {
       if (api.context.get().server.id === serverId)
         setError(failure instanceof Error ? failure.message : String(failure));
@@ -79,64 +78,63 @@ function Settings({ api }: { api: ExtensionApi }) {
   }
 
   return (
-    <main className="grid max-w-md gap-4 p-4 text-foreground">
-      <h1 className="text-base font-semibold">悬浮翻译</h1>
-      <div className="grid gap-3">
-        <SearchableSelect
-          id="translator-project"
-          label="执行项目"
-          options={
-            current?.projects.map((project) => ({ value: project.id, title: project.name })) ?? []
-          }
-          placeholder="选择项目"
-          searchPlaceholder="搜索项目"
-          size="sm"
-          clearable={false}
-          keepBelow
-          value={projectId}
-          onValueChange={(id) => {
-            if (!id) return;
-            setProjectId(id);
-            setStatus("");
-          }}
-          disabled={saving || !current?.projects.length}
-        />
-        <SearchableSelect
-          id="translator-agent"
-          label="翻译 Agent"
-          options={
-            current?.agents.map((agent) => ({
-              value: agent.id,
-              title: agent.displayName ?? agent.name,
-              keywords: [agent.name],
-            })) ?? []
-          }
-          placeholder="选择 Agent"
-          searchPlaceholder="搜索 Agent"
-          size="sm"
-          clearable={false}
-          keepBelow
-          value={agentId}
-          onValueChange={(id) => {
-            if (!id) return;
-            setAgentId(id);
-            setStatus("");
-          }}
-          disabled={saving || !current?.agents.length}
-        />
+    <main className="p-4 text-foreground">
+      <div className="grid gap-4">
+        <div className="max-w-lg">
+          <SearchableSelect
+            id="translator-model"
+            label="翻译模型"
+            options={
+              models?.map(({ id, modelName, providerName }) => ({
+                value: id,
+                title: `${modelName} · ${providerName}`,
+              })) ?? []
+            }
+            placeholder="选择模型"
+            searchPlaceholder="搜索模型"
+            size="sm"
+            clearable={false}
+            keepBelow
+            value={modelProviderId}
+            onValueChange={(id) => {
+              if (!id) return;
+              setModelProviderId(id);
+              setStatus("");
+            }}
+            disabled={disabled || !models?.length}
+          />
+          {models?.length === 0 && (
+            <p className="mt-2 text-sm text-muted-foreground">请先在当前 Server 中配置模型。</p>
+          )}
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="translator-instructions">翻译指令</Label>
+          <Textarea
+            id="translator-instructions"
+            className="field-sizing-fixed resize-y"
+            rows={8}
+            aria-describedby="translator-instructions-hint"
+            value={instructions}
+            disabled={disabled}
+            onChange={(event) => {
+              setInstructions(event.currentTarget.value);
+              setStatus("");
+            }}
+          />
+          <p id="translator-instructions-hint" className="text-sm text-muted-foreground">
+            留空时使用默认翻译指令。
+          </p>
+        </div>
         {error && (
           <p className="text-sm text-destructive" role="alert">
             {error}
           </p>
         )}
-        {current && (!current.projects.length || !current.agents.length) && (
-          <p className="text-sm text-muted-foreground">请在当前 Server 中添加项目和 Agent。</p>
-        )}
         <div className="flex items-center gap-2">
           <Button
             type="button"
             size="sm"
-            disabled={saving || !current || !projectId || !agentId}
+            disabled={disabled || !selectedModel}
             onClick={() => void save()}
           >
             保存配置

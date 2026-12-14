@@ -11,25 +11,22 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { WorkspaceActionMenu } from "../../../desktop/renderer/src/runtime/components/workspace/workspace-action-menu";
-import { CloneDialog, FeatureDialog } from "../../../../extensions/bare-repository/src/dialogs";
+import { CloneDialog, FeatureDialog } from "../../../../extensions/git/src/dialogs";
 import {
   CherryPickDialog,
   MergeDialog,
   NewBranchDialog,
   UpdateRemoteDialog,
-} from "../../../../extensions/bare-repository/src/operation-dialogs";
-import { ProjectWorkspace } from "../../../../extensions/bare-repository/src/project-workspace";
-import { writeProxyUrl } from "../../../../extensions/bare-repository/src/proxy-settings";
-import {
-  openCompare,
-  openHistory,
-} from "../../../../extensions/bare-repository/src/repository-views";
+} from "../../../../extensions/git/src/operation-dialogs";
+import { ProjectWorkspace } from "../../../../extensions/git/src/project-workspace";
+import { writeProxyUrl } from "../../../../extensions/git/src/proxy-settings";
+import { openCompare, openHistory } from "../../../../extensions/git/src/repository-views";
 import {
   GitDialogContent,
   type GitDialogRequest,
   type GitDialogResult,
-} from "../../../../extensions/bare-repository/src/workspace-dialog";
-import "../../../../extensions/bare-repository/src/ui/styles.css";
+} from "../../../../extensions/git/src/workspace-dialog";
+import "../../../../extensions/git/src/ui/styles.css";
 import "./workspace-menu.css";
 
 const search = new URLSearchParams(location.search);
@@ -61,7 +58,12 @@ declare global {
 
 function repositoryWelcome(): ExtensionWelcome {
   return {
-    frame: { frameId: "component-test", kind: "mainView", viewId: "repositories", params: {} },
+    frame: {
+      frameId: "component-test",
+      kind: view === "settings" ? "settings" : "mainView",
+      viewId: "repositories",
+      params: {},
+    },
     manifest: {
       manifestVersion: 1,
       id: "bare-repository",
@@ -77,7 +79,9 @@ function repositoryWelcome(): ExtensionWelcome {
         storageUri: search.get("storageUri")!,
       },
       server: { id: "local", name: "Local", kind: "local" },
-      project: { id: projectId, name: "Project A", description: null, directories: [] },
+      ...(view !== "settings" && {
+        project: { id: projectId, name: "Project A", description: null, directories: [] },
+      }),
       workspace: { sidebarVisible: true, activeSidebarViewId: "", activeMainViewId: "" },
     },
     theme: { id: "default", title: "Default", kind: "light", tokens: {} },
@@ -190,10 +194,10 @@ async function startRepositoryView() {
     endpoint.emit("welcome", repositoryWelcome());
   };
   window.addEventListener("message", transferPort);
-  if (view === "history") await import("../../../../extensions/bare-repository/src/history-view");
-  else if (view === "compare")
-    await import("../../../../extensions/bare-repository/src/compare-view");
-  else await import("../../../../extensions/bare-repository/src/sidebar");
+  if (view === "history") await import("../../../../extensions/git/src/history-view");
+  else if (view === "compare") await import("../../../../extensions/git/src/compare-view");
+  else if (view === "settings") await import("../../../../extensions/git/src/settings");
+  else await import("../../../../extensions/git/src/sidebar");
   const api = await connect();
   if (view === "history") await openHistory(api, { repository, ref: "A" });
   if (view === "compare") await openCompare(api, { repository, left: "A", right: "B" });
@@ -291,7 +295,7 @@ function App() {
   );
 }
 
-if (view === "history" || view === "compare" || view.startsWith("sidebar"))
+if (view === "history" || view === "compare" || view === "settings" || view.startsWith("sidebar"))
   void startRepositoryView();
 else
   createRoot(document.getElementById("root")!).render(

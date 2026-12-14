@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agw.Agents.Definitions.Controllers;
 using Agw.Host.OpenApi;
 using Agw.Notifications.Api.Dtos;
+using Agw.Providers.Controllers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -109,6 +110,41 @@ public sealed class OpenApiSchemaTransformerTests : IClassFixture<OpenApiDocumen
             ["description", "displayName", "enableSummary", "modelProviderId", "name", "systemPrompt"],
             required
         );
+    }
+
+    [Fact]
+    public void CreateResponse_RequestSchema_RequiresModelAndTextOrMessages()
+    {
+        var endpoint = _fixture.Document.GetProperty("paths").GetProperty("/api/model-providers/responses");
+        Assert.True(endpoint.TryGetProperty("post", out _));
+
+        var request = _fixture.Schemas.GetProperty("ModelResponseRequest");
+        var required = request.GetProperty("required").EnumerateArray().Select(item => item.GetString());
+        Assert.Equal(["input", "modelProviderId"], required.Order(StringComparer.Ordinal));
+        Assert.True(request.GetProperty("properties").TryGetProperty("instructions", out _));
+        var input = request.GetProperty("properties").GetProperty("input").GetProperty("oneOf");
+        Assert.Equal(["string", "array"], input.EnumerateArray().Select(item => item.GetProperty("type").GetString()));
+        var content = _fixture
+            .Schemas.GetProperty("ModelInputMessage")
+            .GetProperty("properties")
+            .GetProperty("content");
+        Assert.Equal(
+            ["string", "array"],
+            content.GetProperty("oneOf").EnumerateArray().Select(item => item.GetProperty("type").GetString())
+        );
+    }
+
+    [Theory]
+    [InlineData("ModelInputContent", "input_text", "input_image")]
+    [InlineData("ModelOutputItem", "message", "image_generation_call")]
+    public void CreateResponse_TypedItems_DeclareDiscriminators(string schemaName, string first, string second)
+    {
+        var schema = _fixture.Schemas.GetProperty(schemaName);
+        var discriminator = schema.GetProperty("discriminator");
+        Assert.Equal("type", discriminator.GetProperty("propertyName").GetString());
+        var mapping = discriminator.GetProperty("mapping");
+        Assert.True(mapping.TryGetProperty(first, out _));
+        Assert.True(mapping.TryGetProperty(second, out _));
     }
 
     [Fact]
@@ -227,13 +263,17 @@ public sealed class OpenApiDocumentFixture : IAsyncLifetime
         var cancellationToken = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddControllers().AddApplicationPart(typeof(AgentsController).Assembly);
+        builder
+            .Services.AddControllers()
+            .AddApplicationPart(typeof(AgentsController).Assembly)
+            .AddApplicationPart(typeof(ModelProvidersController).Assembly);
         builder.Services.AddEndpointsApiExplorer();
         builder.Services.AddOpenApi(options =>
         {
             options.AddSchemaTransformer<AgwOpenApiSchemaTransformer>();
             options.AddSchemaTransformer<A2ACredentialsSchemaTransformer>();
             options.AddSchemaTransformer<AgentReasoningEffortSchemaTransformer>();
+            options.AddDocumentTransformer<ModelResponseSchemaTransformer>();
         });
         await using var app = builder.Build();
         app.MapControllers();

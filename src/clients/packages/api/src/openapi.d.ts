@@ -6161,6 +6161,234 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/files/repositories/commit-changes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["CommitChangesRequest"];
+          "text/json": components["schemas"]["CommitChangesRequest"];
+          "application/*+json": components["schemas"]["CommitChangesRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/commit-changes-with-options": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["CommitChangesRequest"];
+          "text/json": components["schemas"]["CommitChangesRequest"];
+          "application/*+json": components["schemas"]["CommitChangesRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/repositories/generate-commit-message": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["GenerateCommitMessageRequest"];
+          "text/json": components["schemas"]["GenerateCommitMessageRequest"];
+          "application/*+json": components["schemas"]["GenerateCommitMessageRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfstring"];
+            "application/json": components["schemas"]["ApiResultOfstring"];
+            "text/json": components["schemas"]["ApiResultOfstring"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/files/repositories/blob": {
     parameters: {
       query?: never;
@@ -8226,6 +8454,49 @@ export interface paths {
         };
       };
     };
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/model-providers/responses": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["ModelResponseRequest"];
+          "text/json": components["schemas"]["ModelResponseRequest"];
+          "application/*+json": components["schemas"]["ModelResponseRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfModelResponse"];
+            "application/json": components["schemas"]["ApiResultOfModelResponse"];
+            "text/json": components["schemas"]["ApiResultOfModelResponse"];
+          };
+        };
+      };
+    };
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -10394,6 +10665,13 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfModelResponse: {
+      data?: null | components["schemas"]["ModelResponse"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfNotificationAnswerResult: {
       data?: null | components["schemas"]["NotificationAnswerResult"];
       /** Format: int32 */
@@ -10851,6 +11129,15 @@ export interface components {
       /** Format: int32 */
       hops: number;
       traceparent?: null | string;
+    };
+    CommitChangesRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      branch: string;
+      message: string;
+      amend?: null | boolean;
+      noVerify?: null | boolean;
     };
     ConnectionCreateRequest: {
       pluginId: string;
@@ -11570,6 +11857,15 @@ export interface components {
     };
     /** @enum {unknown} */
     FormFieldTypeResponse: "Text" | "Secret" | "Url";
+    GenerateCommitMessageRequest: {
+      /** Format: uuid */
+      projectId: string;
+      repository: string;
+      branch: string;
+      /** Format: uuid */
+      modelProviderId: string;
+      instructions?: null | string;
+    };
     /** Format: binary */
     IFormFile: string;
     JobCreateRequest: {
@@ -11784,6 +12080,51 @@ export interface components {
       /** Format: int32 */
       maxOutputTokens: number;
     };
+    ModelIncompleteDetails: {
+      reason: string;
+    };
+    ModelInputContent:
+      | components["schemas"]["ModelInputContentModelInputText"]
+      | components["schemas"]["ModelInputContentModelInputImage"];
+    ModelInputContentModelInputImage: {
+      /** @enum {string} */
+      type: "input_image";
+      image_url: string;
+    };
+    ModelInputContentModelInputText: {
+      /** @enum {string} */
+      type: "input_text";
+      text: string;
+    };
+    ModelInputMessage: {
+      type?: null | string;
+      role: string;
+      content: string | components["schemas"]["ModelInputContent"][];
+    };
+    ModelOutputContent: components["schemas"]["ModelOutputContentModelOutputText"];
+    ModelOutputContentModelOutputText: {
+      /** @enum {string} */
+      type: "output_text";
+      text: string;
+    };
+    ModelOutputItem:
+      | components["schemas"]["ModelOutputItemModelOutputMessage"]
+      | components["schemas"]["ModelOutputItemModelImageGenerationCall"];
+    ModelOutputItemModelImageGenerationCall: {
+      /** @enum {string} */
+      type: "image_generation_call";
+      result: components["schemas"]["ReadOnlyMemoryOfbyte"];
+      id: string;
+      status: string;
+    };
+    ModelOutputItemModelOutputMessage: {
+      /** @enum {string} */
+      type: "message";
+      content: components["schemas"]["ModelOutputContent"][];
+      role: null | string;
+      id: string;
+      status: string;
+    };
     ModelProviderCreateRequest: {
       /** Format: uuid */
       modelId: string;
@@ -11837,6 +12178,33 @@ export interface components {
       cacheWrite: number | string;
       /** Format: int32 */
       rpsLimit: number;
+    };
+    ModelResponse: {
+      id: string;
+      object: null | string;
+      /** Format: date-time */
+      created_at?: null | string;
+      model?: null | string;
+      status: string;
+      incomplete_details?: null | components["schemas"]["ModelIncompleteDetails"];
+      output: components["schemas"]["ModelOutputItem"][];
+      usage?: null | components["schemas"]["ModelResponseUsage"];
+    };
+    ModelResponseRequest: {
+      /** Format: uuid */
+      modelProviderId: string;
+      instructions?: null | string;
+      /** Format: int32 */
+      max_output_tokens?: null | number;
+      input: string | components["schemas"]["ModelInputMessage"][];
+    };
+    ModelResponseUsage: {
+      /** Format: int64 */
+      input_tokens: null | number | string;
+      /** Format: int64 */
+      output_tokens: null | number | string;
+      /** Format: int64 */
+      total_tokens: null | number | string;
     };
     ModelUpdateRequest: {
       name: string;
@@ -12542,6 +12910,7 @@ export interface components {
       version: null | number | string;
       items: components["schemas"]["QuickPromptItem"][];
     };
+    ReadOnlyMemoryOfbyte: string;
     RebaseBranchRequest: {
       /** Format: uuid */
       projectId: string;

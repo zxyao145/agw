@@ -424,11 +424,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     )
     {
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
-        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
-        var resolved = await _refs.ResolveLocalBranchAsync(main, branch, lease.Token);
-        var worktree =
-            await FindProjectCheckoutAsync(root, main, resolved.Name, lease.Token)
-            ?? throw Conflict($"Branch {branch} is not checked out within the Project.");
+        var (worktree, branchName) = await RequireBranchCheckoutAsync(root, repository, branch, lease.Token);
 
         var changes = await ReadWorktreeChangesAsync(worktree, lease.Token);
         var prefix = directory && path is not null ? $"{path}/" : null;
@@ -452,9 +448,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
 
         if (paths.Count > 0)
         {
-            var currentBranch = await _git.RunCheckedAsync(worktree, ["branch", "--show-current"], lease.Token);
-            if (currentBranch.TrimEnd('\r', '\n') != resolved.Name)
-                throw Conflict($"The checkout for {branch} changed. Refresh the branch and try again.");
+            await RequireCurrentBranchAsync(worktree, branchName, lease.Token);
             string[] command = staged ? ["add", "--all"] : ["restore", "--staged"];
             await _git.RunCheckedAsync(
                 worktree,
@@ -466,6 +460,99 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         }
 
         return changes.Select(item => item.Change).ToArray();
+    }
+
+    public async Task CommitChangesAsync(
+        string root,
+        string repository,
+        string branch,
+        string message,
+        bool amend,
+        bool noVerify,
+        CancellationToken ct
+    )
+    {
+        var commitMessage = message.Trim();
+        if (commitMessage.Contains('\0') || (!amend && commitMessage.Length == 0))
+            throw Invalid("Enter a valid commit message.");
+
+        await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
+        var (worktree, branchName) = await RequireBranchCheckoutAsync(root, repository, branch, lease.Token);
+        if (!amend)
+        {
+            var changes = await ReadWorktreeChangesAsync(worktree, lease.Token);
+            if (!changes.Any(item => item.Change.StagedStatus is not null))
+                throw Conflict("Stage changes before committing.");
+        }
+
+        var arguments = new List<string> { "commit", "--quiet", "--cleanup=verbatim" };
+        if (amend)
+            arguments.Add("--amend");
+        if (noVerify)
+            arguments.Add("--no-verify");
+        var useExistingMessage = commitMessage.Length == 0;
+        arguments.Add(useExistingMessage ? "--no-edit" : "--file=-");
+
+        await RequireCurrentBranchAsync(worktree, branchName, lease.Token);
+        await _git.RunCheckedAsync(
+            worktree,
+            arguments,
+            new GitRunOptions { StandardInput = useExistingMessage ? null : commitMessage + "\n" },
+            lease.Token
+        );
+    }
+
+    public async Task<string> ReadStagedDiffAsync(string root, string repository, string branch, CancellationToken ct)
+    {
+        const int maxDiffBytes = 32 * 1024;
+        await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
+        var (worktree, branchName) = await RequireBranchCheckoutAsync(root, repository, branch, lease.Token);
+        await RequireCurrentBranchAsync(worktree, branchName, lease.Token);
+        var diff = await _git.RunLimitedAsync(
+            worktree,
+            [
+                "diff",
+                "--cached",
+                "--stat",
+                "--patch",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--submodule=short",
+            ],
+            maxDiffBytes,
+            new GitRunOptions(),
+            lease.Token
+        );
+        if (!diff.Result.IsSuccess)
+            throw GitCli.CommandFailure("diff", diff.Result);
+        if (string.IsNullOrWhiteSpace(diff.Result.StandardOutput))
+            throw Conflict("Stage changes before generating a commit message.");
+        return diff.StandardOutputTruncated
+            ? diff.Result.StandardOutput + "\n[Staged diff truncated]"
+            : diff.Result.StandardOutput;
+    }
+
+    private async Task<(string Worktree, string Branch)> RequireBranchCheckoutAsync(
+        string root,
+        string repository,
+        string branch,
+        CancellationToken ct
+    )
+    {
+        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
+        var resolved = await _refs.ResolveLocalBranchAsync(main, branch, ct);
+        var worktree =
+            await FindProjectCheckoutAsync(root, main, resolved.Name, ct)
+            ?? throw Conflict($"Branch {branch} is not checked out within the Project.");
+        return (worktree, resolved.Name);
+    }
+
+    private async Task RequireCurrentBranchAsync(string worktree, string branch, CancellationToken ct)
+    {
+        var currentBranch = await _git.RunCheckedAsync(worktree, ["branch", "--show-current"], ct);
+        if (currentBranch.TrimEnd('\r', '\n') != branch)
+            throw Conflict($"The checkout for {branch} changed. Refresh the branch and try again.");
     }
 
     private async Task<string?> FindProjectCheckoutAsync(string root, string main, string branch, CancellationToken ct)

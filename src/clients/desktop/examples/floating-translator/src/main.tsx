@@ -85,14 +85,13 @@ function Translator({ api, floatingPopup }: { api: ExtensionApi; floatingPopup: 
       if (api.context.get().server.id !== serverId) throw new Error("Server 已切换，请重试。");
       setSavedPreferences({ serverId, preferences: saved });
       if (!saved) return;
-      setResult(
-        await translate(api, {
-          projectId: saved.projectId,
-          agentId: saved.agentId,
-          source,
-          language,
-        }),
-      );
+      const translated = await translate(api, {
+        modelProviderId: saved.modelProviderId,
+        instructions: saved.instructions,
+        source,
+        language,
+      });
+      if (api.context.get().server.id === serverId) setResult(translated);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -153,9 +152,9 @@ function Translator({ api, floatingPopup }: { api: ExtensionApi; floatingPopup: 
         {preferences && (
           <span
             className="min-w-0 truncate rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground"
-            title={preferences.agentName}
+            title={preferences.modelName}
           >
-            {preferences.agentName}
+            {preferences.modelName}
           </span>
         )}
         <Button
@@ -205,7 +204,7 @@ function Translator({ api, floatingPopup }: { api: ExtensionApi; floatingPopup: 
           )}
           {preferences === null && (
             <p className="text-sm text-muted-foreground" role="status">
-              请在扩展设置中选择翻译 Agent 和执行项目。
+              请在扩展设置中选择翻译模型。
             </p>
           )}
           {error && (

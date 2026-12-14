@@ -631,7 +631,7 @@ export function TextField({
   hint,
   className,
   ...props
-}: React.InputHTMLAttributes<HTMLInputElement> & { label?: string; hint?: string }) {
+}: React.ComponentProps<"input"> & { label?: string; hint?: string }) {
   const input = <input className={["ui-input", className].filter(Boolean).join(" ")} {...props} />;
   return label ? (
     <label className="ui-field">

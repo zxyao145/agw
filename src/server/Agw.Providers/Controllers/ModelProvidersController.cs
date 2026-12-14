@@ -1,3 +1,4 @@
+using Agw.Agents.Contracts.Execution;
 using Agw.Providers.Application;
 using Agw.Providers.Contracts.Manager;
 using Agw.Shared.Data.Entities.Providers;
@@ -64,6 +65,23 @@ public class ModelProvidersController : ControllerBase
     {
         var created = await _service.CreateAsync(request, cancellationToken);
         return ApiResult.Ok(created);
+    }
+
+    [HttpPost("responses")]
+    [ProducesApiResult(typeof(ModelResponse))]
+    public async Task<IActionResult> CreateResponseAsync(
+        [FromBody] ModelResponseRequest request,
+        [FromServices] IModelResponseGenerator generator,
+        CancellationToken cancellationToken
+    )
+    {
+        var response = await generator.GenerateAsync(
+            request.ModelProviderId,
+            request.ToChatMessages(),
+            request.MaxOutputTokens,
+            cancellationToken
+        );
+        return ApiResult.Ok(ModelResponse.FromChatResponse(response));
     }
 
     [HttpPut("{id:guid}")]

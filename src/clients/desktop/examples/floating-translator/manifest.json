@@ -4,7 +4,7 @@
   "name": "floating-translator",
   "displayName": "悬浮翻译",
   "version": "1.3.0",
-  "description": "在桌面翻译小窗中使用已配置的 AGW Agent 翻译文字。",
+  "description": "在桌面翻译小窗中使用所选模型和自定义指令翻译文字。",
   "targets": 2,
   "files": {},
   "desktop": {
@@ -16,12 +16,6 @@
       ],
       "settings": { "entry": "settings.html" }
     },
-    "permissions": [
-      "ui.floatingButton",
-      "context.project",
-      "context.agent",
-      "execution",
-      "clipboard.write"
-    ]
+    "permissions": ["ui.floatingButton", "models", "clipboard.write"]
   }
 }

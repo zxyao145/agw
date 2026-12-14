@@ -1,8 +1,8 @@
 # 悬浮翻译
 
-在 AGW Desktop 的 **Settings → Extensions** 中安装 ZIP，然后启用扩展。需要支持悬浮翻译弹窗缩放的 Desktop 构建。
+在 AGW Desktop 的 **Settings → Extensions** 中安装 ZIP，然后启用扩展。Desktop 需要支持 `models` 扩展权限，Server 需要提供 `/api/model-providers/responses`。
 
-打开**悬浮翻译**的扩展设置，选择执行项目和翻译 Agent，点击**保存配置**。配置按 Server Profile 保存。
+打开**悬浮翻译**的扩展设置，选择翻译模型，按需填写翻译指令，然后点击**保存配置**。留空时使用默认指令。配置按 Server Profile 保存。使用过旧版扩展时，请为当前 Server 选择一次翻译模型。
 
 点击桌面上的翻译图标打开或关闭小窗。小窗默认跟随悬浮按钮。拖动标题栏可移动小窗，拖动边缘或角部可调整小窗尺寸。重新打开时，小窗会显示在悬浮按钮旁。主窗口关闭到托盘后，可以继续在小窗中翻译。
 

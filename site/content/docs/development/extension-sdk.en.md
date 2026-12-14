@@ -238,7 +238,7 @@ Combined extensions use `manifestVersion: 2` and `targets: 3`, declaring both `s
 The repository includes complete reference extensions under `src/extensions/`:
 
 - Combined extensions: `src/extensions/taskpilot`, `src/extensions/feishu`
-- Desktop file viewers and views: `src/extensions/markdown`, `src/extensions/excalidraw`, `src/extensions/image-viewer`, `src/extensions/bare-repository`
+- Desktop file viewers and views: `src/extensions/markdown`, `src/extensions/excalidraw`, `src/extensions/image-viewer`, `src/extensions/git`
 - Theme extensions: `src/extensions/soft-theme`, `src/extensions/warm-minimalism-theme`
 
 Build workspace extensions from `src`:

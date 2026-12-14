@@ -154,7 +154,7 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
           await beforeRequest?.(request);
           return null;
         }
-        if (method === "fs.writeFile" || method === "fs.readFile") {
+        if (method === "fs.writeFile" || method === "fs.readFile" || method === "fs.exists") {
           const { data, ...params } = input;
           const result = await filesystem.execute(
             { extensionId: "bare-repository", grantedPermissions: [], storageDirectory: storage },
@@ -164,25 +164,35 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
                   operation: "writeFile",
                   data: Uint8Array.from(data as number[]),
                 } as ExtensionFileSystemRequest)
-              : ({ ...params, operation: "readFile" } as ExtensionFileSystemRequest),
+              : ({
+                  ...params,
+                  operation: method === "fs.exists" ? "exists" : "readFile",
+                } as ExtensionFileSystemRequest),
           );
           return result instanceof Uint8Array ? [...result] : result;
         }
 
         assert.ok(method.startsWith("repositories."), method);
-        assert.equal(input.projectId, projectId);
+        const action = method.slice("repositories.".length);
+        const path =
+          action === "list-commit-message-models"
+            ? "/api/model-providers"
+            : `/api/files/repositories${action === "get" ? "" : `/${action}`}`;
+        if (path !== "/api/model-providers") assert.equal(input.projectId, projectId);
         const request = { method, input };
         rpcRequests.push(request);
         await beforeRequest?.(request);
-        const action = method.slice("repositories.".length);
-        const path = `/api/files/repositories${action === "get" ? "" : `/${action}`}`;
         const route = openApi.paths[path as keyof typeof openApi.paths];
         assert.ok(route, path);
         const url = `${host.origin}${path}`;
         const result = await readApiResult(
           "get" in route
             ? await page.request.get(url, { params: input as Record<string, string> })
-            : await page.request.post(url, { data: input, headers }),
+            : await page.request.post(url, {
+                data: input,
+                headers,
+                ...(action === "generate-commit-message" && { timeout: 90_000 }),
+              }),
         );
         await afterRequest?.(request, result);
         return result;

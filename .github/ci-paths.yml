@@ -21,6 +21,7 @@ shared_clients: &shared_clients
 
 server_source: &server_source
   - global.json
+  - src/extensions/git/src/default-commit-instructions.txt
   - src/server/**
   - src/sdks/**
 
