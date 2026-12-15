@@ -1,0 +1,94 @@
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
+
+namespace Agw.Files.Infrastructure.Git;
+
+internal static class RepositoryWatcher
+{
+    public static async IAsyncEnumerable<string> WatchAsync(
+        GitCli git,
+        string root,
+        TimeProvider time,
+        [EnumeratorCancellation] CancellationToken ct
+    )
+    {
+        var signals = Channel.CreateBounded<bool>(1);
+        var changes = 0;
+        var watchers = new List<FileSystemWatcher>();
+        var interval = TimeSpan.FromSeconds(20);
+        using var heartbeat = time.CreateTimer(_ => signals.Writer.TryWrite(true), null, interval, interval);
+        try
+        {
+            Watch(root, false);
+            // 项目根目录可能是链接的 worktree。The Project root can itself be a linked worktree.
+            if (File.Exists(RepositoryLayout.SafePath(root, ".git")))
+            {
+                await RepositoryLayout.RequireWorktreeRootAsync(git, root, ct);
+                var common = await git.RunCheckedAsync(
+                    root,
+                    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                    ct
+                );
+                Watch(common.TrimEnd('\r', '\n'), true);
+            }
+            yield return "ready";
+            while (await signals.Reader.WaitToReadAsync(ct))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(200), time, ct);
+                signals.Reader.TryRead(out _);
+                yield return Interlocked.Exchange(ref changes, 0) switch
+                {
+                    0 => "heartbeat",
+                    1 => "files",
+                    _ => "refs",
+                };
+            }
+        }
+        finally
+        {
+            foreach (var watcher in watchers)
+                watcher.Dispose();
+        }
+
+        void Watch(string path, bool metadata)
+        {
+            var watcher = new FileSystemWatcher(path)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
+            };
+            watchers.Add(watcher);
+            watcher.Created += Changed;
+            watcher.Deleted += Changed;
+            watcher.Changed += Changed;
+            watcher.Renamed += (_, e) =>
+            {
+                Notify(e.OldName);
+                Notify(e.Name);
+            };
+            watcher.Error += (_, e) => signals.Writer.TryComplete(e.GetException());
+            watcher.EnableRaisingEvents = true;
+
+            void Changed(object sender, FileSystemEventArgs e) => Notify(e.Name);
+
+            void Notify(string? name)
+            {
+                var relative = "/" + name?.Replace(Path.DirectorySeparatorChar, '/');
+                var index = relative.LastIndexOf("/.git/", StringComparison.OrdinalIgnoreCase);
+                var isGit = metadata || index >= 0 || relative.EndsWith("/.git", StringComparison.OrdinalIgnoreCase);
+                var gitPath = index >= 0 ? relative[(index + 5)..] : relative;
+                if (
+                    isGit
+                    && (
+                        gitPath.StartsWith("/objects/", StringComparison.Ordinal)
+                        || gitPath.EndsWith(".lock", StringComparison.Ordinal)
+                    )
+                )
+                    return;
+                // 仅通知数据种类，不发送服务器路径。Send only the change category, never server paths.
+                Interlocked.Or(ref changes, isGit && !gitPath.EndsWith("/index", StringComparison.Ordinal) ? 2 : 1);
+                signals.Writer.TryWrite(true);
+            }
+        }
+    }
+}

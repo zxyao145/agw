@@ -24,22 +24,39 @@ public sealed class RepositoryHistory : IRepositoryHistory
     public async Task<RepositoryBranchList> ListBranchesAsync(string root, string repository, CancellationToken ct)
     {
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
-        var output = await _git.RunCheckedAsync(
+        return await ReadBranchesAsync(_git, _refs, root, main, ct);
+    }
+
+    internal static async Task<RepositoryBranchList> ReadBranchesAsync(
+        GitCli git,
+        GitRefs refs,
+        string root,
+        string main,
+        CancellationToken ct
+    )
+    {
+        var output = git.RunCheckedAsync(
             main,
             [
                 "for-each-ref",
                 "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)%00"
-                    + "%(worktreepath)%00%(committerdate:iso-strict)%00%(subject)%00",
+                    + "%(worktreepath)%00%(committerdate:iso-strict)%00%(subject)%00%(symref:short)%00",
                 "refs/heads",
                 "refs/remotes",
             ],
             new GitRunOptions { EnvironmentVariables = new Dictionary<string, string?> { ["LC_ALL"] = "C" } },
             ct
         );
-        var records = ParseRefRecords(output);
-        var defaultBranch = await _refs.DefaultBranchAsync(main, ct);
+        var checkouts = refs.ListBranchCheckoutsAsync(main, ct);
+        await Task.WhenAll(output, checkouts);
+        var records = ParseRefRecords(await output);
+        var origin = records.FirstOrDefault(fields => fields[0] == "refs/remotes/origin/HEAD")?[7];
+        var defaultBranch =
+            origin?.StartsWith("origin/", StringComparison.Ordinal) == true
+                ? origin["origin/".Length..]
+                : await refs.DefaultBranchAsync(main, ct);
         var mainPath = PhysicalPaths.ResolveContent(main);
-        var linkedWorktrees = (await _refs.ListBranchCheckoutsAsync(main, ct))
+        var linkedWorktrees = (await checkouts)
             .Where(checkout => !checkout.IsMainWorktree && !RepositoryLayout.IsSamePath(checkout.Path, mainPath))
             .ToLookup(checkout => checkout.Branch, checkout => checkout.Path, StringComparer.Ordinal);
         var local = new List<(RepositoryBranch Branch, int Order)>();
@@ -117,13 +134,14 @@ public sealed class RepositoryHistory : IRepositoryHistory
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
         var resolved = await ResolveCommitAsync(main, commit, ct);
         var commitRecord = await _refs.ReadCommitRecordAsync(main, resolved.Commit, ct);
-        commitRecord = (await AddDecorationsAsync(main, [commitRecord], ct))[0];
-        var message = (await _refs.ReadCommitMessageAsync(main, resolved.Commit, ct)).TrimEnd('\n');
         var baseCommit = commitRecord.Parents.FirstOrDefault();
-        var nameStatus = await ReadDiffOutputAsync(main, resolved.Commit, baseCommit, ["--name-status"], ct);
-        var numstat = await ReadDiffOutputAsync(main, resolved.Commit, baseCommit, ["--numstat"], ct);
-        var stats = ParseNumstat(numstat);
-        var files = ParseNameStatus(nameStatus)
+        var decorated = AddDecorationsAsync(main, [commitRecord], ct);
+        var message = _refs.ReadCommitMessageAsync(main, resolved.Commit, ct);
+        var nameStatus = ReadDiffOutputAsync(main, resolved.Commit, baseCommit, ["--name-status"], ct);
+        var numstat = ReadDiffOutputAsync(main, resolved.Commit, baseCommit, ["--numstat"], ct);
+        await Task.WhenAll(decorated, message, nameStatus, numstat);
+        var stats = ParseNumstat(await numstat);
+        var files = ParseNameStatus(await nameStatus)
             .Select(change =>
             {
                 stats.TryGetValue(change.Path, out var stat);
@@ -143,8 +161,8 @@ public sealed class RepositoryHistory : IRepositoryHistory
             files = files[..MaxCommitFiles];
         return new RepositoryCommitDetail
         {
-            Commit = commitRecord,
-            Message = message,
+            Commit = (await decorated)[0],
+            Message = (await message).TrimEnd('\n'),
             Base = baseCommit,
             Files = files,
             FilesTruncated = filesTruncated,
@@ -302,7 +320,7 @@ public sealed class RepositoryHistory : IRepositoryHistory
         };
     }
 
-    private RepositoryBranch CreateBranch(string root, string name, string[] fields)
+    private static RepositoryBranch CreateBranch(string root, string name, string[] fields)
     {
         var checkoutPath = fields[4];
         var checkout = string.IsNullOrEmpty(checkoutPath) ? null : RepositoryLayout.ProjectRelative(root, checkoutPath);
@@ -343,13 +361,14 @@ public sealed class RepositoryHistory : IRepositoryHistory
         var fields = normalized.Split('\0');
         if (fields.Length > 0 && fields[^1].Length == 0)
             fields = fields[..^1];
-        if (fields.Length % 7 != 0)
+        const int width = 8;
+        if (fields.Length % width != 0)
             throw new AgwException(ErrorCodes.RepositoryStateConflict, "Git returned an invalid branch list.");
-        var records = new List<string[]>(fields.Length / 7);
-        for (var index = 0; index < fields.Length; index += 7)
+        var records = new List<string[]>(fields.Length / width);
+        for (var index = 0; index < fields.Length; index += width)
         {
             fields[index + 6] = fields[index + 6].TrimEnd('\r', '\n');
-            records.Add(fields[index..(index + 7)]);
+            records.Add(fields[index..(index + width)]);
         }
         return records;
     }

@@ -15,5 +15,6 @@
   <ItemGroup>
     <PackageReference Include="Bens.Results" />
     <PackageReference Include="CliWrap" />
+    <PackageReference Include="ProcessKit" />
   </ItemGroup>
 </Project>

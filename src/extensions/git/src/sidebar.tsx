@@ -51,9 +51,9 @@ import {
   type ChangeGroupScope,
 } from "./git/changes-tree";
 import { CHANGE_STATUS_LETTERS, ChangesTree } from "./ui/changes-tree";
-import { errorMessage, startView, type OpenRequest } from "./view";
+import { errorMessage, startView } from "./view";
 import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
-import { fetchRepositoryRefs, remoteBranchName, REPOSITORY_POLL_MS } from "./repository-refs";
+import { fetchRepositoryRefs, remoteBranchName, useRepositoryWatch } from "./repository-refs";
 import { openCompare, openHistory } from "./repository-views";
 import {
   readSidebarSelection,
@@ -342,12 +342,10 @@ function RepositorySidebar({
   api,
   serverId,
   project,
-  request,
 }: {
   api: ExtensionApi;
   serverId: string;
   project: ContextProject;
-  request: OpenRequest;
 }) {
   const [state, setState] = useState<RepositoryWorkspaceState | null>(null);
   const [selection, setSelection] = useState<SidebarSelection | null>(() =>
@@ -372,8 +370,14 @@ function RepositorySidebar({
     () => queued.filter((action) => action.repository === repo?.name && action.branch === branch),
     [queued, repo?.name, branch],
   );
-  const busy = operationBusy || pending.length > 0;
+  const writing = operationBusy || pending.length > 0;
   const selectionRef = useRef(selection);
+  const refreshPending = useRef(false);
+  const { offline } = useRepositoryWatch(api, project.id, () => {
+    if (writing) refreshPending.current = true;
+    else return refresh();
+  });
+  const busy = writing || offline;
   const [tab, setTab] = useState("branches");
   const [filter, setFilter] = useState("");
   const [tree, setTree] = useState<ReadonlyMap<string, RepositoryTreeEntry[]>>(new Map());
@@ -418,10 +422,10 @@ function RepositorySidebar({
   const [dialog, setDialog] = useState<SidebarDialog | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const generation = useRef(0);
+  const directoryVersion = useRef(0);
   const changesRequests = useRef({ issued: 0, handled: 0 });
-  // 分支列表只随仓库变化，单独计数，选择分支时不丢弃分支列表的结果。
-  // The branch list depends only on the repository, so selecting a branch keeps its results.
   const branchesGeneration = useRef(0);
+  const appliedSnapshot = useRef<SidebarSelection | null>(null);
   const active = useRef(true);
 
   const notifyOperationError = useCallback(
@@ -431,57 +435,20 @@ function RepositorySidebar({
     [api],
   );
 
-  const loadState = useCallback(
-    async (onError = (caught: unknown) => setError(errorMessage(caught))) => {
-      try {
-        const value = await api.repositories.get(project.id);
-        if (active.current) {
-          setState(value);
-          setError("");
-        }
-        return value;
-      } catch (caught) {
-        if (active.current) onError(caught);
-        return null;
-      }
-    },
-    [api, project.id],
-  );
-
   useEffect(() => {
     active.current = true;
-    void loadState();
     return () => {
       active.current = false;
       generation.current += 1;
       branchesGeneration.current += 1;
     };
-  }, [loadState, request]);
+  }, []);
 
   const checkouts = useMemo(() => {
     if (!state || !repo || !branchList)
       return { worktrees: [], local: [], remote: new Map<string, BranchRowData[]>() };
     return branchRows(state, repo, branchList);
   }, [state, repo, branchList]);
-
-  const loadBranches = useCallback(
-    async (
-      repository = repo?.name,
-      onError = (caught: unknown) => setError(errorMessage(caught)),
-    ) => {
-      if (!repository) return null;
-      const gen = branchesGeneration.current;
-      try {
-        const value = await api.repositories.branches({ projectId: project.id, repository });
-        if (gen === branchesGeneration.current) setBranchList(value);
-        return value;
-      } catch (caught) {
-        if (gen === branchesGeneration.current) onError(caught);
-        return null;
-      }
-    },
-    [api, project.id, repo?.name],
-  );
 
   const loadDirectory = useCallback(
     async (
@@ -490,6 +457,7 @@ function RepositorySidebar({
       onError = (caught: unknown) => setTreeError(errorMessage(caught)),
     ) => {
       if (!repo || !branch) return null;
+      const version = directoryVersion.current;
       try {
         const value = await api.repositories.tree({
           projectId: project.id,
@@ -497,7 +465,7 @@ function RepositorySidebar({
           ref: branch,
           path,
         });
-        if (gen !== generation.current) return null;
+        if (gen !== generation.current || version !== directoryVersion.current) return null;
         setTree((previous) => new Map(previous).set(path, value.entries));
         if (path === "") {
           setCheckout(value.checkout);
@@ -505,7 +473,7 @@ function RepositorySidebar({
         }
         return value;
       } catch (caught) {
-        if (gen !== generation.current) return null;
+        if (gen !== generation.current || version !== directoryVersion.current) return null;
         onError(caught);
         if (path !== "")
           setExpanded((previous) => {
@@ -548,19 +516,51 @@ function RepositorySidebar({
   );
 
   const refresh = useCallback(
-    async (onError?: (caught: unknown) => void) => {
-      const gen = generation.current;
-      await Promise.all([
-        loadState(onError),
-        loadBranches(undefined, onError),
-        loadChanges(onError),
-        (async () => {
-          if (await loadDirectory("", gen, onError))
-            await Promise.all([...expanded].map((path) => loadDirectory(path, gen, onError)));
-        })(),
-      ]);
+    async (onError = (caught: unknown) => setError(errorMessage(caught)), fresh = false) => {
+      const selected = selectionRef.current;
+      const requests = changesRequests.current;
+      const id = ++requests.issued;
+      const current = () =>
+        active.current && selected === selectionRef.current && id > requests.handled;
+      try {
+        const snapshot = await api.repositories.snapshot({
+          projectId: project.id,
+          ...selected,
+          fresh,
+        });
+        if (!current()) return;
+        requests.handled = id;
+        const sameTarget = snapshot.repository === repo?.name && snapshot.branch === branch;
+        setState(snapshot.state);
+        setBranchList(snapshot.branches);
+        setError("");
+        setChangesError("");
+        setTreeError("");
+        setChanges((previous) => reconcileChanges(previous, snapshot.changes));
+        setCheckout(snapshot.tree?.checkout ?? null);
+        directoryVersion.current += 1;
+        const gen = generation.current;
+        setTree((previous) => {
+          const next = sameTarget ? new Map(previous) : new Map<string, RepositoryTreeEntry[]>();
+          if (snapshot.tree) next.set("", snapshot.tree.entries);
+          return next;
+        });
+        if (!sameTarget) {
+          const target =
+            snapshot.repository && snapshot.branch
+              ? { repository: snapshot.repository, branch: snapshot.branch }
+              : null;
+          selectionRef.current = target;
+          appliedSnapshot.current = target;
+          setSelection(target);
+        } else {
+          await Promise.all([...expanded].map((path) => loadDirectory(path, gen, onError)));
+        }
+      } catch (caught) {
+        if (current()) onError(caught);
+      }
     },
-    [expanded, loadBranches, loadChanges, loadDirectory, loadState],
+    [api, project.id, repo?.name, branch, expanded, loadDirectory],
   );
 
   function refreshFromToolbar() {
@@ -569,33 +569,41 @@ function RepositorySidebar({
       if (reported) return;
       reported = true;
       notifyOperationError(caught);
-    });
+    }, true);
   }
 
   useEffect(() => {
-    if (!repo) return;
-    branchesGeneration.current += 1;
-    setBranchList(null);
-    void loadBranches(repo.name);
-  }, [repo?.name, loadBranches]);
-
-  useEffect(() => {
+    const switchedRepo = currentTarget.current.repository !== repo?.name;
     currentTarget.current = { repository: repo?.name, branch };
-    if (!repo || !branch) return;
     const gen = ++generation.current;
-    setTree(new Map());
+    if (switchedRepo) branchesGeneration.current += 1;
     setExpanded(new Set());
-    setCheckout(null);
-    setChanges([]);
     setCommitMessage("");
     setCollapsedChanges(new Set());
     setTreeError("");
     setChangesError("");
     setSelectedPath("");
     setSelectedDiffScope(null);
+    if (
+      appliedSnapshot.current?.repository === repo?.name &&
+      appliedSnapshot.current?.branch === branch
+    ) {
+      appliedSnapshot.current = null;
+      return;
+    }
+    setTree(new Map());
+    setCheckout(null);
+    setChanges([]);
+    if (!repo || !branch) return;
+    if (switchedRepo) {
+      setBranchList(null);
+      void refresh();
+      return;
+    }
     void loadDirectory("", gen);
-    void loadChanges();
-  }, [repo?.name, branch, loadDirectory, loadChanges]);
+    if (branchList?.local.some((item) => item.name === branch && item.checkout !== null))
+      void loadChanges();
+  }, [repo?.name, branch]);
 
   useEffect(() => {
     setCollapsedChanges((previous) => {
@@ -610,16 +618,9 @@ function RepositorySidebar({
   }, [changesTree]);
 
   useEffect(() => {
-    if (busy) return;
-    let refreshing = false;
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "visible" || refreshing) return;
-      refreshing = true;
-      void refresh().finally(() => {
-        refreshing = false;
-      });
-    }, REPOSITORY_POLL_MS);
-    return () => clearInterval(timer);
+    if (busy || !refreshPending.current) return;
+    refreshPending.current = false;
+    void refresh();
   }, [busy, refresh]);
 
   function select(repository: string, branch: string) {
@@ -643,7 +644,7 @@ function RepositorySidebar({
   );
 
   async function setChangesStaged(staged: boolean, path?: string, directory?: boolean) {
-    if (!repo || checkout === null || operationBusy) return;
+    if (!repo || checkout === null || operationBusy || offline) return;
     const action = { repository: repo.name, branch, path, staged, directory };
     const isCurrent = () =>
       active.current &&
@@ -760,11 +761,15 @@ function RepositorySidebar({
     setSelectedDiffScope(diffScope);
     try {
       const treeGeneration = generation.current;
-      const [root] = await Promise.all([
-        loadDirectory("", treeGeneration, notifyOperationError),
-        diffScope && staging.waitForPath(repo.name, branch, path),
-      ]);
-      if (!root || treeGeneration !== generation.current) return;
+      if (diffScope) await staging.waitForPath(repo.name, branch, path);
+      // 管理页切换工作树会立即清除宿主缓存。Switching a worktree in Manage invalidates the host cache immediately.
+      const root = await api.repositories.tree({
+        projectId: project.id,
+        repository: repo.name,
+        ref: branch,
+        path: "",
+      });
+      if (treeGeneration !== generation.current || !active.current) return;
       if (root.checkout !== null)
         await api.workspace.openFile(
           cloudUri(serverId, project.id, root.checkout === "" ? path : `${root.checkout}/${path}`),
@@ -1160,12 +1165,12 @@ function RepositorySidebar({
 
   if (!state)
     return (
-      <main className="sidebar" aria-busy={!error}>
-        {error ? (
+      <main className="sidebar" aria-busy={!error && !offline}>
+        {error || offline ? (
           <EmptyState
             title="Cannot read repositories"
-            description={error}
-            action={<Button onClick={() => void loadState()}>Try again</Button>}
+            description={error || "Connection lost. Reconnecting…"}
+            action={<Button onClick={() => void refresh()}>Try again</Button>}
           />
         ) : (
           <Skeleton rows={8} />
@@ -1308,6 +1313,9 @@ function RepositorySidebar({
           </WorkspaceMenuButton>
         </div>
       </header>
+      {offline && (
+        <InlineAlert tone="warning">Reconnecting. Repository data may be out of date.</InlineAlert>
+      )}
       {error && (
         <InlineAlert className="inset" tone="error">
           {error}
@@ -1738,6 +1746,6 @@ function TreeLevel({
   );
 }
 
-startView(({ api, context, project, request }) => (
-  <RepositorySidebar api={api} serverId={context.server.id} project={project} request={request} />
+startView(({ api, context, project }) => (
+  <RepositorySidebar api={api} serverId={context.server.id} project={project} />
 ));

@@ -35,6 +35,125 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     }
 
     [Fact]
+    public async Task ReadSnapshotAsync_ProjectRoot_ReturnsMatchingCheckoutAndChanges()
+    {
+        using var fixture = await CreateFixtureAsync();
+        var empty = await fixture.Service.ReadSnapshotAsync(fixture.Root, null, null, Token);
+        Assert.Null(empty.Repository);
+        Assert.Empty(empty.Changes);
+
+        await fixture.CloneRootAsync();
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, "new.txt"), "local", Token);
+        var snapshot = await fixture.Service.ReadSnapshotAsync(fixture.Root, "missing", "old", Token);
+        Assert.Equal("project", snapshot.Repository);
+        Assert.Equal("trunk", snapshot.Branch);
+        Assert.Equal("", snapshot.Tree!.Checkout);
+        Assert.Contains(snapshot.Tree.Entries, entry => entry.Name == "new.txt");
+        Assert.Equal("new.txt", Assert.Single(snapshot.Changes).Path);
+        Assert.True(Assert.Single(snapshot.State.Repositories).Dirty);
+        Assert.Equal("trunk", snapshot.Branches!.DefaultBranch);
+
+        var remote = await fixture.Service.ReadSnapshotAsync(fixture.Root, "project", "origin/trunk", Token);
+        Assert.Null(remote.Tree!.Checkout);
+        Assert.Equal("README.md", Assert.Single(remote.Tree.Entries).Name);
+        Assert.Empty(remote.Changes);
+    }
+
+    [Fact]
+    public async Task ReadSnapshotAsync_ExternalGitChanges_MatchesSeparateReadsOnEveryRefresh()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        var main = Path.Combine(fixture.Root, "beta");
+        var first = await fixture.Service.ReadSnapshotAsync(fixture.Root, "beta", null, Token);
+        Assert.Empty(first.Changes);
+
+        await WorkspaceFixture.GitAsync(main, "commit", "--allow-empty", "-m", "ahead");
+        await WorkspaceFixture.GitAsync(main, "mv", "README.md", "renamed file.md");
+        await File.AppendAllTextAsync(Path.Combine(main, "renamed file.md"), "unstaged", Token);
+        Directory.CreateDirectory(Path.Combine(main, "new directory"));
+        await File.WriteAllTextAsync(Path.Combine(main, "new directory", "local file.txt"), "untracked", Token);
+
+        var snapshot = await fixture.Service.ReadSnapshotAsync(fixture.Root, "beta", "trunk", Token);
+        Assert.Equal("beta", snapshot.Repository);
+        Assert.Equal(1, snapshot.State.Repositories.Single(repo => repo.Name == "beta").Ahead);
+        Assert.Equal((await fixture.ReadAsync()).Repositories, snapshot.State.Repositories);
+        Assert.Equivalent(await fixture.History.ListBranchesAsync(fixture.Root, "beta", Token), snapshot.Branches);
+        Assert.Equal(await fixture.Service.ListChangesAsync(fixture.Root, "beta", "trunk", Token), snapshot.Changes);
+        Assert.Equivalent(await fixture.Service.ListTreeAsync(fixture.Root, "beta", "trunk", "", Token), snapshot.Tree);
+    }
+
+    [Fact]
+    public async Task ReadSnapshotAsync_DetachedHeadAndMissingOrigin_MatchesWorkspaceSelection()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        var main = Path.Combine(fixture.Root, "alpha");
+        await WorkspaceFixture.GitAsync(main, "switch", "--detach");
+        var detached = await fixture.Service.ReadSnapshotAsync(fixture.Root, "alpha", null, Token);
+        Assert.Equal("", detached.State.Repositories[0].Branch);
+        Assert.Equal("trunk", detached.Branch);
+        Assert.Null(detached.Tree!.Checkout);
+
+        await WorkspaceFixture.GitAsync(main, "remote", "remove", "origin");
+        var other = await fixture.Service.ReadSnapshotAsync(fixture.Root, "alpha", "origin/trunk", Token);
+        Assert.Equal((await fixture.ReadAsync()).Repositories, other.State.Repositories);
+        Assert.Equal("beta", other.Repository);
+        Assert.Equal("trunk", other.Branch);
+        Assert.Equal("beta", other.Tree!.Checkout);
+    }
+
+    [Fact]
+    public async Task ReadSnapshotAsync_SelectedFeature_UsesLinkedCheckout()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Worktree(Feature, "alpha"), "feature.txt"), "local", Token);
+        var snapshot = await fixture.Service.ReadSnapshotAsync(fixture.Root, "alpha", Feature, Token);
+        Assert.Equal($".worktrees/{Feature}/alpha", snapshot.Tree!.Checkout);
+        Assert.Equal("feature.txt", Assert.Single(snapshot.Changes).Path);
+        Assert.Contains(snapshot.Tree.Entries, entry => entry.Name == "feature.txt");
+        Assert.True(Assert.Single(Assert.Single(snapshot.State.Features).Repositories).Dirty);
+
+        await WorkspaceFixture.GitAsync(
+            fixture.Worktree(Feature, "alpha"),
+            "config",
+            "status.showUntrackedFiles",
+            "no"
+        );
+        var hidden = await fixture.Service.ReadSnapshotAsync(fixture.Root, "alpha", Feature, Token);
+        Assert.False(Assert.Single(Assert.Single(hidden.State.Features).Repositories).Dirty);
+        Assert.Equal(snapshot.Changes, hidden.Changes);
+        Assert.Equivalent(await fixture.ReadAsync(), hidden.State);
+    }
+
+    [Fact]
+    public async Task WatchAsync_ExternalChanges_NotifiesAndStopsOnCancellation()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneRootAsync();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        stop.CancelAfter(TimeSpan.FromSeconds(15));
+        await using var events = fixture
+            .Service.WatchAsync(fixture.Root, TimeProvider.System, stop.Token)
+            .GetAsyncEnumerator(stop.Token);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal("ready", events.Current);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, "new.txt"), "new", Token);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal("files", events.Current);
+        await WorkspaceFixture.GitAsync(fixture.Root, "branch", "other");
+        while (await events.MoveNextAsync() && events.Current == "files")
+            stop.Token.ThrowIfCancellationRequested();
+        Assert.Equal("refs", events.Current);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => events.MoveNextAsync().AsTask());
+    }
+
+    [Fact]
     public async Task ReadAsync_ProjectRootRepository_DiscoversSingleCheckout()
     {
         using var fixture = await CreateFixtureAsync();

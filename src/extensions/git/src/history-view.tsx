@@ -80,7 +80,7 @@ import { listenForRefsChanged } from "./refs-events";
 import { openCompare, openHistory, type HistoryParams } from "./repository-views";
 import {
   branchRefGroups,
-  REPOSITORY_POLL_MS,
+  useRepositoryWatch,
   useFetchAndRefresh,
   useRepositoryBranches,
 } from "./repository-refs";
@@ -414,7 +414,6 @@ function HistoryPage({
   const [diffError, setDiffError] = useState("");
   const [oldBlob, setOldBlob] = useState<RepositoryBlob | null>(null);
   const [newBlob, setNewBlob] = useState<RepositoryBlob | null>(null);
-  const blobCache = useRef(new Map<string, Promise<RepositoryBlob>>());
   const [diffMode, setDiffMode] = useState<DiffMode>(() =>
     localStorage.getItem(`bare-repository:history:diff:${params?.repository ?? ""}`) === "split"
       ? "split"
@@ -439,73 +438,82 @@ function HistoryPage({
     selectionAnchor.current = request.params.commit ?? "";
   }, [request.sequence]);
 
-  const loadHistory = useCallback(async () => {
-    if (!params) return;
-    const generation = ++historyGeneration.current;
-    const requestKey = historyKey(params);
-    if (historyKey(paramsRef.current) !== requestKey) return;
-    if (loadedHistoryKey.current !== requestKey) {
-      loadedHistoryKey.current = requestKey;
-      setCommits([]);
-      setGraphRows([]);
-      setGraphState(EMPTY_GRAPH);
-      setHead("");
-      setHasMore(false);
-      setSelectedIds(params.commit ? new Set([params.commit]) : new Set());
-      setActiveCommitId(params.commit ?? "");
-      selectionAnchor.current = params.commit ?? "";
-    }
-    setLoading(true);
-    setError("");
-    try {
-      const page = await api.repositories.log({
-        projectId: project.id,
-        repository: params.repository,
-        ref: params.ref,
-        limit: PAGE_SIZE,
-      });
-      if (generation !== historyGeneration.current || historyKey(paramsRef.current) !== requestKey)
-        return;
-      const graph = graphCommits(page.commits);
-      setCommits(page.commits);
-      setGraphRows(graph.rows);
-      setGraphState(graph.state);
-      setHead(page.head);
-      setHasMore(page.hasMore);
-      const requested = params.commit ?? "";
-      setSelectedIds((current) => {
-        if (requested) return new Set([requested]);
-        return new Set(
-          [...current].filter((id) => page.commits.some((commit) => commit.id === id)),
+  const loadHistory = useCallback(
+    async (fresh = false) => {
+      if (!params) return;
+      const generation = ++historyGeneration.current;
+      const requestKey = historyKey(params);
+      if (historyKey(paramsRef.current) !== requestKey) return;
+      if (loadedHistoryKey.current !== requestKey) {
+        loadedHistoryKey.current = requestKey;
+        setCommits([]);
+        setGraphRows([]);
+        setGraphState(EMPTY_GRAPH);
+        setHead("");
+        setHasMore(false);
+        setSelectedIds(params.commit ? new Set([params.commit]) : new Set());
+        setActiveCommitId(params.commit ?? "");
+        selectionAnchor.current = params.commit ?? "";
+      }
+      setLoading(true);
+      setError("");
+      try {
+        const page = await api.repositories.log({
+          projectId: project.id,
+          repository: params.repository,
+          ref: params.ref,
+          limit: PAGE_SIZE,
+          fresh,
+        });
+        if (
+          generation !== historyGeneration.current ||
+          historyKey(paramsRef.current) !== requestKey
+        )
+          return;
+        const graph = graphCommits(page.commits);
+        setCommits(page.commits);
+        setGraphRows(graph.rows);
+        setGraphState(graph.state);
+        setHead(page.head);
+        setHasMore(page.hasMore);
+        const requested = params.commit ?? "";
+        setSelectedIds((current) => {
+          if (requested) return new Set([requested]);
+          return new Set(
+            [...current].filter((id) => page.commits.some((commit) => commit.id === id)),
+          );
+        });
+        setActiveCommitId(
+          (current) =>
+            requested || (page.commits.some((commit) => commit.id === current) ? current : ""),
         );
-      });
-      setActiveCommitId(
-        (current) =>
-          requested || (page.commits.some((commit) => commit.id === current) ? current : ""),
-      );
-      if (requested) selectionAnchor.current = requested;
-    } catch (caught) {
-      if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
-        setError(errorMessage(caught));
-    } finally {
-      if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
-        setLoading(false);
-    }
-  }, [api, params, project.id]);
+        if (requested) selectionAnchor.current = requested;
+      } catch (caught) {
+        if (
+          generation === historyGeneration.current &&
+          historyKey(paramsRef.current) === requestKey
+        )
+          setError(errorMessage(caught));
+      } finally {
+        if (
+          generation === historyGeneration.current &&
+          historyKey(paramsRef.current) === requestKey
+        )
+          setLoading(false);
+      }
+    },
+    [api, params, project.id],
+  );
+
+  const { offline, started } = useRepositoryWatch(api, project.id, (change) => {
+    if (started && change !== "files") return loadBranches();
+  });
 
   useEffect(() => {
-    if (!params) return;
+    if (!params || !started) return;
     void loadHistory();
     void loadBranches();
-  }, [loadBranches, loadHistory, params]);
-
-  useEffect(() => {
-    if (!params?.repository) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void loadBranches();
-    }, REPOSITORY_POLL_MS);
-    return () => clearInterval(timer);
-  }, [loadBranches, params?.repository]);
+  }, [loadBranches, loadHistory, params, started]);
 
   useEffect(() => {
     return listenForRefsChanged(api, project.id, (repository) => {
@@ -543,7 +551,7 @@ function HistoryPage({
   }, [api, commits.length, graphState, hasMore, head, loadingMore, params, project.id]);
 
   const refresh = useCallback(async () => {
-    await Promise.all([loadHistory(), loadBranches()]);
+    await Promise.all([loadHistory(true), loadBranches(true)]);
   }, [loadBranches, loadHistory]);
 
   useEffect(() => {
@@ -611,17 +619,12 @@ function HistoryPage({
   const getBlob = useCallback(
     (ref: string, path: string): Promise<RepositoryBlob> => {
       if (!params) throw new Error("A repository is required to read a commit file.");
-      const key = JSON.stringify([project.id, params.repository, ref, path]);
-      const cached = blobCache.current.get(key);
-      if (cached) return cached;
-      const pending = api.repositories
-        .blob({ projectId: project.id, repository: params.repository, ref, path })
-        .catch((error: unknown) => {
-          blobCache.current.delete(key);
-          throw error;
-        });
-      blobCache.current.set(key, pending);
-      return pending;
+      return api.repositories.blob({
+        projectId: project.id,
+        repository: params.repository,
+        ref,
+        path,
+      });
     },
     [api, params, project.id],
   );
@@ -639,6 +642,17 @@ function HistoryPage({
     setOldBlob(null);
     setNewBlob(null);
     setDiffError("");
+    const blobs =
+      selectedFile.additions === null
+        ? null
+        : Promise.allSettled([
+            detail.base && selectedFile.status !== "added"
+              ? getBlob(detail.base, selectedFile.oldPath ?? selectedFile.path)
+              : Promise.resolve(null),
+            selectedFile.status !== "deleted"
+              ? getBlob(detail.commit.id, selectedFile.path)
+              : Promise.resolve(null),
+          ]);
     void api.repositories
       .commitDiff({
         projectId: project.id,
@@ -650,17 +664,8 @@ function HistoryPage({
       .then(async (value) => {
         if (!active) return;
         setDiff(value);
-        if (value.isBinary || value.tooLarge || !value.patch) return;
-        const oldPath = selectedFile.oldPath ?? selectedFile.path;
-        const old =
-          value.base && selectedFile.status !== "added"
-            ? getBlob(value.base, oldPath)
-            : Promise.resolve(null);
-        const current =
-          selectedFile.status !== "deleted"
-            ? getBlob(detail.commit.id, selectedFile.path)
-            : Promise.resolve(null);
-        const [before, after] = await Promise.allSettled([old, current]);
+        if (!blobs || value.isBinary || value.tooLarge || !value.patch) return;
+        const [before, after] = await blobs;
         if (active) {
           setOldBlob(before.status === "fulfilled" ? before.value : null);
           setNewBlob(after.status === "fulfilled" ? after.value : null);
@@ -1537,6 +1542,9 @@ function HistoryPage({
         <InlineAlert tone="error" onRetry={() => void refresh()}>
           {error}
         </InlineAlert>
+      )}
+      {offline && (
+        <InlineAlert tone="warning">Reconnecting. History may be out of date.</InlineAlert>
       )}
       {moved && (
         <InlineAlert tone="warning" title={`${params.ref} has moved.`}>

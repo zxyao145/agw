@@ -126,6 +126,8 @@ public sealed class RepositoryEndpointsTests
             foreach (
                 var (endpoint, parameters) in new[]
                 {
+                    ("snapshot", $"&branch={branch}"),
+                    ("watch", ""),
                     ("branches", ""),
                     ("log", $"&ref={branch}"),
                     ("commit", $"&commit={commit}"),

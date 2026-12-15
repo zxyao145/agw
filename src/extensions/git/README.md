@@ -4,11 +4,15 @@ Open a Project in Desktop and select **Git** from the ribbon to show the **Repos
 
 Creating merge commits, cherry-picking, and replaying commits during a rebase require Git 2.40 or later on the Server.
 
+The sidebar, History and Compare share an in-memory cache and a change stream for the current Project. The Server watches the working directory and Git metadata, including changes made outside Desktop. During a disconnect, the views mark displayed data as potentially stale. Desktop reconnects automatically and requests current state. **Refresh** forces a new read.
+
+When running the Server behind a reverse proxy, disable response buffering for `/api/files/repositories/watch` and allow long-lived `text/event-stream` responses. The Server sends a heartbeat every 20 seconds while idle.
+
 ## Sidebar
 
 Pick a repository. The **Branches** tab shows worktrees, local branches, and remote-tracking branches, with upstream and checkout information. Select a branch to open its history in a preview tab, or double-click to pin the tab. Use a branch's menu to compare it, update it from a remote branch, or create a branch from it.
 
-- **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. **Changes** groups files under **Staged** and **Unstaged** in a tree. Selecting a change opens the corresponding diff in Desktop. Use **Stage** or **Unstage** on a file, directory, or group. Enter a multiline commit message or use **Generate commit message** to draft one from the staged diff. Choose the model for the current Server in **Settings → Extensions → Git → Settings**. Click **Commit**, or press **⌘Enter** on macOS or **Ctrl+Enter** elsewhere, to commit the staged changes. Changes refresh after each operation and every few seconds while the sidebar is visible.
+- **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. **Changes** groups files under **Staged** and **Unstaged** in a tree. Selecting a change opens the corresponding diff in Desktop. Use **Stage** or **Unstage** on a file, directory, or group. Enter a multiline commit message or use **Generate commit message** to draft one from the staged diff. Choose the model for the current Server in **Settings → Extensions → Git → Settings**. Click **Commit**, or press **⌘Enter** on macOS or **Ctrl+Enter** elsewhere, to commit the staged changes. Changes refresh after each operation and when the Server reports a change.
 - **Other branches** are read-only. The Files tab shows the committed tree, and selecting a file opens its committed content in the read-only **Repository File** view. Binary files and files over 2 MiB are not shown.
 - **Detached HEAD worktrees** are listed with their location and cannot be selected. The menu of a feature worktree offers **Delete feature**, which works like the management view's **Delete feature**.
 

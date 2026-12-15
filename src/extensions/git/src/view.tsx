@@ -4,11 +4,25 @@ import {
   type ExtensionApi,
   type HostContext,
 } from "@agw/extension-sdk";
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
 /** 每次打开视图的参数与序号。The params of each view open, with a sequence number. */
 export type OpenRequest = { params: unknown; sequence: number };
+
+let visible = true;
+const visibilityListeners = new Set<() => void>();
+function setVisible(value: boolean) {
+  visible = value;
+  for (const listener of visibilityListeners) listener();
+}
+function subscribeVisibility(listener: () => void) {
+  visibilityListeners.add(listener);
+  return () => visibilityListeners.delete(listener);
+}
+export function useViewVisible() {
+  return useSyncExternalStore(subscribeVisibility, () => visible);
+}
 
 /** 只读文件主视图的参数。The params of the read-only file main view. */
 export type FileParams = { repository: string; ref: string; path: string };
@@ -113,7 +127,11 @@ export function startView(
       show(params);
     },
     onShow(params) {
+      setVisible(true);
       show(params);
+    },
+    onHide() {
+      setVisible(false);
     },
     onUnload() {
       root.unmount();

@@ -82,7 +82,9 @@
 .history-commit-row {
   display: grid;
   grid-template-columns:
-    var(--history-graph-width) minmax(var(--history-description-min-width), 1fr) var(--history-author-width)
+    var(--history-graph-width) minmax(var(--history-description-min-width), 1fr) var(
+      --history-author-width
+    )
     var(--history-date-width) var(--history-commit-width);
   align-items: center;
   gap: var(--history-column-gap);

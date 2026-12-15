@@ -1379,7 +1379,10 @@ async function bareRepositoryWorkflow(): Promise<void> {
     const trunk = git(main, "rev-parse", "HEAD");
     const trunkStatus = git(main, "status", "--porcelain");
     await clickInFrame(sidebar, tab("Branches"));
-    await sidebarMenu("More", "Refresh");
+    await until(
+      () => evalFrame<boolean>(sidebar, "Boolean(document.querySelector('[data-branch=\"B\"]'))"),
+      "the sidebar received the externally created branch",
+    );
     await sidebarMenu("Actions for A", "Merge into");
     const mergeDialog = await gitDialog();
     await clickInFrame(mergeDialog, button("From"));

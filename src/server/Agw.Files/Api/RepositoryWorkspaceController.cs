@@ -24,6 +24,29 @@ public sealed class RepositoryWorkspaceController : ControllerBase
     public async Task<IActionResult> ReadAsync([FromQuery, BindRequired] Guid projectId, CancellationToken ct) =>
         ApiResult.Ok(await _service.ReadAsync(projectId, ct));
 
+    [HttpGet("snapshot")]
+    [ProducesResponseType(typeof(ApiResult<RepositorySnapshot>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SnapshotAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromQuery] string? repository,
+        [FromQuery] string? branch,
+        CancellationToken ct
+    ) => ApiResult.Ok(await _service.ReadSnapshotAsync(projectId, repository, branch, ct));
+
+    [HttpGet("watch")]
+    [Produces("text/event-stream")]
+    public async Task WatchAsync([FromQuery, BindRequired] Guid projectId, CancellationToken ct)
+    {
+        Response.ContentType = "text/event-stream";
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        await foreach (var change in _service.WatchAsync(projectId, ct))
+        {
+            await Response.WriteAsync($"data: {change}\n\n", ct);
+            await Response.Body.FlushAsync(ct);
+        }
+    }
+
     [HttpGet("tree")]
     [ProducesResponseType(typeof(ApiResult<RepositoryTree>), StatusCodes.Status200OK)]
     public async Task<IActionResult> TreeAsync(

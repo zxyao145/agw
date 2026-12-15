@@ -470,6 +470,8 @@ test("repository operations require their approved permission before reaching th
   const commit = "a".repeat(40);
   for (const operation of [
     () => api.repositories.get(PROJECT),
+    () => api.repositories.snapshot(input),
+    () => api.repositories.watch(PROJECT, () => undefined, new AbortController().signal),
     () =>
       api.repositories.clone({ projectId: PROJECT, url: "https://github.com/example/alpha.git" }),
     () =>

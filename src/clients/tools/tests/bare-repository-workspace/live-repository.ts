@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, get, type ServerResponse } from "node:http";
 import { resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Page } from "playwright";
@@ -85,8 +85,25 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
   git(remote, "update-ref", "refs/heads/main", newer);
   git(remote, "update-server-info");
   const requests: string[] = [];
+  const streams = new Set<ServerResponse>();
   const proxy = createServer((request, response) => {
     const url = new URL(request.url!, "http://agw-repository.invalid");
+    if (url.pathname === "/api/files/repositories/watch") {
+      const upstream = get(host.origin + request.url, (stream) => {
+        response.writeHead(stream.statusCode!, {
+          "Access-Control-Allow-Origin": origin,
+          "Content-Type": stream.headers["content-type"]!,
+        });
+        stream.pipe(response);
+      });
+      streams.add(response);
+      response.on("close", () => {
+        streams.delete(response);
+        upstream.destroy();
+      });
+      upstream.on("error", () => response.destroy());
+      return;
+    }
     const file = resolve(remote, `.${url.pathname}`);
     if (url.hostname !== "agw-repository.invalid" || !file.startsWith(`${remote}${sep}`)) {
       response.writeHead(404).end();
@@ -224,10 +241,14 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
         messageBoxResponse = response;
       },
       git: (...args: string[]) => git(repository, ...args),
+      disconnect: () => {
+        for (const stream of streams) stream.end();
+      },
       close: () =>
-        new Promise<void>((done, reject) =>
-          proxy.close((error) => (error ? reject(error) : done())),
-        ),
+        new Promise<void>((done, reject) => {
+          proxy.close((error) => (error ? reject(error) : done()));
+          proxy.closeAllConnections();
+        }),
     };
   } catch (error) {
     proxy.close();

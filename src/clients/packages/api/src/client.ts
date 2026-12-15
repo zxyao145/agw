@@ -350,6 +350,14 @@ export async function apiDownloadBlob(
   }
 }
 
+/** 使用当前身份打开响应流。Opens a response stream with the current runtime identity. */
+export async function apiStream<P extends PathsWith<"get">>(
+  path: P,
+  ...args: RequestArguments<P, "get">
+): Promise<Response> {
+  return (await sendRuntimeRequest(path, "get", args[0] as UntypedRequestOptions)).response;
+}
+
 export function apiGet<P extends PathsWith<"get">>(
   path: P,
   ...args: RequestArguments<P, "get">

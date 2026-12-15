@@ -4,11 +4,16 @@ using System.Text.RegularExpressions;
 using Agw.Shared.Exceptions;
 using CliWrap;
 using CliWrap.Buffered;
+using ProcessKit;
 
 namespace Agw.Files.Infrastructure.Git;
 
 public sealed partial class GitCli
 {
+    private static readonly Lazy<Task<BufferedCommandResult>> MacGitLocation = new(() =>
+        Task.Run(() => RunMacCommandAsync(new ProcessKit.Command("/usr/bin/which").Arg("git"), CancellationToken.None))
+    );
+    private static readonly Lazy<Task<string>> MacGit = new(ResolveMacGitAsync);
     private readonly SemaphoreSlim _versionLock = new(1, 1);
     private Version? _version;
 
@@ -25,7 +30,64 @@ public sealed partial class GitCli
         CancellationToken ct
     )
     {
+        // macOS 上使用 posix_spawn 启动只读 Git 命令，避免 fork 整个 Server。
+        // Use posix_spawn for Git reads on macOS to avoid forking the entire Server.
+        if (
+            OperatingSystem.IsMacOS()
+            && options.StandardInput is null
+            && arguments
+                is ["rev-parse" or "for-each-ref" or "rev-list" or "ls-tree", ..]
+                    or ["--no-optional-locks", "status", ..]
+                    or ["worktree", "list", ..]
+                    or ["symbolic-ref", "--quiet", "--short", _]
+                    or ["config", "--default", "normal", "--get", "status.showUntrackedFiles"]
+                    or ["branch", "--show-current"]
+        )
+        {
+            ct.ThrowIfCancellationRequested();
+            var command = new ProcessKit.Command(await MacGit.Value.WaitAsync(ct))
+                .Args(GitArguments(arguments, options))
+                .CurrentDir(directory);
+            foreach (var (name, value) in GitEnvironment(options))
+                command = value is null ? command.EnvRemove(name) : command.Env(name, value);
+            return await RunMacCommandAsync(command, ct);
+        }
         return await CreateCommand(directory, arguments, options).ExecuteBufferedAsync(ct);
+    }
+
+    // 启动时只查询 PATH，首次 Git 请求会等待同一个任务。
+    // Only look up Git on PATH at startup. The first Git request awaits this same task.
+    internal static void PrepareMacLauncher() => _ = MacGitLocation.Value;
+
+    private static async Task<string> ResolveMacGitAsync()
+    {
+        // 只解析 Apple 启动器，保留 PATH 中优先的自定义 Git。
+        // Resolve only the Apple launcher, preserving custom Git installations earlier on PATH.
+        var which = await MacGitLocation.Value;
+        if (which.StandardOutput.TrimEnd('\r', '\n') != "/usr/bin/git")
+            return "git";
+        var xcrun = await RunMacCommandAsync(
+            new ProcessKit.Command("/usr/bin/xcrun").Args(["--find", "git"]),
+            CancellationToken.None
+        );
+        if (!xcrun.IsSuccess)
+            throw new AgwException(
+                ErrorCodes.RepositoryStateConflict,
+                $"xcrun --find git failed: {FailureText(xcrun)}"
+            );
+        return xcrun.StandardOutput.TrimEnd('\r', '\n');
+    }
+
+    private static async Task<BufferedCommandResult> RunMacCommandAsync(
+        ProcessKit.Command command,
+        CancellationToken ct
+    )
+    {
+        var start = DateTimeOffset.UtcNow;
+        var result = await command.OutputStringAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        var output = result.GetValueOrThrow();
+        return new(output.Code?.Value ?? -1, start, DateTimeOffset.UtcNow, output.Stdout, output.Stderr);
     }
 
     public Task<string> RunCheckedAsync(string directory, IReadOnlyList<string> arguments, CancellationToken ct) =>
@@ -103,7 +165,17 @@ public sealed partial class GitCli
         return ["-c", $"http.proxy={proxyUrl}", "-c", $"remote.origin.proxy={proxyUrl}"];
     }
 
-    private static Command CreateCommand(string directory, IReadOnlyList<string> arguments, GitRunOptions options)
+    private static string[] GitArguments(IReadOnlyList<string> arguments, GitRunOptions options) =>
+        [
+            "-c",
+            "protocol.file.allow=never",
+            "-c",
+            "protocol.ext.allow=never",
+            .. ProxyArguments(options.ProxyUrl),
+            .. arguments,
+        ];
+
+    private static Dictionary<string, string?> GitEnvironment(GitRunOptions options)
     {
         var environment = new Dictionary<string, string?>();
         if (options.EnvironmentVariables is not null)
@@ -111,15 +183,19 @@ public sealed partial class GitCli
                 environment[name] = value;
         environment["GIT_TERMINAL_PROMPT"] = "0";
         environment["GIT_EDITOR"] = "true";
+        return environment;
+    }
 
+    private static CliWrap.Command CreateCommand(
+        string directory,
+        IReadOnlyList<string> arguments,
+        GitRunOptions options
+    )
+    {
         var command = Cli.Wrap("git")
             .WithWorkingDirectory(directory)
-            .WithArguments(
-                new[] { "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never" }
-                    .Concat(ProxyArguments(options.ProxyUrl))
-                    .Concat(arguments)
-            )
-            .WithEnvironmentVariables(environment)
+            .WithArguments(GitArguments(arguments, options))
+            .WithEnvironmentVariables(GitEnvironment(options))
             .WithValidation(CommandResultValidation.None);
         return options.StandardInput is null
             ? command

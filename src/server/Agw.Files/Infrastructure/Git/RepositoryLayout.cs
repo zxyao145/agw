@@ -76,6 +76,18 @@ public static partial class RepositoryLayout
     )
     {
         var main = await MainPathAsync(git, root, name, ct);
+        return await WorktreePathAsync(git, root, feature, name, main, ct);
+    }
+
+    internal static async Task<string> WorktreePathAsync(
+        GitCli git,
+        string root,
+        string feature,
+        string name,
+        string main,
+        CancellationToken ct
+    )
+    {
         var path = SafePath(root, WorktreeRelativePath(root, feature, name));
         if (!File.Exists(SafePath(path, ".git")))
             throw new AgwException(ErrorCodes.ResourceNotFound, $"No worktree for {name} in feature {feature}.");
@@ -88,8 +100,13 @@ public static partial class RepositoryLayout
         await RequireWorktreeRootAsync(git, worktree, ct);
         if (main.Equals(worktree, PathComparison))
             return;
-        var common = await RunGitAsync(git, worktree, ["rev-parse", "--path-format=absolute", "--git-common-dir"], ct);
-        var mainCommon = await RunGitAsync(git, main, ["rev-parse", "--path-format=absolute", "--git-common-dir"], ct);
+        string[] arguments = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        var directories = await Task.WhenAll(
+            RunGitAsync(git, worktree, arguments, ct),
+            RunGitAsync(git, main, arguments, ct)
+        );
+        var common = directories[0];
+        var mainCommon = directories[1];
         var commonPath = PhysicalPaths.ResolveContent(Path.GetFullPath(common));
         if (!commonPath.Equals(PhysicalPaths.ResolveContent(Path.GetFullPath(mainCommon)), PathComparison))
             throw new AgwException(

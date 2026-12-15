@@ -8,9 +8,9 @@ startView(({ api, project, request }) => (
     projectId={project.id}
     request={request.params as GitDialogRequest}
     onClose={(result) => {
-      void api.ui.closeWorkspaceDialog(result).catch((error: unknown) =>
-        api.ui.notify({ type: "error", message: errorMessage(error) }),
-      );
+      void api.ui
+        .closeWorkspaceDialog(result)
+        .catch((error: unknown) => api.ui.notify({ type: "error", message: errorMessage(error) }));
     }}
   />
 ));

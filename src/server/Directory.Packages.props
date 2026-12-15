@@ -40,6 +40,7 @@
     <PackageVersion Include="Nito.AsyncEx.Coordination" Version="5.1.2" />
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.6.2" />
     <PackageVersion Include="CliWrap" Version="3.10.5" />
+    <PackageVersion Include="ProcessKit" Version="2.12.0" />
     <PackageVersion Include="DistributedLock.Postgres" Version="1.3.1" />
     <PackageVersion Include="Cronos" Version="0.13.0" />
     <PackageVersion Include="EFCore.NamingConventions" Version="10.0.1" />

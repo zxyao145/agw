@@ -811,38 +811,79 @@ test("Sidebar_NarrowWorktreeRow_ShowsTheBranchNameBeforeItsLocation", async (t) 
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_FileOpenedDuringPoll_OpensTheSelectedFile", { timeout: 20_000 }, async (t) => {
-  const { page, projectId, beforeRequest, errors } = await openRepository(t, "sidebar");
+test(
+  "Sidebar_IdleAndReconnect_RefreshesOnlyAfterChangesOrReconnect",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, workspace, git, rpcRequests, disconnect, errors } = await openRepository(
+      t,
+      "sidebar",
+    );
+    await page.locator('[data-branch="main"]').waitFor();
+    const reads = () => rpcRequests.filter(({ method }) => method.startsWith("repositories."));
+    // 跨过原来的刷新周期，检查空闲时的实际请求数。Observe idle traffic across a full refresh interval.
+    await new Promise((resolve) => setTimeout(resolve, 5500));
+    assert.deepEqual(
+      reads().map(({ method }) => method),
+      ["repositories.snapshot"],
+    );
+    git("branch", "created-outside");
+    await page.locator('[data-branch="created-outside"]').waitFor();
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    disconnect();
+    const offline = page.getByText("Reconnecting.", { exact: false });
+    await offline.waitFor();
+    await writeFile(resolve(workspace, "project", "offline.txt"), "new\n");
+    await offline.waitFor({ state: "detached" });
+    await page.getByRole("treeitem", { name: "offline.txt (Untracked)" }).waitFor();
+    assert.deepEqual(errors, []);
+  },
+);
+
+test("History_SelectCommitAgain_ReusesDetailsDiffAndBlobs", { timeout: 25_000 }, async (t) => {
+  const { page, newer, older, rpcRequests, errors } = await openRepository(t, "history");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  async function select(id: string, text: string) {
+    await page.locator(`[data-commit-id="${id}"]`).click();
+    await page.locator(".history-full-hash code").filter({ hasText: id }).waitFor();
+    await page.locator(".diff-code").filter({ hasText: text }).first().waitFor();
+  }
+  await select(newer, "Newer");
+  await select(older, "Older");
+  const start = rpcRequests.length;
+  await select(newer, "Newer");
+  assert.deepEqual(
+    rpcRequests.slice(start).filter(({ method }) => method.startsWith("repositories.")),
+    [],
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_FileOpenedFromSnapshot_DoesNotReadRootAgain", { timeout: 20_000 }, async (t) => {
+  const { page, projectId, beforeRequest, rpcRequests, errors } = await openRepository(
+    t,
+    "sidebar",
+  );
   await page.getByRole("tab", { name: "Files", exact: true }).click();
   const file = page.getByRole("treeitem", { name: "README.md" });
   await file.waitFor();
-  const started = Promise.withResolvers<void>();
-  const read = Promise.withResolvers<void>();
-  const poll = Promise.withResolvers<void>();
   const opened = Promise.withResolvers<unknown>();
-  t.after(() => read.resolve());
-  let reading = false;
   beforeRequest(({ method, input }) => {
-    if (method === "repositories.tree" && input.path === "" && !reading) {
-      reading = true;
-      started.resolve();
-      return read.promise;
-    }
-    if (reading && method === "repositories.get") poll.resolve();
     if (method === "workspace.openFile") opened.resolve(input.uri);
   });
 
   await file.click();
-  await started.promise;
-  await poll.promise;
-  read.resolve();
-
   assert.equal(await opened.promise, `agw-cloud://local/${projectId}/workspace/project/README.md`);
+  assert.deepEqual(
+    rpcRequests.filter((r) => r.method.startsWith("repositories.")).map((r) => r.method),
+    ["repositories.snapshot"],
+  );
   assert.deepEqual(errors, []);
 });
 
 test(
-  "Sidebar_ChangesTree_PreservesFileActionsAndDirectoryStateAcrossPolls",
+  "Sidebar_ChangesTree_PreservesFileActionsAndDirectoryStateAcrossUpdates",
   { timeout: 35_000 },
   async (t) => {
     const { page, workspace, projectId, git, beforeRequest, rpcRequests, errors } =
@@ -1345,6 +1386,9 @@ test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", a
   );
   await stageDirectory.click();
   await tree.getByRole("treeitem", { name: "Staged (3 files)", exact: true }).waitFor();
+  // 等待预览对应的写入完成。Wait for the write behind the staging preview.
+  const idle = page.locator('main.sidebar[aria-busy="false"]');
+  await idle.waitFor();
   assert.equal(git("show", ":README.md"), "Index");
   assert.equal(
     git("diff", "--cached", "--name-only"),
@@ -1360,9 +1404,11 @@ test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", a
   await stage.waitFor();
   await tree.getByRole("button", { name: "Stage All", exact: true }).click();
   await tree.getByRole("treeitem", { name: "Staged (4 files)", exact: true }).waitFor();
+  await idle.waitFor();
   assert.equal(git("show", ":README.md"), "Working");
   await tree.getByRole("button", { name: "Unstage All", exact: true }).click();
   await tree.getByRole("treeitem", { name: "Unstaged (4 files)", exact: true }).waitFor();
+  await idle.waitFor();
   assert.equal(git("diff", "--cached", "--name-only"), "");
   assert.match(git("diff", "README.md"), /\+Working/u);
   assert.deepEqual(errors, []);
@@ -1411,7 +1457,7 @@ test(
 );
 
 test(
-  "Sidebar_ChangesTree_ShowsSlowResponseWhileNextPollIsPending",
+  "Sidebar_ChangesTree_ShowsSlowResponseWhileNextSnapshotIsPending",
   { timeout: 25_000 },
   async (t) => {
     const { page, workspace, afterRequest, errors } = await openRepository(t, "sidebar");
@@ -1426,8 +1472,8 @@ test(
     const release = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
     let received = 0;
     afterRequest(async ({ method }, response) => {
-      if (method !== "repositories.changes") return;
-      const changes = response as { path: string }[];
+      if (method !== "repositories.snapshot") return;
+      const { changes } = response as { changes: { path: string }[] };
       if (!changes.some(({ path }) => path === "during-poll.txt")) return;
       const index = received++;
       captured[index]?.resolve();
@@ -1436,6 +1482,8 @@ test(
     try {
       await writeFile(resolve(checkout, "during-poll.txt"), "During poll\n");
       await captured[0].promise;
+      await writeFile(resolve(checkout, "later.txt"), "Later\n");
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
       await captured[1].promise;
       release[0].resolve();
       await tree
@@ -1466,7 +1514,11 @@ test(
     const staleCaptured = Promise.withResolvers<void>();
     const releaseStale = Promise.withResolvers<void>();
     afterRequest(async ({ method }, response) => {
-      if (method !== "repositories.changes" || (response as unknown[]).length > 0) return;
+      if (
+        method !== "repositories.snapshot" ||
+        (response as { changes: unknown[] }).changes.length > 0
+      )
+        return;
       staleCaptured.resolve();
       await releaseStale.promise;
     });
@@ -1665,33 +1717,37 @@ test(
 );
 
 test("Sidebar_SelectBranch_KeepsTheBranchListWithoutLoadingIt", { timeout: 20_000 }, async (t) => {
-  const { page, rpcRequests, beforeRequest, errors } = await openRepository(t, "sidebar");
+  const { page, rpcRequests, errors } = await openRepository(t, "sidebar");
   const row = page.locator('[data-branch="A"]');
   await row.waitFor();
-  // 挂起轮询的 repositories.get，轮询就不会再加载分支列表。
-  // Holding the poll's repositories.get keeps polling from loading the branch list.
-  const polled = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const changesLoaded = Promise.withResolvers<void>();
-  t.after(() => release.resolve());
-  beforeRequest(({ method, input }) => {
-    if (method === "repositories.get") {
-      polled.resolve();
-      return release.promise;
-    }
-    if (method === "repositories.changes" && input.branch === "A") changesLoaded.resolve();
-  });
-  await polled.promise;
   const element = (await row.elementHandle())!;
   const start = rpcRequests.length;
 
   await row.click();
-  await changesLoaded.promise;
   await page.locator('[data-branch="A"][aria-current="true"]').waitFor();
 
   assert.equal(await element.evaluate((node) => node.isConnected), true);
   assert.deepEqual(
-    rpcRequests.slice(start).filter(({ method }) => method === "repositories.branches"),
+    rpcRequests
+      .slice(start)
+      .filter(
+        ({ method }) =>
+          method === "repositories.branches" ||
+          method === "repositories.changes" ||
+          method === "repositories.snapshot",
+      ),
+    [],
+  );
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md" }).waitFor();
+  await page.getByRole("tab", { name: "Branches", exact: true }).click();
+  const returnStart = rpcRequests.length;
+  await page.locator('[data-branch="main"]').click();
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md" }).waitFor();
+  assert.deepEqual(
+    rpcRequests.slice(returnStart).filter(({ method }) => method.startsWith("repositories.")),
     [],
   );
   assert.deepEqual(errors, []);
