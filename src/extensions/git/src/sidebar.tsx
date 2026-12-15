@@ -83,7 +83,11 @@ import {
   WorkspaceMenuButton,
   type WorkspaceMenuAction,
 } from "./ui/workspace-menu";
-import { GitWorkspaceDialog, type GitDialogRequest } from "./workspace-dialog";
+import {
+  GitWorkspaceDialog,
+  type GitDialogRequest,
+  type GitDialogResult,
+} from "./workspace-dialog";
 import "./ui/styles.css";
 
 type BranchRowData = {
@@ -854,18 +858,14 @@ function RepositorySidebar({
     setRemoteOperation("push");
     setError("");
     try {
-      const confirmed = await api.dialog.showMessageBox({
-        type: "info",
-        message: `Push "${source.name}" to "${destination}"?`,
-        detail:
-          `Repository ${repository}. Only committed changes will be pushed.` +
-          (source.upstream ? "" : ` Git will set ${destination} as the upstream.`) +
-          " Force Push can overwrite remote commits and will stop if the remote branch has changed.",
-        buttons: ["Cancel", "Push", "Force Push"],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      if (confirmed !== 1 && confirmed !== 2) return;
+      const confirmed = await api.ui.showWorkspaceDialog<GitDialogResult>("operation-dialog", {
+        kind: "push",
+        repository,
+        source: source.name,
+        destination,
+        setUpstream: !source.upstream,
+      } satisfies GitDialogRequest);
+      if (confirmed?.pushMode !== "normal" && confirmed?.pushMode !== "force") return;
       if (!active.current || gen !== branchesGeneration.current) return;
       const proxyUrl = await readProxyUrl(api);
       const value = await api.repositories.push({
@@ -873,7 +873,7 @@ function RepositorySidebar({
         repository,
         branch: source.name,
         proxyUrl,
-        forceWithLease: confirmed === 2 ? (remoteHead ?? "") : undefined,
+        forceWithLease: confirmed.pushMode === "force" ? (remoteHead ?? "") : undefined,
       });
       if (gen === branchesGeneration.current) setBranchList(value);
       broadcastRefsChanged(api, project.id, repository);

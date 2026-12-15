@@ -64,24 +64,28 @@ test("DesktopToaster_NarrowWindow_KeepsTheTopOffset", async (t) => {
   assert.equal((await page.locator(activeToast).boundingBox())?.y, 100);
 });
 
-test("DesktopToaster_LongNotice_ScrollsAndCanBeDismissed", async (t) => {
+test("DesktopToaster_LongNotice_GrowsWithoutScrollingAndCanBeDismissed", async (t) => {
   const page = await open(t);
+  const viewport = { width: 980, height: 680 };
+  await page.setViewportSize(viewport);
   await page.getByRole("button", { name: "Long message" }).click();
   const toast = page.locator(activeToast);
   const content = toast.locator("[data-content]");
   await waitForToast(page);
-  const bounds = await content.boundingBox();
-  assert.ok(bounds);
-  await page.mouse.move(bounds.x + 10, bounds.y + bounds.height / 2);
-  await page.mouse.wheel(0, 2_000);
-  await page.waitForFunction((selector) => {
-    const content = document.querySelector(`${selector} [data-content]`);
-    return (
-      content &&
-      content.scrollTop > 0 &&
-      content.scrollTop >= content.scrollHeight - content.clientHeight - 1
-    );
-  }, activeToast);
+  const bounds = (await toast.boundingBox())!;
+  assert.equal(bounds.y, 100);
+  assert.ok(bounds.height > 32);
+  assert.ok(bounds.y + bounds.height <= viewport.height);
+  assert.ok(
+    await content.evaluate(
+      (element) =>
+        element.scrollHeight <= element.clientHeight && element.scrollWidth <= element.clientWidth,
+    ),
+  );
+  assert.equal(
+    await toast.locator("..").evaluate((element) => getComputedStyle(element).clipPath),
+    "none",
+  );
   await toast.getByRole("button", { name: "Close toast" }).click();
   await toast.waitFor({ state: "detached" });
 });

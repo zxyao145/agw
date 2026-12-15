@@ -152,6 +152,10 @@ small {
   color: var(--background);
 }
 
+.ui-button-destructive:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--destructive) 88%, var(--foreground));
+}
+
 .ui-button:disabled,
 .sidebar-commit-actions > .ui-button:disabled + .ui-icon-button {
   opacity: 0.55;
@@ -791,6 +795,10 @@ button.ui-ref-chip {
 
 .ui-inline-alert-info {
   background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.push-summary {
+  overflow-wrap: anywhere;
 }
 
 .ui-spinner {

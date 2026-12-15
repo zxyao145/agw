@@ -214,6 +214,8 @@ export function Dialog({
   cancellable = false,
   error,
   submitLabel,
+  submitVariant = "primary",
+  autoFocusCancel,
   submitDisabledReason,
   busyLabel = "Working…",
   cancelLabel = "Cancel",
@@ -230,6 +232,8 @@ export function Dialog({
   cancellable?: boolean;
   error?: string;
   submitLabel?: string;
+  submitVariant?: "primary" | "destructive";
+  autoFocusCancel?: boolean;
   submitDisabledReason?: string;
   busyLabel?: string;
   cancelLabel?: string;
@@ -250,7 +254,7 @@ export function Dialog({
   const disabledReason = busy ? busyLabel : submitDisabledReason;
   const submitButton = submitLabel && (
     <Button
-      variant="primary"
+      variant={submitVariant}
       disabled={Boolean(disabledReason)}
       aria-description={disabledReason}
       onClick={submit}
@@ -321,7 +325,11 @@ export function Dialog({
               </fieldset>
               {error && <InlineAlert tone="error">{error}</InlineAlert>}
               <footer className="ui-dialog-footer">
-                <Button disabled={busy && !cancellable} onClick={() => requestClose(false)}>
+                <Button
+                  autoFocus={autoFocusCancel}
+                  disabled={busy && !cancellable}
+                  onClick={() => requestClose(false)}
+                >
                   {cancelLabel}
                 </Button>
                 {submitButton && disabledReason ? (

@@ -2017,9 +2017,31 @@ test("RebaseDialog_WorkspaceWidthPreservesUpstreamSelectionAndSubmission", async
   assert.deepEqual(errors, []);
 });
 
+test("PushDialog_LongBranch_KeepsBothPushModesInOneDialog", async (t) => {
+  const { page, row, branch, rpcRequests, errors } = await openNarrowSidebarWithLongBranch(t);
+  await row.click({ button: "right" });
+  const push = page.getByRole("menuitem", { name: "Push…", exact: true });
+  await push.waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: /Force Push/ }).count(), 0);
+  await push.click();
+  const dialog = page.getByRole("dialog", { name: "Push", exact: true });
+  await dialog.getByText(`Push "${branch}" to "origin/${branch}"?`).waitFor();
+  await dialog.getByRole("checkbox", { name: "Force Push" }).check();
+  const submit = dialog.getByRole("button", { name: "Force Push", exact: true });
+  await submit.hover();
+  assert.ok(await submit.evaluate((button) => button.classList.contains("ui-button-destructive")));
+  assert.ok(await dialog.evaluate((node) => node.scrollWidth === node.clientWidth));
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+  assert.ok(!rpcRequests.some(({ method }) => method === "repositories.push"));
+  assert.deepEqual(errors, []);
+});
+
 test("Sidebar_Push_ConfirmsSelectedLocalBranchAndRefreshesOrigin", async (t) => {
-  const { page, git, remote, rpcRequests, answerMessageBoxes, beforeRequest, errors, newer } =
-    await openRepository(t, "sidebar");
+  const { page, git, remote, rpcRequests, beforeRequest, errors, newer } = await openRepository(
+    t,
+    "sidebar",
+  );
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
   const address = probe.address();
@@ -2052,23 +2074,36 @@ test("Sidebar_Push_ConfirmsSelectedLocalBranchAndRefreshesOrigin", async (t) => 
   const row = page.locator('[data-branch="publish/topic"]');
   await row.click();
   await row.and(page.locator('[aria-current="true"]')).waitFor();
-  answerMessageBoxes(0);
   const push = page.getByRole("button", { name: "Push", exact: true });
   await push.click();
+  const dialog = page.getByRole("dialog", { name: "Push", exact: true });
+  const force = dialog.getByRole("checkbox", { name: "Force Push" });
+  const confirmPush = dialog.getByRole("button", { name: "Push", exact: true });
+  const confirmForce = dialog.getByRole("button", { name: "Force Push", exact: true });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  await dialog.getByText('Push "publish/topic" to "origin/publish/topic"?').waitFor();
+  assert.ok(await cancel.evaluate((button) => document.activeElement === button));
+  assert.equal(await force.isChecked(), false);
+  assert.ok(await confirmPush.isVisible());
+  assert.equal(await confirmForce.count(), 0);
+  assert.equal(await dialog.getByText(/overwrite remote commits/).count(), 0);
+  await force.check();
+  await dialog.getByText(/overwrite remote commits/).waitFor();
+  assert.ok(await confirmForce.isVisible());
+  assert.equal(await confirmPush.count(), 0);
+  await page.keyboard.press("Escape");
   await page.locator('main.sidebar[aria-busy="false"]').waitFor();
-  const confirmation = rpcRequests.find(({ method }) => method === "dialog.showMessageBox")!.input;
-  assert.match(String(confirmation.message), /origin\/publish\/topic/);
-  assert.deepEqual(confirmation.buttons, ["Cancel", "Push", "Force Push"]);
-  assert.equal(confirmation.defaultId, 0);
-  assert.equal(confirmation.cancelId, 0);
   assert.ok(!rpcRequests.some(({ method }) => method === "repositories.push"));
   const notification = Promise.withResolvers<Record<string, unknown>>();
   beforeRequest(({ method, input }) => {
     if (method === "ui.notify") notification.resolve(input);
   });
-  answerMessageBoxes(1);
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Push…", exact: true }).click();
+  assert.equal(await force.isChecked(), false);
+  await force.check();
+  await force.uncheck();
+  await confirmPush.click();
   const result = await notification.promise;
   assert.equal(result.type, "success", String(result.message));
   await page.locator('[data-branch="origin/publish/topic"]').waitFor();
@@ -2078,10 +2113,12 @@ test("Sidebar_Push_ConfirmsSelectedLocalBranchAndRefreshesOrigin", async (t) => 
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].input.forceWithLease, undefined);
 
-  answerMessageBoxes(2);
   await page.locator('[data-branch="A"]').click();
   await page.locator('[data-branch="A"][aria-current="true"]').waitFor();
   await push.click();
+  await dialog.getByText('Push "A" to "origin/A"?').waitFor();
+  await force.check();
+  await confirmForce.click();
   await page.locator('main.sidebar[aria-busy="false"]').waitFor();
   const forced = rpcRequests.findLast(({ method }) => method === "repositories.push")!.input;
   assert.equal(forced.branch, "A");

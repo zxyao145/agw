@@ -2363,7 +2363,7 @@ async function hostOverlays(): Promise<void> {
   const mainSnapshot = `[data-frame-id="${main.frameId}"] img`;
   await untilHost(`!document.querySelector('${mainSnapshot}')`, "the dialog snapshot to go away");
 
-  // 长通知在窗口顶部下方显示，并且可以滚动。Long toasts appear below the window top and can scroll.
+  // 长通知根据正文高度展开。Long toasts grow to fit the message.
   await api(main, `api.ui.notify({ type: "info", message: "Overlay toast ".repeat(60) });`);
   await untilHost(
     `(() => {
@@ -2380,9 +2380,8 @@ async function hostOverlays(): Promise<void> {
   assert.equal(
     await evalHost<boolean>(`(() => {
       const content = document.querySelector('[data-sonner-toast] [data-content]');
-      content.scrollTop = content.scrollHeight;
       const toast = content.closest('[data-sonner-toast]').getBoundingClientRect();
-      return toast.top === 100 && content.scrollTop > 0;
+      return toast.top === 100 && toast.height > 32 && content.scrollHeight <= content.clientHeight;
     })()`),
     true,
   );
