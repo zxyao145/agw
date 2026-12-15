@@ -581,14 +581,112 @@ button.ui-ref-chip {
   cursor: col-resize;
 }
 
-.ui-split-pane-vertical .ui-split-separator {
-  height: 4px;
-  cursor: row-resize;
-}
-
 .ui-split-separator:hover,
 .ui-split-separator:focus-visible {
   background: var(--primary);
+}
+
+.ui-row-resizer {
+  --resize-color: var(--graph-1);
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 10px;
+  margin: -5px 0;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.ui-row-resizer:focus-visible {
+  outline: none;
+}
+
+.ui-row-resizer::before,
+.ui-row-resizer::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  content: "";
+}
+
+.ui-row-resizer::before {
+  width: 100%;
+  height: 2px;
+}
+
+.ui-row-resizer::after {
+  width: 24px;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted-foreground) 35%, var(--border));
+}
+
+.ui-row-resizer:is(:hover, :focus-visible, [data-separator="hover"])::before {
+  background: color-mix(in srgb, var(--resize-color) 55%, transparent);
+}
+
+.ui-row-resizer:is(:hover, :focus-visible, [data-separator="hover"])::after {
+  width: 32px;
+  background: var(--resize-color);
+}
+
+.ui-row-resizer[data-resizing="limit"] {
+  --resize-color: var(--graph-3);
+}
+
+.ui-row-resizer[data-resizing]::before,
+.ui-row-resizer[data-resizing]::after {
+  background: var(--resize-color);
+}
+
+.ui-row-resizer[data-resizing]::after {
+  width: 36px;
+  height: 4px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--resize-color) 18%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ui-row-resizer::before,
+  .ui-row-resizer::after {
+    transition:
+      background-color 100ms,
+      box-shadow 100ms;
+  }
+}
+
+.ui-resize-hint {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--resize-color);
+  border-radius: 7px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 3px 8px color-mix(in srgb, var(--foreground) 10%, transparent);
+  font: 600 12px/16px var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ui-resize-hint::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--resize-color);
+  content: "";
+}
+
+.ui-resize-hint > span {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--resize-color) 15%, transparent);
+  color: var(--repo-modified);
+  font-size: 10px;
 }
 
 .ui-virtual-list {

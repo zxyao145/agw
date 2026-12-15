@@ -263,77 +263,80 @@ export function Dialog({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={requestClose}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ui-dialog-overlay" />
-        <DialogPrimitive.Content
-          className={`ui-dialog ui-dialog-${size}`}
-          aria-busy={busy}
-          onEscapeKeyDown={(event) => {
-            if (busy && !cancellable) event.preventDefault();
-          }}
-          onPointerDownOutside={(event) => {
-            if (busy && !cancellable) event.preventDefault();
-          }}
-        >
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              submit();
+        {/* 让 Overlay 的滚动限制识别通过 Portal 渲染的下拉列表。
+            Keep portaled dropdowns inside the Overlay's React tree for scroll locking. */}
+        <DialogPrimitive.Overlay className="ui-dialog-overlay">
+          <DialogPrimitive.Content
+            className={`ui-dialog ui-dialog-${size}`}
+            aria-busy={busy}
+            onEscapeKeyDown={(event) => {
+              if (busy && !cancellable) event.preventDefault();
             }}
-            onKeyDown={(event) => {
-              if (
-                event.defaultPrevented ||
-                event.nativeEvent.isComposing ||
-                event.key !== "Enter" ||
-                !(event.target instanceof HTMLInputElement) ||
-                event.target.type !== "text" ||
-                event.target.closest('[role="combobox"]')
-              )
-                return;
-              // iframe 禁止原生提交，保留文本输入的 Enter 操作。The iframe blocks native submissions, so handle Enter for text inputs.
-              event.preventDefault();
-              submit();
+            onPointerDownOutside={(event) => {
+              if (busy && !cancellable) event.preventDefault();
             }}
           >
-            <header className="ui-dialog-header">
-              <div>
-                <DialogPrimitive.Title className="ui-dialog-title">{title}</DialogPrimitive.Title>
-                {description && (
-                  <DialogPrimitive.Description className="ui-dialog-description">
-                    {description}
-                  </DialogPrimitive.Description>
-                )}
-              </div>
-              <DialogPrimitive.Close asChild>
-                <Button
-                  aria-label="Close"
-                  className="ui-icon-button"
-                  size="sm"
-                  disabled={busy && !cancellable}
-                >
-                  <X size={16} />
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                submit();
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.defaultPrevented ||
+                  event.nativeEvent.isComposing ||
+                  event.key !== "Enter" ||
+                  !(event.target instanceof HTMLInputElement) ||
+                  event.target.type !== "text" ||
+                  event.target.closest('[role="combobox"]')
+                )
+                  return;
+                // iframe 禁止原生提交，保留文本输入的 Enter 操作。The iframe blocks native submissions, so handle Enter for text inputs.
+                event.preventDefault();
+                submit();
+              }}
+            >
+              <header className="ui-dialog-header">
+                <div>
+                  <DialogPrimitive.Title className="ui-dialog-title">{title}</DialogPrimitive.Title>
+                  {description && (
+                    <DialogPrimitive.Description className="ui-dialog-description">
+                      {description}
+                    </DialogPrimitive.Description>
+                  )}
+                </div>
+                <DialogPrimitive.Close asChild>
+                  <Button
+                    aria-label="Close"
+                    className="ui-icon-button"
+                    size="sm"
+                    disabled={busy && !cancellable}
+                  >
+                    <X size={16} />
+                  </Button>
+                </DialogPrimitive.Close>
+              </header>
+              <fieldset className="ui-dialog-fields" disabled={busy}>
+                {children}
+              </fieldset>
+              {error && <InlineAlert tone="error">{error}</InlineAlert>}
+              <footer className="ui-dialog-footer">
+                <Button disabled={busy && !cancellable} onClick={() => requestClose(false)}>
+                  {cancelLabel}
                 </Button>
-              </DialogPrimitive.Close>
-            </header>
-            <fieldset className="ui-dialog-fields" disabled={busy}>
-              {children}
-            </fieldset>
-            {error && <InlineAlert tone="error">{error}</InlineAlert>}
-            <footer className="ui-dialog-footer">
-              <Button disabled={busy && !cancellable} onClick={() => requestClose(false)}>
-                {cancelLabel}
-              </Button>
-              {submitButton && disabledReason ? (
-                <Tooltip content={disabledReason}>
-                  <span className="ui-disabled-submit" tabIndex={0}>
-                    {submitButton}
-                  </span>
-                </Tooltip>
-              ) : (
-                submitButton
-              )}
-            </footer>
-          </form>
-        </DialogPrimitive.Content>
+                {submitButton && disabledReason ? (
+                  <Tooltip content={disabledReason}>
+                    <span className="ui-disabled-submit" tabIndex={0}>
+                      {submitButton}
+                    </span>
+                  </Tooltip>
+                ) : (
+                  submitButton
+                )}
+              </footer>
+            </form>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Overlay>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );
@@ -712,6 +715,39 @@ export function Checkbox({
   );
 }
 
+export function useRowResizeHandle(height: number, atMin: boolean, atMax: boolean) {
+  const [position, setPosition] = React.useState<React.CSSProperties>();
+  const limit = atMin ? "Min" : atMax ? "Max" : null;
+  const track = ({ clientX: x, clientY: y }: React.PointerEvent) => {
+    const right = window.innerWidth - x;
+    const bottom = window.innerHeight - y;
+    setPosition({
+      ...(right < 190 ? { right: Math.max(0, right) + 14 } : { left: Math.max(0, x) + 14 }),
+      ...(bottom < 48 ? { bottom: Math.max(0, bottom) + 14 } : { top: Math.max(0, y) + 14 }),
+    });
+  };
+
+  return {
+    className: "ui-row-resizer",
+    "data-resizing": position ? (limit ? "limit" : "active") : undefined,
+    onPointerDownCapture(event: React.PointerEvent) {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      track(event);
+    },
+    onPointerMoveCapture(event: React.PointerEvent) {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) track(event);
+    },
+    onLostPointerCapture: () => setPosition(undefined),
+    children: position && (
+      <span aria-hidden="true" className="ui-resize-hint" style={position}>
+        {height}px{limit && ` (${limit})`}
+        {limit && <span>LIMIT</span>}
+      </span>
+    ),
+  };
+}
+
 export function SplitPane({
   id,
   orientation = "horizontal",
@@ -732,6 +768,14 @@ export function SplitPane({
   className?: string;
 }) {
   const storageKey = `bare-repository:split-pane:${id}`;
+  const vertical = orientation === "vertical";
+  const [firstHeight, setFirstHeight] = React.useState(0);
+  const [secondHeight, setSecondHeight] = React.useState(0);
+  const rowHandle = useRowResizeHandle(
+    firstHeight,
+    firstHeight <= Number(firstMinSize),
+    secondHeight <= secondMinSize,
+  );
   const [defaultLayout] = React.useState(() => {
     const saved = localStorage.getItem(storageKey);
     return saved
@@ -750,11 +794,24 @@ export function SplitPane({
         .filter(Boolean)
         .join(" ")}
     >
-      <Panel id="first" minSize={firstMinSize} className="ui-split-panel">
+      <Panel
+        id="first"
+        minSize={firstMinSize}
+        className="ui-split-panel"
+        onResize={vertical ? (size) => setFirstHeight(size.inPixels) : undefined}
+      >
         {first}
       </Panel>
-      <Separator className="ui-split-separator" aria-label="Resize panels" />
-      <Panel id="second" minSize={secondMinSize} className="ui-split-panel">
+      <Separator
+        aria-label="Resize panels"
+        {...(vertical ? rowHandle : { className: "ui-split-separator" })}
+      />
+      <Panel
+        id="second"
+        minSize={secondMinSize}
+        className="ui-split-panel"
+        onResize={vertical ? (size) => setSecondHeight(size.inPixels) : undefined}
+      >
         {second}
       </Panel>
     </Group>

@@ -43,6 +43,7 @@ import {
   Spinner,
   Tabs,
   Tooltip,
+  useRowResizeHandle,
   VirtualList,
 } from "./ui";
 import { contextMenuAnchor, isContextMenuKey, useWorkspaceMenu } from "./ui/workspace-menu";
@@ -173,6 +174,7 @@ function HistoryResizeHandle({
 }) {
   const drag = useRef<{ position: number; size: number; max: number } | null>(null);
   const bottom = edge === "bottom";
+  const rowHandle = useRowResizeHandle(size, size <= min, bottom && room() <= 0);
   const coordinate = bottom ? "clientY" : "clientX";
   const direction = edge === "start" ? -1 : 1;
   const resize = (value: number, max: number) =>
@@ -188,13 +190,13 @@ function HistoryResizeHandle({
       aria-valuemin={min}
       aria-valuenow={size}
       tabIndex={0}
-      className={
-        bottom ? "history-detail-resizer" : `history-column-resizer history-column-resizer-${edge}`
-      }
+      {...(bottom
+        ? rowHandle
+        : { className: `history-column-resizer history-column-resizer-${edge}` })}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || !event.isPrimary) return;
         event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
+        if (!bottom) event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = { position: event[coordinate], size, max: size + room() };
       }}
       onPointerMove={(event) => {

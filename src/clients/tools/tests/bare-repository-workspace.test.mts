@@ -573,6 +573,48 @@ async function dragSeparator(page: Page, name: string, distance: number) {
   await page.mouse.up();
 }
 
+test("History_RowSeparators_ShowHeightAndLimitsWhileDragging", async (t) => {
+  const { page, errors } = await openRepository(t, "history");
+  await page.getByTestId("history-commit").first().click();
+  await page.getByRole("tab", { name: "Changes" }).waitFor();
+  const viewport = page.viewportSize()!;
+  for (const [pane, separator] of [
+    [
+      page.locator(".history-detail-header"),
+      page.getByRole("separator", { name: "Resize commit details" }),
+    ],
+    [page.locator(".history-commit-list"), page.locator(".history-main-split > [role=separator]")],
+  ] as const) {
+    const box = (await separator.boundingBox())!;
+    const x = box.x + box.width - 12;
+    const y = box.y + box.height / 2;
+    const grip = () => separator.evaluate((el) => getComputedStyle(el, "::after").width);
+    assert.equal(await grip(), "24px");
+    await page.mouse.move(x, y);
+    assert.equal(await grip(), "32px");
+    const height = Math.round((await pane.boundingBox())!.height);
+    await page.mouse.down();
+    const hint = separator.locator(".ui-resize-hint");
+    await page.mouse.move(x, y + 30);
+    await hint.filter({ hasText: `${height + 30}px` }).waitFor();
+    const activeColor = await hint.evaluate((el) => getComputedStyle(el).borderColor);
+    for (const [target, limit] of [
+      [-20, "Min"],
+      [viewport.height + 20, "Max"],
+    ] as const) {
+      await page.mouse.move(x, target);
+      await hint.filter({ hasText: limit }).waitFor();
+      assert.notEqual(await hint.evaluate((el) => getComputedStyle(el).borderColor), activeColor);
+      const bounds = (await hint.boundingBox())!;
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
+      assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height);
+    }
+    await page.mouse.up();
+    await hint.waitFor({ state: "detached" });
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("History_CommitDetails_ResizeAboveTabsAndRestoreAutomaticHeight", async (t) => {
   const { page, errors, newer, older } = await openRepository(t, "history");
   await page.getByRole("button", { name: "History reference" }).click();
@@ -1891,6 +1933,24 @@ test("Sidebar_FeatureWithoutCommitsAhead_AllowsSubmittingMergeIntoDefaultBranch"
     ["repositories.merge"],
   );
   assert.equal(git("rev-parse", "main"), before);
+  assert.deepEqual(errors, []);
+});
+
+test("RebaseDialog_ManyBranches_ScrollsOntoOptionsWithMouseWheel", async (t) => {
+  const { page, git, errors } = await openRepository(t, "sidebar");
+  for (let i = 0; i < 12; i++) git("branch", `topic-${i}`);
+  await page.reload();
+  await page.locator('[data-branch="A"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rebase", exact: true }).click();
+  await page.getByRole("button", { name: "Onto", exact: true }).click();
+
+  const options = page.getByRole("listbox", { name: "Onto references" });
+  await options.hover();
+  assert.ok(await options.evaluate((list) => list.scrollHeight > list.clientHeight));
+  await page.mouse.wheel(0, 240);
+  await page.waitForFunction((list) => list.scrollTop > 0, await options.elementHandle(), {
+    timeout: 2000,
+  });
   assert.deepEqual(errors, []);
 });
 
