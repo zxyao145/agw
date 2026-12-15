@@ -28,6 +28,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import {
   Avatar,
@@ -93,6 +94,8 @@ type DiffMode = "unified" | "split";
 type DetailTab = "changes" | "tree";
 
 const PAGE_SIZE = 200;
+const MIN_DETAIL_HEADER_HEIGHT = 53;
+const MIN_DETAIL_CONTENT_HEIGHT = 100;
 const EMPTY_GRAPH: GraphState = { lanes: [], colors: [], nextColor: 0 };
 const NO_COLLAPSED_CHANGES: ReadonlySet<string> = new Set();
 
@@ -150,63 +153,127 @@ function CommitRefs({
   );
 }
 
-/**
- * 列边界上的拖动条：拖动或用方向键调整一列的宽度，双击恢复默认宽度。`end` 位于列的右边界，`start` 位于左边界。
- * A handle on a column boundary: drag it or use the arrow keys to resize one column, and double-click to restore the
- * default width. `end` sits on the column's right boundary and `start` on its left boundary.
- */
-function ColumnResizeHandle({
-  column,
+/** 拖动或用方向键调整尺寸，双击恢复默认值。Drag or use the arrow keys to resize, double-click to reset. */
+function HistoryResizeHandle({
   label,
   edge,
-  width,
+  size,
+  min,
   room,
   onResize,
+  onReset,
 }: {
-  column: HistoryColumn;
   label: string;
-  edge: "start" | "end";
-  width: number;
-  /** 这一列当前还能增加的宽度。How much wider the column can currently get. */
+  edge: "start" | "end" | "bottom";
+  size: number;
+  min: number;
   room(): number;
-  onResize(column: HistoryColumn, width: number | null): void;
+  onResize(size: number): void;
+  onReset(): void;
 }) {
-  const drag = useRef<{ x: number; width: number; max: number } | null>(null);
-  const direction = edge === "end" ? 1 : -1;
-  const min = MIN_HISTORY_COLUMN_WIDTHS[column];
+  const drag = useRef<{ position: number; size: number; max: number } | null>(null);
+  const bottom = edge === "bottom";
+  const coordinate = bottom ? "clientY" : "clientX";
+  const direction = edge === "start" ? -1 : 1;
   const resize = (value: number, max: number) =>
-    onResize(column, Math.round(Math.min(max, Math.max(min, value))));
+    onResize(Math.round(Math.min(max, Math.max(min, value))));
   const end = () => {
     drag.current = null;
   };
   return (
     <span
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={bottom ? "horizontal" : "vertical"}
       aria-label={label}
       aria-valuemin={min}
-      aria-valuenow={width}
+      aria-valuenow={size}
       tabIndex={0}
-      className={`history-column-resizer history-column-resizer-${edge}`}
+      className={
+        bottom ? "history-detail-resizer" : `history-column-resizer history-column-resizer-${edge}`
+      }
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { x: event.clientX, width, max: width + room() };
+        drag.current = { position: event[coordinate], size, max: size + room() };
       }}
       onPointerMove={(event) => {
         const start = drag.current;
-        if (start) resize(start.width + direction * (event.clientX - start.x), start.max);
+        if (start) resize(start.size + direction * (event[coordinate] - start.position), start.max);
       }}
       onPointerUp={end}
       onPointerCancel={end}
-      onDoubleClick={() => onResize(column, DEFAULT_HISTORY_COLUMN_WIDTHS[column])}
+      onDoubleClick={onReset}
       onKeyDown={(event) => {
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        const backward = bottom ? "ArrowUp" : "ArrowLeft";
+        const forward = bottom ? "ArrowDown" : "ArrowRight";
+        if (event.key !== backward && event.key !== forward) return;
         event.preventDefault();
-        resize(width + direction * (event.key === "ArrowRight" ? 8 : -8), width + room());
+        resize(size + direction * (event.key === forward ? 8 : -8), size + room());
       }}
     />
+  );
+}
+
+function CommitDetailHeader({
+  repository,
+  collapsed,
+  children,
+}: {
+  repository: string;
+  collapsed: boolean;
+  children: ReactNode;
+}) {
+  const header = useRef<HTMLElement>(null);
+  const storageKey = `bare-repository:history:header-height:${repository}`;
+  const [height, setHeight] = useState(() => {
+    const stored = localStorage.getItem(storageKey);
+    return stored === null ? undefined : Number(stored);
+  });
+  const [bounds, setBounds] = useState({ size: MIN_DETAIL_HEADER_HEIGHT, max: Infinity });
+  const size = height === undefined ? bounds.size : Math.min(height, bounds.max);
+
+  useEffect(() => {
+    if (height === undefined) localStorage.removeItem(storageKey);
+    else localStorage.setItem(storageKey, String(height));
+  }, [height, storageKey]);
+
+  useEffect(() => {
+    const element = header.current!;
+    const pane = element.parentElement!;
+    const observer = new ResizeObserver(() => {
+      setBounds({
+        size: element.offsetHeight,
+        max: Math.max(MIN_DETAIL_HEADER_HEIGHT, pane.clientHeight - MIN_DETAIL_CONTENT_HEIGHT),
+      });
+    });
+    observer.observe(element);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <>
+      <header
+        ref={header}
+        className="history-detail-header"
+        data-collapsed={collapsed || undefined}
+        style={!collapsed && height !== undefined ? { height: size, maxHeight: "none" } : undefined}
+      >
+        {children}
+      </header>
+      {!collapsed && (
+        <HistoryResizeHandle
+          label="Resize commit details"
+          edge="bottom"
+          size={size}
+          min={MIN_DETAIL_HEADER_HEIGHT}
+          room={() => bounds.max - size}
+          onResize={setHeight}
+          onReset={() => setHeight(undefined)}
+        />
+      )}
+    </>
   );
 }
 
@@ -887,13 +954,14 @@ function HistoryPage({
   const resizeColumn = (column: HistoryColumn, width: number | null) =>
     setColumnWidths((current) => ({ ...current, [column]: width }));
   const resizeHandle = (column: HistoryColumn, title: string, edge: "start" | "end") => (
-    <ColumnResizeHandle
-      column={column}
+    <HistoryResizeHandle
       label={`Resize ${title} column`}
       edge={edge}
-      width={column === "graph" ? graphWidth : columnWidths[column]}
+      size={column === "graph" ? graphWidth : columnWidths[column]}
+      min={MIN_HISTORY_COLUMN_WIDTHS[column]}
       room={descriptionRoom}
-      onResize={resizeColumn}
+      onResize={(width) => resizeColumn(column, width)}
+      onReset={() => resizeColumn(column, DEFAULT_HISTORY_COLUMN_WIDTHS[column])}
     />
   );
   const pickerGroups = useMemo(() => branchRefGroups(branches), [branches]);
@@ -1121,7 +1189,11 @@ function HistoryPage({
       )
     ) : (
       <section className="history-detail" aria-label="Commit details">
-        <header className="history-detail-header" data-collapsed={detailsCollapsed || undefined}>
+        <CommitDetailHeader
+          key={params.repository}
+          repository={params.repository}
+          collapsed={detailsCollapsed}
+        >
           <div className="history-detail-identity">
             <IconButton
               variant="ghost"
@@ -1216,7 +1288,7 @@ function HistoryPage({
               )}
             </div>
           </div>
-        </header>
+        </CommitDetailHeader>
         {detailError && <InlineAlert tone="error">{detailError}</InlineAlert>}
         {!detail && !detailError ? (
           <div className="history-loading">

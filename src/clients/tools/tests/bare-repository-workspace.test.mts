@@ -562,14 +562,64 @@ function assertColumnsAligned(columns: Awaited<ReturnType<typeof historyColumns>
 }
 
 async function dragSeparator(page: Page, name: string, distance: number) {
-  const box = (await page.getByRole("separator", { name }).boundingBox())!;
+  const separator = page.getByRole("separator", { name });
+  const box = (await separator.boundingBox())!;
+  const horizontal = (await separator.getAttribute("aria-orientation")) === "horizontal";
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x + distance, y, { steps: 5 });
+  await page.mouse.move(horizontal ? x : x + distance, horizontal ? y + distance : y, { steps: 5 });
   await page.mouse.up();
 }
+
+test("History_CommitDetails_ResizeAboveTabsAndRestoreAutomaticHeight", async (t) => {
+  const { page, errors, newer, older } = await openRepository(t, "history");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  const select = async (id: string) => {
+    await page.locator(`[data-commit-id="${id}"]`).click();
+    await page.getByRole("tab", { name: "Changes" }).waitFor();
+  };
+  await select(newer);
+  const header = page.locator(".history-detail-header");
+  const height = async () => (await header.boundingBox())!.height;
+  const separator = page.getByRole("separator", { name: "Resize commit details" });
+  const tabs = page.getByRole("tablist", { name: "Commit details" });
+  const initial = await height();
+  const tabsTop = (await tabs.boundingBox())!.y;
+  await dragSeparator(page, "Resize commit details", 60);
+  assert.equal(await height(), initial + 60);
+  assert.equal((await tabs.boundingBox())!.y, tabsTop + 60);
+  await separator.press("ArrowUp");
+  assert.equal(await height(), initial + 52);
+
+  await page.getByRole("button", { name: "Collapse commit details" }).click();
+  assert.equal(await separator.isVisible(), false);
+  assert.ok((await height()) < initial);
+  await page.getByRole("button", { name: "Expand commit details" }).click();
+  assert.equal(await height(), initial + 52);
+  await select(older);
+  assert.equal(await height(), initial + 52);
+  await page.getByRole("tab", { name: "File tree" }).click();
+  await dragSeparator(page, "Resize commit details", -40);
+  assert.equal(await height(), initial + 12);
+  await page.reload();
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  await select(newer);
+  assert.equal(await height(), initial + 12);
+  await dragSeparator(page, "Resize commit details", 600);
+  const pane = (await page.locator(".history-detail").boundingBox())!;
+  assert.ok((await tabs.boundingBox())!.y <= pane.y + pane.height - 99);
+  await dragSeparator(page, "Resize commit details", -600);
+  const toggle = page.getByRole("button", { name: "Collapse commit details" });
+  const button = (await toggle.boundingBox())!;
+  assert.ok(button.y + button.height <= (await tabs.boundingBox())!.y);
+  await separator.dblclick();
+  assert.equal(await height(), initial);
+  assert.deepEqual(errors, []);
+});
 
 test(
   "History_ColumnBoundaries_ResizeColumnsKeepRowsAlignedAndPersist",
