@@ -1015,6 +1015,74 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     }
 
     [Fact]
+    public async Task PushAsync_SelectedBranch_PublishesAndTracksOnlyThatBranch()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await WorkspaceFixture.GitAsync(fixture.Seed, "config", "daemon.receivepack", "true");
+        await fixture.CloneAsync("alpha");
+        var main = Path.Combine(fixture.Root, "alpha");
+        await WorkspaceFixture.GitAsync(main, "branch", "other");
+        await WorkspaceFixture.GitAsync(main, "switch", "-c", "feature/topic");
+        await WorkspaceFixture.GitAsync(main, "commit", "--allow-empty", "-m", "First change");
+        await WorkspaceFixture.GitAsync(main, "switch", "trunk");
+
+        var branches = await fixture.BranchOperations.PushAsync(fixture.Root, "alpha", "feature/topic", null, Token);
+        var local = branches.Local.Single(branch => branch.Name == "feature/topic");
+        Assert.Equal("origin/feature/topic", local.Upstream);
+        Assert.Equal(0, local.Ahead);
+        Assert.Equal(local.Head, branches.Remote.Single(branch => branch.Name == local.Upstream).Head);
+        Assert.Equal(local.Head, await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "feature/topic"));
+        Assert.Equal("trunk", await WorkspaceFixture.GitAsync(main, "branch", "--show-current"));
+        Assert.Empty(await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "--list", "other"));
+
+        await WorkspaceFixture.GitAsync(main, "switch", "feature/topic");
+        await WorkspaceFixture.GitAsync(main, "branch", "--set-upstream-to=origin/trunk");
+        await WorkspaceFixture.GitAsync(main, "commit", "--allow-empty", "-m", "Second change");
+        branches = await fixture.BranchOperations.PushAsync(fixture.Root, "alpha", "feature/topic", null, Token);
+        Assert.Equal("origin/trunk", branches.Local.Single(branch => branch.Name == "feature/topic").Upstream);
+        Assert.Equal(
+            await WorkspaceFixture.GitAsync(main, "rev-parse", "HEAD"),
+            await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "feature/topic")
+        );
+    }
+
+    [Fact]
+    public async Task PushAsync_DivergedBranch_LeavesRemoteUnchanged()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await WorkspaceFixture.GitAsync(fixture.Seed, "config", "daemon.receivepack", "true");
+        await fixture.CloneAsync("alpha");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "switch", "-c", "topic");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "--allow-empty", "-m", "Remote change");
+        var remote = await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "HEAD");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "switch", "trunk");
+        await WorkspaceFixture.GitAsync(Path.Combine(fixture.Root, "alpha"), "branch", "topic");
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.BranchOperations.PushAsync(fixture.Root, "alpha", "topic", null, Token)
+        );
+        Assert.Equal(ErrorCodes.GitRemoteOperationFailed.Code, error.Code);
+        Assert.Equal(remote, await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "topic"));
+    }
+
+    [Theory]
+    [InlineData("--force")]
+    [InlineData("trunk:other")]
+    [InlineData("origin/trunk")]
+    public async Task PushAsync_InvalidOrRemoteBranch_RejectsBeforePush(string branch)
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.BranchOperations.PushAsync(fixture.Root, "alpha", branch, null, Token)
+        );
+        Assert.Equal(
+            branch == "origin/trunk" ? ErrorCodes.ResourceNotFound.Code : ErrorCodes.InvalidParam.Code,
+            error.Code
+        );
+    }
+
+    [Fact]
     public async Task FetchAsync_RemoteBranchDeleted_PrunesRemoteTrackingRef()
     {
         using var fixture = await CreateFixtureAsync();

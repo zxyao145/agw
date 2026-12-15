@@ -229,6 +229,7 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
       older,
       newer,
       workspace,
+      remote,
       rpcRequests,
       requests,
       beforeRequest(handler: typeof beforeRequest) {

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { createServer } from "node:net";
+import { basename, resolve } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
@@ -1833,6 +1836,68 @@ test("RebaseDialog_WorkspaceWidthPreservesUpstreamSelectionAndSubmission", async
     ],
   );
   assert.equal(git("rev-parse", "A"), newer);
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_Push_ConfirmsSelectedLocalBranchAndRefreshesOrigin", async (t) => {
+  const { page, git, remote, rpcRequests, answerMessageBoxes, beforeRequest, errors, newer } =
+    await openRepository(t, "sidebar");
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address();
+  assert.ok(address && typeof address !== "string");
+  probe.close();
+  await once(probe, "close");
+  const daemon = spawn("git", [
+    "daemon",
+    "--listen=127.0.0.1",
+    `--port=${address.port}`,
+    "--export-all",
+    "--enable=receive-pack",
+    `--base-path=${host.root}`,
+    remote,
+  ]);
+  t.after(() => {
+    daemon.kill();
+  });
+  await once(daemon, "spawn");
+  git(
+    "remote",
+    "set-url",
+    "--push",
+    "origin",
+    `git://127.0.0.1:${address.port}/${basename(remote)}`,
+  );
+  git("branch", "publish/topic", "B");
+  await page.reload();
+  const row = page.locator('[data-branch="publish/topic"]');
+  await row.click();
+  await row.and(page.locator('[aria-current="true"]')).waitFor();
+  answerMessageBoxes(0);
+  const push = page.getByRole("button", { name: "Push", exact: true });
+  await push.click();
+  await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+  assert.match(
+    String(rpcRequests.find(({ method }) => method === "dialog.showMessageBox")?.input.message),
+    /origin\/publish\/topic/,
+  );
+  assert.ok(!rpcRequests.some(({ method }) => method === "repositories.push"));
+  const notification = Promise.withResolvers<Record<string, unknown>>();
+  beforeRequest(({ method, input }) => {
+    if (method === "ui.notify") notification.resolve(input);
+  });
+  answerMessageBoxes(1);
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Push…", exact: true }).click();
+  const result = await notification.promise;
+  assert.equal(result.type, "success", String(result.message));
+  await page.locator('[data-branch="origin/publish/topic"]').waitFor();
+  assert.equal(git(`--git-dir=${remote}`, "rev-parse", "publish/topic"), newer);
+  assert.equal(git("branch", "--show-current"), "main");
+  assert.equal(rpcRequests.filter(({ method }) => method === "repositories.push").length, 1);
+  await page.locator('[data-branch="origin/publish/topic"]').click();
+  await page.locator('[data-branch="origin/publish/topic"][aria-current="true"]').waitFor();
+  assert.ok(await push.isDisabled());
   assert.deepEqual(errors, []);
 });
 

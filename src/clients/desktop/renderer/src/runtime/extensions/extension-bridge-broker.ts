@@ -1134,6 +1134,7 @@ export class ExtensionBridgeBroker {
             "switch",
             "restore",
             "fetch",
+            "push",
             "create-branch",
             "delete-branch",
             "merge",

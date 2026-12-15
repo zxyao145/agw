@@ -24,6 +24,14 @@ public sealed class RepositoryBranchOperationsController : ControllerBase
     public async Task<IActionResult> FetchAsync([FromBody] FetchRepositoryRequest request, CancellationToken ct) =>
         ApiResult.Ok(await _service.FetchAsync(request.ProjectId, request.Repository, request.ProxyUrl, ct));
 
+    [HttpPost("push")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryBranchList>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> PushAsync([FromBody] PushBranchRequest request, CancellationToken ct) =>
+        ApiResult.Ok(
+            await _service.PushAsync(request.ProjectId, request.Repository, request.Branch, request.ProxyUrl, ct)
+        );
+
     [HttpPost("create-branch")]
     [ProducesResponseType(typeof(ApiResult<RepositoryBranchList>), StatusCodes.Status200OK)]
     public async Task<IActionResult> CreateBranchAsync([FromBody] CreateBranchRequest request, CancellationToken ct) =>

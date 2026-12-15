@@ -17,6 +17,7 @@ import {
   ChevronRight,
   Cloud,
   CloudDownload,
+  CloudUpload,
   Download,
   File,
   Folder,
@@ -54,6 +55,7 @@ import { CHANGE_STATUS_LETTERS, ChangesTree } from "./ui/changes-tree";
 import { errorMessage, startView } from "./view";
 import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
 import { fetchRepositoryRefs, remoteBranchName, useRepositoryWatch } from "./repository-refs";
+import { readProxyUrl } from "./proxy-settings";
 import { openCompare, openHistory } from "./repository-views";
 import {
   readSidebarSelection,
@@ -363,7 +365,10 @@ function RepositorySidebar({
   const [error, setError] = useState("");
   const [treeError, setTreeError] = useState("");
   const [changesError, setChangesError] = useState("");
-  const [operationBusy, setBusy] = useState(false);
+  const [localBusy, setBusy] = useState(false);
+  const [remoteOperation, setRemoteOperation] = useState<"fetch" | "push" | null>(null);
+  const operationBusy = localBusy || remoteOperation !== null;
+  const pushBranch = branchList?.local.find((item) => item.name === branch);
   const [staging] = useState(() => new StagingQueue());
   const [queued, setQueued] = useState<StageAction[]>([]);
   const pending = useMemo(
@@ -826,7 +831,7 @@ function RepositorySidebar({
 
   async function runFetch() {
     if (!repo) return;
-    setBusy(true);
+    setRemoteOperation("fetch");
     setError("");
     const gen = branchesGeneration.current;
     try {
@@ -836,7 +841,43 @@ function RepositorySidebar({
     } catch (caught) {
       notifyOperationError(caught);
     } finally {
-      setBusy(false);
+      setRemoteOperation(null);
+    }
+  }
+
+  async function runPush(source: RepositoryBranch) {
+    if (!repo || busy) return;
+    const repository = repo.name;
+    const destination = `origin/${source.name}`;
+    const gen = branchesGeneration.current;
+    setRemoteOperation("push");
+    setError("");
+    try {
+      const confirmed = await api.dialog.showMessageBox({
+        type: "info",
+        message: `Push "${source.name}" to "${destination}"?`,
+        detail:
+          `Repository ${repository}. Only committed changes will be pushed.` +
+          (source.upstream ? "" : ` Git will set ${destination} as the upstream.`),
+        buttons: ["Cancel", "Push"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (confirmed !== 1 || !active.current || gen !== branchesGeneration.current) return;
+      const proxyUrl = await readProxyUrl(api);
+      const value = await api.repositories.push({
+        projectId: project.id,
+        repository,
+        branch: source.name,
+        proxyUrl,
+      });
+      if (gen === branchesGeneration.current) setBranchList(value);
+      broadcastRefsChanged(api, project.id, repository);
+      api.ui.notify({ type: "success", message: `Pushed ${source.name} to ${destination}.` });
+    } catch (caught) {
+      notifyOperationError(new Error(`Push to ${destination} failed. ${errorMessage(caught)}`));
+    } finally {
+      setRemoteOperation(null);
     }
   }
 
@@ -1071,6 +1112,13 @@ function RepositorySidebar({
               icon: "RefreshCw",
               run: () => void showDialog("update-remote", row),
             },
+            {
+              id: "push",
+              label: "Push…",
+              icon: "CloudUpload",
+              disabled: busy,
+              run: () => void runPush(row.branch),
+            },
           ]),
       {
         id: "merge",
@@ -1246,7 +1294,23 @@ function RepositorySidebar({
               disabled={busy}
               onClick={() => void runFetch()}
             >
-              {operationBusy ? <Spinner label="Fetching" /> : <CloudDownload size={15} />}
+              {remoteOperation === "fetch" ? (
+                <Spinner label="Fetching" />
+              ) : (
+                <CloudDownload size={15} />
+              )}
+            </IconButton>
+          )}
+          {repo && (
+            <IconButton
+              aria-label="Push"
+              tooltip={
+                pushBranch ? `Push to origin/${pushBranch.name}` : "Select a local branch to push"
+              }
+              disabled={busy || !pushBranch}
+              onClick={() => pushBranch && void runPush(pushBranch)}
+            >
+              {remoteOperation === "push" ? <Spinner label="Pushing" /> : <CloudUpload size={15} />}
             </IconButton>
           )}
           <IconButton aria-label="Refresh" tooltip="Refresh" onClick={refreshFromToolbar}>

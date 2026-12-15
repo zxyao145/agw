@@ -22,6 +22,8 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 
 **Fetch** refreshes remote-tracking branches. The **New** menu offers **New branch**, **New feature**, and **Clone repository**. **Manage repositories** and **Proxy settings** are in the **More** menu.
 
+**Push** sends the selected local branch to the same branch name on `origin`. Use the toolbar button or the branch menu and confirm the destination. Git sets an upstream if the branch has none. Existing tracking settings stay unchanged. Push uses the Project proxy settings, leaves staged and unstaged changes untouched, and never forces an update.
+
 ## History and Compare
 
 **History** shows the commit graph, authors, dates, branch names, and tags. Drag the boundaries between the column headers (or focus one and use the arrow keys) to resize Graph, Author, Date and Commit; Description takes the remaining width, and double-clicking a boundary restores that column's default width. The widths are kept in the view's local storage. Select a commit for its full message and changed files, with unified or split diffs. In **Changes**, switch between **List** and **Tree** to view the files changed by the commit. The **File tree** tab browses the full snapshot at that commit. Select multiple commits to cherry-pick them onto a local branch.
@@ -53,7 +55,7 @@ A main checkout on a different branch offers **Restore** to switch back to the d
 
 ## Proxy
 
-Open **Proxy settings** in the sidebar's **More** menu or select **Proxy** in the management view. Enter a **Proxy URL**, for example `http://127.0.0.1:7890` or `socks5h://127.0.0.1:7890`, and select **Save**. Settings are saved separately for each Server and Project. Clone and Fetch use the current Project's setting, including the fetch performed by Sync and Update from remote. The proxy address must be reachable from the Project's Server.
+Open **Proxy settings** in the sidebar's **More** menu or select **Proxy** in the management view. Enter a **Proxy URL**, for example `http://127.0.0.1:7890` or `socks5h://127.0.0.1:7890`, and select **Save**. Settings are saved separately for each Server and Project. Clone, Fetch and Push use the current Project's setting, including the fetch performed by Sync and Update from remote. The proxy address must be reachable from the Project's Server.
 
 HTTP, HTTPS, SOCKS4, SOCKS4a, SOCKS5 and SOCKS5h proxy URLs can be used for HTTPS repositories. Git receives the proxy through command-specific `http.proxy` and `remote.origin.proxy` configuration. Leaving the field empty uses the Server's existing Git configuration. SSH and `git://` repositories use their existing Server transport configuration. See the [Git proxy documentation](https://raw.githubusercontent.com/git/git/master/Documentation/config/http.adoc) and [curl proxy URL formats](https://curl.se/libcurl/c/CURLOPT_PROXY.html).
 
