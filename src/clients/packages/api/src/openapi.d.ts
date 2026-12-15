@@ -6115,6 +6115,15 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/event-stream": string;
+          };
+        };
         /** @description Bad Request */
         400: {
           headers: {

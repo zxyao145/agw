@@ -35,6 +35,7 @@ public sealed class RepositoryWorkspaceController : ControllerBase
 
     [HttpGet("watch")]
     [Produces("text/event-stream")]
+    [ProducesResponseType(typeof(string), StatusCodes.Status200OK)]
     public async Task WatchAsync([FromQuery, BindRequired] Guid projectId, CancellationToken ct)
     {
         Response.ContentType = "text/event-stream";
