@@ -25636,6 +25636,12 @@
               "null",
               "string"
             ]
+          },
+          "forceWithLease": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

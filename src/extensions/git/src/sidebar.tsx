@@ -846,9 +846,10 @@ function RepositorySidebar({
   }
 
   async function runPush(source: RepositoryBranch) {
-    if (!repo || busy) return;
+    if (!repo || !branchList || busy) return;
     const repository = repo.name;
     const destination = `origin/${source.name}`;
+    const remoteHead = branchList.remote.find((item) => item.name === destination)?.head;
     const gen = branchesGeneration.current;
     setRemoteOperation("push");
     setError("");
@@ -858,18 +859,21 @@ function RepositorySidebar({
         message: `Push "${source.name}" to "${destination}"?`,
         detail:
           `Repository ${repository}. Only committed changes will be pushed.` +
-          (source.upstream ? "" : ` Git will set ${destination} as the upstream.`),
-        buttons: ["Cancel", "Push"],
+          (source.upstream ? "" : ` Git will set ${destination} as the upstream.`) +
+          " Force Push can overwrite remote commits and will stop if the remote branch has changed.",
+        buttons: ["Cancel", "Push", "Force Push"],
         defaultId: 0,
         cancelId: 0,
       });
-      if (confirmed !== 1 || !active.current || gen !== branchesGeneration.current) return;
+      if (confirmed !== 1 && confirmed !== 2) return;
+      if (!active.current || gen !== branchesGeneration.current) return;
       const proxyUrl = await readProxyUrl(api);
       const value = await api.repositories.push({
         projectId: project.id,
         repository,
         branch: source.name,
         proxyUrl,
+        forceWithLease: confirmed === 2 ? (remoteHead ?? "") : undefined,
       });
       if (gen === branchesGeneration.current) setBranchList(value);
       broadcastRefsChanged(api, project.id, repository);

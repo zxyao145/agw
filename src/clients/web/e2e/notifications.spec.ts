@@ -109,13 +109,12 @@ standaloneHostTest(
     expect(filterBox.x + filterBox.width).toBeLessThan(refreshBox.x);
     await expect(filter.locator("svg:visible")).toHaveCount(1);
 
-    const { clientHeight, scrollHeight } = await list
-      .getByRole("list")
-      .locator("..")
-      .evaluate((element) => ({
-        clientHeight: element.clientHeight,
-        scrollHeight: element.scrollHeight,
-      }));
+    const scrollArea = list.getByRole("list").locator("..");
+    await expect(scrollArea).toHaveCSS("scrollbar-width", "thin");
+    const { clientHeight, scrollHeight } = await scrollArea.evaluate((element) => ({
+      clientHeight: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    }));
     expect(scrollHeight).toBeGreaterThan(clientHeight);
     await entries.last().scrollIntoViewIfNeeded();
     await expect(search).toBeInViewport();
@@ -140,6 +139,7 @@ standaloneHostTest(
 
     await details.getByRole("button", { name: "Next notification" }).click();
     await expect(details.getByRole("heading", { name: logTitle })).toBeVisible();
+    await expect(details.getByRole("article").locator("..")).toHaveCSS("scrollbar-width", "thin");
     await expect(details.getByText("Read", { exact: true })).toBeVisible();
     await expect(details.getByText(`3 of ${total}`, { exact: true })).toBeVisible();
     await details.getByRole("heading", { name: "Delivery" }).scrollIntoViewIfNeeded();

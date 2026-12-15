@@ -157,6 +157,7 @@ public sealed record PushBranchRequest
     [Required]
     public required string Branch { get; init; }
     public string? ProxyUrl { get; init; }
+    public string? ForceWithLease { get; init; }
 }
 
 public sealed record CreateBranchRequest

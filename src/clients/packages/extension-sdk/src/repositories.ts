@@ -247,7 +247,12 @@ export interface RepositoryWorkspaceApi {
   ): Promise<RepositoryBranchList>;
   /** 推送本地分支到 origin 的同名分支。Push a local branch to the same name on origin. */
   push(
-    input: RepositoryInput & { branch: string; proxyUrl?: string },
+    input: RepositoryInput & {
+      branch: string;
+      proxyUrl?: string;
+      /** 强制推送时预期的远端提交，空字符串要求远端分支不存在。Expected remote commit for Force Push, or "" if the branch must not exist. */
+      forceWithLease?: string;
+    },
   ): Promise<RepositoryBranchList>;
   createBranch(
     input: RepositoryInput & { name: string; startPoint: string },

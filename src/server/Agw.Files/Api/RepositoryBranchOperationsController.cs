@@ -29,7 +29,14 @@ public sealed class RepositoryBranchOperationsController : ControllerBase
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status502BadGateway)]
     public async Task<IActionResult> PushAsync([FromBody] PushBranchRequest request, CancellationToken ct) =>
         ApiResult.Ok(
-            await _service.PushAsync(request.ProjectId, request.Repository, request.Branch, request.ProxyUrl, ct)
+            await _service.PushAsync(
+                request.ProjectId,
+                request.Repository,
+                request.Branch,
+                request.ProxyUrl,
+                request.ForceWithLease,
+                ct
+            )
         );
 
     [HttpPost("create-branch")]

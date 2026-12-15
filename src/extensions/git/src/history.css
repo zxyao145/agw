@@ -295,7 +295,6 @@
   flex: none;
   max-height: 40%;
   overflow: auto;
-  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
 }
 .history-detail-identity,
@@ -307,6 +306,7 @@
 }
 .history-detail-identity {
   align-items: flex-start;
+  margin-block: 3px 2px;
 }
 .history-detail-refs:not(:empty) {
   margin-top: 4px;

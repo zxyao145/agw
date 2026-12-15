@@ -1065,6 +1065,45 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
         Assert.Equal(remote, await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "topic"));
     }
 
+    [Fact]
+    public async Task PushAsync_ForceWithLease_RequiresTheConfirmedRemoteCommitEvenAfterFetch()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await WorkspaceFixture.GitAsync(fixture.Seed, "config", "daemon.receivepack", "true");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "topic");
+        await fixture.CloneAsync("alpha");
+        var main = Path.Combine(fixture.Root, "alpha");
+        await WorkspaceFixture.GitAsync(main, "branch", "topic");
+        var confirmed = await WorkspaceFixture.GitAsync(main, "rev-parse", "origin/topic");
+
+        await WorkspaceFixture.GitAsync(fixture.Seed, "switch", "topic");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "--allow-empty", "-m", "Remote change");
+        var updated = await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "HEAD");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "switch", "trunk");
+        await fixture.BranchOperations.FetchAsync(fixture.Root, "alpha", null, Token);
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.BranchOperations.PushAsync(fixture.Root, "alpha", "topic", null, Token, confirmed)
+        );
+        Assert.Equal(ErrorCodes.GitRemoteOperationFailed.Code, error.Code);
+        Assert.Equal(updated, await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "topic"));
+
+        var branches = await fixture.BranchOperations.PushAsync(fixture.Root, "alpha", "topic", null, Token, updated);
+        Assert.Equal(confirmed, await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "topic"));
+        Assert.Equal(confirmed, branches.Remote.Single(branch => branch.Name == "origin/topic").Head);
+    }
+
+    [Fact]
+    public async Task PushAsync_ForceWithLeaseUsingNamedRef_RejectsBeforePush()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.BranchOperations.PushAsync(fixture.Root, "alpha", "trunk", null, Token, "origin/trunk")
+        );
+        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
+    }
+
     [Theory]
     [InlineData("--force")]
     [InlineData("trunk:other")]

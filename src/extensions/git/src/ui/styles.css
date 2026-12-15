@@ -1,5 +1,7 @@
 * {
   box-sizing: border-box;
+  scrollbar-color: var(--border) transparent;
+  scrollbar-width: thin;
 }
 
 :root {
@@ -1513,6 +1515,7 @@ main.sidebar {
   text-align: left;
 }
 
+.history-file-item,
 .history-tree-item {
   background: transparent;
   color: var(--foreground);
@@ -1524,6 +1527,7 @@ main.sidebar {
 
 .tree .tree-item:hover,
 .tree-item[aria-current="true"],
+.history-file-item:hover,
 .history-tree-item:hover {
   background: var(--accent);
   color: var(--accent-foreground);

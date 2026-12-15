@@ -13088,6 +13088,7 @@ export interface components {
       repository: string;
       branch: string;
       proxyUrl?: null | string;
+      forceWithLease?: null | string;
     };
     QuestionChannelAddress: {
       /** Format: uuid */

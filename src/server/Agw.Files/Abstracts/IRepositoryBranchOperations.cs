@@ -53,7 +53,8 @@ public interface IRepositoryBranchOperations
         string repository,
         string branch,
         string? proxyUrl,
-        CancellationToken ct
+        CancellationToken ct,
+        string? forceWithLease = null
     );
 
     Task<RepositoryBranchUpdate> MergeAsync(

@@ -404,7 +404,8 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
   assert.equal(await showMore.getAttribute("aria-expanded"), "false");
 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await header.getByRole("button", { name: "Copy commit hash" }).press("Enter");
+  const copyHash = header.getByRole("button", { name: "Copy commit hash" });
+  await copyHash.press("Enter");
   await page.waitForFunction(
     async (id) => (await navigator.clipboard.readText()) === id,
     longCommit,
@@ -423,6 +424,11 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
   assert.equal(await showMore.getAttribute("aria-expanded"), "false");
 
   await page.addStyleTag({ url: "/__agw/theme-defaults.css" });
+  assert.equal(
+    await copyHash.evaluate((button) => getComputedStyle(button).borderColor),
+    "rgba(0, 0, 0, 0)",
+  );
+  assert.equal(await header.evaluate((element) => getComputedStyle(element).padding), "0px");
   const messageColors = [];
   for (const [width, dark] of [
     [1100, false],
@@ -628,6 +634,7 @@ test("History_CommitDetails_ResizeAboveTabsAndRestoreAutomaticHeight", async (t)
   const height = async () => (await header.boundingBox())!.height;
   const separator = page.getByRole("separator", { name: "Resize commit details" });
   const tabs = page.getByRole("tablist", { name: "Commit details" });
+  const tabsHeight = (await tabs.boundingBox())!.height;
   const initial = await height();
   const tabsTop = (await tabs.boundingBox())!.y;
   await dragSeparator(page, "Resize commit details", 60);
@@ -638,7 +645,7 @@ test("History_CommitDetails_ResizeAboveTabsAndRestoreAutomaticHeight", async (t)
 
   await page.getByRole("button", { name: "Collapse commit details" }).click();
   assert.equal(await separator.isVisible(), false);
-  assert.ok((await height()) < initial);
+  assert.equal(await height(), tabsHeight);
   await page.getByRole("button", { name: "Expand commit details" }).click();
   assert.equal(await height(), initial + 52);
   await select(older);
@@ -655,6 +662,7 @@ test("History_CommitDetails_ResizeAboveTabsAndRestoreAutomaticHeight", async (t)
   const pane = (await page.locator(".history-detail").boundingBox())!;
   assert.ok((await tabs.boundingBox())!.y <= pane.y + pane.height - 99);
   await dragSeparator(page, "Resize commit details", -600);
+  assert.equal(await height(), tabsHeight);
   const toggle = page.getByRole("button", { name: "Collapse commit details" });
   const button = (await toggle.boundingBox())!;
   assert.ok(button.y + button.height <= (await tabs.boundingBox())!.y);
@@ -673,11 +681,16 @@ test(
       git("commit", "--allow-empty", "-m", `Filler ${index}`);
     git("switch", "main");
     await page.reload();
+    await page.getByTestId("history-commit").first().waitFor();
+    assertColumnsAligned(await historyColumns(page));
     // 滚动条占用宽度时表头必须预留同样的宽度。With scrollbars that take width the header must reserve the same gutter.
     await page.addStyleTag({
-      content: "::-webkit-scrollbar { width: 12px } ::-webkit-scrollbar-thumb { background: gray }",
+      content: `
+        .history-list-head, .history-commit-virtual-list { scrollbar-width: auto; scrollbar-color: auto }
+        ::-webkit-scrollbar { width: 12px }
+        ::-webkit-scrollbar-thumb { background: gray }
+      `,
     });
-    await page.getByTestId("history-commit").first().waitFor();
 
     const initial = await historyColumns(page);
     assert.ok(initial.gutter > 0, `gutter ${initial.gutter}`);
@@ -861,6 +874,11 @@ test("History_Toolbar_ShowsTheWholeCommitCountWhenTheRowHasRoom", async (t) => {
 test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t) => {
   const { page, errors } = await openRepository(t, "sidebar");
   await page.locator('[data-branch="main"][aria-current="true"]').waitFor();
+  const branches = page.locator(".sidebar-branch-groups");
+  assert.equal(
+    await branches.evaluate((element) => getComputedStyle(element).scrollbarWidth),
+    "thin",
+  );
   const [repository, fetch, refresh, add, more, tabs, filter] = await page.evaluate(() =>
     [
       'button[aria-label="Repository"]',
@@ -1842,6 +1860,15 @@ test(
     );
     await page.getByRole("tab", { name: "Changes" }).click();
     assert.equal(await alpha.getAttribute("aria-expanded"), "false");
+    await view.getByRole("button", { name: "List" }).click();
+    // Git 扩展未加载测试页的 Tailwind Preflight。The Git extension runs without the fixture's Tailwind Preflight.
+    await page.addStyleTag({ content: "@layer base { button { background-color: revert } }" });
+    const unselected = page.locator(".history-file-item:not(.selected)").first();
+    assert.equal(
+      await unselected.evaluate((row) => getComputedStyle(row).backgroundColor),
+      "rgba(0, 0, 0, 0)",
+    );
+    await view.getByRole("button", { name: "Tree" }).click();
     await select(base);
     await tree.getByRole("treeitem", { name: "alpha (1 file)" }).waitFor();
     assert.equal(
@@ -2020,6 +2047,7 @@ test("Sidebar_Push_ConfirmsSelectedLocalBranchAndRefreshesOrigin", async (t) => 
     `git://127.0.0.1:${address.port}/${basename(remote)}`,
   );
   git("branch", "publish/topic", "B");
+  git("fetch", remote, "refs/heads/A:refs/remotes/origin/A");
   await page.reload();
   const row = page.locator('[data-branch="publish/topic"]');
   await row.click();
@@ -2028,10 +2056,11 @@ test("Sidebar_Push_ConfirmsSelectedLocalBranchAndRefreshesOrigin", async (t) => 
   const push = page.getByRole("button", { name: "Push", exact: true });
   await push.click();
   await page.locator('main.sidebar[aria-busy="false"]').waitFor();
-  assert.match(
-    String(rpcRequests.find(({ method }) => method === "dialog.showMessageBox")?.input.message),
-    /origin\/publish\/topic/,
-  );
+  const confirmation = rpcRequests.find(({ method }) => method === "dialog.showMessageBox")!.input;
+  assert.match(String(confirmation.message), /origin\/publish\/topic/);
+  assert.deepEqual(confirmation.buttons, ["Cancel", "Push", "Force Push"]);
+  assert.equal(confirmation.defaultId, 0);
+  assert.equal(confirmation.cancelId, 0);
   assert.ok(!rpcRequests.some(({ method }) => method === "repositories.push"));
   const notification = Promise.withResolvers<Record<string, unknown>>();
   beforeRequest(({ method, input }) => {
@@ -2045,7 +2074,20 @@ test("Sidebar_Push_ConfirmsSelectedLocalBranchAndRefreshesOrigin", async (t) => 
   await page.locator('[data-branch="origin/publish/topic"]').waitFor();
   assert.equal(git(`--git-dir=${remote}`, "rev-parse", "publish/topic"), newer);
   assert.equal(git("branch", "--show-current"), "main");
-  assert.equal(rpcRequests.filter(({ method }) => method === "repositories.push").length, 1);
+  const pushes = rpcRequests.filter(({ method }) => method === "repositories.push");
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].input.forceWithLease, undefined);
+
+  answerMessageBoxes(2);
+  await page.locator('[data-branch="A"]').click();
+  await page.locator('[data-branch="A"][aria-current="true"]').waitFor();
+  await push.click();
+  await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+  const forced = rpcRequests.findLast(({ method }) => method === "repositories.push")!.input;
+  assert.equal(forced.branch, "A");
+  assert.equal(forced.forceWithLease, newer);
+  assert.equal(git(`--git-dir=${remote}`, "rev-parse", "A"), git("rev-parse", "A"));
+  assert.equal(git(`--git-dir=${remote}`, "rev-parse", "publish/topic"), newer);
   await page.locator('[data-branch="origin/publish/topic"]').click();
   await page.locator('[data-branch="origin/publish/topic"][aria-current="true"]').waitFor();
   assert.ok(await push.isDisabled());

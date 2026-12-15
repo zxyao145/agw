@@ -22,7 +22,9 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 
 **Fetch** refreshes remote-tracking branches. The **New** menu offers **New branch**, **New feature**, and **Clone repository**. **Manage repositories** and **Proxy settings** are in the **More** menu.
 
-**Push** sends the selected local branch to the same branch name on `origin`. Use the toolbar button or the branch menu and confirm the destination. Git sets an upstream if the branch has none. Existing tracking settings stay unchanged. Push uses the Project proxy settings, leaves staged and unstaged changes untouched, and never forces an update.
+**Push** sends the selected local branch to the same branch name on `origin`. Use the toolbar button or the branch menu and confirm the destination. Git sets an upstream if the branch has none. Existing tracking settings stay unchanged. Push uses the Project proxy settings and leaves staged and unstaged changes untouched.
+
+**Force Push** in the confirmation dialog can replace remote commits after a rebase. It uses `--force-with-lease` with the remote commit known when the dialog opened. If the remote branch has changed, fetch and review the new commits before trying again.
 
 ## History and Compare
 

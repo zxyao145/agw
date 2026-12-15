@@ -25,8 +25,17 @@ public sealed class RepositoryBranchOperationsAppService
         string repository,
         string branch,
         string? proxyUrl,
+        string? forceWithLease,
         CancellationToken ct
-    ) => await _operations.PushAsync(await _resolver.ResolveAsync(projectId, ct), repository, branch, proxyUrl, ct);
+    ) =>
+        await _operations.PushAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            branch,
+            proxyUrl,
+            ct,
+            forceWithLease
+        );
 
     public async Task<RepositoryBranchList> CreateBranchAsync(
         Guid projectId,

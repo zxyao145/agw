@@ -95,7 +95,7 @@ type DiffMode = "unified" | "split";
 type DetailTab = "changes" | "tree";
 
 const PAGE_SIZE = 200;
-const MIN_DETAIL_HEADER_HEIGHT = 53;
+const MIN_DETAIL_HEADER_HEIGHT = 34;
 const MIN_DETAIL_CONTENT_HEIGHT = 100;
 const EMPTY_GRAPH: GraphState = { lanes: [], colors: [], nextColor: 0 };
 const NO_COLLAPSED_CHANGES: ReadonlySet<string> = new Set();
@@ -1238,6 +1238,7 @@ function HistoryPage({
             <span className="history-full-hash">
               <code title={headerCommit.id}>{headerCommit.id}</code>
               <IconButton
+                variant="ghost"
                 aria-label="Copy commit hash"
                 tooltip="Copy commit hash"
                 onClick={() => copyText(api, headerCommit.id, "Commit hash copied.")}
