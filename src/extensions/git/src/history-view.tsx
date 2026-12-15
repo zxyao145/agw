@@ -108,12 +108,14 @@ function historyKey(params: HistoryParams | null): string {
 function CommitRefs({
   commit,
   branches,
+  compact = false,
 }: {
   commit: RepositoryCommit;
   branches: RepositoryBranchList | null;
+  compact?: boolean;
 }) {
-  const visible = commit.refs.slice(0, 3);
-  const hidden = commit.refs.slice(3);
+  const visible = compact ? commit.refs.slice(0, 3) : commit.refs;
+  const hiddenCount = commit.refs.length - visible.length;
   return (
     <span className="commit-ref-list">
       {visible.map((ref) => (
@@ -128,12 +130,12 @@ function CommitRefs({
               ),
             )
           }
-          title={ref.name}
+          tooltip={compact ? ref.name : undefined}
         >
           {ref.name}
         </RefChip>
       ))}
-      {hidden.length > 0 && (
+      {hiddenCount > 0 && (
         <Tooltip
           content={
             <span className="commit-ref-tooltip">
@@ -141,7 +143,7 @@ function CommitRefs({
             </span>
           }
         >
-          <span className="commit-ref-more">+{hidden.length}</span>
+          <span className="commit-ref-more">+{hiddenCount}</span>
         </Tooltip>
       )}
     </span>
@@ -1015,7 +1017,7 @@ function HistoryPage({
               >
                 <GraphView row={graph} columns={graphColumns} visibleWidth={graphWidth} />
                 <span className="history-commit-description">
-                  <CommitRefs commit={commit} branches={branches} />
+                  <CommitRefs commit={commit} branches={branches} compact />
                   <span className="history-commit-subject" title={commit.subject}>
                     {commit.subject}
                   </span>

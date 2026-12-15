@@ -136,13 +136,13 @@ export function RefChip({
   kind = "local",
   checkedOut = false,
   onClick,
-  title,
+  tooltip,
 }: {
   children: React.ReactNode;
   kind?: RefKind;
   checkedOut?: boolean;
   onClick?: () => void;
-  title?: string;
+  tooltip?: string;
 }) {
   const Icon = kind === "remote" ? Cloud : kind === "tag" ? Tag : GitBranch;
   const content = (
@@ -152,15 +152,14 @@ export function RefChip({
       <span>{children}</span>
     </>
   );
-  return onClick ? (
-    <button className={`ui-ref-chip ui-ref-chip-${kind}`} onClick={onClick} title={title}>
+  const chip = onClick ? (
+    <button className={`ui-ref-chip ui-ref-chip-${kind}`} onClick={onClick}>
       {content}
     </button>
   ) : (
-    <span className={`ui-ref-chip ui-ref-chip-${kind}`} title={title}>
-      {content}
-    </span>
+    <span className={`ui-ref-chip ui-ref-chip-${kind}`}>{content}</span>
   );
+  return tooltip ? <Tooltip content={tooltip}>{chip}</Tooltip> : chip;
 }
 
 export type TabItem = {

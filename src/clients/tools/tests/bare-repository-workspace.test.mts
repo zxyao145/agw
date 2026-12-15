@@ -331,6 +331,38 @@ test("History_MoreCommitsToLoad_ShowsNoStatusTextAndKeepsTheListBorder", async (
   assert.deepEqual(errors, []);
 });
 
+test("History_LongBranchNames_ShowOnHoverAndWrapInCommitDetails", async (t) => {
+  const { page, errors, git } = await openRepository(t, "history");
+  const branch = "feature/extension-history-with-a-long-branch-name-that-wraps-in-narrow-views";
+  git("branch", branch, "A");
+  git("branch", "feature/second-long-branch-name", "A");
+  await page.reload();
+
+  const row = page.getByTestId("history-commit").first();
+  const label = row.getByText(branch, { exact: true });
+  assert.ok(await label.evaluate((name) => name.scrollWidth > name.clientWidth));
+  await label.hover();
+  const tooltip = page.getByRole("tooltip");
+  await tooltip.waitFor({ state: "attached" });
+  assert.equal(await tooltip.textContent(), branch);
+
+  await row.click();
+  const refs = page.locator(".history-detail-refs");
+  await refs.getByText(branch, { exact: true }).waitFor();
+  assert.equal(await refs.locator(".ui-ref-chip").count(), 4);
+  for (const width of [1200, 340]) {
+    await page.setViewportSize({ width, height: 720 });
+    assert.ok(
+      await refs.evaluate((element) =>
+        [element, ...element.querySelectorAll(".ui-ref-chip > span:last-child")].every(
+          (name) => name.scrollWidth <= name.clientWidth,
+        ),
+      ),
+    );
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", async (t) => {
   const { page, errors, git, beforeRequest, newer } = await openRepository(t, "history");
   const root = git("rev-parse", "A");
@@ -423,8 +455,15 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
       true,
     );
 
+    await collapse.scrollIntoViewIfNeeded();
+    const avatar = identity.locator(".ui-avatar").first();
+    const authorLabel = identity.getByText("Author", { exact: true });
+    const expandedAvatar = await avatar.boundingBox();
+    const expandedLabel = await authorLabel.boundingBox();
     await collapse.press("Space");
     assert.equal(await expand.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(await avatar.boundingBox(), expandedAvatar);
+    assert.deepEqual(await authorLabel.boundingBox(), expandedLabel);
     assert.equal(await paragraph.isVisible(), false);
     assert.equal(await identity.getByText("Committer", { exact: true }).isVisible(), false);
     assert.equal(await header.getByText("long-message", { exact: true }).isVisible(), false);
@@ -448,6 +487,8 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
     );
     await expand.press("Space");
     assert.equal(await collapse.getAttribute("aria-expanded"), "true");
+    assert.deepEqual(await avatar.boundingBox(), expandedAvatar);
+    assert.deepEqual(await authorLabel.boundingBox(), expandedLabel);
     assert.equal(await paragraph.isVisible(), true);
   }
   assert.notEqual(messageColors[0], messageColors[1]);
