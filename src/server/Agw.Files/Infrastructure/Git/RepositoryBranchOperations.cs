@@ -378,6 +378,8 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
             }
             var author = await ReadCommitAuthorAsync(main, source.Id, ct);
             var message = await _refs.ReadCommitMessageAsync(main, source.Id, ct);
+            if (upstream is null)
+                message = $"{message.TrimEnd('\r', '\n')}\n\n(cherry picked from commit {source.Id})\n";
             tip = await CommitTreeAsync(main, tree, [tip], message, author, ct);
             created.Add(tip);
         }

@@ -10,7 +10,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Map_MessagesWithoutMessageId_GroupsContiguousChunks()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         AcpSessionUpdate[] chunks =
         [
             new AcpAgentMessageChunk(new AcpTextContent("a")),
@@ -31,7 +31,7 @@ public sealed class AcpUpdateMapperTests
             updates,
             update =>
             {
-                Assert.Equal("acp", update.AuthorName);
+                Assert.Equal("devin", update.AuthorName);
                 Assert.Equal("r1", update.ResponseId);
                 Assert.Equal(ChatRole.Assistant, update.Role);
             }
@@ -43,7 +43,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Map_MessagesWithMessageId_UsesPrefixedId()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
 
         var first = Assert.Single(mapper.Map(new AcpAgentMessageChunk(new AcpTextContent("a"), "m-9")));
         var second = Assert.Single(mapper.Map(new AcpAgentMessageChunk(new AcpTextContent("b"), "m-9")));
@@ -55,7 +55,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Map_AssistantAttachments_ConvertsContentBlocks()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         AcpContentBlock[] blocks =
         [
             new AcpImageContent("AQID", "image/png"),
@@ -82,7 +82,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Map_ToolCallRawInputArrivesLater_EmitsCallOnInProgress()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         Assert.Empty(mapper.Map(new AcpToolCall("t1", "Read src/x.ts", "read", "pending")));
         var rawInput = JsonSerializer.SerializeToElement(new { path = "a" });
 
@@ -100,11 +100,12 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Map_ToolUpdateForUnknownId_EmitsCallBeforeResult()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         var rawInput = JsonSerializer.SerializeToElement("input");
 
         var updates = mapper.Map(new AcpToolCallUpdate("t1", Status: "completed", RawInput: rawInput));
 
+        Assert.All(updates, update => Assert.Equal("devin", update.AuthorName));
         Assert.Collection(
             updates,
             update =>
@@ -127,7 +128,7 @@ public sealed class AcpUpdateMapperTests
     [InlineData(null, "/dev/null")]
     public void Map_ToolResultDiff_ProducesUnifiedDiff(string? oldText, string oldPath)
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         mapper.Map(new AcpToolCall("t1", "Edit", Status: "in_progress"));
         var patch = new AcpToolCallUpdate(
             "t1",
@@ -149,7 +150,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Map_ToolResultFailed_ProducesNonfatalError()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         mapper.Map(new AcpToolCall("t1", "Read", "read", "in_progress"));
 
         var update = Assert.Single(mapper.Map(new AcpToolCallUpdate("t1", Status: "failed")));
@@ -166,7 +167,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Map_ToolResultEmptyReplacementContent_UsesRawOutput()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         mapper.Map(
             new AcpToolCall(
                 "t1",
@@ -187,7 +188,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void EnsureToolCall_PermissionRequest_EmitsCallOnlyOnce()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         var request = new AcpToolCallUpdate("t1", "Read", "read", "pending");
 
         var update = Assert.Single(mapper.EnsureToolCall(request));
@@ -201,7 +202,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Complete_PendingCall_EmitsCallAndErrorResult()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         mapper.Map(new AcpToolCall("t1", "Read", Status: "pending"));
 
         var updates = mapper.Complete();
@@ -226,12 +227,12 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void Map_PlanEntries_ProducesTodoSnapshot()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "planner");
         var plan = new AcpPlan([new("Review", "high", "completed"), new("Test", "medium", "in_progress")]);
 
         var update = Assert.Single(mapper.Map(plan));
 
-        Assert.Equal("acp", update.AuthorName);
+        Assert.Equal("planner", update.AuthorName);
         Assert.Same(plan, update.RawRepresentation);
         Assert.Equal("r1-plan", update.MessageId);
         Assert.Equal("tool-todo-snapshot", update.AdditionalProperties!["type"]);
@@ -250,7 +251,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void CreateResult_LastMessageAfterToolCall_PointsToSource()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         mapper.Map(new AcpAgentMessageChunk(new AcpTextContent("before")));
         mapper.Map(new AcpToolCall("t1", "Read", Status: "in_progress"));
         Assert.Null(mapper.CreateResult());
@@ -270,7 +271,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void CreateResult_LatestMessageContainsOnlyImage_ReturnsNull()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         mapper.Map(new AcpAgentMessageChunk(new AcpTextContent("before"), "text"));
         mapper.Map(new AcpAgentMessageChunk(new AcpImageContent("AQID", "image/png"), "image"));
 
@@ -280,7 +281,7 @@ public sealed class AcpUpdateMapperTests
     [Fact]
     public void CreateResult_PendingToolCall_UsesFollowingMessage()
     {
-        var mapper = new AcpUpdateMapper("r1");
+        var mapper = new AcpUpdateMapper("r1", "devin");
         mapper.Map(new AcpAgentMessageChunk(new AcpTextContent("before")));
         mapper.Map(new AcpToolCall("t1", "Read", Status: "pending"));
         Assert.Null(mapper.CreateResult());
@@ -294,5 +295,6 @@ public sealed class AcpUpdateMapperTests
     }
 
     [Fact]
-    public void Map_UnknownUpdate_ReturnsEmpty() => Assert.Empty(new AcpUpdateMapper("r1").Map(new AcpSessionUpdate()));
+    public void Map_UnknownUpdate_ReturnsEmpty() =>
+        Assert.Empty(new AcpUpdateMapper("r1", "devin").Map(new AcpSessionUpdate()));
 }
