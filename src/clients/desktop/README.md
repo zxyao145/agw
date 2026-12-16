@@ -103,7 +103,8 @@ Use the following classes to target specific parts of Desktop. Shared controls e
 | Workspace | `.agw-ribbon-item.is-active`, `.agw-workspace-icon`, `.agw-left-sidebar`, `.agw-main-workspace`, `.agw-workspace-tab`, `.agw-tab-panel[data-tab-kind="chat"]` |
 | Conversations | `.agw-conversation-header`, `.agw-conversation-date`, `.agw-conversation-row.is-selected`, `.agw-conversation-title`, `.agw-conversation-actions` |
 | Chat | `.agw-chat-column`, `.agw-msg-user`, `.agw-msg-response`, `.agw-msg-body`, `.agw-chat-composer`, `.agw-chat-textarea`, `.agw-chat-input-toolbar` |
-| Files | `.agw-file-explorer`, `.agw-file-row.is-selected`, `.agw-file-name`, `.agw-file-header`, `.agw-file-source` |
+| Sidebars and toolbars | `.agw-sidebar-header`, `.agw-sidebar-title`, `.agw-toolbar`, `.agw-picker-heading` |
+| Files | `.agw-file-explorer`, `.agw-file-row.is-selected`, `.agw-file-name`, `.agw-file-group`, `.agw-file-count`, `.agw-file-scope-action`, `.agw-file-header`, `.agw-file-view[aria-selected="true"]`, `.agw-file-source` |
 | Events | `.agw-events-page`, `.agw-event-panel`, `.agw-event-list`, `.agw-event-row`, `.agw-event-details` |
 | Settings | `.agw-settings-nav-item.is-active`, `.agw-settings-main`, `.agw-page-title`, `.agw-settings-field`, `.agw-mode-button[aria-pressed="true"]`, `.agw-extension-card` |
 

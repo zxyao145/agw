@@ -167,7 +167,7 @@ export function ServerProfilesPanel() {
         <div className="agw-settings-header">
           <p className="agw-section-label">Others</p>
           <div className="flex items-start justify-between gap-4">
-            <div className="flex flex-col gap-1">
+            <div className="agw-settings-header">
               <h1 className="agw-page-title">Servers</h1>
               <p className="agw-page-description">
                 Manage Server profiles, close behavior, package details, and uninstall data.

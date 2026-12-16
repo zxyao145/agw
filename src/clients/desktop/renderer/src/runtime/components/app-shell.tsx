@@ -486,7 +486,7 @@ function ChatShell({ children }: { children: React.ReactNode }) {
           >
             <div className="agw-picker-header">
               <div>
-                <div className="text-sm font-semibold">Switch server</div>
+                <div className="agw-picker-heading">Switch server</div>
                 <div className="agw-picker-description">Choose where Desktop connects</div>
               </div>
             </div>

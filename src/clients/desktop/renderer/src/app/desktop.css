@@ -9,6 +9,10 @@
     @apply flex items-center justify-between gap-2 border-b px-3 py-2;
   }
 
+  .agw-picker-heading {
+    @apply text-sm font-semibold;
+  }
+
   .agw-picker-option[aria-selected="true"] {
     @apply bg-accent text-accent-foreground;
   }
@@ -56,6 +60,18 @@
 
   .agw-page-description {
     @apply text-sm text-muted-foreground;
+  }
+
+  .agw-extension-notice {
+    @apply rounded-md border p-3 text-sm;
+  }
+
+  .agw-extension-notice[role="alert"] {
+    @apply border-destructive/30 text-destructive;
+  }
+
+  .agw-extension-notice[role="status"] {
+    @apply border-amber-500/40 bg-amber-500/10;
   }
 
   .agw-settings-field {
@@ -109,14 +125,6 @@
     @apply flex h-full min-h-0 w-full flex-col;
   }
 
-  .agw-conversation-header {
-    @apply flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-3 py-2;
-  }
-
-  .agw-conversation-tools {
-    @apply flex items-center gap-1.5;
-  }
-
   .agw-conversation-row {
     @apply relative rounded-md transition-colors hover:bg-accent hover:text-accent-foreground;
   }
@@ -158,7 +166,6 @@
 
   & .agw-agentflow-toolbar {
     --spacing: min(0.25rem, 4px);
-    column-gap: calc(var(--spacing) * 2);
     flex-wrap: nowrap;
   }
 
@@ -169,28 +176,6 @@
   & .agw-agentflow-toolbar > input {
     flex: 1;
   }
-}
-
-/* 文件树与会话栏共用侧栏的文字颜色。File tree and conversations use the same sidebar colors. */
-:root {
-  --agw-file-indent: var(--spacing-md);
-}
-
-.agw-file-folder-icon {
-  color: var(--muted-foreground);
-}
-
-.agw-sidebar-title {
-  @apply text-sm font-semibold;
-}
-
-.agw-file-tools,
-.agw-file-actions {
-  gap: var(--spacing-sm);
-}
-
-.agw-file-row {
-  @apply min-h-8 gap-1.5 rounded-md;
 }
 
 .agw-chat-column :where(.agw-msg-body, .msg-content) {

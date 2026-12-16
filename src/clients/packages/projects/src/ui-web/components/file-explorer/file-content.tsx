@@ -355,7 +355,7 @@ export default function FileContent({
                   saveStatus ? (
                     <span
                       data-file-save-status={saveStatus}
-                      className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground"
+                      className="agw-file-save-status agw-toolbar shrink-0 whitespace-nowrap text-xs text-muted-foreground"
                     >
                       {SAVE_STATUS_LABELS[saveStatus]}
                       {saveStatus === "changed-on-disk" && reloadChangedDocument ? (
@@ -379,7 +379,7 @@ export default function FileContent({
                         <div
                           role="tablist"
                           aria-label="File views"
-                          className="flex items-center gap-1"
+                          className="agw-file-views agw-toolbar"
                         >
                           {[
                             ...viewers,
@@ -392,26 +392,24 @@ export default function FileContent({
                               bottomItems: [],
                             },
                           ].map((viewer) => (
-                            <button
+                            <Button
                               key={viewer.id}
                               type="button"
+                              variant="ghost"
+                              size="sm"
                               role="tab"
                               aria-selected={viewer.id === activeViewerId}
                               data-file-viewer-tab={viewer.id}
                               className={cn(
-                                "cursor-pointer rounded-md px-2 py-0.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
+                                "agw-file-view h-6 cursor-pointer gap-1 px-2 font-normal text-muted-foreground hover:text-foreground",
                                 viewer.id === activeViewerId &&
                                   "bg-accent font-medium text-foreground",
                               )}
                               onClick={() => choose(viewer.id)}
                             >
-                              {viewer.unsaved ? (
-                                <span aria-label="Unsaved changes" className="mr-1">
-                                  ●
-                                </span>
-                              ) : null}
+                              {viewer.unsaved ? <span aria-label="Unsaved changes">●</span> : null}
                               {viewer.title}
-                            </button>
+                            </Button>
                           ))}
                         </div>
                       ) : null}
@@ -421,8 +419,8 @@ export default function FileContent({
                             <Button
                               type="button"
                               variant="ghost"
-                              size="icon"
-                              className="size-6"
+                              size="icon-sm"
+                              className="agw-file-menu size-6"
                               aria-label="More"
                             >
                               <MoreHorizontal className="size-3.5" />
@@ -453,8 +451,8 @@ export default function FileContent({
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
-                          className="relative size-6"
+                          size="icon-sm"
+                          className="agw-file-view-toggle relative size-6"
                           aria-label={viewToggleLabel}
                           title={viewToggleLabel}
                           onClick={() => onDiffFileViewChange(showDiff)}

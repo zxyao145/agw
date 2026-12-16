@@ -246,6 +246,43 @@ div[role="option"]:hover {
 
 /* Shared application component styles. */
 @layer components {
+  .agw-sidebar-header,
+  .agw-file-header {
+    @apply flex items-center gap-2 border-b bg-muted/50 px-3 py-2;
+  }
+
+  .agw-sidebar-header {
+    @apply flex-wrap justify-between gap-y-1;
+  }
+
+  .agw-sidebar-title {
+    @apply text-sm font-semibold;
+  }
+
+  .agw-toolbar {
+    @apply flex items-center gap-1.5;
+  }
+
+  .agw-file-row,
+  .agw-file-group {
+    @apply flex min-h-8 items-center gap-1.5 rounded-md pr-2 transition-colors hover:bg-accent hover:text-accent-foreground;
+  }
+
+  .agw-file-row {
+    @apply cursor-pointer py-1;
+    padding-left: calc(
+      var(--agw-file-depth) * var(--agw-file-indent, var(--spacing-md)) + var(--spacing-sm)
+    );
+  }
+
+  .agw-file-group-trigger {
+    @apply flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 pl-2 text-left;
+  }
+
+  .agw-file-count {
+    @apply text-xs text-muted-foreground tabular-nums;
+  }
+
   .agw-scrollbar,
   .prose :where(pre):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
     scrollbar-color: var(--border) transparent;
@@ -783,10 +820,6 @@ div[role="option"]:hover {
   .prose-invert {
     color: var(--color-foreground);
   }
-}
-
-.agw-file-row {
-  padding-left: calc(var(--agw-file-depth) * var(--agw-file-indent, 12px) + 8px);
 }
 
 .agw-input-queue {

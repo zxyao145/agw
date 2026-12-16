@@ -336,7 +336,10 @@ fileProjectTest(
     const folder = tree.getByRole("treeitem", { name: "keyboard-folder" });
     const nested = tree.getByRole("treeitem", { name: "nested.ts" });
     const diffSwitch = page.getByRole("switch", { name: "Diff" });
+    const refresh = page.getByRole("button", { name: "Refresh files" });
     await diffSwitch.press("Tab");
+    await expect(refresh).toBeFocused();
+    await refresh.press("Tab");
     await expect(tree.getByRole("treeitem").first()).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(folder).toBeFocused();
@@ -351,7 +354,7 @@ fileProjectTest(
     await expect(nested).toHaveAttribute("aria-selected", "true");
 
     await page.keyboard.press("Shift+Tab");
-    await expect(diffSwitch).toBeFocused();
+    await expect(refresh).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(nested).toBeFocused();
     await page.keyboard.press("ArrowLeft");
@@ -381,7 +384,10 @@ fileProjectTest(
 
     const stage = page.getByRole("button", { name: "Stage all changes", exact: true });
     const unstage = page.getByRole("button", { name: "Unstage all changes", exact: true });
-    await page.getByRole("button", { name: "Unstaged 4 files" }).hover();
+    const group = page.getByRole("button", { name: "Unstaged 4 files" });
+    await expect(group).toHaveCSS("height", "32px");
+    await expect(group.locator(".agw-file-count")).toHaveCSS("font-size", "12px");
+    await group.hover();
     await expect(stage).toHaveCSS("opacity", "1");
     await stage.click();
     await expect(stage).toHaveCount(0);

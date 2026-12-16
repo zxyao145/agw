@@ -39,9 +39,9 @@ export function DesktopExtensionSettingsPage() {
         <h1 className="agw-page-title">{extensionDisplayName(manifest) ?? extensionId} settings</h1>
       </div>
       {!runtime || !snapshot || !extension || !manifest || !entry ? (
-        <p className="text-sm text-muted-foreground">This extension has no settings page.</p>
+        <p className="agw-page-description">This extension has no settings page.</p>
       ) : extension.status !== "active" ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="agw-page-description">
           Enable {extensionDisplayName(manifest)} to change its settings.
         </p>
       ) : (

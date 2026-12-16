@@ -382,14 +382,14 @@ function ScopedConversationSidebar({
 
   return (
     <div className="agw-conversation-sidebar">
-      <div className="agw-conversation-header">
-        <h2 className="agw-sidebar-title text-sm font-semibold">Conversations</h2>
+      <div className="agw-conversation-header agw-sidebar-header">
+        <h2 className="agw-sidebar-title">Conversations</h2>
         <span role="status" className="sr-only">
           {selectedIds.size === 1
             ? "1 conversation selected"
             : `${selectedIds.size} conversations selected`}
         </span>
-        <div className="agw-conversation-tools tools">
+        <div className="agw-conversation-tools agw-toolbar tools">
           {displayed.length > 0 && (
             <Tooltip>
               <TooltipTrigger asChild>

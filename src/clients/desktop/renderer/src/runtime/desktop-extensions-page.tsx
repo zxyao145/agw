@@ -568,7 +568,7 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
     <div className="agw-extensions-page @container w-full space-y-4">
       <header className="agw-extensions-header flex flex-wrap items-center justify-between gap-2">
         <h1 className="agw-page-title">Extensions</h1>
-        <div className="agw-extensions-toolbar flex flex-wrap gap-2">
+        <div className="agw-extensions-toolbar agw-toolbar flex-wrap">
           {/* 未知类型时值为空字符串，显示 placeholder。An unknown type uses the empty value and shows the placeholder. */}
           <Select
             value={extensions ? (categoryName ?? ALL_CATEGORIES) : ""}
@@ -616,20 +616,13 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
       </header>
 
       {snapshot.serverSyncError ? (
-        <p
-          role="alert"
-          className="rounded-md border border-destructive/30 p-3 text-sm text-destructive"
-        >
+        <p role="alert" className="agw-extension-notice">
           Server extensions could not synchronize: {snapshot.serverSyncError}
         </p>
       ) : null}
 
       {snapshot.safeMode ? (
-        <div
-          role="status"
-          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
-          data-testid="safe-mode"
-        >
+        <div role="status" className="agw-extension-notice" data-testid="safe-mode">
           <p className="font-medium">Extensions are paused (safe mode).</p>
           <p className="mt-1 text-muted-foreground">
             {snapshot.safeMode.reason === "manual"
@@ -646,18 +639,15 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
       ) : null}
 
       {snapshot.recoveryNotices.map((notice) => (
-        <p
-          key={`${notice.extensionId}:${notice.operation}`}
-          className="rounded-xl border p-3 text-sm"
-        >
+        <p key={`${notice.extensionId}:${notice.operation}`} className="agw-extension-notice">
           {recoveryMessage(notice)}
         </p>
       ))}
 
       {extensions === null ? (
-        <p className="text-sm text-muted-foreground">Unknown extension type: {categoryName}</p>
+        <p className="agw-page-description">Unknown extension type: {categoryName}</p>
       ) : extensions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="agw-page-description">
           {categoryName === null
             ? "No extensions are installed."
             : `No ${EXTENSION_CATEGORIES[categoryName].label.toLowerCase()} extensions are installed.`}

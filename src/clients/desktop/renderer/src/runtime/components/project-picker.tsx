@@ -148,7 +148,7 @@ export function DesktopProjectPicker({
       >
         <div className="agw-picker-header">
           <div>
-            <div className="text-sm font-semibold">Open project</div>
+            <div className="agw-picker-heading">Open project</div>
             <div className="agw-picker-description">Add a workspace to the title bar</div>
           </div>
           <div className="flex items-center gap-1.5">

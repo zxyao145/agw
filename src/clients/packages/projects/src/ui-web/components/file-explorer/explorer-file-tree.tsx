@@ -331,8 +331,7 @@ function FileTreeNode({
         <ContextMenuTrigger asChild>
           <div
             className={cn(
-              "agw-file-row flex items-center gap-1 py-1 px-2 hover:bg-accent hover:text-accent-foreground cursor-pointer rounded-sm group",
-              "transition-colors",
+              "agw-file-row group",
               isSelected && "is-selected bg-accent text-accent-foreground",
             )}
             style={{ "--agw-file-depth": level } as React.CSSProperties}
@@ -356,7 +355,7 @@ function FileTreeNode({
             {item.type === FileItemType.File && <div className="w-4" />}
 
             {item.type === FileItemType.Directory ? (
-              <FolderIcon className="agw-file-folder-icon h-4 w-4 shrink-0 text-blue-500" />
+              <FolderIcon className="agw-file-folder-icon size-4 shrink-0 text-muted-foreground" />
             ) : (
               FileIcon && <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
             )}
@@ -372,9 +371,7 @@ function FileTreeNode({
             </span>
 
             {item.type === FileItemType.Directory && item.changeCount !== undefined && (
-              <span className="agw-file-count shrink-0 text-xs text-muted-foreground tabular-nums">
-                {formatFileCount(item.changeCount)}
-              </span>
+              <span className="agw-file-count shrink-0">{formatFileCount(item.changeCount)}</span>
             )}
 
             {/* Git status indicator */}
@@ -613,7 +610,8 @@ function GitScopeButton({
       type="button"
       variant="ghost"
       size="icon-sm"
-      className="size-6 cursor-pointer rounded-sm opacity-0 transition-[opacity,color,background-color] group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-background focus-visible:opacity-100 disabled:opacity-100 dark:hover:bg-background"
+      className="agw-file-scope-action size-6 cursor-pointer rounded-sm opacity-0 transition-[opacity,color,background-color] group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-background focus-visible:opacity-100 disabled:opacity-100 dark:hover:bg-background"
+      aria-busy={updating}
       aria-label={`${action} ${label}`}
       title={`${action} changes`}
       disabled={updating}
@@ -656,17 +654,15 @@ function GitChangeGroupSection({
 
   return (
     <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
-      <div className="agw-file-group group flex items-center gap-1 rounded-sm pr-2 hover:bg-accent hover:text-accent-foreground">
-        <CollapsibleTrigger className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 py-1.5 pl-2 text-left">
+      <div className="agw-file-group group">
+        <CollapsibleTrigger className="agw-file-group-trigger">
           {isExpanded ? (
             <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
           ) : (
             <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
           )}
-          <span className="text-sm font-semibold">{group.label}</span>
-          <span className="agw-file-count truncate text-sm text-muted-foreground tabular-nums">
-            {formatFileCount(group.fileCount)}
-          </span>
+          <span className="agw-file-group-title text-sm font-semibold">{group.label}</span>
+          <span className="agw-file-count truncate">{formatFileCount(group.fileCount)}</span>
         </CollapsibleTrigger>
         <GitScopeButton
           projectId={projectId}
@@ -755,7 +751,7 @@ export function ExplorerGitChangeTree({
   }, [groups, lastClicked, selectedDiffScope, selectedPath]);
 
   return (
-    <div className="file-tree space-y-1">
+    <div className="agw-file-tree file-tree space-y-1">
       {groups.map((group) => (
         <GitChangeGroupSection
           projectId={projectId}

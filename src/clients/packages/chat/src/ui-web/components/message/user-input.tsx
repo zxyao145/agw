@@ -273,7 +273,7 @@ function UserInputRoot({
           {/* Action button - comment mode or regular send */}
           <div className="agw-chat-input-toolbar absolute left-2 right-2 bottom-2 h-7 flex justify-between">
             <div className="flex min-w-0 items-center">{bottomLeft}</div>
-            <div className="agw-chat-submit-actions flex shrink-0 items-center gap-1">
+            <div className="agw-chat-submit-actions agw-toolbar shrink-0">
               {submitControl}
               {isExecuting && replyMode && onStop ? (
                 <Button
