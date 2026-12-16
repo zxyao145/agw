@@ -85,11 +85,21 @@ internal static class TaskPilotRoundTransitions
         matter.RetryRequestSeq++;
         matter.Version++;
 
-        bool waitingForHuman = await dbContext.Cards.AnyAsync(
-            card =>
-                card.RootId == matter.Id && card.Kind == TaskPilotCardKind.Ask && card.State == TaskPilotCardState.Open,
-            cancellationToken
-        );
+        // 本轮回执新建或结束的卡片还没有保存：已跟踪的卡片按内存中的状态判断，其余卡片查询数据库。
+        // Cards created or closed by this receipt are not saved yet: tracked cards use their in-memory state and
+        // the database answers for the rest.
+        TaskPilotCard[] trackedCards = dbContext.Cards.Local.Where(card => card.RootId == matter.Id).ToArray();
+        Guid[] trackedCardIds = trackedCards.Select(card => card.Id).ToArray();
+        bool waitingForHuman =
+            trackedCards.Any(card => card.Kind == TaskPilotCardKind.Ask && card.State == TaskPilotCardState.Open)
+            || await dbContext.Cards.AnyAsync(
+                card =>
+                    card.RootId == matter.Id
+                    && !trackedCardIds.Contains(card.Id)
+                    && card.Kind == TaskPilotCardKind.Ask
+                    && card.State == TaskPilotCardState.Open,
+                cancellationToken
+            );
         if (matter.State is not (TaskPilotMatterState.Paused or TaskPilotMatterState.Stopped))
         {
             matter.State = waitingForHuman ? TaskPilotMatterState.WaitingHuman : TaskPilotMatterState.Active;

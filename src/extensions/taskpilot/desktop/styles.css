@@ -1,0 +1,14 @@
+@import "tailwindcss" source(none);
+@import "@agw/extension-sdk/ui.css";
+@source "./";
+
+html {
+  font-size: var(--agw-font-size-base, 16px);
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--background);
+  color: var(--foreground);
+}

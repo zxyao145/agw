@@ -7,19 +7,23 @@
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint -c ../../clients/.oxlintrc.json ./desktop ./vite.config.ts ./build.mjs",
+    "test": "tsx --test \"desktop/**/*.test.ts\"",
     "format": "oxfmt -c ../../clients/.oxfmtrc.json ./desktop ./vite.config.ts ./build.mjs *.json",
     "format:check": "oxfmt -c ../../clients/.oxfmtrc.json --check ./desktop ./vite.config.ts ./build.mjs *.json"
   },
   "devDependencies": {
     "@agw/extension-sdk": "workspace:*",
+    "@tailwindcss/postcss": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "lucide-react": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "tailwindcss": "catalog:",
     "tsx": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:"

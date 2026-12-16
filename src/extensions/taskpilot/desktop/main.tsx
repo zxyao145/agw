@@ -2,7 +2,7 @@ import { defineView, type ExtensionApi } from "@agw/extension-sdk";
 import { createRoot, type Root } from "react-dom/client";
 
 import { TaskPilotApp } from "./taskpilot-app";
-import "./taskpilot.css";
+import "./styles.css";
 
 let extension: ExtensionApi | null = null;
 let root: Root | null = null;

@@ -1446,6 +1446,67 @@ public sealed class TaskPilotRuntimeBehaviorTests
     }
 
     [Fact]
+    public async Task ExecutionCompletion_ReceiptAsksQuestion_MatterWaitsAndMatterEndpointReturnsTheCard()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            SeededRound seeded = await SeedRunningRoundAsync(host, generation);
+            await host.InvokeEventHandlerAsync(
+                ExtensionId,
+                SystemEventInvocation(
+                    UserId,
+                    NewExecutionCompletedEvent(
+                        seeded,
+                        "Need a label decision\n```taskpilot\n"
+                            + "{\"ask\":[{\"key\":\"label\",\"title\":\"Which label?\",\"text\":\"Choose one.\","
+                            + "\"options\":[{\"label\":\"bug\",\"value\":\"bug\"},"
+                            + "{\"label\":\"feature\",\"value\":\"feature\"}],\"recommend\":0}]}\n```"
+                    )
+                ),
+                TestContext.Current.CancellationToken
+            );
+
+            await using (TaskPilotDbContext assertions = CreateDbContext(host, generation))
+            {
+                TaskPilotMatter matter = await assertions.Matters.SingleAsync(
+                    row => row.Id == seeded.MatterId,
+                    TestContext.Current.CancellationToken
+                );
+                Assert.Equal(TaskPilotMatterState.WaitingHuman, matter.State);
+            }
+
+            using IDisposable userScope = UserInfoUtil.Push(
+                new ClaimsPrincipal(
+                    new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId)], "TaskPilotRuntimeTest")
+                )
+            );
+            ExtensionRuntimeIntegrationResponse response = await host.InvokeEndpointAsync(
+                ExtensionId,
+                "matters-get",
+                JsonSerializer.SerializeToElement(
+                    new
+                    {
+                        method = "GET",
+                        query = new Dictionary<string, string[]> { ["id"] = [seeded.MatterId.ToString("D")] },
+                    },
+                    JsonOptions
+                ),
+                TestContext.Current.CancellationToken
+            );
+
+            Assert.Equal(200, response.StatusCode);
+            JsonElement body = response.JsonBody ?? throw new InvalidOperationException("The matter body is missing.");
+            JsonElement card = Assert.Single(body.GetProperty("cards").EnumerateArray());
+            Assert.Equal("Which label?", card.GetProperty("title").GetString());
+            Assert.Equal(
+                ["bug", "feature"],
+                card.GetProperty("options").EnumerateArray().Select(option => option.GetProperty("label").GetString())
+            );
+        }
+    }
+
+    [Fact]
     public async Task NotificationAnswer_UsesTheQuestionConversationForItsRound()
     {
         (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();

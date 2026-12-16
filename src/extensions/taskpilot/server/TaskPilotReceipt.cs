@@ -151,6 +151,10 @@ public sealed record TaskPilotReceiptParseResult
     typeof(Agw.Notifications.Contracts.NotificationOption),
     TypeInfoPropertyName = "NotificationChannelOption"
 )]
+[JsonSerializable(
+    typeof(Agw.Notifications.Contracts.NotificationOption[]),
+    TypeInfoPropertyName = "NotificationChannelOptionArray"
+)]
 [JsonSerializable(typeof(CloudEventDraft))]
 [JsonSerializable(typeof(CloudEventEnvelope))]
 [JsonSerializable(typeof(CloudEventData))]
