@@ -130,8 +130,11 @@ jobs:
           dotnet-version: '10.0.x'
       # 每个测试项目单独一个步骤：pwsh 的多行脚本只按最后一条命令的退出码判断步骤结果
       # One step per test project: a multi-line pwsh script fails the step only on the last command's exit code
+      - name: Build Files tests on Windows
+        run: dotnet build tests/Agw.Files.Tests/Agw.Files.Tests.csproj -c Release
       - name: Test Files on Windows
-        run: dotnet test --project tests/Agw.Files.Tests/Agw.Files.Tests.csproj -c Release
+        timeout-minutes: 6
+        run: ./tests/Agw.Files.Tests/bin/Release/net10.0/Agw.Files.Tests.exe -longRunning 60 -verbose
       - name: Test Tools on Windows
         run: dotnet test --project tests/Agw.Tools.Tests/Agw.Tools.Tests.csproj -c Release
 
