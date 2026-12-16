@@ -449,7 +449,7 @@ export function NotificationsPage({
             </div>
           </header>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+          <div className="agw-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
             {notificationsQuery.isPending ? (
               <p className="p-2 text-sm text-muted-foreground" role="status">
                 Loading notifications…
@@ -587,7 +587,10 @@ export function NotificationsPage({
             </div>
           ) : null}
 
-          <div key={selectedId} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div
+            key={selectedId}
+            className="agw-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          >
             {!hasSelection ? (
               <div className="flex h-full items-center justify-center gap-3 p-4 text-muted-foreground">
                 <Bell className="size-5" aria-hidden="true" />

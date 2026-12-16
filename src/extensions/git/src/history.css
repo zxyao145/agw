@@ -82,7 +82,9 @@
 .history-commit-row {
   display: grid;
   grid-template-columns:
-    var(--history-graph-width) minmax(var(--history-description-min-width), 1fr) var(--history-author-width)
+    var(--history-graph-width) minmax(var(--history-description-min-width), 1fr) var(
+      --history-author-width
+    )
     var(--history-date-width) var(--history-commit-width);
   align-items: center;
   gap: var(--history-column-gap);
@@ -245,10 +247,12 @@
   flex: none;
   align-items: center;
   gap: 4px;
+}
+.history-commit-description .commit-ref-list {
   max-width: 45%;
   overflow: hidden;
 }
-.commit-ref-list .ui-ref-chip {
+.history-commit-description .ui-ref-chip {
   max-width: 150px;
 }
 .commit-ref-more {
@@ -291,7 +295,6 @@
   flex: none;
   max-height: 40%;
   overflow: auto;
-  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
 }
 .history-detail-identity,
@@ -303,10 +306,18 @@
 }
 .history-detail-identity {
   align-items: flex-start;
-  column-gap: 16px;
+  margin-block: 3px 2px;
 }
 .history-detail-refs:not(:empty) {
   margin-top: 4px;
+}
+.history-detail-refs .commit-ref-list {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.history-detail-refs .ui-ref-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .history-detail-message {
   margin: 8px 0 2px;
@@ -327,6 +338,7 @@
   flex: 1 1 260px;
   min-width: 0;
   gap: 4px;
+  padding-block: 2px;
   color: var(--muted-foreground);
   font-size: 12px;
 }
@@ -345,13 +357,11 @@
 .history-full-hash code {
   overflow-wrap: anywhere;
 }
-.history-full-hash .ui-icon-button {
+.history-detail-identity .ui-icon-button {
   flex: none;
 }
 .history-detail-header[data-collapsed] .history-detail-identity {
-  align-items: center;
   flex-wrap: nowrap;
-  column-gap: 8px;
 }
 .history-detail-header[data-collapsed] .history-detail-authors > div {
   flex-wrap: nowrap;

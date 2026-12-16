@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Agw.Files.Abstracts;
 using Agw.Shared.Exceptions;
 
@@ -23,6 +24,24 @@ public sealed class RepositoryWorkspaceAppService
 
     public async Task<RepositoryWorkspaceState> ReadAsync(Guid projectId, CancellationToken ct) =>
         await _workspace.ReadAsync(await _resolver.ResolveAsync(projectId, ct), ct);
+
+    public async Task<RepositorySnapshot> ReadSnapshotAsync(
+        Guid projectId,
+        string? repository,
+        string? branch,
+        CancellationToken ct
+    ) => await _workspace.ReadSnapshotAsync(await _resolver.ResolveAsync(projectId, ct), repository, branch, ct);
+
+    public async IAsyncEnumerable<string> WatchAsync(Guid projectId, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var root = await _resolver.ResolveAsync(projectId, ct);
+        await foreach (var change in _workspace.WatchAsync(root, _time, ct))
+        {
+            if (change != "ready" && await _resolver.ResolveAsync(projectId, ct) != root)
+                yield break;
+            yield return change;
+        }
+    }
 
     public Task<RepositoryWorkspaceState> CloneAsync(
         Guid projectId,

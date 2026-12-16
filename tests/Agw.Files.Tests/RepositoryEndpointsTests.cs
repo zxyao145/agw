@@ -62,6 +62,7 @@ public sealed class RepositoryEndpointsTests
         (string Path, object Body)[] requests =
         [
             ("fetch", new { projectId }),
+            ("push", new { projectId, repository = "example" }),
             (
                 "commit-changes",
                 new
@@ -126,6 +127,8 @@ public sealed class RepositoryEndpointsTests
             foreach (
                 var (endpoint, parameters) in new[]
                 {
+                    ("snapshot", $"&branch={branch}"),
+                    ("watch", ""),
                     ("branches", ""),
                     ("log", $"&ref={branch}"),
                     ("commit", $"&commit={commit}"),
@@ -144,6 +147,7 @@ public sealed class RepositoryEndpointsTests
                 var operation in new[]
                 {
                     "fetch",
+                    "push",
                     "create-branch",
                     "merge",
                     "rebase",

@@ -23,6 +23,8 @@ public static class DependencyInjection
         services.AddSingleton<RepositoryRootResolver>();
         services.AddSingleton<RepositoryHistoryAppService>();
         services.AddSingleton<RepositoryBranchOperationsAppService>();
+        if (OperatingSystem.IsMacOS())
+            GitCli.PrepareMacLauncher();
         services.AddSingleton<GitCli>();
         services.AddSingleton<GitRefs>();
         services.AddSingleton<IRepositoryWorkspace, RepositoryWorkspace>();

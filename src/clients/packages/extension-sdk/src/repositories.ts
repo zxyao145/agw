@@ -40,6 +40,17 @@ export interface RepositoryWorkspaceState {
   features: WorkspaceFeature[];
 }
 
+export interface RepositorySnapshot {
+  state: RepositoryWorkspaceState;
+  repository: string | null;
+  branch: string | null;
+  branches: RepositoryBranchList | null;
+  tree: RepositoryTree | null;
+  changes: RepositoryChange[];
+}
+
+export type RepositoryEvent = "ready" | "files" | "refs";
+
 /** 分支中的目录项；路径相对仓库根目录。A directory entry of a branch; the path is relative to the repository. */
 export interface RepositoryTreeEntry {
   name: string;
@@ -184,6 +195,18 @@ export type RepositoryCommitMessageModel = ModelProviderOption;
 export interface RepositoryWorkspaceApi {
   /** 这些方法需要 project.repositories；项目所有权由 Server 校验。Requires project.repositories; the Server checks project ownership. */
   get(projectId: string): Promise<RepositoryWorkspaceState>;
+  snapshot(input: {
+    projectId: string;
+    repository?: string;
+    branch?: string;
+    fresh?: boolean;
+  }): Promise<RepositorySnapshot>;
+  /** 监听至取消或连接断开。Observe until cancelled or disconnected. */
+  watch(
+    projectId: string,
+    listener: (event: RepositoryEvent) => void,
+    signal: AbortSignal,
+  ): Promise<void>;
   /** `intoRoot` 默认为 false；子目录的 `name` 省略时从 URL 推导。`intoRoot` defaults to false; a subdirectory's `name` is derived from the URL when omitted. */
   clone(
     input: { projectId: string; url: string; name?: string; intoRoot?: boolean; proxyUrl?: string },
@@ -222,6 +245,15 @@ export interface RepositoryWorkspaceApi {
     input: RepositoryInput & { proxyUrl?: string },
     options?: { signal?: AbortSignal },
   ): Promise<RepositoryBranchList>;
+  /** 推送本地分支到 origin 的同名分支。Push a local branch to the same name on origin. */
+  push(
+    input: RepositoryInput & {
+      branch: string;
+      proxyUrl?: string;
+      /** 强制推送时预期的远端提交，空字符串要求远端分支不存在。Expected remote commit for Force Push, or "" if the branch must not exist. */
+      forceWithLease?: string;
+    },
+  ): Promise<RepositoryBranchList>;
   createBranch(
     input: RepositoryInput & { name: string; startPoint: string },
   ): Promise<RepositoryBranchList>;
@@ -247,15 +279,17 @@ export interface RepositoryWorkspaceApi {
     projectId: string;
     repository: string;
   }): Promise<RepositoryWorkspaceState>;
-  branches(input: RepositoryInput): Promise<RepositoryBranchList>;
+  branches(input: RepositoryInput & { fresh?: boolean }): Promise<RepositoryBranchList>;
   log(
-    input: RepositoryInput & { ref: string; skip?: number; limit?: number },
+    input: RepositoryInput & { ref: string; skip?: number; limit?: number; fresh?: boolean },
   ): Promise<RepositoryLog>;
   commit(input: RepositoryInput & { commit: string }): Promise<RepositoryCommitDetail>;
   commitDiff(
     input: RepositoryInput & { commit: string; path: string; oldPath?: string },
   ): Promise<RepositoryFileDiff>;
-  compare(input: RepositoryInput & { left: string; right: string }): Promise<RepositoryCompare>;
+  compare(
+    input: RepositoryInput & { left: string; right: string; fresh?: boolean },
+  ): Promise<RepositoryCompare>;
   /** 读取引用中的一层目录；省略 `path` 时读取根目录。Reads one directory level at a ref, defaulting to the root. */
   tree(input: RepositoryInput & { ref: string; path?: string }): Promise<RepositoryTree>;
   /** 检出该分支的目录中的未提交改动；未检出时为空。Uncommitted changes where the branch is checked out; empty otherwise. */

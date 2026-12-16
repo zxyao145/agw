@@ -18,6 +18,7 @@ import type {
   ThemeInfo,
 } from "../api";
 import { createExtensionError, type RpcEndpoint } from "../rpc";
+import type { RepositoryEvent } from "../repositories";
 import { isWorkspaceJsonValue, workspaceOpenOptions } from "../workspace-params";
 import {
   type DocumentSessionHost,
@@ -254,6 +255,19 @@ export function createExtensionApi(
     },
     repositories: {
       get: (projectId) => call("repositories.get", { projectId }),
+      snapshot: (input) => call("repositories.snapshot", input),
+      watch: async (projectId, listener, signal) => {
+        const watchId = crypto.randomUUID();
+        const subscription = subscribe(router, "repositories.changed", (data) => {
+          const event = data as { watchId: string; change: RepositoryEvent };
+          if (event.watchId === watchId) listener(event.change);
+        });
+        try {
+          await call("repositories.watch", { projectId, watchId }, signal);
+        } finally {
+          subscription.dispose();
+        }
+      },
       clone: (input, options) => call("repositories.clone", input, options?.signal),
       createFeature: (input) => call("repositories.feature", input),
       deleteFeature: (input) => call("repositories.delete-feature", input),
@@ -261,6 +275,7 @@ export function createExtensionApi(
       checkout: (input) => call("repositories.checkout", input),
       switchBranch: (input) => call("repositories.switch", input),
       fetch: (input, options) => call("repositories.fetch", input, options?.signal),
+      push: (input) => call("repositories.push", input),
       createBranch: (input) => call("repositories.create-branch", input),
       deleteBranch: (input) => call("repositories.delete-branch", input),
       merge: (input) => call("repositories.merge", input),

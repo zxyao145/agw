@@ -23,7 +23,14 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         _refs = refs;
     }
 
-    public async Task<RepositoryWorkspaceState> ReadAsync(string root, CancellationToken ct)
+    public async Task<RepositoryWorkspaceState> ReadAsync(string root, CancellationToken ct) =>
+        (await ReadWorkspaceAsync(root, null, ct)).State;
+
+    private async Task<(RepositoryWorkspaceState State, RepositoryRead? Selected)> ReadWorkspaceAsync(
+        string root,
+        (string? Repository, string? Branch)? selection,
+        CancellationToken ct
+    )
     {
         var single = RepositoryLayout.HasRootRepository(root);
         var names = single
@@ -32,10 +39,21 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 .ListDirectories(root)
                 .Where(name => RepositoryLayout.IsDirectory(Path.Combine(root, name, ".git")))
                 .ToArray();
-        var repositories = await Task.WhenAll(names.Select(name => ReadRepositoryAsync(root, name, ct)));
-        var defaults = repositories
-            .Where(repo => repo.Error == null)
-            .ToDictionary(repo => repo.Name, repo => repo.DefaultBranch);
+        var preferred = names.FirstOrDefault(name => name == selection?.Repository) ?? names.FirstOrDefault();
+        var reads = await Task.WhenAll(
+            names.Select(name => ReadRepositoryAsync(root, name, selection.HasValue && name == preferred, ct))
+        );
+        var repositories = reads.Select(read => read.Repository).ToArray();
+        var available = reads.Where(read => read.Repository.Error is null).ToArray();
+        var selected =
+            available.FirstOrDefault(read => read.Repository.Name == preferred) ?? available.FirstOrDefault();
+        var linked =
+            selected?.Repository.Name == selection?.Repository
+                ? selected?.Branches?.Local.FirstOrDefault(item =>
+                    item.Name == selection?.Branch && item.Checkout is not null
+                )
+                : null;
+        var mains = available.ToDictionary(read => read.Repository.Name, read => read.Repository);
         var features = new List<WorkspaceFeature>();
         foreach (
             var feature in RepositoryLayout.ListDirectories(
@@ -47,11 +65,60 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 single
                     ? names
                     : RepositoryLayout.ListDirectories(Path.Combine(root, RepositoryLayout.WorktreesDirectory, feature))
-            ).Select(name => ReadWorktreeAsync(root, feature, name, defaults, ct));
-            features.Add(new(feature, await Task.WhenAll(entries)));
+            ).Select(name => ReadWorktreeAsync(root, feature, name, mains, name == preferred ? linked : null, ct));
+            var worktrees = await Task.WhenAll(entries);
+            if (
+                selected is not null
+                && worktrees.FirstOrDefault(item => item.Changes is not null).Changes is { } changes
+            )
+                selected = selected with { Changes = changes };
+            features.Add(new(feature, worktrees.Select(item => item.Repository).ToArray()));
         }
-        return new(repositories, features.ToArray());
+        return (new(repositories, features.ToArray()), selected);
     }
+
+    public async Task<RepositorySnapshot> ReadSnapshotAsync(
+        string root,
+        string? repository,
+        string? branch,
+        CancellationToken ct
+    )
+    {
+        var (state, read) = await ReadWorkspaceAsync(root, (repository, branch), ct);
+        if (read is null)
+            return new(state, null, null, null, null, []);
+
+        var selected = read.Repository;
+        var main = RepositoryLayout.RequireCheckoutPath(root, selected.Path);
+        var branches = read.Branches ?? await RepositoryHistory.ReadBranchesAsync(_git, _refs, root, main, ct);
+        var all = branches.Local.Concat(branches.Remote);
+        var target =
+            (selected.Name == repository ? all.FirstOrDefault(item => item.Name == branch) : null)
+            ?? all.FirstOrDefault(item => item.Name == selected.Branch)
+            ?? all.FirstOrDefault(item => item.Name == selected.DefaultBranch)
+            ?? all.FirstOrDefault();
+        if (target is null)
+            return new(state, selected.Name, null, branches, null, []);
+
+        RepositoryChange[] changes = [];
+        if (target.Checkout is { } relative)
+        {
+            var worktree = RepositoryLayout.RequireCheckoutPath(root, relative);
+            if (read.Changes?.Checkout == relative)
+                changes = read.Changes.Files;
+            else
+            {
+                if (!RepositoryLayout.IsSamePath(main, worktree))
+                    await RepositoryLayout.RequireSameRepositoryAsync(_git, main, worktree, ct);
+                changes = (await ReadWorktreeChangesAsync(worktree, ct)).Select(item => item.Change).ToArray();
+            }
+        }
+        var tree = await ReadTreeAsync(root, main, target.Checkout, target.Head, "", ct);
+        return new(state, selected.Name, target.Name, branches, tree, changes);
+    }
+
+    public IAsyncEnumerable<string> WatchAsync(string root, TimeProvider time, CancellationToken ct) =>
+        RepositoryWatcher.WatchAsync(_git, root, time, ct);
 
     public async Task CloneAsync(
         string root,
@@ -349,17 +416,29 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         CancellationToken ct
     )
     {
-        var segments = SplitRelativePath(path);
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
         var resolved = await _refs.ResolveAsync(main, reference, ct);
         var checkout =
             resolved.Kind == GitReferenceKind.LocalBranch
                 ? await _refs.ReadCheckoutAsync(root, main, resolved.Name, ct)
                 : null;
-        if (checkout is { RelativePath: not null, CheckedOutOutsideProject: false })
+        return await ReadTreeAsync(root, main, checkout?.RelativePath, resolved.Commit, path, ct);
+    }
+
+    private async Task<RepositoryTree> ReadTreeAsync(
+        string root,
+        string main,
+        string? checkout,
+        string commit,
+        string path,
+        CancellationToken ct
+    )
+    {
+        var segments = SplitRelativePath(path);
+        if (checkout is not null)
         {
             var directory = RepositoryLayout.SafePath(
-                RepositoryLayout.SafePath(root, checkout.RelativePath),
+                RepositoryLayout.SafePath(root, checkout),
                 string.Join('/', segments)
             );
             if (!Directory.Exists(directory))
@@ -372,13 +451,13 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                     string.Join('/', [.. segments, item.Name]),
                     item is DirectoryInfo && !item.Attributes.HasFlag(FileAttributes.ReparsePoint)
                 ));
-            return new(checkout.RelativePath, Sort(entries));
+            return new(checkout, Sort(entries));
         }
         var result = await _git.RunCheckedAsync(
             main,
             segments.Length == 0
-                ? ["ls-tree", "-z", resolved.Commit]
-                : ["--literal-pathspecs", "ls-tree", "-z", resolved.Commit, "--", $"{string.Join('/', segments)}/"],
+                ? ["ls-tree", "-z", commit]
+                : ["--literal-pathspecs", "ls-tree", "-z", commit, "--", $"{string.Join('/', segments)}/"],
             new GitRunOptions { FailureErrorCode = ErrorCodes.RepositoryStateConflict },
             ct
         );
@@ -599,21 +678,23 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         CancellationToken ct
     )
     {
-        if (SplitRelativePath(path).Length == 0)
+        if (path.Contains('\0') || SplitRelativePath(path).Length == 0)
             throw Invalid("A file path is required.");
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
         var resolved = await _refs.ResolveAsync(main, reference, ct);
         var objectName = $"{resolved.Commit}:{path}";
-        var type = await _git.RunAsync(main, ["cat-file", "-t", objectName], ct);
-        if (!type.IsSuccess || type.StandardOutput.Trim() != "blob")
-            throw new AgwException(ErrorCodes.ResourceNotFound, $"File not found: {path}.");
-        var size = long.Parse(
-            (await _git.RunCheckedAsync(main, ["cat-file", "-s", objectName], ct)).Trim(),
-            CultureInfo.InvariantCulture
+        var metadata = await _git.RunCheckedAsync(
+            main,
+            ["cat-file", "-z", "--batch-check=%(objecttype) %(objectsize)"],
+            new GitRunOptions { StandardInput = objectName + "\0" },
+            ct
         );
+        if (!metadata.StartsWith("blob ", StringComparison.Ordinal))
+            throw new AgwException(ErrorCodes.ResourceNotFound, $"File not found: {path}.");
+        var size = long.Parse(metadata.AsSpan(5), CultureInfo.InvariantCulture);
         if (size > MaxBlobBytes)
             return new(null, size, false, true);
-        var content = (await _git.RunAsync(main, ["cat-file", "blob", objectName], ct)).StandardOutput;
+        var content = await _git.RunCheckedAsync(main, ["cat-file", "blob", objectName], ct);
         return content.AsSpan(0, Math.Min(content.Length, 8000)).Contains('\0')
             ? new(null, size, true, false)
             : new(content, size, false, false);
@@ -656,40 +737,104 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             _ => "modified",
         };
 
-    private async Task<WorkspaceRepository> ReadRepositoryAsync(string root, string name, CancellationToken ct)
+    private sealed record CheckoutChanges(string Checkout, RepositoryChange[] Files, bool Dirty);
+
+    private async Task<CheckoutChanges> ReadCheckoutChangesAsync(string path, string relative, CancellationToken ct)
+    {
+        var files = (await ReadWorktreeChangesAsync(path, ct)).Select(item => item.Change).ToArray();
+        var dirty = files.Length > 0;
+        // 文件列表始终包含未跟踪文件，工作区状态遵循 Git 配置。
+        // Always list untracked files, but respect Git's setting for the workspace dirty flag.
+        if (dirty && files.All(file => file.Status == "untracked"))
+        {
+            var mode = await _git.RunCheckedAsync(
+                path,
+                ["config", "--default", "normal", "--get", "status.showUntrackedFiles"],
+                ct
+            );
+            dirty = mode.Trim() != "no";
+        }
+        return new(relative, files, dirty);
+    }
+
+    private sealed record RepositoryRead(
+        WorkspaceRepository Repository,
+        RepositoryBranchList? Branches = null,
+        CheckoutChanges? Changes = null
+    );
+
+    private async Task<RepositoryRead> ReadRepositoryAsync(
+        string root,
+        string name,
+        bool snapshot,
+        CancellationToken ct
+    )
     {
         var relative = RepositoryLayout.HasRootRepository(root) ? "" : name;
         try
         {
             var path = await RepositoryLayout.MainPathAsync(_git, root, name, ct);
-            var status = await StatusAsync(path, ct);
-            return new()
+            RepositoryBranchList? branches = null;
+            CheckoutChanges? changes = null;
+            string defaultBranch;
+            Status status;
+            if (snapshot)
             {
-                Name = name,
-                Path = relative,
-                DefaultBranch = await _refs.DefaultBranchAsync(path, ct),
-                Branch = status.Branch,
-                Dirty = status.Dirty,
-                Ahead = status.Ahead,
-                Behind = status.Behind,
-            };
+                var changesTask = ReadCheckoutChangesAsync(path, relative, ct);
+                var branchesTask = RepositoryHistory.ReadBranchesAsync(_git, _refs, root, path, ct);
+                await Task.WhenAll(changesTask, branchesTask);
+                branches = await branchesTask;
+                defaultBranch = branches.DefaultBranch;
+                changes = await changesTask;
+                // 分支列表已包含上游计数。HEAD 未指向现有分支时由 Git 报告状态。
+                // Branches include upstream counts. Ask Git for status on detached or unborn HEAD.
+                var current = branches.Local.FirstOrDefault(branch => branch.Checkout == relative);
+                status = current is null
+                    ? await StatusAsync(path, ct)
+                    : new(current.Name, changes.Dirty, current.Ahead, current.Behind);
+            }
+            else
+            {
+                var statusTask = StatusAsync(path, ct);
+                var defaultTask = _refs.DefaultBranchAsync(path, ct);
+                await Task.WhenAll(statusTask, defaultTask);
+                status = await statusTask;
+                defaultBranch = await defaultTask;
+            }
+            return new(
+                new()
+                {
+                    Name = name,
+                    Path = relative,
+                    DefaultBranch = defaultBranch,
+                    Branch = status.Branch,
+                    Dirty = status.Dirty,
+                    Ahead = status.Ahead,
+                    Behind = status.Behind,
+                },
+                branches,
+                changes
+            );
         }
         catch (AgwException exception)
         {
-            return new()
-            {
-                Name = name,
-                Path = relative,
-                Error = exception.Message,
-            };
+            return new(
+                new()
+                {
+                    Name = name,
+                    Path = relative,
+                    Error = exception.Message,
+                }
+            );
         }
     }
 
-    private async Task<FeatureRepository> ReadWorktreeAsync(
+    private async Task<(FeatureRepository Repository, CheckoutChanges? Changes)> ReadWorktreeAsync(
         string root,
         string feature,
         string name,
-        IReadOnlyDictionary<string, string> defaults,
+        IReadOnlyDictionary<string, WorkspaceRepository> mains,
+        RepositoryBranch? selected,
         CancellationToken ct
     )
     {
@@ -698,35 +843,60 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             : $"{RepositoryLayout.WorktreesDirectory}/{feature}/{name}";
         try
         {
-            if (!defaults.TryGetValue(name, out var defaultBranch))
+            if (!mains.TryGetValue(name, out var repository))
                 throw new AgwException(ErrorCodes.ResourceNotFound, $"No readable root checkout named {name}.");
-            var path = await RepositoryLayout.WorktreePathAsync(_git, root, feature, name, ct);
-            var status = await StatusAsync(path, ct);
-            var counts = (
-                await _git.RunCheckedAsync(
-                    path,
-                    ["rev-list", "--left-right", "--count", $"{GitRefs.LocalReferencePrefix}{defaultBranch}...HEAD"],
-                    ct
-                )
-            ).Split('\t');
-            return new()
+            var main = RepositoryLayout.RequireCheckoutPath(root, repository.Path);
+            var path = await RepositoryLayout.WorktreePathAsync(_git, root, feature, name, main, ct);
+            var countsTask = _git.RunCheckedAsync(
+                path,
+                [
+                    "rev-list",
+                    "--left-right",
+                    "--count",
+                    $"{GitRefs.LocalReferencePrefix}{repository.DefaultBranch}...HEAD",
+                ],
+                ct
+            );
+            CheckoutChanges? changes = null;
+            Status status;
+            if (selected?.Checkout == relative)
             {
-                Name = name,
-                Path = relative,
-                Branch = status.Branch,
-                Dirty = status.Dirty,
-                Behind = int.Parse(counts[0], CultureInfo.InvariantCulture),
-                Ahead = int.Parse(counts[1], CultureInfo.InvariantCulture),
-            };
+                var changesTask = ReadCheckoutChangesAsync(path, relative, ct);
+                await Task.WhenAll(changesTask, countsTask);
+                changes = await changesTask;
+                status = new(selected.Name, changes.Dirty, null, null);
+            }
+            else
+            {
+                var statusTask = StatusAsync(path, ct);
+                await Task.WhenAll(statusTask, countsTask);
+                status = await statusTask;
+            }
+            var counts = (await countsTask).Split('\t');
+            return (
+                new()
+                {
+                    Name = name,
+                    Path = relative,
+                    Branch = status.Branch,
+                    Dirty = status.Dirty,
+                    Behind = int.Parse(counts[0], CultureInfo.InvariantCulture),
+                    Ahead = int.Parse(counts[1], CultureInfo.InvariantCulture),
+                },
+                changes
+            );
         }
         catch (AgwException exception)
         {
-            return new()
-            {
-                Name = name,
-                Path = relative,
-                Error = exception.Message,
-            };
+            return (
+                new()
+                {
+                    Name = name,
+                    Path = relative,
+                    Error = exception.Message,
+                },
+                null
+            );
         }
     }
 

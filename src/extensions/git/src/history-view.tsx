@@ -28,6 +28,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import {
   Avatar,
@@ -42,6 +43,7 @@ import {
   Spinner,
   Tabs,
   Tooltip,
+  useRowResizeHandle,
   VirtualList,
 } from "./ui";
 import { contextMenuAnchor, isContextMenuKey, useWorkspaceMenu } from "./ui/workspace-menu";
@@ -80,7 +82,7 @@ import { listenForRefsChanged } from "./refs-events";
 import { openCompare, openHistory, type HistoryParams } from "./repository-views";
 import {
   branchRefGroups,
-  REPOSITORY_POLL_MS,
+  useRepositoryWatch,
   useFetchAndRefresh,
   useRepositoryBranches,
 } from "./repository-refs";
@@ -93,6 +95,8 @@ type DiffMode = "unified" | "split";
 type DetailTab = "changes" | "tree";
 
 const PAGE_SIZE = 200;
+const MIN_DETAIL_HEADER_HEIGHT = 34;
+const MIN_DETAIL_CONTENT_HEIGHT = 100;
 const EMPTY_GRAPH: GraphState = { lanes: [], colors: [], nextColor: 0 };
 const NO_COLLAPSED_CHANGES: ReadonlySet<string> = new Set();
 
@@ -108,12 +112,14 @@ function historyKey(params: HistoryParams | null): string {
 function CommitRefs({
   commit,
   branches,
+  compact = false,
 }: {
   commit: RepositoryCommit;
   branches: RepositoryBranchList | null;
+  compact?: boolean;
 }) {
-  const visible = commit.refs.slice(0, 3);
-  const hidden = commit.refs.slice(3);
+  const visible = compact ? commit.refs.slice(0, 3) : commit.refs;
+  const hiddenCount = commit.refs.length - visible.length;
   return (
     <span className="commit-ref-list">
       {visible.map((ref) => (
@@ -128,12 +134,12 @@ function CommitRefs({
               ),
             )
           }
-          title={ref.name}
+          tooltip={compact ? ref.name : undefined}
         >
           {ref.name}
         </RefChip>
       ))}
-      {hidden.length > 0 && (
+      {hiddenCount > 0 && (
         <Tooltip
           content={
             <span className="commit-ref-tooltip">
@@ -141,70 +147,135 @@ function CommitRefs({
             </span>
           }
         >
-          <span className="commit-ref-more">+{hidden.length}</span>
+          <span className="commit-ref-more">+{hiddenCount}</span>
         </Tooltip>
       )}
     </span>
   );
 }
 
-/**
- * 列边界上的拖动条：拖动或用方向键调整一列的宽度，双击恢复默认宽度。`end` 位于列的右边界，`start` 位于左边界。
- * A handle on a column boundary: drag it or use the arrow keys to resize one column, and double-click to restore the
- * default width. `end` sits on the column's right boundary and `start` on its left boundary.
- */
-function ColumnResizeHandle({
-  column,
+/** 拖动或用方向键调整尺寸，双击恢复默认值。Drag or use the arrow keys to resize, double-click to reset. */
+function HistoryResizeHandle({
   label,
   edge,
-  width,
+  size,
+  min,
   room,
   onResize,
+  onReset,
 }: {
-  column: HistoryColumn;
   label: string;
-  edge: "start" | "end";
-  width: number;
-  /** 这一列当前还能增加的宽度。How much wider the column can currently get. */
+  edge: "start" | "end" | "bottom";
+  size: number;
+  min: number;
   room(): number;
-  onResize(column: HistoryColumn, width: number | null): void;
+  onResize(size: number): void;
+  onReset(): void;
 }) {
-  const drag = useRef<{ x: number; width: number; max: number } | null>(null);
-  const direction = edge === "end" ? 1 : -1;
-  const min = MIN_HISTORY_COLUMN_WIDTHS[column];
+  const drag = useRef<{ position: number; size: number; max: number } | null>(null);
+  const bottom = edge === "bottom";
+  const rowHandle = useRowResizeHandle(size, size <= min, bottom && room() <= 0);
+  const coordinate = bottom ? "clientY" : "clientX";
+  const direction = edge === "start" ? -1 : 1;
   const resize = (value: number, max: number) =>
-    onResize(column, Math.round(Math.min(max, Math.max(min, value))));
+    onResize(Math.round(Math.min(max, Math.max(min, value))));
   const end = () => {
     drag.current = null;
   };
   return (
     <span
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={bottom ? "horizontal" : "vertical"}
       aria-label={label}
       aria-valuemin={min}
-      aria-valuenow={width}
+      aria-valuenow={size}
       tabIndex={0}
-      className={`history-column-resizer history-column-resizer-${edge}`}
+      {...(bottom
+        ? rowHandle
+        : { className: `history-column-resizer history-column-resizer-${edge}` })}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || !event.isPrimary) return;
         event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { x: event.clientX, width, max: width + room() };
+        if (!bottom) event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { position: event[coordinate], size, max: size + room() };
       }}
       onPointerMove={(event) => {
         const start = drag.current;
-        if (start) resize(start.width + direction * (event.clientX - start.x), start.max);
+        if (start) resize(start.size + direction * (event[coordinate] - start.position), start.max);
       }}
       onPointerUp={end}
       onPointerCancel={end}
-      onDoubleClick={() => onResize(column, DEFAULT_HISTORY_COLUMN_WIDTHS[column])}
+      onDoubleClick={onReset}
       onKeyDown={(event) => {
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        const backward = bottom ? "ArrowUp" : "ArrowLeft";
+        const forward = bottom ? "ArrowDown" : "ArrowRight";
+        if (event.key !== backward && event.key !== forward) return;
         event.preventDefault();
-        resize(width + direction * (event.key === "ArrowRight" ? 8 : -8), width + room());
+        resize(size + direction * (event.key === forward ? 8 : -8), size + room());
       }}
     />
+  );
+}
+
+function CommitDetailHeader({
+  repository,
+  collapsed,
+  children,
+}: {
+  repository: string;
+  collapsed: boolean;
+  children: ReactNode;
+}) {
+  const header = useRef<HTMLElement>(null);
+  const storageKey = `bare-repository:history:header-height:${repository}`;
+  const [height, setHeight] = useState(() => {
+    const stored = localStorage.getItem(storageKey);
+    return stored === null ? undefined : Number(stored);
+  });
+  const [bounds, setBounds] = useState({ size: MIN_DETAIL_HEADER_HEIGHT, max: Infinity });
+  const size = height === undefined ? bounds.size : Math.min(height, bounds.max);
+
+  useEffect(() => {
+    if (height === undefined) localStorage.removeItem(storageKey);
+    else localStorage.setItem(storageKey, String(height));
+  }, [height, storageKey]);
+
+  useEffect(() => {
+    const element = header.current!;
+    const pane = element.parentElement!;
+    const observer = new ResizeObserver(() => {
+      setBounds({
+        size: element.offsetHeight,
+        max: Math.max(MIN_DETAIL_HEADER_HEIGHT, pane.clientHeight - MIN_DETAIL_CONTENT_HEIGHT),
+      });
+    });
+    observer.observe(element);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <>
+      <header
+        ref={header}
+        className="history-detail-header"
+        data-collapsed={collapsed || undefined}
+        style={!collapsed && height !== undefined ? { height: size, maxHeight: "none" } : undefined}
+      >
+        {children}
+      </header>
+      {!collapsed && (
+        <HistoryResizeHandle
+          label="Resize commit details"
+          edge="bottom"
+          size={size}
+          min={MIN_DETAIL_HEADER_HEIGHT}
+          room={() => bounds.max - size}
+          onResize={setHeight}
+          onReset={() => setHeight(undefined)}
+        />
+      )}
+    </>
   );
 }
 
@@ -414,7 +485,6 @@ function HistoryPage({
   const [diffError, setDiffError] = useState("");
   const [oldBlob, setOldBlob] = useState<RepositoryBlob | null>(null);
   const [newBlob, setNewBlob] = useState<RepositoryBlob | null>(null);
-  const blobCache = useRef(new Map<string, Promise<RepositoryBlob>>());
   const [diffMode, setDiffMode] = useState<DiffMode>(() =>
     localStorage.getItem(`bare-repository:history:diff:${params?.repository ?? ""}`) === "split"
       ? "split"
@@ -439,73 +509,82 @@ function HistoryPage({
     selectionAnchor.current = request.params.commit ?? "";
   }, [request.sequence]);
 
-  const loadHistory = useCallback(async () => {
-    if (!params) return;
-    const generation = ++historyGeneration.current;
-    const requestKey = historyKey(params);
-    if (historyKey(paramsRef.current) !== requestKey) return;
-    if (loadedHistoryKey.current !== requestKey) {
-      loadedHistoryKey.current = requestKey;
-      setCommits([]);
-      setGraphRows([]);
-      setGraphState(EMPTY_GRAPH);
-      setHead("");
-      setHasMore(false);
-      setSelectedIds(params.commit ? new Set([params.commit]) : new Set());
-      setActiveCommitId(params.commit ?? "");
-      selectionAnchor.current = params.commit ?? "";
-    }
-    setLoading(true);
-    setError("");
-    try {
-      const page = await api.repositories.log({
-        projectId: project.id,
-        repository: params.repository,
-        ref: params.ref,
-        limit: PAGE_SIZE,
-      });
-      if (generation !== historyGeneration.current || historyKey(paramsRef.current) !== requestKey)
-        return;
-      const graph = graphCommits(page.commits);
-      setCommits(page.commits);
-      setGraphRows(graph.rows);
-      setGraphState(graph.state);
-      setHead(page.head);
-      setHasMore(page.hasMore);
-      const requested = params.commit ?? "";
-      setSelectedIds((current) => {
-        if (requested) return new Set([requested]);
-        return new Set(
-          [...current].filter((id) => page.commits.some((commit) => commit.id === id)),
+  const loadHistory = useCallback(
+    async (fresh = false) => {
+      if (!params) return;
+      const generation = ++historyGeneration.current;
+      const requestKey = historyKey(params);
+      if (historyKey(paramsRef.current) !== requestKey) return;
+      if (loadedHistoryKey.current !== requestKey) {
+        loadedHistoryKey.current = requestKey;
+        setCommits([]);
+        setGraphRows([]);
+        setGraphState(EMPTY_GRAPH);
+        setHead("");
+        setHasMore(false);
+        setSelectedIds(params.commit ? new Set([params.commit]) : new Set());
+        setActiveCommitId(params.commit ?? "");
+        selectionAnchor.current = params.commit ?? "";
+      }
+      setLoading(true);
+      setError("");
+      try {
+        const page = await api.repositories.log({
+          projectId: project.id,
+          repository: params.repository,
+          ref: params.ref,
+          limit: PAGE_SIZE,
+          fresh,
+        });
+        if (
+          generation !== historyGeneration.current ||
+          historyKey(paramsRef.current) !== requestKey
+        )
+          return;
+        const graph = graphCommits(page.commits);
+        setCommits(page.commits);
+        setGraphRows(graph.rows);
+        setGraphState(graph.state);
+        setHead(page.head);
+        setHasMore(page.hasMore);
+        const requested = params.commit ?? "";
+        setSelectedIds((current) => {
+          if (requested) return new Set([requested]);
+          return new Set(
+            [...current].filter((id) => page.commits.some((commit) => commit.id === id)),
+          );
+        });
+        setActiveCommitId(
+          (current) =>
+            requested || (page.commits.some((commit) => commit.id === current) ? current : ""),
         );
-      });
-      setActiveCommitId(
-        (current) =>
-          requested || (page.commits.some((commit) => commit.id === current) ? current : ""),
-      );
-      if (requested) selectionAnchor.current = requested;
-    } catch (caught) {
-      if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
-        setError(errorMessage(caught));
-    } finally {
-      if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
-        setLoading(false);
-    }
-  }, [api, params, project.id]);
+        if (requested) selectionAnchor.current = requested;
+      } catch (caught) {
+        if (
+          generation === historyGeneration.current &&
+          historyKey(paramsRef.current) === requestKey
+        )
+          setError(errorMessage(caught));
+      } finally {
+        if (
+          generation === historyGeneration.current &&
+          historyKey(paramsRef.current) === requestKey
+        )
+          setLoading(false);
+      }
+    },
+    [api, params, project.id],
+  );
+
+  const { offline, started } = useRepositoryWatch(api, project.id, (change) => {
+    if (started && change !== "files") return loadBranches();
+  });
 
   useEffect(() => {
-    if (!params) return;
+    if (!params || !started) return;
     void loadHistory();
     void loadBranches();
-  }, [loadBranches, loadHistory, params]);
-
-  useEffect(() => {
-    if (!params?.repository) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void loadBranches();
-    }, REPOSITORY_POLL_MS);
-    return () => clearInterval(timer);
-  }, [loadBranches, params?.repository]);
+  }, [loadBranches, loadHistory, params, started]);
 
   useEffect(() => {
     return listenForRefsChanged(api, project.id, (repository) => {
@@ -543,7 +622,7 @@ function HistoryPage({
   }, [api, commits.length, graphState, hasMore, head, loadingMore, params, project.id]);
 
   const refresh = useCallback(async () => {
-    await Promise.all([loadHistory(), loadBranches()]);
+    await Promise.all([loadHistory(true), loadBranches(true)]);
   }, [loadBranches, loadHistory]);
 
   useEffect(() => {
@@ -611,17 +690,12 @@ function HistoryPage({
   const getBlob = useCallback(
     (ref: string, path: string): Promise<RepositoryBlob> => {
       if (!params) throw new Error("A repository is required to read a commit file.");
-      const key = JSON.stringify([project.id, params.repository, ref, path]);
-      const cached = blobCache.current.get(key);
-      if (cached) return cached;
-      const pending = api.repositories
-        .blob({ projectId: project.id, repository: params.repository, ref, path })
-        .catch((error: unknown) => {
-          blobCache.current.delete(key);
-          throw error;
-        });
-      blobCache.current.set(key, pending);
-      return pending;
+      return api.repositories.blob({
+        projectId: project.id,
+        repository: params.repository,
+        ref,
+        path,
+      });
     },
     [api, params, project.id],
   );
@@ -639,6 +713,17 @@ function HistoryPage({
     setOldBlob(null);
     setNewBlob(null);
     setDiffError("");
+    const blobs =
+      selectedFile.additions === null
+        ? null
+        : Promise.allSettled([
+            detail.base && selectedFile.status !== "added"
+              ? getBlob(detail.base, selectedFile.oldPath ?? selectedFile.path)
+              : Promise.resolve(null),
+            selectedFile.status !== "deleted"
+              ? getBlob(detail.commit.id, selectedFile.path)
+              : Promise.resolve(null),
+          ]);
     void api.repositories
       .commitDiff({
         projectId: project.id,
@@ -650,17 +735,8 @@ function HistoryPage({
       .then(async (value) => {
         if (!active) return;
         setDiff(value);
-        if (value.isBinary || value.tooLarge || !value.patch) return;
-        const oldPath = selectedFile.oldPath ?? selectedFile.path;
-        const old =
-          value.base && selectedFile.status !== "added"
-            ? getBlob(value.base, oldPath)
-            : Promise.resolve(null);
-        const current =
-          selectedFile.status !== "deleted"
-            ? getBlob(detail.commit.id, selectedFile.path)
-            : Promise.resolve(null);
-        const [before, after] = await Promise.allSettled([old, current]);
+        if (!blobs || value.isBinary || value.tooLarge || !value.patch) return;
+        const [before, after] = await blobs;
         if (active) {
           setOldBlob(before.status === "fulfilled" ? before.value : null);
           setNewBlob(after.status === "fulfilled" ? after.value : null);
@@ -880,13 +956,14 @@ function HistoryPage({
   const resizeColumn = (column: HistoryColumn, width: number | null) =>
     setColumnWidths((current) => ({ ...current, [column]: width }));
   const resizeHandle = (column: HistoryColumn, title: string, edge: "start" | "end") => (
-    <ColumnResizeHandle
-      column={column}
+    <HistoryResizeHandle
       label={`Resize ${title} column`}
       edge={edge}
-      width={column === "graph" ? graphWidth : columnWidths[column]}
+      size={column === "graph" ? graphWidth : columnWidths[column]}
+      min={MIN_HISTORY_COLUMN_WIDTHS[column]}
       room={descriptionRoom}
-      onResize={resizeColumn}
+      onResize={(width) => resizeColumn(column, width)}
+      onReset={() => resizeColumn(column, DEFAULT_HISTORY_COLUMN_WIDTHS[column])}
     />
   );
   const pickerGroups = useMemo(() => branchRefGroups(branches), [branches]);
@@ -1010,7 +1087,7 @@ function HistoryPage({
               >
                 <GraphView row={graph} columns={graphColumns} visibleWidth={graphWidth} />
                 <span className="history-commit-description">
-                  <CommitRefs commit={commit} branches={branches} />
+                  <CommitRefs commit={commit} branches={branches} compact />
                   <span className="history-commit-subject" title={commit.subject}>
                     {commit.subject}
                   </span>
@@ -1114,7 +1191,11 @@ function HistoryPage({
       )
     ) : (
       <section className="history-detail" aria-label="Commit details">
-        <header className="history-detail-header" data-collapsed={detailsCollapsed || undefined}>
+        <CommitDetailHeader
+          key={params.repository}
+          repository={params.repository}
+          collapsed={detailsCollapsed}
+        >
           <div className="history-detail-identity">
             <IconButton
               variant="ghost"
@@ -1157,6 +1238,7 @@ function HistoryPage({
             <span className="history-full-hash">
               <code title={headerCommit.id}>{headerCommit.id}</code>
               <IconButton
+                variant="ghost"
                 aria-label="Copy commit hash"
                 tooltip="Copy commit hash"
                 onClick={() => copyText(api, headerCommit.id, "Commit hash copied.")}
@@ -1209,7 +1291,7 @@ function HistoryPage({
               )}
             </div>
           </div>
-        </header>
+        </CommitDetailHeader>
         {detailError && <InlineAlert tone="error">{detailError}</InlineAlert>}
         {!detail && !detailError ? (
           <div className="history-loading">
@@ -1537,6 +1619,9 @@ function HistoryPage({
         <InlineAlert tone="error" onRetry={() => void refresh()}>
           {error}
         </InlineAlert>
+      )}
+      {offline && (
+        <InlineAlert tone="warning">Reconnecting. History may be out of date.</InlineAlert>
       )}
       {moved && (
         <InlineAlert tone="warning" title={`${params.ref} has moved.`}>

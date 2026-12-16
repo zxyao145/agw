@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { WorkspaceActionMenu } from "../../../desktop/renderer/src/runtime/components/workspace/workspace-action-menu";
+import { RepositoryStore } from "../../../desktop/renderer/src/runtime/extensions/repository-store";
 import { CloneDialog, FeatureDialog } from "../../../../extensions/git/src/dialogs";
 import {
   CherryPickDialog,
@@ -104,8 +105,40 @@ function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) =
     const result = await window.requestRepositoryFixture(method, input);
     return method === "fs.readFile" ? Uint8Array.from(result as number[]) : result;
   }
-  return new RpcEndpoint(port, {
+  const store = new RepositoryStore();
+  const bridge = new RpcEndpoint(port, {
     async request(method, input, signal) {
+      if (method === "repositories.watch") {
+        const { watchId } = input as { watchId: string };
+        const url = new URL("/api/files/repositories/watch", search.get("proxyUrl")!);
+        url.searchParams.set("projectId", projectId);
+        return store.watch(
+          projectId,
+          signal,
+          (change) => bridge.emit("repositories.changed", { watchId, change }),
+          (signal) => fetch(url, { signal }),
+        );
+      }
+      if (method.startsWith("repositories.")) {
+        const action = method.slice("repositories.".length);
+        if (
+          [
+            "snapshot",
+            "branches",
+            "tree",
+            "log",
+            "blob",
+            "commit",
+            "commit-diff",
+            "changes",
+            "compare",
+          ].includes(action)
+        )
+          return store.read(action, input as Record<string, unknown>, () =>
+            requestRepository(method, input),
+          );
+        return requestRepository(method, input).finally(() => store.invalidate());
+      }
       if (method === "ui.showWorkspaceMenu") {
         cancelMenu?.();
         const trigger = document.activeElement;
@@ -173,6 +206,7 @@ function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) =
       return requestRepository(method, input);
     },
   });
+  return bridge;
 }
 
 function connectRepositoryDialog() {

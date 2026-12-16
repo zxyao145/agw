@@ -285,7 +285,7 @@ public sealed class GitRefs
         return (fullName[TagReferencePrefix.Length..], RepositoryRefKind.Tag);
     }
 
-    private static bool IsCommitId(string reference) =>
+    internal static bool IsCommitId(string reference) =>
         reference.Length is 40 or 64 && reference.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private static void ValidateReference(string reference)

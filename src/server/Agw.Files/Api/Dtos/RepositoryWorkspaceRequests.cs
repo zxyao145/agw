@@ -147,6 +147,19 @@ public sealed record FetchRepositoryRequest
     public string? ProxyUrl { get; init; }
 }
 
+public sealed record PushBranchRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Branch { get; init; }
+    public string? ProxyUrl { get; init; }
+    public string? ForceWithLease { get; init; }
+}
+
 public sealed record CreateBranchRequest
 {
     public required Guid ProjectId { get; init; }

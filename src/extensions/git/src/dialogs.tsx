@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Checkbox,
   Dialog,
+  InlineAlert,
   Select,
   SelectContent,
   SelectItem,
@@ -50,6 +51,50 @@ export async function confirmDeleteFeature(
 function nameFromUrl(url: string): string {
   const last = url.trim().replace(/\/+$/u, "").split(/[/:]/u).at(-1) ?? "";
   return last.replace(/\.git$/iu, "");
+}
+
+export function PushDialog({
+  repository,
+  source,
+  destination,
+  setUpstream,
+  onSubmit,
+  onClose,
+}: {
+  repository: string;
+  source: string;
+  destination: string;
+  setUpstream: boolean;
+  onSubmit(force: boolean): void;
+  onClose(): void;
+}) {
+  const [force, setForce] = useState(false);
+  return (
+    <Dialog
+      open
+      title="Push"
+      description={`Repository ${repository}`}
+      submitLabel={force ? "Force Push" : "Push"}
+      submitVariant={force ? "destructive" : "primary"}
+      autoFocusCancel
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      onSubmit={() => onSubmit(force)}
+    >
+      <InlineAlert
+        className="push-summary"
+        tone={force ? "warning" : "info"}
+        title={`Push "${source}" to "${destination}"?`}
+      >
+        {force
+          ? "This can overwrite remote commits. Git will stop if the remote branch has changed."
+          : "Only committed changes will be pushed."}
+        {setUpstream && ` Git will set ${destination} as the upstream.`}
+      </InlineAlert>
+      <Checkbox label="Force Push" checked={force} onCheckedChange={setForce} />
+    </Dialog>
+  );
 }
 
 export function CloneDialog({

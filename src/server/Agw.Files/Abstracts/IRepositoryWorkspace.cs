@@ -47,6 +47,15 @@ public sealed record WorkspaceFeature(string Name, FeatureRepository[] Repositor
 
 public sealed record RepositoryWorkspaceState(WorkspaceRepository[] Repositories, WorkspaceFeature[] Features);
 
+public sealed record RepositorySnapshot(
+    RepositoryWorkspaceState State,
+    string? Repository,
+    string? Branch,
+    RepositoryBranchList? Branches,
+    RepositoryTree? Tree,
+    RepositoryChange[] Changes
+);
+
 /// <summary>
 /// 仓库引用中的一个目录项，路径相对仓库根目录。
 /// A directory entry in a repository reference, with a path relative to the repository root.
@@ -85,6 +94,10 @@ public sealed record RepositoryBlob(string? Content, long Size, bool IsBinary, b
 public interface IRepositoryWorkspace
 {
     Task<RepositoryWorkspaceState> ReadAsync(string root, CancellationToken ct);
+
+    Task<RepositorySnapshot> ReadSnapshotAsync(string root, string? repository, string? branch, CancellationToken ct);
+
+    IAsyncEnumerable<string> WatchAsync(string root, TimeProvider time, CancellationToken ct);
 
     /// <summary><paramref name="name"/> 为空时从 URL 推导。Derives the name from the URL when <paramref name="name"/> is empty.</summary>
     Task CloneAsync(

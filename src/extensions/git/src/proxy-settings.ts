@@ -35,12 +35,8 @@ export async function readProxyUrl(
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   const { server, project } = api.context.get();
-  let text: string | undefined;
-  try {
-    text = await api.fs.readTextFile(settingsUri(api), { signal });
-  } catch (error) {
-    if ((error as { code?: string }).code !== "ENOENT") throw error;
-  }
+  const uri = settingsUri(api);
+  const text = (await api.fs.exists(uri)) ? await api.fs.readTextFile(uri, { signal }) : undefined;
   const current = api.context.get();
   if (current.server.id !== server.id || current.project?.id !== project?.id)
     throw new Error("The active Server or Project changed. Retry the operation.");

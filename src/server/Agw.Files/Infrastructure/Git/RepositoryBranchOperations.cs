@@ -149,6 +149,38 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
         return await _history.ListBranchesAsync(root, repository, lease.Token);
     }
 
+    public async Task<RepositoryBranchList> PushAsync(
+        string root,
+        string repository,
+        string branch,
+        string? proxyUrl,
+        CancellationToken ct,
+        string? forceWithLease = null
+    )
+    {
+        if (forceWithLease is { Length: > 0 } && !GitRefs.IsCommitId(forceWithLease))
+            throw new AgwException(ErrorCodes.InvalidParam, "Force Push requires a full remote commit ID.");
+        await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
+        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
+        await _refs.ValidateBranchNameAsync(main, branch, lease.Token);
+        var local = await _refs.ResolveLocalBranchAsync(main, branch, lease.Token);
+        var upstream = await _refs.ReadUpstreamAsync(main, local.FullName, lease.Token);
+        // 仅推送选中的分支，保留已有的上游。Push only the selected branch and preserve existing tracking.
+        var arguments = new List<string> { "push", "--no-follow-tags", "--recurse-submodules=no" };
+        if (forceWithLease is not null)
+            arguments.Add($"--force-with-lease={local.FullName}:{forceWithLease}");
+        if (upstream.Length == 0)
+            arguments.Add("--set-upstream");
+        arguments.AddRange(["--", "origin", $"{local.FullName}:{local.FullName}"]);
+        await _git.RunCheckedAsync(
+            main,
+            arguments,
+            new GitRunOptions { ProxyUrl = proxyUrl, FailureErrorCode = ErrorCodes.GitRemoteOperationFailed },
+            lease.Token
+        );
+        return await _history.ListBranchesAsync(root, repository, lease.Token);
+    }
+
     public async Task<RepositoryBranchUpdate> MergeAsync(
         string root,
         string repository,

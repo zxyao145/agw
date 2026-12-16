@@ -6,7 +6,7 @@ import type {
   WorkspaceRepository,
 } from "@agw/extension-sdk";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { CloneDialog, FeatureDialog, isoDate, SwitchBranchDialog } from "./dialogs";
+import { CloneDialog, FeatureDialog, isoDate, PushDialog, SwitchBranchDialog } from "./dialogs";
 import {
   CherryPickDialog,
   MergeDialog,
@@ -20,6 +20,7 @@ import { errorMessage } from "./view";
 
 export type GitDialogRequest = { notifyErrors?: boolean } & (
   | { kind: "clone" }
+  | { kind: "push"; repository: string; source: string; destination: string; setUpstream: boolean }
   | {
       kind: "feature";
       feature?: string;
@@ -38,6 +39,7 @@ export type GitDialogRequest = { notifyErrors?: boolean } & (
 );
 
 export type GitDialogResult = {
+  pushMode?: "normal" | "force";
   message?: string;
   feature?: string;
   checkout?: { name: string; branch: string };
@@ -130,6 +132,14 @@ export function GitDialogContent({
     }
   }
 
+  if (request.kind === "push")
+    return (
+      <PushDialog
+        {...request}
+        onClose={cancel}
+        onSubmit={(force) => onClose({ pushMode: force ? "force" : "normal" })}
+      />
+    );
   if (request.kind === "clone")
     return (
       <CloneDialog

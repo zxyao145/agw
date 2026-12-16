@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { createServer } from "node:net";
+import { basename, resolve } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
@@ -328,6 +331,38 @@ test("History_MoreCommitsToLoad_ShowsNoStatusTextAndKeepsTheListBorder", async (
   assert.deepEqual(errors, []);
 });
 
+test("History_LongBranchNames_ShowOnHoverAndWrapInCommitDetails", async (t) => {
+  const { page, errors, git } = await openRepository(t, "history");
+  const branch = "feature/extension-history-with-a-long-branch-name-that-wraps-in-narrow-views";
+  git("branch", branch, "A");
+  git("branch", "feature/second-long-branch-name", "A");
+  await page.reload();
+
+  const row = page.getByTestId("history-commit").first();
+  const label = row.getByText(branch, { exact: true });
+  assert.ok(await label.evaluate((name) => name.scrollWidth > name.clientWidth));
+  await label.hover();
+  const tooltip = page.getByRole("tooltip");
+  await tooltip.waitFor({ state: "attached" });
+  assert.equal(await tooltip.textContent(), branch);
+
+  await row.click();
+  const refs = page.locator(".history-detail-refs");
+  await refs.getByText(branch, { exact: true }).waitFor();
+  assert.equal(await refs.locator(".ui-ref-chip").count(), 4);
+  for (const width of [1200, 340]) {
+    await page.setViewportSize({ width, height: 720 });
+    assert.ok(
+      await refs.evaluate((element) =>
+        [element, ...element.querySelectorAll(".ui-ref-chip > span:last-child")].every(
+          (name) => name.scrollWidth <= name.clientWidth,
+        ),
+      ),
+    );
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", async (t) => {
   const { page, errors, git, beforeRequest, newer } = await openRepository(t, "history");
   const root = git("rev-parse", "A");
@@ -369,7 +404,8 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
   assert.equal(await showMore.getAttribute("aria-expanded"), "false");
 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await header.getByRole("button", { name: "Copy commit hash" }).press("Enter");
+  const copyHash = header.getByRole("button", { name: "Copy commit hash" });
+  await copyHash.press("Enter");
   await page.waitForFunction(
     async (id) => (await navigator.clipboard.readText()) === id,
     longCommit,
@@ -388,6 +424,11 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
   assert.equal(await showMore.getAttribute("aria-expanded"), "false");
 
   await page.addStyleTag({ url: "/__agw/theme-defaults.css" });
+  assert.equal(
+    await copyHash.evaluate((button) => getComputedStyle(button).borderColor),
+    "rgba(0, 0, 0, 0)",
+  );
+  assert.equal(await header.evaluate((element) => getComputedStyle(element).padding), "0px");
   const messageColors = [];
   for (const [width, dark] of [
     [1100, false],
@@ -420,8 +461,15 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
       true,
     );
 
+    await collapse.scrollIntoViewIfNeeded();
+    const avatar = identity.locator(".ui-avatar").first();
+    const authorLabel = identity.getByText("Author", { exact: true });
+    const expandedAvatar = await avatar.boundingBox();
+    const expandedLabel = await authorLabel.boundingBox();
     await collapse.press("Space");
     assert.equal(await expand.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(await avatar.boundingBox(), expandedAvatar);
+    assert.deepEqual(await authorLabel.boundingBox(), expandedLabel);
     assert.equal(await paragraph.isVisible(), false);
     assert.equal(await identity.getByText("Committer", { exact: true }).isVisible(), false);
     assert.equal(await header.getByText("long-message", { exact: true }).isVisible(), false);
@@ -445,6 +493,8 @@ test("History_CommitDetails_ShowsIdentityBeforeMessageAndKeepsCopyAndParents", a
     );
     await expand.press("Space");
     assert.equal(await collapse.getAttribute("aria-expanded"), "true");
+    assert.deepEqual(await avatar.boundingBox(), expandedAvatar);
+    assert.deepEqual(await authorLabel.boundingBox(), expandedLabel);
     assert.equal(await paragraph.isVisible(), true);
   }
   assert.notEqual(messageColors[0], messageColors[1]);
@@ -518,14 +568,108 @@ function assertColumnsAligned(columns: Awaited<ReturnType<typeof historyColumns>
 }
 
 async function dragSeparator(page: Page, name: string, distance: number) {
-  const box = (await page.getByRole("separator", { name }).boundingBox())!;
+  const separator = page.getByRole("separator", { name });
+  const box = (await separator.boundingBox())!;
+  const horizontal = (await separator.getAttribute("aria-orientation")) === "horizontal";
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x + distance, y, { steps: 5 });
+  await page.mouse.move(horizontal ? x : x + distance, horizontal ? y + distance : y, { steps: 5 });
   await page.mouse.up();
 }
+
+test("History_RowSeparators_ShowHeightAndLimitsWhileDragging", async (t) => {
+  const { page, errors } = await openRepository(t, "history");
+  await page.getByTestId("history-commit").first().click();
+  await page.getByRole("tab", { name: "Changes" }).waitFor();
+  const viewport = page.viewportSize()!;
+  for (const [pane, separator] of [
+    [
+      page.locator(".history-detail-header"),
+      page.getByRole("separator", { name: "Resize commit details" }),
+    ],
+    [page.locator(".history-commit-list"), page.locator(".history-main-split > [role=separator]")],
+  ] as const) {
+    const box = (await separator.boundingBox())!;
+    const x = box.x + box.width - 12;
+    const y = box.y + box.height / 2;
+    const grip = () => separator.evaluate((el) => getComputedStyle(el, "::after").width);
+    assert.equal(await grip(), "24px");
+    await page.mouse.move(x, y);
+    assert.equal(await grip(), "32px");
+    const height = Math.round((await pane.boundingBox())!.height);
+    await page.mouse.down();
+    const hint = separator.locator(".ui-resize-hint");
+    await page.mouse.move(x, y + 30);
+    await hint.filter({ hasText: `${height + 30}px` }).waitFor();
+    const activeColor = await hint.evaluate((el) => getComputedStyle(el).borderColor);
+    for (const [target, limit] of [
+      [-20, "Min"],
+      [viewport.height + 20, "Max"],
+    ] as const) {
+      await page.mouse.move(x, target);
+      await hint.filter({ hasText: limit }).waitFor();
+      assert.notEqual(await hint.evaluate((el) => getComputedStyle(el).borderColor), activeColor);
+      const bounds = (await hint.boundingBox())!;
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
+      assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height);
+    }
+    await page.mouse.up();
+    await hint.waitFor({ state: "detached" });
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("History_CommitDetails_ResizeAboveTabsAndRestoreAutomaticHeight", async (t) => {
+  const { page, errors, newer, older } = await openRepository(t, "history");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  const select = async (id: string) => {
+    await page.locator(`[data-commit-id="${id}"]`).click();
+    await page.getByRole("tab", { name: "Changes" }).waitFor();
+  };
+  await select(newer);
+  const header = page.locator(".history-detail-header");
+  const height = async () => (await header.boundingBox())!.height;
+  const separator = page.getByRole("separator", { name: "Resize commit details" });
+  const tabs = page.getByRole("tablist", { name: "Commit details" });
+  const tabsHeight = (await tabs.boundingBox())!.height;
+  const initial = await height();
+  const tabsTop = (await tabs.boundingBox())!.y;
+  await dragSeparator(page, "Resize commit details", 60);
+  assert.equal(await height(), initial + 60);
+  assert.equal((await tabs.boundingBox())!.y, tabsTop + 60);
+  await separator.press("ArrowUp");
+  assert.equal(await height(), initial + 52);
+
+  await page.getByRole("button", { name: "Collapse commit details" }).click();
+  assert.equal(await separator.isVisible(), false);
+  assert.equal(await height(), tabsHeight);
+  await page.getByRole("button", { name: "Expand commit details" }).click();
+  assert.equal(await height(), initial + 52);
+  await select(older);
+  assert.equal(await height(), initial + 52);
+  await page.getByRole("tab", { name: "File tree" }).click();
+  await dragSeparator(page, "Resize commit details", -40);
+  assert.equal(await height(), initial + 12);
+  await page.reload();
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  await select(newer);
+  assert.equal(await height(), initial + 12);
+  await dragSeparator(page, "Resize commit details", 600);
+  const pane = (await page.locator(".history-detail").boundingBox())!;
+  assert.ok((await tabs.boundingBox())!.y <= pane.y + pane.height - 99);
+  await dragSeparator(page, "Resize commit details", -600);
+  assert.equal(await height(), tabsHeight);
+  const toggle = page.getByRole("button", { name: "Collapse commit details" });
+  const button = (await toggle.boundingBox())!;
+  assert.ok(button.y + button.height <= (await tabs.boundingBox())!.y);
+  await separator.dblclick();
+  assert.equal(await height(), initial);
+  assert.deepEqual(errors, []);
+});
 
 test(
   "History_ColumnBoundaries_ResizeColumnsKeepRowsAlignedAndPersist",
@@ -537,11 +681,16 @@ test(
       git("commit", "--allow-empty", "-m", `Filler ${index}`);
     git("switch", "main");
     await page.reload();
+    await page.getByTestId("history-commit").first().waitFor();
+    assertColumnsAligned(await historyColumns(page));
     // 滚动条占用宽度时表头必须预留同样的宽度。With scrollbars that take width the header must reserve the same gutter.
     await page.addStyleTag({
-      content: "::-webkit-scrollbar { width: 12px } ::-webkit-scrollbar-thumb { background: gray }",
+      content: `
+        .history-list-head, .history-commit-virtual-list { scrollbar-width: auto; scrollbar-color: auto }
+        ::-webkit-scrollbar { width: 12px }
+        ::-webkit-scrollbar-thumb { background: gray }
+      `,
     });
-    await page.getByTestId("history-commit").first().waitFor();
 
     const initial = await historyColumns(page);
     assert.ok(initial.gutter > 0, `gutter ${initial.gutter}`);
@@ -725,6 +874,11 @@ test("History_Toolbar_ShowsTheWholeCommitCountWhenTheRowHasRoom", async (t) => {
 test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t) => {
   const { page, errors } = await openRepository(t, "sidebar");
   await page.locator('[data-branch="main"][aria-current="true"]').waitFor();
+  const branches = page.locator(".sidebar-branch-groups");
+  assert.equal(
+    await branches.evaluate((element) => getComputedStyle(element).scrollbarWidth),
+    "thin",
+  );
   const [repository, fetch, refresh, add, more, tabs, filter] = await page.evaluate(() =>
     [
       'button[aria-label="Repository"]',
@@ -811,38 +965,79 @@ test("Sidebar_NarrowWorktreeRow_ShowsTheBranchNameBeforeItsLocation", async (t) 
   assert.deepEqual(errors, []);
 });
 
-test("Sidebar_FileOpenedDuringPoll_OpensTheSelectedFile", { timeout: 20_000 }, async (t) => {
-  const { page, projectId, beforeRequest, errors } = await openRepository(t, "sidebar");
+test(
+  "Sidebar_IdleAndReconnect_RefreshesOnlyAfterChangesOrReconnect",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, workspace, git, rpcRequests, disconnect, errors } = await openRepository(
+      t,
+      "sidebar",
+    );
+    await page.locator('[data-branch="main"]').waitFor();
+    const reads = () => rpcRequests.filter(({ method }) => method.startsWith("repositories."));
+    // 跨过原来的刷新周期，检查空闲时的实际请求数。Observe idle traffic across a full refresh interval.
+    await new Promise((resolve) => setTimeout(resolve, 5500));
+    assert.deepEqual(
+      reads().map(({ method }) => method),
+      ["repositories.snapshot"],
+    );
+    git("branch", "created-outside");
+    await page.locator('[data-branch="created-outside"]').waitFor();
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    disconnect();
+    const offline = page.getByText("Reconnecting.", { exact: false });
+    await offline.waitFor();
+    await writeFile(resolve(workspace, "project", "offline.txt"), "new\n");
+    await offline.waitFor({ state: "detached" });
+    await page.getByRole("treeitem", { name: "offline.txt (Untracked)" }).waitFor();
+    assert.deepEqual(errors, []);
+  },
+);
+
+test("History_SelectCommitAgain_ReusesDetailsDiffAndBlobs", { timeout: 25_000 }, async (t) => {
+  const { page, newer, older, rpcRequests, errors } = await openRepository(t, "history");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  async function select(id: string, text: string) {
+    await page.locator(`[data-commit-id="${id}"]`).click();
+    await page.locator(".history-full-hash code").filter({ hasText: id }).waitFor();
+    await page.locator(".diff-code").filter({ hasText: text }).first().waitFor();
+  }
+  await select(newer, "Newer");
+  await select(older, "Older");
+  const start = rpcRequests.length;
+  await select(newer, "Newer");
+  assert.deepEqual(
+    rpcRequests.slice(start).filter(({ method }) => method.startsWith("repositories.")),
+    [],
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_FileOpenedFromSnapshot_DoesNotReadRootAgain", { timeout: 20_000 }, async (t) => {
+  const { page, projectId, beforeRequest, rpcRequests, errors } = await openRepository(
+    t,
+    "sidebar",
+  );
   await page.getByRole("tab", { name: "Files", exact: true }).click();
   const file = page.getByRole("treeitem", { name: "README.md" });
   await file.waitFor();
-  const started = Promise.withResolvers<void>();
-  const read = Promise.withResolvers<void>();
-  const poll = Promise.withResolvers<void>();
   const opened = Promise.withResolvers<unknown>();
-  t.after(() => read.resolve());
-  let reading = false;
   beforeRequest(({ method, input }) => {
-    if (method === "repositories.tree" && input.path === "" && !reading) {
-      reading = true;
-      started.resolve();
-      return read.promise;
-    }
-    if (reading && method === "repositories.get") poll.resolve();
     if (method === "workspace.openFile") opened.resolve(input.uri);
   });
 
   await file.click();
-  await started.promise;
-  await poll.promise;
-  read.resolve();
-
   assert.equal(await opened.promise, `agw-cloud://local/${projectId}/workspace/project/README.md`);
+  assert.deepEqual(
+    rpcRequests.filter((r) => r.method.startsWith("repositories.")).map((r) => r.method),
+    ["repositories.snapshot"],
+  );
   assert.deepEqual(errors, []);
 });
 
 test(
-  "Sidebar_ChangesTree_PreservesFileActionsAndDirectoryStateAcrossPolls",
+  "Sidebar_ChangesTree_PreservesFileActionsAndDirectoryStateAcrossUpdates",
   { timeout: 35_000 },
   async (t) => {
     const { page, workspace, projectId, git, beforeRequest, rpcRequests, errors } =
@@ -1345,6 +1540,9 @@ test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", a
   );
   await stageDirectory.click();
   await tree.getByRole("treeitem", { name: "Staged (3 files)", exact: true }).waitFor();
+  // 等待预览对应的写入完成。Wait for the write behind the staging preview.
+  const idle = page.locator('main.sidebar[aria-busy="false"]');
+  await idle.waitFor();
   assert.equal(git("show", ":README.md"), "Index");
   assert.equal(
     git("diff", "--cached", "--name-only"),
@@ -1360,9 +1558,11 @@ test("Sidebar_ChangesIndex_StagesFilesDirectoriesAndGroupsWithExplorerColors", a
   await stage.waitFor();
   await tree.getByRole("button", { name: "Stage All", exact: true }).click();
   await tree.getByRole("treeitem", { name: "Staged (4 files)", exact: true }).waitFor();
+  await idle.waitFor();
   assert.equal(git("show", ":README.md"), "Working");
   await tree.getByRole("button", { name: "Unstage All", exact: true }).click();
   await tree.getByRole("treeitem", { name: "Unstaged (4 files)", exact: true }).waitFor();
+  await idle.waitFor();
   assert.equal(git("diff", "--cached", "--name-only"), "");
   assert.match(git("diff", "README.md"), /\+Working/u);
   assert.deepEqual(errors, []);
@@ -1411,7 +1611,7 @@ test(
 );
 
 test(
-  "Sidebar_ChangesTree_ShowsSlowResponseWhileNextPollIsPending",
+  "Sidebar_ChangesTree_ShowsSlowResponseWhileNextSnapshotIsPending",
   { timeout: 25_000 },
   async (t) => {
     const { page, workspace, afterRequest, errors } = await openRepository(t, "sidebar");
@@ -1426,8 +1626,8 @@ test(
     const release = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
     let received = 0;
     afterRequest(async ({ method }, response) => {
-      if (method !== "repositories.changes") return;
-      const changes = response as { path: string }[];
+      if (method !== "repositories.snapshot") return;
+      const { changes } = response as { changes: { path: string }[] };
       if (!changes.some(({ path }) => path === "during-poll.txt")) return;
       const index = received++;
       captured[index]?.resolve();
@@ -1436,6 +1636,8 @@ test(
     try {
       await writeFile(resolve(checkout, "during-poll.txt"), "During poll\n");
       await captured[0].promise;
+      await writeFile(resolve(checkout, "later.txt"), "Later\n");
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
       await captured[1].promise;
       release[0].resolve();
       await tree
@@ -1466,7 +1668,11 @@ test(
     const staleCaptured = Promise.withResolvers<void>();
     const releaseStale = Promise.withResolvers<void>();
     afterRequest(async ({ method }, response) => {
-      if (method !== "repositories.changes" || (response as unknown[]).length > 0) return;
+      if (
+        method !== "repositories.snapshot" ||
+        (response as { changes: unknown[] }).changes.length > 0
+      )
+        return;
       staleCaptured.resolve();
       await releaseStale.promise;
     });
@@ -1654,6 +1860,15 @@ test(
     );
     await page.getByRole("tab", { name: "Changes" }).click();
     assert.equal(await alpha.getAttribute("aria-expanded"), "false");
+    await view.getByRole("button", { name: "List" }).click();
+    // Git 扩展未加载测试页的 Tailwind Preflight。The Git extension runs without the fixture's Tailwind Preflight.
+    await page.addStyleTag({ content: "@layer base { button { background-color: revert } }" });
+    const unselected = page.locator(".history-file-item:not(.selected)").first();
+    assert.equal(
+      await unselected.evaluate((row) => getComputedStyle(row).backgroundColor),
+      "rgba(0, 0, 0, 0)",
+    );
+    await view.getByRole("button", { name: "Tree" }).click();
     await select(base);
     await tree.getByRole("treeitem", { name: "alpha (1 file)" }).waitFor();
     assert.equal(
@@ -1665,33 +1880,37 @@ test(
 );
 
 test("Sidebar_SelectBranch_KeepsTheBranchListWithoutLoadingIt", { timeout: 20_000 }, async (t) => {
-  const { page, rpcRequests, beforeRequest, errors } = await openRepository(t, "sidebar");
+  const { page, rpcRequests, errors } = await openRepository(t, "sidebar");
   const row = page.locator('[data-branch="A"]');
   await row.waitFor();
-  // 挂起轮询的 repositories.get，轮询就不会再加载分支列表。
-  // Holding the poll's repositories.get keeps polling from loading the branch list.
-  const polled = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const changesLoaded = Promise.withResolvers<void>();
-  t.after(() => release.resolve());
-  beforeRequest(({ method, input }) => {
-    if (method === "repositories.get") {
-      polled.resolve();
-      return release.promise;
-    }
-    if (method === "repositories.changes" && input.branch === "A") changesLoaded.resolve();
-  });
-  await polled.promise;
   const element = (await row.elementHandle())!;
   const start = rpcRequests.length;
 
   await row.click();
-  await changesLoaded.promise;
   await page.locator('[data-branch="A"][aria-current="true"]').waitFor();
 
   assert.equal(await element.evaluate((node) => node.isConnected), true);
   assert.deepEqual(
-    rpcRequests.slice(start).filter(({ method }) => method === "repositories.branches"),
+    rpcRequests
+      .slice(start)
+      .filter(
+        ({ method }) =>
+          method === "repositories.branches" ||
+          method === "repositories.changes" ||
+          method === "repositories.snapshot",
+      ),
+    [],
+  );
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md" }).waitFor();
+  await page.getByRole("tab", { name: "Branches", exact: true }).click();
+  const returnStart = rpcRequests.length;
+  await page.locator('[data-branch="main"]').click();
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md" }).waitFor();
+  assert.deepEqual(
+    rpcRequests.slice(returnStart).filter(({ method }) => method.startsWith("repositories.")),
     [],
   );
   assert.deepEqual(errors, []);
@@ -1744,6 +1963,24 @@ test("Sidebar_FeatureWithoutCommitsAhead_AllowsSubmittingMergeIntoDefaultBranch"
   assert.deepEqual(errors, []);
 });
 
+test("RebaseDialog_ManyBranches_ScrollsOntoOptionsWithMouseWheel", async (t) => {
+  const { page, git, errors } = await openRepository(t, "sidebar");
+  for (let i = 0; i < 12; i++) git("branch", `topic-${i}`);
+  await page.reload();
+  await page.locator('[data-branch="A"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rebase", exact: true }).click();
+  await page.getByRole("button", { name: "Onto", exact: true }).click();
+
+  const options = page.getByRole("listbox", { name: "Onto references" });
+  await options.hover();
+  assert.ok(await options.evaluate((list) => list.scrollHeight > list.clientHeight));
+  await page.mouse.wheel(0, 240);
+  await page.waitForFunction((list) => list.scrollTop > 0, await options.elementHandle(), {
+    timeout: 2000,
+  });
+  assert.deepEqual(errors, []);
+});
+
 test("RebaseDialog_WorkspaceWidthPreservesUpstreamSelectionAndSubmission", async (t) => {
   const { page, errors, rpcRequests, projectId, git, newer } = await openRepository(t, "sidebar");
   await page.setViewportSize({ width: 760, height: 690 });
@@ -1777,6 +2014,120 @@ test("RebaseDialog_WorkspaceWidthPreservesUpstreamSelectionAndSubmission", async
     ],
   );
   assert.equal(git("rev-parse", "A"), newer);
+  assert.deepEqual(errors, []);
+});
+
+test("PushDialog_LongBranch_KeepsBothPushModesInOneDialog", async (t) => {
+  const { page, row, branch, rpcRequests, errors } = await openNarrowSidebarWithLongBranch(t);
+  await row.click({ button: "right" });
+  const push = page.getByRole("menuitem", { name: "Push…", exact: true });
+  await push.waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: /Force Push/ }).count(), 0);
+  await push.click();
+  const dialog = page.getByRole("dialog", { name: "Push", exact: true });
+  await dialog.getByText(`Push "${branch}" to "origin/${branch}"?`).waitFor();
+  await dialog.getByRole("checkbox", { name: "Force Push" }).check();
+  const submit = dialog.getByRole("button", { name: "Force Push", exact: true });
+  await submit.hover();
+  assert.ok(await submit.evaluate((button) => button.classList.contains("ui-button-destructive")));
+  assert.ok(await dialog.evaluate((node) => node.scrollWidth === node.clientWidth));
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+  assert.ok(!rpcRequests.some(({ method }) => method === "repositories.push"));
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_Push_ConfirmsSelectedLocalBranchAndRefreshesOrigin", async (t) => {
+  const { page, git, remote, rpcRequests, beforeRequest, errors, newer } = await openRepository(
+    t,
+    "sidebar",
+  );
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address();
+  assert.ok(address && typeof address !== "string");
+  probe.close();
+  await once(probe, "close");
+  const daemon = spawn("git", [
+    "daemon",
+    "--listen=127.0.0.1",
+    `--port=${address.port}`,
+    "--export-all",
+    "--enable=receive-pack",
+    `--base-path=${host.root}`,
+    remote,
+  ]);
+  t.after(() => {
+    daemon.kill();
+  });
+  await once(daemon, "spawn");
+  git(
+    "remote",
+    "set-url",
+    "--push",
+    "origin",
+    `git://127.0.0.1:${address.port}/${basename(remote)}`,
+  );
+  git("branch", "publish/topic", "B");
+  git("fetch", remote, "refs/heads/A:refs/remotes/origin/A");
+  await page.reload();
+  const row = page.locator('[data-branch="publish/topic"]');
+  await row.click();
+  await row.and(page.locator('[aria-current="true"]')).waitFor();
+  const push = page.getByRole("button", { name: "Push", exact: true });
+  await push.click();
+  const dialog = page.getByRole("dialog", { name: "Push", exact: true });
+  const force = dialog.getByRole("checkbox", { name: "Force Push" });
+  const confirmPush = dialog.getByRole("button", { name: "Push", exact: true });
+  const confirmForce = dialog.getByRole("button", { name: "Force Push", exact: true });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  await dialog.getByText('Push "publish/topic" to "origin/publish/topic"?').waitFor();
+  assert.ok(await cancel.evaluate((button) => document.activeElement === button));
+  assert.equal(await force.isChecked(), false);
+  assert.ok(await confirmPush.isVisible());
+  assert.equal(await confirmForce.count(), 0);
+  assert.equal(await dialog.getByText(/overwrite remote commits/).count(), 0);
+  await force.check();
+  await dialog.getByText(/overwrite remote commits/).waitFor();
+  assert.ok(await confirmForce.isVisible());
+  assert.equal(await confirmPush.count(), 0);
+  await page.keyboard.press("Escape");
+  await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+  assert.ok(!rpcRequests.some(({ method }) => method === "repositories.push"));
+  const notification = Promise.withResolvers<Record<string, unknown>>();
+  beforeRequest(({ method, input }) => {
+    if (method === "ui.notify") notification.resolve(input);
+  });
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Push…", exact: true }).click();
+  assert.equal(await force.isChecked(), false);
+  await force.check();
+  await force.uncheck();
+  await confirmPush.click();
+  const result = await notification.promise;
+  assert.equal(result.type, "success", String(result.message));
+  await page.locator('[data-branch="origin/publish/topic"]').waitFor();
+  assert.equal(git(`--git-dir=${remote}`, "rev-parse", "publish/topic"), newer);
+  assert.equal(git("branch", "--show-current"), "main");
+  const pushes = rpcRequests.filter(({ method }) => method === "repositories.push");
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].input.forceWithLease, undefined);
+
+  await page.locator('[data-branch="A"]').click();
+  await page.locator('[data-branch="A"][aria-current="true"]').waitFor();
+  await push.click();
+  await dialog.getByText('Push "A" to "origin/A"?').waitFor();
+  await force.check();
+  await confirmForce.click();
+  await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+  const forced = rpcRequests.findLast(({ method }) => method === "repositories.push")!.input;
+  assert.equal(forced.branch, "A");
+  assert.equal(forced.forceWithLease, newer);
+  assert.equal(git(`--git-dir=${remote}`, "rev-parse", "A"), git("rev-parse", "A"));
+  assert.equal(git(`--git-dir=${remote}`, "rev-parse", "publish/topic"), newer);
+  await page.locator('[data-branch="origin/publish/topic"]').click();
+  await page.locator('[data-branch="origin/publish/topic"][aria-current="true"]').waitFor();
+  assert.ok(await push.isDisabled());
   assert.deepEqual(errors, []);
 });
 

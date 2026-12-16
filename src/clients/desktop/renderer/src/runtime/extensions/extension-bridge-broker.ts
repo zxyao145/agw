@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiRequest } from "@agw/api";
+import { apiGet, apiPost, apiRequest, apiStream } from "@agw/api";
 import type { ChatHttpClient } from "@agw/chat-runtime";
 import {
   type ChatEvent,
@@ -55,6 +55,7 @@ import {
   matchesHostPermissionHttpUrl,
 } from "../../../../src/shared/extension-host-permissions";
 import type { A2AService } from "./a2a-service";
+import { RepositoryStore } from "./repository-store";
 import { type CloudAccess, type CloudFileSystem, formatCloudUri } from "./cloud-file-system";
 import {
   type ContextService,
@@ -680,10 +681,23 @@ export function toContextProject(serverId: string, project: ProjectDto): Context
  */
 export class ExtensionBridgeBroker {
   private readonly connections = new Map<string, FrameConnection>();
+  private readonly repositories = new RepositoryStore();
   private readonly handlers: Record<string, RequestHandler>;
 
   public constructor(private readonly options: ExtensionBridgeBrokerOptions) {
     this.handlers = this.createHandlers();
+    const { context } = options;
+    context.onConnectionChanged(() => this.repositories.reset());
+    let previous = context.snapshot();
+    context.subscribe((next) => {
+      if (
+        next.user?.id !== previous.user?.id ||
+        next.project?.id !== previous.project?.id ||
+        next.server.serverId !== previous.server.serverId
+      )
+        this.repositories.reset();
+      previous = next;
+    });
   }
 
   /** 接入端口并发送 `welcome`。Attaches a port and sends `welcome`. */
@@ -1066,6 +1080,32 @@ export class ExtensionBridgeBroker {
         return null;
       },
 
+      "repositories.watch": (
+        connection,
+        params: { projectId: string; watchId: string },
+        signal,
+      ) => {
+        this.requirePermission(connection, "project.repositories");
+        const { projectId, watchId } = params;
+        if (!projectId || projectId !== context.snapshot().project?.id || !isText(watchId, 1, 64))
+          throw invalidArgument("Expected the current project and a watch id.");
+        return this.tracked(connection, signal, (requestSignal) =>
+          context.request(
+            (contextSignal) =>
+              this.repositories.watch(
+                projectId,
+                contextSignal,
+                (change) => connection.endpoint.emit("repositories.changed", { watchId, change }),
+                (streamSignal) =>
+                  apiStream("/api/files/repositories/watch", {
+                    params: { query: { projectId } },
+                    signal: streamSignal,
+                  }),
+              ),
+            requestSignal,
+          ),
+        );
+      },
       "repositories.get": (connection, params: { projectId: string }, signal) => {
         this.requirePermission(connection, "project.repositories");
         return this.tracked(connection, signal, (requestSignal) =>
@@ -1094,6 +1134,7 @@ export class ExtensionBridgeBroker {
             "switch",
             "restore",
             "fetch",
+            "push",
             "create-branch",
             "delete-branch",
             "merge",
@@ -1111,6 +1152,9 @@ export class ExtensionBridgeBroker {
                   apiPost(`/api/files/repositories/${operation}`, {
                     body: params as never,
                     signal: contextSignal,
+                  }).finally(() => {
+                    if (operation !== "generate-commit-message")
+                      this.repositories.invalidate(operation === "set-changes-staged");
                   }),
                 requestSignal,
               ),
@@ -1121,6 +1165,7 @@ export class ExtensionBridgeBroker {
       ...Object.fromEntries(
         (
           [
+            "snapshot",
             "tree",
             "changes",
             "blob",
@@ -1132,16 +1177,18 @@ export class ExtensionBridgeBroker {
           ] as const
         ).map((operation) => [
           `repositories.${operation}`,
-          ((connection, params: Record<string, string | number>, signal) => {
+          ((connection, params: Record<string, string | number | boolean>, signal) => {
             this.requirePermission(connection, "project.repositories");
+            const { fresh: _fresh, ...query } = params;
             return this.tracked(connection, signal, (requestSignal) =>
               context.request(
                 (contextSignal) =>
-                  // 查询参数由 Server 校验。The Server validates the query.
-                  apiGet(`/api/files/repositories/${operation}`, {
-                    params: { query: params as never },
-                    signal: contextSignal,
-                  }),
+                  this.repositories.read(operation, params, (sharedSignal) =>
+                    apiGet(`/api/files/repositories/${operation}`, {
+                      params: { query: query as never },
+                      signal: sharedSignal ?? contextSignal,
+                    }),
+                  ),
                 requestSignal,
               ),
             );

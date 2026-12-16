@@ -48,6 +48,15 @@ public interface IRepositoryBranchOperations
 
     Task<RepositoryBranchList> FetchAsync(string root, string repository, string? proxyUrl, CancellationToken ct);
 
+    Task<RepositoryBranchList> PushAsync(
+        string root,
+        string repository,
+        string branch,
+        string? proxyUrl,
+        CancellationToken ct,
+        string? forceWithLease = null
+    );
+
     Task<RepositoryBranchUpdate> MergeAsync(
         string root,
         string repository,

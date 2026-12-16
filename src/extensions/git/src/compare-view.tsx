@@ -28,7 +28,12 @@ import {
 import { GitWorkspaceDialog } from "./workspace-dialog";
 import { formatCommitDateTooltip, formatCompareDate } from "./git/time";
 import { listenForRefsChanged } from "./refs-events";
-import { branchRefGroups, useFetchAndRefresh, useRepositoryBranches } from "./repository-refs";
+import {
+  branchRefGroups,
+  useFetchAndRefresh,
+  useRepositoryBranches,
+  useRepositoryWatch,
+} from "./repository-refs";
 import { openHistory, type CompareParams } from "./repository-views";
 import { errorMessage, startView, type OpenRequest } from "./view";
 import "./compare.css";
@@ -192,47 +197,67 @@ function ComparePage({
     selectionAnchor.current = "";
   }, [request.sequence]);
 
-  const loadCompare = useCallback(async () => {
-    if (!params) return;
-    const generation = ++compareGeneration.current;
-    const requestKey = compareKey(params);
-    if (compareKey(paramsRef.current) !== requestKey) return;
-    if (loadedCompareKey.current !== requestKey) {
-      loadedCompareKey.current = requestKey;
-      setData(null);
-      setSelectedSide(null);
-      setSelectedIds(new Set());
-      activeCommitId.current = "";
-      selectionAnchor.current = "";
-    }
-    setLoading(true);
-    setError("");
-    try {
-      const value = await api.repositories.compare({
-        projectId: project.id,
-        repository: params.repository,
-        left: params.left,
-        right: params.right,
-      });
-      if (generation !== compareGeneration.current || compareKey(paramsRef.current) !== requestKey)
-        return;
-      setData(value);
-    } catch (caught) {
-      if (generation === compareGeneration.current && compareKey(paramsRef.current) === requestKey)
-        setError(errorMessage(caught));
-    } finally {
-      if (generation === compareGeneration.current && compareKey(paramsRef.current) === requestKey)
-        setLoading(false);
-    }
-  }, [api, params, project.id]);
+  const loadCompare = useCallback(
+    async (fresh = false) => {
+      if (!params) return;
+      const generation = ++compareGeneration.current;
+      const requestKey = compareKey(params);
+      if (compareKey(paramsRef.current) !== requestKey) return;
+      if (loadedCompareKey.current !== requestKey) {
+        loadedCompareKey.current = requestKey;
+        setData(null);
+        setSelectedSide(null);
+        setSelectedIds(new Set());
+        activeCommitId.current = "";
+        selectionAnchor.current = "";
+      }
+      setLoading(true);
+      setError("");
+      try {
+        const value = await api.repositories.compare({
+          projectId: project.id,
+          repository: params.repository,
+          left: params.left,
+          right: params.right,
+          fresh,
+        });
+        if (
+          generation !== compareGeneration.current ||
+          compareKey(paramsRef.current) !== requestKey
+        )
+          return;
+        setData(value);
+      } catch (caught) {
+        if (
+          generation === compareGeneration.current &&
+          compareKey(paramsRef.current) === requestKey
+        )
+          setError(errorMessage(caught));
+      } finally {
+        if (
+          generation === compareGeneration.current &&
+          compareKey(paramsRef.current) === requestKey
+        )
+          setLoading(false);
+      }
+    },
+    [api, params, project.id],
+  );
 
-  const refresh = useCallback(async () => {
-    await Promise.all([loadBranches(), loadCompare()]);
-  }, [loadBranches, loadCompare]);
+  const refresh = useCallback(
+    async (fresh = false) => {
+      await Promise.all([loadBranches(fresh), loadCompare(fresh)]);
+    },
+    [loadBranches, loadCompare],
+  );
+
+  const { offline, started } = useRepositoryWatch(api, project.id, (change) => {
+    if (started && params && change !== "files") return refresh();
+  });
 
   useEffect(() => {
-    if (params) void refresh();
-  }, [params, refresh]);
+    if (params && started) void refresh();
+  }, [params, refresh, started]);
 
   useEffect(() => {
     if (!params) return;
@@ -442,13 +467,16 @@ function ComparePage({
             size="sm"
             variant="ghost"
             aria-label="Refresh comparison"
-            onClick={() => void refresh()}
+            onClick={() => void refresh(true)}
             disabled={loading}
           >
             {loading ? <Spinner label="Refreshing comparison" /> : <RotateCcw size={14} />}
           </Button>
         </div>
       </header>
+      {offline && (
+        <InlineAlert tone="warning">Reconnecting. Comparison may be out of date.</InlineAlert>
+      )}
       {error && (
         <InlineAlert tone="error" onRetry={() => void refresh()}>
           {error}

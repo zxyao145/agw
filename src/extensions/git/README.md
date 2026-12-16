@@ -4,11 +4,15 @@ Open a Project in Desktop and select **Git** from the ribbon to show the **Repos
 
 Creating merge commits, cherry-picking, and replaying commits during a rebase require Git 2.40 or later on the Server.
 
+The sidebar, History and Compare share an in-memory cache and a change stream for the current Project. The Server watches the working directory and Git metadata, including changes made outside Desktop. During a disconnect, the views mark displayed data as potentially stale. Desktop reconnects automatically and requests current state. **Refresh** forces a new read.
+
+When running the Server behind a reverse proxy, disable response buffering for `/api/files/repositories/watch` and allow long-lived `text/event-stream` responses. The Server sends a heartbeat every 20 seconds while idle.
+
 ## Sidebar
 
 Pick a repository. The **Branches** tab shows worktrees, local branches, and remote-tracking branches, with upstream and checkout information. Select a branch to open its history in a preview tab, or double-click to pin the tab. Use a branch's menu to compare it, update it from a remote branch, or create a branch from it.
 
-- **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. **Changes** groups files under **Staged** and **Unstaged** in a tree. Selecting a change opens the corresponding diff in Desktop. Use **Stage** or **Unstage** on a file, directory, or group. Enter a multiline commit message or use **Generate commit message** to draft one from the staged diff. Choose the model for the current Server in **Settings → Extensions → Git → Settings**. Click **Commit**, or press **⌘Enter** on macOS or **Ctrl+Enter** elsewhere, to commit the staged changes. Changes refresh after each operation and every few seconds while the sidebar is visible.
+- **Checked-out branches** are listed with their location: the main checkout or a feature worktree. The Files tab shows that directory as it is on disk. Selecting a file opens it in Desktop's File view, where it can be edited and its uncommitted diff shown with **Only diff**. **Changes** groups files under **Staged** and **Unstaged** in a tree. Selecting a change opens the corresponding diff in Desktop. Use **Stage** or **Unstage** on a file, directory, or group. Enter a multiline commit message or use **Generate commit message** to draft one from the staged diff. Choose the model for the current Server in **Settings → Extensions → Git → Settings**. Click **Commit**, or press **⌘Enter** on macOS or **Ctrl+Enter** elsewhere, to commit the staged changes. Changes refresh after each operation and when the Server reports a change.
 - **Other branches** are read-only. The Files tab shows the committed tree, and selecting a file opens its committed content in the read-only **Repository File** view. Binary files and files over 2 MiB are not shown.
 - **Detached HEAD worktrees** are listed with their location and cannot be selected. The menu of a feature worktree offers **Delete feature**, which works like the management view's **Delete feature**.
 
@@ -17,6 +21,10 @@ Pick a repository. The **Branches** tab shows worktrees, local branches, and rem
 **Delete** removes a merged local non-default branch and its linked worktrees after confirmation. **Delete Directory** removes a clean linked worktree and keeps its branch. **Delete Directory & Branch** removes the branch and its linked worktrees. Detached worktrees can use **Delete Directory**.
 
 **Fetch** refreshes remote-tracking branches. The **New** menu offers **New branch**, **New feature**, and **Clone repository**. **Manage repositories** and **Proxy settings** are in the **More** menu.
+
+**Push** sends the selected local branch to the same branch name on `origin`. Use the toolbar button or the branch menu and confirm the destination. Git sets an upstream if the branch has none. Existing tracking settings stay unchanged. Push uses the Project proxy settings and leaves staged and unstaged changes untouched.
+
+To replace remote commits after a rebase, select **Force Push** in the **Push** dialog, review the warning, and confirm. The checkbox starts unchecked each time. Git uses `--force-with-lease` with the remote commit known when the dialog opened. If the remote branch has changed, fetch and review the new commits before trying again.
 
 ## History and Compare
 
@@ -49,7 +57,7 @@ A main checkout on a different branch offers **Restore** to switch back to the d
 
 ## Proxy
 
-Open **Proxy settings** in the sidebar's **More** menu or select **Proxy** in the management view. Enter a **Proxy URL**, for example `http://127.0.0.1:7890` or `socks5h://127.0.0.1:7890`, and select **Save**. Settings are saved separately for each Server and Project. Clone and Fetch use the current Project's setting, including the fetch performed by Sync and Update from remote. The proxy address must be reachable from the Project's Server.
+Open **Proxy settings** in the sidebar's **More** menu or select **Proxy** in the management view. Enter a **Proxy URL**, for example `http://127.0.0.1:7890` or `socks5h://127.0.0.1:7890`, and select **Save**. Settings are saved separately for each Server and Project. Clone, Fetch and Push use the current Project's setting, including the fetch performed by Sync and Update from remote. The proxy address must be reachable from the Project's Server.
 
 HTTP, HTTPS, SOCKS4, SOCKS4a, SOCKS5 and SOCKS5h proxy URLs can be used for HTTPS repositories. Git receives the proxy through command-specific `http.proxy` and `remote.origin.proxy` configuration. Leaving the field empty uses the Server's existing Git configuration. SSH and `git://` repositories use their existing Server transport configuration. See the [Git proxy documentation](https://raw.githubusercontent.com/git/git/master/Documentation/config/http.adoc) and [curl proxy URL formats](https://curl.se/libcurl/c/CURLOPT_PROXY.html).
 
