@@ -30,6 +30,12 @@ public sealed class AcpAgentExecutionTests
     {
         using var user = EnterUser();
         await using var agent = await ScenarioAsync(new { turns = new[] { Turn(Text("hello "), Text("world")) } });
+        await agent.Runtime.QueryAsync(async db =>
+        {
+            var definition = await db.Agents.SingleAsync(a => a.Id == agent.Runtime.AgentId, Ct);
+            definition.Name = "devin";
+            return await db.SaveChangesAsync(Ct);
+        });
         var turn = await agent.RunTurnAsync();
         await agent.AssertCompletedAsync(turn);
         var history = await agent.ReadHistoryAsync();
@@ -37,7 +43,9 @@ public sealed class AcpAgentExecutionTests
             history,
             row => row.Purpose == ConversationMessagePurpose.Message && row.ToChatMessage()?.Text == "hello world"
         );
+        Assert.Equal("devin", answer.ToChatMessage()!.AuthorName);
         var result = Assert.Single(history, row => row.Purpose == ConversationMessagePurpose.Result).ToChatMessage();
+        Assert.Equal("devin", result!.AuthorName);
         Assert.Equal(answer.Id.ToString("D"), result!.AdditionalProperties!["resultSourceMessageId"]?.ToString());
         Assert.Equal(
             Path.TrimEndingDirectorySeparator(agent.Runtime.WorkspacePath),

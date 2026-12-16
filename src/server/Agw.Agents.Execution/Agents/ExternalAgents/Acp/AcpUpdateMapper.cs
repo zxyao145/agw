@@ -10,9 +10,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Agw.Agents.Execution.Agents.ExternalAgents.Acp;
 
-internal sealed class AcpUpdateMapper(string responseId, ILogger? logger = null)
+internal sealed class AcpUpdateMapper(string responseId, string agentName, ILogger? logger = null)
 {
-    private const string AuthorName = "acp";
     private const string MissingToolResult = "The ACP agent ended the turn before this tool call finished.";
 
     private static readonly UnidiffRenderer DiffRenderer = new(new Differ(), 3);
@@ -289,7 +288,7 @@ internal sealed class AcpUpdateMapper(string responseId, ILogger? logger = null)
             .ToArray();
         var message = ToolStateSnapshots.CreateTodoSnapshotMessage("acp_plan", id, id, items);
         var update = ToolStateSnapshots.ToUpdate(message);
-        update.AuthorName = AuthorName;
+        update.AuthorName = agentName;
         update.ResponseId = responseId;
         update.RawRepresentation = plan;
         return update;
@@ -309,7 +308,7 @@ internal sealed class AcpUpdateMapper(string responseId, ILogger? logger = null)
     ) =>
         new(role, contents)
         {
-            AuthorName = AuthorName,
+            AuthorName = agentName,
             MessageId = id,
             ResponseId = responseId,
             RawRepresentation = rawUpdate,

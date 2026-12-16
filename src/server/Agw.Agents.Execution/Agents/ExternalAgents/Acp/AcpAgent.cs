@@ -115,7 +115,7 @@ internal sealed class AcpAgent : AIAgent, IAsyncDisposable, IAcpClientHandler
         using var activity = AcpClientDiagnostics.ActivitySource.StartActivity("acp.client.turn");
         using var turn = new PromptTurn(
             current,
-            new AcpUpdateMapper(Guid.CreateVersion7().ToString("N"), _logger),
+            new AcpUpdateMapper(Guid.CreateVersion7().ToString("N"), Name, _logger),
             cancellationToken,
             _lifetime.Token
         );
