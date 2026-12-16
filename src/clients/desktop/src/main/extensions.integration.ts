@@ -7713,6 +7713,56 @@ async function seedQuickPrompt(): Promise<void> {
 }
 
 /**
+ * 全屏对话框的标题和控件与 14px 高的 macOS 窗口按钮共用中心线。
+ * Fullscreen dialog titles and controls share the center line of the 14px macOS window buttons.
+ */
+async function checkFullscreenHeaders(): Promise<void> {
+  if (process.platform !== "darwin") return;
+  const window = hooks.mainWindow()!;
+  const flow = await hostSend<{ id: string }>("POST", "/api/agentflows", themeEdgesAgentflow());
+  const offsets: Record<string, number[]> = {};
+  for (const page of ["agents", "providers", "projects", "agentflows"]) {
+    await openSettingsPage(`/${page}/`);
+    for (const action of ["Create", "Edit"]) {
+      const label = `${action} ${page}`;
+      if (action === "Create")
+        await clickText(action, 'document.querySelector(".agw-settings-main")');
+      else await clickHost(".agw-settings-main tbody button:has(.lucide-pencil)");
+      const header = `${OPEN_DIALOG}?.querySelector('[data-slot="dialog-header"]')`;
+      await untilHost(`Boolean(${header}?.querySelector("button"))`, `${label} header`);
+      const dirty = page === "agentflows" && action === "Edit";
+      if (dirty) {
+        await setInput('input[aria-label="Agentflow name"]', "Renamed flow");
+        await untilHost(`${header}.textContent.includes("Unsaved changes")`, "the unsaved label");
+      }
+      const centers = await evalHost<number[]>(`(() => {
+        const header = ${header};
+        if (header.scrollWidth > header.clientWidth) throw new Error("${label} header overflowed");
+        const controls = header.querySelectorAll(
+          'input, button, [data-slot="dialog-title"]:not(.sr-only), [data-selectable-text] > span'
+        );
+        return [header, ...controls].map(element => {
+          const rect = element.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        });
+      })()`);
+      const center = window.getWindowButtonPosition()!.y + 7;
+      const offCenter = centers.map((y) => y - center).filter((offset) => Math.abs(offset) > 0.5);
+      if (offCenter.length) offsets[label] = offCenter;
+      if (page === "agentflows") await clickHost('button[aria-label="Close editor"]');
+      else await clickText("Cancel", OPEN_DIALOG);
+      if (dirty) await clickText("Discard", `document.querySelector('[role="alertdialog"]')`);
+      await untilHost(`!${OPEN_DIALOG}`, `${label} to close`);
+    }
+  }
+  await hostSend("DELETE", `/api/agentflows?id=${encodeURIComponent(flow.id)}`);
+  assert.deepEqual(offsets, {});
+  pass(
+    `all eight fullscreen editor headers center the macOS window buttons and controls at width ${window.getSize()[0]}`,
+  );
+}
+
+/**
  * 基础字号 20 下，检查 Chat、Files、每个 Settings 页面与服务器配置对话框的文字、标题栏高度和 macOS 窗口按钮位置。
  * 检查完成后恢复默认字号。
  * At base size 20, Chat, Files, every Settings page and the server profile dialog show no truncated text, the title
@@ -7784,6 +7834,7 @@ async function hostScaling(): Promise<void> {
   await goToChat();
   await scanTruncation("the chat workspace at width 980");
   await scanSettingsPages(" at width 980");
+  await checkFullscreenHeaders();
   window.setSize(width, height);
 
   if (process.platform === "darwin") {
@@ -7791,6 +7842,7 @@ async function hostScaling(): Promise<void> {
   }
 
   await saveAppearance(RESET_APPEARANCE, () => clickText("Reset all"));
+  await checkFullscreenHeaders();
   assert.equal(await quickPromptBadgeHeight(), 20, "the Quick prompts badge height at base 16");
   await goToChat();
   const reported = scanResults.flatMap((result) =>

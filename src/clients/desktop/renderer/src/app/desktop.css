@@ -143,6 +143,34 @@
   }
 }
 
+/* 全屏弹窗复用 macOS 标题栏高度，顶部留出与底边框相同的空间。
+   Match the macOS title bar and balance the bottom border with equal space above. */
+:where(:root[data-agw-platform="darwin"] [data-slot="dialog-content"][data-size="fullscreen"])
+  [data-slot="dialog-header"] {
+  height: var(--agw-titlebar-height);
+  padding-block: 1px 0;
+  padding-left: 100px;
+  justify-content: center;
+
+  & :is(button, input) {
+    max-height: calc(var(--agw-titlebar-height) - 6px);
+  }
+
+  & .agw-agentflow-toolbar {
+    --spacing: min(0.25rem, 4px);
+    column-gap: calc(var(--spacing) * 2);
+    flex-wrap: nowrap;
+  }
+
+  & .agw-agentflow-actions {
+    flex-wrap: nowrap;
+  }
+
+  & .agw-agentflow-toolbar > input {
+    flex: 1;
+  }
+}
+
 /* 文件树与会话栏共用侧栏的文字颜色。File tree and conversations use the same sidebar colors. */
 :root {
   --agw-file-indent: var(--spacing-md);
