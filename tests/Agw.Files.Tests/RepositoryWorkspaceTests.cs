@@ -1018,8 +1018,7 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     public async Task PushAsync_SelectedBranch_PublishesAndTracksOnlyThatBranch()
     {
         using var fixture = await CreateFixtureAsync();
-        await WorkspaceFixture.GitAsync(fixture.Seed, "config", "daemon.receivepack", "true");
-        await fixture.CloneAsync("alpha");
+        await fixture.CloneForPushAsync("alpha");
         var main = Path.Combine(fixture.Root, "alpha");
         await WorkspaceFixture.GitAsync(main, "branch", "other");
         await WorkspaceFixture.GitAsync(main, "switch", "-c", "feature/topic");
@@ -1050,8 +1049,7 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     public async Task PushAsync_DivergedBranch_LeavesRemoteUnchanged()
     {
         using var fixture = await CreateFixtureAsync();
-        await WorkspaceFixture.GitAsync(fixture.Seed, "config", "daemon.receivepack", "true");
-        await fixture.CloneAsync("alpha");
+        await fixture.CloneForPushAsync("alpha");
         await WorkspaceFixture.GitAsync(fixture.Seed, "switch", "-c", "topic");
         await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "--allow-empty", "-m", "Remote change");
         var remote = await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "HEAD");
@@ -1069,9 +1067,8 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     public async Task PushAsync_ForceWithLease_RequiresTheConfirmedRemoteCommitEvenAfterFetch()
     {
         using var fixture = await CreateFixtureAsync();
-        await WorkspaceFixture.GitAsync(fixture.Seed, "config", "daemon.receivepack", "true");
         await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "topic");
-        await fixture.CloneAsync("alpha");
+        await fixture.CloneForPushAsync("alpha");
         var main = Path.Combine(fixture.Root, "alpha");
         await WorkspaceFixture.GitAsync(main, "branch", "topic");
         var confirmed = await WorkspaceFixture.GitAsync(main, "rev-parse", "origin/topic");
@@ -1587,6 +1584,16 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
             await Service.CloneAsync(Root, Url, name, Token);
             await GitAsync(Path.Combine(Root, name), "config", "user.name", "Agw Tests");
             await GitAsync(Path.Combine(Root, name), "config", "user.email", "tests@agw.local");
+        }
+
+        public async Task CloneForPushAsync(string name)
+        {
+            await GitAsync(Seed, "config", "daemon.receivepack", "true");
+            await CloneAsync(name);
+            // Git for Windows 通过 git:// 推送时可能在等待 sideband 数据时阻塞。
+            // Git for Windows can hang waiting for sideband data during a git:// push (git-for-windows/git#907).
+            if (OperatingSystem.IsWindows())
+                await GitAsync(Path.Combine(Root, name), "config", "--local", "sendpack.sideband", "false");
         }
 
         public async Task CloneRootAsync()
