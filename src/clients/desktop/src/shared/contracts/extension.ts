@@ -27,20 +27,19 @@ export type ExtensionSettings = {
   lastActivatedVersion: string | null;
 };
 
-/**
- * 校验后的 JSON 主题：`common` 用于浅色与深色，`light`、`dark` 中的同名变量覆盖它。
- * A validated JSON theme: `common` applies to light and dark, and same-named variables in `light` and `dark` override it.
- */
+/** 校验后的主题变量或独立样式表。Validated theme variables or a self-contained stylesheet. */
 export type ExtensionTheme = {
-  format: "json";
   id: string;
   title: string;
-  common: Record<string, string>;
-  light: Record<string, string>;
-  dark: Record<string, string>;
-};
-
-/** 已校验的主题样式文本。A validated theme style text. */
+} & (
+  | {
+      format: "json";
+      common: Record<string, string>;
+      light: Record<string, string>;
+      dark: Record<string, string>;
+    }
+  | { format: "css"; css: string }
+);
 
 /** 内置 extension 来自应用资源目录，用户 extension 来自 `<userData>/extensions/packages`。Bundled from the app resources, user from `<userData>/extensions/packages`. */
 export type ExtensionSource = "bundled" | "user" | "server";

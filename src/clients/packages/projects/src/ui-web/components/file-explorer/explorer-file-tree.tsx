@@ -360,11 +360,11 @@ function FileTreeNode({
         <ContextMenuTrigger asChild>
           <div
             className={cn(
-              "flex items-center gap-1 py-1 px-2 hover:bg-accent hover:text-accent-foreground cursor-pointer rounded-sm group",
+              "agw-file-row flex items-center gap-1 py-1 px-2 hover:bg-accent hover:text-accent-foreground cursor-pointer rounded-sm group",
               "transition-colors",
-              isSelected && "bg-accent text-accent-foreground",
+              isSelected && "is-selected bg-accent text-accent-foreground",
             )}
-            style={{ paddingLeft: `${level * 12 + 8}px` }}
+            style={{ "--agw-file-depth": level } as React.CSSProperties}
             {...pointerHandlers}
             onClick={(event) => {
               if (preventSelectionClick(event)) return;
@@ -385,14 +385,14 @@ function FileTreeNode({
             {item.type === FileItemType.File && <div className="w-4" />}
 
             {item.type === FileItemType.Directory ? (
-              <FolderIcon className="h-4 w-4 shrink-0 text-blue-500" />
+              <FolderIcon className="agw-file-folder-icon h-4 w-4 shrink-0 text-blue-500" />
             ) : (
               FileIcon && <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
             )}
 
             <span
               className={cn(
-                "select-text text-sm truncate flex-1",
+                "agw-file-name select-text text-sm truncate flex-1",
                 item.gitStatus === GitStatus.Deleted && "line-through text-muted-foreground",
               )}
               data-selectable-text
@@ -401,7 +401,7 @@ function FileTreeNode({
             </span>
 
             {item.type === FileItemType.Directory && item.changeCount !== undefined && (
-              <span className="shrink-0 text-xs text-muted-foreground">
+              <span className="agw-file-count shrink-0 text-xs text-muted-foreground tabular-nums">
                 {formatFileCount(item.changeCount)}
               </span>
             )}
@@ -585,7 +585,7 @@ export function ExplorerFileTree({
   const keyboard = useFileTreeKeyboard(selectedPath !== undefined);
   return (
     <div
-      className="file-tree"
+      className="agw-file-tree file-tree"
       role={selectedPath === undefined ? undefined : "tree"}
       aria-label={selectedPath === undefined ? undefined : "Files"}
       {...keyboard}
@@ -645,7 +645,7 @@ function GitChangeGroupSection({
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="flex w-full items-center gap-1 rounded-sm px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+          className="agw-file-group flex w-full items-center gap-1 rounded-sm px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
         >
           {isExpanded ? (
             <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -653,7 +653,9 @@ function GitChangeGroupSection({
             <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
           )}
           <span className="text-sm font-semibold">{group.label}</span>
-          <span className="text-sm text-muted-foreground">{formatFileCount(group.fileCount)}</span>
+          <span className="agw-file-count text-sm text-muted-foreground tabular-nums">
+            {formatFileCount(group.fileCount)}
+          </span>
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent

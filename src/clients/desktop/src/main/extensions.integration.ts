@@ -844,6 +844,7 @@ async function boot(): Promise<void> {
     config.phase === "isolation" ||
     config.phase === "frame-visibility" ||
     config.phase === "iframe-editors" ||
+    config.phase === "themes" ||
     config.phase === "workspace-menu" ||
     config.phase === "server-extension" ||
     config.phase === "local-skills"
@@ -2205,8 +2206,8 @@ async function viewsAndLayout(): Promise<void> {
 }
 
 /**
- * Events 视图铺满 Main Workspace，Sources 按页显示，滚轮可以滚动到翻页栏。
- * The Events view fills the Main Workspace, pages its sources and scrolls to the pagination bar.
+ * Events 视图铺满 Main Workspace，Sources 列表滚动时翻页栏保持可见。
+ * The Events view fills the Main Workspace and keeps pagination visible while its Sources list scrolls.
  */
 async function eventsViewLayout(): Promise<void> {
   type SourceVersion = { id: string; version: number | string };
@@ -2230,7 +2231,7 @@ async function eventsViewLayout(): Promise<void> {
   ).length;
   const main = await untilFrame(EXTENSION_IDS.sample, "mainView");
   await clickHost('.agw-ribbon [data-entry-id="agw.ribbon.events"]');
-  const page = `[...document.querySelectorAll('.agw-main-workspace[data-view-id="agw.events"] h1')].find((item) => item.textContent === "Events")?.closest("section")`;
+  const page = `document.querySelector('.agw-main-workspace[data-view-id="agw.events"] .agw-events-page')`;
   await untilHost(`Boolean(${page})`, "the Events view");
   // Radix Tabs 在 mousedown 时切换。Radix Tabs switch on mousedown.
   await evalHost(`(() => {
@@ -2283,16 +2284,21 @@ async function eventsViewLayout(): Promise<void> {
 
   const position = () =>
     evalHost<{
-      visible: boolean;
+      paginationTop: number;
+      paginationVisible: boolean;
+      scrollTop: number;
       scrollHeight: number;
       clientHeight: number;
       point: { x: number; y: number };
     }>(`(() => {
-      const scroller = (${page}).parentElement;
+      const scroller = (${page}).querySelector('.agw-event-panel[aria-label="Sources"] .agw-event-list');
       const area = scroller.getBoundingClientRect();
+      const bounds = (${page}).getBoundingClientRect();
       const button = (${pagination}).getBoundingClientRect();
       return {
-        visible: button.top >= area.top && button.bottom <= area.bottom,
+        paginationTop: button.top,
+        paginationVisible: button.top >= area.bottom && button.bottom <= bounds.bottom,
+        scrollTop: scroller.scrollTop,
         scrollHeight: scroller.scrollHeight,
         clientHeight: scroller.clientHeight,
         point: { x: Math.round(area.left + area.width / 2), y: Math.round(area.top + area.height / 2) },
@@ -2300,12 +2306,15 @@ async function eventsViewLayout(): Promise<void> {
     })()`);
   const start = await position();
   assert.ok(start.scrollHeight > start.clientHeight, JSON.stringify(start));
-  assert.equal(start.visible, false);
+  assert.equal(start.paginationVisible, true);
   host().sendInputEvent({ type: "mouseMove", ...start.point });
   await until(async () => {
     host().sendInputEvent({ type: "mouseWheel", ...start.point, deltaX: 0, deltaY: -600 });
-    return (await position()).visible;
-  }, "the wheel to scroll the pagination bar into view");
+    return (await position()).scrollTop > start.scrollTop;
+  }, "the wheel to scroll the Sources list");
+  const end = await position();
+  assert.equal(end.paginationVisible, true);
+  assert.equal(end.paginationTop, start.paginationTop);
 
   for (const source of sources) {
     await hostSend("POST", "/api/events/sources/delete", {
@@ -2315,9 +2324,7 @@ async function eventsViewLayout(): Promise<void> {
   }
   await clickHost(`.agw-ribbon [data-entry-id="${EXTENSION_IDS.sample}:open"]`);
   await until(() => main.view.getVisible(), "the sample main view to show");
-  pass(
-    "the Events view fills the Main Workspace, pages its rows and scrolls to its pagination bar",
-  );
+  pass("the Events view fills the Main Workspace and keeps pagination visible while scrolling");
 }
 
 async function hostOverlays(): Promise<void> {
@@ -2329,7 +2336,11 @@ async function hostOverlays(): Promise<void> {
   await openMenu("button.agw-task-button");
   await until(() => !main.view.getVisible(), "the main view to be replaced by a snapshot");
   // view 在截图加载并画出之后才隐藏。The view hides only after the snapshot loaded and was painted.
-  assert.equal(await evalHost<boolean>(snapshotLoaded(main.frameId)), true);
+  assert.equal(
+    await evalHost<boolean>(snapshotLoaded(main.frameId)),
+    true,
+    await overlayState(main),
+  );
   await untilHost(
     `Boolean(document.querySelector('[data-slot="dropdown-menu-content"]'))`,
     "the menu",
@@ -7806,7 +7817,7 @@ function chooseSize(id: string, value: string): () => Promise<void> {
 /** Appearance 页面的 Settings 小标题（text-xs）的字号。The font size of the Appearance page's text-xs eyebrow. */
 function eyebrowSize(): Promise<string> {
   return evalHost<string>(
-    `getComputedStyle([...document.querySelectorAll("p.text-xs")].find((element) => element.textContent === "Chat preview")).fontSize`,
+    `getComputedStyle(document.querySelector(".agw-chat-preview .agw-section-label")).fontSize`,
   );
 }
 
@@ -8171,11 +8182,11 @@ async function applyAppearanceInPlace(changes: Partial<AppearanceSettings>): Pro
 }
 
 /**
- * 主题选择：无效 JSON 主题显示校验错误，旧版 CSS 主题留作迁移提示且不使 extension 无效；Manage 只显示主题 extension，类型
+ * 主题选择：无效的 JSON 和 CSS 主题显示校验错误；Manage 只显示主题 extension，类型
  * Select 切换到文件查看器与全部 extension；Extensions 页面的卡片按 gallery 排列；目录安装的主题 extension 启用后出现在下拉框
  * 中；Soft 与 Light 下宿主与侧栏的颜色、Mixed 页面的变量；切换主题时没有过渡动画。
- * Theme selection: an invalid JSON theme shows its validation error; legacy CSS themes remain migration notices and do not
- * invalidate the extension; Manage shows only theme extensions, and the type Select switches to file viewers and to every
+ * Theme selection: invalid JSON and CSS themes show their validation errors. Manage shows only theme extensions,
+ * and the type Select switches to file viewers and to every
  * extension; the Extensions page lays its cards out as a gallery; a theme extension installed from a folder appears once
  * enabled; Soft with Light colors the host, the sidebars and the Mixed page variables; switching themes runs no transitions.
  */
@@ -8200,8 +8211,8 @@ async function themeSelection(): Promise<void> {
     badText,
   );
   assert.ok(badText.includes("Themes: Bad"), badText);
-  assert.ok(!badText.includes("themes/remote.css"), badText);
-  assert.ok(!badText.includes("themes/remote-svg.css"), badText);
+  assert.ok(badText.includes("themes/remote.css"), badText);
+  assert.ok(badText.includes("themes/remote-svg.css"), badText);
   await openAppearancePage();
   assert.equal(
     await evalHost<boolean>(
@@ -8727,10 +8738,7 @@ async function sidebarThemes(): Promise<void> {
     await hostStyle(`${nav}.querySelector(".agw-settings-nav-heading")`, "color"),
     white,
   );
-  assert.equal(
-    await hostStyle(`${nav}.querySelector("h2")`, "color"),
-    await hostColor("color-mix(in oklab, #d1d5db 70%, transparent)"),
-  );
+  assert.equal(await hostStyle(`${nav}.querySelector(".agw-settings-nav-label")`, "color"), muted);
   assert.equal(await hostStyle(navLink(true), "background-color"), accent);
   assert.equal(await hostStyle(navLink(true), "color"), white);
   assert.equal(await hostStyle(navLink(false), "color"), muted);
@@ -8796,10 +8804,7 @@ async function sidebarThemes(): Promise<void> {
   assert.equal(await hostStyle(activeConversation, "color"), white);
   assert.equal(await hostStyle(idleConversation, "color"), white);
   await hoverHost(idleConversation);
-  assert.equal(
-    await hostStyle(idleConversation, "background-color"),
-    await hostColor("color-mix(in oklab, #303030 80%, transparent)"),
-  );
+  assert.equal(await hostStyle(idleConversation, "background-color"), accent);
   assert.equal(await hostStyle(idleConversation, "color"), white);
   assert.equal(
     await hostStyle(`document.querySelector(".agw-main-workspace")`, "color"),
@@ -9270,14 +9275,10 @@ const AGENTFLOW_GRAPH = `(() => {
 
 const PAPER_THEME = `${EXTENSION_IDS.cssTheme}:paper`;
 
-/**
- * 旧版 CSS 主题显示 JSON 迁移提示；选择后返回 Default。Legacy CSS themes show JSON migration guidance and return to
- * Default.
- */
+/** CSS 主题的级联、模式切换与清理。CSS theme cascade, mode switching and cleanup. */
 async function cssThemes(): Promise<void> {
   await chooseMode("light");
   await chooseTheme("default");
-  const adoptedBefore = await evalHost<number>("document.adoptedStyleSheets.length");
 
   await installFromFolder(join(config.fixtures, EXTENSION_IDS.cssTheme), "CSS Themes");
   await untilStatus(EXTENSION_IDS.cssTheme, "Disabled");
@@ -9287,54 +9288,61 @@ async function cssThemes(): Promise<void> {
   const themeCard = await evalHost<string>(
     `document.querySelector('[data-extension-id="${EXTENSION_IDS.cssTheme}"]').textContent`,
   );
-  assert.ok(themeCard.includes("Paper (CSS theme; migrate to JSON)"), themeCard);
-  assert.ok(themeCard.includes("Namespace (CSS theme; migrate to JSON)"), themeCard);
-  assert.ok(themeCard.includes("Cover (CSS theme; migrate to JSON)"), themeCard);
-  pass("legacy CSS theme contributions show JSON migration guidance on the Extensions page");
+  assert.ok(themeCard.includes("Themes: Paper, Namespace, Cover"), themeCard);
 
   await openAppearancePage();
-  const styleState = () =>
-    evalHost<{ styleSheets: number; adoptedStyleSheets: number; legacyToken: string }>(`({
-      styleSheets: document.styleSheets.length,
-      adoptedStyleSheets: document.adoptedStyleSheets.length,
-      legacyToken: getComputedStyle(document.documentElement).getPropertyValue("--css-theme-gap").trim(),
-    })`);
-  const before = await styleState();
-  assert.equal(before.legacyToken, "");
-  assert.equal(
-    await evalHost<boolean>(
-      `[...${THEME_SELECT}.options].some((option) => option.value === ${JSON.stringify(PAPER_THEME)})`,
-    ),
-    false,
+  const form = 'document.querySelector(".agw-appearance-form")';
+  const active = 'document.querySelector(".agw-settings-nav-item.is-active")';
+  const sheets = () =>
+    evalHost<number>('document.querySelectorAll("style[data-agw-theme]").length');
+  assert.equal(await sheets(), 0);
+  assert.equal(await hostStyle(form, "gap"), "16px");
+  await chooseTheme(PAPER_THEME);
+  assert.equal(await sheets(), 1);
+  assert.equal(await hostVariable("--background"), "#fffdf8");
+  assert.equal(await hostStyle(form, "gap"), "20px");
+  assert.equal(await hostStyle(active, "border-left-color"), "rgb(11, 110, 79)");
+  await chooseMode("dark");
+  assert.equal(await hostVariable("--background"), "#24211d");
+  const background = await untilFrame(EXTENSION_IDS.sample, "background");
+  await until(
+    () =>
+      api<boolean>(
+        background,
+        `const theme = api.theme.get();
+         return theme.id === ${JSON.stringify(PAPER_THEME)} && theme.kind === "dark"
+           && theme.tokens["--background"] === "#24211d" && theme.cssText === undefined;`,
+      ),
+    "computed CSS theme variables in the extension",
   );
-  await evalHost(`(async () => {
-    const theme = ${THEME_CONTEXT};
-    await theme.saveAppearance({ ...theme.appearance, theme: ${JSON.stringify(PAPER_THEME)} });
-    return true;
-  })()`);
-  await untilAppearanceApplied({ theme: "default" });
   await untilHost(
-    `[...document.querySelectorAll("[data-sonner-toast]")].some((toast) => toast.textContent.includes('Migrate the CSS theme "Paper" to JSON. Using Default.'))`,
-    "the JSON migration notice",
+    'document.documentElement.hasAttribute("data-workspace-backdrop")',
+    "the dark CSS workspace backdrop",
   );
-  assert.equal((await storedAppearance()).theme, "default");
-  assert.deepEqual(await styleState(), before);
-  assert.equal(await evalHost<number>("document.adoptedStyleSheets.length"), adoptedBefore);
+  await goToChat();
+  assert.equal(await hostStyle('document.querySelector(".agw-ribbon")', "display"), "grid");
+  assert.equal(await hostStyle('document.querySelector(".agw-main-workspace")', "gap"), "20px");
+  await chooseTheme(SOFT_THEME);
+  assert.equal(await sheets(), 0);
+  assert.equal(await hostVariable("--css-theme-gap"), "");
+  await chooseMode("light");
+  await chooseTheme(PAPER_THEME);
+  assert.equal(await sheets(), 1);
 
   await disable(EXTENSION_IDS.cssTheme);
   await untilStatus(EXTENSION_IDS.cssTheme, "Disabled");
   await openAppearancePage();
-  assert.equal((await storedAppearance()).theme, "default");
+  await untilAppearanceApplied({ theme: "default" });
   assert.equal(
     await evalHost<boolean>(
       `[...${THEME_SELECT}.options].some((option) => option.value === ${JSON.stringify(PAPER_THEME)})`,
     ),
     false,
   );
-  assert.deepEqual(await styleState(), before);
-  pass(
-    "a persisted CSS theme selection returns to Default and leaves no stylesheet or token after extension cleanup",
-  );
+  assert.equal(await sheets(), 0);
+  assert.equal(await hostVariable("--css-theme-gap"), "");
+  assert.equal(await hostStyle(form, "gap"), "16px");
+  pass("CSS themes style Settings and the workspace, follow mode, and clear on change or disable");
 }
 
 /**
@@ -12012,7 +12020,13 @@ async function rejectedNavigation(): Promise<void> {
 }
 
 async function safeMode(): Promise<void> {
+  const appearance = await storedAppearance();
+  const css = await evalHost<boolean>('Boolean(document.querySelector("style[data-agw-theme]"))');
   await hooks.reloadWithoutExtensions();
+  assert.deepEqual(
+    await storedAppearance(),
+    css ? { ...appearance, theme: "default" } : appearance,
+  );
   await untilHost(
     "Boolean(document.querySelector('.agw-ribbon'))",
     "the reloaded workspace",
@@ -12706,6 +12720,30 @@ async function run(): Promise<void> {
   }
   if (config.phase === "local-skills") {
     await localSkillsImport();
+    return;
+  }
+  if (config.phase === "themes") {
+    await bundledDefaults();
+    await enableSample();
+    await hostScaling();
+    await themeSelection();
+    await cssThemes();
+    await enable(EXTENSION_IDS.cssTheme, "CSS Themes");
+    await untilStatus(EXTENSION_IDS.cssTheme, "Active");
+    await goToChat();
+    await applyAppearanceInPlace({ theme: `${EXTENSION_IDS.cssTheme}:cover` });
+    await untilHost(
+      'getComputedStyle(document.querySelector(".agw-ribbon-item")).visibility === "hidden"',
+      "the cover theme to hide the Ribbon buttons",
+    );
+    await safeMode();
+    await untilAppearanceApplied({ theme: "default" });
+    await goToChat();
+    assert.equal(
+      await hostStyle('document.querySelector(".agw-ribbon-item")', "visibility"),
+      "visible",
+    );
+    pass("Reload without extensions restores usable controls after a CSS theme hides them");
     return;
   }
   if (config.phase === "workspace-menu") {

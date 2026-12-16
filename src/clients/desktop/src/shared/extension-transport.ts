@@ -344,7 +344,14 @@ function scanRpcMessage(
         addControlBytes(encodedSize);
         return current;
       }
-      if (extractBulk && encodedSize > BULK_THRESHOLD_BYTES) {
+      // 一个 extension 的多份样式表可能合计超过控制消息上限。仅在宿主内部通道单独传输这些文本。
+      // Multiple stylesheets can exceed one control frame. Transfer them separately on the internal host port.
+      const themeCss =
+        maxBulkBytes === MAX_TRUSTED_EXTENSION_RPC_BULK_BYTES &&
+        path.at(-3) === "themes" &&
+        path.at(-1) === "css" &&
+        current.length > 0;
+      if (extractBulk && (encodedSize > BULK_THRESHOLD_BYTES || themeCss)) {
         const byteLength = current.length * 2;
         addBulkBytes(byteLength);
         addControlBytes(4 + bulkDescriptorSize(path, byteLength));

@@ -12,16 +12,20 @@ const FileHeader = ({
   actions?: ReactNode;
 }) => {
   return (
-    <div className="flex items-center gap-3 border-b px-4 py-2 bg-muted/30">
+    <div className="agw-file-header flex items-center gap-3 border-b px-4 py-2 bg-muted/30">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <File className="h-4 w-4 text-muted-foreground" />
-          <span className="text-sm font-medium truncate">{file.split(/[\\/]/).pop()}</span>
+          <span className="agw-file-title text-sm font-medium truncate">
+            {file.split(/[\\/]/).pop()}
+          </span>
           {status}
         </div>
-        <p className="text-xs text-muted-foreground truncate mt-0.5">{file}</p>
+        <p className="agw-file-path text-xs text-muted-foreground truncate mt-0.5">{file}</p>
       </div>
-      {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
+      {actions ? (
+        <div className="agw-file-actions flex shrink-0 items-center gap-1">{actions}</div>
+      ) : null}
     </div>
   );
 };

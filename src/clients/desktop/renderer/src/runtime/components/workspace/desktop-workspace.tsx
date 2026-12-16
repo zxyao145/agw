@@ -586,7 +586,7 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
   return (
     <div
       ref={setBoundary}
-      className="relative flex h-full min-h-0 w-full"
+      className="agw-workspace-layout relative flex h-full min-h-0 w-full"
       inert={isReconnecting}
       aria-hidden={isReconnecting}
     >
@@ -632,7 +632,7 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
         />
       )}
       {dialog && !iframeDialog && !isReconnecting && (
-        <div className="absolute inset-0 z-50 flex" data-workspace-dialog>
+        <div className="agw-workspace-dialog absolute inset-0 z-50 flex" data-workspace-dialog>
           <ExtensionViewSlot
             key={dialog.frameId}
             host={props.host}
@@ -655,7 +655,10 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
             showCloseButton={false}
             data-workspace-dialog
             aria-describedby={undefined}
-            className={cn("rounded-none bg-transparent p-0", !dialogReady && "invisible")}
+            className={cn(
+              "agw-workspace-dialog rounded-none bg-transparent p-0",
+              !dialogReady && "invisible",
+            )}
             overlayClassName={dialogReady ? undefined : "invisible"}
             onOpenAutoFocus={(event) => event.preventDefault()}
             onCloseAutoFocus={(event) => event.preventDefault()}
@@ -710,7 +713,7 @@ export function DesktopWorkspace() {
   const runtime = useExtensionRuntime();
   if (!runtime) throw new Error("DesktopWorkspace requires the extension host.");
   return (
-    <div className="relative flex h-full min-h-0 w-full">
+    <div className="agw-workspace relative flex h-full min-h-0 w-full">
       <DesktopWorkspaceProvider
         host={runtime.host}
         tracker={runtime.tracker}

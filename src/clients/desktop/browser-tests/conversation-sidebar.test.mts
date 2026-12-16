@@ -334,6 +334,42 @@ async function assertHistoryVisible(history: ReturnType<FixturePage["getByRole"]
   assert.ok(position.rowBottom <= position.viewportBottom + 1, JSON.stringify(position));
 }
 
+test("ConversationSidebar_ThemeClasses_ScaleWithTheInterfaceAndAcceptOverrides", async (t) => {
+  const { page } = await open(t);
+  await page.getByRole("button", { name: "Today conversation 4", exact: true }).click();
+  const title = page.locator(".agw-conversation-row.is-active .agw-conversation-title");
+  assert.equal(await title.innerText(), "Today conversation 4");
+  const metrics = () =>
+    page
+      .locator(".agw-conversation-sidebar")
+      .evaluate((sidebar) => [
+        getComputedStyle(sidebar.querySelector(".agw-sidebar-title")!).fontSize,
+        getComputedStyle(sidebar.querySelector(".agw-conversation-date")!).fontSize,
+        getComputedStyle(sidebar.querySelector(".agw-conversation-button")!).height,
+        getComputedStyle(sidebar.querySelector(".agw-conversation-tools")!).gap,
+      ]);
+  assert.deepEqual(await metrics(), ["14px", "12px", "32px", "6px"]);
+  await page.evaluate(async () => {
+    document.documentElement.style.fontSize = "20px";
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((item) => item instanceof CSSTransition)
+        .map((item) => item.finished),
+    );
+  });
+  assert.deepEqual(await metrics(), ["17.5px", "15px", "40px", "7.5px"]);
+  const sheet = await page.addStyleTag({
+    content: ".agw-conversation-tools { gap: 4px } .agw-conversation-title { font-style: italic }",
+  });
+  assert.equal(await title.evaluate((element) => getComputedStyle(element).fontStyle), "italic");
+  assert.equal((await metrics())[3], "4px");
+  await sheet.evaluate((element) => {
+    element.parentNode!.removeChild(element);
+  });
+  assert.equal(await title.evaluate((element) => getComputedStyle(element).fontStyle), "normal");
+});
+
 test("ConversationSidebar_PagingIntoACollapsedGroup_PausesUntilUserContinues", async (t) => {
   const { page } = await open(t);
   const today = page.getByRole("button", { name: "Today", exact: true });

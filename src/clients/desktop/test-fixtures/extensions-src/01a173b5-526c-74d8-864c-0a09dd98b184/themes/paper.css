@@ -1,10 +1,14 @@
-@layer css-theme-components, css-theme-probe;
-@import "parts/fonts.css";
-@import "parts/components.css" layer(css-theme-components);
-
 :root {
   --css-theme-gap: 20px;
   --css-theme-accent: #0b6e4f;
+}
+
+.agw-appearance-form {
+  gap: var(--css-theme-gap);
+}
+
+.agw-settings-nav-item.is-active {
+  border-inline-start: 3px solid var(--css-theme-accent);
 }
 
 :root:not(.dark) {

@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 import { type BrowserWindow, dialog, type IpcMainEvent, session, shell } from "electron";
 
+import { DEFAULT_THEME_ID, extensionThemeId } from "../../shared/appearance";
 import type {
   CreateExtensionFrameRequest,
   ExtensionFrameMount,
@@ -365,6 +366,21 @@ export class ExtensionRuntime {
   public resume(): void {
     this.restartCount = 0;
     this.safeMode.resume();
+  }
+
+  /** 重新加载前清除 CSS 主题，立即恢复 extension 也能使用界面。
+   * Clear a CSS theme before reload so controls stay usable even after an immediate Resume. */
+  public async resetCssTheme(): Promise<void> {
+    const { appearance } = await this.options.settings.load();
+    for (const [instanceId, entry] of this.catalog) {
+      const selected = entry.themes.find(
+        (theme) => extensionThemeId(instanceId, theme.id) === appearance.theme,
+      );
+      if (selected?.format !== "css") continue;
+      await this.options.settings.save({ appearance: { ...appearance, theme: DEFAULT_THEME_ID } });
+      await this.options.onSettingsChanged();
+      return;
+    }
   }
 
   public async listExtensions(): Promise<InstalledExtension[]> {

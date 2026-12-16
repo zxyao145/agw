@@ -5,6 +5,7 @@
 @import "@agw/chat/math.css";
 @import "@agw/chat/image-preview.css";
 @import "@agw/code-view/code-view.css";
+@import "./desktop.css";
 
 @source "../../../../packages";
 @source "../runtime";
@@ -30,12 +31,11 @@
    the card colors; a file's Source and extension views fill the area below the file title row and cover the backdrop
    with their own background. These rules sit outside cascade layers, so they override the sizes and margins of
    Tailwind utilities. */
-:root[data-workspace-backdrop] .agw-main-workspace {
+:where(:root[data-workspace-backdrop]) .agw-main-workspace {
   background-image: var(--agw-workspace-backdrop);
 }
 
-:root[data-workspace-backdrop]
-  :is(.agw-main-workspace, [data-slot="floating-chat-panel"])
+:where(:root[data-workspace-backdrop] :is(.agw-main-workspace, [data-slot="floating-chat-panel"]))
   .agw-chat-column {
   --background: var(--card);
   --foreground: var(--card-foreground);
@@ -49,14 +49,12 @@
 
 /* Chat 列四周留出背景；输入框区域的下边角与卡片一致。Backdrop shows around the Chat column; the composer area's lower
    corners match the card. */
-:root[data-workspace-backdrop]
-  :is(.agw-main-workspace, [data-slot="floating-chat-panel"])
+:where(:root[data-workspace-backdrop] :is(.agw-main-workspace, [data-slot="floating-chat-panel"]))
   .agw-chat-column-area {
-  padding: 16px;
+  padding: var(--spacing-lg);
 }
 
-:root[data-workspace-backdrop]
-  :is(.agw-main-workspace, [data-slot="floating-chat-panel"])
+:where(:root[data-workspace-backdrop] :is(.agw-main-workspace, [data-slot="floating-chat-panel"]))
   .agw-chat-composer {
   border-radius: 0 0 var(--radius-xl) var(--radius-xl);
 }

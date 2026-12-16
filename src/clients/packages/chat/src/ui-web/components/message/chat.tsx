@@ -2455,7 +2455,7 @@ export function Chat({
   return (
     <div
       className={cn(
-        "[container-type:size] relative h-full min-h-0 w-full overflow-hidden",
+        "agw-chat [container-type:size] relative h-full min-h-0 w-full overflow-hidden",
         className,
       )}
     >
@@ -2464,7 +2464,7 @@ export function Chat({
         tabIndex={-1}
         inert={showReconnect}
         aria-hidden={showReconnect}
-        className="h-full w-full overflow-y-auto agw-scrollbar"
+        className="agw-chat-scroll h-full w-full overflow-y-auto agw-scrollbar"
         onScroll={handleConversationScroll}
       >
         <div ref={conversationContentRef} className="mx-auto flex min-h-full w-full justify-center">
@@ -2472,7 +2472,7 @@ export function Chat({
           {showUserInputNavigation ? (
             <div
               ref={setUserInputNavigationHost}
-              className="pointer-events-none sticky top-0 z-20 hidden h-0 w-6 shrink-0 self-start @min-[56rem]:block"
+              className="agw-chat-navigation pointer-events-none sticky top-0 z-20 hidden h-0 w-6 shrink-0 self-start @min-[56rem]:block"
             />
           ) : null}
 

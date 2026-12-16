@@ -42,6 +42,7 @@ if (
     "iframe-editors",
     "server-extension",
     "local-skills",
+    "themes",
     "workspace-menu",
   ].includes(values.scenario)
 ) {

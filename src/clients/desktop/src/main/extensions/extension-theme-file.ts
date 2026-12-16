@@ -3,7 +3,8 @@ import { buffer } from "node:stream/consumers";
 // css-tree 的 `lib` 入口用 `createRequire(import.meta.url)` 读取语法数据，打包为 CommonJS 后无法运行；`dist` 构建内含这些数据。
 // css-tree's `lib` entry reads its syntax data through `createRequire(import.meta.url)`, which fails once bundled as
 // CommonJS; the `dist` build embeds that data.
-import { type CssNode, lexer, parse } from "css-tree/dist/csstree.esm";
+import { type CssNode, ident, lexer, parse, tokenize, tokenTypes } from "css-tree/dist/csstree.esm";
+import postcss from "postcss";
 import { z } from "zod";
 
 import type { ExtensionThemeContribution } from "@agw/extension-sdk";
@@ -12,7 +13,7 @@ import { toValidationErrors } from "../../shared/extension-manifest";
 import { THEME_TOKEN_KINDS, type ThemeTokenKind } from "../../shared/theme-tokens";
 
 export const MAX_THEME_VALUE_LENGTH = 200;
-export const MAX_THEME_JSON_FILE_BYTES = 64 * 1024;
+export const MAX_THEME_FILE_BYTES = 64 * 1024;
 const MAX_EXTENSION_THEME_BYTES = 256 * 1024;
 /** 渐变背景由多层渐变组成，长度上限单独设置。Gradient backdrops stack several gradients, so they have their own limit. */
 export const MAX_THEME_IMAGE_VALUE_LENGTH = 4000;
@@ -134,13 +135,33 @@ export const themeFileSchema = z
     }
   });
 
-/**
- * 读取并校验 `contributes.themes` 的主题文件。`files` 为通过包内路径检查的主题文件：包路径 → 真实路径；不在其中的主题已经报告了路径错误。
- * JSON 入口按变量清单校验；旧版 CSS 入口不作为 Desktop 主题加载。
- * Reads and validates the theme files of `contributes.themes`. `files` holds the theme files that passed the package
- * path checks (package path → real path); themes missing from it already reported a path error. JSON entries are
- * validated against the variable list; legacy CSS entries are not loaded as Desktop themes.
- */
+// 检查整个样式表的 token，包括自定义变量、转义的名称和 var() 的备用值。
+// Inspect tokens throughout the sheet, including custom properties, escaped names and var() fallbacks.
+const RESOURCE_FUNCTIONS = new Set(["url", "src", "image", "image-set", "-webkit-image-set"]);
+
+function validateThemeCss(css: string): void {
+  tokenize(css, (type, start, end) => {
+    if (
+      type === tokenTypes.Url ||
+      type === tokenTypes.BadUrl ||
+      (type === tokenTypes.Function &&
+        RESOURCE_FUNCTIONS.has(ident.decode(css.slice(start, end - 1)).toLowerCase())) ||
+      (type === tokenTypes.AtKeyword &&
+        ident.decode(css.slice(start + 1, end)).toLowerCase() === "import")
+    ) {
+      throw new SyntaxError("Theme CSS cannot import stylesheets or load resources.");
+    }
+  });
+  const sheet = postcss.parse(css, { map: false });
+  let hasDeclaration = false;
+  sheet.walkDecls(() => {
+    hasDeclaration = true;
+    return false;
+  });
+  if (!hasDeclaration) throw new SyntaxError("A CSS theme must contain a declaration.");
+}
+
+/** 读取已通过包内路径检查的主题文件。Reads theme files that passed the package path checks. */
 export async function readExtensionThemes(
   contributions: readonly ExtensionThemeContribution[],
   files: ReadonlyMap<string, string>,
@@ -151,12 +172,11 @@ export async function readExtensionThemes(
   for (const [index, contribution] of contributions.entries()) {
     const file = files.get(contribution.path);
     if (file === undefined) continue;
-    if (contribution.path.endsWith(".css")) continue;
-    const bytes = await buffer(createReadStream(file, { end: MAX_THEME_JSON_FILE_BYTES }));
-    if (bytes.byteLength > MAX_THEME_JSON_FILE_BYTES) {
+    const bytes = await buffer(createReadStream(file, { end: MAX_THEME_FILE_BYTES }));
+    if (bytes.byteLength > MAX_THEME_FILE_BYTES) {
       errors.push({
         code: "THEME_SIZE_LIMIT_EXCEEDED",
-        message: `"${contribution.path}" exceeds ${MAX_THEME_JSON_FILE_BYTES / 1024} KiB.`,
+        message: `"${contribution.path}" exceeds ${MAX_THEME_FILE_BYTES / 1024} KiB.`,
         path: `contributes.themes[${index}].path`,
       });
       continue;
@@ -165,19 +185,26 @@ export async function readExtensionThemes(
     if (totalBytes > MAX_EXTENSION_THEME_BYTES) {
       errors.push({
         code: "EXTENSION_THEME_SIZE_LIMIT_EXCEEDED",
-        message: `The extension's JSON theme files exceed ${MAX_EXTENSION_THEME_BYTES / 1024} KiB in total.`,
+        message: `The extension's theme files exceed ${MAX_EXTENSION_THEME_BYTES / 1024} KiB in total.`,
         path: `contributes.themes[${index}].path`,
       });
       break;
     }
+    const source = bytes.toString("utf8");
+    const isCss = contribution.path.endsWith(".css");
     let raw: unknown;
     try {
-      raw = JSON.parse(bytes.toString("utf8"));
+      if (isCss) {
+        validateThemeCss(source);
+        themes.push({ format: "css", id: contribution.id, title: contribution.title, css: source });
+        continue;
+      }
+      raw = JSON.parse(source);
     } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
+      if (!(error instanceof SyntaxError || error instanceof postcss.CssSyntaxError)) throw error;
       errors.push({
         code: "THEME_PARSE_FAILED",
-        message: `"${contribution.path}" is not valid JSON: ${error.message}`,
+        message: `"${contribution.path}" is not valid ${isCss ? "CSS" : "JSON"}: ${error.message}`,
         path: `contributes.themes[${index}].path`,
       });
       continue;

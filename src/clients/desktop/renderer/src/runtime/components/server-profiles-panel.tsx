@@ -163,36 +163,34 @@ export function ServerProfilesPanel() {
 
   return (
     <>
-      <section id="local-server" className="scroll-mt-4 space-y-5">
-        <div className="flex flex-col ">
-          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">Others</p>
+      <section id="local-server" className="agw-settings-section agw-server-settings">
+        <div className="agw-settings-header">
+          <p className="agw-section-label">Others</p>
           <div className="flex items-start justify-between gap-4">
-            <div>
-              <h1 className="mt-1 text-2xl font-semibold">Servers</h1>
-              <p className="mt-1 text-sm text-muted-foreground">
+            <div className="flex flex-col gap-1">
+              <h1 className="agw-page-title">Servers</h1>
+              <p className="agw-page-description">
                 Manage Server profiles, close behavior, package details, and uninstall data.
               </p>
             </div>
             <Button
               type="button"
               size="icon-sm"
-              className="mt-1 rounded-xl"
+              className="agw-server-add"
               aria-label="Add remote Server"
               title="Add remote Server"
               disabled={!settings || busy}
               onClick={openAddRemote}
             >
-              <Plus className="size-5" />
+              <Plus className="size-4" />
             </Button>
           </div>
         </div>
 
-        <Card className="gap-0 overflow-hidden py-0">
+        <Card className="agw-server-list gap-0 overflow-hidden py-0 shadow-none">
           <CardContent className="p-0">
             {!settings ? (
-              <div className="px-4 py-6 text-sm text-muted-foreground">
-                Loading Server profiles…
-              </div>
+              <div className="p-4 text-sm text-muted-foreground">Loading Server profiles…</div>
             ) : (
               settings.profiles.map((profile) => {
                 const active = profile.id === settings.activeServerId;
@@ -200,12 +198,15 @@ export function ServerProfilesPanel() {
                 return (
                   <div
                     key={profile.id}
-                    className="grid gap-3 border-b px-4 py-4 last:border-b-0 sm:grid-cols-[minmax(0,0.9fr)_7rem_minmax(0,1.5fr)_auto] sm:items-center"
+                    className="agw-server-row grid gap-2 border-b px-4 py-3 last:border-b-0 sm:grid-cols-[minmax(0,0.9fr)_7rem_minmax(0,1.5fr)_auto] sm:items-center"
+                    data-active={active}
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-sm font-medium">{profile.name}</span>
+                      <span className="agw-server-name truncate text-sm font-medium">
+                        {profile.name}
+                      </span>
                       {active ? (
-                        <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                        <span className="agw-server-active shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
                           Active
                         </span>
                       ) : null}
@@ -215,12 +216,12 @@ export function ServerProfilesPanel() {
                       {profile.kind === "remote" ? "Remote" : "Local"}
                     </span>
                     <span
-                      className="min-w-0 truncate font-mono text-sm text-muted-foreground"
+                      className="agw-server-address min-w-0 truncate font-mono text-xs text-muted-foreground"
                       title={profile.baseUrl}
                     >
                       {profile.baseUrl}
                     </span>
-                    <div className="grid w-26 grid-cols-3 items-center gap-1">
+                    <div className="agw-server-actions flex items-center gap-1.5">
                       <Button
                         type="button"
                         variant="ghost"
@@ -284,7 +285,7 @@ export function ServerProfilesPanel() {
       >
         <DialogContent size="md">
           <form
-            className="space-y-5"
+            className="agw-settings-fields"
             onSubmit={(event) => {
               event.preventDefault();
               void saveProfile();

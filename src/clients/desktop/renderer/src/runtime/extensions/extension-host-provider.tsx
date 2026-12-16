@@ -31,7 +31,7 @@ export function ExtensionHostProvider({ children }: { children: React.ReactNode 
   const pathname = usePathname();
   const pathnameRef = React.useRef(pathname);
   pathnameRef.current = pathname;
-  const { publishedTheme } = useDesktopTheme();
+  const { publishedTheme, isCssTheme } = useDesktopTheme();
 
   React.useEffect(() => {
     if (!value || !serverSync) return;
@@ -108,7 +108,10 @@ export function ExtensionHostProvider({ children }: { children: React.ReactNode 
     value.host.setTheme({ theme: publishedTheme.theme }, publishedTheme.background);
     value.layout.schedule();
   }, [value, publishedTheme]);
-  React.useEffect(() => () => value?.layout.setContinuous(false), [value]);
+  React.useEffect(() => {
+    value?.layout.setContinuous(isCssTheme);
+    return () => value?.layout.setContinuous(false);
+  }, [value, isCssTheme]);
 
   return (
     <ExtensionHostContext value={value}>

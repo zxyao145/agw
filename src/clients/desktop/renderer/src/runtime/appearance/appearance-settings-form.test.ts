@@ -43,6 +43,13 @@ const THEMES: AvailableTheme[] = [
       dark: {},
     },
   },
+  {
+    id: "paper-theme:paper",
+    title: "Paper",
+    extensionName: "Paper Theme",
+    label: "Paper",
+    theme: { format: "css", id: "paper", title: "Paper", css: ".agw-ribbon { gap: 6px; }" },
+  },
 ];
 
 const MANAGE_HREF = "/extensions/?category=themes&returnTo=%2Fdesktop%2Fchat%2F";
@@ -295,14 +302,12 @@ test("the three mode thumbnails mark the selected mode", () => {
   assert.equal(frame(buttons[0]).classList.contains("border-primary"), false);
   // System 左半浅色、右半深色。System shows light on the left and dark on the right.
   assert.deepEqual(
-    Array.from(frame(buttons[0]).children).map((half) =>
-      half.classList.contains("bg-white") ? "light" : "dark",
-    ),
+    Array.from(frame(buttons[0]).children).map((half) => half.getAttribute("data-mode")),
     ["light", "dark"],
   );
   assert.equal(frame(buttons[1]).children.length, 1);
-  assert.ok(frame(buttons[1]).children[0].classList.contains("bg-white"));
-  assert.ok(frame(buttons[2]).children[0].classList.contains("bg-zinc-900"));
+  assert.ok(frame(buttons[1]).querySelector('.agw-mode-preview[data-mode="light"]'));
+  assert.ok(frame(buttons[2]).querySelector('.agw-mode-preview[data-mode="dark"]'));
 });
 
 test("choosing a mode saves it", async () => {
@@ -314,13 +319,20 @@ test("choosing a mode saves it", async () => {
   assert.equal(modeButton("Light mode").getAttribute("aria-pressed"), "true");
 });
 
-test("the Theme select lists Default and the available JSON themes", () => {
+test("the Theme select lists Default and the available JSON and CSS themes", () => {
   renderForm(INITIAL, recordingSave().save);
-  assert.deepEqual(optionValues(themeSelect()), ["default", "soft-theme:soft"]);
+  assert.deepEqual(optionValues(themeSelect()), [
+    "default",
+    "soft-theme:soft",
+    "paper-theme:paper",
+  ]);
   assert.deepEqual(
     Array.from(themeSelect().options).map((option) => option.textContent),
-    ["Default", "Soft"],
+    ["Default", "Soft", "Paper (CSS)"],
   );
+  const description = themeSelect().getAttribute("aria-describedby");
+  assert.ok(description);
+  assert.match(document.getElementById(description)!.textContent, /Reload without extensions/);
   assert.equal(themeSelect().value, "default");
 });
 

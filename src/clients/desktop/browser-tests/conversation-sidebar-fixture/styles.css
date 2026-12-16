@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @import "@agw/components/ui-tokens.css";
+@import "../../renderer/src/app/desktop.css";
 @source "./main.tsx";
 @source "../../renderer/src/runtime/components/workspace";
 @source "../../../packages/components/src/ui-web/shadcn";

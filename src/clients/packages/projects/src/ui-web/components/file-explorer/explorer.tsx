@@ -172,12 +172,12 @@ export default function Explorer({
     >
       <div
         className={cn(
-          "border rounded-lg flex flex-col flex-1 h-full min-h-0",
+          "agw-file-explorer border rounded-lg flex flex-col flex-1 h-full min-h-0",
           "border-0 rounded-none",
         )}
       >
         {directories.length > 1 && onDirectoryChange && (
-          <div className="border-b px-2 py-2">
+          <div className="agw-file-directory border-b px-2 py-2">
             <Select
               value={directoryId ?? "primary"}
               onValueChange={(value) => onDirectoryChange(value === "primary" ? null : value)}
@@ -218,7 +218,7 @@ export default function Explorer({
           onOnlyDiffChange={onOnlyDiffChange}
         />
 
-        <div className="flex-1 min-h-0 overflow-y-auto agw-scrollbar">
+        <div className="agw-file-scroll flex-1 min-h-0 overflow-y-auto agw-scrollbar">
           <div className="p-2">
             {error && <ExplorerFileError message={error} />}
 

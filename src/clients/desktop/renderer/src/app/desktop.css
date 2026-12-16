@@ -1,0 +1,174 @@
+/* Desktop 共用的控件与页面样式。Shared Desktop controls and page styles. */
+.dark {
+  --agw-user-message: var(--muted);
+  --agw-user-message-foreground: var(--foreground);
+}
+
+@layer components {
+  .agw-picker-header {
+    @apply flex items-center justify-between gap-2 border-b px-3 py-2;
+  }
+
+  .agw-picker-option[aria-selected="true"] {
+    @apply bg-accent text-accent-foreground;
+  }
+
+  .agw-picker-icon,
+  .agw-picker-check {
+    @apply grid size-5 shrink-0 place-items-center text-muted-foreground;
+  }
+
+  .agw-picker-title {
+    @apply block truncate text-sm font-medium;
+  }
+
+  .agw-picker-description {
+    @apply block truncate text-xs font-normal text-muted-foreground;
+  }
+
+  .agw-settings-page,
+  .agw-settings-section,
+  .agw-appearance-form,
+  .agw-settings-fields {
+    @apply flex min-w-0 flex-col;
+    gap: var(--form-gap);
+  }
+
+  .agw-settings-page {
+    @apply w-full max-w-4xl;
+  }
+
+  .agw-settings-section {
+    @apply scroll-mt-4;
+  }
+
+  .agw-settings-header {
+    @apply flex min-w-0 flex-col gap-1;
+  }
+
+  .agw-section-label {
+    @apply text-xs font-semibold text-muted-foreground;
+  }
+
+  .agw-page-title {
+    @apply text-xl font-semibold;
+  }
+
+  .agw-page-description {
+    @apply text-sm text-muted-foreground;
+  }
+
+  .agw-settings-field {
+    @apply grid min-w-0;
+    gap: var(--form-field-gap);
+  }
+
+  .agw-field-description {
+    @apply text-xs text-muted-foreground;
+  }
+
+  .agw-settings-actions {
+    @apply flex justify-end gap-2;
+  }
+
+  .agw-settings-controls {
+    @apply flex min-w-0 flex-wrap items-center;
+    gap: var(--form-field-gap);
+  }
+
+  .agw-settings-select {
+    @apply h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring;
+  }
+
+  .agw-appearance-form .agw-settings-select {
+    @apply min-w-[min(12rem,100%)] tabular-nums;
+  }
+
+  .agw-mode-preview {
+    @apply flex min-w-0 flex-1 gap-1 p-1.5;
+    background: var(--color-white);
+    --agw-preview-bar: var(--color-zinc-200);
+  }
+
+  .agw-mode-preview[data-mode="dark"] {
+    background: var(--color-zinc-900);
+    --agw-preview-bar: var(--color-zinc-800);
+  }
+
+  .agw-mode-preview-sidebar {
+    @apply w-3 shrink-0 rounded-sm;
+    background: var(--agw-preview-bar);
+  }
+
+  .agw-mode-preview-line {
+    @apply h-1.5 rounded-full;
+    background: var(--agw-preview-bar);
+  }
+
+  .agw-conversation-sidebar {
+    @apply flex h-full min-h-0 w-full flex-col;
+  }
+
+  .agw-conversation-header {
+    @apply flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-3 py-2;
+  }
+
+  .agw-conversation-tools {
+    @apply flex items-center gap-1.5;
+  }
+
+  .agw-conversation-row {
+    @apply relative rounded-md transition-colors hover:bg-accent hover:text-accent-foreground;
+  }
+
+  .agw-conversation-row.is-active,
+  .agw-conversation-row.is-selected {
+    @apply bg-accent text-accent-foreground;
+  }
+
+  .agw-conversation-title {
+    @apply min-w-0 flex-1 truncate select-text;
+  }
+
+  .agw-conversation-row.is-active .agw-conversation-title {
+    @apply font-semibold;
+  }
+
+  .agw-view-state {
+    @apply flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4 text-sm;
+  }
+
+  .agw-ribbon-badge {
+    @apply pointer-events-none absolute -top-1 -right-1 inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-2xs leading-none font-semibold text-primary-foreground tabular-nums;
+  }
+}
+
+/* 文件树与会话栏共用侧栏的文字颜色。File tree and conversations use the same sidebar colors. */
+:root {
+  --agw-file-indent: var(--spacing-md);
+}
+
+.agw-file-folder-icon {
+  color: var(--muted-foreground);
+}
+
+.agw-sidebar-title {
+  @apply text-sm font-semibold;
+}
+
+.agw-file-tools,
+.agw-file-actions {
+  gap: var(--spacing-sm);
+}
+
+.agw-file-row {
+  @apply min-h-8 gap-1.5 rounded-md;
+}
+
+.agw-chat-column :where(.agw-msg-body, .msg-content) {
+  font-size: var(--agw-font-size-chat);
+}
+
+.agw-chat-input:focus-within {
+  border-color: var(--ring);
+}

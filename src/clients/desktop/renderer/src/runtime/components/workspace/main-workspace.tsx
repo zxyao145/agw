@@ -137,9 +137,10 @@ function TabPanels({
         role={tabStripVisible ? "tabpanel" : undefined}
         aria-labelledby={tabStripVisible ? `workspace-tab-${tab.id}` : undefined}
         data-workspace-tab-panel={tab.id}
+        data-tab-kind={tab.kind}
         data-conversation-id={tab.kind === "chat" ? (tab.conversationId ?? undefined) : undefined}
         hidden={!active}
-        className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+        className={active ? "agw-tab-panel flex min-h-0 flex-1 flex-col" : "agw-tab-panel hidden"}
       >
         {active || mounted.has(tab.id) ? (
           <TabPanel
@@ -202,7 +203,7 @@ function FullWorkspaceView({ workspace }: { workspace: MainWorkspaceProps }) {
   switch (workspaceLayout.fullWorkspaceViewId) {
     case BUILT_IN_VIEWS.events:
       return (
-        <div className="min-h-0 flex-1 overflow-y-auto agw-scrollbar">
+        <div className="agw-events-view min-h-0 flex-1 overflow-y-auto agw-scrollbar">
           <EventsPage />
         </div>
       );
@@ -318,7 +319,7 @@ export function MainWorkspace(props: MainWorkspaceProps) {
   const groupKey = scope ? JSON.stringify([scope.serverId, scope.projectId]) : null;
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+    <div className="agw-workspace-content flex h-full min-h-0 min-w-0 flex-1 flex-col">
       {group && tabStripVisible ? (
         <WorkspaceTabStrip key={groupKey} workspace={props} group={group} tabViews={tabViews} />
       ) : null}

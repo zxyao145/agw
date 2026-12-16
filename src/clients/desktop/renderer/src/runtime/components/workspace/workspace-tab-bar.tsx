@@ -325,6 +325,7 @@ function WorkspaceTabItem(props: TabItemProps) {
             last && drag.insertionIndex === bar.tabs.length && "insert-after",
           )}
           data-tab-reorder-index={index}
+          data-tab-kind={tab.kind}
           title={tooltip}
           onAuxClick={(event) => {
             if (event.button !== 1) return;

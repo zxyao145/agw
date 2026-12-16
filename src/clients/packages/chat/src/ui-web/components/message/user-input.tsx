@@ -215,7 +215,7 @@ function UserInputRoot({
       }
     >
       {/* Top bar with tools and actions */}
-      <div className="flex shrink-0 mb-2 gap-2 pointer-events-auto">
+      <div className="agw-chat-toolbar flex shrink-0 mb-2 gap-2 pointer-events-auto">
         <div className="bg-background rounded-md flex items-center p-0">
           {topLeft.length > 0 && <>{topLeft}</>}
         </div>
@@ -238,11 +238,11 @@ function UserInputRoot({
         {suggestions}
 
         <div
-          className={`pointer-events-auto relative px-2 pt-2 pb-11 rounded-xl border bg-background shadow-sm ${isExpanded ? "flex h-[70cqh] min-h-0 flex-col" : ""}`}
+          className={`agw-chat-input pointer-events-auto relative px-2 pt-2 pb-11 rounded-xl border bg-background shadow-sm ${isExpanded ? "flex h-[70cqh] min-h-0 flex-col" : ""}`}
         >
           {context.length > 0 ? (
             <div
-              className={`mb-2 ${isExpanded ? "agw-scrollbar max-h-[35%] shrink-0 overflow-y-auto" : ""}`}
+              className={`agw-chat-context mb-2 ${isExpanded ? "agw-scrollbar max-h-[35%] shrink-0 overflow-y-auto" : ""}`}
             >
               {context}
             </div>
@@ -261,7 +261,7 @@ function UserInputRoot({
             aria-activedescendant={hasSuggestions ? activeSuggestionId : undefined}
             placeholder={effectivePlaceholder}
             rows={rows}
-            className={`${isExpanded ? "h-0 flex-1 field-sizing-fixed" : maxHeight} agw-scrollbar min-h-[1lh] resize-none overflow-x-hidden
+            className={`agw-chat-textarea ${isExpanded ? "h-0 flex-1 field-sizing-fixed" : maxHeight} agw-scrollbar min-h-[1lh] resize-none overflow-x-hidden
             overflow-y-auto rounded-none 
             border-0 p-0 mb-4
             shadow-none 
@@ -271,9 +271,9 @@ function UserInputRoot({
           />
 
           {/* Action button - comment mode or regular send */}
-          <div className="absolute left-2 right-2 bottom-2 h-7 flex justify-between">
+          <div className="agw-chat-input-toolbar absolute left-2 right-2 bottom-2 h-7 flex justify-between">
             <div className="flex min-w-0 items-center">{bottomLeft}</div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="agw-chat-submit-actions flex shrink-0 items-center gap-1">
               {submitControl}
               {isExecuting && replyMode && onStop ? (
                 <Button

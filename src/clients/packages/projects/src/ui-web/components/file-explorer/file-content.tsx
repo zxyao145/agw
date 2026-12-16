@@ -342,7 +342,7 @@ export default function FileContent({
     : "View changes";
 
   return (
-    <div className="flex h-full min-w-0 w-full flex-col">
+    <div className="agw-file-content flex h-full min-w-0 w-full flex-col">
       <ProjectFileScopeContext.Provider value={{ projectId, directoryId, directoryName }}>
         <div className="flex-1 min-h-0">
           {!selectedFile ? (

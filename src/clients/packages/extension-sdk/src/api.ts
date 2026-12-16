@@ -102,13 +102,13 @@ export interface ExtensionFileViewerContribution {
 }
 
 /**
- * JSON 主题：Appearance 页面的 Theme 下拉框列出启用且合法的 extension 提供的主题。旧 manifest 中的 CSS 路径会提示迁移到 JSON。
- * A JSON theme; the Theme select lists themes of enabled, valid extensions. Old CSS paths in manifests show a JSON migration notice.
+ * Appearance 列出启用且通过校验的 extension 提供的 JSON 和 CSS 主题。
+ * Appearance lists JSON and CSS themes from enabled, valid extensions.
  */
 export interface ExtensionThemeContribution {
   id: string;
   title: string;
-  /** 包内的 JSON 主题文件，格式为 `{ common?, light?, dark? }`。JSON theme file in the package, using `{ common?, light?, dark? }`. */
+  /** 包内的 JSON 变量文件或独立 CSS 样式表。A package JSON variable file or self-contained Desktop stylesheet. */
   path: string;
 }
 

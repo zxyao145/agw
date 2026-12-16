@@ -46,8 +46,8 @@ function DesktopSettingsPanel() {
 
   if (!settings) {
     return (
-      <Card>
-        <CardContent className="py-6 text-sm text-muted-foreground">
+      <Card className="gap-0 py-0 shadow-none">
+        <CardContent className="p-4 text-sm text-muted-foreground">
           Loading Desktop settings…
         </CardContent>
       </Card>
@@ -69,26 +69,22 @@ function DesktopSettingsPanel() {
   };
 
   return (
-    <section id="window" className="scroll-mt-4 space-y-5">
-      <div className="flex flex-col ">
-        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">Window</p>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="mt-1 text-2xl font-semibold">Desktop behavior</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              The Server daemon continues when the Desktop window closes.
-            </p>
-          </div>
-        </div>
+    <section id="window" className="agw-settings-section agw-window-settings">
+      <div className="agw-settings-header">
+        <p className="agw-section-label">Window</p>
+        <h1 className="agw-page-title">Desktop behavior</h1>
+        <p className="agw-page-description">
+          The Server daemon continues when the Desktop window closes.
+        </p>
       </div>
 
-      <Card className="gap-0 overflow-hidden p-4">
-        <CardContent className="space-y-4 px-0">
-          <div className="grid gap-2">
+      <Card className="gap-0 p-4 shadow-none">
+        <CardContent className="agw-settings-fields px-0">
+          <div className="agw-settings-field">
             <Label htmlFor="close-behavior">When closing the window</Label>
             <select
               id="close-behavior"
-              className="h-9 rounded-md border bg-background px-3 text-sm"
+              className="agw-settings-select"
               value={closeBehavior}
               onChange={(event) => setCloseBehavior(event.target.value as typeof closeBehavior)}
             >
@@ -96,7 +92,7 @@ function DesktopSettingsPanel() {
               <option value="quit-desktop">Quit Desktop</option>
             </select>
           </div>
-          <div className="flex justify-end">
+          <div className="agw-settings-actions">
             <Button disabled={busy} onClick={handleSave}>
               <Save className="h-4 w-4" />
               Save Desktop settings
@@ -218,27 +214,26 @@ function DesktopAboutSection() {
                 : "";
 
   return (
-    <section id="about" className="scroll-mt-4 space-y-5">
-      <div className="flex flex-col">
-        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">About</p>
-        <h1 className="mt-1 text-2xl font-semibold">About Agw Desktop</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+    <section id="about" className="agw-settings-section agw-about-settings">
+      <div className="agw-settings-header">
+        <p className="agw-section-label">About</p>
+        <h1 className="agw-page-title">About Agw Desktop</h1>
+        <p className="agw-page-description">
           Review this installation, check for updates, and manage removal.
         </p>
       </div>
 
-      <Card className="gap-0 overflow-hidden py-0">
-        <CardHeader className="relative overflow-hidden border-b py-6">
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-primary/[0.08] via-transparent to-transparent" />
-          <div className="relative flex flex-wrap items-center justify-between gap-5">
+      <Card className="gap-0 overflow-hidden py-0 shadow-none">
+        <CardHeader className="agw-about-header border-b p-4 [.border-b]:pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex min-w-0 items-center gap-4">
-              <span className="grid size-12 shrink-0 place-items-center rounded-2xl border bg-background/80 shadow-sm backdrop-blur">
+              <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-muted">
                 <AgwLogo showLabel={false} markClassName="size-8" />
               </span>
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <CardTitle className="text-lg">Agw Desktop</CardTitle>
-                  <Badge variant="secondary">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CardTitle className="text-base">Agw Desktop</CardTitle>
+                  <Badge variant="secondary" className="tabular-nums">
                     {runtimeState ? `v${runtimeState.appVersion}` : "Loading…"}
                   </Badge>
                 </div>
@@ -251,7 +246,7 @@ function DesktopAboutSection() {
                 </CardDescription>
               </div>
             </div>
-            <dl className="grid min-w-72 grid-cols-3 gap-x-6 gap-y-2 text-sm">
+            <dl className="agw-installation-info grid grid-cols-3 gap-x-4 gap-y-2 text-sm tabular-nums">
               <div>
                 <dt className="text-xs text-muted-foreground">Edition</dt>
                 <dd className="mt-0.5 font-medium">{editionLabel}</dd>
@@ -273,13 +268,9 @@ function DesktopAboutSection() {
           </div>
         </CardHeader>
 
-        <CardContent className="py-5">
+        <CardContent className="p-4">
           <div
-            className={cn(
-              "flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4",
-              updateState.phase === "error" && "border-destructive/25 bg-destructive/[0.03]",
-              updateResult?.status === "available" && "border-primary/25 bg-primary/[0.04]",
-            )}
+            className="agw-update-status flex flex-wrap items-center justify-between gap-4"
             aria-live="polite"
           >
             <div className="flex min-w-0 items-start gap-3">
@@ -309,7 +300,7 @@ function DesktopAboutSection() {
                   {updateDescription}
                 </p>
                 {updateResult?.assetName ? (
-                  <p className="mt-1 truncate font-mono text-11 text-muted-foreground/80">
+                  <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
                     {updateResult.assetName}
                   </p>
                 ) : null}
@@ -372,7 +363,7 @@ function DesktopAboutSection() {
           </div>
         </CardContent>
 
-        <CardContent className="flex flex-wrap items-center justify-between gap-4 border-t py-5">
+        <CardContent className="agw-uninstall flex flex-wrap items-center justify-between gap-4 border-t p-4">
           <div>
             <p className="text-sm font-medium">Uninstall Agw Desktop</p>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -449,7 +440,7 @@ function DesktopAboutSection() {
 
 export function DesktopSettingsPage() {
   return (
-    <div className="w-full max-w-4xl space-y-12 py-6">
+    <div className="agw-settings-page agw-desktop-settings">
       <ServerProfilesPanel />
       <DesktopSettingsPanel />
       <DesktopAboutSection />

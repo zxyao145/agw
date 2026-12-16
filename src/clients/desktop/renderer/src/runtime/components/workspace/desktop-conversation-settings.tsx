@@ -84,7 +84,7 @@ export function DesktopConversationSettings({
       <DialogTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
+          size="icon-sm"
           className="cursor-pointer"
           aria-label="Open chat settings"
           disabled={!projectId}
@@ -95,7 +95,7 @@ export function DesktopConversationSettings({
       <DialogContent
         size="lg"
         aria-describedby={undefined}
-        className="flex max-h-[90vh] flex-col gap-3 overflow-hidden p-4 [&>[data-slot=dialog-close]]:cursor-pointer"
+        className="agw-conversation-settings flex max-h-[90vh] flex-col gap-3 overflow-hidden p-4 [&>[data-slot=dialog-close]]:cursor-pointer"
       >
         <DialogHeader>
           <DialogTitle>Conversation Settings</DialogTitle>
