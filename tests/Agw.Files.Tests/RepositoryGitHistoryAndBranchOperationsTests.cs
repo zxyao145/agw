@@ -755,8 +755,12 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
         );
         Assert.Equal("Original Author", repository.Git("show", "-s", "--format=%an", "target^").Trim());
         Assert.Equal(
-            repository.Git("log", "-1", "--pretty=format:%B", first, "--"),
+            $"First source commit\n\nCommit body\n\n(cherry picked from commit {first})\n",
             repository.Git("log", "-1", "--pretty=format:%B", update.Created[0], "--")
+        );
+        Assert.Equal(
+            $"Second source commit\n\n(cherry picked from commit {second})\n",
+            repository.Git("log", "-1", "--pretty=format:%B", update.Created[1], "--")
         );
         Assert.Equal(
             repository.Git("show", "-s", "--format=%aI", first).Trim(),
