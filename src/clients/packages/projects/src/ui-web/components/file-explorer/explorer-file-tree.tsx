@@ -18,7 +18,7 @@ import {
   Trash2,
   RotateCcw,
 } from "lucide-react";
-import { cn, useTextSelectionGesture } from "@agw/components";
+import { Button, cn, useTextSelectionGesture } from "@agw/components";
 import {
   deleteFile,
   listFiles,
@@ -155,7 +155,6 @@ function FileTreeNode({
   const [isLoading, setIsLoading] = React.useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false);
   const [isDeleting, setIsDeleting] = React.useState(false);
-  const [isUpdatingGitScope, setIsUpdatingGitScope] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const rowRef = React.useRef<HTMLDivElement>(null);
   const childrenLoadGenerationRef = React.useRef(0);
@@ -298,34 +297,6 @@ function FileTreeNode({
     }
   };
 
-  const handleGitScopeChange = async (event: React.MouseEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!item.gitScope || isUpdatingGitScope) return;
-
-    const targetScope: GitDiffScope = item.gitScope === "staged" ? "unstaged" : "staged";
-    setIsUpdatingGitScope(true);
-    try {
-      const result = await setFileStaged(
-        projectId,
-        item.path,
-        targetScope === "staged",
-        undefined,
-        directoryId,
-      );
-      if (result.success) {
-        onGitScopeChanged?.(item.path, targetScope);
-      } else {
-        toast.error(result.message || `Failed to move changes to ${targetScope}`);
-      }
-    } catch (err) {
-      console.error(`Error moving changes to ${targetScope}:`, err);
-      toast.error((err as Error).message);
-    } finally {
-      setIsUpdatingGitScope(false);
-    }
-  };
-
   const FileIcon = item.type === FileItemType.File ? getFileIcon(item.name) : null;
   const FolderIcon = isExpanded ? FolderOpen : Folder;
   const ChevronIcon = isExpanded ? ChevronDown : ChevronRight;
@@ -434,29 +405,13 @@ function FileTreeNode({
             {isLoading && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
 
             {item.gitScope && (
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm",
-                  "opacity-0 transition-[opacity,color,background-color]",
-                  "group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-                  "cursor-pointer hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  isUpdatingGitScope && "cursor-wait opacity-100",
-                )}
-                aria-label={`${item.gitScope === "staged" ? "Unstage" : "Stage"} ${item.type} ${item.name}`}
-                title={item.gitScope === "staged" ? "Unstage changes" : "Stage changes"}
-                disabled={isUpdatingGitScope}
-                onClick={handleGitScopeChange}
-                onDoubleClick={(event) => event.stopPropagation()}
-              >
-                {isUpdatingGitScope ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : item.gitScope === "staged" ? (
-                  <Minus className="h-4 w-4" />
-                ) : (
-                  <Plus className="h-4 w-4" />
-                )}
-              </button>
+              <GitScopeButton
+                projectId={projectId}
+                scope={item.gitScope}
+                items={[item]}
+                label={`${item.type} ${item.name}`}
+                onGitScopeChanged={onGitScopeChanged}
+              />
             )}
           </div>
         </ContextMenuTrigger>
@@ -611,6 +566,65 @@ export function ExplorerFileTree({
   );
 }
 
+function GitScopeButton({
+  projectId,
+  scope,
+  items,
+  label,
+  onGitScopeChanged,
+}: {
+  projectId: string;
+  scope: GitDiffScope;
+  items: FileTreeItem[];
+  label: string;
+  onGitScopeChanged?: FileTreeNodeProps["onGitScopeChanged"];
+}) {
+  const { directoryId } = useProjectFileScope();
+  const [updating, setUpdating] = React.useState(false);
+  const stage = scope === "unstaged";
+  const targetScope = stage ? "staged" : "unstaged";
+  const action = stage ? "Stage" : "Unstage";
+  const Icon = stage ? Plus : Minus;
+
+  async function handleClick(event: React.MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (updating) return;
+    setUpdating(true);
+    try {
+      for (const { path } of items) {
+        const result = await setFileStaged(projectId, path, stage, undefined, directoryId);
+        if (!result.success) {
+          toast.error(result.message || `Failed to move changes to ${targetScope}`);
+          return;
+        }
+        onGitScopeChanged?.(path, targetScope);
+      }
+    } catch (err) {
+      console.error(`Error moving changes to ${targetScope}:`, err);
+      toast.error((err as Error).message);
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className="size-6 cursor-pointer rounded-sm opacity-0 transition-[opacity,color,background-color] group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-background focus-visible:opacity-100 disabled:opacity-100 dark:hover:bg-background"
+      aria-label={`${action} ${label}`}
+      title={`${action} changes`}
+      disabled={updating}
+      onClick={handleClick}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      {updating ? <Loader2 className="animate-spin" /> : <Icon />}
+    </Button>
+  );
+}
+
 function GitChangeGroupSection({
   projectId,
   group,
@@ -642,22 +656,26 @@ function GitChangeGroupSection({
 
   return (
     <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
-      <CollapsibleTrigger asChild>
-        <button
-          type="button"
-          className="agw-file-group flex w-full items-center gap-1 rounded-sm px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
-        >
+      <div className="agw-file-group group flex items-center gap-1 rounded-sm pr-2 hover:bg-accent hover:text-accent-foreground">
+        <CollapsibleTrigger className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 py-1.5 pl-2 text-left">
           {isExpanded ? (
             <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
           ) : (
             <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
           )}
           <span className="text-sm font-semibold">{group.label}</span>
-          <span className="agw-file-count text-sm text-muted-foreground tabular-nums">
+          <span className="agw-file-count truncate text-sm text-muted-foreground tabular-nums">
             {formatFileCount(group.fileCount)}
           </span>
-        </button>
-      </CollapsibleTrigger>
+        </CollapsibleTrigger>
+        <GitScopeButton
+          projectId={projectId}
+          scope={group.scope}
+          items={group.items}
+          label="all changes"
+          onGitScopeChanged={onGitScopeChanged}
+        />
+      </div>
       <CollapsibleContent
         className="ml-4"
         role={selectedPath === undefined ? undefined : "tree"}

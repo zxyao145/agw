@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -181,10 +182,7 @@ async function openProjectFiles(page: Page, id: string) {
 }
 
 function changedFile(page: Page, group: "Staged" | "Unstaged", name: string) {
-  return page
-    .getByRole("button", { name: new RegExp(`^${group} `) })
-    .locator("..")
-    .getByText(name, { exact: true });
+  return page.getByRole("tree", { name: group, exact: true }).getByText(name, { exact: true });
 }
 
 function observeFileReads(page: Page) {
@@ -367,6 +365,35 @@ fileProjectTest(
     await page.keyboard.press("Home");
     await expect(tree.getByRole("treeitem").first()).toBeFocused();
     await expect(tree.locator('[role="treeitem"][tabindex="0"]')).toHaveCount(1);
+  },
+);
+
+fileProjectTest(
+  "change group buttons stage and unstage all files, including collapsed directories",
+  async ({ page, fileProject, standaloneHost }) => {
+    const docs = resolve(standaloneHost.root, "workspace", "docs");
+    await mkdir(docs);
+    execFileSync("git", ["-C", docs, "config", "--local", "status.showUntrackedFiles", "all"]);
+    await writeFile(resolve(docs, "notes.md"), "notes");
+    await openProjectDiff(page, fileProject.id);
+    await changedFile(page, "Unstaged", "docs").click();
+    await expect(changedFile(page, "Unstaged", "notes.md")).toBeHidden();
+
+    const stage = page.getByRole("button", { name: "Stage all changes", exact: true });
+    const unstage = page.getByRole("button", { name: "Unstage all changes", exact: true });
+    await page.getByRole("button", { name: "Unstaged 4 files" }).hover();
+    await expect(stage).toHaveCSS("opacity", "1");
+    await stage.click();
+    await expect(stage).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Staged 4 files" })).toBeVisible();
+    await expect(changedFile(page, "Staged", "notes.md")).toBeVisible();
+
+    await page.getByRole("button", { name: "Staged 4 files" }).click();
+    await expect(unstage).toHaveCSS("opacity", "1");
+    await unstage.click();
+    await expect(unstage).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Unstaged 4 files" })).toBeVisible();
+    await expect(changedFile(page, "Unstaged", "notes.md")).toBeVisible();
   },
 );
 
