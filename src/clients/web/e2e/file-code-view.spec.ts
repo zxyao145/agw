@@ -18,6 +18,7 @@ import { dragSelectText, dragSelectTextPrefix } from "./text-selection-helpers";
 
 const SOURCE = '[data-code-view="source"]';
 const DIFF = '[data-code-view="diff"]';
+const FILE_TITLE = ".agw-file-header .agw-file-title";
 const WORKER_FALLBACK = "Could not create web worker";
 
 // Files 视图使用桌面宽度的左右布局，手机宽度的项目跳过。The Files view uses the side-by-side layout of desktop
@@ -255,7 +256,7 @@ fileProjectTest(
     await expect(calc).toHaveAttribute("aria-selected", "true");
     await expect(guide).toHaveAttribute("aria-selected", "false");
 
-    const fileName = page.locator("span.text-sm.font-medium.truncate");
+    const fileName = page.locator(FILE_TITLE);
     await expect(fileName).toHaveText("calc.ts");
     await dragSelectText(page, fileName);
     await expectCopiedText(page, "calc.ts");
@@ -298,7 +299,7 @@ fileProjectTest(
     await expect(folder).toHaveAttribute("aria-expanded", "false");
     await expect(nestedFile).toHaveCount(0);
     await expect(guide).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("span.text-sm.font-medium.truncate")).toHaveText("guide.ts");
+    await expect(page.locator(FILE_TITLE)).toHaveText("guide.ts");
 
     await folderName.locator("..").click({ position: { x: 22, y: 12 } });
     await expect(folder).toHaveAttribute("aria-expanded", "true");
@@ -319,7 +320,7 @@ fileProjectTest(
     await expect(statusBadge).toBeVisible();
     await dragSelectText(page, statusBadge);
     await expectCopiedText(page, "M");
-    await expect(page.locator("span.text-sm.font-medium.truncate")).toHaveText("calc.ts");
+    await expect(page.locator(FILE_TITLE)).toHaveText("calc.ts");
     await expectModifiedText(page, WORKING_FILE);
   },
 );
