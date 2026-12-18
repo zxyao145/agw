@@ -44,11 +44,7 @@ export async function copyTypographyStylesheet(outputDirectory) {
   await copyFile(typographyStylesheet, join(outputDirectory, "typography.css"));
 }
 
-/**
- * 从宿主 CSS 提取默认变量样式表：extension 调用 `theme.apply()` 且宿主使用 CSS 主题时，SDK 把它放在主题样式表之前。
- * Extracts the default variable stylesheet from the host CSS; when an extension calls `theme.apply()` under a CSS theme,
- * the SDK places it before the theme stylesheet.
- */
+/** 从宿主 CSS 提取默认变量样式表。Extracts the default variable stylesheet from the host CSS. */
 export async function writeThemeDefaults(outputDirectory) {
   const stylesheets = await compileHostCss();
   const names = await loadThemeTokenNames();

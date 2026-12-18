@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -17,6 +18,7 @@ import { dragSelectText, dragSelectTextPrefix } from "./text-selection-helpers";
 
 const SOURCE = '[data-code-view="source"]';
 const DIFF = '[data-code-view="diff"]';
+const FILE_TITLE = ".agw-file-header .agw-file-title";
 const WORKER_FALLBACK = "Could not create web worker";
 
 // Files 视图使用桌面宽度的左右布局，手机宽度的项目跳过。The Files view uses the side-by-side layout of desktop
@@ -181,10 +183,7 @@ async function openProjectFiles(page: Page, id: string) {
 }
 
 function changedFile(page: Page, group: "Staged" | "Unstaged", name: string) {
-  return page
-    .getByRole("button", { name: new RegExp(`^${group} `) })
-    .locator("..")
-    .getByText(name, { exact: true });
+  return page.getByRole("tree", { name: group, exact: true }).getByText(name, { exact: true });
 }
 
 function observeFileReads(page: Page) {
@@ -257,7 +256,7 @@ fileProjectTest(
     await expect(calc).toHaveAttribute("aria-selected", "true");
     await expect(guide).toHaveAttribute("aria-selected", "false");
 
-    const fileName = page.locator("span.text-sm.font-medium.truncate");
+    const fileName = page.locator(FILE_TITLE);
     await expect(fileName).toHaveText("calc.ts");
     await dragSelectText(page, fileName);
     await expectCopiedText(page, "calc.ts");
@@ -300,7 +299,7 @@ fileProjectTest(
     await expect(folder).toHaveAttribute("aria-expanded", "false");
     await expect(nestedFile).toHaveCount(0);
     await expect(guide).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("span.text-sm.font-medium.truncate")).toHaveText("guide.ts");
+    await expect(page.locator(FILE_TITLE)).toHaveText("guide.ts");
 
     await folderName.locator("..").click({ position: { x: 22, y: 12 } });
     await expect(folder).toHaveAttribute("aria-expanded", "true");
@@ -321,7 +320,7 @@ fileProjectTest(
     await expect(statusBadge).toBeVisible();
     await dragSelectText(page, statusBadge);
     await expectCopiedText(page, "M");
-    await expect(page.locator("span.text-sm.font-medium.truncate")).toHaveText("calc.ts");
+    await expect(page.locator(FILE_TITLE)).toHaveText("calc.ts");
     await expectModifiedText(page, WORKING_FILE);
   },
 );
@@ -338,7 +337,10 @@ fileProjectTest(
     const folder = tree.getByRole("treeitem", { name: "keyboard-folder" });
     const nested = tree.getByRole("treeitem", { name: "nested.ts" });
     const diffSwitch = page.getByRole("switch", { name: "Diff" });
+    const refresh = page.getByRole("button", { name: "Refresh files" });
     await diffSwitch.press("Tab");
+    await expect(refresh).toBeFocused();
+    await refresh.press("Tab");
     await expect(tree.getByRole("treeitem").first()).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(folder).toBeFocused();
@@ -353,7 +355,7 @@ fileProjectTest(
     await expect(nested).toHaveAttribute("aria-selected", "true");
 
     await page.keyboard.press("Shift+Tab");
-    await expect(diffSwitch).toBeFocused();
+    await expect(refresh).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(nested).toBeFocused();
     await page.keyboard.press("ArrowLeft");
@@ -367,6 +369,38 @@ fileProjectTest(
     await page.keyboard.press("Home");
     await expect(tree.getByRole("treeitem").first()).toBeFocused();
     await expect(tree.locator('[role="treeitem"][tabindex="0"]')).toHaveCount(1);
+  },
+);
+
+fileProjectTest(
+  "change group buttons stage and unstage all files, including collapsed directories",
+  async ({ page, fileProject, standaloneHost }) => {
+    const docs = resolve(standaloneHost.root, "workspace", "docs");
+    await mkdir(docs);
+    execFileSync("git", ["-C", docs, "config", "--local", "status.showUntrackedFiles", "all"]);
+    await writeFile(resolve(docs, "notes.md"), "notes");
+    await openProjectDiff(page, fileProject.id);
+    await changedFile(page, "Unstaged", "docs").click();
+    await expect(changedFile(page, "Unstaged", "notes.md")).toBeHidden();
+
+    const stage = page.getByRole("button", { name: "Stage all changes", exact: true });
+    const unstage = page.getByRole("button", { name: "Unstage all changes", exact: true });
+    const group = page.getByRole("button", { name: "Unstaged 4 files" });
+    await expect(group).toHaveCSS("height", "32px");
+    await expect(group.locator(".agw-file-count")).toHaveCSS("font-size", "12px");
+    await group.hover();
+    await expect(stage).toHaveCSS("opacity", "1");
+    await stage.click();
+    await expect(stage).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Staged 4 files" })).toBeVisible();
+    await expect(changedFile(page, "Staged", "notes.md")).toBeVisible();
+
+    await page.getByRole("button", { name: "Staged 4 files" }).click();
+    await expect(unstage).toHaveCSS("opacity", "1");
+    await unstage.click();
+    await expect(unstage).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Unstaged 4 files" })).toBeVisible();
+    await expect(changedFile(page, "Unstaged", "notes.md")).toBeVisible();
   },
 );
 

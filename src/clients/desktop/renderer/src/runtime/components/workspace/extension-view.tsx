@@ -63,10 +63,7 @@ function ErrorPanel({
   onAction(): void;
 }) {
   return (
-    <div
-      role="alert"
-      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
-    >
+    <div role="alert" className="agw-view-state agw-extension-error">
       <AlertTriangle className="size-6 text-destructive" aria-hidden="true" />
       <div className="space-y-1">
         <p className="text-sm font-medium">
@@ -175,7 +172,10 @@ export function ExtensionView({
     .find((item) => item.frameId === frameId);
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col" data-extension-view={view.id}>
+    <div
+      className="agw-extension-view flex h-full min-h-0 w-full flex-col"
+      data-extension-view={view.id}
+    >
       {failed && view.failure && view.extensionId ? (
         <ExtensionErrorView
           view={view}
@@ -245,10 +245,7 @@ export function ExtensionTabView({
       (extension) => extension.id === extensionId && extension.status === "activating",
     );
   return (
-    <div
-      role={starting ? "status" : "alert"}
-      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm"
-    >
+    <div role={starting ? "status" : "alert"} className="agw-view-state agw-extension-status">
       {starting ? (
         "Loading view…"
       ) : (

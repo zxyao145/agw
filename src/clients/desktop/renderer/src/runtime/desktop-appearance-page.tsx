@@ -12,11 +12,11 @@ export function DesktopAppearancePage() {
   const returnTo = useSearchParams().get("returnTo");
 
   return (
-    <div className="w-full max-w-4xl space-y-5 py-6">
-      <div className="flex flex-col">
-        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">Appearance</p>
-        <h1 className="mt-1 text-2xl font-semibold">Theme and font sizes</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+    <div className="agw-settings-page agw-appearance-page">
+      <div className="agw-settings-header">
+        <p className="agw-section-label">Appearance</p>
+        <h1 className="agw-page-title">Theme and font sizes</h1>
+        <p className="agw-page-description">
           Choose the mode, theme and text sizes used across Desktop, Chat and documents.
         </p>
       </div>
@@ -31,8 +31,8 @@ export function DesktopAppearancePage() {
           save={saveAppearance}
         />
       ) : (
-        <Card>
-          <CardContent className="py-6 text-sm text-muted-foreground">
+        <Card className="gap-0 py-0 shadow-none">
+          <CardContent className="p-4 text-sm text-muted-foreground">
             Loading Desktop settings…
           </CardContent>
         </Card>

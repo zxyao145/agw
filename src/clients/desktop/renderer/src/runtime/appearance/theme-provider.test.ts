@@ -461,27 +461,96 @@ test("without settings setMode only changes next-themes", async () => {
   assert.deepEqual(calls, []);
 });
 
-/** manifest 保留的旧版 CSS 主题贡献。A legacy CSS theme contribution retained in the manifest. */
-function legacyCssThemeExtension(): InstalledExtension {
+function cssThemeExtension(css: string): InstalledExtension {
   const extension = themeExtension();
   return {
     ...extension,
     manifest: {
       ...extension.manifest!,
-      contributes: { themes: [{ id: "paper", title: "Paper", path: "themes/paper.css" }] },
+      contributes: {
+        themes: [
+          { id: "paper", title: "Paper", path: "themes/paper.css" },
+          { id: "soft", title: "Soft", path: "themes/soft.json" },
+        ],
+      },
     },
-    themes: [],
+    themes: [{ format: "css", id: "paper", title: "Paper", css }, SOFT],
   };
 }
 
-test("an active persisted CSS theme switches to Default with JSON migration guidance", async () => {
-  const host = await startedHost(() => [legacyCssThemeExtension()]);
+test("a persisted CSS theme styles the document, follows mode and cleans up across JSON and Default", async () => {
+  const css = ":root { --background: #fffdf8; } :root.dark { --background: #24211d; }";
+  const host = await startedHost(() => [cssThemeExtension(css)]);
+  const { calls, save } = recordingSave();
+  const paper = appearance({ theme: "soft-theme:paper" });
+  const view = renderTheme({ appearance: paper, host }, save);
+  const style = () => document.head.querySelector("style[data-agw-theme]");
+  await environment.waitFor(() =>
+    assert.equal(current?.publishedTheme?.theme.tokens["--background"], "#fffdf8"),
+  );
+  const sheet = style();
+  assert.equal(sheet?.textContent, css);
+  assert.deepEqual(current?.appliedTheme, { id: paper.theme, title: "Paper" });
+  assert.deepEqual(calls, []);
+  view.rerender({ appearance: { ...paper, mode: "dark" } });
+  await environment.waitFor(() =>
+    assert.equal(current?.publishedTheme?.theme.tokens["--background"], "#24211d"),
+  );
+  assert.equal(style(), sheet);
+  view.rerender({ appearance: appearance({ theme: "soft-theme:soft" }) });
+  await environment.waitFor(() => assert.equal(variable("--background"), "#ffffff"));
+  assert.equal(style(), null);
+  view.rerender({ appearance: paper });
+  assert.deepEqual(writtenVariables(), []);
+  assert.equal(style()?.textContent, css);
+  view.rerender({ appearance: appearance() });
+  assert.equal(style(), null);
+  view.rerender({ appearance: paper });
+  view.unmount();
+  assert.equal(style(), null);
+});
+
+test("rescan replaces the selected CSS and disabling the extension restores Default", async () => {
+  let extension = cssThemeExtension(":root { --primary: green; }");
+  const host = await startedHost(() => [extension]);
   const { calls, save } = recordingSave();
   renderTheme({ appearance: appearance({ theme: "soft-theme:paper" }), host }, save);
-  await environment.waitFor(() => assert.deepEqual(calls, [appearance({ theme: "default" })]));
-  assert.ok(notices().includes('Migrate the CSS theme "Paper" to JSON. Using Default.'));
+  await environment.waitFor(() =>
+    assert.equal(current?.publishedTheme?.theme.tokens["--primary"], "green"),
+  );
+  extension = cssThemeExtension(":root { --primary: teal; }");
+  await environment.act(() => host.rescan());
+  await environment.waitFor(() =>
+    assert.equal(current?.publishedTheme?.theme.tokens["--primary"], "teal"),
+  );
+  assert.equal(document.head.querySelectorAll("style[data-agw-theme]").length, 1);
+  extension = { ...extension, enabled: false };
+  await environment.act(() => host.rescan());
+  await environment.waitFor(() => assert.deepEqual(calls, [appearance()]));
+  assert.equal(document.head.querySelector("style[data-agw-theme]"), null);
+});
+
+test("safe mode restores Default without attaching a persisted CSS theme", async () => {
+  const main = helper.createMainProcess(environment.window, {
+    installed: cssThemeExtension("body { display: none; }"),
+    storageDirectory: "/data/soft-theme",
+    workspaceTabsDirectory: scratch.path,
+  });
+  after(main.dispose);
+  const state = await main.bridge.getRuntimeState();
+  state.extensionSafeMode = { reason: "manual", extensionIds: [] };
+  const host = new hosts.ExtensionHost({
+    bridge: main.bridge,
+    app: { version: "0.5.0", platform: "darwin", architecture: "arm64" },
+    notify: () => undefined,
+  });
+  const { calls, save } = recordingSave();
+  renderTheme({ appearance: appearance({ theme: "soft-theme:paper" }), host }, save);
+  await environment.act(() => helper.startExtensionHost(host, environment.window));
+  await environment.waitFor(() => assert.deepEqual(calls, [appearance()]));
+  assert.equal(document.head.querySelector("style[data-agw-theme]"), null);
+  assert.equal(current?.isCssTheme, false);
   assert.deepEqual(current?.appliedTheme, { id: "default", title: "Default" });
-  assert.deepEqual(writtenVariables(), []);
 });
 
 test("the next-frame read publishes computed variables again after class changes and font loads", async () => {

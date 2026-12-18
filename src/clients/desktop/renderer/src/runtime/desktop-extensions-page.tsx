@@ -352,19 +352,24 @@ function ExtensionCard({
   const themes = themeTitles(manifest);
   const categories = extensionCategories(extension);
   return (
-    <section className="rounded-xl border bg-card p-4" data-extension-id={extension.id}>
-      <div className="flex items-start gap-3">
-        <div className="grid size-9 shrink-0 place-items-center rounded-lg border">
+    <section
+      className="agw-extension-card min-w-0 rounded-xl border bg-card p-4 text-card-foreground"
+      data-extension-id={extension.id}
+    >
+      <div className="agw-extension-header flex items-start gap-2">
+        <div className="agw-extension-icon grid size-9 shrink-0 place-items-center rounded-lg border">
           <WorkspaceIconView icon={extensionIcon(installed)} className="size-5" />
         </div>
         <div className="min-w-0 flex-1">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-medium">
+              <h2 className="agw-extension-title text-sm font-semibold wrap-anywhere">
                 {extensionDisplayName(manifest) ?? extension.extensionId}
               </h2>
               {manifest ? (
-                <span className="text-xs text-muted-foreground">{manifest.version}</span>
+                <span className="agw-extension-version text-xs text-muted-foreground tabular-nums">
+                  {manifest.version}
+                </span>
               ) : null}
               <Badge
                 variant={extension.status === "failed" || !canEnable ? "destructive" : "secondary"}
@@ -387,7 +392,7 @@ function ExtensionCard({
           </div>
 
           {categories.length > 0 ? (
-            <div className="mt-1 flex flex-wrap gap-1.5">
+            <div className="agw-extension-categories mt-1 flex flex-wrap gap-1.5">
               {categories.map((category) => (
                 <Badge key={category} variant="outline">
                   {EXTENSION_CATEGORIES[category].label}
@@ -396,19 +401,26 @@ function ExtensionCard({
             </div>
           ) : null}
 
-          {manifest?.description ? <p className="mt-2 text-sm">{manifest.description}</p> : null}
+          {manifest?.description ? (
+            <p className="agw-extension-description mt-2 text-sm wrap-anywhere">
+              {manifest.description}
+            </p>
+          ) : null}
           {themes.length > 0 ? (
-            <p className="mt-2 text-sm" data-testid="extension-themes">
+            <p
+              className="agw-extension-themes mt-2 text-sm wrap-anywhere"
+              data-testid="extension-themes"
+            >
               Themes: {themes.join(", ")}
             </p>
           ) : null}
           {extension.error ? (
-            <p className="mt-2 text-sm text-destructive">
+            <p className="agw-extension-error-message mt-2 text-sm wrap-anywhere text-destructive">
               {extension.error.code}: {extension.error.message}
             </p>
           ) : null}
           {installed.errors.length > 0 ? (
-            <ul className="mt-2 space-y-0.5 text-sm text-destructive">
+            <ul className="agw-extension-errors mt-2 space-y-0.5 text-sm wrap-anywhere text-destructive">
               {installed.errors.map((error, index) => (
                 <li key={index}>
                   {error.code}
@@ -428,7 +440,7 @@ function ExtensionCard({
           }}
         />
       </div>
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
+      <div className="agw-extension-actions mt-3 flex flex-wrap justify-end gap-2">
         <TooltipIconButton
           label="Reload"
           disabled={!canEnable || installed.serverAvailable === false}
@@ -461,7 +473,7 @@ function ExtensionCard({
         ) : null}
       </div>
       {manifest ? (
-        <Collapsible className="mt-3">
+        <Collapsible className="agw-extension-details mt-3">
           <CollapsibleTrigger className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
             <ChevronDown className="size-3.5" /> Details
           </CollapsibleTrigger>
@@ -553,10 +565,10 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
     });
 
   return (
-    <div className="@container w-full space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Extensions</h1>
-        <div className="flex flex-wrap gap-2">
+    <div className="agw-extensions-page @container w-full space-y-4">
+      <header className="agw-extensions-header flex flex-wrap items-center justify-between gap-2">
+        <h1 className="agw-page-title">Extensions</h1>
+        <div className="agw-extensions-toolbar agw-toolbar flex-wrap">
           {/* 未知类型时值为空字符串，显示 placeholder。An unknown type uses the empty value and shows the placeholder. */}
           <Select
             value={extensions ? (categoryName ?? ALL_CATEGORIES) : ""}
@@ -604,20 +616,13 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
       </header>
 
       {snapshot.serverSyncError ? (
-        <p
-          role="alert"
-          className="rounded-md border border-destructive/30 p-3 text-sm text-destructive"
-        >
+        <p role="alert" className="agw-extension-notice">
           Server extensions could not synchronize: {snapshot.serverSyncError}
         </p>
       ) : null}
 
       {snapshot.safeMode ? (
-        <div
-          role="status"
-          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
-          data-testid="safe-mode"
-        >
+        <div role="status" className="agw-extension-notice" data-testid="safe-mode">
           <p className="font-medium">Extensions are paused (safe mode).</p>
           <p className="mt-1 text-muted-foreground">
             {snapshot.safeMode.reason === "manual"
@@ -634,25 +639,22 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
       ) : null}
 
       {snapshot.recoveryNotices.map((notice) => (
-        <p
-          key={`${notice.extensionId}:${notice.operation}`}
-          className="rounded-xl border p-3 text-sm"
-        >
+        <p key={`${notice.extensionId}:${notice.operation}`} className="agw-extension-notice">
           {recoveryMessage(notice)}
         </p>
       ))}
 
       {extensions === null ? (
-        <p className="text-sm text-muted-foreground">Unknown extension type: {categoryName}</p>
+        <p className="agw-page-description">Unknown extension type: {categoryName}</p>
       ) : extensions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="agw-page-description">
           {categoryName === null
             ? "No extensions are installed."
             : `No ${EXTENSION_CATEGORIES[categoryName].label.toLowerCase()} extensions are installed.`}
         </p>
       ) : (
         <div
-          className="grid grid-cols-2 gap-4 @min-[75rem]:grid-cols-3"
+          className="agw-extension-gallery grid grid-cols-1 gap-4 @min-[42rem]:grid-cols-2 @min-[75rem]:grid-cols-3"
           data-testid="extension-gallery"
         >
           {extensions.map((extension) => (
@@ -699,9 +701,7 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
 export function DesktopExtensionsPage() {
   const runtime = useExtensionRuntime();
   if (!runtime || typeof window === "undefined" || !window.agwDesktop) {
-    return (
-      <p className="p-6 text-sm text-muted-foreground">Extensions are available in Agw Desktop.</p>
-    );
+    return <p className="agw-page-description">Extensions are available in Agw Desktop.</p>;
   }
   return <ExtensionsPageContent host={runtime.host} />;
 }

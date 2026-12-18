@@ -12,7 +12,7 @@ import {
   scanExtensionDirectory,
   toInstalledExtension,
 } from "./extension-catalog";
-import { MAX_THEME_JSON_FILE_BYTES } from "./extension-theme-file";
+import { MAX_THEME_FILE_BYTES } from "./extension-theme-file";
 import { TEST_ICON_SVG, testManifest, writeTestExtension } from "./extension-fixture.test-helper";
 
 const APP_VERSION = "0.5.0";
@@ -375,17 +375,61 @@ const CSS_THEME_MANIFEST = {
   contributes: { themes: [{ id: "paper", title: "Paper", path: "themes/paper.css" }] },
 };
 
-test("legacy CSS theme contributions stay visible in the manifest and are not loaded as themes", async () => {
+test("CSS themes preserve custom variables, mode selectors, component rules and media queries", async () => {
   const scratch = await createScratchDirectory("catalog");
+  const css = [
+    ":root { --paper-gap: 8px; --background: #fafafa; }",
+    ":root.dark { --background: #202020; }",
+    ".agw-ribbon { display: grid; gap: var(--paper-gap, 4px); }",
+    "@media (min-width: 800px) { .agw-settings-nav-item:hover { font-weight: 600; } }",
+  ].join("\n");
   try {
     await writeTestExtension(join(scratch.path, EXTENSION_ID), CSS_THEME_MANIFEST, {
-      "themes/paper.css": ".hero { background: url(https://example.com/hero.png); }",
+      "themes/paper.css": css,
     });
     const [entry] = await scanExtensionDirectory(scratch.path, APP_VERSION, "user");
     assert.deepEqual(entry.errors, []);
     assert.equal(entry.validation, "valid");
+    assert.deepEqual(entry.themes, [{ format: "css", id: "paper", title: "Paper", css }]);
+    assert.deepEqual(toInstalledExtension(entry, undefined).themes, entry.themes);
+  } finally {
+    await scratch.dispose();
+  }
+});
+
+test("CSS themes reject broken styles and resource loads, including escapes and custom properties", async () => {
+  const scratch = await createScratchDirectory("catalog");
+  const styles = [
+    "/* empty */",
+    ".agw-ribbon { color: red;",
+    ".agw-ribbon { invalid }",
+    '@import "https://example.com/theme.css"; :root { --radius: 0; }',
+    '@im\\70ort "file:///theme.css"; :root { --radius: 0; }',
+    ".hero { background: url(https://example.com/hero.png); }",
+    ':root { --image: u\\72l("file:///image.png"); }',
+    ':root { --image: var(--fallback, URL("image.png")); }',
+    '.icon { background: -webkit-image-set("icon.png" 1x); }',
+    '.icon { background: image-set("https://example.com/icon.png" 1x); }',
+    '@font-face { font-family: Test; src: url("test.woff2"); }',
+  ];
+  const themes = styles.map((_, index) => ({
+    id: `style-${index}`,
+    title: `Style ${index}`,
+    path: `themes/style-${index}.css`,
+  }));
+  try {
+    await writeTestExtension(
+      join(scratch.path, EXTENSION_ID),
+      { ...THEME_MANIFEST, contributes: { themes } },
+      Object.fromEntries(themes.map(({ path }, index) => [path, styles[index]])),
+    );
+    const [entry] = await scanExtensionDirectory(scratch.path, APP_VERSION, "user");
+    assert.equal(entry.validation, "invalid");
     assert.deepEqual(entry.themes, []);
-    assert.deepEqual(entry.manifest?.contributes?.themes, CSS_THEME_MANIFEST.contributes.themes);
+    assert.deepEqual(
+      entry.errors.map(({ code, path }) => [code, path]),
+      themes.map((_, index) => ["THEME_PARSE_FAILED", `contributes.themes[${index}].path`]),
+    );
   } finally {
     await scratch.dispose();
   }
@@ -394,7 +438,7 @@ test("legacy CSS theme contributions stay visible in the manifest and are not lo
 test("a JSON theme file larger than 64 KiB is rejected with its contribution path", async () => {
   const scratch = await createScratchDirectory("catalog");
   try {
-    const largeTheme = `${JSON.stringify({ light: { "--background": "#ffffff" } })}${" ".repeat(MAX_THEME_JSON_FILE_BYTES)}`;
+    const largeTheme = `${JSON.stringify({ light: { "--background": "#ffffff" } })}${" ".repeat(MAX_THEME_FILE_BYTES)}`;
     await writeTestExtension(join(scratch.path, EXTENSION_ID), THEME_MANIFEST, {
       "themes/night.json": largeTheme,
       "themes/day.json": JSON.stringify({ light: { "--background": "#ffffff" } }),
@@ -421,7 +465,7 @@ test("the catalog rejects a package whose JSON themes exceed the combined byte l
       path: `theme-${index}.json`,
     }));
     const theme = JSON.stringify({ light: { "--background": "#ffffff" } }).padEnd(
-      MAX_THEME_JSON_FILE_BYTES,
+      MAX_THEME_FILE_BYTES,
       " ",
     );
     await writeTestExtension(

@@ -178,8 +178,8 @@ function PresentedMessageView({
       <div className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
         <div
           className={cn(
-            "min-w-0 max-w-full",
-            isUser ? "agw-msg-user" : "msg-pos-left w-full",
+            "agw-message min-w-0 max-w-full",
+            isUser ? "agw-msg-user" : "agw-msg-response msg-pos-left w-full",
             isResult ? "agw-msg-result" : "",
             message.width === "full" ? "w-full" : "",
           )}

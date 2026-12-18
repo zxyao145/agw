@@ -139,23 +139,23 @@ export function DesktopProjectPicker({
       <PopoverContent
         align="start"
         sideOffset={8}
-        className="w-88 rounded-2xl border-border/70 bg-popover/98 p-0 shadow-2xl shadow-black/12 backdrop-blur-xl"
+        className="agw-project-picker w-88 rounded-lg p-0 shadow-md"
         onEscapeKeyDown={(event) => {
           if (!createMode) return;
           event.preventDefault();
           handleCancelCreate();
         }}
       >
-        <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
+        <div className="agw-picker-header">
           <div>
-            <div className="text-sm font-semibold tracking-tight">Open project</div>
-            <div className="mt-0.5 text-xs text-muted-foreground">
-              Add a workspace to the title bar
-            </div>
+            <div className="agw-picker-heading">Open project</div>
+            <div className="agw-picker-description">Add a workspace to the title bar</div>
           </div>
           <div className="flex items-center gap-1.5">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label="Create project"
               title="Create project"
               aria-expanded={createMode}
@@ -165,24 +165,22 @@ export function DesktopProjectPicker({
                 setCreateMode(true);
               }}
               className={cn(
-                "grid size-7 place-items-center rounded-lg text-muted-foreground outline-none transition-colors",
-                "hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40",
-                "disabled:pointer-events-none disabled:opacity-50",
-                createMode && "bg-primary/10 text-primary",
+                "agw-project-create text-muted-foreground",
+                createMode && "bg-accent text-accent-foreground",
               )}
             >
               <Plus className="size-3.5" />
-            </button>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-11 font-medium text-muted-foreground">
+            </Button>
+            <span className="agw-project-count rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
               {projects.length}
             </span>
           </div>
         </div>
 
-        <div className="p-2.5">
+        <div className="p-2">
           {createMode ? (
             <form
-              className="rounded-xl border border-border/70 bg-muted/20 p-3"
+              className="agw-project-form"
               aria-label="Create project"
               onSubmit={handleCreate}
               onKeyDown={handleCreateKeyDown}
@@ -266,12 +264,12 @@ export function DesktopProjectPicker({
                   }}
                   placeholder="Search projects…"
                   aria-label="Search projects"
-                  className="h-9 rounded-xl border-border/70 bg-muted/35 pl-9 text-sm shadow-none focus-visible:bg-background"
+                  className="agw-project-search h-8 pl-9 text-sm shadow-none"
                 />
               </div>
 
               <div
-                className="mt-2 max-h-80 overflow-y-auto agw-scrollbar"
+                className="agw-picker-list mt-2 max-h-80 overflow-y-auto agw-scrollbar"
                 role="listbox"
                 aria-label="Projects"
               >
@@ -292,36 +290,28 @@ export function DesktopProjectPicker({
                   filteredProjects.map((project) => {
                     const active = project.id === activeProjectId;
                     return (
-                      <button
+                      <Button
                         key={project.id}
+                        variant="ghost"
                         type="button"
                         role="option"
-                        aria-selected={project.id === activeProjectId}
-                        className={cn(
-                          "group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left outline-none transition-colors",
-                          "hover:bg-muted/70 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/40",
-                          active && "bg-primary/8 text-foreground",
-                        )}
+                        aria-selected={active}
+                        className="agw-picker-option h-auto w-full px-2 text-left focus-visible:ring-inset"
                         onClick={() => handleSelect(project.id)}
                       >
-                        <span
-                          className={cn(
-                            "grid size-8 shrink-0 place-items-center rounded-[10px] border bg-background text-muted-foreground",
-                            active && "border-primary/25 bg-primary/10 text-primary",
-                          )}
-                        >
+                        <span className="agw-picker-icon">
                           <FolderKanban className="size-4" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">{project.name}</span>
-                          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                          <span className="agw-picker-title">{project.name}</span>
+                          <span className="agw-picker-description">
                             {project.workspace?.trim() || project.id}
                           </span>
                         </span>
-                        <span className="grid size-5 shrink-0 place-items-center text-primary">
+                        <span className="agw-picker-check">
                           {active ? <Check className="size-4" /> : null}
                         </span>
-                      </button>
+                      </Button>
                     );
                   })
                 )}

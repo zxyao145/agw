@@ -207,13 +207,13 @@ function EditorHeader({
   const isSaving = useAgentflowEditorStore((state) => state.isSaving);
   return (
     <DialogHeader className="shrink-0 border-b px-4 py-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="agw-agentflow-toolbar flex flex-wrap items-center gap-2">
         <DialogTitle className="sr-only">
           {editing ? "Edit Agentflow" : "Create Agentflow"}
         </DialogTitle>
         <EditorName disabled={isSaving} />
         <RevisionLabels />
-        <div className="ml-auto flex flex-wrap items-center gap-1">
+        <div className="agw-agentflow-actions agw-toolbar ml-auto flex-wrap">
           <ProblemsButton />
           <HistoryButtons disabled={isSaving} />
           <EditorMenu actions={builderActions} />

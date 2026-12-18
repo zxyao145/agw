@@ -26,9 +26,8 @@ export function WorkspaceActionMenu({
         <span
           aria-hidden="true"
           aria-label="Actions"
+          className="agw-workspace-menu-anchor pointer-events-none fixed"
           style={{
-            position: "fixed",
-            pointerEvents: "none",
             left: anchor.x,
             top: anchor.y,
             width: point ? 0 : anchor.width,
@@ -43,7 +42,7 @@ export function WorkspaceActionMenu({
         side={point ? "right" : "bottom"}
         align={point ? "start" : "end"}
         data-workspace-action-menu=""
-        className="w-max min-w-[min(8rem,var(--radix-dropdown-menu-content-available-width))] max-w-(--radix-dropdown-menu-content-available-width)"
+        className="agw-workspace-menu w-max min-w-[min(8rem,var(--radix-dropdown-menu-content-available-width))] max-w-(--radix-dropdown-menu-content-available-width)"
         onCloseAutoFocus={(event) => event.preventDefault()}
         onEscapeKeyDown={(event) => {
           event.preventDefault();

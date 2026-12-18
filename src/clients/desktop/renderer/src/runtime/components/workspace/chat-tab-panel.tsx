@@ -51,10 +51,7 @@ export function DesktopChatPane({
 
   if (loadError !== null) {
     return (
-      <div
-        role="alert"
-        className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm"
-      >
+      <div role="alert" className="agw-view-state agw-chat-error">
         <p>Failed to load the conversation: {loadError}</p>
         <div className="flex gap-2">
           <Button type="button" variant="outline" size="sm" onClick={retry}>
@@ -113,7 +110,7 @@ export function ChatTabPanel({
       }}
       onSelectionChange={onSelectionChange}
     >
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="agw-chat-tab relative flex min-h-0 flex-1 flex-col">
         {fileLinks.error !== null ? (
           <p role="alert" className="border-b px-4 py-2 text-sm text-destructive">
             {fileLinks.error}

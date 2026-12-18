@@ -29,21 +29,19 @@ export function DesktopExtensionSettingsPage() {
   const entry = manifest?.contributes?.settings?.entry ?? null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 p-6">
-      <div className="flex items-center gap-2">
+    <div className="agw-extension-settings flex h-full min-h-0 flex-col gap-4">
+      <div className="agw-extension-settings-header flex items-center gap-2">
         <Button variant="ghost" size="sm" asChild>
           <Link href={buildSettingsHref("/extensions/", getDesktopChatReturnHref(returnTo))}>
             <ArrowLeft /> Extensions
           </Link>
         </Button>
-        <h1 className="text-lg font-semibold">
-          {extensionDisplayName(manifest) ?? extensionId} settings
-        </h1>
+        <h1 className="agw-page-title">{extensionDisplayName(manifest) ?? extensionId} settings</h1>
       </div>
       {!runtime || !snapshot || !extension || !manifest || !entry ? (
-        <p className="text-sm text-muted-foreground">This extension has no settings page.</p>
+        <p className="agw-page-description">This extension has no settings page.</p>
       ) : extension.status !== "active" ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="agw-page-description">
           Enable {extensionDisplayName(manifest)} to change its settings.
         </p>
       ) : (

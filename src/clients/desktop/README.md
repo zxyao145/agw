@@ -55,9 +55,64 @@ Text files go through `fs.readTextDocument` (detects the encoding, BOM and line 
 
 `execution.createSession` (permission `execution`) opens a session whose `SettingCommand` carries the extension's `id`, written by the host. The Server records who created each conversation (`extensionId`: `host` or an extension `id`) and lets an extension write only conversations it created, open conversations (host-created, never cleared and without an accepted turn; the first extension that writes one becomes its creator) and new ones; the host can continue any conversation, including an extension's. `createSession` accepts only lowercase UUIDs as `projectId` and `conversationId`, because they go into request paths; other values fail with `ERR_INVALID_ARGUMENT` before any request. For an existing conversation `createSession` first reads its details with the extension's origin and returns `readOnly`: true when the conversation is saved, not open and created by another party. On a read-only session `send`, `interrupt`, `respond` and `setPermissionMode` fail with `ERR_CONVERSATION_READ_ONLY`, also when the state changed after creation. A session's `onMessage` also receives the conversation's live messages this Desktop gets from other parties (the host's chat and execution drawers, and other extensions' sessions); turns running on other devices and history messages are not forwarded. Conversations from before this rule have the creator `host`: those without an accepted turn are open, the others are read-only for every extension.
 
-A `contributes.themes` entry (`{ id, title, path }`) points to a package JSON theme file. A JSON theme `{ common?, light?, dark? }` maps theme variables to values; `light` and `dark` override `common`, and at least one of them is not empty. Only the variables listed in `src/shared/theme-tokens.ts` are allowed, and each value must be a valid CSS color, length (`--radius`) or `font-family` (`--agw-font-sans`, `--agw-font-mono`). **Settings → Appearance** chooses the mode (System, Light, Dark) and the theme (Default or the themes of enabled, valid extensions), both saved in `settings.json` (`appearance.theme`, `appearance.mode`). The host writes a JSON theme's variables on `<html>` and pushes the public variables in `theme.tokens`; an extension page that calls `theme.apply()` receives those variables inline. Legacy `.css` theme contributions remain visible on the Extensions page with a “migrate to JSON” notice and are not loaded as Desktop themes. If a persisted selection refers to one, Desktop changes it to Default and shows the migration notice. The Extension Host utility process validates JSON theme files after the manifest. A failure marks the extension invalid and reports an `ExtensionValidationError` at `contributes.themes[n].path` (or the JSON field) with the package file, line and column. Installation, directory scans and `scripts/build-bundled-extensions.mjs` use the same theme loading, so an invalid bundled theme fails the build.
+### Desktop themes
 
-Extension manifests and individual JSON theme files are limited to 64 KiB each.
+In `manifest.json`, point each `contributes.themes` entry at a JSON or CSS file in the package. Enable the extension under **Settings → Extensions**, then select its theme and mode (System, Light or Dark) under **Settings → Appearance**. Desktop saves `appearance.theme` and `appearance.mode` in `settings.json`.
+
+```json
+{
+  "manifestVersion": 1,
+  "id": "019ea2b4-3490-749a-a1a9-e49b8ae78b6d",
+  "name": "Paper Theme",
+  "version": "1.0.0",
+  "contributes": {
+    "themes": [{ "id": "paper", "title": "Paper", "path": "themes/paper.css" }]
+  }
+}
+```
+
+**CSS themes** can define custom properties and style Desktop elements, states and layouts. Desktop appends the selected stylesheet after its own styles. Use `:root` for shared values and `:root.dark` for the dark variant. The user's font size settings are inline custom properties on `<html>`. Use relative sizes to follow them.
+
+```css
+:root {
+  --sidebar: #f6f5f1;
+  --sidebar-foreground: #272622;
+  --radius: 0.5rem;
+  --paper-gap: 0.5rem;
+}
+
+:root.dark {
+  --sidebar: #22211f;
+  --sidebar-foreground: #f4f3ed;
+}
+
+.agw-conversation-tools {
+  gap: var(--paper-gap);
+}
+
+.agw-chat-input:focus-within {
+  outline: 2px solid var(--ring);
+}
+```
+
+Use the following classes to target specific parts of Desktop. Shared controls expose `data-slot` attributes such as `[data-slot="button"]` and `[data-slot="dialog-content"]`.
+
+| Area | Selectors |
+| --- | --- |
+| Title bar and pickers | `.agw-titlebar`, `.agw-project-tab.is-active`, `.agw-server-pill`, `.agw-picker-option[aria-selected="true"]` |
+| Workspace | `.agw-ribbon-item.is-active`, `.agw-workspace-icon`, `.agw-left-sidebar`, `.agw-main-workspace`, `.agw-workspace-tab`, `.agw-tab-panel[data-tab-kind="chat"]` |
+| Conversations | `.agw-conversation-header`, `.agw-conversation-date`, `.agw-conversation-row.is-selected`, `.agw-conversation-title`, `.agw-conversation-actions` |
+| Chat | `.agw-chat-column`, `.agw-msg-user`, `.agw-msg-response`, `.agw-msg-body`, `.agw-chat-composer`, `.agw-chat-textarea`, `.agw-chat-input-toolbar` |
+| Sidebars and toolbars | `.agw-sidebar-header`, `.agw-sidebar-title`, `.agw-toolbar`, `.agw-picker-heading` |
+| Files | `.agw-file-explorer`, `.agw-file-row.is-selected`, `.agw-file-name`, `.agw-file-group`, `.agw-file-count`, `.agw-file-scope-action`, `.agw-file-header`, `.agw-file-view[aria-selected="true"]`, `.agw-file-source` |
+| Events | `.agw-events-page`, `.agw-event-panel`, `.agw-event-list`, `.agw-event-row`, `.agw-event-details` |
+| Settings | `.agw-settings-nav-item.is-active`, `.agw-settings-main`, `.agw-page-title`, `.agw-settings-field`, `.agw-mode-button[aria-pressed="true"]`, `.agw-extension-card` |
+
+Keep each CSS theme self-contained. Imports and resource references such as `url()` and `image-set()` are rejected. Only choose themes you trust, since they can hide or move controls. **Reload without extensions** in the tray starts Desktop in safe mode and clears a selected CSS theme. Permission approvals and confirmations run in an independent window with fixed styles.
+
+**JSON themes** use `{ common?, light?, dark? }`. The active mode overrides `common`. Set at least one variable from [theme-tokens.ts](src/shared/theme-tokens.ts) using its declared type. Desktop applies those values to `<html>`. For both formats, extension pages receive the computed public variables in `theme.tokens` and can call `theme.apply()` to keep them in sync. The stylesheet stays in the Desktop document.
+
+The manifest and each theme file have a 64 KiB limit. The combined theme limit is 256 KiB per extension. Installation, directory scans and the bundled extension build share validation. Errors identify the contribution path or JSON field. Switching themes, disabling an extension or removing it clears its styles.
 
 ### Bundled extensions
 
@@ -82,9 +137,10 @@ The **Git** extension manages a Project's Git checkouts and feature worktrees. I
 pnpm --filter @agw/desktop test                     # unit tests, including main, SDK and renderer extension code
 pnpm --filter @agw/desktop test:extension-network   # Electron: egress proxy, CSP and WebRTC rules
 pnpm --filter @agw/desktop test:extensions          # Electron + SQLite Standalone Host: full extension flow
+pnpm --filter @agw/desktop test:extensions -- --scenario themes  # UI scaling, JSON and CSS themes, safe mode
 ```
 
-On macOS, the full suite uses the Swift compiler and Accessibility access to send native mouse events to the floating Chat button.
+On macOS, run the full suite from a Terminal in the unlocked UTM guest. Keep the guest desktop visible and unlocked until the suite finishes. When the guest is locked, Electron can report a visible window while the extension document is hidden, and the first `capturePage()` call can fail with `UnknownVizError`. The suite uses the Swift compiler and Accessibility access to send native mouse events to the floating Chat button.
 
 `test:extensions` builds the renderer, main bundle, SDK, the bundled extensions and the fixtures under `test-fixtures/`, starts a Standalone Host and local test services, and keeps all files under `.scratch/extension-tests/`. Electron runs three phases on the same user data: **first** (the full flow), **restart** (state that must survive a restart, such as an uninstalled bundled extension) and **performance**, which measures Mixed and Code in Electron and asserts the targets: Mixed opens 158 KB documents within 1500 ms and 631 KB ones within 4000 ms, a keystroke in the 631 KB documents updates the DOM within 50 ms, saving them (from `Cmd/Ctrl+S` to "Saved") takes at most 1000 ms, and Code opens a 10 MB text file within 3000 ms. The measurements are written to `.scratch/extension-tests/performance.json`. Bundled extension packages provide `typecheck` and `lint` scripts; file viewers also have package-local `test` scripts. Git is covered by the Files service tests and the full Desktop extension flow.
 

@@ -24,7 +24,7 @@ export function DesktopConnectionGate({ children }: { children: React.ReactNode 
 
   if (desktop.status === "loading") {
     return (
-      <div className="grid min-h-screen place-items-center bg-background text-foreground">
+      <div className="agw-connection-loading grid min-h-screen place-items-center bg-background text-foreground">
         <div role="status" className="flex items-center gap-3 text-sm text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-5 animate-spin" />
           <span>Connecting to Agw Server…</span>
@@ -43,19 +43,17 @@ export function DesktopConnectionGate({ children }: { children: React.ReactNode 
       : desktop.error || "Agw Server is unavailable.";
 
   return (
-    <div className="grid min-h-screen place-items-center bg-background p-6 text-foreground">
-      <div className="w-full max-w-md rounded-2xl border bg-card p-6 shadow-sm">
+    <div className="agw-connection-error grid min-h-screen place-items-center bg-background p-4 text-foreground">
+      <div className="agw-connection-panel w-full max-w-md rounded-xl border bg-card p-4 text-card-foreground">
         <AgwLogo
-          className="mb-5"
+          className="mb-4"
           markClassName="size-10"
           labelClassName="text-base font-semibold tracking-tight"
         />
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">
-          Server connection
-        </p>
-        <h1 className="mt-2 text-xl font-semibold">Agw Desktop needs attention</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{message}</p>
-        <div className="mt-5 flex gap-2">
+        <p className="agw-section-label">Server connection</p>
+        <h1 className="agw-page-title mt-1">Agw Desktop needs attention</h1>
+        <p className="agw-page-description mt-1">{message}</p>
+        <div className="agw-connection-actions mt-4 flex flex-wrap gap-2">
           <Button onClick={() => void desktop.refresh()}>Try again</Button>
           <Button asChild variant="outline">
             <Link href="/settings/">Open settings</Link>

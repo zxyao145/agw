@@ -19,7 +19,7 @@ export function WorkspaceIconView({
       <span
         aria-hidden="true"
         className={cn(
-          "inline-block size-4 bg-current mask-contain mask-center mask-no-repeat",
+          "agw-workspace-icon inline-block size-4 bg-current mask-contain mask-center mask-no-repeat",
           className,
         )}
         style={{ maskImage: `url("${icon.src}")` }}
@@ -33,10 +33,10 @@ export function WorkspaceIconView({
         alt=""
         aria-hidden="true"
         draggable={false}
-        className={cn("size-4 object-contain", className)}
+        className={cn("agw-workspace-icon size-4 object-contain", className)}
       />
     );
   }
   const Icon = icons[icon.name as keyof typeof icons] ?? Puzzle;
-  return <Icon aria-hidden="true" className={cn("size-4", className)} />;
+  return <Icon aria-hidden="true" className={cn("agw-workspace-icon size-4", className)} />;
 }

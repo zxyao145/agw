@@ -28,18 +28,12 @@ const MODES: readonly { mode: AppearanceMode; title: string }[] = [
 
 /** 缩略图中的一个窗口：侧栏与两行文字。One window in a thumbnail: a sidebar and two text lines. */
 function ModePreview({ kind }: { kind: "light" | "dark" }) {
-  const bar = kind === "light" ? "bg-zinc-200" : "bg-zinc-800";
   return (
-    <span
-      className={cn(
-        "flex min-w-0 flex-1 gap-1 p-1.5",
-        kind === "light" ? "bg-white" : "bg-zinc-900",
-      )}
-    >
-      <span className={cn("w-3 shrink-0 rounded-sm", bar)} />
+    <span className="agw-mode-preview" data-mode={kind}>
+      <span className="agw-mode-preview-sidebar" />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className={cn("h-1.5 w-full rounded-full", bar)} />
-        <span className={cn("h-1.5 w-2/3 rounded-full", bar)} />
+        <span className="agw-mode-preview-line" />
+        <span className="agw-mode-preview-line w-2/3" />
       </span>
     </span>
   );
@@ -57,9 +51,10 @@ function ModeButton({
   onSelect: () => void;
 }) {
   return (
-    <button
+    <Button
       type="button"
-      className="group grid cursor-pointer gap-1.5 text-left text-sm outline-none"
+      variant="ghost"
+      className="agw-mode-button group grid h-auto gap-1.5 p-0 text-left font-normal hover:bg-transparent dark:hover:bg-transparent"
       aria-label={`${title} mode`}
       aria-pressed={selected}
       data-appearance-mode={mode}
@@ -67,7 +62,7 @@ function ModeButton({
     >
       <span
         className={cn(
-          "flex h-16 w-28 overflow-hidden rounded-lg border-2 transition-colors group-focus-visible:ring-[3px] group-focus-visible:ring-ring/50",
+          "agw-mode-frame flex h-16 w-28 overflow-hidden rounded-lg border-2 transition-colors",
           selected ? "border-primary" : "border-border group-hover:border-muted-foreground/40",
         )}
       >
@@ -77,7 +72,7 @@ function ModeButton({
       <span className={selected ? "font-medium text-foreground" : "text-muted-foreground"}>
         {title}
       </span>
-    </button>
+    </Button>
   );
 }
 
@@ -105,12 +100,12 @@ function SizeField({
   onReset,
 }: SizeFieldProps) {
   return (
-    <div className="grid gap-2">
+    <div className="agw-settings-field agw-font-size-field">
       <Label htmlFor={id}>{label}</Label>
-      <div className="flex items-center gap-2">
+      <div className="agw-settings-controls">
         <select
           id={id}
-          className="h-9 min-w-48 rounded-md border bg-background px-3 text-sm"
+          className="agw-settings-select"
           value={value}
           aria-describedby={`${id}-description`}
           onChange={(event) => onChange(event.target.value)}
@@ -133,7 +128,7 @@ function SizeField({
           <RotateCcw />
         </Button>
       </div>
-      <p id={`${id}-description`} className="text-xs text-muted-foreground">
+      <p id={`${id}-description`} className="agw-field-description">
         {description}
       </p>
     </div>
@@ -179,18 +174,19 @@ export function AppearanceSettingsForm({
   // The selected theme stays shown by id while it is not listed (before the extension state arrives).
   const missingTheme =
     value.theme !== DEFAULT_THEME_ID && !themes.some((theme) => theme.id === value.theme);
+  const hasCssThemes = themes.some(({ theme }) => theme.format === "css");
 
   return (
-    <div className="space-y-6">
-      <Card className="gap-0 overflow-hidden p-4">
-        <CardContent className="space-y-5 px-0">
+    <div className="agw-appearance-form">
+      <Card className="agw-visual-style gap-0 p-4 shadow-none">
+        <CardContent className="agw-settings-fields px-0">
           <h2 className="text-sm font-semibold">Visual style</h2>
-          <div className="grid gap-2">
+          <div className="agw-settings-field">
             <p className="text-sm font-medium" id="appearance-mode-label">
               Mode
             </p>
             <div
-              className="flex flex-wrap gap-3"
+              className="agw-mode-options flex flex-wrap gap-2"
               role="group"
               aria-labelledby="appearance-mode-label"
             >
@@ -205,19 +201,21 @@ export function AppearanceSettingsForm({
               ))}
             </div>
           </div>
-          <div className="grid gap-2">
+          <div className="agw-settings-field agw-theme-field">
             <Label htmlFor="appearance-theme">Theme</Label>
-            <div className="flex items-center gap-2">
+            <div className="agw-settings-controls">
               <select
                 id="appearance-theme"
-                className="h-9 min-w-48 rounded-md border bg-background px-3 text-sm"
+                className="agw-settings-select agw-theme-select"
+                aria-describedby={hasCssThemes ? "appearance-css-description" : undefined}
                 value={value.theme}
                 onChange={(event) => void apply({ ...value, theme: event.target.value })}
               >
                 <option value={DEFAULT_THEME_ID}>{DEFAULT_THEME_TITLE}</option>
-                {themes.map((theme) => (
-                  <option key={theme.id} value={theme.id}>
-                    {theme.label}
+                {themes.map(({ id, label, theme }) => (
+                  <option key={id} value={id}>
+                    {label}
+                    {theme.format === "css" ? " (CSS)" : ""}
                   </option>
                 ))}
                 {missingTheme ? <option value={value.theme}>{value.theme}</option> : null}
@@ -226,12 +224,18 @@ export function AppearanceSettingsForm({
                 <Link href={manageThemesHref}>Manage</Link>
               </Button>
             </div>
+            {hasCssThemes ? (
+              <p id="appearance-css-description" className="agw-field-description">
+                CSS themes can move or hide controls. To restore the default theme, choose Reload
+                without extensions from the tray menu.
+              </p>
+            ) : null}
           </div>
         </CardContent>
       </Card>
 
-      <Card className="gap-0 overflow-hidden p-4">
-        <CardContent className="space-y-5 px-0">
+      <Card className="agw-font-sizes gap-0 p-4 shadow-none">
+        <CardContent className="agw-settings-fields px-0">
           <h2 className="text-sm font-semibold">Font sizes</h2>
           <SizeField
             id="appearance-base-font-size"
@@ -268,10 +272,8 @@ export function AppearanceSettingsForm({
         </CardContent>
       </Card>
 
-      <Card className="gap-2 p-4">
-        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-          Chat preview
-        </p>
+      <Card className="agw-chat-preview gap-2 p-4 shadow-none">
+        <p className="agw-section-label">Chat preview</p>
         <div className="agw-prose" data-density="compact" data-appearance-preview="compact">
           <h3>Heading</h3>
           <p>
@@ -284,7 +286,7 @@ export function AppearanceSettingsForm({
         </div>
       </Card>
 
-      <div className="flex justify-end">
+      <div className="agw-settings-actions">
         <Button
           type="button"
           variant="outline"

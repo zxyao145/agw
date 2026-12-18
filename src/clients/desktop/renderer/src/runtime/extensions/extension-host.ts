@@ -833,8 +833,7 @@ export class ExtensionHost {
 
   /* ---------- 工作区 Workspace ---------- */
 
-  /** 当前选中的 CSS 主题的完整样式文本。The complete style text of the selected CSS theme. */
-  /** 宿主的主题与页面背景色；CSS 主题带有样式文本。The host theme and page background; CSS themes carry their style text. */
+  /** 宿主计算的公共变量与页面背景色。Public variables and page background computed by the host. */
   public setTheme(theme: HostTheme, background: string): void {
     this.theme = theme;
     this.themeBackground = background;

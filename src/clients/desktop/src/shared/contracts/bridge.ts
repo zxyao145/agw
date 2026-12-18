@@ -158,7 +158,6 @@ export type AgwDesktopBridge = {
   saveExtensionSdkTypes(): Promise<SaveExtensionSdkTypesResult>;
   /** 显式 reload：主进程重新读取 extension 的全部主题依赖。An explicit reload: main re-reads every theme dependency of the extension. */
   reloadExtension(extensionId: string): Promise<void>;
-  /** 当前选中的 CSS 主题的完整样式文本。The complete style text of the selected CSS theme. */
   /**
    * 在主进程的独立确认窗口中显示确认；关闭窗口时 `message` 回答 `cancelId`，其他回答 false。
    * Shows a confirmation in the main process's separate confirmation window; closing it answers `cancelId` for

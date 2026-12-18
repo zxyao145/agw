@@ -86,10 +86,8 @@ function RibbonButton({
     >
       <WorkspaceIconView icon={entry.icon} />
       {entry.id === "agw.ribbon.notifications" && unreadNotificationCount > 0 ? (
-        <span className="pointer-events-none absolute -right-1 -top-1">
-          <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground">
-            {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
-          </span>
+        <span className="agw-ribbon-badge">
+          {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
         </span>
       ) : null}
     </button>

@@ -101,8 +101,9 @@ export function DesktopConversationRow({
       <ContextMenuTrigger asChild>
         <div
           className={cn(
-            "group relative rounded-md transition-colors",
-            active || selected ? "bg-accent text-accent-foreground" : "hover:bg-accent",
+            "agw-conversation-row group",
+            active && "is-active",
+            selected && "is-selected",
           )}
         >
           <Tooltip open={tooltipOpen || keyboardFocus} onOpenChange={setTooltipOpen}>
@@ -112,7 +113,7 @@ export function DesktopConversationRow({
                 data-conversation-row
                 type="button"
                 variant="ghost"
-                className="flex h-8 w-full cursor-pointer scroll-mt-7 select-none justify-start gap-1 px-3 text-left font-normal hover:bg-transparent focus-visible:ring-inset"
+                className="agw-conversation-button flex h-8 w-full cursor-pointer scroll-mt-7 select-none justify-start gap-1.5 px-3 text-left font-normal hover:bg-transparent focus-visible:ring-inset dark:hover:bg-transparent"
                 aria-label={displayTitle}
                 aria-current={active || undefined}
                 aria-description={selected ? "Selected" : undefined}
@@ -157,7 +158,7 @@ export function DesktopConversationRow({
                   }
                 }}
               >
-                <span className="flex size-3 shrink-0 items-center justify-center">
+                <span className="agw-conversation-icon flex size-3 shrink-0 items-center justify-center">
                   {extensionId !== null && (
                     <RowIcon
                       icon={creatorIcon}
@@ -166,14 +167,11 @@ export function DesktopConversationRow({
                     />
                   )}
                 </span>
-                <span
-                  className={cn("min-w-0 flex-1 select-text truncate", active && "font-semibold")}
-                  data-selectable-text
-                >
+                <span className="agw-conversation-title" data-selectable-text>
                   {displayTitle}
                 </span>
-                {selected && <Check aria-hidden="true" className="size-3.5 text-primary" />}
-                <span className="ml-1 flex size-4 shrink-0 items-center justify-center">
+                {selected && <Check aria-hidden="true" className="size-3.5" />}
+                <span className="agw-conversation-status flex size-4 shrink-0 items-center justify-center">
                   {statusDisplay && (
                     <RowIcon
                       icon={statusDisplay.icon}
@@ -197,7 +195,7 @@ export function DesktopConversationRow({
               </div>
             </TooltipContent>
           </Tooltip>
-          <div className="absolute inset-y-0 right-0 hidden items-center group-hover:flex group-focus-within:flex has-[[data-state=open]]:flex">
+          <div className="agw-conversation-actions absolute inset-y-0 right-0 hidden items-center group-hover:flex group-focus-within:flex has-[[data-state=open]]:flex">
             <div
               aria-hidden="true"
               className="pointer-events-none h-full w-6 bg-linear-to-r from-transparent to-accent"

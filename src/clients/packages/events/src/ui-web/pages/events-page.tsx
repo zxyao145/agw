@@ -58,9 +58,10 @@ import {
 
 type EventFilterState = { type?: string; subject?: string; chainId?: string };
 
-const listRowClass = "flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm";
+const listRowClass =
+  "agw-event-row flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm";
 const panelHeaderClass =
-  "flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2";
+  "agw-event-panel-header flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2";
 
 function eventStateLabel(value: number): string {
   return ["Pending", "Dispatched", "No match", "Hop limit exceeded"][value] ?? `State ${value}`;
@@ -353,9 +354,9 @@ export function EventsPage() {
   };
 
   return (
-    <section className="@container h-full w-full min-w-0 overflow-y-auto p-4 tabular-nums">
+    <section className="agw-events-page @container h-full w-full min-w-0 overflow-y-auto p-4 tabular-nums">
       <Tabs value={tab} onValueChange={setTab} className="flex h-full flex-col gap-3">
-        <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+        <header className="agw-events-header flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
           <h1 className="flex items-center gap-2 text-base font-semibold">
             <Activity className="size-4" aria-hidden="true" />
             Events
@@ -461,7 +462,7 @@ export function EventsPage() {
               className={showDetailsOnNarrowScreen ? "hidden @4xl:flex" : undefined}
             >
               {eventsPage.items.map((event) => (
-                <li key={event.id}>
+                <li className="agw-event-row" key={event.id}>
                   <Button
                     type="button"
                     variant="ghost"
@@ -504,7 +505,7 @@ export function EventsPage() {
               <section
                 aria-label="Event details"
                 className={cn(
-                  "max-h-full min-w-0 flex-col overflow-hidden rounded-lg border bg-card",
+                  "agw-event-details max-h-full min-w-0 flex-col overflow-hidden rounded-lg border bg-card",
                   showDetailsOnNarrowScreen ? "flex" : "hidden @4xl:flex",
                 )}
               >
@@ -930,7 +931,7 @@ function EventListPanel({
     <section
       aria-label={title}
       className={cn(
-        "flex max-h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card",
+        "agw-event-panel flex max-h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card",
         className,
       )}
     >
@@ -941,7 +942,7 @@ function EventListPanel({
       </header>
       <div
         key={page.pageIndex}
-        className="min-h-0 overflow-y-auto overscroll-contain text-sm wrap-anywhere"
+        className="agw-event-list min-h-0 overflow-y-auto overscroll-contain text-sm wrap-anywhere"
       >
         {page.query.isPending ? (
           <p className="p-3 text-muted-foreground" role="status">

@@ -381,21 +381,21 @@ function ScopedConversationSidebar({
   const singleTarget = targets !== "all" && targets?.length === 1 ? targets[0] : undefined;
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-muted/30">
-      <div className="flex items-center justify-between p-3">
-        <h2 className="text-sm font-semibold">Conversations</h2>
+    <div className="agw-conversation-sidebar">
+      <div className="agw-conversation-header agw-sidebar-header">
+        <h2 className="agw-sidebar-title">Conversations</h2>
         <span role="status" className="sr-only">
           {selectedIds.size === 1
             ? "1 conversation selected"
             : `${selectedIds.size} conversations selected`}
         </span>
-        <div className="tools flex items-center">
+        <div className="agw-conversation-tools agw-toolbar tools">
           {displayed.length > 0 && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   className="cursor-pointer hover:text-destructive"
-                  size="sm"
+                  size="icon-sm"
                   variant="ghost"
                   aria-label="Delete All History"
                   disabled={isDeleting}
@@ -409,7 +409,7 @@ function ScopedConversationSidebar({
           )}
           <Button
             className="cursor-pointer"
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             onClick={() => void refresh()}
             disabled={
@@ -429,7 +429,7 @@ function ScopedConversationSidebar({
           <Button
             ref={newConversationRef}
             className="cursor-pointer"
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             aria-label="New conversation"
             onClick={onNewConversation}
@@ -452,7 +452,7 @@ function ScopedConversationSidebar({
       </div>
       <div
         ref={scrollRef}
-        className="agw-scrollbar flex-1 overflow-y-auto"
+        className="agw-conversation-scroll agw-scrollbar flex-1 overflow-y-auto"
         onScroll={(event) => {
           const scrollTop = event.currentTarget.scrollTop;
           if (scrollTop > previousScrollTop.current) resumeAutoLoad();
@@ -482,7 +482,7 @@ function ScopedConversationSidebar({
           return (
             <Collapsible
               key={dateKey}
-              className="mb-3 last:mb-0"
+              className="agw-conversation-group mb-2 last:mb-0"
               open={!collapsed.has(dateKey)}
               onOpenChange={(open) => {
                 setCollapsed((current) => {
@@ -500,7 +500,7 @@ function ScopedConversationSidebar({
               <CollapsibleTrigger asChild aria-controls={contentId}>
                 <Button
                   variant="ghost"
-                  className="group sticky top-0 z-10 h-7 w-full cursor-pointer justify-start gap-1 rounded-none bg-sidebar px-3 text-xs font-semibold text-muted-foreground tabular-nums hover:bg-accent focus-visible:ring-inset dark:hover:bg-accent"
+                  className="agw-conversation-date group sticky top-0 z-10 h-7 w-full cursor-pointer justify-start gap-1.5 rounded-none bg-sidebar px-3 text-xs font-semibold text-muted-foreground tabular-nums hover:bg-accent focus-visible:ring-inset dark:hover:bg-accent"
                 >
                   <ChevronRight
                     className="size-3 group-data-[state=open]:rotate-90"
@@ -509,7 +509,7 @@ function ScopedConversationSidebar({
                   {label}
                 </Button>
               </CollapsibleTrigger>
-              <CollapsibleContent id={contentId} className="mt-1">
+              <CollapsibleContent id={contentId} className="agw-conversation-items mt-1">
                 {items.map((item) => {
                   const { conversationId, title } = item.conversation;
                   const rowId = `${listId}-${conversationId}`;

@@ -49,7 +49,7 @@ function setInline(
   state.inline = new Set(Object.keys(tokens));
 }
 
-/** 应用 JSON 主题变量，不插入主题样式表。Applies JSON theme variables without inserting a theme stylesheet. */
+/** 将宿主计算的公共变量应用到 extension 页面。Applies the host's computed public variables to the extension page. */
 export function applyTheme(
   theme: ThemeInfo,
   target: Document,

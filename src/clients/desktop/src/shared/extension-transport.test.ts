@@ -13,6 +13,7 @@ import {
   MAX_EXTENSION_RPC_RUNNING_PER_INSTANCE,
   MAX_EXTENSION_RPC_WAITING,
   MAX_EXTENSION_RPC_WAITING_PER_INSTANCE,
+  MAX_TRUSTED_EXTENSION_RPC_BULK_BYTES,
   prepareExtensionRpcMessage,
   type ExtensionNativePort,
   validateExtensionRpcMessage,
@@ -97,6 +98,20 @@ test("prepareExtensionRpcMessage extracts bulk values and validates the control 
   assert.equal(prepared.transfers[0]?.kind, "bytes");
   assert.equal(prepared.transfers[1]?.kind, "text");
   validateExtensionRpcMessage(message);
+});
+
+test("a catalog entry can carry multiple CSS themes within the extension theme limit", () => {
+  const themes = Array.from({ length: 4 }, (_, index) => ({
+    format: "css",
+    id: `theme-${index}`,
+    title: `Theme ${index}`,
+    css: ":root { --radius: 4px; }".padEnd(60 * 1024),
+  }));
+  const message = { kind: "response", id: 1, ok: true, value: { themes } } satisfies RpcMessage;
+  const prepared = prepareExtensionRpcMessage(message, MAX_TRUSTED_EXTENSION_RPC_BULK_BYTES);
+  assert.ok(prepared.controlBytes <= MAX_EXTENSION_RPC_CONTROL_BYTES);
+  assert.equal(prepared.transfers.length, themes.length);
+  invalidArgument(() => prepareExtensionRpcMessage(message));
 });
 
 test("the transport rejects cycles and copies shared manifest fields by value", () => {

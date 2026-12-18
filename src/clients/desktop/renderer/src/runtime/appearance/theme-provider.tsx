@@ -10,7 +10,6 @@ import type { ExtensionHost, ExtensionHostSnapshot } from "../extensions/extensi
 import {
   type AvailableTheme,
   DEFAULT_THEME_TITLE,
-  declaredCssThemeTitles,
   declaredThemeTitles,
   isDefaultTheme,
   listAvailableThemes,
@@ -36,6 +35,7 @@ export type DesktopThemeState = {
   themes: readonly AvailableTheme[];
   /** 写到 `<html>` 上的主题变量。The theme variables written to `<html>`. */
   appliedTokens: Readonly<Record<string, string>>;
+  isCssTheme: boolean;
   /** 正在使用的主题：选中且已经应用的主题，否则为 Default。The theme in use: the selected theme once applied, else Default. */
   appliedTheme: { id: string; title: string };
   /** 最近一次读取并发布给 extension 的主题；第一次读取之前为 null。The theme last read and published to extensions; null before the first read. */
@@ -75,21 +75,15 @@ type AppliedTheme = {
   id: string;
   title: string;
   tokens: Readonly<Record<string, string>>;
+  css: string | null;
 };
 
 const DEFAULT_APPLIED: AppliedTheme = {
   id: DEFAULT_THEME_ID,
   title: DEFAULT_THEME_TITLE,
   tokens: {},
+  css: null,
 };
-
-function sameApplied(left: AppliedTheme, right: AppliedTheme): boolean {
-  return (
-    left.id === right.id &&
-    left.title === right.title &&
-    JSON.stringify(left.tokens) === JSON.stringify(right.tokens)
-  );
-}
 
 const noSubscription = () => () => undefined;
 const noSnapshot = () => null;
@@ -127,25 +121,31 @@ export function ThemeProvider({
   );
 
   const extensions = snapshot?.extensions;
-  const themes = React.useMemo(() => listAvailableThemes(extensions ?? []), [extensions]);
+  const safeMode = Boolean(snapshot?.safeMode);
+  const themes = React.useMemo(() => {
+    const available = listAvailableThemes(extensions ?? []);
+    return safeMode ? available.filter(({ theme }) => theme.format !== "css") : available;
+  }, [extensions, safeMode]);
   const selected = themes.find((theme) => theme.id === appearance?.theme) ?? null;
   const selectedId = selected?.id ?? null;
   const selectedTitle = selected?.title ?? null;
   // 内容相同的变量保持同一个字符串，extension 状态的其他变化不会重写变量。
   // Equal variables keep one string, so other extension state changes do not rewrite them.
-  const jsonTokensKey = selected && kind ? JSON.stringify(themeTokens(selected.theme, kind)) : null;
+  const jsonTokensKey =
+    selected?.theme.format === "json" && kind
+      ? JSON.stringify(themeTokens(selected.theme, kind))
+      : null;
+  const css = selected?.theme.format === "css" ? selected.theme.css : null;
 
-  // 选中的 JSON 主题成为正在使用的主题。The selected JSON theme becomes the theme in use.
-  const resolved = React.useMemo<AppliedTheme | null>(() => {
+  const applied = React.useMemo<AppliedTheme>(() => {
     if (selectedId === null || selectedTitle === null) return DEFAULT_APPLIED;
     return {
       id: selectedId,
       title: selectedTitle,
       tokens: JSON.parse(jsonTokensKey ?? "{}"),
+      css,
     };
-  }, [selectedId, selectedTitle, jsonTokensKey]);
-  const [applied, setApplied] = React.useState<AppliedTheme>(DEFAULT_APPLIED);
-  if (resolved !== null && !sameApplied(resolved, applied)) setApplied(resolved);
+  }, [selectedId, selectedTitle, jsonTokensKey, css]);
 
   // 下一帧的状态读取，多个触发合并为一次。The next-frame state read; several triggers merge into one read.
   const [publishedTheme, setPublishedTheme] = React.useState<PublishedTheme | null>(null);
@@ -177,6 +177,11 @@ export function ThemeProvider({
   const chatFontSize = appearance?.chatFontSize;
   React.useEffect(() => scheduleRead(), [baseFontSize, chatFontSize, scheduleRead]);
   React.useEffect(() => {
+    if (css === null) return;
+    window.addEventListener("resize", scheduleRead);
+    return () => window.removeEventListener("resize", scheduleRead);
+  }, [css, scheduleRead]);
+  React.useEffect(() => {
     const observer = new MutationObserver(scheduleRead);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     document.fonts.addEventListener("loadingdone", scheduleRead);
@@ -186,17 +191,28 @@ export function ThemeProvider({
     };
   }, [scheduleRead]);
 
-  // 在一次同步修改中更新主题系统拥有的 inline 变量。Updates theme-owned inline variables in one synchronous change.
+  // 同时替换主题管理的变量与样式表，保留用户的字号设置。
+  // Replace theme-owned variables and styles together, preserving the user's font sizes.
   const writtenRef = React.useRef<readonly string[]>([]);
+  const styleRef = React.useRef<HTMLStyleElement | null>(null);
   React.useLayoutEffect(() => {
     appliedRef.current = applied;
     const names = Object.keys(applied.tokens);
-    if (names.length > 0 || writtenRef.current.length > 0) {
+    if (names.length || writtenRef.current.length || applied.css !== null || styleRef.current) {
       const root = document.documentElement;
       withoutTransitions(() => {
+        styleRef.current?.remove();
+        styleRef.current = null;
         for (const name of writtenRef.current) root.style.removeProperty(name);
         for (const [name, value] of Object.entries(applied.tokens))
           root.style.setProperty(name, value);
+        if (applied.css !== null) {
+          const style = document.createElement("style");
+          style.dataset.agwTheme = applied.id;
+          style.textContent = applied.css;
+          document.head.append(style);
+          styleRef.current = style;
+        }
       });
     }
     writtenRef.current = names;
@@ -207,6 +223,8 @@ export function ThemeProvider({
       cancelAnimationFrame(frameRef.current);
       frameRef.current = 0;
       const root = document.documentElement;
+      styleRef.current?.remove();
+      styleRef.current = null;
       for (const name of writtenRef.current) root.style.removeProperty(name);
       root.removeAttribute(WORKSPACE_BACKDROP_ATTRIBUTE);
       writtenRef.current = [];
@@ -250,12 +268,9 @@ export function ThemeProvider({
 
   // 已删除的 extension 不在状态中，记住见过的主题名称。Deleted extensions leave the state, so remember seen titles.
   const titlesRef = React.useRef(new Map<string, string>());
-  const cssThemeTitlesRef = React.useRef(new Map<string, string>());
   React.useEffect(() => {
     for (const [id, title] of declaredThemeTitles(extensions ?? []))
       titlesRef.current.set(id, title);
-    for (const [id, title] of declaredCssThemeTitles(extensions ?? []))
-      cssThemeTitlesRef.current.set(id, title);
   }, [extensions]);
 
   // 收到第一份 extension 状态之后，选中的主题不可用时改回 Default。
@@ -270,11 +285,8 @@ export function ThemeProvider({
     }
     if (resetRef.current === current.theme) return;
     resetRef.current = current.theme;
-    const cssTitle = cssThemeTitlesRef.current.get(current.theme);
     toast(
-      cssTitle
-        ? `Migrate the CSS theme "${cssTitle}" to JSON. Using Default.`
-        : `${titlesRef.current.get(current.theme) ?? current.theme} is no longer available. Using Default.`,
+      `${titlesRef.current.get(current.theme) ?? current.theme} is no longer available. Using Default.`,
     );
     saveAppearance({ ...current, theme: DEFAULT_THEME_ID }).catch((error: unknown) =>
       toast.error(describeError(error)),
@@ -292,6 +304,7 @@ export function ThemeProvider({
       appearance: current,
       themes,
       appliedTokens: applied.tokens,
+      isCssTheme: applied.css !== null,
       appliedTheme,
       publishedTheme,
       saveAppearance,

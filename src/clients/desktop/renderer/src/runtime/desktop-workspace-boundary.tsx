@@ -17,11 +17,11 @@ type DesktopWorkspaceErrorStateProps = {
 export function DesktopWorkspaceErrorState({ error, onRetry }: DesktopWorkspaceErrorStateProps) {
   return (
     <div
-      className="grid h-full min-h-0 w-full place-items-center overflow-auto agw-scrollbar p-6"
+      className="agw-workspace-error grid h-full min-h-0 w-full place-items-center overflow-auto agw-scrollbar p-4"
       role="alert"
     >
-      <Card className="w-full max-w-xl border-destructive/25 shadow-lg shadow-black/5">
-        <CardHeader className="flex flex-row items-start gap-3 space-y-0">
+      <Card className="w-full max-w-xl gap-4 border-destructive/25 py-4 shadow-none">
+        <CardHeader className="flex flex-row items-start gap-3 space-y-0 px-4">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-destructive/10 text-destructive">
             <TriangleAlert className="size-5" />
           </span>
@@ -32,7 +32,7 @@ export function DesktopWorkspaceErrorState({ error, onRetry }: DesktopWorkspaceE
             </CardDescription>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 px-4">
           <details className="rounded-xl border border-destructive/15 bg-destructive/5 px-3 py-2 text-xs">
             <summary className="cursor-pointer font-medium text-destructive">Error details</summary>
             <p className="mt-2 break-words font-mono text-muted-foreground">

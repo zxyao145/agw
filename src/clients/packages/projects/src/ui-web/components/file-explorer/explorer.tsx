@@ -2,7 +2,6 @@ import { listFiles, type FileItem, type GitDiffScope } from "../../../services/f
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@agw/components";
 import type { ProjectDirectoryOption } from "@agw/projects-core";
 import { ProjectFileScopeContext } from "./project-file-scope";
-import { cn } from "@agw/components";
 import ExplorerHeader from "./explorer-header";
 import ExplorerFileError from "./explorer-file-error";
 import ExplorerFileEmpty from "./explorer-file-empty";
@@ -170,14 +169,9 @@ export default function Explorer({
         directoryName: selectedDirectory?.name,
       }}
     >
-      <div
-        className={cn(
-          "border rounded-lg flex flex-col flex-1 h-full min-h-0",
-          "border-0 rounded-none",
-        )}
-      >
+      <div className="agw-file-explorer flex h-full min-h-0 flex-1 flex-col">
         {directories.length > 1 && onDirectoryChange && (
-          <div className="border-b px-2 py-2">
+          <div className="agw-file-directory border-b px-3 py-2">
             <Select
               value={directoryId ?? "primary"}
               onValueChange={(value) => onDirectoryChange(value === "primary" ? null : value)}
@@ -218,7 +212,7 @@ export default function Explorer({
           onOnlyDiffChange={onOnlyDiffChange}
         />
 
-        <div className="flex-1 min-h-0 overflow-y-auto agw-scrollbar">
+        <div className="agw-file-scroll flex-1 min-h-0 overflow-y-auto agw-scrollbar">
           <div className="p-2">
             {error && <ExplorerFileError message={error} />}
 

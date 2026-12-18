@@ -33,6 +33,7 @@ import {
   AgwLogo,
   APP_ROUTES,
   type AppRoute,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -369,6 +370,7 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                 >
                   <Link
                     {...pointerHandlers}
+                    className="agw-project-tab-link"
                     href={buildChatHref("/desktop/chat", {
                       projectId,
                       conversationId: null,
@@ -391,14 +393,14 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                     >
                       <StatusDot status={status} />
                     </span>
-                    <span className="select-text" data-selectable-text>
+                    <span className="agw-project-tab-title select-text" data-selectable-text>
                       {projectById.get(projectId)?.name ?? projectId}
                     </span>
                   </Link>
                   {movable ? (
                     <button
                       type="button"
-                      className="cursor-pointer"
+                      className="agw-project-tab-close cursor-pointer"
                       aria-label={`Close ${projectId}`}
                       onClick={() => void closeTab(projectId)}
                     >
@@ -428,10 +430,12 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                 )}
               />
               <span>Conversations</span>
-              {activity.activeCount > 0 ? <span>{activity.activeCount}</span> : null}
+              {activity.activeCount > 0 ? (
+                <span className="agw-task-count tabular-nums">{activity.activeCount}</span>
+              ) : null}
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-64">
+          <DropdownMenuContent align="end" className="agw-task-menu w-64">
             <DropdownMenuLabel>Background conversations</DropdownMenuLabel>
             <DropdownMenuSeparator />
             {hasBackgroundConversations ? (
@@ -478,16 +482,16 @@ function ChatShell({ children }: { children: React.ReactNode }) {
           <PopoverContent
             align="end"
             sideOffset={8}
-            className="w-80 rounded-2xl border-border/70 bg-popover/98 p-0 shadow-2xl shadow-black/12 backdrop-blur-xl"
+            className="agw-server-picker w-80 rounded-lg p-0 shadow-md"
           >
-            <div className="border-b border-border/70 px-4 py-3">
-              <div className="text-sm font-semibold tracking-tight">Switch server</div>
-              <div className="mt-0.5 text-xs text-muted-foreground">
-                Choose where Desktop connects
+            <div className="agw-picker-header">
+              <div>
+                <div className="agw-picker-heading">Switch server</div>
+                <div className="agw-picker-description">Choose where Desktop connects</div>
               </div>
             </div>
             <div
-              className="max-h-80 overflow-y-auto agw-scrollbar p-2.5"
+              className="agw-picker-list max-h-80 overflow-y-auto agw-scrollbar p-2"
               role="listbox"
               aria-label="Servers"
             >
@@ -495,36 +499,26 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                 const active = profile.id === activeServerId;
                 const ProfileIcon = profile.kind === "remote" ? Cloud : Server;
                 return (
-                  <button
+                  <Button
                     key={profile.id}
+                    variant="ghost"
                     type="button"
                     role="option"
                     aria-selected={active}
-                    className={cn(
-                      "cursor-pointer group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left outline-none transition-colors",
-                      "hover:bg-muted/70 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/40",
-                      active && "bg-primary/8 text-foreground",
-                    )}
+                    className="agw-picker-option h-auto w-full px-2 text-left focus-visible:ring-inset"
                     onClick={() => afterUnsavedConfirmed(() => switchServer(profile.id))}
                   >
-                    <span
-                      className={cn(
-                        "grid size-8 shrink-0 place-items-center rounded-[10px] border bg-background text-muted-foreground",
-                        active && "border-primary/25 bg-primary/10 text-primary",
-                      )}
-                    >
+                    <span className="agw-picker-icon">
                       <ProfileIcon className="size-4" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{profile.name}</span>
-                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                        {profile.baseUrl}
-                      </span>
+                      <span className="agw-picker-title">{profile.name}</span>
+                      <span className="agw-picker-description">{profile.baseUrl}</span>
                     </span>
-                    <span className="grid size-5 shrink-0 place-items-center text-primary">
+                    <span className="agw-picker-check">
                       {active ? <Check className="size-4" /> : null}
                     </span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -580,8 +574,8 @@ function SettingsShell({ children }: { children: React.ReactNode }) {
             labelClassName="tracking-tight"
           />
           {SETTINGS_GROUPS.map((group) => (
-            <section key={group.label}>
-              <h2>{group.label}</h2>
+            <section className="agw-settings-nav-group" key={group.label}>
+              <h2 className="agw-settings-nav-label">{group.label}</h2>
               {group.items.map((item) => {
                 const [rawHrefPath, hrefHash] = item.href.split("#");
                 const hrefPath = rawHrefPath.replace(/\/$/u, "");
@@ -594,7 +588,8 @@ function SettingsShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={item.href}
                     href={buildSettingsHref(item.href, chatReturnHref)}
-                    className={cn(active && "is-active")}
+                    className={cn("agw-settings-nav-item", active && "is-active")}
+                    aria-current={active ? "page" : undefined}
                   >
                     <Icon />
                     <span>{item.label}</span>
@@ -604,7 +599,9 @@ function SettingsShell({ children }: { children: React.ReactNode }) {
             </section>
           ))}
         </aside>
-        <main className="agw-settings-main overflow-y-auto agw-scrollbar">{children}</main>
+        <main className="agw-settings-main overflow-y-auto agw-scrollbar" data-page={pathname}>
+          {children}
+        </main>
       </div>
     </div>
   );

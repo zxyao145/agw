@@ -446,6 +446,7 @@ async function reloadWithoutExtensions(): Promise<void> {
   writeExtensionSafeModeEvent(state, lastTrustedRendererUrl ?? "agw://app/");
   floatingChatButton?.reset();
   await extensionRuntime.reset.run();
+  await extensionRuntime.resetCssTheme();
   if (!mainWindow) mainWindow = createMainWindow();
   await reloadRendererWindow();
   mainWindow.show();
