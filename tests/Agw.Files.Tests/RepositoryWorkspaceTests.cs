@@ -600,22 +600,25 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
         var repo = Assert.Single((await fixture.ReadAsync()).Repositories);
         Assert.Equal("outside-change", repo.Branch);
         Assert.Equal("trunk", repo.DefaultBranch);
+        var readme = Path.Combine(main, "README.md");
+        await File.WriteAllTextAsync(readme, "local changes", Token);
         await fixture.Service.RestoreDefaultBranchAsync(fixture.Root, "alpha", Token);
+        Assert.Equal("local changes", await File.ReadAllTextAsync(readme, Token));
         Assert.Equal("trunk", await WorkspaceFixture.GitAsync(main, "branch", "--show-current"));
     }
 
     [Fact]
-    public async Task SwitchBranchAsync_DirtyWorktree_RejectsSwitchWithoutLosingChanges()
+    public async Task SwitchBranchAsync_UntrackedFile_CreatesBranchAndKeepsFile()
     {
         using var fixture = await CreateFixtureAsync();
         await fixture.CloneAsync("alpha");
         await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
         var worktree = fixture.Worktree(Feature, "alpha");
         await File.WriteAllTextAsync(Path.Combine(worktree, "local.txt"), "uncommitted", Token);
-        var failure = await Assert.ThrowsAsync<AgwException>(() =>
-            fixture.Service.SwitchBranchAsync(fixture.Root, Feature, "alpha", "new", true, Token)
-        );
-        Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, failure.Code);
+
+        await fixture.Service.SwitchBranchAsync(fixture.Root, Feature, "alpha", "new", true, Token);
+
+        Assert.Equal("new", await WorkspaceFixture.GitAsync(worktree, "branch", "--show-current"));
         Assert.Equal("uncommitted", await File.ReadAllTextAsync(Path.Combine(worktree, "local.txt"), Token));
         Assert.True(Assert.Single(Assert.Single((await fixture.ReadAsync()).Features).Repositories).Dirty);
     }
@@ -1484,6 +1487,67 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
         await fixture.Service.CheckoutAsync(fixture.Root, "alpha", "local", remote: false, Token);
         await fixture.Service.CheckoutAsync(fixture.Root, "alpha", "origin/remote/topic", remote: true, Token);
         Assert.Equal("remote/topic", await WorkspaceFixture.GitAsync(main, "branch", "--show-current"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CheckoutAsync_NonConflictingChanges_PreservesIndexAndWorkingTree(bool remote)
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneRootAsync();
+        var root = fixture.Root;
+        if (remote)
+        {
+            await WorkspaceFixture.GitAsync(fixture.Seed, "switch", "-c", "target");
+            await File.WriteAllTextAsync(Path.Combine(fixture.Seed, "other.txt"), "remote", Token);
+            await WorkspaceFixture.GitAsync(fixture.Seed, "add", "other.txt");
+            await WorkspaceFixture.GitAsync(fixture.Seed, "commit", "-m", "Add unrelated file");
+            await WorkspaceFixture.GitAsync(root, "fetch", "origin");
+        }
+        else
+            await WorkspaceFixture.GitAsync(root, "branch", "target");
+
+        var readme = Path.Combine(root, "README.md");
+        await File.WriteAllTextAsync(readme, "staged", Token);
+        await WorkspaceFixture.GitAsync(root, "add", "README.md");
+        await File.WriteAllTextAsync(readme, "unstaged", Token);
+        await File.WriteAllTextAsync(Path.Combine(root, "draft.txt"), "untracked", Token);
+
+        await fixture.Service.CheckoutAsync(root, "project", remote ? "origin/target" : "target", remote, Token);
+
+        Assert.Equal("target", await WorkspaceFixture.GitAsync(root, "branch", "--show-current"));
+        Assert.Equal("staged", await WorkspaceFixture.GitAsync(root, "show", ":README.md"));
+        Assert.Equal("unstaged", await File.ReadAllTextAsync(readme, Token));
+        Assert.Equal("untracked", await File.ReadAllTextAsync(Path.Combine(root, "draft.txt"), Token));
+        if (remote)
+            Assert.Equal("remote", await File.ReadAllTextAsync(Path.Combine(root, "other.txt"), Token));
+    }
+
+    [Theory]
+    [InlineData("README.md")]
+    [InlineData("draft.txt")]
+    public async Task CheckoutAsync_WouldOverwriteFile_ReportsPathAndPreservesBranchAndFile(string fileName)
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneRootAsync();
+        var root = fixture.Root;
+        var path = Path.Combine(root, fileName);
+        await WorkspaceFixture.GitAsync(root, "switch", "-c", "target");
+        await File.WriteAllTextAsync(path, "target", Token);
+        await WorkspaceFixture.GitAsync(root, "add", fileName);
+        await WorkspaceFixture.GitAsync(root, "commit", "-m", "Change target file");
+        await WorkspaceFixture.GitAsync(root, "switch", "trunk");
+        await File.WriteAllTextAsync(path, "local", Token);
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.CheckoutAsync(root, "project", "target", remote: false, Token)
+        );
+
+        Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, error.Code);
+        Assert.Contains(fileName, error.Message);
+        Assert.Equal("trunk", await WorkspaceFixture.GitAsync(root, "branch", "--show-current"));
+        Assert.Equal("local", await File.ReadAllTextAsync(path, Token));
     }
 
     [Fact]

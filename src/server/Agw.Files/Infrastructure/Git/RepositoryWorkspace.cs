@@ -347,7 +347,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             throw Invalid("A valid branch name is required.");
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var worktree = await RepositoryLayout.WorktreePathAsync(_git, root, feature, repository, ct);
-        await RepositoryLayout.RequireCleanAsync(_git, worktree, ct);
+        await RepositoryLayout.RequireNoOperationInProgressAsync(_git, worktree, ct);
         await _git.RunCheckedAsync(
             worktree,
             ["check-ref-format", "--branch", branch],
@@ -380,7 +380,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         {
             if (!remote)
                 throw new AgwException(ErrorCodes.ResourceNotFound, $"Branch not found: {name}.");
-            await RepositoryLayout.RequireCleanAsync(_git, main, lease.Token);
+            await RepositoryLayout.RequireNoOperationInProgressAsync(_git, main, lease.Token);
             await _git.RunCheckedAsync(main, ["switch", "--track", "-c", branch, "--", remoteRef], lease.Token);
             return;
         }
@@ -396,7 +396,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         if (checkouts.Length > 0)
             throw Conflict($"Branch {branch} is already checked out at {checkouts[0].Path}.");
 
-        await RepositoryLayout.RequireCleanAsync(_git, main, lease.Token);
+        await RepositoryLayout.RequireNoOperationInProgressAsync(_git, main, lease.Token);
         await _git.RunCheckedAsync(main, ["switch", "--no-guess", "--", branch], lease.Token);
     }
 
@@ -404,7 +404,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     {
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
-        await RepositoryLayout.RequireCleanAsync(_git, main, ct);
+        await RepositoryLayout.RequireNoOperationInProgressAsync(_git, main, ct);
         await _git.RunCheckedAsync(main, ["switch", await _refs.DefaultBranchAsync(main, ct)], ct);
     }
 

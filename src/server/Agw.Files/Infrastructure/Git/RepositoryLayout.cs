@@ -157,6 +157,11 @@ public static partial class RepositoryLayout
                 ErrorCodes.RepositoryStateConflict,
                 $"Commit or stash local changes before continuing: {path}."
             );
+        await RequireNoOperationInProgressAsync(git, path, ct);
+    }
+
+    internal static async Task RequireNoOperationInProgressAsync(GitCli git, string path, CancellationToken ct)
+    {
         foreach (
             var marker in new[] { "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply" }
         )

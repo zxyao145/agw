@@ -427,8 +427,7 @@ export function ProjectWorkspace({
                     <>
                       <Button
                         size="sm"
-                        disabled={repo.dirty || deleting}
-                        title={repo.dirty ? "Commit the worktree changes first." : undefined}
+                        disabled={deleting}
                         onClick={() => void switchBranch(feature.name, repo)}
                       >
                         <GitBranch size={15} /> Switch
@@ -522,8 +521,6 @@ export function ProjectWorkspace({
                       {off && (
                         <Button
                           size="sm"
-                          disabled={repo.dirty}
-                          title={repo.dirty ? "Commit or stash the changes first." : undefined}
                           onClick={() =>
                             void run(
                               key,

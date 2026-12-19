@@ -53,7 +53,7 @@ Workflow:
 5. **Sync** fetches `origin` and fast-forwards the default branch; **Sync all** does this for every main checkout.
 6. **Delete feature** removes every worktree in the selected feature, its Git registration and the feature directory after confirmation. Git branches are kept. When worktrees have uncommitted changes, the confirmation names them and **Discard changes and delete** discards those changes. All worktrees are checked before deletion; unlock locked worktrees and deinitialize submodules before deleting a feature.
 
-A main checkout on a different branch offers **Restore** to switch back to the default branch when the checkout is clean.
+A main checkout on a different branch offers **Restore** to switch back to the default branch. **Checkout**, **Switch**, and **Restore** keep local changes when Git can switch branches safely. If switching would overwrite local changes, Git stops and reports the affected files.
 
 ## Proxy
 

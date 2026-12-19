@@ -1210,18 +1210,23 @@ export class ExtensionBridgeBroker {
           ((connection, params: Record<string, unknown>, signal) => {
             this.requirePermission(connection, "project.repositories");
             return this.tracked(connection, signal, (requestSignal) =>
-              context.request(
-                (contextSignal) =>
+              context.request(async (contextSignal) => {
+                try {
                   // 请求体由 Server 按操作校验。The Server validates each operation's body.
-                  apiPost(`/api/files/repositories/${operation}`, {
+                  return await apiPost(`/api/files/repositories/${operation}`, {
                     body: params as never,
                     signal: contextSignal,
-                  }).finally(() => {
-                    if (operation !== "generate-commit-message")
-                      this.repositories.invalidate(operation === "set-changes-staged");
-                  }),
-                requestSignal,
-              ),
+                  });
+                } catch (error) {
+                  if (["checkout", "switch", "restore"].includes(operation)) {
+                    throw toExtensionServerError(error);
+                  }
+                  throw error;
+                } finally {
+                  if (operation !== "generate-commit-message")
+                    this.repositories.invalidate(operation === "set-changes-staged");
+                }
+              }, requestSignal),
             );
           }) satisfies RequestHandler,
         ]),

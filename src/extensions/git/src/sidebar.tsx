@@ -1169,10 +1169,7 @@ function RepositorySidebar({
           id: "switch-branch",
           label: "Switch branch…",
           icon: "GitBranch",
-          disabled: branchDirty(state!, repo, row),
-          disabledReason: branchDirty(state!, repo, row)
-            ? "Commit the worktree changes first."
-            : undefined,
+          disabled: busy,
           run: () =>
             setDialog({
               kind: "switch",
@@ -1188,8 +1185,7 @@ function RepositorySidebar({
         id: "restore-default",
         label: "Restore default branch",
         icon: "Undo2",
-        disabled: repo.dirty,
-        disabledReason: repo.dirty ? "Commit or stash the changes first." : undefined,
+        disabled: busy,
         run: () =>
           void runWorkspace(
             () =>

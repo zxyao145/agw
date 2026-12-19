@@ -463,6 +463,25 @@ test("Models_ExecutionAndRepositoryPermissions_RejectUnapprovedModelCalls", asyn
   assert.equal(server.requests.length, requestCount);
 });
 
+test("repository checkout reports the conflicting file across the extension bridge", async () => {
+  const message = "git switch failed: local changes to README.md would be overwritten";
+  const { api } = await createHarness(["project.repositories"], {
+    routes: {
+      "POST /api/files/repositories/checkout": () => failure(409, 4090025, message),
+    },
+  });
+
+  await assert.rejects(
+    api.repositories.checkout({
+      projectId: PROJECT,
+      repository: "alpha",
+      name: "main",
+      remote: false,
+    }),
+    { code: "4090025", message },
+  );
+});
+
 test("repository operations require their approved permission before reaching the Server", async () => {
   const { api } = await createHarness(["context.project", "fs.cloud.write"]);
   const input = { projectId: PROJECT, repository: "alpha" };
