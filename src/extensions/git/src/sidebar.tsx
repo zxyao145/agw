@@ -962,6 +962,7 @@ function RepositorySidebar({
     const name = row.branch.name;
     const worktrees = row.branch.linkedWorktreePaths;
     const detail = [
+      "Unmerged commits may be lost.",
       row.location === repo.path && `The main directory will switch to ${repo.defaultBranch}.`,
       worktrees.length > 0 && ["Worktree directories to delete", ...worktrees].join("\n"),
     ]
@@ -973,9 +974,9 @@ function RepositorySidebar({
     try {
       const confirmed = await api.dialog.showMessageBox({
         type: "warning",
-        message: `Delete branch "${name}"?`,
-        ...(detail && { detail }),
-        buttons: ["Cancel", "Delete branch"],
+        message: `Force delete local branch "${name}"?`,
+        detail,
+        buttons: ["Cancel", "Force delete"],
         defaultId: 0,
         cancelId: 0,
       });
@@ -1168,10 +1169,7 @@ function RepositorySidebar({
           id: "switch-branch",
           label: "Switch branch…",
           icon: "GitBranch",
-          disabled: branchDirty(state!, repo, row),
-          disabledReason: branchDirty(state!, repo, row)
-            ? "Commit the worktree changes first."
-            : undefined,
+          disabled: busy,
           run: () =>
             setDialog({
               kind: "switch",
@@ -1187,8 +1185,7 @@ function RepositorySidebar({
         id: "restore-default",
         label: "Restore default branch",
         icon: "Undo2",
-        disabled: repo.dirty,
-        disabledReason: repo.dirty ? "Commit or stash the changes first." : undefined,
+        disabled: busy,
         run: () =>
           void runWorkspace(
             () =>

@@ -91,20 +91,6 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
                 $"The worktrees for {name} changed. Review the branch and try again."
             );
 
-        if (switchToDefault || worktrees.Length > 0)
-        {
-            var upstream = await _refs.ReadUpstreamAsync(main, fullName, lease.Token);
-            var mergeTarget =
-                upstream.Length > 0 && await _refs.ExistsAsync(main, upstream, lease.Token) ? upstream
-                : switchToDefault ? $"{GitRefs.LocalReferencePrefix}{defaultBranch}"
-                : "HEAD";
-            var merged = await _git.RunAsync(main, ["merge-base", "--is-ancestor", fullName, mergeTarget], lease.Token);
-            if (merged.ExitCode == 1)
-                throw new AgwException(ErrorCodes.RepositoryStateConflict, $"Branch {name} is not fully merged.");
-            if (!merged.IsSuccess)
-                throw GitCli.CommandFailure("merge-base", merged);
-        }
-
         if (switchToDefault)
             await RepositoryLayout.RequireCleanAsync(_git, main, lease.Token);
         foreach (var worktree in worktrees)
@@ -127,7 +113,7 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
             await _git.RunCheckedAsync(main, ["switch", "--no-guess", "--", defaultBranch], lease.Token);
         foreach (var worktree in worktrees)
             await RepositoryLayout.RemoveWorktreeDirectoryAsync(_git, root, main, worktree.Path, lease.Token);
-        await _git.RunCheckedAsync(main, ["branch", "--delete", "--", name], lease.Token);
+        await _git.RunCheckedAsync(main, ["branch", "-D", "--", name], lease.Token);
         return await _history.ListBranchesAsync(root, repository, lease.Token);
     }
 
