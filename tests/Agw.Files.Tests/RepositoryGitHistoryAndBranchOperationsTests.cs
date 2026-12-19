@@ -424,34 +424,29 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
         var head = Head(repository);
         repository.Git("update-ref", "refs/remotes/origin/main", head);
         repository.Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-        repository.Git("switch", "-c", "unmerged");
-        repository.Write("unmerged.txt", "Unmerged change\n");
-        Commit(repository, "Unmerged commit");
-        var unmerged = Head(repository);
         repository.Git("switch", "-c", "current", "main");
         var dirtyCheckout = repository.GetPath(".worktrees/checked-out");
-        var unmergedCheckout = repository.GetPath(".worktrees/unmerged");
         repository.Git("worktree", "add", "-b", "checked-out", dirtyCheckout);
         repository.Write(".worktrees/checked-out/draft.txt", "Uncommitted work");
-        repository.Git("worktree", "add", unmergedCheckout, "unmerged");
+        repository.Write("draft.txt", "Uncommitted work");
 
-        foreach (var (branch, commit) in new[] { ("main", head), ("checked-out", head), ("unmerged", unmerged) })
+        foreach (var branch in new[] { "main", "checked-out", "current" })
         {
             var error = await Assert.ThrowsAsync<AgwException>(() =>
                 operations.DeleteBranchAsync(repository.Path, RepositoryName(repository), branch, Token)
             );
 
             Assert.Equal(ErrorCodes.RepositoryStateConflict.Code, error.Code);
-            Assert.Equal(commit, repository.Git("rev-parse", $"refs/heads/{branch}").Trim());
+            Assert.Equal(head, repository.Git("rev-parse", $"refs/heads/{branch}").Trim());
         }
         Assert.Equal("Uncommitted work", File.ReadAllText(Path.Combine(dirtyCheckout, "draft.txt")));
-        Assert.True(File.Exists(Path.Combine(unmergedCheckout, "unmerged.txt")));
+        Assert.Equal("Uncommitted work", File.ReadAllText(repository.GetPath("draft.txt")));
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task DeleteBranchAsync_LinkedWorktree_RemovesCheckoutAndBranch(bool outsideProject)
+    public async Task DeleteBranchAsync_UnmergedLinkedWorktree_RemovesCheckoutAndBranch(bool outsideProject)
     {
         using var repository = CreateRepository();
         using var outside = outsideProject ? TempGitRepository.Create() : null;
@@ -459,6 +454,7 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
         var checkout = outside?.GetPath("linked checkout") ?? repository.GetPath(".worktrees/linked checkout");
         var name = RepositoryName(repository);
         repository.Git("worktree", "add", "-b", "topic", checkout);
+        repository.Git("-C", checkout, "commit", "--allow-empty", "-m", "Unmerged commit");
 
         var branches = await services.History.ListBranchesAsync(repository.Path, name, Token);
         var topic = Assert.Single(branches.Local, branch => branch.Name == "topic");
@@ -483,13 +479,19 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
         Assert.Empty(repository.Git("branch", "--list", "topic").Trim());
     }
 
-    [Fact]
-    public async Task DeleteBranchAsync_ProjectCheckout_SwitchesToDefaultAndDeletesBranch()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeleteBranchAsync_UnmergedLocalBranch_DeletesBranchAndLeavesMainCheckedOut(bool checkedOut)
     {
         using var repository = CreateRepository();
         repository.Git("update-ref", "refs/remotes/origin/main", Head(repository));
         repository.Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
         repository.Git("switch", "-c", "topic");
+        repository.Write("unmerged.txt", "Unmerged change\n");
+        Commit(repository, "Unmerged commit");
+        if (!checkedOut)
+            repository.Git("switch", "main");
 
         var branches = await CreateServices()
             .BranchOperations.DeleteBranchAsync(repository.Path, RepositoryName(repository), "topic", Token, []);
@@ -497,6 +499,7 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
         Assert.Equal("main", Assert.Single(branches.Local).Name);
         Assert.Equal("main", repository.Git("branch", "--show-current").Trim());
         Assert.True(File.Exists(repository.GetPath("README.md")));
+        Assert.False(File.Exists(repository.GetPath("unmerged.txt")));
     }
 
     [Fact]
