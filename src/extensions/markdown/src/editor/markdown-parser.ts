@@ -8,9 +8,8 @@ import { registerMarkdownReader, type SpellingBudget } from "../markdown/markdow
 import { definitionExtension, editTokenizers } from "../markdown/parse-markdown";
 import { editorExtensions } from "./editor-extensions";
 
-// marked-footnote 的状态保存在每个实例中，每次解析与位置计算都新建一组 Marked、MarkdownManager 与 markedFootnote()。
-// marked-footnote keeps its state per instance, so every parse and every source-map lex creates new Marked,
-// MarkdownManager and markedFootnote() instances.
+// marked-footnote 的状态保存在实例中。每份文档独立解析，位置计算共用本次分词。
+// Isolate marked-footnote state per document and reuse the parse's tokens for source positions.
 
 function createEditorParser(extensions: AnyExtension[] = editorExtensions): {
   marked: Marked;
@@ -30,8 +29,22 @@ function createEditorParser(extensions: AnyExtension[] = editorExtensions): {
 }
 
 /** 用 Mixed 的配置解析 Markdown 正文。Parses a Markdown body with Mixed's configuration. */
-export function parseEditorMarkdown(body: string): JSONContent {
-  return createEditorParser().manager.parse(body);
+export function parseEditorMarkdown(
+  body: string,
+  onTokens?: (tokens: Token[]) => void,
+): JSONContent {
+  const { marked, manager } = createEditorParser();
+  if (onTokens) {
+    const record = onTokens;
+    marked.Lexer = class<Output, Rendered> extends marked.Lexer<Output, Rendered> {
+      override lex(source: string) {
+        const tokens = super.lex(source);
+        record(tokens);
+        return tokens;
+      }
+    };
+  }
+  return manager.parse(body);
 }
 
 registerMarkdownReader(parseEditorMarkdown);

@@ -77,7 +77,7 @@ function useFileTabSource(
   React.useEffect(
     () =>
       subscribeFileChanges((change) => {
-        if (change.path === path && change.directoryId === directoryId) {
+        if (change.kind === "reset" && change.path === path && change.directoryId === directoryId) {
           host.sourceDocuments.get(id)?.state.reloadChanged();
         }
       }),

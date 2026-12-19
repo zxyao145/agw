@@ -11,7 +11,6 @@ import {
   type DocumentSessionHost,
   type ExtensionError,
   type FileViewerFile,
-  fromExtensionErrorData,
   type HostContext,
   isSaveShortcut,
   openDocumentSession,
@@ -19,7 +18,7 @@ import {
   type TextFormat,
 } from "@agw/extension-sdk";
 import type { SourceDocumentState } from "@agw/projects";
-import type { ExtensionIpcResult } from "@desktop/shared/contracts";
+import type { ExtensionHost } from "../extensions/extension-host";
 
 import {
   type ExtensionTextCodec,
@@ -30,11 +29,8 @@ import {
 /** `SourceDocument` 用到的宿主能力。The host capabilities `SourceDocument` uses. */
 export type SourceDocumentServices = {
   readFile(uri: string): Promise<Uint8Array>;
-  writeFile(
-    uri: string,
-    data: Uint8Array,
-    options: { overwrite: boolean; createParents: boolean; expectedSha256?: string },
-  ): Promise<null>;
+  readDocument: ExtensionHost["readDocument"];
+  saveDocument: ExtensionHost["saveDocument"];
   codec(): ExtensionTextCodec;
   /** `signal` 中止时撤回消息框。Aborting `signal` withdraws the message box. */
   showMessageBox(request: MessageBoxRequest, signal: AbortSignal): Promise<number>;
@@ -43,11 +39,6 @@ export type SourceDocumentServices = {
   setUnsaved(fileName: string | null): void;
   platform: HostContext["app"]["platform"];
 };
-
-function unwrap<T>(result: ExtensionIpcResult<T>): T {
-  if (result.ok) return result.value;
-  throw fromExtensionErrorData(result.error);
-}
 
 function requireFormat(format: TextFormat | null): TextFormat {
   if (format === null) throw new Error("A text document is written without a text format.");
@@ -79,14 +70,26 @@ export class SourceDocument {
     file: FileViewerFile,
     services: SourceDocumentServices,
   ): Promise<SourceDocument> {
-    return new SourceDocument(await loadCodeTextModel(), file, services);
+    const loading = loadCodeTextModel();
+    const controller = new AbortController();
+    const first = services.readDocument({ uri: file.uri }, controller.signal);
+    void first.catch(() => undefined);
+    try {
+      return new SourceDocument(await loading, file, services, first, controller);
+    } catch (error) {
+      controller.abort();
+      throw error;
+    }
   }
 
   private constructor(
     public readonly model: CodeTextModel,
     file: FileViewerFile,
     private readonly services: SourceDocumentServices,
+    first: ReturnType<SourceDocumentServices["readDocument"]> | null,
+    controller: AbortController,
   ) {
+    this.closed.signal.addEventListener("abort", () => controller.abort(), { once: true });
     this.host = {
       setSaveStatus: async (status) => {
         this.saveStatus = status;
@@ -94,7 +97,7 @@ export class SourceDocument {
       },
       sessions: new Set(),
     };
-    this.session = openDocumentSession<number>(
+    this.session = openDocumentSession<{ version: number; text?: string }>(
       {
         readFile: (uri) => services.readFile(uri),
         showMessageBox: (options) =>
@@ -112,9 +115,16 @@ export class SourceDocument {
       // focus is inside it.
       { file: { uri: file.uri, name: file.name }, shortcutPlatform: null },
       {
-        read: async (uri, encoding) => {
-          const bytes = await services.readFile(uri);
-          const decoded = unwrap(await services.codec().decodeText(bytes, encoding ?? undefined));
+        read: async (uri, encoding, knownSha256, reload, signal) => {
+          const pending =
+            first ??
+            services.readDocument(
+              { uri, encoding: encoding ?? undefined, knownSha256, reload },
+              signal,
+            );
+          first = null;
+          const decoded = await pending;
+          if (!decoded) return null;
           return {
             kind: "text",
             text: decoded.text,
@@ -122,26 +132,22 @@ export class SourceDocument {
             sha256: decoded.sha256,
           };
         },
-        write: async (uri, _snapshot, _baseline, format, expectedSha256) => {
-          const encoded = unwrap(
-            await services.codec().encodeText(model.serialize(), requireFormat(format)),
+        write: async (uri, snapshot, _baseline, format, expectedSha256, unconfirmed) => {
+          snapshot.text ??= model.serialize();
+          const hash = await services.saveDocument(
+            { uri, text: snapshot.text, ...requireFormat(format), expectedSha256 },
+            unconfirmed,
           );
-          // null 时只创建文件，不覆盖已有文件。null only creates the file and never overwrites one.
-          await services.writeFile(
-            uri,
-            encoded.bytes,
-            expectedSha256 === null
-              ? { overwrite: false, createParents: false }
-              : { overwrite: true, createParents: false, expectedSha256 },
-          );
-          return encoded.sha256;
+          delete snapshot.text;
+          return hash;
         },
         load: (content) => {
           if (content.kind !== "text") throw new Error("A text document read binary content.");
           model.load({ text: content.text, eol: content.format.eol }, this.session.file);
         },
-        snapshot: () => model.snapshot(),
-        matches: (snapshot) => model.matches(snapshot),
+        snapshot: () => ({ version: model.snapshot() }),
+        composing: () => model.composing?.() ?? false,
+        matches: (snapshot) => model.matches(snapshot.version),
         version: () => model.version(),
         eol: () => model.eol(),
       },
@@ -168,8 +174,13 @@ export class SourceDocument {
    */
   public show(file: FileViewerFile): void {
     if (this.disposed) return;
+    if (file.uri === this.session.file.uri && this.session.state === "dirty") return this.refresh();
     if (file.uri !== this.session.file.uri) this.model.beginSwitch();
     this.run(this.session.show({ uri: file.uri, name: file.name }));
+  }
+
+  public refresh(): void {
+    if (!this.disposed) this.run(this.session.validate!());
   }
 
   public dispose(): void {

@@ -6,7 +6,7 @@ import { openMarkdown, readTestInputs } from "./test-editor";
 const { splitFrontMatter } = await import("../markdown/front-matter");
 const { withoutTrailingNewlines } = await import("../markdown/markdown-syntax");
 const { recordBlock } = await import("../markdown/markdown-blocks");
-const { lexEditorMarkdown } = await import("./markdown-parser");
+const { lexEditorMarkdown, parseEditorMarkdown } = await import("./markdown-parser");
 const {
   MarkdownSourceMapError,
   footnoteContainerText,
@@ -26,8 +26,7 @@ test("every input file's block and list item ranges hold their token's raw text 
   for (const { name, source } of readTestInputs()) {
     const normalized = normalizeSourceLineEndings(source);
     const { prefix, body } = splitFrontMatter(normalized.text);
-    const sourceBodyOffset = normalized.sourceOffsets[prefix.length];
-    const blocks = mapSourceBlocks(source.slice(sourceBodyOffset), sourceBodyOffset);
+    const blocks = mapSourceBlocks(normalized, prefix.length, lexEditorMarkdown(body));
     const tokens = nonSpaceTokens(body);
     assert.equal(blocks.length, tokens.length, name);
     blocks.forEach((block, index) => {
@@ -64,13 +63,37 @@ test("documents with and without footnotes map their blocks; the footnote contai
     ["a[^1]\n\n[^1]: note\n", ["a[^1]", "[^1]: note"]],
     ["", []],
   ] as const) {
-    const blocks = mapSourceBlocks(source, 0);
+    const blocks = mapSourceBlocks(
+      normalizeSourceLineEndings(source),
+      0,
+      lexEditorMarkdown(source),
+    );
     assert.deepEqual(
       blocks.map((block) => source.slice(block.range.from, block.range.to)),
       texts,
       JSON.stringify(source),
     );
   }
+});
+
+test("the parser exposes the original table and footnote tokens once per document", () => {
+  const body = "# 章节\n| a | b |\n| --- | --- |\n| `x|y` | 1 |\n\nNote[^1]\n\n[^1]: detail\n";
+  for (const text of [body, "Plain.\n", body]) {
+    let calls = 0;
+    const parsed = parseEditorMarkdown(text, (tokens) => {
+      calls++;
+      assert.deepEqual(
+        tokens.map((t) => t.raw),
+        lexEditorMarkdown(text).map((t) => t.raw),
+      );
+    });
+    assert.equal(calls, 1);
+    assert.deepEqual(parsed, parseEditorMarkdown(text));
+  }
+  const source = ("---\ntitle: Doc\n---\n" + body).replaceAll("\n", "\r\n");
+  const { baseline } = openMarkdown(source);
+  const { from, to } = baseline.blocks[2].range;
+  assert.equal(source.slice(from, to), "| a | b |\r\n| --- | --- |\r\n| `x|y` | 1 |");
 });
 
 test("the baseline maps every block of the loaded document to its source range", () => {
@@ -90,7 +113,8 @@ test("the baseline maps every block of the loaded document to its source range",
 });
 
 test("blocks that do not pair with the source tokens throw MarkdownSourceMapError", () => {
-  const blocks = mapSourceBlocks("- a\n- b\n", 0);
+  const source = "- a\n- b\n";
+  const blocks = mapSourceBlocks(normalizeSourceLineEndings(source), 0, lexEditorMarkdown(source));
   const list = { type: "bulletList", content: [{ type: "listItem" }] };
   assert.throws(() => pairSourceBlocks([], blocks), MarkdownSourceMapError);
   assert.throws(() => pairSourceBlocks([recordBlock(list)], blocks), MarkdownSourceMapError);

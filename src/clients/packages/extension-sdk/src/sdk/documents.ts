@@ -53,7 +53,15 @@ export type DocumentPlatform = {
 
 /** 一种文档的读写与适配器调用。Reading, writing and adapter calls of one document kind. */
 export type DocumentPort<Snapshot> = {
-  read(uri: string, encoding: string | null): Promise<DiskContent>;
+  read(
+    uri: string,
+    encoding: string | null,
+    knownSha256?: string,
+    reload?: boolean,
+    signal?: AbortSignal,
+  ): Promise<DiskContent | null>;
+  subscribe?(refresh: () => void): { dispose(): void };
+  composing?(): boolean;
   /** 序列化并写入，返回写入内容的哈希。Serializes and writes; returns the hash of the written content. */
   write(
     uri: string,
@@ -61,6 +69,7 @@ export type DocumentPort<Snapshot> = {
     baseline: Snapshot,
     format: TextFormat | null,
     expectedSha256: string | null,
+    unconfirmed: (sha256: string) => void,
   ): Promise<string>;
   load(content: DiskContent): void;
   snapshot(): Snapshot;
@@ -125,7 +134,7 @@ export function reloadChangedDocuments(host: DocumentSessionHost): void {
 export function openTextDocument<Snapshot>(
   api: ExtensionApi,
   host: DocumentSessionHost,
-  options: SessionOptions & { adapter: TextDocumentAdapter<Snapshot> },
+  options: SessionOptions & { adapter: TextDocumentAdapter<Snapshot>; current?: boolean },
 ): DocumentSession {
   const { adapter } = options;
   return openDocumentSession<Snapshot>(
@@ -134,11 +143,19 @@ export function openTextDocument<Snapshot>(
     "text",
     extensionSessionOptions(api, options),
     {
-      read: async (uri, encoding) => {
-        const document = await api.fs.readTextDocument(
-          uri,
-          encoding === null ? undefined : { encoding },
-        );
+      subscribe: options.current ? api.documents.onDidChangeCurrent : undefined,
+      composing: adapter.composing,
+      read: async (uri, encoding, knownSha256, reload, signal) => {
+        const document =
+          options.current && api.documents.readCurrent
+            ? await api.documents.readCurrent(uri, {
+                encoding: encoding ?? undefined,
+                knownSha256,
+                reload,
+                signal,
+              })
+            : await api.fs.readTextDocument(uri, encoding === null ? undefined : { encoding });
+        if (!document) return null;
         return {
           kind: "text",
           text: document.text,
@@ -146,7 +163,31 @@ export function openTextDocument<Snapshot>(
           sha256: document.sha256,
         };
       },
-      write: async (uri, snapshot, baseline, format, expectedSha256) => {
+      write: async (uri, snapshot, baseline, format, expectedSha256, unconfirmed) => {
+        if (options.current && api.documents.saveCurrent) {
+          await new Promise<void>((resolve) => {
+            // 隐藏的 iframe 可能暂停绘制。Hidden iframes may suspend animation frames.
+            const timeout = setTimeout(resolve, 50);
+            requestAnimationFrame(() => {
+              clearTimeout(timeout);
+              setTimeout(resolve, 0);
+            });
+          });
+          performance.clearMarks("document-serialize-start");
+          performance.clearMarks("document-serialize-end");
+          performance.clearMarks("document-write-end");
+          performance.mark("document-serialize-start");
+          const text = adapter.serialize(snapshot, baseline);
+          performance.mark("document-serialize-end");
+          const { sha256 } = await api.documents.saveCurrent(
+            uri,
+            text,
+            { ...requireFormat(format), expectedSha256 },
+            unconfirmed,
+          );
+          performance.mark("document-write-end");
+          return sha256;
+        }
         const { sha256 } = await api.fs.writeTextDocument(
           uri,
           adapter.serialize(snapshot, baseline),
@@ -159,7 +200,11 @@ export function openTextDocument<Snapshot>(
       },
       load: (content) => {
         if (content.kind !== "text") throw new Error("A text document read binary content.");
-        adapter.load({ text: content.text, eol: content.format.eol });
+        adapter.load({
+          text: content.text,
+          eol: content.format.eol,
+          ...(options.current ? { sha256: content.sha256, encoding: content.format.encoding } : {}),
+        });
       },
       snapshot: () => adapter.snapshot(),
       matches: (snapshot) => adapter.matches(snapshot),
@@ -228,6 +273,7 @@ export function openDocumentSession<Snapshot>(
   const inputs: DocumentInput<Snapshot>[] = [];
   const callers = new Map<number, { resolve(): void; reject(error: ExtensionError): void }>();
   const listeners = new Set<() => void>();
+  const lifetime = new AbortController();
 
   /** 只取下一次状态转换要用的值。Samples only what the next transition uses. */
   const sample = (input: DocumentInput<Snapshot>): EditorSample => {
@@ -279,10 +325,24 @@ export function openDocumentSession<Snapshot>(
     if (disposed) return;
     switch (action.type) {
       case "read":
-        void port.read(action.uri, action.encoding).then(
-          (content) => dispatch({ type: "read-succeeded", content }),
-          (error: unknown) => dispatch({ type: "read-failed", error: toExtensionError(error) }),
-        );
+        void port
+          .read(
+            action.uri,
+            action.encoding,
+            model.running?.step.type === "refresh" ? model.baseline?.sha256 : undefined,
+            model.running?.task.type === "reload" ||
+              model.running?.task.type === "reopenWithEncoding",
+            lifetime.signal,
+          )
+          .then(
+            (content) =>
+              dispatch(
+                content
+                  ? { type: "read-succeeded", content, composing: port.composing?.() }
+                  : { type: "read-unchanged" },
+              ),
+            (error: unknown) => dispatch({ type: "read-failed", error: toExtensionError(error) }),
+          );
         return;
       case "read-hash":
         void platform
@@ -325,7 +385,14 @@ export function openDocumentSession<Snapshot>(
       }
       case "write":
         void port
-          .write(action.uri, action.snapshot, action.baseline, action.format, action.expectedSha256)
+          .write(
+            action.uri,
+            action.snapshot,
+            action.baseline,
+            action.format,
+            action.expectedSha256,
+            (sha256) => dispatch({ type: "write-unconfirmed", sha256 }),
+          )
           .then(
             (sha256) => dispatch({ type: "write-succeeded", sha256 }),
             (error: unknown) => dispatch({ type: "write-failed", error: toExtensionError(error) }),
@@ -400,12 +467,15 @@ export function openDocumentSession<Snapshot>(
     edited: () => dispatch({ type: "edited" }),
     save: () => request({ type: "save" }),
     show: (file) => request({ type: "show", file }),
+    validate: () => request({ type: "show", file: model.file, validate: true }),
     reload: () => request({ type: "reload" }),
     reopenWithEncoding: (encoding) => request({ type: "reopenWithEncoding", encoding }),
     saveWithEncoding: (encoding, bom) => request({ type: "saveWithEncoding", encoding, bom }),
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      lifetime.abort();
+      subscription?.dispose();
       host.sessions.delete(session);
       inputs.length = 0;
       if (shortcutPlatform !== null) window.removeEventListener("keydown", onKeyDown, true);
@@ -418,6 +488,9 @@ export function openDocumentSession<Snapshot>(
 
   if (shortcutPlatform !== null) window.addEventListener("keydown", onKeyDown, true);
   host.sessions.add(session);
+  const subscription = port.subscribe?.(() => {
+    void session.validate!().catch((error: unknown) => console.error(error));
+  });
   for (const action of opened.actions) perform(action);
   return session;
 }

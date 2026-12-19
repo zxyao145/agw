@@ -4,6 +4,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
+import { RecentMarkdown } from "../markdown/recent-markdown";
 import { inTableCell } from "./block-commands";
 import { createEditExtensions } from "./edit-extensions";
 import { EditOutline } from "./edit-outline";
@@ -24,9 +25,11 @@ type DocumentFile = { uri: string; name: string };
 /** 写回失败时界面显示的原因（设计第 571 行）。The reason shown when write-back fails (design line 571). */
 const ROUND_TRIP_MESSAGE = "the document can't be written as Markdown without changing it.";
 
-// 单元格里的普通输入直接使用文本事务，省去浏览器先修改大型表格 DOM 后的解析。
-// Insert plain text in a cell through a text transaction to avoid parsing the DOM after the browser edits a large table.
-function insertTableText(view: EditorView, event: InputEvent): boolean {
+const LONG_DOCUMENT_BLOCKS = 500;
+
+// 单元格、代码块和长文档的正文输入直接使用文本事务，省去浏览器修改 DOM 后的解析。
+// Insert plain text through a transaction to avoid reparsing cells, highlighted code and long documents after DOM edits.
+function insertBlockText(view: EditorView, event: InputEvent): boolean {
   const { selection } = view.state;
   const text = event.data;
   if (
@@ -38,10 +41,13 @@ function insertTableText(view: EditorView, event: InputEvent): boolean {
     !text ||
     /[\r\n]/u.test(text) ||
     !(selection instanceof TextSelection) ||
-    !selection.empty ||
-    !inTableCell(view.state)
+    !selection.empty
   )
     return false;
+
+  const block = selection.$from.parent.type.name;
+  const longParagraph = block === "paragraph" && view.state.doc.childCount >= LONG_DOCUMENT_BLOCKS;
+  if (block !== "codeBlock" && !longParagraph && !inTableCell(view.state)) return false;
 
   const [target] = event.getTargetRanges();
   if (
@@ -97,6 +103,7 @@ export class EditDocument {
    *  baseline on disk: the loaded document and every serialized snapshot. */
   private readonly baselines = new WeakMap<ProseMirrorNode, MarkdownBaseline>();
   private edits = 0;
+  private readonly recent = new RecentMarkdown<LoadedMarkdown>();
 
   public constructor(api: ExtensionApi, file: DocumentFile) {
     this.editor = new Editor({
@@ -109,8 +116,12 @@ export class EditDocument {
       }),
       // 共用的 Markdown 排版，document 密度。The shared Markdown typography in document density.
       editorProps: {
-        attributes: { class: "agw-prose", "data-density": "document" },
-        handleDOMEvents: { beforeinput: insertTableText },
+        attributes: ({ doc }) => ({
+          class: "agw-prose",
+          "data-density": "document",
+          "data-long-document": String(doc.childCount >= LONG_DOCUMENT_BLOCKS),
+        }),
+        handleDOMEvents: { beforeinput: insertBlockText },
       },
       enableContentCheck: true,
       onContentError: ({ error }) => {
@@ -128,11 +139,18 @@ export class EditDocument {
     });
     this.session = api.documents.openText<ProseMirrorNode>({
       file,
+      current: true,
       adapter: {
-        load: (content) => this.load(content.text),
+        load: (content) => this.load(content.text, `${content.sha256}:${content.encoding}`),
         snapshot: () => this.editor.state.doc,
+        composing: () => this.editor.view.composing,
         serialize: (snapshot, baseline) => this.serialize(snapshot, baseline),
-        matches: (snapshot) => this.editor.state.doc.eq(snapshot),
+        matches: (snapshot) => {
+          // 增删文字会改变文档大小，等长替换和撤销仍需检查节点内容。
+          // Insertions and deletions change the size. Equal-length replacements and undo still need node equality.
+          const { doc } = this.editor.state;
+          return doc.content.size === snapshot.content.size && doc.eq(snapshot);
+        },
         version: () => this.edits,
       },
     });
@@ -140,6 +158,12 @@ export class EditDocument {
 
   /** 在 `view.onShow` 中调用。Called from `view.onShow`. */
   public show(file: DocumentFile): Promise<void> {
+    if (
+      file.uri === this.session.file.uri &&
+      this.session.state === "dirty" &&
+      this.session.validate
+    )
+      return this.session.validate();
     return this.session.show(file);
   }
 
@@ -150,14 +174,21 @@ export class EditDocument {
     this.editor.destroy();
   }
 
-  private load(text: string): void {
-    const loaded = loadMarkdown(text, this.editor.schema);
-    this.editor.commands.setContent(loaded.doc.content, { emitUpdate: false });
-    // 补节点的插件已经执行；用同一个文档新建状态，撤销历史随之清空。插件随之重新初始化，搜索条件需要再设置一次。
-    // The plugins that append nodes have run; a new state over the same document clears the undo history. The
-    // plugins reinitialize with it, so the search conditions are set again.
+  private load(text: string, version: string): void {
+    const loaded = this.recent.read(
+      this.session.file.uri,
+      text,
+      version,
+      () => loadMarkdown(text, this.editor.schema),
+      ({ doc }) => doc.nodeSize * 4 + doc.childCount * 128,
+    );
+    // 在内存中运行补充事务，视图只接收最终文档。Apply appended transactions in memory before updating the view.
     const { state } = this.editor;
-    this.editor.view.updateState(EditorState.create({ doc: state.doc, plugins: state.plugins }));
+    const load = state.tr
+      .replaceWith(0, state.doc.content.size, loaded.doc.content)
+      .setMeta("addToHistory", false);
+    const { doc } = state.apply(load);
+    this.editor.view.updateState(EditorState.create({ doc, plugins: state.plugins }));
     this.search.restore();
     this.baselines.set(this.editor.state.doc, editorBaseline(loaded, this.editor.state.doc));
   }

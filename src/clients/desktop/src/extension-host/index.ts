@@ -81,6 +81,9 @@ parent.on(
         services,
         httpRequest.request,
         httpRequest.cancel,
+        createExtensionRpcPort(extensionNativePort(ports[1]), {
+          maxBulkBytes: MAX_TRUSTED_EXTENSION_RPC_BULK_BYTES,
+        }),
       );
       workbench = attached;
       port.once("close", () => {

@@ -1,0 +1,66 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -792,3 +792,5 @@ class ViewDesc {
+     posBeforeChild(child) {
++        if (this.updatedBlock && this.updatedBlock.desc === child)
++            return this.updatedBlock.offset;
+         for (let i = 0, pos = this.posAtStart;; i++) {
+             let cur = this.children[i];
+@@ -926,3 +928,6 @@ class ViewDesc {
+     domFromPos(pos, side) {
++        const block = this.updatedBlock;
++        if (block && pos > block.offset && pos < block.offset + block.desc.size)
++            return block.desc.domFromPos(pos - block.offset - block.desc.border, side);
+         if (!this.contentDOM)
+             return { node: this.dom, offset: 0, atom: pos + 1 };
+@@ -1035,3 +1040,8 @@ class ViewDesc {
+         let from = Math.min(anchor, head), to = Math.max(anchor, head);
++        const block = this.updatedBlock;
++        if (block && from > block.offset && to < block.offset + block.desc.size) {
++            const start = block.offset + block.desc.border;
++            return block.desc.setSelection(anchor - start, head - start, view, force);
++        }
+         for (let i = 0, offset = 0; i < this.children.length; i++) {
+             let child = this.children[i], end = offset + child.size;
+@@ -1387,3 +1397,7 @@ class NodeViewDesc extends ViewDesc {
+     updateChildren(view, pos) {
++        if (!this.parent)
++            this.updatedBlock = null;
++        if (!this.parent && !this.dirty && !view.composing && this.node.childCount >= 500 && this.updateSingleBlock(view))
++            return;
+         let inline = this.node.inlineContent, off = pos;
+         let composition = view.composing ? this.localCompositionInfo(view, pos) : null;
+@@ -1488,3 +1502,32 @@ class NodeViewDesc extends ViewDesc {
+     }
++    updateSingleBlock(view) {
++        const { children, node, innerDeco } = this;
++        if (node.inlineContent || children.length !== node.childCount ||
++            !(innerDeco instanceof DecorationSet) || innerDeco.local.length)
++            return false;
++        let changed, offset = 0, next = 0;
++        const nested = innerDeco.children;
++        for (let i = 0; i < children.length; i++) {
++            const desc = children[i], child = node.child(i);
++            if (!(desc instanceof NodeViewDesc) || desc.dirty || desc.outerDeco.length || child.marks.length)
++                return false;
++            const hasDeco = nested[next] === offset;
++            const deco = hasDeco ? nested[next + 2] : DecorationSet.empty;
++            if (hasDeco) next += 3;
++            if (desc.node !== child || desc.innerDeco !== deco) {
++                const text = child.isTextblock && desc.constructor === NodeViewDesc;
++                const table = child.type.spec.tableRole === "table" && desc.contentDOM &&
++                    child.sameMarkup(desc.node) && child.childCount === desc.node.childCount;
++                if (changed || !(text || table))
++                    return false;
++                changed = { desc, child, deco, offset };
++            }
++            offset += child.nodeSize;
++        }
++        if (!changed || next !== nested.length || !changed.desc.update(changed.child, [], changed.deco, view))
++            return false;
++        this.updatedBlock = changed;
++        return true;
++    }
+     updateInner(node, outerDeco, innerDeco, view) {
+         this.updateOuterDeco(outerDeco);

@@ -59,6 +59,11 @@ import {
   CloudFileSystem as ExtensionCloudFileSystem,
 } from "../../renderer/src/runtime/extensions/cloud-file-system";
 import {
+  ProjectDocumentStore,
+  type DocumentRead,
+  type DocumentWrite,
+} from "./project-document-store";
+import {
   ExecutionService as ExtensionExecutionService,
   type SessionOwner,
 } from "../../renderer/src/runtime/extensions/execution-service";
@@ -195,6 +200,8 @@ export class UtilityExtensionBroker {
   private readonly broker: RendererExtensionBridgeBroker;
   private readonly executionService: ExtensionExecutionService;
   private readonly workbench: RpcEndpoint;
+  private readonly documents: ProjectDocumentStore;
+  private readonly documentPort?: RpcEndpoint;
   private readonly heartbeatTimer: ReturnType<typeof setInterval>;
   private sleeping = false;
   private readonly native: RpcEndpoint;
@@ -216,6 +223,7 @@ export class UtilityExtensionBroker {
     services: Pick<ExtensionNativeServices, "request">,
     httpRequest: AgwDesktopBridge["extensionHttpRequest"],
     cancelHttp: AgwDesktopBridge["cancelExtensionHttpRequest"],
+    documentPort?: RpcPort,
   ) {
     this.native = native;
     this.hostInstanceId = hostInstanceId;
@@ -226,9 +234,31 @@ export class UtilityExtensionBroker {
     this.context.onConnectionChanged(() => this.cloudGrants.clear());
 
     const bridge = this.createBridge();
-    const cloud = new ExtensionCloudFileSystem(this.context, this.cloudGrants, (location) => {
-      this.fireWorkbench("fileWritten", [location]);
+    const cloud = new ExtensionCloudFileSystem(this.context, this.cloudGrants, (location, item) => {
+      this.documents.invalidate(
+        { ...location, serverId: this.context.snapshot().server.id, type: "changed" },
+        false,
+      );
+      this.fireWorkbench("fileWritten", [{ ...location, item }]);
     });
+    this.documents = new ProjectDocumentStore(this.context, cloud, (event) => {
+      this.broker.documentsChanged(event);
+      this.fireWorkbench("documents.changed", [event]);
+    });
+    if (documentPort)
+      this.documentPort = new RpcEndpoint(documentPort, {
+        request: (method, args, signal) => {
+          if (method === "documents.readCurrent")
+            return this.documents.read({ kind: "host" }, args as DocumentRead, signal);
+          if (method === "documents.saveCurrent") {
+            const snapshot = args as DocumentWrite;
+            return this.documents.save({ kind: "host" }, snapshot, (sha256) =>
+              this.documentPort?.emit("documents.unconfirmed", { uri: snapshot.uri, sha256 }),
+            );
+          }
+          throw invalidArgument("Unknown document method.");
+        },
+      });
     const execution = new ExtensionExecutionService({
       context: this.context,
       deliver: (owner, event, data) => this.broker.deliverExecution(owner, event, data),
@@ -252,6 +282,7 @@ export class UtilityExtensionBroker {
       context: this.context,
       layout,
       cloud,
+      documents: this.documents,
       execution,
       a2a: new ExtensionA2AService(this.context),
       chat: this.chatSource(),
@@ -360,6 +391,7 @@ export class UtilityExtensionBroker {
   }
 
   public setSleeping(sleeping: boolean): void {
+    if (this.sleeping && !sleeping) this.documents.resync();
     this.sleeping = sleeping;
     if (!sleeping) {
       const now = performance.now();
@@ -398,6 +430,8 @@ export class UtilityExtensionBroker {
     this.availability.clear();
     this.openFileChecks.clear();
     this.workbench.close("ERR_FRAME_GONE", "The workbench port was closed.");
+    this.documentPort?.close("ERR_FRAME_GONE", "The document port was closed.");
+    this.documents.dispose();
   }
 
   private createBridge(): AgwDesktopBridge {
@@ -624,6 +658,16 @@ export class UtilityExtensionBroker {
           this.pendingConnections.set(key, { info, resolve, reject });
           this.tryAttach(key);
         });
+      }
+      case "documents.observe": {
+        const [owner, uri] = tuple<[string, string | null]>(value, 2);
+        this.documents.observe(owner, uri);
+        return null;
+      }
+      case "documents.refresh": {
+        const [event] = tuple<[Parameters<ProjectDocumentStore["invalidate"]>[0]]>(value, 1);
+        this.documents.invalidate(event);
+        return null;
       }
       case "call": {
         const [frameId, methodName, params] = tuple<[string, string, unknown]>(value, 3);

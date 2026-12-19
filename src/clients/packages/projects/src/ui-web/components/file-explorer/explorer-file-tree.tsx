@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useProjectFileScope } from "./project-file-scope";
 import {
   Folder,
@@ -22,6 +23,9 @@ import { Button, cn, useTextSelectionGesture } from "@agw/components";
 import {
   deleteFile,
   listFiles,
+  statFile,
+  type FileTreeChange,
+  type SubscribeFileChanges,
   resetFile,
   setFileStaged,
   type FileItem,
@@ -143,12 +147,14 @@ function FileTreeNode({
   defaultExpanded,
   contextMenuItems,
   refreshSignal,
-}: FileTreeNodeProps) {
+  flat,
+}: FileTreeNodeProps & { flat?: { expanded: boolean; loading: boolean; toggle(): void } }) {
   const { directoryId } = useProjectFileScope();
   const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
-  const [isExpanded, setIsExpanded] = React.useState(
+  const [expanded, setIsExpanded] = React.useState(
     defaultExpanded && item.type === FileItemType.Directory && (item.children?.length ?? 0) > 0,
   );
+  const isExpanded = flat?.expanded ?? expanded;
   // Use item.children if available (pre-built tree), otherwise empty for lazy loading
   const initialChildren = item.children || [];
   const [children, setChildren] = React.useState<FileTreeItem[]>(initialChildren);
@@ -209,9 +215,27 @@ function FileTreeNode({
       onFileRevealed();
     }
   });
+  const flatRow = flat !== undefined;
   React.useEffect(() => {
-    if (revealPath) reveal();
-  }, [revealPath, item.path, item.type]);
+    if (!revealPath) return;
+    const row = rowRef.current;
+    if (!flatRow || !row || item.type !== FileItemType.File) {
+      reveal();
+      return;
+    }
+    // 标签切换时等浏览器完成布局，再检查选中行是否需要滚动。
+    // On tab changes check row visibility after layout before scrolling the tree.
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        observer.disconnect();
+        if (entry.intersectionRatio < 1) reveal();
+        else onFileRevealed();
+      },
+      { threshold: 1 },
+    );
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [revealPath, item.path, item.type, flatRow, onFileRevealed]);
 
   // 跳过第一次的值；已展开的目录重新读取子项，未展开的目录丢弃旧子项，下次展开时读取。
   // Skip the first value; an expanded directory rereads its children, a collapsed one drops them and reads on the next expand.
@@ -231,6 +255,7 @@ function FileTreeNode({
   }, [refreshSignal]);
 
   const handleToggle = () => {
+    if (flat) return flat.toggle();
     if (item.type === FileItemType.Directory) {
       setIsExpanded(!isExpanded);
       if (!isExpanded && children.length === 0 && !item.children) {
@@ -318,6 +343,8 @@ function FileTreeNode({
       aria-label={isSelectable ? item.name : undefined}
       aria-selected={isSelectable && isFile ? isSelected : undefined}
       aria-expanded={isSelectable && !isFile ? isExpanded : undefined}
+      aria-level={flat ? level + 1 : undefined}
+      data-file-path={flat ? item.path : undefined}
       tabIndex={isSelectable ? -1 : undefined}
       className={
         isSelectable
@@ -399,7 +426,9 @@ function FileTreeNode({
               </span>
             )}
 
-            {isLoading && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
+            {(flat?.loading ?? isLoading) && (
+              <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+            )}
 
             {item.gitScope && (
               <GitScopeButton
@@ -504,6 +533,265 @@ function FileTreeNode({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+type Directory = { children: FileItem[]; pending?: symbol };
+type Row = { item: FileItem; level: number };
+const ProjectRow = React.memo(function ProjectRow({
+  expanded,
+  loading,
+  toggle,
+  ...row
+}: FileTreeNodeProps & { expanded: boolean; loading: boolean; toggle(path: string): void }) {
+  return (
+    <FileTreeNode {...row} flat={{ expanded, loading, toggle: () => toggle(row.item.path) }} />
+  );
+});
+
+/** 目录状态独立于可见行，行离开视口时保留展开状态。Expansion survives when rows leave the viewport. */
+export function ProjectFileTree({
+  rootItems,
+  subscribe,
+  refreshSignal,
+  ...props
+}: Pick<
+  FileTreeNodeProps,
+  | "projectId"
+  | "onFileSelect"
+  | "selectedPath"
+  | "onFileDeleted"
+  | "onFileReset"
+  | "contextMenuItems"
+  | "refreshSignal"
+> & { rootItems: FileItem[]; subscribe: SubscribeFileChanges }) {
+  const { directoryId } = useProjectFileScope();
+  const { projectId, selectedPath } = props;
+  const keyboard = useFileTreeKeyboard(true);
+  const selection = useFileTreeSelection(selectedPath, props.onFileSelect);
+  const [expanded, setExpanded] = React.useState(new Map<string, Directory>());
+  const rows = React.useMemo(() => {
+    const result: Row[] = [];
+    const append = (items: FileItem[], level: number) => {
+      for (const item of items) {
+        result.push({ item, level });
+        const directory = expanded.get(item.path);
+        if (directory && item.type === "directory") append(directory.children, level + 1);
+      }
+    };
+    append(rootItems, 0);
+    return result;
+  }, [rootItems, expanded]);
+  const virtual = rows.length > 200;
+  const getScrollElement = () =>
+    keyboard.ref?.current?.closest<HTMLElement>(".agw-file-scroll") ?? null;
+  const virtualizer = useVirtualizer({
+    enabled: virtual,
+    count: rows.length,
+    overscan: 10,
+    estimateSize: () => 28,
+    getItemKey: (index) => rows[index].item.path,
+    getScrollElement,
+    initialOffset: () => getScrollElement()?.scrollTop ?? 0,
+  });
+  const load = React.useCallback(
+    (path: string) => {
+      const pending = Symbol();
+      setExpanded((previous) => {
+        const children = previous.get(path)?.children ?? [];
+        return new Map(previous).set(path, { children, pending });
+      });
+      void listFiles(projectId, path, false, false, undefined, directoryId).then(
+        (data) => {
+          setExpanded((previous) =>
+            previous.get(path)?.pending !== pending
+              ? previous
+              : new Map(previous).set(path, { children: data.items }),
+          );
+        },
+        (error: Error) => {
+          toast.error(error.message);
+          setExpanded((previous) => {
+            if (previous.get(path)?.pending !== pending) return previous;
+            const next = new Map(previous);
+            next.delete(path);
+            return next;
+          });
+        },
+      );
+    },
+    [projectId, directoryId],
+  );
+  const refresh = React.useEffectEvent((change?: FileTreeChange) => {
+    if (change && change.directoryId !== (directoryId ?? null)) return;
+    if (!change || change.kind === "resync") {
+      for (const path of expanded.keys()) load(path);
+      return;
+    }
+    if (change.kind === "git") return;
+    const parent =
+      change.kind === "directory"
+        ? change.path
+        : change.path.slice(0, Math.max(0, change.path.lastIndexOf("/")));
+    const directory = expanded.get(parent);
+    if (!directory) return;
+    if (change.kind === "directory" || !directory.children.some((row) => row.path === change.path))
+      return load(parent);
+    const update = (item: FileItem) =>
+      setExpanded((previous) => {
+        const current = previous.get(parent);
+        if (!current || current.pending) return previous;
+        return new Map(previous).set(parent, {
+          children: current.children.map((row) => (row.path === item.path ? item : row)),
+        });
+      });
+    if (change.item) update(change.item);
+    else
+      void statFile(projectId, change.path, undefined, directoryId).then(update, () =>
+        load(parent),
+      );
+  });
+  React.useEffect(() => subscribe((change) => refresh(change)), [subscribe]);
+  React.useEffect(() => refresh(), [refreshSignal]);
+  const focus = React.useRef<string | null>(null);
+  const visible = virtual ? virtualizer.getVirtualItems() : [];
+  React.useLayoutEffect(() => {
+    if (!focus.current) return;
+    const row = keyboard.ref?.current?.querySelector<HTMLElement>(
+      `[data-file-path="${CSS.escape(focus.current)}"]`,
+    );
+    if (row) {
+      focus.current = null;
+      row.focus();
+    }
+  });
+  const reveal = selection.revealPath;
+  React.useEffect(() => {
+    if (!reveal) return;
+    const index = rows.findIndex((row) => row.item.path === reveal);
+    if (index >= 0) {
+      if (virtual) virtualizer.scrollToIndex(index, { align: "auto" });
+      return;
+    }
+    const ancestor = rows.find(
+      (row) =>
+        row.item.type === "directory" &&
+        reveal.startsWith(row.item.path + "/") &&
+        !expanded.has(row.item.path),
+    );
+    if (ancestor) load(ancestor.item.path);
+  }, [reveal, rows, expanded, load, virtual, virtualizer]);
+  const move = (event: React.KeyboardEvent) => {
+    const target = event.target as HTMLElement;
+    if (!target.dataset.filePath || event.altKey || event.metaKey || event.ctrlKey) return;
+    const index = rows.findIndex((row) => row.item.path === target.dataset.filePath);
+    if (index < 0) return;
+    const { item, level } = rows[index];
+    let next: number;
+    switch (event.key) {
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = rows.length - 1;
+        break;
+      case "ArrowDown":
+        next = index + 1;
+        break;
+      case "ArrowUp":
+        next = index - 1;
+        break;
+      case "ArrowLeft":
+        if (!level || expanded.has(item.path)) return;
+        next = rows.findIndex(
+          (row) => row.item.path === item.path.slice(0, item.path.lastIndexOf("/")),
+        );
+        break;
+      case "ArrowRight":
+        if (rows[index + 1]?.level !== level + 1) return;
+        next = index + 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (!rows[next]) return;
+    const path = rows[next].item.path;
+    const element = keyboard.ref?.current?.querySelector<HTMLElement>(
+      `[data-file-path="${CSS.escape(path)}"]`,
+    );
+    if (element) element.focus();
+    else {
+      focus.current = path;
+      virtualizer.scrollToIndex(next);
+    }
+  };
+  // 选中项变化只需要更新原行和新行。Changing selection updates only the previous and next rows.
+  const actions = React.useRef({ ...props, ...selection });
+  React.useLayoutEffect(() => {
+    actions.current = { ...props, ...selection };
+  });
+  const handlers = React.useMemo(
+    () => ({
+      onFileSelect: (...args: Parameters<FileTreeSelectionHandler>) =>
+        actions.current.onFileSelect(...args),
+      onFileRevealed: () => actions.current.onFileRevealed(),
+      onFileDeleted: (path: string) => actions.current.onFileDeleted?.(path),
+      onFileReset: (path: string) => actions.current.onFileReset?.(path),
+    }),
+    [],
+  );
+  const toggle = React.useCallback(
+    (path: string) => {
+      if (!expanded.has(path)) return load(path);
+      setExpanded(
+        (previous) =>
+          new Map([...previous].filter(([key]) => key !== path && !key.startsWith(path + "/"))),
+      );
+    },
+    [expanded, load],
+  );
+  const render = ({ item, level }: Row) => (
+    <ProjectRow
+      key={item.path}
+      {...handlers}
+      projectId={projectId}
+      contextMenuItems={props.contextMenuItems}
+      item={item}
+      level={level}
+      diffMode={false}
+      recursiveMode={false}
+      expanded={expanded.has(item.path)}
+      loading={!!expanded.get(item.path)?.pending}
+      toggle={toggle}
+      selectedPath={item.path === selectedPath ? selectedPath : null}
+      revealPath={item.path === reveal ? reveal : null}
+    />
+  );
+  return (
+    <div
+      className="agw-file-tree file-tree relative"
+      role="tree"
+      aria-label="Files"
+      {...keyboard}
+      onKeyDownCapture={move}
+      style={virtual ? { height: virtualizer.getTotalSize() } : undefined}
+    >
+      {virtual
+        ? visible.map((row) => (
+            <div
+              key={row.key}
+              ref={virtualizer.measureElement}
+              data-index={row.index}
+              className="absolute inset-x-0 top-0"
+              style={{ transform: `translateY(${row.start}px)` }}
+            >
+              {render(rows[row.index])}
+            </div>
+          ))
+        : rows.map(render)}
     </div>
   );
 }

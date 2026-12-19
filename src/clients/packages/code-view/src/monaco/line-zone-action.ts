@@ -33,6 +33,7 @@ export class LineActionController {
   private readonly anchor: HTMLDivElement;
   private readonly button: HTMLButtonElement;
   private readonly widget: monaco.editor.IOverlayWidget;
+  private mounted = false;
   private readonly canRun: monaco.editor.IContextKey<boolean>;
   private readonly marks: monaco.editor.IEditorDecorationsCollection;
   private readonly listeners: monaco.IDisposable[];
@@ -58,7 +59,6 @@ export class LineActionController {
       getDomNode: () => this.anchor,
       getPosition: () => null,
     };
-    editor.addOverlayWidget(this.widget);
     this.canRun = editor.createContextKey(CAN_RUN_CONTEXT_KEY, false);
     this.marks = editor.createDecorationsCollection();
     this.listeners = [
@@ -110,6 +110,7 @@ export class LineActionController {
 
   /** 整行标出的行。Lines marked across the whole line. */
   public setMarkedLines(lines: readonly number[]): void {
+    if (!lines.length && !this.marks.length) return;
     this.marks.set(
       lines.map((line) => ({
         range: new monaco.Range(line, 1, line, 1),
@@ -126,7 +127,7 @@ export class LineActionController {
     for (const listener of this.listeners) listener.dispose();
     this.registration?.dispose();
     this.marks.clear();
-    this.editor.removeOverlayWidget(this.widget);
+    if (this.mounted) this.editor.removeOverlayWidget(this.widget);
   }
 
   private runOn(line: number): void {
@@ -144,6 +145,11 @@ export class LineActionController {
       this.hoveredLine = null;
       this.button.classList.add(HIDDEN_CLASS);
       return;
+    }
+    // 鼠标首次移到可操作的行时再添加按钮。Mount the button on the first actionable hover.
+    if (!this.mounted) {
+      this.editor.addOverlayWidget(this.widget);
+      this.mounted = true;
     }
     this.hoveredLine = line;
     this.button.classList.remove(HIDDEN_CLASS);

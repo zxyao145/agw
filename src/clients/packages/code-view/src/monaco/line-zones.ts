@@ -36,6 +36,7 @@ export class LineZoneLayer {
    * Makes the zones match `zones` and returns each zone's container for a React portal.
    */
   public sync(zones: readonly LineZone[]): ReadonlyMap<string, HTMLElement> {
+    if (!this.entries.size && !zones.length) return new Map();
     const wanted = new Set(zones.map((zone) => zone.key));
     this.editor.changeViewZones((accessor) => {
       for (const [key, entry] of this.entries) {
@@ -59,6 +60,7 @@ export class LineZoneLayer {
 
   public dispose(): void {
     this.layoutListener.dispose();
+    if (!this.entries.size) return;
     this.editor.changeViewZones((accessor) => {
       for (const entry of this.entries.values()) {
         accessor.removeZone(entry.viewZoneId);

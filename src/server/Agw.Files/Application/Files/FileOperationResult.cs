@@ -3,6 +3,7 @@ namespace Agw.Files.Application.Files;
 public enum FileOperationStatus
 {
     Success,
+    Unchanged,
     NotFound,
     InvalidRequest,
     Failure,

@@ -40,6 +40,9 @@ const INVALID_RESULT: FindResult = { status: "invalid" };
  * Returns false without a current match.
  */
 function revealSearchMatch(view: EditorView): boolean {
+  // 输入也会请求滚动到光标。没有搜索条件时，无需在全文 DOM 中查找匹配。
+  // Typing also asks to reveal the caret. Skip the document-wide DOM lookup when no search is active.
+  if (!getSearchState(view.state)?.query.valid) return false;
   const match = view.dom.querySelector(ACTIVE_MATCH);
   if (!match) return false;
   revealMatch(() => match.getBoundingClientRect(), match, view.dom.closest(".edit-scroll"));

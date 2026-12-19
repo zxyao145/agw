@@ -1,0 +1,123 @@
+diff --git a/esm/vs/editor/browser/viewParts/overlayWidgets/overlayWidgets.js b/esm/vs/editor/browser/viewParts/overlayWidgets/overlayWidgets.js
+--- a/esm/vs/editor/browser/viewParts/overlayWidgets/overlayWidgets.js
++++ b/esm/vs/editor/browser/viewParts/overlayWidgets/overlayWidgets.js
+@@ -115,4 +115,4 @@ class ViewOverlayWidgets extends ViewPart {
+     }
+-    _renderWidget(widgetData, stackCoordinates) {
++    _renderWidget(widgetData, stackCoordinates, moreStacked) {
+         const domNode = widgetData.domNode;
+         if (widgetData.preference === null) {
+@@ -132,3 +132,4 @@ class ViewOverlayWidgets extends ViewPart {
+                 domNode.setTop(stackCoordinates[widgetData.preference]);
+-                stackCoordinates[widgetData.preference] += domNode.domNode.clientWidth;
++                if (moreStacked)
++                    stackCoordinates[widgetData.preference] += domNode.domNode.clientWidth;
+             }
+@@ -142,3 +143,4 @@ class ViewOverlayWidgets extends ViewPart {
+                 domNode.setTop(stackCoordinates[2 /* OverlayWidgetPositionPreference.TOP_CENTER */]);
+-                stackCoordinates[2 /* OverlayWidgetPositionPreference.TOP_CENTER */] += domNode.domNode.clientHeight;
++                if (moreStacked)
++                    stackCoordinates[2 /* OverlayWidgetPositionPreference.TOP_CENTER */] += domNode.domNode.clientHeight;
+             }
+@@ -166,4 +168,7 @@ class ViewOverlayWidgets extends ViewPart {
+     prepareRender(ctx) {
+-        this._viewDomNodeRect = getDomNodePagePosition(this._viewDomNode.domNode);
++        if (this._context.configuration.options.get(51 /* EditorOption.fixedOverflowWidgets */) &&
++            Object.values(this._widgets).some(({ preference, widget }) =>
++                preference !== null && typeof preference === 'object' && this._widgetCanOverflow(widget)))
++            this._viewDomNodeRect = getDomNodePagePosition(this._viewDomNode.domNode);
+     }
+     render(ctx) {
+@@ -173,6 +178,7 @@ class ViewOverlayWidgets extends ViewPart {
+         keys.sort((a, b) => (this._widgets[a].stack || 0) - (this._widgets[b].stack || 0));
++        const lastStacked = keys.findLastIndex(key => this._widgets[key].stack !== undefined);
+         for (let i = 0, len = keys.length; i < len; i++) {
+             const widgetId = keys[i];
+-            this._renderWidget(this._widgets[widgetId], stackCoordinates);
++            this._renderWidget(this._widgets[widgetId], stackCoordinates, i < lastStacked);
+         }
+     }
+diff --git a/esm/vs/editor/common/model/prefixSumComputer.js b/esm/vs/editor/common/model/prefixSumComputer.js
+--- a/esm/vs/editor/common/model/prefixSumComputer.js
++++ b/esm/vs/editor/common/model/prefixSumComputer.js
+@@ -141,4 +141,5 @@
+ class ConstantTimePrefixSumComputer {
+-    constructor(values) {
++    constructor(values, allOnes = false) {
++        this._allOnes = allOnes;
+         this._values = values;
+         this._isValid = false;
+@@ -152,3 +153,5 @@ class ConstantTimePrefixSumComputer {
+     getTotalSum() {
++        if (this._allOnes)
++            return this._values.length;
+         this._ensureValid();
+         return this._indexBySum.length;
+@@ -160,3 +163,5 @@ class ConstantTimePrefixSumComputer {
+     getPrefixSum(count) {
++        if (this._allOnes && Number.isInteger(count) && count >= 0 && count <= this._values.length)
++            return count;
+         this._ensureValid();
+         if (count === 0) {
+@@ -170,3 +175,5 @@ class ConstantTimePrefixSumComputer {
+     getIndexOf(sum) {
++        if (this._allOnes && Number.isInteger(sum) && sum >= 0 && sum < this._values.length)
++            return new PrefixSumIndexOfResult(sum, 0);
+         this._ensureValid();
+         const idx = this._indexBySum[sum];
+@@ -190,3 +197,4 @@ class ConstantTimePrefixSumComputer {
+     _invalidate(index) {
++        this._allOnes = false;
+         this._isValid = false;
+         this._validEndIndex = Math.min(this._validEndIndex, index - 1);
+diff --git a/esm/vs/editor/common/model/textModel.js b/esm/vs/editor/common/model/textModel.js
+--- a/esm/vs/editor/common/model/textModel.js
++++ b/esm/vs/editor/common/model/textModel.js
+@@ -427,6 +427,9 @@ class TextModel extends Disposable {
+             // Cannot word wrap huge files anyways, so it doesn't really matter
+             return false;
+         }
++        if (this._dominatedByLongLines !== undefined) {
++            return this._dominatedByLongLines;
++        }
+         let smallLineCharCount = 0;
+         let longLineCharCount = 0;
+         const lineCount = this._buffer.getLineCount();
+@@ -439,7 +442,8 @@ class TextModel extends Disposable {
+                 smallLineCharCount += lineLength;
+             }
+         }
+-        return (longLineCharCount > smallLineCharCount);
++        this._dominatedByLongLines = longLineCharCount > smallLineCharCount;
++        return this._dominatedByLongLines;
+     }
+     get uri() {
+         return this._associatedResource;
+@@ -531,6 +535,7 @@ class TextModel extends Disposable {
+         return this._buffer.getPositionAt(offset);
+     }
+     _increaseVersionId() {
++        this._dominatedByLongLines = undefined;
+         this._versionId = this._versionId + 1;
+         this._alternativeVersionId = this._versionId;
+     }
+diff --git a/esm/vs/editor/common/viewModel/viewModelLines.js b/esm/vs/editor/common/viewModel/viewModelLines.js
+--- a/esm/vs/editor/common/viewModel/viewModelLines.js
++++ b/esm/vs/editor/common/viewModel/viewModelLines.js
+@@ -40,8 +40,14 @@ class ViewModelLinesFromProjectedModel {
+         if (resetHiddenAreas) {
+             this.hiddenAreasDecorationIds = this.model.deltaDecorations(this.hiddenAreasDecorationIds, []);
+         }
+-        const linesContent = this.model.getLinesContent();
+-        const lineCount = linesContent.length;
++        const lineCount = this.model.getLineCount();
++        if (this.wrappingColumn === -1 && !this.wrapOnEscapedLineFeeds &&
++            this.hiddenAreasDecorationIds.length === 0 && this.model.getInjectedTextDecorations(this._editorId).length === 0) {
++            this.modelLineProjections = new Array(lineCount).fill(createModelLineProjection(null, true));
++            this._validModelVersionId = this.model.getVersionId();
++            this.projectedModelLineLineCounts = new ConstantTimePrefixSumComputer(new Array(lineCount).fill(1), true);
++            return;
++        }
+         const lineBreaksComputer = this.createLineBreaksComputer();
+         for (let i = 0; i < lineCount; i++) {
+             lineBreaksComputer.addRequest(i + 1, previousLineBreaks ? previousLineBreaks[i] : null);

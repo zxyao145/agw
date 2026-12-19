@@ -23,6 +23,7 @@ export interface CodeTextDisposable {
  * baseline reads as saved.
  */
 export interface CodeTextModel {
+  composing?(): boolean;
   /**
    * 读入内容；`file` 与当前文件不同，或者调用过 `beginSwitch` 时换成新模型。
    * Loads content; the model is replaced when `file` differs from the current file or after `beginSwitch`.

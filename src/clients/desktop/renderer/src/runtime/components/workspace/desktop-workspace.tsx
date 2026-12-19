@@ -214,8 +214,8 @@ function useWorkspaceSelection(
   const target = visibleSelection?.target;
   const conversationId = visibleSelection?.conversationId ?? null;
   const { selectedProject, agents, agentflows } = project;
-  // 当前 Project 与可见会话共同提供 extension context。The current Project and visible session supply the extension context.
-  React.useEffect(() => {
+  // 在文件查看器的 effect 发起首次读取前发布 Project。Publish the project before viewer effects start the first read.
+  React.useLayoutEffect(() => {
     if (!connectionKey) return;
     const agent = agents?.find((item) => item.id === target?.id);
     const agentflow = agentflows?.find((item) => item.id === target?.id);
@@ -240,15 +240,44 @@ function useWorkspaceProjectBindings(
 ) {
   const { selectedProjectId, refreshConversations, notifyFileWritten, isReconnecting } = project;
   React.useEffect(() => {
+    const disconnected = new Set<string | null>();
     host.setConversationRefresher((projectId) => {
       if (projectId === selectedProjectId) refreshConversations();
     });
-    host.setFileWriteListener(({ projectId, directoryId, path }) => {
-      if (projectId === selectedProjectId) notifyFileWritten(directoryId, path);
+    host.setFileWriteListener(({ projectId, directoryId, path, item }) => {
+      if (projectId === selectedProjectId)
+        notifyFileWritten(directoryId, path, { kind: "written", item });
+    });
+    host.setDocumentListener((event) => {
+      if (
+        event.projectId !== selectedProjectId ||
+        event.serverId !== host.context.snapshot().server.id
+      )
+        return;
+      if (event.type === "offline") {
+        if (!disconnected.has(event.directoryId)) {
+          disconnected.add(event.directoryId);
+          toast.warning("File updates disconnected. Checking for changes when files are shown.");
+        }
+        return;
+      }
+      if (event.type === "resync") disconnected.delete(event.directoryId);
+      if (event.type !== "saved" && event.type !== "ready" && event.type !== "heartbeat")
+        notifyFileWritten(event.directoryId, event.path, { kind: event.type });
+      const tab = activeTabOf(host.tabs.getSnapshot().group);
+      if (
+        event.type !== "git" &&
+        tab?.kind === "file" &&
+        tab.directoryId === event.directoryId &&
+        (!event.path || tab.path === event.path || tab.path.startsWith(event.path + "/"))
+      ) {
+        host.sourceDocuments.get(tab.id)?.refresh();
+      }
     });
     return () => {
       host.setConversationRefresher(null);
       host.setFileWriteListener(null);
+      host.setDocumentListener(null);
     };
   }, [host, selectedProjectId, refreshConversations, notifyFileWritten]);
   React.useEffect(() => tracker.setObscureAll(isReconnecting), [tracker, isReconnecting]);
@@ -407,17 +436,19 @@ function explorerMenuItems(
   );
 }
 
-function filesSidebar({
+function useFilesSidebar({
   host,
   entries,
   getGroup,
   serverId,
   project,
   activeFile,
+  fileViewerDefaults,
 }: SidebarTabs & {
   serverId: string;
   project: ChatProjectModel;
   activeFile: FileTab | null;
+  fileViewerDefaults: Readonly<Record<string, string>>;
 }): ChatFilesSidebarProps {
   const { selectedDirectory, selectedProjectId, onlyDiff } = project;
   const directoryId = selectedDirectory?.id ?? null;
@@ -425,9 +456,11 @@ function filesSidebar({
     selectedFile: activeFile,
     onFileSelected: (path, scope, { pinned }) => {
       if (!getGroup()) return;
-      host.tabs.openFile(
+      void host.openExplorerFile(
         { directoryId, path, diffScope: scope ?? null },
-        { preview: !pinned, replaceDiffView: onlyDiff },
+        pinned,
+        onlyDiff,
+        fileViewerDefaults,
       );
     },
     onFileDeleted: (path) => {
@@ -446,7 +479,10 @@ function filesSidebar({
           host.tabs.setFileView(tab.id, { diffScope: scope, diffFileView: tab.diffFileView });
       }
     },
-    contextMenuItems: explorerMenuItems(host, entries, serverId, selectedProjectId),
+    contextMenuItems: React.useMemo(
+      () => explorerMenuItems(host, entries, serverId, selectedProjectId),
+      [host, entries, serverId, selectedProjectId],
+    ),
   };
 }
 
@@ -469,6 +505,36 @@ function DesktopWorkspaceSidebar({
   const sidebarView =
     registry.views.get(workspaceLayout.activeSidebarViewId) ??
     registry.views.get(BUILT_IN_VIEWS.conversations)!;
+  const treeDirectory = project.selectedDirectory?.id ?? null;
+  const treeProject = project.selectedProjectId;
+  const visiblePath = activeTab?.kind === "file" && !activeTab.diffScope ? activeTab.path : null;
+  const fileDirectory = activeTab?.kind === "file" ? activeTab.directoryId : null;
+  React.useEffect(() => {
+    const root =
+      treeProject && sidebarView.id === BUILT_IN_VIEWS.files
+        ? formatCloudUri({ serverId, projectId: treeProject, directoryId: treeDirectory, path: "" })
+        : null;
+    host.observeDocuments("tree", root);
+    return () => host.observeDocuments("tree", null);
+  }, [host, serverId, sidebarView.id, treeDirectory, treeProject]);
+  React.useEffect(() => {
+    if (!treeProject || !visiblePath) return;
+    const uri = formatCloudUri({
+      serverId,
+      projectId: treeProject,
+      directoryId: fileDirectory,
+      path: visiblePath,
+    });
+    host.observeDocuments("visible", uri);
+    const refresh = () => host.refreshDocument(uri);
+    const interval = window.setInterval(refresh, 60000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      host.observeDocuments("visible", null);
+    };
+  }, [host, serverId, treeProject, visiblePath, fileDirectory]);
   const conversation = useConversationSidebar({
     host,
     getGroup,
@@ -476,13 +542,14 @@ function DesktopWorkspaceSidebar({
     projectId: project.selectedProjectId,
     currentConversationId: activeTab?.kind === "chat" ? activeTab.conversationId : null,
   });
-  const files = filesSidebar({
+  const files = useFilesSidebar({
     host,
     getGroup,
     entries: registry.explorerActions,
     serverId,
     project,
     activeFile: activeTab?.kind === "file" ? activeTab : null,
+    fileViewerDefaults: main.fileViewerDefaults,
   });
   return (
     <LeftSidebar

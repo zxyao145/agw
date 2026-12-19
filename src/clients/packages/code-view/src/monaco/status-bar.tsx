@@ -61,11 +61,13 @@ export function StatusBar({
   const [languageMenu, setLanguageMenu] = React.useState(false);
   const languages = React.useMemo(
     () =>
-      monaco.languages
-        .getLanguages()
-        .map((language) => ({ id: language.id, name: language.aliases?.[0] ?? language.id }))
-        .sort((left, right) => left.name.localeCompare(right.name)),
-    [],
+      languageMenu
+        ? monaco.languages
+            .getLanguages()
+            .map((language) => ({ id: language.id, name: language.aliases?.[0] ?? language.id }))
+            .sort((left, right) => left.name.localeCompare(right.name))
+        : [],
+    [languageMenu],
   );
 
   React.useEffect(() => {

@@ -27,6 +27,7 @@ export class ImageView implements NodeView {
   private node: ProseMirrorNode;
   private shown: Shown | null = null;
   private loading: AbortController | null = null;
+  private observer?: IntersectionObserver;
   private objectUrl: string | null = null;
 
   public constructor(
@@ -82,6 +83,19 @@ export class ImageView implements NodeView {
 
   private load(uri: string, shown: Shown): void {
     this.placeholder(shown, "Loading image");
+    if (typeof IntersectionObserver === "undefined") return this.fetch(uri, shown);
+    this.observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting) || this.shown !== shown) return;
+        this.observer?.disconnect();
+        this.fetch(uri, shown);
+      },
+      { rootMargin: "100% 0px" },
+    );
+    this.observer.observe(this.dom);
+  }
+
+  private fetch(uri: string, shown: Shown): void {
     const controller = new AbortController();
     this.loading = controller;
     createImageObjectUrl(this.api.fs, uri, controller.signal).then(
@@ -127,6 +141,7 @@ export class ImageView implements NodeView {
   }
 
   private release(): void {
+    this.observer?.disconnect();
     this.loading?.abort();
     this.loading = null;
     if (this.objectUrl !== null) URL.revokeObjectURL(this.objectUrl);

@@ -17,7 +17,7 @@ export const EXTENSION_RPC_RATE_BURST = 32;
 
 const BULK_THRESHOLD_BYTES = 64 * 1024;
 const TRANSPORT_ID = "agw-extension-rpc";
-const TRANSPORT_VERSION = 1;
+const TRANSPORT_VERSION = 2;
 const CONTROL_FRAME_OVERHEAD_BYTES = 96;
 
 type PathPart = string | number;
@@ -74,7 +74,7 @@ type RpcChunkFrame = {
   transferIndex: number;
   chunkIndex: number;
   final: boolean;
-  data: Uint8Array;
+  data: Uint8Array | string;
 };
 
 type RpcAckFrame = {
@@ -545,6 +545,7 @@ type InboundTransfer = {
   nextChunk: number;
   offset: number;
   bytes: Uint8Array | null;
+  parts?: string[];
   value?: Uint8Array | string;
 };
 
@@ -718,11 +719,13 @@ function validateChunkFrame(value: unknown): RpcChunkFrame {
     !nonNegativeSafeInteger(transferIndex) ||
     !nonNegativeSafeInteger(chunkIndex) ||
     typeof final !== "boolean" ||
-    !(data instanceof Uint8Array) ||
-    data.byteLength === 0 ||
-    data.byteLength > MAX_EXTENSION_RPC_BULK_CHUNK_BYTES ||
-    data.byteOffset !== 0 ||
-    data.buffer.byteLength !== data.byteLength
+    (typeof data === "string"
+      ? data.length === 0 || data.length * 2 > MAX_EXTENSION_RPC_BULK_CHUNK_BYTES
+      : !(data instanceof Uint8Array) ||
+        data.byteLength === 0 ||
+        data.byteLength > MAX_EXTENSION_RPC_BULK_CHUNK_BYTES ||
+        data.byteOffset !== 0 ||
+        data.buffer.byteLength !== data.byteLength)
   )
     throw invalidRpcMessage();
   return value as RpcChunkFrame;
@@ -750,54 +753,18 @@ function validateAckFrame(value: unknown): RpcAckFrame {
   return value as RpcAckFrame;
 }
 
-function nextStringChunk(value: string, offset: number): { data: Uint8Array; nextOffset: number } {
-  const end = Math.min(offset + MAX_EXTENSION_RPC_BULK_CHUNK_BYTES / 2, value.length);
-  const data = new Uint8Array((end - offset) * 2);
-  for (let index = offset; index < end; index++) {
-    const code = value.charCodeAt(index);
-    const target = (index - offset) * 2;
-    data[target] = code & 0xff;
-    data[target + 1] = code >>> 8;
+// MessagePort 原样传递 UTF-16 码元。每个码元仍计两个字节，跨分块的代理对在拼接后恢复。
+// MessagePort preserves UTF-16 code units. Charge two bytes per unit and rejoin split surrogate pairs on receipt.
+function* transferChunks({ value }: ExtensionRpcBulkTransfer): Generator<Uint8Array | string> {
+  const size =
+    typeof value === "string"
+      ? MAX_EXTENSION_RPC_BULK_CHUNK_BYTES / 2
+      : MAX_EXTENSION_RPC_BULK_CHUNK_BYTES;
+  for (let offset = 0; offset < value.length; offset += size) {
+    yield typeof value === "string"
+      ? value.slice(offset, offset + size)
+      : Uint8Array.from(value.subarray(offset, offset + size));
   }
-  if (data.byteLength === 0 || data.byteLength > MAX_EXTENSION_RPC_BULK_CHUNK_BYTES)
-    throw invalidRpcMessage();
-  return { data, nextOffset: end };
-}
-
-function* transferChunks(transfer: ExtensionRpcBulkTransfer): Generator<Uint8Array> {
-  if (transfer.kind === "bytes") {
-    const value = transfer.value as Uint8Array;
-    for (let offset = 0; offset < value.byteLength; offset += MAX_EXTENSION_RPC_BULK_CHUNK_BYTES) {
-      yield Uint8Array.from(
-        value.subarray(
-          offset,
-          Math.min(offset + MAX_EXTENSION_RPC_BULK_CHUNK_BYTES, value.byteLength),
-        ),
-      );
-    }
-    return;
-  }
-  const value = transfer.value as string;
-  for (let offset = 0; offset < value.length;) {
-    const chunk = nextStringChunk(value, offset);
-    yield chunk.data;
-    offset = chunk.nextOffset;
-  }
-}
-
-function decodeStringTransfer(value: Uint8Array): string {
-  if (value.byteLength % 2 !== 0) throw invalidRpcMessage();
-  const parts: string[] = [];
-  const chunkUnits = 8_192;
-  for (let offset = 0; offset < value.byteLength / 2; offset += chunkUnits) {
-    const end = Math.min(offset + chunkUnits, value.byteLength / 2);
-    const units: number[] = [];
-    for (let index = offset; index < end; index++) {
-      units.push(value[index * 2]! | (value[index * 2 + 1]! << 8));
-    }
-    parts.push(String.fromCharCode(...units));
-  }
-  return parts.join("");
 }
 
 function applyTransferValue(
@@ -1077,24 +1044,28 @@ class ExtensionRpcPortAdapter implements RpcPort {
       (item) => item.nextChunk < item.descriptor.chunkCount,
     );
     const transfer = inbound.transfers[frame.transferIndex];
+    const length = typeof frame.data === "string" ? frame.data.length * 2 : frame.data.byteLength;
     if (
       frame.transferIndex !== expectedTransfer ||
       !transfer ||
       frame.chunkIndex !== transfer.nextChunk ||
       frame.final !== (frame.chunkIndex === transfer.descriptor.chunkCount - 1) ||
-      transfer.offset + frame.data.byteLength > transfer.descriptor.byteLength
+      (typeof frame.data === "string") !== (transfer.descriptor.kind === "text") ||
+      transfer.offset + length > transfer.descriptor.byteLength
     )
       throw invalidRpcMessage();
-    transfer.bytes ??= new Uint8Array(transfer.descriptor.byteLength);
-    transfer.bytes.set(frame.data, transfer.offset);
-    transfer.offset += frame.data.byteLength;
+    if (typeof frame.data === "string") {
+      (transfer.parts ??= []).push(frame.data);
+    } else {
+      transfer.bytes ??= new Uint8Array(transfer.descriptor.byteLength);
+      transfer.bytes.set(frame.data, transfer.offset);
+    }
+    transfer.offset += length;
     transfer.nextChunk++;
     if (frame.final) {
       if (transfer.offset !== transfer.descriptor.byteLength) throw invalidRpcMessage();
-      transfer.value =
-        transfer.descriptor.kind === "bytes"
-          ? transfer.bytes
-          : decodeStringTransfer(transfer.bytes);
+      transfer.value = transfer.parts ? transfer.parts.join("") : transfer.bytes!;
+      transfer.parts = undefined;
     }
     this.acknowledge(frame.sequence, frame.transferIndex, frame.chunkIndex);
     if (inbound.transfers.every((item) => item.value !== undefined)) {

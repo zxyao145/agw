@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Agw.Files.Abstracts;
 using Agw.Files.Application.Files;
 using Agw.Files.Infrastructure.Git;
+using Agw.Files.Infrastructure.Storage;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -87,6 +88,98 @@ public sealed class FileAppServiceTransferTests : IDisposable
     }
 
     [Fact]
+    public async Task OpenReadAsync_KnownHash_UsesBytesAndRewindsChangedStream()
+    {
+        var path = Path.Combine(Workspace, "file.bin");
+        await File.WriteAllBytesAsync(path, [], Token);
+        var empty = Convert.ToHexString(SHA256.HashData(Array.Empty<byte>()));
+        var same = await _service.OpenReadAsync(ProjectId, "file.bin", Token, knownSha256: empty);
+        Assert.Equal(FileOperationStatus.Unchanged, same.Status);
+        Assert.Null(same.Value);
+        var initial = await _service.OpenReadAsync(ProjectId, "file.bin", Token);
+        await using (var stream = initial.Value!)
+            Assert.Equal(0, stream.Length);
+
+        await File.WriteAllBytesAsync(path, [1], Token);
+        var hash = Convert.ToHexString(SHA256.HashData(new byte[] { 1 }));
+        var modified = new FileInfo(path).LastWriteTimeUtc;
+        await File.WriteAllBytesAsync(path, [2], Token);
+        File.SetLastWriteTimeUtc(path, modified);
+        var changed = await _service.OpenReadAsync(ProjectId, "file.bin", Token, knownSha256: hash);
+        await using var content = changed.Value!;
+        Assert.Equal(2, content.ReadByte());
+        Assert.Equal(-1, content.ReadByte());
+        var invalid = await _service.OpenReadAsync(ProjectId, "file.bin", Token, knownSha256: "xyz");
+        Assert.Equal(FileOperationStatus.InvalidRequest, invalid.Status);
+    }
+
+    [Fact]
+    public async Task WatchAsync_RenameAndDelete_ReportsFileAndParent()
+    {
+        var watcher = new ProjectFileWatcher(
+            new ProjectFileSystemResolver(ProjectId, TestFileSystems.Local(Workspace)),
+            TimeProvider.System
+        );
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        await using var changes = watcher.WatchAsync(ProjectId, null, timeout.Token).GetAsyncEnumerator(timeout.Token);
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal("ready", changes.Current.Type);
+        async Task ExpectAsync(ProjectFileChange expected)
+        {
+            while (await changes.MoveNextAsync())
+                if (changes.Current == expected)
+                    return;
+            Assert.Fail($"Missing event {expected}");
+        }
+        var path = Path.Combine(Workspace, "a.md");
+        await File.WriteAllTextAsync(path, "hello", Token);
+        await ExpectAsync(new("changed", "a.md"));
+        File.Move(path, path + "x");
+        await ExpectAsync(new("changed", "a.mdx"));
+        File.Delete(path + "x");
+        await ExpectAsync(new("directory", ""));
+    }
+
+    [Fact]
+    public async Task WatchAsync_Over256PendingPaths_RequestsResyncAndResumes()
+    {
+        var watcher = new ProjectFileWatcher(
+            new ProjectFileSystemResolver(ProjectId, TestFileSystems.Local(Workspace)),
+            TimeProvider.System
+        );
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        await using var changes = watcher.WatchAsync(ProjectId, null, ct).GetAsyncEnumerator(ct);
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal("ready", changes.Current.Type);
+
+        // 消费端暂时停止读取，积累不同的文件路径。Hold the consumer while distinct paths accumulate.
+        for (var i = 0; i < 300; i++)
+            await File.WriteAllTextAsync(Path.Combine(Workspace, $"item-{i}.txt"), "item", ct);
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal(new ProjectFileChange("resync"), changes.Current);
+
+        await File.WriteAllTextAsync(Path.Combine(Workspace, "resumed.md"), "updated", ct);
+        while (await changes.MoveNextAsync())
+            if (changes.Current == new ProjectFileChange("changed", "resumed.md"))
+                return;
+        Assert.Fail("The subscription stopped after resync.");
+    }
+
+    [Fact]
+    public async Task OpenReadAsync_KnownHashOutsideWorkspace_RejectsPathBeforeReading()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "outside.md"), "external", Token);
+        var hash = Convert.ToHexString(SHA256.HashData("external"u8));
+        var exception = await Assert.ThrowsAsync<AgwException>(() =>
+            _service.OpenReadAsync(ProjectId, "../outside.md", Token, knownSha256: hash)
+        );
+        Assert.Equal(ErrorCodes.FilePathOutsideRoot.Code, exception.Code);
+    }
+
+    [Fact]
     public async Task OpenReadAsync_File_ReturnsContentStream()
     {
         byte[] content = [0x00, 0x10, 0xFF];
@@ -114,13 +207,15 @@ public sealed class FileAppServiceTransferTests : IDisposable
         Assert.Equal(expected, result.Status);
     }
 
-    [Fact]
-    public async Task OpenReadAsync_FileLargerThanTransferLimit_ThrowsFileTooLarge()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public async Task OpenReadAsync_FileLargerThanTransferLimit_ThrowsFileTooLarge(string? knownSha256)
     {
         CreateSparseFile(Path.Combine(Workspace, "large.bin"), FileAppService.MaxTransferBytes + 1);
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>
-            _service.OpenReadAsync(ProjectId, "large.bin", Token)
+            _service.OpenReadAsync(ProjectId, "large.bin", Token, knownSha256: knownSha256)
         );
 
         Assert.Equal(ErrorCodes.FileTooLarge.Code, exception.Code);

@@ -46,6 +46,9 @@ declare global {
   interface Window {
     fixture: {
       set(update: Partial<FixtureState>): void;
+      editor(): Promise<import("monaco-editor/editor/editor.api").editor.ICodeEditor>;
+      reattachAndCheckLongLines(): Promise<boolean>;
+      showOverlays(): Promise<void>;
       calls: unknown[][];
       /** 编辑器提供的格式化函数；没有时为 null。The editor's format function, or null. */
       format: (() => void) | null;
@@ -102,6 +105,35 @@ window.fixture = {
   calls: [],
   format: null,
   set: update,
+  async editor() {
+    const { monaco } = await import("../../src/monaco/setup");
+    return monaco.editor.getEditors()[0];
+  },
+  async reattachAndCheckLongLines() {
+    const { monaco } = await import("../../src/monaco/setup");
+    const editor = monaco.editor.getEditors()[0];
+    const model = editor.getModel();
+    editor.setModel(null);
+    editor.setModel(model);
+    return editor.getOption(monaco.editor.EditorOption.wrappingInfo).isDominatedByLongLines;
+  },
+  async showOverlays() {
+    const { monaco } = await import("../../src/monaco/setup");
+    const editor = monaco.editor.getEditors()[0];
+    const center = monaco.editor.OverlayWidgetPositionPreference.TOP_CENTER;
+    for (const [index, preference] of [center, center, { top: 34, left: 48 }].entries()) {
+      const node = document.createElement("div");
+      node.textContent = `overlay ${index}`;
+      node.style.height = "21px";
+      editor.addOverlayWidget({
+        getId: () => `overlay-${index}`,
+        getDomNode: () => node,
+        allowEditorOverflow: index === 2,
+        getPosition: () => ({ preference, stackOrdinal: index < 2 ? index : undefined }),
+      });
+    }
+    editor.render();
+  },
   text: {
     async load(text, eol, name) {
       textModel ??= await loadCodeTextModel();

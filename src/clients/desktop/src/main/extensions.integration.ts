@@ -488,6 +488,7 @@ async function serviceState(): Promise<{
   requests: string[];
   neverClosed: number;
   hub: {
+    files: { downloads: number; bytes: number; lists: number; writes: number; unchanged: number };
     held: number;
     heldClosed: number;
     hubOpen: number;
@@ -842,6 +843,10 @@ async function boot(): Promise<void> {
   if (
     config.phase === "first" ||
     config.phase === "isolation" ||
+    config.phase === "performance" ||
+    config.phase === "long-code" ||
+    config.phase === "documents" ||
+    config.phase === "documents-peer" ||
     config.phase === "frame-visibility" ||
     config.phase === "iframe-editors" ||
     config.phase === "themes" ||
@@ -4395,6 +4400,7 @@ async function clickFileInTree(path: string, pinned = false): Promise<void> {
   await untilHost(`Boolean(${item})`, `${path} in the file tree`);
   await evalHost(`(() => {
     const item = ${item};
+    window.__fileClick = performance.timeOrigin + performance.now();
     item.click();
     if (${pinned}) {
       item.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
@@ -4413,7 +4419,7 @@ async function openFileInTree(path: string, pinned = false): Promise<string> {
 }
 
 function shownFileIs(name: string): string {
-  return `[...document.querySelectorAll('${ACTIVE_WORKSPACE} span.font-medium')].some((element) => element.textContent === ${JSON.stringify(name)})`;
+  return `document.querySelector('${ACTIVE_WORKSPACE} .agw-file-title')?.textContent === ${JSON.stringify(name)}`;
 }
 
 function viewerTab(id: string): string {
@@ -5674,10 +5680,30 @@ async function untilFileBytes(path: string, expected: Buffer, label: string): Pr
 async function mixedShowing(predicate: string, label: string): Promise<FrameHandle> {
   const frame = await untilViewerFrame(EXTENSION_IDS.markdown, "markdown");
   await until(
-    async () =>
-      (await evalHost<boolean>(savedIn(MIXED_VIEWER))) &&
-      (await evalFrame<boolean>(frame, `Boolean(${EDITOR}) && (${predicate})`)),
+    async () => {
+      const error = await evalFrame<string | null>(
+        frame,
+        'document.querySelector(".document-error [role=alert] p:last-child")?.textContent ?? null',
+      );
+      if (error) throw new Error(`Mixed could not load ${label}: ${error}`);
+      return (
+        (await evalHost<boolean>(savedIn(MIXED_VIEWER))) &&
+        (await evalFrame<boolean>(frame, `Boolean(${EDITOR}) && (${predicate})`))
+      );
+    },
     label,
+    undefined,
+    async () =>
+      JSON.stringify({
+        saved: await evalHost<boolean>(savedIn(MIXED_VIEWER)),
+        status: await evalHost(
+          `document.querySelector('${ACTIVE_WORKSPACE} [data-file-save-status]')?.getAttribute("data-file-save-status")`,
+        ),
+        body: await evalFrame(
+          frame,
+          `({ready:Boolean(${EDITOR}), matches:Boolean(${predicate}), hidden:document.querySelector(".edit-scroll")?.hidden, inert:document.body.inert, blocks:[...document.querySelectorAll(".ProseMirror > *")].slice(-5).map(e=>[e.tagName,e.textContent.length])})`,
+        ),
+      }),
   );
   return frame;
 }
@@ -5701,6 +5727,8 @@ async function sourceShowing(predicate: string, label: string): Promise<void> {
         saveStatus: document.querySelector("[data-file-save-status]")?.getAttribute("data-file-save-status") ?? null,
         statusBar: ${SOURCE_STATUS},
         focused: ${SOURCE_FOCUSED},
+        error: ${SOURCE_ERROR},
+        loading: Boolean(document.querySelector('${SOURCE_AREA} p')?.textContent.startsWith("Loading ")),
         active: document.activeElement === null ? null : document.activeElement.tagName + " " + (document.activeElement.getAttribute("aria-label") ?? document.activeElement.className),
         matches: Boolean(${predicate}),
         text: (${SOURCE_TEXT}).slice(0, 120),
@@ -5773,7 +5801,13 @@ async function expectConflictDialog(
     clickable: [true, true, true],
     focused: "Cancel",
   });
-  if (frame !== null) assert.equal(await frame.visible(), true);
+  if (frame !== null)
+    await until(
+      () => frame.visible(),
+      `the ${title} editor behind the confirmation`,
+      10_000,
+      () => overlayState(frame),
+    );
 }
 
 /** 页面中运行的 worker 的脚本地址（通过 DevTools 协议）。Script URLs of the workers running in a page (through CDP). */
@@ -5907,21 +5941,21 @@ async function textEditorMarkdown(): Promise<void> {
   await selectViewer(MIXED_VIEWER);
   const mixed = await mixedShowing(`Boolean(${mixedBlock("Second paragraph", "p")})`, "edit.md");
 
-  // 1-2：修改一个 paragraph 后保存，只有这个 paragraph 变化；展开的 notes/ 重新读取子项。Editing one paragraph changes
-  // only that paragraph on save; the expanded notes/ reads its children again.
+  // 外部新文件应在保存之前出现。An external file should appear before saving.
   await placeCaret(mixed, mixedBlock("Second paragraph", "p"));
   await typeIn(mixed, " Typed in Mixed.");
   await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved marker");
   await writeFile(projectPath("notes/added.md"), "added on disk\n");
-  await delay(500);
-  assert.equal(await evalHost<boolean>(`Boolean(${treeItem("added.md")})`), false);
+  await untilHost(`Boolean(${treeItem("added.md")})`, "external addition in notes/");
+  const lists = (await serviceState()).hub.files.lists;
   await saveIn(mixed);
   await untilHost(`!${unsavedIn(MIXED_VIEWER)}`, "the unsaved marker to clear");
   const typed = original.replace("at the end.\n", "at the end. Typed in Mixed.\n");
   await untilFileText(path, typed, "the paragraph edit on disk");
-  await untilHost(`Boolean(${treeItem("added.md")})`, "notes/ to be read again after the save");
+  await delay(350);
+  assert.equal((await serviceState()).hub.files.lists, lists);
   pass("Mixed saves a paragraph edit with Cmd/Ctrl+S, changing only that paragraph on disk");
-  pass("saving in Mixed reads the expanded notes/ directory of the file tree again");
+  pass("external additions appear immediately and saving a file keeps expanded directories");
 
   // 3：修改链接定义中的地址，只有该定义所在的行变化。Editing a definition's address changes only its line.
   await placeCaret(
@@ -5994,7 +6028,9 @@ async function textEditorMarkdown(): Promise<void> {
     () =>
       evalFrame<boolean>(
         preview,
-        `document.querySelector("article.markdown-body h2")?.textContent === "New section"`,
+        `document.querySelector("article.markdown-body h2")?.textContent === "New section" &&
+          [...document.querySelectorAll("article.markdown-body li")].find((item) =>
+            item.textContent.includes("open task"))?.querySelector('input[type="checkbox"]')?.checked === true`,
       ),
     "the saved content in Preview",
   );
@@ -7370,6 +7406,14 @@ async function checkPreviewSearch(): Promise<void> {
   await selectPreview();
   const preview = await untilViewerFrame(EXTENSION_IDS.markdown, "preview");
   await until(
+    () => evalFrame<boolean>(preview, 'Boolean(document.querySelector(".mermaid-block"))'),
+    "the Mermaid source block in Preview",
+  );
+  await evalFrame(
+    preview,
+    'document.querySelector(".mermaid-block").scrollIntoView({ block: "center" })',
+  );
+  await until(
     () =>
       evalFrame<boolean>(
         preview,
@@ -7488,7 +7532,7 @@ async function checkMixedSearch(path: string, original: string): Promise<void> {
       evalFrame<boolean>(
         mixed,
         `${FIND_COUNT} === "3 of 4" && ${visible}
-          && document.querySelector('.code-block[data-diagram="rendered"]').hasAttribute("data-editing")`,
+          && document.querySelector('.code-block[data-diagram="rendered"]')?.hasAttribute("data-editing")`,
       ),
     "the Mermaid source match in Mixed",
     undefined,
@@ -7737,6 +7781,9 @@ async function checkFullscreenHeaders(): Promise<void> {
       }
       const centers = await evalHost<number[]>(`(() => {
         const header = ${header};
+        const titlebar = document.querySelector(".agw-titlebar");
+        if (getComputedStyle(titlebar).webkitAppRegion !== "no-drag")
+          throw new Error("${label} left the underlying title bar draggable");
         if (header.scrollWidth > header.clientWidth) throw new Error("${label} header overflowed");
         const controls = header.querySelectorAll(
           'input, button, [data-slot="dialog-title"]:not(.sr-only), [data-selectable-text] > span'
@@ -7753,6 +7800,10 @@ async function checkFullscreenHeaders(): Promise<void> {
       else await clickText("Cancel", OPEN_DIALOG);
       if (dirty) await clickText("Discard", `document.querySelector('[role="alertdialog"]')`);
       await untilHost(`!${OPEN_DIALOG}`, `${label} to close`);
+      await untilHost(
+        `getComputedStyle(document.querySelector(".agw-titlebar")).webkitAppRegion === "drag"`,
+        `${label} to restore title bar dragging`,
+      );
     }
   }
   await hostSend("DELETE", `/api/agentflows?id=${encodeURIComponent(flow.id)}`);
@@ -10824,7 +10875,8 @@ async function conflictsAndRefresh(): Promise<void> {
   await expectConflictDialog("Agw Desktop", "app.ts", null);
   await answerConfirmation("Cancel");
   assert.equal(await readFile(appPath, "utf8"), changedOnDisk);
-  assert.equal(await evalHost<boolean>(SOURCE_UNSAVED), true);
+  await untilHost(saveStatusIs("changed-on-disk"), "the external version warning after Cancel");
+  assert.equal(await evalHost<string>(SOURCE_TEXT), `${saved}// editor change`);
   pass(
     "saving a file changed on disk shows the Agw Desktop conflict in the confirmation window, and Cancel keeps the changes",
   );
@@ -10866,8 +10918,7 @@ async function conflictsAndRefresh(): Promise<void> {
   );
   pass("showing unchanged Source again reads the new content from disk");
 
-  // 7：有未保存修改时切到 Chat 再回来，Source 保留修改，不读取磁盘上的新内容。With unsaved changes, Chat and back keeps
-  // them in Source without reading the new disk content.
+  // 7：校验外部版本时保留编辑内容。Checking the external version preserves the draft.
   await untilHost(SOURCE_FOCUSED, "the focused Source editor");
   moveSourceCursor("end");
   await typeInSource("// kept");
@@ -10877,10 +10928,9 @@ async function conflictsAndRefresh(): Promise<void> {
   await writeFile(appPath, changedAgain);
   await activateWorkspaceTab(appTab, "agw.file");
   await untilHost(SOURCE_FOCUSED, "Source shown again");
-  await delay(500);
-  assert.equal(await evalHost<boolean>(SOURCE_UNSAVED), true);
+  await untilHost(saveStatusIs("changed-on-disk"), "the changed file warning");
   assert.equal(await evalHost<string>(SOURCE_TEXT), `${refreshed}// kept`);
-  pass("showing Source again with unsaved changes keeps them and does not read the file");
+  pass("returning to Source preserves the draft and warns about the external change");
 
   const configTab = await openFileInTree("config.json");
   assert.equal(noConfirmation(), true);
@@ -10893,7 +10943,7 @@ async function conflictsAndRefresh(): Promise<void> {
   );
   await answerConfirmation("Cancel");
   assert.equal(await evalHost<boolean>(shownFileIs("app.ts")), true);
-  assert.equal(await evalHost<boolean>(SOURCE_UNSAVED), true);
+  assert.equal(await evalHost<boolean>(saveStatusIs("changed-on-disk")), true);
   await closeWorkspaceTab(appTab);
   await expectConfirmation(
     "discard-unsaved",
@@ -10908,6 +10958,188 @@ async function conflictsAndRefresh(): Promise<void> {
   assert.equal(await readFile(appPath, "utf8"), changedAgain);
   pass(
     "switching files keeps unsaved Source changes and closing the edited tab offers Cancel and Discard",
+  );
+}
+
+async function largeSourceDecorations() {
+  const large = await openFileInTree("large-source.ts", true);
+  await sourceShowing(sourceIncludes("https://example.com/文档"), "the large TypeScript file");
+  const small = await openFileInTree("config.json", true);
+  await sourceShowing(sourceIncludes('"port": 8080'), "the small JSON file");
+  await activateWorkspaceTab(large, "agw.file");
+  await untilHost(SOURCE_FOCUSED, "the large Source editor to regain focus");
+  await typeInSource("// edit");
+  await untilHost(SOURCE_UNSAVED, "typing while Source decorations are pending");
+  await untilHost(
+    `[".detected-link", ".colorpicker-color-decoration", "[class*='bracket-highlighting-']"]
+      .every(selector => document.querySelector('${SOURCE_AREA} .view-lines').querySelector(selector))`,
+    "link, color and bracket decorations on the active large file",
+  );
+  // Monaco 将空格前后的输入作为两次撤销。Monaco separates undo groups at the space.
+  pressHostKey("z", [MOD]);
+  await untilHost(
+    `${SOURCE_STATUS}.startsWith("Ln 1, Col 3") && ${SOURCE_UNSAVED}`,
+    "undo the word",
+  );
+  pressHostKey("z", [MOD]);
+  await untilHost(saveStatusIs("saved"), "undo after decorations are ready");
+  await untilHost(
+    `(${SOURCE_TEXT}).startsWith("// https://example.com/文档")`,
+    "the original link",
+  );
+  await closeWorkspaceTab(large);
+  await closeWorkspaceTab(small);
+  pass("a large Source file restores decorations after switching tabs and preserves undo");
+}
+
+async function longTableNavigation() {
+  const path = projectPath("long-tables.md");
+  const original = await readFile(path, "utf8");
+  const tab = await openFileInTree("long-tables.md");
+  const mixed = await mixedShowing(
+    `document.querySelectorAll(".ProseMirror table").length === 300`,
+    "the long table document",
+  );
+  await placeCaret(mixed, mixedBlock("Section 0", "h1"));
+  await pressKey(mixed, "f", [MOD]);
+  await until(
+    () => evalFrame<boolean>(mixed, findInputFocused("Find")),
+    "Find in the table document",
+  );
+  await typeIn(mixed, "distant cell");
+  await until(
+    () => evalFrame<boolean>(mixed, currentMatchVisible(MIXED_CURRENT_MATCH, ".edit-scroll")),
+    "the match in an offscreen cell",
+    undefined,
+    findDiagnostics(mixed, MIXED_CURRENT_MATCH),
+  );
+  await pressKey(mixed, "Escape");
+  await clickInFrame(mixed, outlineItem("Section 110"));
+  const heading = mixedBlock("Section 110", "h1");
+  await until(
+    () =>
+      evalFrame<boolean>(
+        mixed,
+        `(() => {
+      const target = ${heading};
+      const top = target.getBoundingClientRect().top - document.querySelector(".edit-scroll").getBoundingClientRect().top;
+      return target.contains(getSelection().anchorNode) && Math.abs(top - ${OUTLINE_JUMP_OFFSET}) <= 1;
+    })()`,
+      ),
+    "the focused outline target after scrolling back through the tables",
+  );
+  const cell = `(${heading}).nextElementSibling.querySelector("td:last-child p")`;
+  await placeCaret(mixed, cell);
+  await typeIn(mixed, " edited");
+  await untilHost(unsavedIn(MIXED_VIEWER), "the edited cell");
+  await saveIn(mixed);
+  await untilHost(savedIn(MIXED_VIEWER), "the saved cell");
+  // 写回改动的表格时转义代码中的竖线，并在下一标题前加空行。
+  // The writer escapes the pipe and separates the changed table from the next heading.
+  const expected = original.replace("| `x|y` | 110 |\n", "| `x\\|y` | 110 edited |\n\n");
+  await untilFileText(path, expected, "only the edited table on disk");
+  await closeWorkspaceTab(tab);
+  pass("Mixed finds an offscreen cell, follows a distant heading and saves only the edited table");
+}
+
+async function switchDuringComposition() {
+  const tab = await openFileInTree("notes/plain.md");
+  const paragraph = mixedBlock("First plain paragraph.", "p");
+  const mixed = await mixedShowing(`Boolean(${paragraph})`, "a clean preview");
+  await clickInFrame(mixed, paragraph);
+  await placeCaret(mixed, paragraph);
+  await evalFrame(
+    mixed,
+    `document.addEventListener("compositionstart", () => {
+    window.__compositionStarted = true;
+  }, { once: true }); true`,
+  );
+  await browserDebugger(mixed.contents).sendCommand("Input.imeSetComposition", {
+    text: "中文",
+    selectionStart: 2,
+    selectionEnd: 2,
+  });
+  await until(
+    () =>
+      evalFrame<boolean>(
+        mixed,
+        `window.__compositionStarted && ${EDITOR}.textContent.includes("中文")`,
+      ),
+    "Chinese composition in Mixed",
+  );
+  const other = await openFileInTree("notes/edit.md");
+  assert.notEqual(tab, other);
+  await activateWorkspaceTab(tab, "agw.file");
+  const restored = await untilViewerFrame(EXTENSION_IDS.markdown, "markdown");
+  assert.equal(restored.frameId, mixed.frameId);
+  await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved IME draft");
+  assert.equal(await evalFrame<boolean>(restored, `${EDITOR}.textContent.includes("中文")`), true);
+  await closeWorkspaceTab(tab);
+  await expectConfirmation("discard-unsaved", ["plain.md", "· Mixed"], "the composed draft");
+  await answerConfirmation("Discard");
+  await untilHost(`!document.querySelector('${workspaceTab(tab)}')`, "the IME draft to close");
+  pass("switching previews during Chinese composition keeps the original draft and page");
+}
+
+async function concurrentEditors() {
+  const id = await openFileInTree("concurrent.txt");
+  await sourceShowing(sourceIncludes("original"), "the shared file");
+  moveSourceCursor("end");
+  await untilHost(`${SOURCE_STATUS}.startsWith("Ln 1, Col 9")`, "the first Desktop's end position");
+  await typeInSource(" draft");
+  await untilHost(SOURCE_UNSAVED, "the first Desktop's draft");
+  const peer = spawn(process.execPath, [__filename, "--document-peer"], { stdio: "inherit" });
+  const [exit] = await once(peer, "close");
+  assert.equal(exit, 0);
+  await readFile(join(__dirname, "documents-peer.complete"));
+  app.focus({ steal: true });
+  hooks.mainWindow()!.focus();
+  await untilHost(saveStatusIs("changed-on-disk"), "a second Desktop's change");
+  await focusSourceEditor();
+  assert.equal(await evalHost<string>(SOURCE_TEXT), "original draft");
+  saveInSource();
+  await expectConflictDialog("Agw Desktop", "concurrent.txt", null);
+  await answerConfirmation("Cancel");
+  await untilFileText(projectPath("concurrent.txt"), "original peer", "the second Desktop's save");
+  assert.equal(await evalHost<string>(SOURCE_TEXT), "original draft");
+  await closeWorkspaceTab(id);
+  await expectConfirmation("discard-unsaved", ["concurrent.txt", "· Source"], "the first draft");
+  await answerConfirmation("Discard");
+  await untilHost(`!document.querySelector('${workspaceTab(id)}')`, "the shared file to close");
+  pass("two Desktop processes keep independent drafts and detect a concurrent save");
+}
+
+async function editDuringSave() {
+  const path = projectPath("versions.txt");
+  const id = await openFileInTree("versions.txt");
+  await sourceShowing(sourceIncludes("original"), "the original file");
+  moveSourceCursor("end");
+  await untilHost(`${SOURCE_STATUS}.startsWith("Ln 1, Col 9")`, "the end of the original text");
+  await typeInSource(" v10");
+  await untilHost(SOURCE_UNSAVED, "version 10 before saving");
+  const before = (await serviceState()).hub.files;
+  saveInSource();
+  await untilHost(saveStatusIs("saving"), "the in-flight save");
+  await typeInSource(" v11");
+  await untilHost(sourceIncludes("original v10 v11"), "version 11 in the editor");
+  await untilFileText(path, "original v10", "only the submitted version on disk");
+  await untilHost(SOURCE_UNSAVED, "version 11 remains unsaved after acknowledgement");
+  assert.equal((await serviceState()).hub.files.writes, before.writes + 1);
+  saveInSource();
+  await untilHost(saveStatusIs("saved"), "the next save to use the confirmed baseline");
+  await untilFileText(path, "original v10 v11", "the second snapshot");
+  await typeInSource(" v12");
+  await untilHost(SOURCE_UNSAVED, "the draft before deletion");
+  await rm(path);
+  await untilHost(saveStatusIs("changed-on-disk"), "the deletion warning");
+  saveInSource();
+  await expectConflictDialog("Agw Desktop", "versions.txt", null);
+  await answerConfirmation("Overwrite");
+  await untilHost(saveStatusIs("saved"), "the confirmed recreation");
+  await untilFileText(path, "original v10 v11 v12", "the recreated file");
+  await closeWorkspaceTab(id);
+  pass(
+    "200 ms RTT keeps later input unsaved, and a deleted file is recreated only after confirmation",
   );
 }
 
@@ -11031,14 +11263,40 @@ async function measureOpen(frame: FrameHandle, ready: string) {
  * updated in the DOM and laid out.
  */
 async function measureKeystroke(frame: FrameHandle, element: string): Promise<number> {
-  await placeCaret(frame, element);
+  if (frame.embedded) browserDebugger(frame.contents);
   // 计时前将目标移到可见区域。Bring the target into view before timing the keystroke.
   await evalFrame(
     frame,
     `(() => {
-      (${element}).scrollIntoView({ block: "center", inline: "nearest" });
+      const target = ${element};
+      const block = target.getBoundingClientRect().height > innerHeight ? "end" : "center";
+      target.scrollIntoView({ block, inline: "nearest" });
       return ${NEXT_RENDERED_FRAME};
     })()`,
+  );
+  await until(async () => {
+    // macOS 上窗口可能属于后台应用，先激活应用再放置光标。计时仍从按键开始。
+    // A macOS window can belong to a background app. Activate it before placing the caret. Timing starts at keydown.
+    if (!hooks.mainWindow()!.isFocused()) {
+      app.focus({ steal: true });
+      hooks.mainWindow()!.focus();
+    }
+    await placeCaret(frame, element);
+    return evalFrame<boolean>(
+      frame,
+      `document.hasFocus() && document.activeElement === ${EDITOR} &&
+        getSelection().isCollapsed && (${element}).contains(getSelection().anchorNode)`,
+    );
+  }, "the caret to settle in the measured element before timing");
+  // 超长代码块的光标可能在编辑器获得焦点时离开视口。Focusing a tall block can scroll its caret out of view.
+  await evalFrame(
+    frame,
+    `(() => {
+    const caret = getSelection().getRangeAt(0).getBoundingClientRect();
+    if (caret.top >= 0 && caret.bottom <= innerHeight) return true;
+    document.querySelector(".edit-scroll").scrollTop += caret.top - innerHeight / 2;
+    return ${NEXT_RENDERED_FRAME};
+  })()`,
   );
   await evalFrame(
     frame,
@@ -11046,7 +11304,7 @@ async function measureKeystroke(frame: FrameHandle, element: string): Promise<nu
       const selection = getSelection();
       const caret = selection.rangeCount && selection.getRangeAt(0).getBoundingClientRect();
       if (!caret || caret.height === 0 || caret.top < 0 || caret.bottom > innerHeight) {
-        throw new Error("The caret must be visible before measuring input.");
+        throw new Error("The caret must be visible before measuring input: " + JSON.stringify({caret, innerHeight}));
       }
       let measuredElement = ${element};
       const target = () => {
@@ -11079,6 +11337,23 @@ async function measureKeystroke(frame: FrameHandle, element: string): Promise<nu
   return result;
 }
 
+// 虚拟机校时时，先后启动的渲染进程可能有不同的时钟原点。用往返时间约束偏移。
+// A VM clock correction can shift time origins across renderers. Bound the offset with round trips.
+async function viewerClock(frame: FrameHandle) {
+  const now = "performance.timeOrigin + performance.now()";
+  let lower = -Infinity;
+  let upper = Infinity;
+  for (let i = 0; i < 5; i++) {
+    const before = await evalHost<number>(now);
+    const viewer = await evalFrame<number>(frame, now);
+    const after = await evalHost<number>(now);
+    lower = Math.max(lower, viewer - after - 0.1);
+    upper = Math.min(upper, viewer - before + 0.1);
+  }
+  assert.ok(lower <= upper, "renderer clocks must be stable during calibration");
+  return { offset: (lower + upper) / 2, uncertainty: (upper - lower) / 2 };
+}
+
 /**
  * 按保存快捷键，测量从查看器中的 keydown 到宿主文件名后显示 "Saved" 的时间，以及其间查看器中最长的主线程任务（生成
  * 文本在一个任务中完成）。两个时刻在不同进程中记录，用 `performance.timeOrigin` 换算到同一时间轴。
@@ -11086,10 +11361,7 @@ async function measureKeystroke(frame: FrameHandle, element: string): Promise<nu
  * file name, plus the longest main-thread task in the viewer meanwhile (text generation runs in one task). The two
  * moments are recorded in different processes and put on one timeline with `performance.timeOrigin`.
  */
-async function measureSave(
-  frame: FrameHandle,
-  viewerId: string,
-): Promise<{ save: number; longestTask: number }> {
+async function measureSave(frame: FrameHandle, viewerId: string, offset: number) {
   // 保存前宿主显示未保存。Before saving, the host shows unsaved changes.
   await untilHost(
     `${selectedViewerIs(viewerId)} && ${saveStatusIs("unsaved")}`,
@@ -11103,14 +11375,20 @@ async function measureSave(
       window.__agwSaveObserver = new PerformanceObserver((list) => window.__agwSaveTasks.push(...list.getEntries()));
       window.__agwSaveObserver.observe({ type: "longtask" });
       window.__agwSaveStart = null;
-      window.addEventListener("keydown", () => { window.__agwSaveStart = performance.timeOrigin + performance.now(); }, { capture: true, once: true });
+      // SDK 可能在更早的监听器中同步生成文本。An earlier SDK listener may serialize synchronously.
+      window.addEventListener("keydown", (event) => { window.__agwSaveStart = performance.timeOrigin + event.timeStamp; }, { capture: true, once: true });
       return true;
     })()`,
   );
   await evalHost(
     `(() => {
       window.__agwSaved = new Promise((resolve) => {
+        window.__agwFeedback = null;
         const observer = new MutationObserver(() => {
+          if (window.__agwFeedback === null && (${saveStatusIs("saving")} || ${savedIn(viewerId)})) {
+            document.body.getBoundingClientRect();
+            window.__agwFeedback = performance.timeOrigin + performance.now();
+          }
           if (!(${savedIn(viewerId)})) return;
           document.body.getBoundingClientRect();
           const end = performance.timeOrigin + performance.now();
@@ -11128,8 +11406,16 @@ async function measureSave(
     })()`,
   );
   await saveIn(frame);
-  const end = await evalHost<number | null>("window.__agwSaved");
-  const result = await evalFrame<{ start: number | null; longestTask: number }>(
+  const saved = await evalHost<number | null>("window.__agwSaved");
+  const end = saved === null ? null : saved + offset;
+  const result = await evalFrame<{
+    start: number | null;
+    longestTask: number;
+    longTasks: number;
+    serialize: number | null;
+    write: number | null;
+    confirmed: number | null;
+  }>(
     frame,
     `(() => {
       window.__agwSaveObserver.disconnect();
@@ -11138,7 +11424,16 @@ async function measureSave(
       const durations = start === null ? [] : window.__agwSaveTasks
         .filter((task) => performance.timeOrigin + task.startTime >= start && performance.timeOrigin + task.startTime <= end)
         .map((task) => task.duration);
-      return { start, longestTask: Math.max(0, ...durations) };
+      const mark = (name) => performance.getEntriesByName(name).at(-1)?.startTime;
+      const capture = mark("document-serialize-start");
+      const serialized = mark("document-serialize-end");
+      const written = mark("document-write-end");
+      return {
+        start, longestTask: Math.max(0, ...durations), longTasks: durations.length,
+        serialize: serialized === undefined ? null : serialized - capture,
+        write: written === undefined ? null : written - serialized,
+        confirmed: written === undefined ? null : end - performance.timeOrigin - written,
+      };
     })()`,
   );
   if (end === null || result.start === null) {
@@ -11158,7 +11453,21 @@ async function measureSave(
       `The save did not finish: ${JSON.stringify({ end, ...result, state, errors })}`,
     );
   }
-  return { save: end - result.start, longestTask: result.longestTask };
+  const feedback = (await evalHost<number>("window.__agwFeedback")) + offset;
+  assert.ok(feedback >= result.start, JSON.stringify({ ...result, end, feedback }));
+  if (result.serialize !== null && result.write !== null && result.confirmed !== null) {
+    const measured = result.serialize + result.write + result.confirmed;
+    assert.ok(end - result.start + 1 >= measured, "save includes serialization and confirmation");
+  }
+  return {
+    save: end - result.start,
+    feedback: feedback - result.start,
+    longestTask: result.longestTask,
+    longTasks: result.longTasks,
+    serialize: result.serialize,
+    write: result.write,
+    confirmed: result.confirmed,
+  };
 }
 
 // 容器渲染之前表达式为 false，openProbe 的逐帧检查继续等待。Before the container renders the expression is false, so
@@ -11192,27 +11501,246 @@ function round(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function distribution(samples: number[]) {
+  const sorted = samples.toSorted((a, b) => a - b);
+  const percentile = (p: number) => round(sorted[Math.ceil(p * sorted.length) - 1]);
+  return { p50: percentile(0.5), p95: percentile(0.95) };
+}
+
+async function sourceClick(target: string, text: string) {
+  return evalHost<number>(`new Promise((resolve, reject) => {
+    const item = ${target};
+    const timeout = setTimeout(() => reject(new Error("Source not ready")), 30000);
+    const check = () => {
+      if (!(${SOURCE_FOCUSED} && ${sourceIncludes(text)})) return requestAnimationFrame(check);
+      document.body.getBoundingClientRect();
+      clearTimeout(timeout);
+      const elapsed = performance.now() - start;
+      const editor = document.querySelector('${SOURCE_AREA} .monaco-editor').parentElement;
+      if (!window.__sourceEditors.has(editor)) {
+        window.__sourceEditors.add(editor);
+        window.__editorCount++;
+      }
+      resolve(elapsed);
+    };
+    const start = performance.now();
+    item.click();
+    requestAnimationFrame(check);
+  })`);
+}
+
+async function warmDocuments(inputs: NonNullable<typeof config.performance>) {
+  const results: Record<string, unknown>[] = [];
+  const record = async (name: string, runs: number[]) => {
+    const result = {
+      name,
+      ...distribution(runs),
+      runs,
+      requests: (await serviceState()).hub.files,
+    };
+    console.log(`PERF ${JSON.stringify(result)}`);
+    results.push(result);
+  };
+  await openFileInTree(inputs.sources[0]);
+  await sourceShowing(sourceIncludes("// File 0."), "Source warm-up");
+  await evalHost(`(() => {
+    window.__sourceEditors = new WeakSet([document.querySelector('${SOURCE_AREA} .monaco-editor').parentElement]);
+    window.__editorCount = 1;
+    return true;
+  })()`);
+  const reads: number[] = [];
+  for (let index = 1; index < inputs.sources.length; index++) {
+    reads.push(await sourceClick(treeItem(basename(inputs.sources[index])), `// File ${index}.`));
+  }
+  await record("source-first-1024", reads);
+  const reopen: number[] = [];
+  for (let i = 0; i < 52; i++) {
+    const index = 49 + (i % 2);
+    const time = await sourceClick(treeItem(basename(inputs.sources[index])), `// File ${index}.`);
+    if (i >= 2) reopen.push(time);
+  }
+  await record("source-cached-1024", reopen);
+  const pinned = [
+    await openFileInTree(inputs.sources[49], true),
+    await openFileInTree(inputs.sources[50], true),
+  ];
+  const switches: number[] = [];
+  let pinnedStart = 0;
+  for (let i = 0; i < 52; i++) {
+    if (i === 2) pinnedStart = (await serviceState()).hub.files.downloads;
+    const time = await sourceClick(
+      `document.querySelector('${workspaceTab(pinned[i % 2])}')`,
+      `// File ${49 + (i % 2)}.`,
+    );
+    if (i >= 2) switches.push(time);
+  }
+  await record("source-pinned-1024", switches);
+  const pinnedDownloads = (await serviceState()).hub.files.downloads - pinnedStart;
+  const editorCount = await evalHost<number>("window.__editorCount");
+  for (const id of pinned) await closeWorkspaceTab(id);
+  const first: number[] = [];
+  const framesCreated = new Set<string>();
+  let lastTab: string | undefined;
+  for (const [index, path] of inputs.mixed.entries()) {
+    lastTab = await openFileInTree(path);
+    const frame = await mixedShowing(
+      `document.querySelector(".ProseMirror h1")?.textContent === "File ${index}."`,
+      "Mixed sample",
+    );
+    framesCreated.add(frame.frameId);
+    const timing = await mixedTimes(frame);
+    if (index > 0) first.push(timing.editable);
+  }
+  await record("mixed-first-100", first);
+  assert.ok(lastTab);
+  await closeWorkspaceTab(lastTab);
+  await until(
+    () => !frames().some((frame) => frame.kind === "fileViewer"),
+    "all file viewer pages to close",
+  );
+  await untilHost(
+    '!document.querySelector(\'[data-tab-kind="file"], [data-code-view="source"]\')',
+    "all Source editors and tabs to close",
+  );
+  pass(
+    "102 distinct files close without keeping a file viewer page or Source editor in the workspace",
+  );
+  return { results, framesCreated: framesCreated.size, editorCount, pinnedDownloads };
+}
+
+async function mixedTimes(frame: FrameHandle) {
+  const clock = await viewerClock(frame);
+  const start = (await evalHost<number>("window.__fileClick")) + clock.offset;
+  const times = await evalFrame<{ visible: number; editable: number }>(
+    frame,
+    `new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("No Mixed frame")), 15000);
+    function check() {
+      const mark = performance.getEntriesByName("mixed-visible").at(-1);
+      const visible = mark && performance.timeOrigin + mark.startTime - ${start};
+      if (!visible || visible < 0 || !document.querySelector(".ProseMirror")?.isContentEditable)
+        return requestAnimationFrame(check);
+      clearTimeout(timeout);
+      resolve({visible, editable: visible});
+    }
+    check();
+  })`,
+  );
+  return { ...times, clock };
+}
+
+/** 分开记录超长单个代码块的输入与高亮长任务。Measure input and long tasks for one large code block. */
+async function longCodePhase() {
+  await openFileInTree("long-code.md");
+  const code = `document.querySelector(".ProseMirror .code-block code")`;
+  const ready = `Boolean(${code}?.querySelector(".hljs-keyword"))`;
+  const mixed = await mixedShowing(ready, "the highlighted TypeScript block");
+  const size = await evalFrame<number>(mixed, `${code}.textContent.length`);
+  assert.ok(size >= 64000);
+  await measureKeystroke(mixed, code);
+  await until(() => evalFrame<boolean>(mixed, ready), "highlighting after warm-up");
+  await evalFrame(
+    mixed,
+    `(() => {
+    window.__longTasks = [];
+    window.__observer = new PerformanceObserver(list => {
+      for (const task of list.getEntries()) window.__longTasks.push(task.duration);
+    });
+    window.__observer.observe({ type: "longtask" });
+    return true;
+  })()`,
+  );
+  const runs: number[] = [];
+  for (let i = 0; i < 50; i++) {
+    runs.push(await measureKeystroke(mixed, code));
+    await until(() => evalFrame<boolean>(mixed, ready), "the updated highlighting");
+  }
+  await evalFrame(mixed, NEXT_RENDERED_FRAME);
+  const tasks = await evalFrame<number[]>(
+    mixed,
+    "window.__observer.disconnect(); window.__longTasks",
+  );
+  const result = {
+    size,
+    input: distribution(runs),
+    longestTask: Math.max(0, ...tasks),
+    runs,
+    tasks,
+  };
+  await writeFile(config.results, JSON.stringify(result));
+  console.log(`PERF ${JSON.stringify(result)}`);
+}
+
 async function performancePhase(): Promise<void> {
   assert.equal(
     await evalHost<string>(`getComputedStyle(document.documentElement).fontSize`),
     "16px",
   );
   const inputs = config.performance!;
-  const results: Record<string, unknown>[] = [];
+  if (inputs.cold !== null) {
+    const sample = inputs.markdown[inputs.cold];
+    const path = sample?.path ?? inputs.code;
+    const ready = sourceIncludes("export interface Record0");
+    await evalHost(`(() => {
+      document.addEventListener("click", (event) => {
+        if (event.target.textContent !== ${JSON.stringify(basename(path))}) return;
+        const start = performance.now();
+        let visible;
+        const check = () => {
+          if (${ready}) {
+            visible ??= performance.now() - start;
+            if (${SOURCE_FOCUSED}) {
+              window.__ready = {visible, editable: performance.now() - start};
+              return;
+            }
+          }
+          requestAnimationFrame(check);
+        };
+        if (${!sample}) requestAnimationFrame(check);
+      }, true);
+      return true;
+    })()`);
+    await openFileInTree(path);
+    let times: { visible: number; editable: number };
+    if (sample) {
+      const frame = await mixedShowing(MIXED_READY, "cold Mixed");
+      times = await mixedTimes(frame);
+    } else {
+      await sourceShowing(ready, "cold Source");
+      times = await until(() => evalHost<typeof times>("window.__ready"), "Source focus");
+    }
+    const result = {
+      kind: sample?.kind ?? "source",
+      kib: sample?.kib ?? 10240,
+      ...times,
+      requests: (await serviceState()).hub.files,
+      memoryKiB: app.getAppMetrics().map((m) => m.memory.workingSetSize),
+    };
+    await writeFile(config.results, JSON.stringify(result));
+    console.log(`COLD ${JSON.stringify(result)}`);
+    return;
+  }
+  const warm = await warmDocuments(inputs);
+  const results: Record<string, unknown>[] = [warm];
+  await writeFile(config.results, JSON.stringify(results));
   const failures: string[] = [];
   const check = (label: string, value: number, limit: number) => {
     if (value > limit) failures.push(`${label}: ${round(value)} ms > ${limit} ms`);
   };
+  for (const [index, limit] of [100, 50, 30, 150].entries()) {
+    const result = warm.results[index];
+    check(String(result.name), Number(result.p95), limit);
+  }
 
   for (const input of inputs.markdown) {
     await openFileInTree(input.path);
     await untilHost(selectedViewerIs(MIXED_VIEWER), `the Mixed tab for ${input.path}`);
     let mixed = await mixedShowing("true", input.path);
     const opens: number[] = [];
-    for (let run = 0; run < 3; run += 1) {
+    for (let run = -1; run < 50; run += 1) {
       const measured = await measureOpen(mixed, MIXED_READY);
       mixed = measured.current;
-      opens.push(measured.time);
+      if (run >= 0) opens.push(measured.time);
     }
     // 文档中间的 paragraph；表格组中 paragraph 都在单元格内。The paragraph in the middle of the document; in the tables
     // composition every paragraph is inside a cell.
@@ -11226,15 +11754,18 @@ async function performancePhase(): Promise<void> {
     // unsaved state appears with it) and keystrokes while changes are already unsaved.
     const keystrokes: number[] = [];
     const unsavedKeystrokes: number[] = [];
-    const saves: { save: number; longestTask: number }[] = [];
-    for (let run = 0; run < 3; run += 1) {
+    const saves: Awaited<ReturnType<typeof measureSave>>[] = [];
+    // 重新加载后先用鼠标激活新页面。Activate the new page with a click after reloading.
+    await clickInFrame(mixed, `document.querySelector(".ProseMirror > :is(h1, h2)")`);
+    await measureKeystroke(mixed, middle);
+    const clock = await viewerClock(mixed);
+    await measureSave(mixed, MIXED_VIEWER, clock.offset);
+    for (let run = 0; run < 50; run += 1) {
       keystrokes.push(await measureKeystroke(mixed, middle));
       await untilHost(unsavedIn(MIXED_VIEWER), "the unsaved marker after a keystroke");
       unsavedKeystrokes.push(await measureKeystroke(mixed, middle));
-      saves.push(await measureSave(mixed, MIXED_VIEWER));
+      saves.push(await measureSave(mixed, MIXED_VIEWER, clock.offset));
     }
-    // 代码块中输入只作为参考（CodeBlockLowlight 每次重建全部装饰），没有指标。Typing in a code block is for
-    // information only (CodeBlockLowlight rebuilds every decoration); no target applies.
     const codeKeystrokes: number[] = [];
     if (input.kind === "spaced" && input.kib === 631) {
       const blocks = await evalFrame<number>(
@@ -11242,39 +11773,47 @@ async function performancePhase(): Promise<void> {
         `document.querySelectorAll(".ProseMirror .code-block code").length`,
       );
       const block = `document.querySelectorAll(".ProseMirror .code-block code")[${Math.floor(blocks / 2)}]`;
-      for (let run = 0; run < 3; run += 1) {
-        codeKeystrokes.push(await measureKeystroke(mixed, block));
-        await measureSave(mixed, MIXED_VIEWER);
+      for (let run = -1; run < 50; run += 1) {
+        const time = await measureKeystroke(mixed, block);
+        if (run >= 0) codeKeystrokes.push(time);
+        await measureSave(mixed, MIXED_VIEWER, clock.offset);
       }
     }
     const result = {
       viewer: "Mixed",
-      file: input.path,
+      clock,
       kind: input.kind,
       kib: input.kib,
-      open: round(Math.min(...opens)),
-      keystroke: round(Math.min(...keystrokes)),
-      unsavedKeystroke: round(Math.min(...unsavedKeystrokes)),
-      save: round(Math.min(...saves.map((save) => save.save))),
-      longestSaveTask: round(Math.min(...saves.map((save) => save.longestTask))),
-      codeBlockKeystroke: codeKeystrokes.length > 0 ? round(Math.min(...codeKeystrokes)) : null,
+      open: distribution(opens),
+      keystroke: distribution(keystrokes),
+      unsavedKeystroke: distribution(unsavedKeystrokes),
+      save: distribution(saves.map((save) => save.save)),
+      feedback: distribution(saves.map((save) => save.feedback)),
+      longestSaveTask: Math.max(...saves.map((save) => save.longestTask)),
+      codeBlockKeystroke: codeKeystrokes.length ? distribution(codeKeystrokes) : null,
+      memoryKiB: app.getAppMetrics().map((m) => m.memory.workingSetSize),
+      requests: (await serviceState()).hub.files,
       runs: {
-        opens: opens.map(round),
-        keystrokes: keystrokes.map(round),
-        unsavedKeystrokes: unsavedKeystrokes.map(round),
+        opens,
+        keystrokes,
+        unsavedKeystrokes,
         saves,
-        codeKeystrokes: codeKeystrokes.map(round),
+        codeKeystrokes,
       },
     };
     results.push(result);
     console.log(`PERF ${JSON.stringify(result)}`);
-    check(`${input.path} open`, result.open, input.kib === 158 ? 1500 : 4000);
-    if (input.kib === 631) check(`${input.path} keystroke`, result.keystroke, 50);
-    if (input.kib === 631) check(`${input.path} save`, result.save, 1000);
+    await writeFile(config.results, JSON.stringify(results));
+    check(`${input.kind} open`, result.open.p95, input.kib === 158 ? 1500 : 4000);
+    if (input.kib === 631) {
+      check(`${input.kind} keystroke`, result.keystroke.p95, input.kind === "tables" ? 50 : 16);
+      if (result.codeBlockKeystroke) check("code input", result.codeBlockKeystroke.p95, 32);
+      check(`${input.kind} save`, result.save.p95, 1000);
+      check(`${input.kind} feedback`, result.feedback.p95, 16);
+    }
   }
 
-  // 10 MiB 的代码文件：第一次打开展开目录并加载 Monaco，之后测量三次。The 10 MiB code file: the first open expands
-  // the directories and loads Monaco, then three opens are measured.
+  // 预热 Monaco 后测量 10 MiB 文件。Measure the 10 MiB file after warming up Monaco.
   const firstLine = (await readFile(projectPath(inputs.code), "utf8"))
     .split("\n")
     .find((line) => line.trim() !== "")!
@@ -11283,7 +11822,7 @@ async function performancePhase(): Promise<void> {
   await openFileInTree(inputs.code);
   await sourceShowing(sourceIncludes(firstLine), `${inputs.code} in Source`);
   const opens: number[] = [];
-  for (let run = 0; run < 3; run += 1) {
+  for (let run = 0; run < 50; run += 1) {
     opens.push(await measureSourceOpen(inputs.code, sourceReady));
   }
   // 打开后可以输入；撤销后回到已保存状态。The editor accepts input after opening; undo returns to the saved status.
@@ -11293,14 +11832,13 @@ async function performancePhase(): Promise<void> {
   await untilHost(saveStatusIs("saved"), "undo in the 10 MiB file");
   const sourceResult = {
     viewer: "Source",
-    file: inputs.code,
     mib: 10,
-    open: round(Math.min(...opens)),
-    runs: { opens: opens.map(round) },
+    open: distribution(opens),
+    runs: { opens },
   };
   results.push(sourceResult);
   console.log(`PERF ${JSON.stringify(sourceResult)}`);
-  check(`${inputs.code} open`, sourceResult.open, 3000);
+  check("Source 10 MiB open", sourceResult.open.p95, 3000);
 
   await writeFile(config.results, `${JSON.stringify(results, null, 2)}\n`);
   assert.deepEqual(failures, []);
@@ -12804,7 +13342,10 @@ async function run(): Promise<void> {
     return;
   }
   if (config.phase === "iframe-editors") {
+    await textCodecBridge();
     await bundledDefaults();
+    await filesView();
+    await monacoDiffAndComments();
     await imageViewer();
     await excalidrawEditor();
     await textEditorPreview();
@@ -12814,7 +13355,9 @@ async function run(): Promise<void> {
     await markdownOutline();
     await markdownSearch();
     await markdownOutlineResize();
+    await sourceEditing();
     await conflictsAndRefresh();
+    await todoEditorFixture();
     return;
   }
   if (config.phase === "server-extension") {
@@ -12850,8 +13393,116 @@ async function run(): Promise<void> {
     await restartPhase();
     return;
   }
-  if (config.phase === "performance") {
-    await performancePhase();
+  if (config.phase === "documents-peer") {
+    await openFileInTree("concurrent.txt");
+    await sourceShowing(sourceIncludes("original"), "the second Desktop's copy");
+    moveSourceCursor("end");
+    await untilHost(
+      `${SOURCE_STATUS}.startsWith("Ln 1, Col 9")`,
+      "the second Desktop's end position",
+    );
+    await typeInSource(" peer");
+    await untilHost(SOURCE_UNSAVED, "the second Desktop's edit");
+    saveInSource();
+    await untilHost(saveStatusIs("saved"), "the second Desktop's save");
+    return;
+  }
+  if (config.phase === "documents") {
+    await goToExtensions();
+    await untilStatus(EXTENSION_IDS.markdown, "Active");
+    await goToChat();
+    await openFileInTree("notes/edit.md");
+    const first = await mixedShowing(
+      `Boolean(${mixedBlock("Second paragraph", "p")})`,
+      "the first document",
+    );
+    const original = await serviceState();
+    await openFileInTree("notes/plain.md");
+    await mixedShowing(
+      `!Boolean(${mixedBlock("Second paragraph", "p")}) && ${MIXED_READY}`,
+      "the second document",
+    );
+    await openFileInTree("notes/edit.md");
+    const again = await mixedShowing(
+      `Boolean(${mixedBlock("Second paragraph", "p")})`,
+      "the restored document",
+    );
+    assert.equal(again.frameId, first.frameId);
+    await selectViewer(MARKDOWN_VIEWER);
+    const preview = await untilViewerFrame(EXTENSION_IDS.markdown, "preview");
+    await until(
+      () =>
+        evalFrame<boolean>(
+          preview,
+          `document.querySelector("article.markdown-body h1")?.textContent === "Mixed sample"`,
+        ),
+      "the shared document in Preview",
+    );
+    await selectViewer("source");
+    await sourceShowing(sourceIncludes("Mixed sample"), "a shared Markdown file in Source");
+    const current = await serviceState();
+    assert.equal(current.hub.files.downloads - original.hub.files.downloads, 1);
+    pass("A → B → A reuses the Mixed page and shares saved content with Preview and Source");
+    await concurrentEditors();
+    await switchDuringComposition();
+    await largeSourceDecorations();
+    await longTableNavigation();
+    for (let i = 0; i < 20; i++) {
+      await evalHost(`${treeItem("folder-" + i)}.click(); true`);
+      await untilHost(`Boolean(${treeItem("child-" + i + ".txt")})`, "the newly expanded folder");
+    }
+    await textEditorMarkdown();
+    await conflictsAndRefresh();
+    await editDuringSave();
+    await evalHost(`(() => {
+      const directory = ${treeItem("many-files")};
+      directory.scrollIntoView({block:"center"});
+      directory.click();
+      return true;
+    })()`);
+    const rows = `document.querySelectorAll('.agw-file-tree [data-file-path]')`;
+    const treeState = () =>
+      evalHost<string>(`JSON.stringify({
+      count: ${rows}.length, first: ${rows}[0]?.getAttribute("data-file-path"),
+      last: ${rows}[${rows}.length-1]?.getAttribute("data-file-path"),
+      focused: document.activeElement?.getAttribute("data-file-path"),
+      offset: document.querySelector('.agw-file-scroll')?.scrollTop,
+      height: document.querySelector('.agw-file-scroll')?.scrollHeight,
+    })`);
+    await until(
+      () => evalHost<boolean>(`Boolean(document.querySelector('[data-file-path^="many-files/"]'))`),
+      "a virtualized file",
+      5000,
+      treeState,
+    );
+    assert.ok(await evalHost<boolean>(`${rows}.length < 100`));
+    await evalHost(`${rows}[0].focus(); true`);
+    pressHostKey("End");
+    await until(
+      () => evalHost<boolean>(`document.activeElement === ${rows}[${rows}.length - 1]`),
+      "keyboard focus on the final file",
+      5000,
+      treeState,
+    );
+    pressHostKey("Home");
+    await until(
+      () =>
+        evalHost<boolean>(
+          `document.activeElement === ${rows}[0] && document.querySelector('.agw-file-scroll').scrollTop < 10`,
+        ),
+      "keyboard focus on the first file",
+      5000,
+      treeState,
+    );
+    pass("20 expanded folders survive saves, and Home and End focus virtualized rows");
+    return;
+  }
+  if (config.phase === "performance" || config.phase === "long-code") {
+    await goToExtensions();
+    await untilStatus(EXTENSION_IDS.markdown, "Active");
+    await goToChat();
+    if (config.phase === "long-code") await longCodePhase();
+    else await performancePhase();
     return;
   }
   await beforeEnabling();

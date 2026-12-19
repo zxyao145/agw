@@ -92,15 +92,31 @@ export class MermaidDiagram {
   /** 渲染期间源码或主题有变化，结果作废。The source or theme changed during the render, so its result is dropped. */
   private stale = false;
   private destroyed = false;
+  private readonly observer?: IntersectionObserver;
+  private visible = typeof IntersectionObserver === "undefined";
+  private renderedTheme: string | null = null;
+  private renderedSource: string | null = null;
   private readonly themeSubscription: Disposable;
 
   /** `onStateChange` 在状态变化时调用。`onStateChange` runs whenever the state changes. */
   public constructor(
     private readonly api: ExtensionApi,
     private readonly onStateChange: () => void,
+    block?: Element,
   ) {
     this.dom = document.createElement("div");
     this.dom.className = "mermaid-diagram";
+    if (!this.visible) {
+      this.observer = new IntersectionObserver(
+        (entries) => {
+          this.visible = entries.some((entry) => entry.isIntersecting);
+          if (this.visible && !this.rendering) this.schedule();
+        },
+        { rootMargin: "100% 0px" },
+      );
+      // 空图表没有布局，观察包含源码的外层块。The empty diagram has no layout, observe the source block.
+      this.observer.observe(block ?? this.dom);
+    }
     this.dom.contentEditable = "false";
     this.openButton = previewButton();
     // 按钮自己处理按下与点击，使用方对图表区域的处理不会收到它们。The button handles its own press and click, so the
@@ -156,6 +172,7 @@ export class MermaidDiagram {
 
   public destroy(): void {
     this.destroyed = true;
+    this.observer?.disconnect();
     this.themeSubscription.dispose();
   }
 
@@ -164,7 +181,13 @@ export class MermaidDiagram {
       this.stale = true;
       return;
     }
-    if (!this.source.trim()) return;
+    if (!this.visible || this.destroyed || !this.source.trim()) return;
+    if (
+      this.currentState === "rendered" &&
+      this.renderedSource === this.source &&
+      this.renderedTheme === this.api.theme.get().kind
+    )
+      return;
     void this.run();
   }
 
@@ -184,12 +207,16 @@ export class MermaidDiagram {
       if (this.destroyed) return;
       if (!this.stale) {
         if (svg === null) this.showError(failure);
-        else this.showSvg(svg);
+        else {
+          this.renderedTheme = this.api.theme.get().kind;
+          this.renderedSource = source;
+          this.showSvg(svg);
+        }
         break;
       }
       source = this.source;
       // 渲染期间源码改为空：update 已经清空图表。The source became blank during the render; update cleared it.
-      if (!source.trim()) break;
+      if (!source.trim() || !this.visible) break;
     }
     this.rendering = false;
   }

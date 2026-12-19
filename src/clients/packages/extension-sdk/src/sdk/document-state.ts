@@ -58,7 +58,7 @@ export type SampleNeeds = { readonly [Key in keyof EditorSample]: boolean };
 /** 调用方发起的操作。Operations the caller starts. */
 export type DocumentOperation =
   | { readonly type: "save" }
-  | { readonly type: "show"; readonly file: DocumentFile }
+  | { readonly type: "show"; readonly file: DocumentFile; readonly validate?: boolean }
   | { readonly type: "reload" }
   | { readonly type: "reopenWithEncoding"; readonly encoding: string }
   | { readonly type: "saveWithEncoding"; readonly encoding: string; readonly bom: boolean };
@@ -66,7 +66,7 @@ export type DocumentOperation =
 /** 队列中的任务；同一文件的 show 为 `refresh`，其他文件的 show 为 `load`。Queued tasks. */
 export type DocumentTask =
   | { readonly type: "load" }
-  | { readonly type: "refresh" }
+  | { readonly type: "refresh"; readonly validate?: boolean }
   | { readonly type: "save" }
   | { readonly type: "reload" }
   | { readonly type: "reopenWithEncoding"; readonly encoding: string }
@@ -112,7 +112,7 @@ export type DocumentModel<Snapshot> = {
   readonly state: DocumentState;
   readonly baseline: Baseline<Snapshot> | null;
   /** Saving 与 Conflict 中正在写入的快照。The snapshot being written in Saving and Conflict. */
-  readonly pending: { readonly snapshot: Snapshot } | null;
+  readonly pending: { readonly snapshot: Snapshot; readonly unconfirmed?: string } | null;
   readonly changedOnDisk: boolean;
   readonly error: ExtensionError | null;
   /** 最近一次报告给宿主的未保存标记。The unsaved flag last reported to the host. */
@@ -125,13 +125,15 @@ export type DocumentModel<Snapshot> = {
 export type DocumentInput<Snapshot> =
   | { readonly type: "request"; readonly id: number; readonly operation: DocumentOperation }
   | { readonly type: "edited" }
-  | { readonly type: "read-succeeded"; readonly content: DiskContent }
+  | { readonly type: "read-succeeded"; readonly content: DiskContent; readonly composing?: boolean }
+  | { readonly type: "read-unchanged" }
   | { readonly type: "read-failed"; readonly error: ExtensionError }
   | { readonly type: "loaded"; readonly snapshot: Snapshot }
   | { readonly type: "load-failed"; readonly error: ExtensionError }
   | { readonly type: "save-checked" }
   | { readonly type: "captured"; readonly snapshot: Snapshot; readonly eol: Eol | null }
   | { readonly type: "write-succeeded"; readonly sha256: string }
+  | { readonly type: "write-unconfirmed"; readonly sha256: string }
   | { readonly type: "write-failed"; readonly error: ExtensionError }
   | { readonly type: "hash-read"; readonly sha256: string }
   | { readonly type: "hash-read-failed"; readonly error: ExtensionError }
@@ -389,15 +391,33 @@ function request<Snapshot>(
     return model;
   }
   let next = model;
+  if (
+    model.pending?.unconfirmed &&
+    (operation.type === "save" || operation.type === "saveWithEncoding")
+  ) {
+    actions.push({ type: "settle", id, error: null });
+    return model;
+  }
   let task: DocumentTask;
   if (operation.type !== "show") {
     task = operation;
   } else if (operation.file.uri === model.file.uri) {
     // 当前文件正在读取或等待读取时，show 随那次读取结束，不再读取一次。
     // While the current file is being read or waits to be read, the show ends with that read.
-    const joined = joinLoad(model, id);
+    const joined = operation.validate ? null : joinLoad(model, id);
     if (joined !== null) return joined;
-    task = { type: "refresh" };
+    if (
+      model.state === "failed" &&
+      (model.error?.code === "ERR_FRAME_GONE" ||
+        model.error?.code === "ABORT_ERR" ||
+        model.error?.code === "ERR_NETWORK" ||
+        model.error?.code === "ENOENT")
+    ) {
+      next = { ...model, state: "loading", error: null };
+      task = { type: "load" };
+    } else {
+      task = operation.validate ? { type: "refresh", validate: true } : { type: "refresh" };
+    }
   } else {
     // 宿主切换文件前已经确认放弃修改并清除了未保存状态：代数加 1，原来文件的结果与排队操作作废。
     // The host confirmed discarding and cleared the unsaved state before switching: the generation grows and the
@@ -473,8 +493,9 @@ function start<Snapshot>(
       actions.push({ type: "read", uri: model.file.uri, encoding: null });
       return run(model, { type: "read" });
     case "refresh":
-      // 只在 Clean 状态下刷新；记录读取开始时的编辑版本。Refreshes only in Clean, recording the edit version.
-      if (model.state !== "clean") return skip(model, queued, actions);
+      // 外部变化可以校验草稿的基线。External changes can validate the baseline of a draft.
+      if (model.state !== "clean" && !(task.validate && model.state === "dirty"))
+        return skip(model, queued, actions);
       actions.push({
         type: "read",
         uri: model.file.uri,
@@ -531,11 +552,26 @@ function result<Snapshot>(
       if (event.type === "read-failed") return fail(model, event.error, editor, actions);
       break;
     case "refresh":
+      if (event.type === "read-unchanged")
+        return finish({ ...model, changedOnDisk: false }, null, editor, actions);
       if (event.type === "read-succeeded" || event.type === "read-failed") {
         // 会话代数与编辑版本都没有变化、状态仍为 Clean 时，读取结果才有效。
         // The read counts only when neither the generation nor the edit version changed and the state is still Clean.
         const current = version(editor) === step.version && model.state === "clean";
         if (event.type === "read-failed") {
+          if (
+            model.state === "dirty" &&
+            running.task.type === "refresh" &&
+            running.task.validate &&
+            event.error.code === "ENOENT"
+          )
+            return finish({ ...model, changedOnDisk: true }, null, editor, actions);
+          if (
+            event.error.code === "ERR_NETWORK" ||
+            event.error.code === "ERR_FRAME_GONE" ||
+            event.error.code === "ABORT_ERR"
+          )
+            return finish(model, null, editor, actions);
           return current
             ? fail(model, event.error, editor, actions)
             : finish(model, null, editor, actions);
@@ -543,7 +579,8 @@ function result<Snapshot>(
         // 不替换内容时，changedOnDisk 表示磁盘上的内容哈希是否与基线不同。
         // When the content is not replaced, changedOnDisk tells whether the disk hash differs from the baseline.
         const changed = event.content.sha256 !== requireBaseline(model).sha256;
-        if (current && changed) return applyContent(model, event.content, actions);
+        if (current && changed && !event.composing)
+          return applyContent(model, event.content, actions);
         return finish({ ...model, changedOnDisk: changed }, null, editor, actions);
       }
       break;
@@ -608,6 +645,22 @@ function result<Snapshot>(
       if (event.type === "write-failed") return saveFailed(model, event.error, editor, actions);
       break;
     case "write":
+      if (event.type === "write-unconfirmed") {
+        const queue = model.queue.filter((queued) => {
+          if (queued.task.type !== "save" && queued.task.type !== "saveWithEncoding") return true;
+          settle(queued.ids, null, actions);
+          return false;
+        });
+        actions.push({
+          type: "notify",
+          message: "Save unconfirmed. Waiting to verify the file on the Server.",
+        });
+        return {
+          ...model,
+          queue,
+          pending: { snapshot: requirePending(model), unconfirmed: event.sha256 },
+        };
+      }
       if (event.type === "write-succeeded") {
         // 基线更新为写入的快照；未保存标记按写入的快照重新计算。The baseline becomes the written snapshot.
         return finish(

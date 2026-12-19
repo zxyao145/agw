@@ -20,6 +20,7 @@ const definitions: { background: BackgroundDefinition | null; view: ViewDefiniti
 };
 let connection: Promise<Connection> | null = null;
 let focusedControl: HTMLElement | null = null;
+let switching: number | null = null;
 
 export function registerBackground(definition: BackgroundDefinition): void {
   definitions.background = definition;
@@ -97,8 +98,20 @@ async function handleHostRequest(
     }
     case "view.onLoad":
       await view?.onLoad?.(api(), (params as { params: unknown }).params);
+      return view?.canSwitchFile ? { canSwitchFile: true } : null;
+    case "view.prepareSwitch":
+      if (!view?.canSwitchFile?.()) return false;
+      switching = (params as { request: number }).request;
+      document.body.inert = true;
+      return true;
+    case "view.cancelSwitch":
+      if (switching !== (params as { request: number }).request) return null;
+      switching = null;
+      document.body.inert = false;
       return null;
     case "view.onShow":
+      switching = null;
+      if (view?.canSwitchFile) document.body.inert = false;
       view?.onShow?.((params as { params: unknown }).params);
       return null;
     case "view.onHide":

@@ -2,7 +2,9 @@ import {
   createDirectory,
   deleteFile,
   downloadFile,
+  downloadFileIfChanged,
   FileApiError,
+  type FileItem,
   listFiles,
   moveFile,
   statFile,
@@ -121,6 +123,9 @@ export function toCloudError(error: unknown): Error {
   if (error instanceof ExtensionError) return error;
   if (!(error instanceof FileApiError))
     return error instanceof Error ? error : new Error(String(error));
+  if (error.status === undefined) return createExtensionError("ERR_NETWORK", error.message);
+  if (error.status === 401 || error.status === 403)
+    return createExtensionError("EACCES", error.message);
   const code =
     error.code === 4040001 || error.code === 4040007 || error.code === 4040002
       ? "ENOENT"
@@ -156,7 +161,7 @@ export class CloudFileSystem {
     private readonly context: ContextService,
     private readonly grants: CloudAccessGrants,
     /** `writeFile` 成功后调用。Called after a successful `writeFile`. */
-    private readonly onFileWritten: (location: FileWriteLocation) => void,
+    private readonly onFileWritten: (location: FileWriteLocation, item: FileItem) => void,
   ) {}
 
   public readFile(access: CloudAccess, uri: string, signal?: AbortSignal): Promise<Uint8Array> {
@@ -167,6 +172,18 @@ export class CloudFileSystem {
         { signal: requestSignal },
         undefined,
         location.directoryId,
+      ),
+    );
+  }
+
+  public validateFile(access: CloudAccess, uri: string, sha256: string, signal: AbortSignal) {
+    return this.run(access, uri, "read", signal, (location, requestSignal) =>
+      downloadFileIfChanged(
+        location.projectId,
+        location.path,
+        location.directoryId,
+        sha256,
+        requestSignal,
       ),
     );
   }
@@ -182,7 +199,7 @@ export class CloudFileSystem {
       throw createExtensionError("ERR_FILE_TOO_LARGE", "A single write cannot exceed 100 MB.");
     }
     const location = await this.run(access, uri, "write", signal, async (target, requestSignal) => {
-      await writeFile(
+      const item = await writeFile(
         target.projectId,
         target.path,
         data,
@@ -190,16 +207,19 @@ export class CloudFileSystem {
         undefined,
         target.directoryId,
       );
-      return target;
+      return { ...target, item };
     });
     // 写入已经提交：监听函数在之后的微任务中执行，它的错误不改变写入结果。
     // The write is committed: the listener runs in a later microtask, so its error leaves the result unchanged.
     queueMicrotask(() =>
-      this.onFileWritten({
-        projectId: location.projectId,
-        directoryId: location.directoryId,
-        path: location.path,
-      }),
+      this.onFileWritten(
+        {
+          projectId: location.projectId,
+          directoryId: location.directoryId,
+          path: location.path,
+        },
+        location.item,
+      ),
     );
     return null;
   }
@@ -303,7 +323,7 @@ export class CloudFileSystem {
     });
   }
 
-  private checkAccess(access: CloudAccess, uri: string, mode: "read" | "write"): CloudLocation {
+  public checkAccess(access: CloudAccess, uri: string, mode: "read" | "write"): CloudLocation {
     const location = parseCloudUri(uri);
     if (location.serverId !== this.context.snapshot().server.id) throw connectionChangedError();
     if (access.kind === "host") return location;

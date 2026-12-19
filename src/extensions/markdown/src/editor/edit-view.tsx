@@ -1,6 +1,6 @@
 import type { ExtensionApi } from "@agw/extension-sdk";
 import { EditorContent } from "@tiptap/react";
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { Root } from "react-dom/client";
 
 import { DocumentError } from "../shared/document-error";
@@ -72,10 +72,18 @@ function EditDocumentLayout({
   platform: Platform;
 }) {
   const { editor, outline, search } = editDocument;
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!ready || !scroller) return;
+    const frame = requestAnimationFrame(() => {
+      performance.clearMarks("mixed-visible");
+      performance.mark("mixed-visible");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready, scroller, editDocument.session.file.uri]);
   // 文件切换时这个组件保持挂载，搜索栏状态随之保留。The component stays mounted across file switches, and so does the
   // find bar's state.
   const [findMemory] = useState(createFindBarMemory);
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [documentColumn, setDocumentColumn] = useState<HTMLDivElement | null>(null);
   const headings = useSyncExternalStore(outline.subscribe, () => outline.headings);
   const { listRef, pin } = useActiveHeading({

@@ -302,8 +302,11 @@ export async function writeSampleV2Zip(sampleDirectory, zipPath) {
   await pipeline(zip.outputStream, createWriteStream(zipPath));
 }
 
-export async function buildExtensionFixtures(outputDirectory = defaultFixturesDirectory) {
-  await buildExtensionSdk();
+export async function buildExtensionFixtures(
+  outputDirectory = defaultFixturesDirectory,
+  sdkBuilt = false,
+) {
+  if (!sdkBuilt) await buildExtensionSdk();
   await rm(outputDirectory, { recursive: true, force: true });
   await mkdir(outputDirectory, { recursive: true });
 

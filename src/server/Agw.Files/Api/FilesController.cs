@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Agw.Files.Abstracts;
 using Agw.Files.Api.Dtos;
 using Agw.Files.Application.Files;
 using Agw.Shared.Exceptions;
@@ -76,6 +79,8 @@ public class FilesController : ControllerBase
     /// ApiResult like every other endpoint.
     /// </summary>
     [HttpGet("download")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(Stream), StatusCodes.Status200OK, "application/octet-stream")]
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status403Forbidden)]
@@ -84,13 +89,50 @@ public class FilesController : ControllerBase
     public async Task<IActionResult> DownloadAsync(
         [FromQuery, BindRequired] Guid projectId,
         [FromQuery] string? path,
-        [FromQuery] Guid? directoryId = null
+        [FromQuery] Guid? directoryId = null,
+        [FromQuery] string? knownSha256 = null
     )
     {
-        var result = await _fileAppService.OpenReadAsync(projectId, path, RequestCancellationToken, directoryId);
+        Response.Headers.CacheControl = "no-store";
+        var result = await _fileAppService.OpenReadAsync(
+            projectId,
+            path,
+            RequestCancellationToken,
+            directoryId,
+            knownSha256 ?? (Request.Query.ContainsKey("knownSha256") ? "" : null)
+        );
+        if (result.Status == FileOperationStatus.Unchanged)
+            return NoContent();
         return result.Status == FileOperationStatus.Success
             ? File(result.Value!, "application/octet-stream")
             : MapError(result);
+    }
+
+    private static readonly JsonSerializerOptions ChangeJson = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    [HttpGet("watch")]
+    [Produces("text/event-stream")]
+    public async Task WatchAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromQuery] Guid? directoryId,
+        [FromServices] IProjectFileWatcher watcher,
+        CancellationToken ct
+    )
+    {
+        await foreach (var change in watcher.WatchAsync(projectId, directoryId, ct))
+        {
+            if (!Response.HasStarted)
+            {
+                Response.ContentType = "text/event-stream";
+                Response.Headers.CacheControl = "no-store";
+                Response.Headers["X-Accel-Buffering"] = "no";
+            }
+            await Response.WriteAsync($"data: {JsonSerializer.Serialize(change, ChangeJson)}\n\n", ct);
+            await Response.Body.FlushAsync(ct);
+        }
     }
 
     /// <summary>

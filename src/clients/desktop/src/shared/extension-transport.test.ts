@@ -46,16 +46,16 @@ function receiveNativeOnce(port: MessagePort): Promise<unknown> {
   return new Promise((resolve) => port.once("message", resolve));
 }
 
-function bulkControl(sequence: number, byteLength: number): unknown {
+function bulkControl(sequence: number, byteLength: number, kind = "bytes"): unknown {
   return {
     transport: "agw-extension-rpc",
-    version: 1,
+    version: 2,
     kind: "control",
     sequence,
     message: { kind: "event", name: "bulk", data: { bytes: null } },
     transfers: [
       {
-        kind: "bytes",
+        kind,
         byteLength,
         chunkCount: Math.ceil(byteLength / MAX_EXTENSION_RPC_BULK_CHUNK_BYTES),
         path: ["data", "bytes"],
@@ -64,10 +64,10 @@ function bulkControl(sequence: number, byteLength: number): unknown {
   };
 }
 
-function acknowledgement(sequence: number, transferIndex: number, chunkIndex: number): unknown {
+function acknowledgement(sequence: number, transferIndex: number, chunkIndex: number) {
   return {
     transport: "agw-extension-rpc",
-    version: 1,
+    version: 2,
     kind: "ack",
     sequence,
     transferIndex,
@@ -182,8 +182,11 @@ test(
       (_, index) => index % 239,
     );
     const text = "a".repeat(70_000) + "\ud800x\udfff";
+    // 保留开头的 BOM，并让一个代理对跨越分块边界。
+    // Keep the leading BOM and split a surrogate pair across a chunk boundary.
+    const document = "\ufeff" + "文".repeat(MAX_EXTENSION_RPC_BULK_CHUNK_BYTES / 2 - 2) + "𠀀";
     const resultPromise = receiveOnce(receiver);
-    const message: RpcMessage = { kind: "event", name: "bulk", data: { bytes, text } };
+    const message: RpcMessage = { kind: "event", name: "bulk", data: { bytes, text, document } };
 
     sender.start();
     try {
@@ -192,12 +195,60 @@ test(
 
       assert.equal(result.kind, "event");
       if (result.kind !== "event") return;
-      const data = result.data as { bytes: Uint8Array; text: string };
+      const data = result.data as { bytes: Uint8Array; text: string; document: string };
       assert.deepEqual(data.bytes, bytes);
       assert.equal(data.text, text);
+      assert.equal(data.document, document);
     } finally {
       sender.close();
       receiver.close();
+    }
+  },
+);
+
+test(
+  "text chunks must match the declared type, UTF-16 size and chunk limit",
+  { timeout: 5_000 },
+  async () => {
+    for (const [kind, size, data] of [
+      ["text", 70_000, new Uint8Array(70_000)],
+      ["bytes", 70_000, "x".repeat(35_000)],
+      ["text", 70_000, "文".repeat(35_001)],
+      ["text", 70_000, "文".repeat(34_999)],
+      [
+        "text",
+        MAX_EXTENSION_RPC_BULK_CHUNK_BYTES + 2,
+        "x".repeat(MAX_EXTENSION_RPC_BULK_CHUNK_BYTES / 2 + 1),
+      ],
+    ] as const) {
+      const channel = new MessageChannel();
+      const closed = deferred<Error | null>();
+      const budget = new ExtensionRpcBulkBudget(size);
+      const port = createExtensionRpcPort(channel.port1 as unknown as ExtensionNativePort, {
+        bulkBudget: budget,
+        onClose: closed.resolve,
+      });
+      port.start();
+      try {
+        const accepted = receiveNativeOnce(channel.port2);
+        channel.port2.postMessage(bulkControl(1, size, kind));
+        await accepted;
+        assert.equal(budget.reservedBytes, size);
+        channel.port2.postMessage({
+          ...acknowledgement(1, 0, 0),
+          kind: "chunk",
+          final: size <= MAX_EXTENSION_RPC_BULK_CHUNK_BYTES,
+          data,
+        });
+        assert.equal(
+          ((await closed.promise) as NodeJS.ErrnoException).code,
+          "ERR_INVALID_ARGUMENT",
+        );
+        assert.equal(budget.reservedBytes, 0);
+      } finally {
+        port.close();
+        channel.port2.close();
+      }
     }
   },
 );
@@ -311,7 +362,7 @@ test(
 
       firstChannel.port2.postMessage({
         transport: "agw-extension-rpc",
-        version: 1,
+        version: 2,
         kind: "chunk",
         sequence: 1,
         transferIndex: 0,

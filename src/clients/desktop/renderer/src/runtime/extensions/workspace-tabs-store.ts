@@ -194,6 +194,29 @@ export class WorkspaceTabsStore {
     this.open({ id: newTabId(), kind: "jobs", preview: false });
   }
 
+  public reuseFilePreview(previous: FileTab, file: FileLocation): boolean {
+    const group = this.snapshot.group;
+    if (
+      !group ||
+      !previous.preview ||
+      !group.tabs.includes(previous) ||
+      group.activeTabId !== previous.id
+    )
+      return false;
+    if (
+      group.tabs.some(
+        (tab) =>
+          tab.kind === "file" && tab.directoryId === file.directoryId && tab.path === file.path,
+      )
+    )
+      return false;
+    this.commit({
+      ...group,
+      tabs: group.tabs.map((tab) => (tab === previous ? { ...previous, ...file } : tab)),
+    });
+    return true;
+  }
+
   public openExtensionView(viewId: string, params: JsonValue, options: ExtensionTabOptions): void {
     this.open({ id: newTabId(), kind: "extension", viewId, params, sequence: 0, ...options });
   }

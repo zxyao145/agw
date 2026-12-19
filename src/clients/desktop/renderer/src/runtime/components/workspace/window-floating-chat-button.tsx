@@ -4,6 +4,7 @@ import * as React from "react";
 import type { AgwFloatingChatHostBridge } from "@desktop/shared/contracts";
 import type { FloatingChatButtonRequest } from "@desktop/shared/contracts/floating-chat";
 
+import { useDesktopTheme } from "../../appearance/theme-provider";
 import type { ExtensionHost, ExtensionHostSnapshot } from "../../extensions/extension-host";
 
 declare global {
@@ -25,6 +26,11 @@ export function WindowFloatingChatButton({
   const previous = React.useRef<{ owner: string | null; open: boolean } | null>(null);
   const focusOwner = React.useRef<string | null>(null);
   const lastRequest = React.useRef<FloatingChatButtonRequest | null>(null);
+  const colors = useDesktopTheme().publishedTheme?.theme.tokens;
+  const button = snapshot.floatingChatButton;
+  const open = snapshot.floatingChat?.open === true;
+  const visible = !hidden && button !== null && !button.obscured && !open;
+  const owner = button?.owner ?? null;
 
   React.useEffect(() => {
     if (!snapshot.started) return;
@@ -41,21 +47,16 @@ export function WindowFloatingChatButton({
   }, [host, snapshot.started]);
 
   React.useEffect(() => {
-    if (!snapshot.started) return;
-    const button = snapshot.floatingChatButton;
-    const open = snapshot.floatingChat?.open === true;
-    const visible = !hidden && button !== null && !button.obscured && !open;
-    const owner = button?.owner ?? null;
+    if (!snapshot.started || !colors) return;
     if (previous.current?.owner !== owner) focusOwner.current = null;
     if (owner !== null && previous.current?.owner === owner && previous.current.open && !open) {
       focusOwner.current = owner;
     }
-    const style = getComputedStyle(document.documentElement);
     const request: FloatingChatButtonRequest = {
       owner: visible ? owner : null,
-      background: style.getPropertyValue("--popover").trim(),
-      foreground: style.getPropertyValue("--popover-foreground").trim(),
-      border: style.getPropertyValue("--border").trim(),
+      background: colors["--popover"],
+      foreground: colors["--popover-foreground"],
+      border: colors["--border"],
       focus: visible && focusOwner.current === owner,
     };
     if (request.focus) focusOwner.current = null;
@@ -64,7 +65,7 @@ export function WindowFloatingChatButton({
     void window.agwFloatingChatHost
       .update(host.hostInstanceId, request)
       .catch((error: unknown) => console.error("Unable to update the Chat button.", error));
-  }, [host, snapshot, hidden]);
+  }, [host, snapshot.started, colors, visible, owner, open]);
 
   return null;
 }

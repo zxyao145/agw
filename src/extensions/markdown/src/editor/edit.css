@@ -92,6 +92,37 @@ body {
   white-space: pre-wrap;
 }
 
+/* 保留连续的编辑区域，让浏览器跳过视口外的排版。首次显示后使用每个块的实际高度。
+   Keep one editable surface and skip offscreen layout. Once shown, each block retains its measured height. */
+.edit-content
+  [data-long-document="true"]
+  > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, .code-block, .tableWrapper) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 2lh;
+}
+
+/* 让浏览器在排版后先检查鼠标所在块，省去逐个检查后续块的开销。
+   Hit-test the hovered block first after layout, skipping the blocks that follow it. */
+.edit-content
+  [data-long-document="true"]
+  > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, .code-block, .tableWrapper):hover {
+  position: relative;
+  z-index: 1;
+}
+
+/* 只为含有嵌套内容的块提示独立绘制。Reserve the compositing hint for blocks with nested content. */
+.edit-content [data-long-document="true"] > :is(ul, ol, .code-block, .tableWrapper):hover {
+  will-change: transform;
+}
+
+.edit-content [data-long-document="true"] > :is(h1, h2, h3, h4, h5, h6) {
+  contain-intrinsic-block-size: auto 1lh;
+}
+
+.edit-content [data-long-document="true"] > :is(.code-block, .tableWrapper) {
+  contain-intrinsic-block-size: auto 5em;
+}
+
 .edit-content :is(h1, h2, h3, h4) {
   scroll-margin-top: var(--outline-heading-offset);
 }

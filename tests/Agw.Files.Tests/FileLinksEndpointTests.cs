@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.ServerSentEvents;
 using System.Security.Claims;
 using System.Text.Json;
 using Agw.Auth.Contracts;
 using Agw.ControlPlane.Host;
 using Agw.DataPlane.Host;
+using Agw.Files.Abstracts;
 using Agw.Files.Api.Dtos;
 using Agw.Host;
 using Agw.Host.Hosting;
@@ -36,6 +38,78 @@ public sealed class FileLinksEndpointTests
     public static bool SupportsLiteralPathCharacters => !OperatingSystem.IsWindows();
 
     public static bool SupportsSymbolicLinks => !OperatingSystem.IsWindows();
+
+    [Fact]
+    public async Task Download_AdditionalDirectory_DistinguishesEmptyChangedAndUnchangedContent()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_fixture.Root, "download-main")).FullName;
+        var additional = Directory.CreateDirectory(Path.Combine(_fixture.Root, "download-additional")).FullName;
+        var project = await _fixture.CreateProjectAsync(workspace, [additional]);
+        var directoryId = Assert.Single(project.AdditionalDirectories).Id;
+        var file = Path.Combine(additional, "empty.txt");
+        await File.WriteAllBytesAsync(file, [], Token);
+        var url = $"/api/files/download?projectId={project.Id}&directoryId={directoryId}&path=empty.txt";
+        using var empty = await _fixture.Client.GetAsync(url, Token);
+        Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+        Assert.True(empty.Headers.CacheControl?.NoStore);
+        Assert.Empty(await empty.Content.ReadAsByteArrayAsync(Token));
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Array.Empty<byte>()));
+        using var same = await _fixture.Client.GetAsync($"{url}&knownSha256={hash}", Token);
+        Assert.Equal(HttpStatusCode.NoContent, same.StatusCode);
+        await File.WriteAllBytesAsync(file, [65], Token);
+        using var changed = await _fixture.Client.GetAsync($"{url}&knownSha256={hash}", Token);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal("A", await changed.Content.ReadAsStringAsync(Token));
+        using var invalid = await _fixture.Client.GetAsync($"{url}&knownSha256=abc", Token);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    [Fact]
+    public async Task Watch_AdditionalDirectory_StreamsAuthorizedChangesAfterReady()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_fixture.Root, "watch-main")).FullName;
+        var additional = Directory.CreateDirectory(Path.Combine(_fixture.Root, "watch-additional")).FullName;
+        var project = await _fixture.CreateProjectAsync(workspace, [additional]);
+        var directoryId = Assert.Single(project.AdditionalDirectories).Id;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        using var response = await _fixture.Client.GetAsync(
+            $"/api/files/watch?projectId={project.Id}&directoryId={directoryId}",
+            HttpCompletionOption.ResponseHeadersRead,
+            ct
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        await using var events = SseParser.Create(stream).EnumerateAsync(ct).GetAsyncEnumerator(ct);
+        async Task<ProjectFileChange> NextAsync()
+        {
+            Assert.True(await events.MoveNextAsync());
+            return JsonSerializer.Deserialize<ProjectFileChange>(events.Current.Data, JsonSerializerOptions.Web)!;
+        }
+        Assert.Equal(new ProjectFileChange("ready"), await NextAsync());
+        await File.WriteAllTextAsync(Path.Combine(workspace, "unrelated.md"), "main", ct);
+        await File.WriteAllTextAsync(Path.Combine(additional, "test.md"), "content", ct);
+        Assert.Equal(new ProjectFileChange("changed", "test.md"), await NextAsync());
+    }
+
+    [Fact]
+    public async Task Watch_OtherUserProject_DoesNotOpenEventStream()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_fixture.Root, "watch-denied")).FullName;
+        var foreign = await _fixture.CreateProjectAsync(workspace, userId: "other-user");
+        foreach (var id in new[] { foreign.Id, Guid.CreateVersion7() })
+        {
+            using var response = await _fixture.Client.GetAsync(
+                $"/api/files/watch?projectId={id}",
+                HttpCompletionOption.ResponseHeadersRead,
+                Token
+            );
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+    }
 
     [Fact]
     public async Task ResolveLink_RelativePath_ReturnsMainDirectoryLocation()

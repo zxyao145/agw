@@ -7,6 +7,7 @@ import { readTextEditorSettings, type TextEditorSettings } from "./text-editor-s
 
 /** 查看器打开后的内容。What a viewer has after opening. */
 export type OpenedView = {
+  canSwitchFile?(): boolean;
   /** 显示（或刷新）宿主给出的文件。Shows (or refreshes) the file the host gives. */
   show(params: unknown): void | Promise<void>;
   /** 隐藏时清除当前文件的外部 Context。Clears the current file's external context when hidden. */
@@ -86,6 +87,7 @@ export function createSettingsGate(
   }
 
   return {
+    canSwitchFile: () => loaded?.opened?.canSwitchFile?.() ?? false,
     onLoad(api: ExtensionApi, params: unknown): Promise<void> {
       const current: Loaded = {
         api,

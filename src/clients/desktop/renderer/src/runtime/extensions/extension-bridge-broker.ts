@@ -56,7 +56,18 @@ import {
 } from "../../../../src/shared/extension-host-permissions";
 import type { A2AService } from "./a2a-service";
 import { RepositoryStore } from "./repository-store";
-import { type CloudAccess, type CloudFileSystem, formatCloudUri } from "./cloud-file-system";
+import {
+  type CloudAccess,
+  type CloudFileSystem,
+  formatCloudUri,
+  parseCloudUri,
+} from "./cloud-file-system";
+import type {
+  DocumentChange,
+  DocumentRead,
+  DocumentWrite,
+  ProjectDocumentStore,
+} from "../../../../src/extension-host/project-document-store";
 import {
   type ContextService,
   type HostContextBase,
@@ -98,6 +109,13 @@ export type FrameConnectionInfo = {
 };
 
 type FrameConnection = FrameConnectionInfo & {
+  document?: {
+    uri: string;
+    epoch: number;
+    generation: number;
+    visible: boolean;
+    controller: AbortController;
+  };
   endpoint: RpcEndpoint;
   controllers: Set<AbortController>;
   settingsWrites: Set<Promise<unknown>>;
@@ -143,6 +161,7 @@ export type ExtensionBridgeBrokerOptions = {
   context: ContextService;
   layout: BrokerWorkspaceLayout;
   cloud: CloudFileSystem;
+  documents?: ProjectDocumentStore;
   execution: ExecutionService;
   a2a: A2AService;
   /** `chat.observe` 订阅的通信入口。The traffic entry point `chat.observe` subscribes to. */
@@ -734,6 +753,7 @@ export class ExtensionBridgeBroker {
     });
     this.connections.set(info.frameId, connection);
     const welcome: ExtensionWelcome = {
+      ...(info.kind === "fileViewer" && this.options.documents ? { currentDocument: true } : {}),
       frame: { frameId: info.frameId, kind: info.kind, viewId: info.viewId, params: info.params },
       manifest: extension.manifest,
       context: this.contextFor(connection),
@@ -764,6 +784,8 @@ export class ExtensionBridgeBroker {
     const connection = this.connections.get(frameId);
     if (!connection || (pageId !== undefined && connection.pageId !== pageId)) return;
     this.connections.delete(frameId);
+    connection.document?.controller.abort(frameClosing());
+    this.options.documents?.observe(frameId, null);
     connection.disposeContext();
     for (const unsubscribe of connection.chatSubscriptions.values()) unsubscribe();
     connection.chatSubscriptions.clear();
@@ -776,7 +798,49 @@ export class ExtensionBridgeBroker {
     const connection = this.connections.get(frameId);
     if (!connection)
       return Promise.reject(createExtensionError("ERR_FRAME_GONE", "The frame is not connected."));
+    if (connection.kind === "fileViewer" && this.options.documents) {
+      const current = connection.document;
+      if (method === "view.onLoad" || method === "view.onShow") {
+        const uri = (params as { params?: { file?: { uri?: string } } }).params?.file?.uri;
+        if (uri?.startsWith("agw-cloud:")) {
+          if (current?.uri !== uri || !current.visible) {
+            current?.controller.abort(frameClosing());
+            connection.document = {
+              uri,
+              epoch: this.options.documents.epoch,
+              generation: (current?.generation ?? 0) + 1,
+              visible: true,
+              controller: new AbortController(),
+            };
+          }
+        }
+      } else if (method === "view.onHide" && current) {
+        current.visible = false;
+        current.controller.abort(createExtensionError("ABORT_ERR", "The file viewer is hidden."));
+        this.options.documents.observe(frameId, null);
+      }
+    }
     return connection.endpoint.request(method, params);
+  }
+
+  private revision = 0;
+
+  public documentsChanged(event: DocumentChange) {
+    if (event.type === "git" || event.type === "offline") return;
+    const revision = ++this.revision;
+    for (const connection of this.connections.values()) {
+      const bound = connection.document;
+      if (!bound?.visible) continue;
+      const file = parseCloudUri(bound.uri);
+      if (
+        file.serverId !== event.serverId ||
+        file.projectId !== event.projectId ||
+        file.directoryId !== event.directoryId ||
+        (event.path && file.path !== event.path && !file.path.startsWith(event.path + "/"))
+      )
+        continue;
+      connection.endpoint.emit("documents.changed", { generation: bound.generation, revision });
+    }
   }
 
   public ping(frameId: string, seq: number): void {
@@ -1333,6 +1397,50 @@ export class ExtensionBridgeBroker {
           toFileHeaderItems(params.items),
         );
         return null;
+      },
+      "documents.readCurrent": async (connection, params: DocumentRead, signal) => {
+        const bound = connection.document;
+        const store = this.options.documents;
+        if (!store || !bound || bound.epoch !== store.epoch || params.uri !== bound.uri)
+          throw frameClosing();
+        const access = this.cloudAccess(connection);
+        cloud.checkAccess(access, bound.uri, "read");
+        if (bound.visible) store.observe(connection.frameId, bound.uri);
+        const document = await store.read(
+          access,
+          params,
+          AbortSignal.any([signal, bound.controller.signal]),
+        );
+        bound.controller.signal.throwIfAborted();
+        if (
+          connection.document !== bound ||
+          this.connections.get(connection.frameId) !== connection
+        )
+          throw frameClosing();
+        cloud.checkAccess(this.cloudAccess(connection), bound.uri, "read");
+        return document;
+      },
+      "documents.saveCurrent": async (connection, params: DocumentWrite) => {
+        const bound = connection.document;
+        const store = this.options.documents;
+        if (!store || !bound || bound.epoch !== store.epoch || params.uri !== bound.uri)
+          throw frameClosing();
+        if (params.expectedSha256 !== null) checkExpectedSha256(params.expectedSha256, true);
+        if (params.expectedSha256 === undefined || typeof params.text !== "string")
+          throw invalidArgument("Invalid document snapshot.");
+        const sha256 = await store.save(this.cloudAccess(connection), params, (hash) =>
+          this.emit(connection.frameId, connection.pageId, "documents.unconfirmed", {
+            uri: bound.uri,
+            sha256: hash,
+          }),
+        );
+        if (
+          this.connections.get(connection.frameId) !== connection ||
+          connection.document?.uri !== bound.uri
+        )
+          throw frameClosing();
+        cloud.checkAccess(this.cloudAccess(connection), bound.uri, "write");
+        return { sha256 };
       },
       "documents.setSaveStatus": async (connection, params: { status: unknown }) => {
         if (connection.kind !== "fileViewer") {

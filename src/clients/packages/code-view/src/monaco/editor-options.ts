@@ -16,7 +16,7 @@ export function editorOptions(
     readOnly: options.readOnly,
     domReadOnly: options.readOnly,
     automaticLayout: true,
-    minimap: { enabled: false },
+    minimap: { enabled: false, showMarkSectionHeaders: false, showRegionSectionHeaders: false },
     scrollBeyondLastLine: false,
     wordWrap: options.wordWrap ? "on" : "off",
     // 悬停与菜单等不被容器的 overflow 裁剪。Hovers and menus are not clipped by the container's overflow.

@@ -10,6 +10,9 @@ export type IntegrationConfig = {
     | "isolation"
     | "restart"
     | "performance"
+    | "long-code"
+    | "documents"
+    | "documents-peer"
     | "frame-visibility"
     | "iframe-editors"
     | "themes"
@@ -27,6 +30,9 @@ export type IntegrationConfig = {
   performance: {
     markdown: { path: string; kind: string; kib: number }[];
     code: string;
+    cold: number | null;
+    sources: string[];
+    mixed: string[];
   } | null;
   /** 性能测试结果写入的文件。The file the performance results are written to. */
   results: string;
@@ -53,4 +59,8 @@ export const config = JSON.parse(
   readFileSync(resolve(".scratch/extension-tests/config.json"), "utf8"),
 ) as IntegrationConfig;
 
+if (config.phase === "documents" && process.argv.includes("--document-peer")) {
+  config.phase = "documents-peer";
+  config.userData = resolve(".scratch/extension-tests/peer-user-data");
+}
 app.setPath("userData", config.userData);

@@ -94,6 +94,20 @@ export function createExtensionApi(
     sessions: new Set(),
   };
   subscribe(router, "documents.reloadRequested", () => reloadChangedDocuments(documentHost));
+  const documentListeners = new Set<() => void>();
+  const documentWrites = new Map<string, (hash: string) => void>();
+  let prepared:
+    | { uri: string; controller: AbortController; result: Promise<TextDocument> }
+    | undefined;
+  subscribe(router, "documents.unconfirmed", (data) => {
+    const { uri, sha256 } = data as { uri: string; sha256: string };
+    documentWrites.get(uri)?.(sha256);
+  });
+  subscribe(router, "documents.changed", () => {
+    prepared?.controller.abort();
+    prepared = undefined;
+    for (const listener of documentListeners) listener();
+  });
 
   const createSession = (
     sessionId: string,
@@ -233,6 +247,55 @@ export function createExtensionApi(
       showMessageBox: (options) => call("dialog.showMessageBox", options),
     },
     documents: {
+      ...(welcome.currentDocument
+        ? {
+            prepareCurrent: (uri) => {
+              prepared?.controller.abort();
+              const controller = new AbortController();
+              const result = call<TextDocument>(
+                "documents.readCurrent",
+                { uri },
+                controller.signal,
+              );
+              void result.catch(() => undefined);
+              prepared = { uri, controller, result };
+            },
+            readCurrent: (uri, { signal, ...options }) => {
+              const initial = prepared;
+              prepared = undefined;
+              if (
+                initial?.uri === uri &&
+                !options.encoding &&
+                !options.reload &&
+                !options.knownSha256
+              ) {
+                if (!signal) return initial.result;
+                const cancel = () => initial.controller.abort(signal.reason);
+                if (signal.aborted) cancel();
+                else signal.addEventListener("abort", cancel, { once: true });
+                return initial.result.finally(() => signal.removeEventListener("abort", cancel));
+              }
+              initial?.controller.abort();
+              return call("documents.readCurrent", { uri, ...options }, signal);
+            },
+            saveCurrent: async (uri, text, options, unconfirmed) => {
+              documentWrites.set(uri, unconfirmed);
+              try {
+                return await call<{ sha256: string }>("documents.saveCurrent", {
+                  uri,
+                  text,
+                  ...options,
+                });
+              } finally {
+                documentWrites.delete(uri);
+              }
+            },
+            onDidChangeCurrent: (listener) => {
+              documentListeners.add(listener);
+              return { dispose: () => documentListeners.delete(listener) };
+            },
+          }
+        : {}),
       openText: (options) => openTextDocument(api, documentHost, options),
       openBinary: (options) => openBinaryDocument(api, documentHost, options),
     },

@@ -1,5 +1,8 @@
 import { createExtensionError, RpcEndpoint } from "@agw/extension-sdk";
-import { createExtensionRpcPort } from "@desktop/shared/extension-transport";
+import {
+  createExtensionRpcPort,
+  MAX_TRUSTED_EXTENSION_RPC_BULK_BYTES,
+} from "@desktop/shared/extension-transport";
 
 const MAX_UI_REQUESTS = 128;
 const MAX_UI_REQUESTS_PER_FRAME = 4;
@@ -18,6 +21,9 @@ type PendingAction = {
 /** 主窗口只接收宿主进程的界面指令。Only the extension host process sends workbench commands. */
 export class ExtensionWorkbench {
   private endpoint: RpcEndpoint | null = null;
+  private documents: RpcEndpoint | null = null;
+  private contextReady: Promise<unknown> | null = null;
+  private readonly pending = new Map<string, (sha256: string) => void>();
   private readonly queue: PendingAction[] = [];
   private flushPending = false;
   private portReady!: () => void;
@@ -25,8 +31,21 @@ export class ExtensionWorkbench {
 
   public constructor(private readonly actions: ReadonlyMap<string, WorkbenchAction>) {}
 
-  public attach(port: MessagePort): void {
+  public attach(port: MessagePort, documents?: MessagePort): void {
     this.close();
+    if (documents)
+      this.documents = new RpcEndpoint(
+        createExtensionRpcPort(documents, {
+          maxBulkBytes: MAX_TRUSTED_EXTENSION_RPC_BULK_BYTES,
+        }),
+        {
+          event: (name, data) => {
+            if (name !== "documents.unconfirmed") return;
+            const { uri, sha256 } = data as { uri: string; sha256: string };
+            this.pending.get(uri)?.(sha256);
+          },
+        },
+      );
     this.endpoint = new RpcEndpoint(
       createExtensionRpcPort(port, {
         maxBulkBytes: 0,
@@ -45,6 +64,25 @@ export class ExtensionWorkbench {
     return this.ready;
   }
 
+  public async document<T>(method: string, args: unknown, signal?: AbortSignal): Promise<T> {
+    if (!this.endpoint) await this.ready;
+    const documents = this.documents;
+    if (!documents) throw createExtensionError("ERR_FRAME_GONE", "The document port is closed.");
+    // 两个端口独立传输。等宿主确认当前 Project，始终使用本次请求所属的文档端口。
+    // The ports are independent. Wait for the host to acknowledge the project and keep the original document port.
+    if (this.contextReady) await this.contextReady;
+    return documents.request<T>(method, args, { signal });
+  }
+
+  public async saveDocument(request: { uri: string }, unconfirmed: (sha256: string) => void) {
+    this.pending.set(request.uri, unconfirmed);
+    try {
+      return await this.document<string>("documents.saveCurrent", request);
+    } finally {
+      this.pending.delete(request.uri);
+    }
+  }
+
   public get attached(): boolean {
     return this.endpoint !== null;
   }
@@ -54,7 +92,9 @@ export class ExtensionWorkbench {
       return Promise.reject(
         createExtensionError("ERR_FRAME_GONE", "The extension host is unavailable."),
       );
-    return this.endpoint.request<T>(method, args);
+    const response = this.endpoint.request<T>(method, args);
+    if (method === "setContext") this.contextReady = response;
+    return response;
   }
 
   public reportChatTraffic(args: unknown[]): void {
@@ -74,6 +114,9 @@ export class ExtensionWorkbench {
   public close(): void {
     if (!this.endpoint) return;
     this.endpoint.close("ERR_FRAME_GONE", "The extension host is unavailable.");
+    this.documents?.close("ERR_FRAME_GONE", "The extension host is unavailable.");
+    this.documents = null;
+    this.contextReady = null;
     this.endpoint = null;
     this.ready = this.waitForPort();
     for (const action of this.queue.splice(0)) {
@@ -101,6 +144,8 @@ export class ExtensionWorkbench {
       );
       if (index >= 0) this.queue.splice(index, 1)[0].resolve(null);
     }
+    if (method === "setSaveStatus" && args[2] === "saving")
+      return Promise.resolve(this.actions.get(method)!(...(args as never[]), signal as never));
     if (this.queue.length >= MAX_UI_REQUESTS) {
       return Promise.reject(
         createExtensionError("ERR_EXTENSION_BUSY", "Desktop's extension UI queue is full."),

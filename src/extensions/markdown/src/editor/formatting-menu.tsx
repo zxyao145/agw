@@ -19,6 +19,14 @@ import { AddressForm, hasFocus, MenuButton } from "./menu-parts";
 // BubbleMenu 的 options 或 shouldShow 换了对象时会派发一个事务，所以两者在模块中只创建一次。
 // BubbleMenu dispatches a transaction whenever options or shouldShow is a new object, so both are created once here.
 const OPTIONS: ComponentProps<typeof BubbleMenu>["options"] = { placement: "top" };
+const NO_SELECTION = {
+  bold: false,
+  italic: false,
+  strike: false,
+  code: false,
+  link: false,
+  turnInto: false,
+};
 const shouldShow: ComponentProps<typeof BubbleMenu>["shouldShow"] = ({ view, state, element }) => {
   const { selection } = state;
   return (
@@ -33,23 +41,27 @@ const shouldShow: ComponentProps<typeof BubbleMenu>["shouldShow"] = ({ view, sta
 export function FormattingMenu({ editor, ui }: { editor: Editor; ui: EditUi }) {
   const [editingLink, setEditingLink] = useState(false);
   const [turnIntoOpen, setTurnIntoOpen] = useState(false);
-  // 输入不改变这些值，所以输入时工具条不重新渲染。Typing leaves these values unchanged, so the toolbar does not
-  // render again while typing.
+  // 插入文字时选区为空，隐藏的工具条无需逐项检查格式。
+  // A collapsed caret hides the toolbar, so typing needs no mark queries.
   const active = useEditorState({
     editor,
-    selector: ({ editor: current }) => ({
-      bold: current.isActive("bold"),
-      italic: current.isActive("italic"),
-      strike: current.isActive("strike"),
-      code: current.isActive("code"),
-      link: current.isActive("link"),
-      turnInto: canTurnIntoSelection(current.state),
-    }),
+    selector: ({ editor: current }) =>
+      current.state.selection.empty
+        ? NO_SELECTION
+        : {
+            bold: current.isActive("bold"),
+            italic: current.isActive("italic"),
+            strike: current.isActive("strike"),
+            code: current.isActive("code"),
+            link: current.isActive("link"),
+            turnInto: canTurnIntoSelection(current.state),
+          },
   });
 
   // 选区变化后回到按钮；状态没有变化时 React 不重新渲染。The buttons return when the selection changes; React does
   // not render again when the state is unchanged.
   useEffect(() => {
+    if (!editingLink && !turnIntoOpen) return;
     const reset = () => {
       setEditingLink(false);
       setTurnIntoOpen(false);
@@ -58,7 +70,7 @@ export function FormattingMenu({ editor, ui }: { editor: Editor; ui: EditUi }) {
     return () => {
       editor.off("selectionUpdate", reset);
     };
-  }, [editor]);
+  }, [editor, editingLink, turnIntoOpen]);
 
   useEffect(() => {
     const subscription = ui.onLinkEditor(() => {
