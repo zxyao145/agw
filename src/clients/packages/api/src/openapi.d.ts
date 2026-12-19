@@ -4199,7 +4199,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            "text/event-stream": unknown;
+            "text/event-stream": string;
           };
         };
       };

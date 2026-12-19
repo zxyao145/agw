@@ -4387,7 +4387,11 @@
           "200": {
             "description": "OK",
             "content": {
-              "text/event-stream": { }
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           }
         }

@@ -115,6 +115,7 @@ public class FilesController : ControllerBase
 
     [HttpGet("watch")]
     [Produces("text/event-stream")]
+    [ProducesResponseType(typeof(string), StatusCodes.Status200OK)]
     public async Task WatchAsync(
         [FromQuery, BindRequired] Guid projectId,
         [FromQuery] Guid? directoryId,
