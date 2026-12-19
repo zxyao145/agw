@@ -16,6 +16,8 @@ type CurrentModel = {
  * and `onDidChangeModel`.
  */
 export class CodeTextModelImpl implements CodeTextModel {
+  public composing = () => false;
+  public viewState: { uri: string; state: monaco.editor.ICodeEditorViewState } | null = null;
   private currentModel: CurrentModel | null = null;
   private switching = false;
   private readonly contentListeners = new Set<() => void>();

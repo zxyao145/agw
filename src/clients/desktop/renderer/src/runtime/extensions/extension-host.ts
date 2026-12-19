@@ -1,5 +1,6 @@
 import { conversationComposerStorage, conversationImageDrafts } from "@agw/chat";
 import { getApiRuntime } from "@agw/api";
+import type { FileItem } from "@agw/projects-core";
 import { chatHttpClient } from "@agw/chat-runtime";
 import { toast } from "sonner";
 import type {
@@ -38,6 +39,12 @@ import { sameWorkspaceTabScope } from "@desktop/shared/contracts/workspace-tabs"
 import { EXTENSION_HOST_PORT_CHANNEL } from "@desktop/shared/extension-process";
 import { DEFAULT_THEME_TITLE } from "../appearance/resolve-theme";
 import { SourceDocuments } from "../source/source-documents";
+import type {
+  DocumentChange,
+  DocumentRead,
+  DocumentWrite,
+} from "../../../../src/extension-host/project-document-store";
+import type { DecodedText } from "@desktop/shared/contracts";
 import {
   CloudAccessGrants,
   CloudFileSystem,
@@ -70,9 +77,9 @@ import {
   tabIdOfInstance,
 } from "./workspace-ids";
 import { WorkspaceLayoutStore } from "./workspace-layout-store";
-import { activeViewIdOf } from "./workspace-tab";
+import { activeViewIdOf, type FileLocation } from "./workspace-tab";
 import { activeTabOf, WorkspaceTabsStore, type TabGroupScope } from "./workspace-tabs-store";
-import { type WorkspaceView, WorkspaceRegistry } from "./workspace-registry";
+import { fileViewerDefault, type WorkspaceView, WorkspaceRegistry } from "./workspace-registry";
 
 export const HANDSHAKE_TIMEOUT_MS = 15_000;
 export const ACTIVATION_HOOK_TIMEOUT_MS = 15_000;
@@ -229,6 +236,7 @@ function deferred(): Deferred {
 }
 
 type HostFrame = {
+  canSwitchFile?: boolean;
   frameId: string;
   instanceKey: string;
   tabId: string | null;
@@ -354,6 +362,8 @@ export class ExtensionHost {
   public readonly context: ContextService;
   public readonly cloudGrants = new CloudAccessGrants();
   private readonly workbench: ExtensionWorkbench;
+  private explorerRequest = 0;
+  private readonly documentRoots = new Map<string, string>();
   private readonly desktopBridge: AgwDesktopBridge | null;
 
   private startPromise: Promise<void> | null = null;
@@ -386,7 +396,9 @@ export class ExtensionHost {
   private readonly composers: { insertText(text: string): void }[] = [];
   private serverVersionMismatchHandler: () => void = () => undefined;
   private refreshConversations: ((projectId: string) => void) | null = null;
-  private fileWriteListener: ((location: FileWriteLocation) => void) | null = null;
+  private fileWriteListener: ((location: FileWriteLocation & { item?: FileItem }) => void) | null =
+    null;
+  private documentListener: ((event: DocumentChange) => void) | null = null;
   /** 各个查看器实例显示的文件。The file shown by each viewer instance. */
   private readonly fileViewerFiles = new Map<string, FileViewerFile>();
   /** 报告了未保存修改的 frame。Frames that reported unsaved changes. */
@@ -561,8 +573,8 @@ export class ExtensionHost {
         this.clearFloatingChat();
       }
     });
-    const cloud = new CloudFileSystem(this.context, this.cloudGrants, (location) =>
-      this.fileWriteListener?.(location),
+    const cloud = new CloudFileSystem(this.context, this.cloudGrants, (location, item) =>
+      this.fileWriteListener?.({ ...location, item }),
     );
     this.cloud = cloud;
     const actions = {
@@ -573,6 +585,7 @@ export class ExtensionHost {
       onServerVersionMismatch: () => this.serverVersionMismatchHandler(),
       refreshConversations: (projectId: string) => this.refreshConversations?.(projectId),
       fileWritten: (location: FileWriteLocation) => this.fileWriteListener?.(location),
+      "documents.changed": (event: DocumentChange) => this.documentListener?.(event),
       insertComposerText: (text: string) => {
         const composer = this.composers.at(-1);
         if (!composer)
@@ -650,6 +663,7 @@ export class ExtensionHost {
         context,
         getApiRuntime().explicitAuth === true,
       );
+      this.syncDocumentRoots();
     });
   }
 
@@ -1179,7 +1193,9 @@ export class ExtensionHost {
   }
 
   /** extension 经云端文件系统写入文件成功后调用。Called after an extension wrote a file through the cloud file system. */
-  public setFileWriteListener(listener: ((location: FileWriteLocation) => void) | null): void {
+  public setFileWriteListener(
+    listener: ((location: FileWriteLocation & { item?: FileItem }) => void) | null,
+  ): void {
     this.fileWriteListener = listener;
   }
 
@@ -1224,6 +1240,75 @@ export class ExtensionHost {
       this.cloudGrants.grant(extensionId, uri, directory, key);
       this.sendToWorkbench("grantCloudRead", extensionId, uri, directory);
     }
+  }
+
+  public async openExplorerFile(
+    file: FileLocation,
+    pinned: boolean,
+    onlyDiff: boolean,
+    defaults: Readonly<Record<string, string>>,
+  ) {
+    const request = ++this.explorerRequest;
+    const { group, scope } = this.tabs.getSnapshot();
+    if (!group || !scope) return;
+    const previous = activeTabOf(group);
+    const existing = group.tabs.some(
+      (tab) =>
+        tab.kind === "file" && tab.directoryId === file.directoryId && tab.path === file.path,
+    );
+    if (
+      !existing &&
+      previous?.kind === "file" &&
+      previous.preview &&
+      previous.directoryId === file.directoryId &&
+      !previous.diffScope &&
+      !file.diffScope &&
+      !onlyDiff &&
+      !this.sourceDocuments.get(previous.id)
+    ) {
+      const frames = [...this.instanceFrames.values()].filter(
+        (frame) => frame.tabId === previous.id,
+      );
+      const frame = frames[0];
+      const filename = file.path.split("/").at(-1)!;
+      const viewer = this.registry.fileViewersFor(filename, defaults)[0];
+      if (
+        frames.length === 1 &&
+        frame.loaded &&
+        frame.shown &&
+        !frame.closing &&
+        frame.pageId &&
+        frame.viewId === viewer?.id &&
+        fileViewerDefault(defaults, filename) !== "source" &&
+        this.records.get(frame.instanceId)?.installed.source === "bundled" &&
+        frame.canSwitchFile
+      ) {
+        const page = frame.pageId;
+        const prepare = this.workbench.request<boolean>(
+          "call",
+          frame.frameId,
+          "view.prepareSwitch",
+          { request },
+        );
+        const ready = await prepare.catch(() => false);
+        if (
+          ready &&
+          request === this.explorerRequest &&
+          frame.pageId === page &&
+          !frame.closing &&
+          !this.unsavedFrames.has(frame.frameId) &&
+          this.tabs.reuseFilePreview(previous, file)
+        ) {
+          if (pinned) this.tabs.pin(previous.id);
+          return;
+        }
+        if (ready && frame.pageId === page)
+          this.sendToWorkbench("call", frame.frameId, "view.cancelSwitch", { request });
+        if (request !== this.explorerRequest || this.tabs.getSnapshot().scope !== scope) return;
+        if (this.tabs.getSnapshot().group?.tabs.includes(previous)) this.tabs.pin(previous.id);
+      }
+    }
+    this.tabs.openFile(file, { preview: !pinned, replaceDiffView: onlyDiff });
   }
 
   /**
@@ -1412,6 +1497,38 @@ export class ExtensionHost {
   /** 宿主读取云端文件的字节（Source）。Reads a cloud file's bytes for the host (Source). */
   public readHostFile(uri: string, signal?: AbortSignal): Promise<Uint8Array> {
     return this.cloud.readFile({ kind: "host" }, uri, signal);
+  }
+
+  public readDocument(request: DocumentRead, signal?: AbortSignal) {
+    return this.workbench.document<DecodedText | null>("documents.readCurrent", request, signal);
+  }
+
+  public saveDocument(request: DocumentWrite, unconfirmed: (sha256: string) => void) {
+    return this.workbench.saveDocument(request, unconfirmed);
+  }
+
+  public observeDocuments(owner: string, uri: string | null) {
+    if (uri) this.documentRoots.set(owner, uri);
+    else this.documentRoots.delete(owner);
+    if (!uri || this.context.snapshot().project?.id === parseCloudUri(uri).projectId)
+      this.sendToWorkbench("documents.observe", owner, uri);
+  }
+
+  private syncDocumentRoots() {
+    const { project, server } = this.context.snapshot();
+    for (const [owner, uri] of this.documentRoots) {
+      const location = parseCloudUri(uri);
+      if (server.id === location.serverId && project?.id === location.projectId)
+        this.sendToWorkbench("documents.observe", owner, uri);
+    }
+  }
+
+  public refreshDocument(uri: string) {
+    this.sendToWorkbench("documents.refresh", { ...parseCloudUri(uri), type: "changed" });
+  }
+
+  public setDocumentListener(listener: ((event: DocumentChange) => void) | null) {
+    this.documentListener = listener;
   }
 
   /**
@@ -2311,7 +2428,13 @@ export class ExtensionHost {
   private async loadView(frame: HostFrame): Promise<void> {
     try {
       const loadedParams = frame.params;
-      await this.workbench.request("call", frame.frameId, "view.onLoad", { params: loadedParams });
+      const capabilities = await this.workbench.request<{ canSwitchFile?: boolean } | null>(
+        "call",
+        frame.frameId,
+        "view.onLoad",
+        { params: loadedParams },
+      );
+      frame.canSwitchFile = capabilities?.canSwitchFile === true;
       if (frame.closing) return;
       frame.loaded = true;
       if (frame.iframe) {
@@ -2381,9 +2504,9 @@ export class ExtensionHost {
     if (
       data?.type === EXTENSION_HOST_PORT_CHANNEL &&
       data.hostInstanceId === this.hostInstanceId &&
-      event.ports.length === 1
+      (event.ports.length === 1 || event.ports.length === 2)
     ) {
-      this.workbench.attach(event.ports[0]);
+      this.workbench.attach(event.ports[0], event.ports[1]);
       this.sendToWorkbench(
         "setContext",
         this.context.connection,
@@ -2391,6 +2514,7 @@ export class ExtensionHost {
         getApiRuntime().explicitAuth === true,
       );
       this.sendToWorkbench("setTheme", this.theme);
+      this.syncDocumentRoots();
     } else if (data?.type === "agw:extension-port" && event.ports.length === 0) {
       void this.connectPage(data as ExtensionPortMessage);
     }

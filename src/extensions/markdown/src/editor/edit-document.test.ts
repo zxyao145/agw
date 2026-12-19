@@ -91,6 +91,72 @@ test("editing the last block keeps the text after it when a trailing paragraph w
   assert.deepEqual(host.writes, [{ name: "trailing.md", text: "- a\n- bX\n\n\n" }]);
 });
 
+test("an equal-length paragraph replacement stays dirty until undo", async () => {
+  const document = await open("equal-length.md", "First.\n\nSecond.\n");
+  const size = document.editor.state.doc.content.size;
+  replaceBlockText(document, "paragraph", "Other.");
+  assert.equal(document.editor.state.doc.content.size, size);
+  assert.equal(document.session.state, "dirty");
+  document.editor.commands.undo();
+  assert.equal(document.session.state, "clean");
+});
+
+test("editing a long document keeps the surrounding blocks, marks and undo state in sync", async () => {
+  const sections = Array.from({ length: 300 }, (_, i) => `## Title ${i}\n\nBody **${i}**.`);
+  const document = await open("many-blocks.md", sections.join("\n\n") + "\n");
+  const { editor } = document;
+  const paragraph = (i: number) => editor.view.dom.querySelectorAll(":scope > p")[i];
+  const before = paragraph(149);
+  const after = paragraph(151);
+  typeAt(document, endOf(document, "Body 150."), " edited");
+  assert.equal(paragraph(150).textContent, "Body 150. edited");
+  assert.equal(paragraph(150).querySelector("strong")?.textContent, "150");
+  assert.equal(paragraph(149), before);
+  assert.equal(paragraph(151), after);
+  editor.commands.undo();
+  assert.equal(paragraph(150).textContent, "Body 150.");
+  assert.equal(document.session.state, "clean");
+
+  const first = endOf(document, "Body 1.");
+  const last = endOf(document, "Body 299.");
+  editor.view.dispatch(editor.state.tr.insertText(" end", last).insertText(" start", first));
+  assert.equal(paragraph(1).textContent, "Body 1. start");
+  assert.equal(paragraph(299).textContent, "Body 299. end");
+  editor.commands.undo();
+  assert.equal(document.session.state, "clean");
+});
+
+test("a long document maps cell positions after typing, moving the table and undoing", async () => {
+  const sections = Array.from({ length: 260 }, (_, i) => `## Title ${i}\n\nBody ${i}.`);
+  sections.splice(130, 0, "| Name | Value |\n| --- | --- |\n| apple | ripe |");
+  const document = await open("table-positions.md", sections.join("\n\n") + "\n");
+  const { editor } = document;
+  const cell = () => editor.view.dom.querySelector("td:last-child p")!;
+  const check = (text: string) => {
+    const pos = endOf(document, text);
+    const { node, offset } = editor.view.domAtPos(pos, -1);
+    assert.ok(node === cell().firstChild);
+    assert.equal(offset, text.length);
+    assert.equal(editor.view.posAtDOM(node, offset), pos);
+  };
+  typeAt(document, endOf(document, "ripe"), " now");
+  check("ripe now");
+  editor.commands.addRowAfter();
+  assert.equal(editor.view.dom.querySelectorAll("tr").length, 3);
+  editor.commands.undo();
+  check("ripe now");
+  editor.commands.insertContentAt(0, {
+    type: "paragraph",
+    content: [{ type: "text", text: "First" }],
+  });
+  check("ripe now");
+  editor.commands.undo();
+  check("ripe now");
+  editor.commands.undo();
+  check("ripe");
+  assert.equal(document.session.state, "clean");
+});
+
 test("undoing back to the baseline clears the unsaved flag", async () => {
   const document = await open("undo.md", "First.\n\nSecond.\n");
   // 之前的测试发出的未保存报告先到达宿主。Unsaved reports sent by earlier tests reach the host first.

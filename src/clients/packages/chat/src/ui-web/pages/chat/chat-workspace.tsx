@@ -424,6 +424,7 @@ export function ChatFilesSidebar({
       onFileGitScopeChanged={(path, scope) => onFileGitScopeChanged?.(path, scope)}
       contextMenuItems={contextMenuItems}
       refreshSignal={workspace.fileTreeRefreshSignal}
+      subscribeFileChanges={selectedFile === undefined ? undefined : workspace.subscribeFileChanges}
     />
   );
 }

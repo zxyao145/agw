@@ -40,7 +40,7 @@ type Agent = {
   enable: boolean;
   resultFormat?: components["schemas"]["ResultFormat"];
 };
-type FileChange = { kind: "written" | "reset"; directoryId: string | null; path: string };
+type FileChange = import("@agw/projects").FileTreeChange;
 type ReconnectReport = { state: ExecutionReconnectState; retry: () => Promise<void> };
 export type ChatSettingsDraft = { envVars: EnvVar[]; resultOnly: boolean };
 export type ChatProjectProviderProps = {
@@ -181,10 +181,14 @@ function useProjectFileChanges(directoryId: string | null) {
       listeners.current.delete(listener);
     };
   }, []);
-  const notifyFileWritten = React.useCallback((directoryId: string | null, path: string) => {
-    refreshFiles();
-    for (const listener of listeners.current) listener({ kind: "written", directoryId, path });
-  }, []);
+  const notifyFileWritten = React.useCallback(
+    (directoryId: string | null, path: string, change?: Pick<FileChange, "kind" | "item">) => {
+      if (!change) refreshFiles();
+      for (const listener of listeners.current)
+        listener({ kind: "written", directoryId, path, ...change });
+    },
+    [],
+  );
   const notifyFileReset = React.useCallback(
     (path: string) => {
       for (const listener of listeners.current) listener({ kind: "reset", directoryId, path });

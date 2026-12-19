@@ -1,11 +1,18 @@
-import { listFiles, type FileItem, type GitDiffScope } from "../../../services/files";
+import {
+  listFiles,
+  statFile,
+  type FileItem,
+  type FileTreeChange,
+  type GitDiffScope,
+  type SubscribeFileChanges,
+} from "../../../services/files";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@agw/components";
 import type { ProjectDirectoryOption } from "@agw/projects-core";
 import { ProjectFileScopeContext } from "./project-file-scope";
 import ExplorerHeader from "./explorer-header";
 import ExplorerFileError from "./explorer-file-error";
 import ExplorerFileEmpty from "./explorer-file-empty";
-import { ExplorerFileTree, ExplorerGitChangeTree } from "./explorer-file-tree";
+import { ExplorerFileTree, ExplorerGitChangeTree, ProjectFileTree } from "./explorer-file-tree";
 import React from "react";
 import { buildGitChangeGroups } from "./git-change-tree";
 import type { FileTreeSelectionHandler, GitChangeGroup } from "./types";
@@ -30,6 +37,7 @@ export default function Explorer({
   onFileGitScopeChanged,
   contextMenuItems,
   refreshSignal,
+  subscribeFileChanges,
 }: {
   projectId: string;
   directoryId?: string | null;
@@ -50,6 +58,7 @@ export default function Explorer({
   contextMenuItems?: readonly ExtensionMenuItem<ExplorerContextMenuArgs>[];
   /** 变化时重新加载根目录，已展开的目录重新读取子项；第一次的值不触发。Reloads the root and expanded directories when it changes; the first value does not. */
   refreshSignal?: number;
+  subscribeFileChanges?: SubscribeFileChanges;
 }): React.ReactNode {
   const selectedDirectory = directories.find((directory) => directory.id === (directoryId ?? null));
   const [rootItems, setRootItems] = React.useState<FileItem[]>([]);
@@ -117,6 +126,37 @@ export default function Explorer({
   }, [loadRootDirectory]);
 
   const observedRefreshSignalRef = React.useRef(refreshSignal);
+  const applyRootChange = React.useEffectEvent((change: FileTreeChange) => {
+    if (change.directoryId !== (directoryId ?? null)) return;
+    if (change.kind === "revoked") {
+      rootLoadGenerationRef.current++;
+      setRootItems([]);
+      setChangeGroups([]);
+      setIsLoading(false);
+      return;
+    }
+    if (onlyDiff || change.kind === "resync" || (change.kind === "directory" && !change.path)) {
+      scheduleRootDirectoryReload();
+      return;
+    }
+    if (change.kind === "git" || change.kind === "directory" || change.path.includes("/")) return;
+    if (!rootItems.some((item) => item.path === change.path)) return scheduleRootDirectoryReload();
+    const generation = rootLoadGenerationRef.current;
+    const apply = (item: FileItem) => {
+      if (generation === rootLoadGenerationRef.current)
+        setRootItems((items) => items.map((row) => (row.path === change.path ? item : row)));
+    };
+    if (change.item) apply(change.item);
+    else
+      void statFile(projectId, change.path, undefined, directoryId).then(
+        apply,
+        scheduleRootDirectoryReload,
+      );
+  });
+  React.useEffect(
+    () => subscribeFileChanges?.((change) => applyRootChange(change)),
+    [subscribeFileChanges],
+  );
   React.useEffect(() => {
     if (observedRefreshSignalRef.current === refreshSignal) return;
     observedRefreshSignalRef.current = refreshSignal;
@@ -136,11 +176,10 @@ export default function Explorer({
   const handleFileDeleted = React.useCallback(
     (path: string) => {
       if (!mountedRef.current) return;
-      // Reload the directory after deletion
-      loadRootDirectory();
+      if (!subscribeFileChanges || onlyDiff || !path.includes("/")) void loadRootDirectory();
       onFileDeleted(path);
     },
-    [loadRootDirectory, onFileDeleted],
+    [loadRootDirectory, onFileDeleted, onlyDiff, subscribeFileChanges],
   );
 
   const handleFileReset = React.useCallback(
@@ -161,14 +200,12 @@ export default function Explorer({
     [onFileGitScopeChanged, scheduleRootDirectoryReload],
   );
 
+  const scope = React.useMemo(
+    () => ({ projectId, directoryId, directoryName: selectedDirectory?.name }),
+    [projectId, directoryId, selectedDirectory?.name],
+  );
   return (
-    <ProjectFileScopeContext.Provider
-      value={{
-        projectId,
-        directoryId,
-        directoryName: selectedDirectory?.name,
-      }}
-    >
+    <ProjectFileScopeContext.Provider value={scope}>
       <div className="agw-file-explorer flex h-full min-h-0 flex-1 flex-col">
         {directories.length > 1 && onDirectoryChange && (
           <div className="agw-file-directory border-b px-3 py-2">
@@ -234,12 +271,12 @@ export default function Explorer({
               />
             )}
 
-            {!error && rootItems.length > 0 && (
-              <ExplorerFileTree
+            {!error && rootItems.length > 0 && subscribeFileChanges && !onlyDiff ? (
+              <ProjectFileTree
+                key={JSON.stringify([projectId, directoryId])}
                 projectId={projectId}
                 rootItems={rootItems}
-                onlyDiff={onlyDiff}
-                recursiveMode={recursiveMode}
+                subscribe={subscribeFileChanges}
                 onFileSelect={onFileSelected}
                 selectedPath={selectedFilePath}
                 onFileDeleted={handleFileDeleted}
@@ -247,6 +284,22 @@ export default function Explorer({
                 contextMenuItems={contextMenuItems}
                 refreshSignal={refreshSignal}
               />
+            ) : (
+              !error &&
+              rootItems.length > 0 && (
+                <ExplorerFileTree
+                  projectId={projectId}
+                  rootItems={rootItems}
+                  onlyDiff={onlyDiff}
+                  recursiveMode={recursiveMode}
+                  onFileSelect={onFileSelected}
+                  selectedPath={selectedFilePath}
+                  onFileDeleted={handleFileDeleted}
+                  onFileReset={handleFileReset}
+                  contextMenuItems={contextMenuItems}
+                  refreshSignal={refreshSignal}
+                />
+              )
             )}
           </div>
         </div>

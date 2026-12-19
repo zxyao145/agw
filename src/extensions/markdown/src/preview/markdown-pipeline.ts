@@ -18,6 +18,9 @@ import {
   createElement,
   Fragment,
   use,
+  useEffect,
+  useRef,
+  useState,
   type ComponentPropsWithoutRef,
   type ElementType,
   type FC,
@@ -211,17 +214,36 @@ function codeBlock(text: string, language: string | null): ReactElement {
   if (!lowlight.registered(language)) {
     return h("pre", null, h("code", { className: `language-${language}` }, text));
   }
+  return h(HighlightedCode, { text, language });
+}
+
+function HighlightedCode({ text, language }: { text: string; language: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (visible || !ref.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
+      },
+      { rootMargin: "100% 0px" },
+    );
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [visible]);
   return h(
     "pre",
-    null,
+    { ref },
     h(
       "code",
       { className: `hljs language-${language}` },
-      toJsxRuntime(lowlight.highlight(language, text), {
-        Fragment,
-        jsx: jsx as Jsx,
-        jsxs: jsxs as Jsx,
-      }),
+      visible
+        ? toJsxRuntime(lowlight.highlight(language, text), {
+            Fragment,
+            jsx: jsx as Jsx,
+            jsxs: jsxs as Jsx,
+          })
+        : text,
     ),
   );
 }

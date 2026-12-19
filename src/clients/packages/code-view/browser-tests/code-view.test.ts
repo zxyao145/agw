@@ -232,6 +232,98 @@ test("CodeViewer_WordWrap_WrapsLongLinesWhenOn", async (t) => {
   await until(async () => (await viewLines()) === 2, "two view lines without wrapping");
   await set(page, { wordWrap: true });
   await until(async () => (await viewLines()) > 3, "wrapped view lines");
+  await set(page, { wordWrap: false });
+  await until(async () => (await viewLines()) === 2, "two view lines after disabling wrapping");
+  await clickLineEnd(page, /const\snext\s=\s1;/u);
+  await until(
+    async () => (await statusText(page)).includes("Ln 2, Col 16"),
+    "the original line and column",
+  );
+  done();
+});
+
+test("CodeViewer_Reattach_RechecksLongLinesAfterEditsUndoAndReload", async (t) => {
+  const { page, done } = await open(t, {}, { text: "short", eol: "\n", name: "lines.txt" });
+  const results = await page.evaluate(async () => {
+    const editor = await window.fixture.editor();
+    const model = editor.getModel()!;
+    const reattach = window.fixture.reattachAndCheckLongLines;
+    const long = "x".repeat(12_000);
+    const states = [await reattach()];
+    editor.executeEdits("input", [{ range: model.getFullModelRange(), text: long }]);
+    states.push(await reattach(), await reattach());
+    editor.focus();
+    editor.trigger("keyboard", "undo", null);
+    states.push(await reattach());
+    model.setValue(long);
+    states.push(await reattach());
+    return states;
+  });
+  assert.deepEqual(results, [false, true, true, false, true]);
+  done();
+});
+
+test("CodeViewer_Overlays_StackAndFollowTheEditorWhenItMoves", async (t) => {
+  const { page, done } = await open(t, { width: 520 });
+  await page.evaluate(() => window.fixture.showOverlays());
+  const host = page.locator(`${SOURCE} .monaco-editor`).first();
+  const top = await page.getByText("overlay 0", { exact: true }).boundingBox();
+  const second = await page.getByText("overlay 1", { exact: true }).boundingBox();
+  assert.ok(top && second);
+  assert.equal(second.y, top.y + top.height);
+  for (const margin of [0, 28]) {
+    await page.evaluate(async (offset) => {
+      const editor = await window.fixture.editor();
+      editor.getContainerDomNode().style.marginLeft = offset + "px";
+      editor.render(true);
+    }, margin);
+    const rect = await host.boundingBox();
+    const overlay = await page.getByText("overlay 2", { exact: true }).boundingBox();
+    assert.ok(rect && overlay);
+    assert.equal(overlay.x, rect.x + 48);
+    assert.equal(overlay.y, rect.y + 34);
+  }
+  done();
+});
+
+test("CodeViewer_WordWrap_PreservesInjectedTextAndFoldsWhenDisabled", async (t) => {
+  const { page, done } = await open(t, {
+    width: 600,
+    wordWrap: true,
+    text: "function sample() {\n  return 1;\n}\nconst last = 2;",
+  });
+  await page.locator(STATUS_BAR).waitFor();
+  const lines = page.locator(`${SOURCE} .view-lines`);
+  await page.evaluate(async () => {
+    const editor = await window.fixture.editor();
+    editor.createDecorationsCollection([
+      {
+        range: { startLineNumber: 4, endLineNumber: 4, startColumn: 1, endColumn: 6 },
+        options: { before: { content: "injected" } },
+      },
+    ]);
+  });
+  await until(async () => (await lines.textContent())?.includes("injected"), "inline text");
+  await set(page, { wordWrap: false });
+  await until(
+    async () => (await lines.textContent())?.includes("injected"),
+    "inline text without wrapping",
+  );
+  await page.evaluate(async () => {
+    const editor = await window.fixture.editor();
+    editor.setPosition({ lineNumber: 1, column: 1 });
+    await editor.getAction("editor.fold")!.run();
+  });
+  await until(async () => !(await lines.textContent())?.includes("return"), "the folded function");
+  await set(page, { wordWrap: true });
+  await set(page, { wordWrap: false });
+  await clickLineEnd(page, /last\s=\s2;/u);
+  await until(
+    async () => (await statusText(page)).includes("Ln 4, Col 16"),
+    "the line after the fold",
+  );
+  assert.ok((await lines.textContent())?.includes("injected"));
+  assert.ok(!(await lines.textContent())?.includes("return"));
   done();
 });
 

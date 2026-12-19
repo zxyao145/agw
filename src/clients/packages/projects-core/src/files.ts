@@ -10,6 +10,7 @@ import {
   apiGet,
   apiPost,
   apiPut,
+  apiStream,
   type AgwApiClient,
   type components,
 } from "@agw/api";
@@ -40,6 +41,15 @@ export interface FileItem {
 export interface ListFilesResponse {
   items: FileItem[];
 }
+
+export type FileTreeChange = {
+  kind: "written" | "reset" | "directory" | "changed" | "git" | "resync" | "revoked";
+  directoryId: string | null;
+  path: string;
+  item?: FileItem;
+};
+
+export type SubscribeFileChanges = (listener: (change: FileTreeChange) => void) => () => void;
 
 export class FileApiError extends Error {
   public readonly status?: number;
@@ -218,6 +228,25 @@ export async function downloadFile(
     });
   } catch (err) {
     throw toFileApiError(err, "Failed to download file");
+  }
+}
+
+/** 204 表示已有字节仍然有效，空文件返回零长度数组。204 retains known bytes, an empty file returns a zero-length array. */
+export async function downloadFileIfChanged(
+  projectId: string,
+  path: string,
+  directoryId: string | null,
+  knownSha256: string,
+  signal: AbortSignal,
+): Promise<Uint8Array | null> {
+  try {
+    const response = await apiStream("/api/files/download", {
+      params: { query: { projectId, path, directoryId: directoryId ?? undefined, knownSha256 } },
+      signal,
+    });
+    return response.status === 204 ? null : new Uint8Array(await response.arrayBuffer());
+  } catch (err) {
+    throw toFileApiError(err, "Failed to validate file");
   }
 }
 

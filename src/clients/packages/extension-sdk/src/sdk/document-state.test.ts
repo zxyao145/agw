@@ -118,6 +118,88 @@ function savingDocument(): DocumentModel<string> {
   return captured.state;
 }
 
+test("an unconfirmed write retains its snapshot and blocks duplicate saves until verified", () => {
+  const unknown = step(savingDocument(), { type: "write-unconfirmed", sha256: HASH_B });
+  assert.deepEqual(unknown.state.pending, { snapshot: "B", unconfirmed: HASH_B });
+  assert.equal(unknown.state.baseline?.sha256, HASH_A);
+  const duplicate = step(unknown.state, { type: "request", id: 2, operation: { type: "save" } });
+  assert.deepEqual(duplicate.actions, [{ type: "settle", id: 2, error: null }]);
+  const edited = step(duplicate.state, { type: "edited" });
+  const confirmed = step(
+    edited.state,
+    { type: "write-succeeded", sha256: HASH_B },
+    { matchesPending: false },
+  );
+  assert.equal(confirmed.state.unsaved, true);
+  assert.equal(confirmed.state.baseline?.snapshot, "B");
+  assert.equal(confirmed.state.pending, null);
+  const undone = step(
+    edited.state,
+    { type: "write-succeeded", sha256: HASH_B },
+    { matchesPending: true },
+  );
+  assert.equal(undone.state.state, "clean");
+  assert.equal(undone.state.baseline?.sha256, HASH_B);
+});
+
+test("a network interruption during refresh keeps the clean editor and its baseline", () => {
+  const clean = cleanDocument();
+  const refresh = step(clean, { type: "request", id: 1, operation: { type: "show", file: FILE } });
+  const offline = step(refresh.state, {
+    type: "read-failed",
+    error: createExtensionError("ERR_NETWORK", "Disconnected"),
+  });
+  assert.equal(offline.state.baseline, clean.baseline);
+  assert.equal(offline.state.state, "clean");
+  assert.equal(offline.state.unsaved, false);
+});
+
+test("hiding a viewer during validation keeps its baseline for the next show", () => {
+  const clean = cleanDocument();
+  const checking = step(clean, {
+    type: "request",
+    id: 1,
+    operation: { type: "show", file: FILE, validate: true },
+  });
+  const hidden = step(checking.state, {
+    type: "read-failed",
+    error: createExtensionError("ABORT_ERR", "The file viewer is hidden."),
+  });
+  assert.equal(hidden.state.state, "clean");
+  assert.equal(hidden.state.baseline, clean.baseline);
+  const shown = step(hidden.state, {
+    type: "request",
+    id: 2,
+    operation: { type: "show", file: FILE },
+  });
+  const updated = textContent("B", HASH_B);
+  assert.deepEqual(step(shown.state, { type: "read-succeeded", content: updated }).actions, [
+    { type: "load", content: updated },
+  ]);
+});
+
+test("a changed version marks drafts and active compositions without replacing content", () => {
+  for (const before of [dirtyDocument(), cleanDocument()]) {
+    const checking = step(before, {
+      type: "request",
+      id: 1,
+      operation: { type: "show", file: FILE, validate: true },
+    });
+    const changed = step(checking.state, {
+      type: "read-succeeded",
+      content: textContent("C", HASH_C),
+      composing: before.state === "clean",
+    });
+    assert.equal(changed.state.baseline, before.baseline);
+    assert.equal(changed.state.state, before.state);
+    assert.equal(changed.state.changedOnDisk, true);
+    assert.equal(
+      changed.actions.some((action) => action.type === "load"),
+      false,
+    );
+  }
+});
+
 /** 写入 B 遇到 ERR_FILE_CHANGED 后的文本文档。A text document whose write of B met ERR_FILE_CHANGED. */
 function conflictDocument(): DocumentModel<string> {
   const failed = step(savingDocument(), {

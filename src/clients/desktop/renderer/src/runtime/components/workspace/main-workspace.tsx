@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useChatProject } from "@agw/chat";
+import { SourceEditorScope } from "@agw/code-view";
 import {
   executionSessionManager,
   type ConversationStatus,
@@ -241,14 +242,16 @@ function WorkspacePanels({
   const activeTabId = workspaceLayout.fullWorkspaceViewId === null ? group.activeTabId : null;
   return (
     <>
-      <TabPanels
-        workspace={workspace}
-        group={group}
-        activeTabId={activeTabId}
-        tabStripVisible={tabStripVisible}
-        onKeyboardFileOpen={onKeyboardFileOpen}
-        keyboardFileTabId={keyboardFileTabId}
-      />
+      <SourceEditorScope hasFiles={group.tabs.some((tab) => tab.kind === "file")}>
+        <TabPanels
+          workspace={workspace}
+          group={group}
+          activeTabId={activeTabId}
+          tabStripVisible={tabStripVisible}
+          onKeyboardFileOpen={onKeyboardFileOpen}
+          keyboardFileTabId={keyboardFileTabId}
+        />
+      </SourceEditorScope>
       {activeTabId === null && workspaceLayout.fullWorkspaceViewId === null ? (
         <EmptyWorkspace onNewConversation={() => host.tabs.openNewConversation()} />
       ) : null}

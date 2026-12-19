@@ -6,6 +6,7 @@ import { Dropcursor, Gapcursor, Placeholder, TrailingNode, UndoRedo } from "@tip
 
 import { canTurnIntoSelection, turnInto } from "./block-commands";
 import { CodeBlockView } from "./code-block-view";
+import { syntax } from "./code-highlight";
 import { codeLanguages } from "./code-languages";
 import { EditSearchExtension } from "./edit-search";
 import type { EditUi } from "./edit-ui";
@@ -65,7 +66,7 @@ function withNodeViews(extension: AnyExtension, context: EditContext): AnyExtens
     case "codeBlock":
       return (extension as Node).extend({
         addNodeView() {
-          const languages = codeLanguages(this.options.lowlight.listLanguages());
+          const languages = codeLanguages(syntax.listLanguages());
           return ({ node, decorations, editor, getPos }) =>
             new CodeBlockView(node, decorations, editor, getPos, context.api, languages);
         },

@@ -61,7 +61,7 @@ export function useDocumentFormatting(
   );
 
   React.useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || prettier !== null) return;
     let active = true;
     import("./formatting")
       .then(async (formatting) => {
@@ -72,7 +72,7 @@ export function useDocumentFormatting(
     return () => {
       active = false;
     };
-  }, [enabled]);
+  }, [enabled, prettier]);
 
   const prettierFormats =
     prettier !== null &&

@@ -67,8 +67,22 @@ type CloudImageState =
 function CloudImage({ uri, alt, title }: { uri: string; alt?: string; title?: string }) {
   const { api } = useMarkdownContext();
   const [state, setState] = useState<CloudImageState>({ status: "loading" });
+  const placeholder = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (visible || !placeholder.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
+      },
+      { rootMargin: "100% 0px" },
+    );
+    observer.observe(placeholder.current);
+    return () => observer.disconnect();
+  }, [visible]);
 
   useEffect(() => {
+    if (!visible) return;
     const controller = new AbortController();
     let url: string | null = null;
     createImageObjectUrl(api.fs, uri, controller.signal).then(
@@ -91,13 +105,17 @@ function CloudImage({ uri, alt, title }: { uri: string; alt?: string; title?: st
       controller.abort();
       if (url !== null) URL.revokeObjectURL(url);
     };
-  }, [api, uri]);
+  }, [api, uri, visible]);
 
   if (state.status === "loaded") return <img src={state.url} alt={alt} title={title} />;
   if (state.status === "error") {
     return <ImagePlaceholder alt={alt} marker="Image unavailable" title={state.message} />;
   }
-  return <ImagePlaceholder alt={alt} marker="Loading image" title={title} />;
+  return (
+    <span ref={placeholder}>
+      <ImagePlaceholder alt={alt} marker="Loading image" title={title} />
+    </span>
+  );
 }
 
 function MarkdownImage({ src, alt, title }: MarkdownImageProps) {
@@ -125,7 +143,11 @@ function MermaidBlock({ source, children }: MermaidBlockProps) {
   const [state, setState] = useState<MermaidDiagramState>(source.trim() ? "pending" : "empty");
 
   useEffect(() => {
-    const created = new MermaidDiagram(api, () => setState(created.state));
+    const created = new MermaidDiagram(
+      api,
+      () => setState(created.state),
+      container.current!.parentElement!,
+    );
     container.current!.append(created.dom);
     diagram.current = created;
     return () => {

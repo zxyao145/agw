@@ -334,9 +334,10 @@ div[role="option"]:hover {
     padding-right: 146px;
   }
 
-  :root[data-agw-desktop="true"]:has(
-      [data-slot="dialog-content"][data-size="fullscreen"][data-state="open"]
-    )
+  /* 全屏弹窗与应用外壳同级。只检查同级元素，编辑器修改正文时无需重新计算整页样式。
+     Fullscreen dialogs are portaled next to the app shell. Checking siblings avoids restyling the page on editor mutations. */
+  :root[data-agw-desktop="true"]
+    .agw-app-shell:has(~ [data-slot="dialog-content"][data-size="fullscreen"][data-state="open"])
     .agw-titlebar {
     -webkit-app-region: no-drag;
   }

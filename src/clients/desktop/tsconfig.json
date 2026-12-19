@@ -15,5 +15,10 @@
       "@desktop/*": ["./src/*"]
     }
   },
-  "include": ["src/**/*.ts", "browser-tests/**/*.ts", "browser-tests/**/*.mts"]
+  "include": [
+    "src/**/*.ts",
+    "browser-tests/**/*.ts",
+    "browser-tests/**/*.mts",
+    "scripts/test-project-documents.mts"
+  ]
 }

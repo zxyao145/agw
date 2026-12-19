@@ -45,10 +45,12 @@ export type LoadedMarkdown = {
 export function loadMarkdown(source: string, schema: Schema): LoadedMarkdown {
   const normalizedSource = normalizeSourceLineEndings(source);
   const { prefix, text, body } = splitFrontMatter(normalizedSource.text);
-  const sourcePrefixLength = normalizedSource.sourceOffsets[prefix.length];
-  const sourceBody = source.slice(sourcePrefixLength);
-  const tokenBlocks = mapSourceBlocks(sourceBody, sourcePrefixLength);
-  const parsed = parseEditorMarkdown(body).content ?? [];
+  let tokenBlocks: ReturnType<typeof mapSourceBlocks> | undefined;
+  const parsed =
+    parseEditorMarkdown(body, (tokens) => {
+      tokenBlocks = mapSourceBlocks(normalizedSource, prefix.length, tokens);
+    }).content ?? [];
+  if (!tokenBlocks) throw new MarkdownSourceMapError("No Markdown tokens were produced.");
   const paired = pairSourceBlocks(parsed, tokenBlocks);
   const content: JSONContent[] = [...parsed];
   const sources: (SourceBlock | null)[] = [...paired];
@@ -58,7 +60,7 @@ export function loadMarkdown(source: string, schema: Schema): LoadedMarkdown {
     // its trailing newline, like every other block.
     const prefixEnd = prefix.endsWith("\n") ? prefix.length - 1 : prefix.length;
     sources.unshift({
-      range: { from: 0, to: normalizedSource.sourceOffsets[prefixEnd] },
+      range: { from: 0, to: normalizedSource.sourceOffset(prefixEnd) },
       items: null,
     });
   }

@@ -6,14 +6,15 @@ import type { Decoration, NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { errorMessage, notifyFailure } from "../shared/errors";
 import { MermaidDiagram } from "../shared/mermaid-diagram";
 import { isMermaidLanguage } from "../shared/mermaid-render";
+import { observeCode } from "./code-highlight";
 import { languageChoice, setCodeBlockLanguage, type CodeLanguageEntry } from "./code-languages";
 import { isDiagramOnly, isMermaidEditing, setMermaidDiagramOnly } from "./mermaid-editing";
 
-// 代码块的 node view（设计 5.7）：标题栏有语言选择与 Copy 按钮，内容由 CodeBlockLowlight 的装饰高亮。Mermaid 代码块在
+// 代码块的 node view（设计 5.7）：标题栏有语言选择与 Copy 按钮，内容由 codeHighlight 的装饰高亮。Mermaid 代码块在
 // 源码下方显示图表，标题栏多一个 "Diagram only" 开关（Mermaid 设计第 2、3 节）：默认视图中图表渲染出来并且不在编辑状态时
 // 隐藏源码；"Diagram only" 视图始终隐藏源码。不使用 React。
 // The code block node view (design section 5.7): a header with the language choice and a Copy button; the content is
-// highlighted by CodeBlockLowlight's decorations. Mermaid code blocks show the diagram below the source, and the header
+// highlighted by codeHighlight's decorations. Mermaid code blocks show the diagram below the source, and the header
 // gets a "Diagram only" toggle (Mermaid design sections 2 and 3): the default view hides the source once the diagram
 // renders and the block is not being edited; the Diagram only view always hides the source. No React.
 
@@ -48,6 +49,7 @@ export class CodeBlockView implements NodeView {
   private readonly header: HTMLElement;
   private readonly select: HTMLSelectElement;
   private node: ProseMirrorNode;
+  private readonly highlighting: ReturnType<typeof observeCode>;
   // 选择框的全部语言在第一次使用时才创建：文档中有大量代码块时不创建大量选项。
   // The select gets all languages on first use, so documents with many code blocks do not create many options.
   private populated = false;
@@ -69,6 +71,7 @@ export class CodeBlockView implements NodeView {
     this.node = node;
     this.dom = document.createElement("div");
     this.dom.className = "code-block";
+    this.highlighting = observeCode(editor, this.dom, getPos);
     this.header = document.createElement("div");
     this.header.className = "code-block-header";
     this.header.contentEditable = "false";
@@ -122,6 +125,7 @@ export class CodeBlockView implements NodeView {
   public update(node: ProseMirrorNode, decorations: readonly Decoration[]): boolean {
     if (node.type !== this.node.type) return false;
     const languageChanged = node.attrs.language !== this.node.attrs.language;
+    if (this.node !== node) this.highlighting?.schedule();
     this.node = node;
     if (languageChanged) this.render();
     this.showDiagram(decorations);
@@ -138,6 +142,7 @@ export class CodeBlockView implements NodeView {
   }
 
   public destroy(): void {
+    this.highlighting?.destroy();
     this.diagram?.destroy();
   }
 
@@ -157,9 +162,13 @@ export class CodeBlockView implements NodeView {
       return;
     }
     if (this.diagram === null) {
-      const diagram = new MermaidDiagram(this.api, () => {
-        this.dom.dataset.diagram = diagram.state;
-      });
+      const diagram = new MermaidDiagram(
+        this.api,
+        () => {
+          this.dom.dataset.diagram = diagram.state;
+        },
+        this.dom,
+      );
       diagram.dom.addEventListener("mousedown", (event) => this.pressDiagram(event));
       diagram.dom.addEventListener("click", () => this.clickDiagram());
       this.dom.append(diagram.dom);

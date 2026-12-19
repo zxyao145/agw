@@ -34,7 +34,8 @@ export function useEditableSource(
   const services = React.useMemo<SourceDocumentServices>(
     () => ({
       readFile: (uri) => host.readHostFile(uri),
-      writeFile: (uri, data, options) => host.writeHostFile(uri, data, options),
+      readDocument: (request, signal) => host.readDocument(request, signal),
+      saveDocument: (request, unconfirmed) => host.saveDocument(request, unconfirmed),
       // 只在读写时取得：普通浏览器中没有 Desktop bridge。Resolved on use: a plain browser has no Desktop bridge.
       codec: () => host.textCodec(),
       showMessageBox: (request, signal) => host.showHostMessageBox(request, signal),

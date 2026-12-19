@@ -4085,6 +4085,7 @@ export interface paths {
           projectId: string;
           path?: string;
           directoryId?: string;
+          knownSha256?: string;
         };
         header?: never;
         path?: never;
@@ -4100,6 +4101,13 @@ export interface paths {
           content: {
             "application/octet-stream": components["schemas"]["Stream"];
           };
+        };
+        /** @description No Content */
+        204: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
         };
         /** @description Bad Request */
         400: {
@@ -4134,6 +4142,17 @@ export interface paths {
             "text/json": components["schemas"]["ApiResult"];
           };
         };
+        /** @description Conflict */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
         /** @description Payload Too Large */
         413: {
           headers: {
@@ -4143,6 +4162,44 @@ export interface paths {
             "text/plain": components["schemas"]["ApiResult"];
             "application/json": components["schemas"]["ApiResult"];
             "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/watch": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          directoryId?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/event-stream": string;
           };
         };
       };

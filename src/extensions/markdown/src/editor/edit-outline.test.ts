@@ -82,6 +82,20 @@ test("typing before the first heading keeps the headings array, notifies nobody 
   unsubscribe();
 });
 
+test("multiple text edits shift only later headings and undo restores their positions", async () => {
+  const document = await open("positions.md", "# A\n\nFirst\n\n## B\n\nSecond\n\n## C\n");
+  const { editor, outline } = document;
+  const before = positions(document);
+  const headings = outline.headings;
+  const first = endOf(document, "First");
+  const second = endOf(document, "Second");
+  editor.view.dispatch(editor.state.tr.insertText("abc", first).delete(second + 1, second + 3));
+  assert.equal(outline.headings, headings);
+  assert.deepEqual(positions(document), [before[0], before[1]! + 3, before[2]! + 1]);
+  editor.commands.undo();
+  assert.deepEqual(positions(document), before);
+});
+
 test("editing text, creating a heading, changing its level and deleting it each notify once", async () => {
   const document = await open("changes.md", "## First\n\nBody.\n");
   const { editor } = document;

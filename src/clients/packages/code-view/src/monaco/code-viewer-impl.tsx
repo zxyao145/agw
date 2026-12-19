@@ -5,6 +5,7 @@ import * as React from "react";
 import type { LineChange } from "../line-remap";
 import type { CodeTextModel } from "../text-model";
 import type { CodeViewerProps } from "../types";
+import { SourceEditorContext } from "../source-editor-scope";
 import { createCodeModel, editorOptions } from "./editor-options";
 import { applyHostAppearance, readHostAppearance } from "./host-appearance";
 import { monaco } from "./setup";
@@ -19,6 +20,25 @@ import {
 } from "./use-code-view-side";
 import { useDocumentFormatting } from "./use-document-formatting";
 import { useHostAppearanceUpdates } from "./use-host-appearance";
+
+const editors = new WeakMap<object, monaco.editor.IStandaloneCodeEditor>();
+
+// 大文件仅延后链接和色块扫描。括号随首屏绘制，切换标签时保留模型上的括号索引。
+// Defer only link and color scans on large files. Paint brackets on first render and keep their index across switches.
+function prepareDecorations(
+  editor: monaco.editor.IStandaloneCodeEditor,
+  model: monaco.editor.ITextModel,
+) {
+  const enabled = model.getValueLength() < 256 * 1024;
+  if (editor.getOption(monaco.editor.EditorOption.links) !== enabled)
+    editor.updateOptions({ links: enabled, colorDecorators: enabled });
+  if (enabled) return;
+  const timer = setTimeout(() => {
+    if (editor.getModel() !== model) return;
+    editor.updateOptions({ links: true, colorDecorators: true });
+  }, 75);
+  return () => clearTimeout(timer);
+}
 
 function requireImpl(model: CodeTextModel): CodeTextModelImpl {
   if (!(model instanceof CodeTextModelImpl)) {
@@ -54,22 +74,53 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
   const [side, setSide] = React.useState<EditorSide | null>(null);
   const [fileName, setFileName] = React.useState<string | null>(null);
   const textModel = editable ? requireImpl(content.model) : null;
+  const scope = React.useContext(SourceEditorContext);
+  const shared = editable ? scope : null;
 
   React.useLayoutEffect(() => {
-    const font = applyHostAppearance(readHostAppearance(hostRef.current!));
-    const created = monaco.editor.create(hostRef.current!, {
-      ...editorOptions(font, { readOnly: !editable, wordWrap: props.wordWrap }),
-      ariaLabel: props.ariaLabel,
-      model: null,
-    });
+    const host = hostRef.current!;
+    const existing = shared && editors.get(shared);
+    const container = shared
+      ? (existing?.getContainerDomNode() ?? document.createElement("div"))
+      : host;
+    if (shared) {
+      container.className = "h-full w-full";
+      host.appendChild(container);
+    }
+    const created =
+      existing ??
+      monaco.editor.create(container, {
+        ...editorOptions(applyHostAppearance(readHostAppearance(host)), {
+          readOnly: !editable,
+          wordWrap: props.wordWrap,
+        }),
+        ariaLabel: props.ariaLabel,
+        model: null,
+      });
+    if (shared && !existing) {
+      // 单击替换预览时旧文件会先关闭。保留一个空模型，避免 Monaco 在这段间隙终止并重建 worker。
+      // Preview replacement closes the old file first. Keep an empty model so Monaco doesn't restart its worker in the gap.
+      const emptyModel = monaco.editor.createModel("", "plaintext");
+      editors.set(shared, created);
+      shared.current = {
+        dispose() {
+          editors.delete(shared);
+          created.dispose();
+          emptyModel.dispose();
+        },
+      };
+    }
     let currentSide: EditorSide | null = null;
     let subscription: monaco.IDisposable | null = null;
     let model: monaco.editor.ITextModel | null = null;
+    let cancelDecorations: (() => void) | undefined;
     // 换模型之前移除旧模型上的行区域与行操作。The old model's zones and action go before the model changes.
     const attach = (model: monaco.editor.ITextModel | null) => {
       if (currentSide !== null) disposeEditorSide(currentSide);
+      cancelDecorations?.();
+      cancelDecorations = shared && model ? prepareDecorations(created, model) : undefined;
       created.setModel(model);
-      currentSide = createEditorSide(created);
+      currentSide = model && createEditorSide(created);
       setSide(currentSide);
     };
     if (textModel === null) {
@@ -77,6 +128,7 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
       setOwnModel(model);
       attach(model);
     } else {
+      textModel.composing = () => created.inComposition;
       attach(textModel.current);
       setFileName(textModel.file?.name ?? null);
       subscription = textModel.onDidChangeModel(() => {
@@ -84,7 +136,7 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
         setFileName(textModel.file?.name ?? null);
       });
     }
-    const saved = viewState.current;
+    const saved = textModel?.viewState ?? viewState.current;
     if (saved && (textModel === null || saved.uri === created.getModel()?.uri.toString())) {
       created.restoreViewState(saved.state);
     }
@@ -93,9 +145,17 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
       const uri = created.getModel()?.uri.toString();
       const state = created.saveViewState();
       viewState.current = uri && state ? { uri, state } : null;
+      if (textModel) {
+        textModel.viewState = viewState.current;
+        textModel.composing = () => false;
+      }
       subscription?.dispose();
       if (currentSide !== null) disposeEditorSide(currentSide);
-      created.dispose();
+      if (shared) {
+        container.remove();
+        created.setModel(null);
+        cancelDecorations?.();
+      } else created.dispose();
       model?.dispose();
       setEditor(null);
       setOwnModel(null);
@@ -109,20 +169,26 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
     editor?.updateOptions({ ariaLabel: props.ariaLabel });
   }, [editor, props.ariaLabel]);
 
-  React.useEffect(() => {
-    editor?.updateOptions({ wordWrap: props.wordWrap ? "on" : "off" });
+  React.useLayoutEffect(() => {
+    const wordWrap = props.wordWrap ? "on" : "off";
+    if (editor && editor.getOption(monaco.editor.EditorOption.wordWrap) !== wordWrap)
+      editor.updateOptions({ wordWrap });
   }, [editor, props.wordWrap]);
 
   useTextSync(editor, ownModel, content.kind === "text" ? content.text : "");
-  useHostAppearanceUpdates(hostRef, (font) => editor?.updateOptions(font));
+  useHostAppearanceUpdates(hostRef, (font) => editor?.updateOptions(font), shared);
   const portals = useCodeViewSide(side, props);
 
   const shown = content.kind === "text" || content.shown;
   const shouldAutoFocus = React.useEffectEvent(() => props.autoFocus !== false);
   // 新读入的文件显示后编辑器获得焦点，键盘输入直接进入编辑器。A newly shown file focuses the editor for typing.
-  React.useEffect(() => {
-    if (editable && shown && side !== null && shouldAutoFocus()) side.editor.focus();
-  }, [editable, shown, side]);
+  React.useLayoutEffect(() => {
+    if (!editable || !shown || !side) return;
+    if (shouldAutoFocus()) side.editor.focus();
+    // 共享编辑器已恢复视图状态，立即绘制新模型，不再等下一帧。
+    // Render the shared editor's restored view now instead of waiting another frame for the new model.
+    if (shared) side.editor.render();
+  }, [editable, shown, side, shared]);
 
   const reportLines = React.useEffectEvent((changes: readonly LineChange[]) => {
     if (content.kind === "editable") content.onDidChangeLines(changes);

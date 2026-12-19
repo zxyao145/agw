@@ -5,6 +5,7 @@
 export { CodeViewAppearanceProvider } from "./appearance";
 export { CodeDiffViewer } from "./code-diff-viewer";
 export { CodeViewer } from "./code-viewer";
+export { SourceEditorScope } from "./source-editor-scope";
 export { type LineChange, remapLine } from "./line-remap";
 export {
   POPUP_ITEM_CLASS,

@@ -25,6 +25,7 @@ export interface HostAppearance {
 }
 
 let canvasContext: CanvasRenderingContext2D | null = null;
+let activeTheme: string | undefined;
 
 /**
  * 把颜色值（含 oklch、color-mix 等写法）换成 Monaco 主题要求的 `#rrggbbaa`：在画布上画一个像素再读回。
@@ -85,6 +86,9 @@ export function readHostAppearance(host: HTMLElement): HostAppearance {
  * page.
  */
 export function applyHostAppearance(appearance: HostAppearance): HostFont {
+  // defineTheme 会让整个页面重新计算样式。Defining the active theme invalidates styles across the page.
+  const key = JSON.stringify([appearance.theme, appearance.colors]);
+  if (key === activeTheme) return appearance.font;
   monaco.editor.defineTheme(appearance.theme, {
     base: appearance.theme === DARK_THEME ? "vs-dark" : "vs",
     inherit: true,
@@ -92,5 +96,6 @@ export function applyHostAppearance(appearance: HostAppearance): HostFont {
     colors: appearance.colors,
   });
   monaco.editor.setTheme(appearance.theme);
+  activeTheme = key;
   return appearance.font;
 }

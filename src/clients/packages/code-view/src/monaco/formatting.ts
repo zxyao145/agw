@@ -21,9 +21,10 @@ const getSupportInfo = prettier.getSupportInfo as (
   options: SupportInfoOptions,
 ) => Promise<SupportInfo>;
 
-/** Prettier 与上面的插件支持的语言。The languages Prettier supports with the plugins above. */
+// 插件列表固定，复用已加载的语言信息。The plugin list is fixed, so reuse its language metadata.
+let supportedLanguages: readonly SupportLanguage[] | undefined;
 export async function loadPrettierLanguages(): Promise<readonly SupportLanguage[]> {
-  return (await getSupportInfo({ plugins })).languages;
+  return (supportedLanguages ??= (await getSupportInfo({ plugins })).languages);
 }
 
 /**

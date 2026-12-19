@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");
@@ -20,7 +21,7 @@ function requestOptions(request, hostPort) {
 
 /** 用 HTTP request 事件逐条检查 keep-alive 请求，并通过 upgrade 事件转发 SignalR WebSocket。
  * Gates each keep-alive request through HTTP events and forwards SignalR WebSockets through upgrade events. */
-export async function startHubProxy(hostPort) {
+export async function startHubProxy(hostPort, fileLatency = 0) {
   let delayHub = false;
   let delayCatalog = false;
   let held = 0;
@@ -30,11 +31,25 @@ export async function startHubProxy(hostPort) {
   let hubOpen = 0;
   const catalogRequests = [];
   const pendingCatalogRequests = new Set();
+  const files = { downloads: 0, bytes: 0, lists: 0, writes: 0, unchanged: 0 };
 
-  const forwardRequest = (request, response) => {
+  const forwardRequest = async (request, response) => {
+    const path = new URL(request.url, "http://localhost").pathname;
+    const latency = path === "/api/files/download" || path === "/api/files/write" ? fileLatency : 0;
+    if (latency) await delay(latency);
     if (request.aborted || response.destroyed) return;
-    const upstream = httpRequest(requestOptions(request, hostPort), (upstreamResponse) => {
-      if (response.destroyed) return;
+    const upstream = httpRequest(requestOptions(request, hostPort), async (upstreamResponse) => {
+      if (latency) await delay(latency);
+      if (response.destroyed) return upstreamResponse.destroy();
+      if (request.method === "GET" && path === "/api/files/download") {
+        files.downloads++;
+        if (upstreamResponse.statusCode === 204) files.unchanged++;
+        upstreamResponse.on("data", (chunk) => {
+          files.bytes += chunk.length;
+        });
+      }
+      if (request.method === "GET" && path === "/api/files/list") files.lists++;
+      if (request.method === "PUT" && path === "/api/files/write") files.writes++;
       response.writeHead(
         upstreamResponse.statusCode ?? 502,
         upstreamResponse.statusMessage,
@@ -118,6 +133,7 @@ export async function startHubProxy(hostPort) {
       }
     },
     state: () => ({
+      files,
       delayHub,
       held,
       heldClosed,

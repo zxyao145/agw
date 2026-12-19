@@ -170,8 +170,19 @@ type WorkspaceTabBarProps = {
 function useTabFocus({ tabs, activeTabId, onActivate, onClose }: WorkspaceTabBarProps) {
   const buttons = React.useRef(new Map<string, HTMLButtonElement>());
   React.useEffect(() => {
-    if (activeTabId)
-      buttons.current.get(activeTabId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const button = activeTabId && buttons.current.get(activeTabId);
+    if (!button) return;
+    // 布局完成后只滚动被遮挡的标签。Reveal clipped tabs after layout without forcing a synchronous reflow.
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        observer.disconnect();
+        if (entry.intersectionRatio < 1)
+          button.scrollIntoView({ block: "nearest", inline: "nearest" });
+      },
+      { threshold: 1 },
+    );
+    observer.observe(button);
+    return () => observer.disconnect();
   }, [activeTabId]);
 
   function keys(event: React.KeyboardEvent, index: number) {

@@ -67,6 +67,23 @@ async function setup(t: TestContext, options: { answer?: boolean; content?: stri
   };
 }
 
+test("only the current preview can reuse its tab after a page confirms the switch", async (t) => {
+  const { store, active, released } = await setup(t);
+  store.openFile(file("a.md"), preview);
+  const first = active();
+  assert.ok(first?.kind === "file");
+  assert.equal(store.reuseFilePreview(first, file("b.md")), true);
+  assert.equal(active()?.id, first.id);
+  assert.equal(released.length, 0);
+  assert.equal(store.reuseFilePreview(first, file("late.md")), false);
+  const second = active();
+  assert.ok(second?.kind === "file");
+  store.pin(second.id);
+  assert.equal(store.reuseFilePreview(second, file("c.md")), false);
+  await store.setScope(B);
+  assert.equal(store.reuseFilePreview(second, file("b.md")), false);
+});
+
 test("a Project without saved tabs saves its active pinned draft", async (t) => {
   const { active, saved } = await setup(t);
   assert.equal(active()?.kind, "chat");

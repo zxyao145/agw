@@ -1,6 +1,7 @@
 import { defineView, type FileViewerParams } from "@agw/extension-sdk";
 import { createRoot } from "react-dom/client";
 
+import { RecentMarkdown } from "../markdown/recent-markdown";
 import { applyDocumentFontSize } from "../shared/apply-font-sizes";
 import { createFindBarMemory } from "../shared/find-bar";
 import { applyOutlineWidth } from "../shared/outline-width";
@@ -8,6 +9,7 @@ import { createSettingsGate } from "../shared/settings-gate";
 import { applyHighlightTheme } from "../shared/theme";
 import { applyWorkspaceBackdrop } from "../shared/workspace-backdrop";
 import { MarkdownDocument } from "./markdown-document";
+import type { renderMarkdown } from "./markdown-pipeline";
 import "../shared/document-error.css";
 import "../shared/find-bar.css";
 import "../shared/mermaid-diagram.css";
@@ -25,6 +27,7 @@ const gate = createSettingsGate(root, (api, settings, params) => {
   let shown = 0;
   // 切换文件后搜索栏由此恢复。The find bar restores from this after a file switch.
   const findMemory = createFindBarMemory();
+  const recent = new RecentMarkdown<ReturnType<typeof renderMarkdown>>();
   /**
    * 显示宿主提供的文件并重新读取，同一个文件也读取；URI 不同时重新挂载。
    * Shows the file from the host and reads it again, same file included; a new URI remounts.
@@ -39,6 +42,7 @@ const gate = createSettingsGate(root, (api, settings, params) => {
         file={file}
         shown={shown}
         findMemory={findMemory}
+        recent={recent}
       />,
     );
   };
@@ -53,7 +57,9 @@ const gate = createSettingsGate(root, (api, settings, params) => {
 });
 
 defineView({
+  canSwitchFile: () => true,
   async onLoad(api, params) {
+    api.documents.prepareCurrent?.((params as FileViewerParams).file.uri);
     api.theme.apply();
     applyHighlightTheme(api);
     applyWorkspaceBackdrop(api);
@@ -61,5 +67,6 @@ defineView({
     await gate.onLoad(api, params);
   },
   onShow: gate.onShow,
+  onHide: gate.onHide,
   onUnload: gate.onUnload,
 });

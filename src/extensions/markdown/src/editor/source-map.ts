@@ -3,10 +3,9 @@ import type { Token } from "marked";
 
 import { isRecordedBlock } from "../markdown/markdown-blocks";
 import { withoutTrailingNewlines } from "../markdown/markdown-syntax";
-import { lexEditorMarkdown } from "./markdown-parser";
 
-// 块与原文位置（设计 5.1）。token 的 raw 使用 LF，sourceOffsets 把这些位置映射回保留原换行的原文。
-// Blocks and their source positions (design section 5.1). Token raw text uses LF; sourceOffsets map it to the original
+// 块与原文位置（设计 5.1）。token 的 raw 使用 LF，sourceOffset 把这些位置映射回保留原换行的原文。
+// Blocks and their source positions (design section 5.1). Token raw text uses LF; sourceOffset maps it to the original
 // source while preserving its line endings.
 
 export class MarkdownSourceMapError extends Error {
@@ -30,11 +29,12 @@ export type SourceBlock = {
 export type NormalizedSourceText = {
   readonly text: string;
   /** LF 文本每个 UTF-16 边界在原文中的位置。The original-source offset of every UTF-16 boundary in LF text. */
-  readonly sourceOffsets: readonly number[];
+  sourceOffset(position: number): number;
 };
 
 /** 把 CRLF 与 CR 转成 LF，同时保留到原文字位置的映射。Normalizes CRLF and CR to LF with original-text offsets. */
 export function normalizeSourceLineEndings(source: string): NormalizedSourceText {
+  if (!source.includes("\r")) return { text: source, sourceOffset: (position) => position };
   const characters: string[] = [];
   const sourceOffsets = [0];
   for (let sourceOffset = 0; sourceOffset < source.length; sourceOffset++) {
@@ -46,7 +46,7 @@ export function normalizeSourceLineEndings(source: string): NormalizedSourceText
     characters.push(character);
     sourceOffsets.push(sourceOffset + 1);
   }
-  return { text: characters.join(""), sourceOffsets };
+  return { text: characters.join(""), sourceOffset: (position) => sourceOffsets[position] };
 }
 
 type TokenBlock = SourceBlock & { readonly type: string };
@@ -70,26 +70,28 @@ export function footnoteContainerText(raw: string): string {
 }
 
 /**
- * 取得正文中每个顶层块（除 space 以外的 token）的区间。offset 为正文在原文中的起点（front matter 的长度）。
- * Finds every top-level block's range (each token other than space) in the body. offset is the body's start in the
- * original source, after front matter.
+ * 取得正文中每个顶层块（除 space 以外的 token）的原文区间。offset 为换行统一后正文的起点。
+ * Maps each top-level token except space to its original range. The body starts at offset in the LF text.
  */
-export function mapSourceBlocks(body: string, offset: number): TokenBlock[] {
-  const normalized = normalizeSourceLineEndings(body);
+export function mapSourceBlocks(
+  normalized: NormalizedSourceText,
+  offset: number,
+  sourceTokens: readonly Token[],
+): TokenBlock[] {
   // 脚注容器中属于原文的空白按 space 处理。The source whitespace inside the footnote container is handled as space.
-  const tokens = lexEditorMarkdown(normalized.text).map((token) =>
+  const tokens = sourceTokens.map((token) =>
     token.type === "footnotes"
       ? ({ type: "space", raw: footnoteContainerText(token.raw) } as Token)
       : token,
   );
-  if (tokens.map((token) => token.raw).join("") !== normalized.text) {
+  if (tokens.map((token) => token.raw).join("") !== normalized.text.slice(offset)) {
     throw new MarkdownSourceMapError("The Markdown tokens don't cover the source text exactly.");
   }
   const blocks: TokenBlock[] = [];
-  let position = 0;
+  let position = offset;
   for (const token of tokens) {
     const tokenStart = position;
-    const start = offset + normalized.sourceOffsets[tokenStart];
+    const start = normalized.sourceOffset(tokenStart);
     position += token.raw.length;
     if (token.type === "space") continue;
     const text = withoutTrailingNewlines(token.raw);
@@ -106,15 +108,15 @@ export function mapSourceBlocks(body: string, offset: number): TokenBlock[] {
       for (const item of listItems) {
         const itemText = withoutTrailingNewlines(item.raw);
         items.push({
-          from: offset + normalized.sourceOffsets[itemPosition],
-          to: offset + normalized.sourceOffsets[itemPosition + itemText.length],
+          from: normalized.sourceOffset(itemPosition),
+          to: normalized.sourceOffset(itemPosition + itemText.length),
         });
         itemPosition += item.raw.length;
       }
     }
     blocks.push({
       type: token.type,
-      range: { from: start, to: offset + normalized.sourceOffsets[tokenStart + text.length] },
+      range: { from: start, to: normalized.sourceOffset(tokenStart + text.length) },
       items,
     });
   }

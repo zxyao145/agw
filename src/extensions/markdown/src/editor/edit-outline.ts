@@ -1,6 +1,5 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Mapping } from "@tiptap/pm/transform";
 
 import { isOutlineLevel, outlineLabel, sameOutline, type OutlineHeading } from "../shared/outline";
 import { editsTextOutside } from "./changed-ranges";
@@ -8,7 +7,7 @@ import { editsTextOutside } from "./changed-ranges";
 export class EditOutline {
   private document: ProseMirrorNode | undefined;
   private currentHeadings: readonly OutlineHeading[] = [];
-  private positions: readonly number[] = [];
+  private positions: number[] = [];
   private readonly listeners = new Set<() => void>();
 
   public constructor(private readonly editor: Editor) {
@@ -52,9 +51,18 @@ export class EditOutline {
       transaction.before === this.document &&
       transactions.every((tr) => editsTextOutside(tr, "heading"))
     ) {
-      const mapping = new Mapping();
-      for (const tr of transactions) mapping.appendMapping(tr.mapping);
-      this.positions = this.positions.map((position) => mapping.map(position));
+      // 每步只替换一个非标题文本块里的文字，只有它后面的标题会移动。
+      // Each step replaces text within one non-heading block. Only later headings shift.
+      for (const tr of transactions) {
+        for (const map of tr.mapping.maps) {
+          map.forEach((from, end, _start, nextEnd) => {
+            const delta = nextEnd - end;
+            if (!delta) return;
+            for (let i = this.positions.length - 1; i >= 0 && this.positions[i]! > from; i--)
+              this.positions[i] = this.positions[i]! + delta;
+          });
+        }
+      }
       this.document = doc;
       return;
     }

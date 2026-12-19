@@ -267,8 +267,31 @@ export interface ExtensionApi {
    * for editors in file viewers.
    */
   readonly documents: {
+    prepareCurrent?(uri: string): void;
+    readCurrent?(
+      uri: string,
+      options: {
+        encoding?: string;
+        knownSha256?: string;
+        reload?: boolean;
+        signal?: AbortSignal;
+      },
+    ): Promise<TextDocument | null>;
+    saveCurrent?(
+      uri: string,
+      text: string,
+      options: {
+        encoding: string;
+        bom: boolean;
+        eol: Eol;
+        expectedSha256: string | null;
+      },
+      unconfirmed: (sha256: string) => void,
+    ): Promise<{ sha256: string }>;
+    onDidChangeCurrent?(listener: () => void): Disposable;
     openText<Snapshot>(options: {
       file: { uri: string; name: string };
+      current?: boolean;
       adapter: TextDocumentAdapter<Snapshot>;
       /** 处理 `Cmd/Ctrl+S`，缺省为 true。Handles `Cmd/Ctrl+S`; true by default. */
       saveShortcut?: boolean;
@@ -468,6 +491,7 @@ export interface FileViewerParams {
 }
 
 export interface ViewDefinition {
+  canSwitchFile?(): boolean;
   /** 文件查看器的 `params` 为 `FileViewerParams`。A file viewer's `params` is `FileViewerParams`. */
   onLoad?(api: ExtensionApi, params: unknown): void | Promise<void>;
   onShow?(params: unknown): void;
@@ -784,8 +808,9 @@ export interface DialogApi {
 
 /** 文本编辑器交给文档会话的适配器。The adapter a text editor gives a document session. */
 export interface TextDocumentAdapter<Snapshot> {
+  composing?(): boolean;
   /** 用读到的内容替换编辑器内容，并清空撤销历史。Replaces the editor content and clears undo history. */
-  load(content: { text: string; eol: Eol }): void;
+  load(content: { text: string; eol: Eol; sha256?: string; encoding?: string }): void;
   /** 当前内容的快照。A snapshot of the current content. */
   snapshot(): Snapshot;
   /**
@@ -856,6 +881,7 @@ export interface DocumentSession {
   save(): Promise<void>;
   /** 在 view.onShow 中调用。Called from view.onShow. */
   show(file: { uri: string; name: string }): Promise<void>;
+  validate?(): Promise<void>;
   /** 有未保存修改时先确认放弃。Confirms discarding unsaved changes first. */
   reload(): Promise<void>;
   /**
@@ -999,6 +1025,7 @@ export type ExtensionFrameKind =
 
 /** `welcome` 事件的数据。Data of the `welcome` event. */
 export interface ExtensionWelcome {
+  currentDocument?: boolean;
   frame: {
     frameId: string;
     kind: ExtensionFrameKind;

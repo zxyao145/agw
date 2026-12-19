@@ -51,8 +51,9 @@ export class ExtensionHostProcess {
     const host = await this.running();
     if (contents.isDestroyed()) throw createExtensionError("ERR_FRAME_GONE", "Desktop has closed.");
     const { port1, port2 } = new MessageChannelMain();
-    this.post(host, { type: "workbench", hostInstanceId }, [port1]);
-    contents.postMessage(EXTENSION_HOST_PORT_CHANNEL, { hostInstanceId }, [port2]);
+    const documents = new MessageChannelMain();
+    this.post(host, { type: "workbench", hostInstanceId }, [port1, documents.port1]);
+    contents.postMessage(EXTENSION_HOST_PORT_CHANNEL, { hostInstanceId }, [port2, documents.port2]);
   }
 
   public attachPage(page: ExtensionProcessPage, port: MessagePortMain): void {

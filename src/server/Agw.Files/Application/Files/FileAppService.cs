@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Agw.Files.Abstracts;
 using Agw.Files.Abstracts.Dtos;
 using Agw.Shared.Exceptions;
@@ -418,7 +419,8 @@ public sealed class FileAppService
         Guid projectId,
         string? path,
         CancellationToken cancellationToken = default,
-        Guid? directoryId = null
+        Guid? directoryId = null,
+        string? knownSha256 = null
     )
     {
         if (projectId == Guid.Empty)
@@ -439,7 +441,35 @@ public sealed class FileAppService
             return FileOperationResult<Stream>.Invalid("Path parameter is required");
         }
 
-        return await OpenReadCoreAsync(fileSystem, path, cancellationToken);
+        if (knownSha256 != null && (knownSha256.Length != Sha256HexLength || !knownSha256.All(char.IsAsciiHexDigit)))
+        {
+            return FileOperationResult<Stream>.Invalid("knownSha256 must be 64 hexadecimal characters.");
+        }
+
+        var result = await OpenReadCoreAsync(fileSystem, path, cancellationToken);
+        if (knownSha256 == null || result.Value is not { } stream)
+            return result;
+
+        var sendContent = false;
+        try
+        {
+            var revision = fileSystem.GetOpenedFileRevision(stream);
+            var hash = await SHA256.HashDataAsync(stream, cancellationToken);
+            if (revision != fileSystem.GetOpenedFileRevision(stream))
+                throw new AgwException(ErrorCodes.FileChanged);
+
+            if (knownSha256.Equals(Convert.ToHexString(hash), StringComparison.OrdinalIgnoreCase))
+                return new FileOperationResult<Stream>(FileOperationStatus.Unchanged, null, null, null);
+
+            stream.Position = 0;
+            sendContent = true;
+            return result;
+        }
+        finally
+        {
+            if (!sendContent)
+                await stream.DisposeAsync();
+        }
     }
 
     /// <summary>

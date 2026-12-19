@@ -1,6 +1,7 @@
 import type { ExtensionApi, FileViewerFile } from "@agw/extension-sdk";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import type { RecentMarkdown } from "../markdown/recent-markdown";
 import { DocumentError } from "../shared/document-error";
 import { FindBar, type FindBarMemory } from "../shared/find-bar";
 import type { Platform } from "../shared/find-query";
@@ -11,7 +12,7 @@ import { PreviewSearch } from "./preview-search";
 
 type DocumentState =
   | { status: "loading" }
-  | { status: "loaded"; text: string }
+  | { status: "loaded"; rendered: ReturnType<typeof renderMarkdown> }
   | { status: "error"; error: unknown };
 
 /**
@@ -25,11 +26,13 @@ export function MarkdownDocument({
   file,
   shown,
   findMemory,
+  recent,
 }: {
   api: ExtensionApi;
   file: FileViewerFile;
   shown: number;
   findMemory: FindBarMemory;
+  recent?: RecentMarkdown<ReturnType<typeof renderMarkdown>>;
 }) {
   const [state, setState] = useState<DocumentState>({ status: "loading" });
   // 用户为这个文件选择的编码，null 时识别编码；每次选择都是新的对象，再次选择同一个编码也重新读取。
@@ -37,21 +40,50 @@ export function MarkdownDocument({
   // encoding again reads again.
   const [choice, setChoice] = useState<{ encoding: string } | null>(null);
   const context = useMemo(() => ({ api, fileUri: file.uri }), [api, file.uri]);
+  const version = useRef<string | undefined>(undefined);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const subscription = api.documents?.onDidChangeCurrent?.(() =>
+      setRevision((value) => value + 1),
+    );
+    return () => subscription?.dispose();
+  }, [api]);
 
   useEffect(() => {
     const controller = new AbortController();
-    api.fs
-      .readTextDocument(file.uri, { encoding: choice?.encoding, signal: controller.signal })
-      .then(
-        (textDocument) => {
-          if (!controller.signal.aborted) setState({ status: "loaded", text: textDocument.text });
-        },
-        (error: unknown) => {
-          if (!controller.signal.aborted) setState({ status: "error", error });
-        },
-      );
+    const read = api.documents?.readCurrent
+      ? api.documents.readCurrent(file.uri, {
+          encoding: choice?.encoding,
+          signal: controller.signal,
+          knownSha256: version.current,
+          reload: !!choice && !version.current,
+        })
+      : api.fs.readTextDocument(file.uri, {
+          encoding: choice?.encoding,
+          signal: controller.signal,
+        });
+    read.then(
+      (textDocument) => {
+        if (!controller.signal.aborted && textDocument) {
+          version.current = textDocument.sha256;
+          const { text, sha256, encoding } = textDocument;
+          const render = () => renderMarkdown(text, markdownComponents);
+          const rendered = recent
+            ? recent.read(file.uri, text, `${sha256}:${encoding}`, render, () => text.length * 10)
+            : render();
+          setState({ status: "loaded", rendered });
+        }
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          if (version.current && (error as { code?: string })?.code === "ERR_NETWORK") return;
+          version.current = undefined;
+          setState({ status: "error", error });
+        }
+      },
+    );
     return () => controller.abort();
-  }, [api, file.uri, choice, shown]);
+  }, [api, file.uri, choice, shown, revision, recent]);
 
   if (state.status === "loading") return <p className="status">Loading {file.name}…</p>;
   if (state.status === "error") {
@@ -61,6 +93,7 @@ export function MarkdownDocument({
         error={state.error}
         listEncodings={() => api.fs.listTextEncodings()}
         onReopenWithEncoding={(encoding) => {
+          version.current = undefined;
           setState({ status: "loading" });
           setChoice({ encoding });
         }}
@@ -70,7 +103,7 @@ export function MarkdownDocument({
   return (
     <MarkdownContext value={context}>
       <MarkdownDocumentLayout
-        text={state.text}
+        rendered={state.rendered}
         findMemory={findMemory}
         platform={api.context.get().app.platform}
       />
@@ -79,18 +112,15 @@ export function MarkdownDocument({
 }
 
 function MarkdownDocumentLayout({
-  text,
+  rendered,
   findMemory,
   platform,
 }: {
-  text: string;
+  rendered: ReturnType<typeof renderMarkdown>;
   findMemory: FindBarMemory;
   platform: Platform;
 }) {
-  const { element, outline: headings } = useMemo(
-    () => renderMarkdown(text, markdownComponents),
-    [text],
-  );
+  const { element, outline: headings } = rendered;
   const [documentColumn, setDocumentColumn] = useState<HTMLElement | null>(null);
   const [search, setSearch] = useState<PreviewSearch | null>(null);
   useEffect(() => {

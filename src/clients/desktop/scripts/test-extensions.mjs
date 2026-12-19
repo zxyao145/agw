@@ -33,11 +33,19 @@ const args = process.argv.slice(2);
 if (args[0] === "--") args.shift();
 const { values } = parseArgs({
   args,
-  options: { scenario: { type: "string", default: "full" } },
+  options: {
+    scenario: { type: "string", default: "full" },
+    built: { type: "boolean" },
+    rounds: { type: "string", default: "20" },
+  },
 });
 if (
   ![
     "full",
+    "performance",
+    "cold",
+    "long-code",
+    "documents",
     "frame-visibility",
     "iframe-editors",
     "server-extension",
@@ -865,7 +873,27 @@ async function writePerformanceInputs() {
     join(projectDirectory, ...code.split("/")),
     repeatUnit(typescriptUnit, 10 * 1024),
   );
-  return { markdown, code };
+  const sources = [];
+  const mixed = [];
+  for (let i = 0; i <= 50; i++) {
+    const source = `source/sample-${i}.ts`;
+    const document = `mixed/sample-${i}.md`;
+    if (!i) {
+      await mkdir(join(projectDirectory, "source"), { recursive: true });
+      await mkdir(join(projectDirectory, "mixed"), { recursive: true });
+    }
+    await writeFile(
+      join(projectDirectory, source),
+      `// File ${i}.\n` + repeatUnit(typescriptUnit, 1024),
+    );
+    await writeFile(
+      join(projectDirectory, document),
+      `# File ${i}.\n\n` + repeatUnit(spacedUnit, 100),
+    );
+    sources.push(source);
+    mixed.push(document);
+  }
+  return { markdown, code, sources, mixed };
 }
 
 /** 把 fixture 复制到安装目录，替换本地服务端口。Copies fixtures into the install directory with the service port. */
@@ -926,27 +954,29 @@ async function main() {
     await run("xcrun", ["swiftc", "scripts/native-mouse.swift", "-o", join(root, "native-mouse")]);
   }
 
-  await run("pnpm", ["build:renderer"], { cwd: desktopDirectory });
-  await rm(join(desktopDirectory, "resources", "renderer"), { recursive: true, force: true });
-  await cp(
-    join(desktopDirectory, "renderer", "out"),
-    join(desktopDirectory, "resources", "renderer"),
-    { recursive: true },
-  );
-  await buildDesktopMain();
-  await buildExtensionSdk();
-  await buildBundledExtensions();
-  await buildExtensionFixtures(fixtures);
+  if (!values.built) {
+    await run("pnpm", ["build:renderer"], { cwd: desktopDirectory });
+    await rm(join(desktopDirectory, "resources", "renderer"), { recursive: true, force: true });
+    await cp(
+      join(desktopDirectory, "renderer", "out"),
+      join(desktopDirectory, "resources", "renderer"),
+      { recursive: true },
+    );
+    await buildDesktopMain();
+    await buildExtensionSdk();
+    await buildBundledExtensions();
 
-  await run("dotnet", ["build", "src/server/Agw.Standalone.Host"], { cwd: repositoryRoot });
-  await run(
-    "dotnet",
-    [
-      "build",
-      "tests/Agw.Extensions.Runtime.Tests/Fixture/Agw.Extensions.Runtime.TestExtension.csproj",
-    ],
-    { cwd: repositoryRoot },
-  );
+    await run("dotnet", ["build", "src/server/Agw.Standalone.Host"], { cwd: repositoryRoot });
+    await run(
+      "dotnet",
+      [
+        "build",
+        "tests/Agw.Extensions.Runtime.Tests/Fixture/Agw.Extensions.Runtime.TestExtension.csproj",
+      ],
+      { cwd: repositoryRoot },
+    );
+  }
+  await buildExtensionFixtures(fixtures, true);
   const serverExtensionPackages = await buildServerExtensionPackages(
     join(
       repositoryRoot,
@@ -1029,7 +1059,7 @@ async function main() {
 
   const echo = await startEchoService();
   const serverData = await prepareServerData(hostUrl, echo.port);
-  const hubProxy = await startHubProxy(hostPort);
+  const hubProxy = await startHubProxy(hostPort, values.scenario === "documents" ? 100 : 0);
   const testService = await startTestService(hubProxy, echo, switchServerExtensionVersion);
   await installFixtures(testService.port);
 
@@ -1079,17 +1109,87 @@ async function main() {
     logLevel: "warning",
   });
 
+  if (values.scenario === "long-code") {
+    const block = "const value: number = 42;\n".repeat(2521);
+    await writeFile(join(projectDirectory, "long-code.md"), "```typescript\n" + block + "```\n");
+  }
+  if (values.scenario === "documents") {
+    await writeFile(
+      join(projectDirectory, "large-source.ts"),
+      '// https://example.com/文档\nconst color = "#abcdef";\n' + repeatUnit(typescriptUnit, 1024),
+    );
+    const tables = Array.from({ length: 300 }, (_, index) => tableUnit(index));
+    tables[285] = tables[285].replace("| 285 |", "| distant cell |");
+    await writeFile(join(projectDirectory, "long-tables.md"), tables.join("\n") + "\n");
+    await cp(userData, join(root, "peer-user-data"), { recursive: true });
+    await writeFile(join(projectDirectory, "concurrent.txt"), "original");
+    await writeFile(join(projectDirectory, "versions.txt"), "original");
+    // 测试与 utility process 共用单一 API 运行时。Bundle one API runtime as in the utility process.
+    const documents = join(root, "documents.mjs");
+    await build({
+      entryPoints: ["scripts/test-project-documents.mts"],
+      outfile: documents,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "node24",
+      banner: {
+        js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+      },
+    });
+    for (let i = 0; i < 20; i++) {
+      const directory = join(projectDirectory, `folder-${i}`);
+      await mkdir(directory);
+      await writeFile(join(directory, `child-${i}.txt`), "text");
+    }
+    const many = join(projectDirectory, "many-files");
+    await mkdir(many);
+    for (let i = 0; i < 300; i++) await writeFile(join(many, `row-${i}.txt`), "row");
+    const config = join(root, "documents.json");
+    await writeFile(
+      config,
+      JSON.stringify({
+        hostUrl,
+        projectDirectory,
+        projectId: serverData.projectId,
+        serverId: serverData.serverOrigin.serverId,
+        token: serverData.firstToken,
+      }),
+      { mode: 0o600 },
+    );
+    try {
+      await run(process.execPath, [documents, config], { cwd: desktopDirectory });
+    } finally {
+      await rm(config);
+    }
+  }
   const phases =
     values.scenario === "full"
       ? ["isolation", "first", "restart", "performance"]
       : values.scenario === "server-extension"
         ? ["server-extension", "server-restart"]
         : [values.scenario];
-  for (const phase of phases) {
+  const samples =
+    phases.includes("performance") || phases.includes("cold")
+      ? await writePerformanceInputs()
+      : null;
+  const cold = values.scenario === "cold";
+  const rounds = Number(values.rounds);
+  if (!Number.isSafeInteger(rounds) || rounds < 1)
+    throw new Error("Invalid cold-start round count");
+  const cases = cold
+    ? Array.from({ length: rounds * (samples.markdown.length + 1) }, (_, i) => i)
+    : [];
+  for (const step of cold ? cases : phases) {
+    const phase = cold ? "performance" : step;
     if (phase === "restart" || phase === "server-restart") hubProxy.setCatalogDelay(true);
-    const phaseUserData = phase === "isolation" ? join(root, "isolation-user-data") : userData;
-    if (phase === "isolation") await cp(userData, phaseUserData, { recursive: true });
-    const performance = phase === "performance" ? await writePerformanceInputs() : null;
+    const phaseUserData =
+      phase === "isolation" || cold ? join(root, "isolated-user-data") : userData;
+    if (phaseUserData !== userData) await cp(userData, phaseUserData, { recursive: true });
+    const performance =
+      phase === "performance"
+        ? { ...samples, cold: cold ? step % (samples.markdown.length + 1) : null }
+        : null;
     const home =
       phase === "local-skills"
         ? await prepareLocalSkills(
@@ -1110,7 +1210,7 @@ async function main() {
           testServiceUrl: `http://127.0.0.1:${testService.port}`,
           hostUrl,
           performance,
-          results: join(root, "performance.json"),
+          results: join(root, cold ? `cold-${step}.json` : "performance.json"),
           serverExtension: {
             id: serverExtensionId,
             name: "server-e2e",
@@ -1127,6 +1227,7 @@ async function main() {
       ),
     );
     console.log(`--- Electron (${phase}) ---`);
+    await rm(join(root, `${phase}.complete`), { force: true });
     await run(electron, [entry], {
       cwd: desktopDirectory,
       ...(home ? { env: { ...process.env, HOME: home, USERPROFILE: home } } : {}),
@@ -1139,6 +1240,7 @@ async function main() {
     if (phase === "first" || phase === "server-extension") {
       await switchServerExtensionVersion("1.0.1");
     }
+    if (phaseUserData !== userData) await rm(phaseUserData, { recursive: true, force: true });
   }
   await stopHost();
 }
