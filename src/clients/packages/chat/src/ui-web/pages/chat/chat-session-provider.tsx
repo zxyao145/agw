@@ -138,6 +138,9 @@ function useDraftAcceptance(scope: ConversationComposerScope | null, callbacks: 
   const { draftId } = callbacks.current;
   const accepted = React.useRef<string | null>(null);
   const [recovered, setRecovered] = React.useState<Recovery | null>(null);
+  const titleRequest = React.useRef<AbortController | null>(null);
+  const sessionId = callbacks.current.conversationId ?? draftId;
+  React.useEffect(() => () => titleRequest.current?.abort(), [scope, sessionId]);
   // 挂载时已提交的草稿需要补读历史。An already submitted draft needs history when it mounts again.
   const needsHistory = React.useRef(callbacks.current.draftSubmitted);
   const accept = React.useCallback(
@@ -150,6 +153,19 @@ function useDraftAcceptance(scope: ConversationComposerScope | null, callbacks: 
       accepted.current = id;
       if (needsHistory.current || details) {
         setRecovered({ id, details, keepLive: executionSessionManager.has({ ...scope, ...to }) });
+      } else if (callbacks.current.onTitleChange) {
+        // 新会话保留实时消息，只读取标题。Keep the live session and fetch only its title.
+        const request = new AbortController();
+        titleRequest.current = request;
+        void chatHttpClient.getConversation({ ...scope, ...to }, request.signal).then(
+          ({ title }) => {
+            if (!request.signal.aborted && title != null) callbacks.current.onTitleChange?.(title);
+          },
+          (error: unknown) => {
+            if (!request.signal.aborted)
+              console.error("Failed to load the conversation title.", error);
+          },
+        );
       }
       callbacks.current.onConversationAccepted(id);
     },
