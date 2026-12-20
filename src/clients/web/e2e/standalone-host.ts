@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { existsSync } from "node:fs";
+import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, test, type APIResponse, type Response, type Route } from "@playwright/test";
 
@@ -63,9 +63,8 @@ export async function startStandaloneHost(extraArgs: string[] = []): Promise<Sta
     }
   }
   try {
-    const origin = await reserveOrigin();
-    server = startServer(root, origin, extraArgs);
-    await waitForServer(server, origin);
+    server = startServer(root, extraArgs);
+    const origin = await waitForServer(server, root);
     return { root, origin, close };
   } catch (error) {
     await close();
@@ -73,24 +72,13 @@ export async function startStandaloneHost(extraArgs: string[] = []): Promise<Sta
   }
 }
 
-async function reserveOrigin() {
-  const reservation = createServer().listen(0, "127.0.0.1");
-  await once(reservation, "listening");
-  const address = reservation.address();
-  if (!address || typeof address === "string") throw new Error("The test port is unavailable.");
-  const closed = once(reservation, "close");
-  reservation.close();
-  await closed;
-  return `http://127.0.0.1:${address.port}`;
-}
-
-function startServer(root: string, origin: string, extraArgs: string[]) {
+function startServer(root: string, extraArgs: string[]) {
   return spawn(
     "dotnet",
     [
       serverAssembly,
       "--environment=Production",
-      `--urls=${origin}`,
+      "--urls=http://127.0.0.1:0",
       `--AgwDataDir=${resolve(root, "data")}`,
       `--AgwLogDir=${resolve(root, "logs")}`,
       "--Database:Provider=sqlite",
@@ -103,7 +91,8 @@ function startServer(root: string, origin: string, extraArgs: string[]) {
   );
 }
 
-async function waitForServer(server: ChildProcess, origin: string) {
+async function waitForServer(server: ChildProcess, root: string): Promise<string> {
+  const descriptor = resolve(root, "data/runtime/server.json");
   let output = "";
   server.stdout?.on("data", (chunk: Buffer) => {
     output += chunk.toString();
@@ -114,20 +103,19 @@ async function waitForServer(server: ChildProcess, origin: string) {
   await once(server, "spawn");
   await expect
     .poll(
-      async () => {
+      () => {
         if (server.exitCode !== null || server.signalCode !== null) {
           throw new Error(`Standalone Host stopped during startup.\n${output}`);
         }
-        try {
-          return (await fetch(`${origin}/api/server-info`)).ok;
-        } catch (error) {
-          if (error instanceof TypeError) return false;
-          throw error;
-        }
+        return existsSync(descriptor);
       },
       { timeout: 60_000, message: "Standalone Host readiness" },
     )
     .toBe(true);
+  const { pid, baseUrl } = JSON.parse(await readFile(descriptor, "utf8"));
+  expect(pid).toBe(server.pid);
+  expect((await fetch(`${baseUrl}/api/server-info`)).ok).toBe(true);
+  return baseUrl;
 }
 
 export function fetchFromStandaloneHost(route: Route, origin: string) {

@@ -42,7 +42,11 @@ public class GitCommandService : IGitCommandService
 
         try
         {
-            var result = await RunGitAsync(gitDirectory, ["status", "--porcelain"], cancellationToken);
+            var result = await RunGitAsync(
+                gitDirectory,
+                ["--no-optional-locks", "status", "--porcelain"],
+                cancellationToken
+            );
 
             if (result.ExitCode != 0)
             {

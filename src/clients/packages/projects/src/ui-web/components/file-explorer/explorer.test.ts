@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setupDomEnvironment, startApiServer } from "@agw/test-harness";
+import type { FileTreeChange } from "../../../services/files";
 
 const { React, act, fireEvent, render, screen, waitFor } = await setupDomEnvironment();
 const { configureApiRuntime, resetApiRuntime } = await import("@agw/api");
@@ -48,6 +49,39 @@ async function toggle(name: string) {
     fireEvent.click(screen.getByText(name));
   });
 }
+
+test("Explorer_DiffNotifications_CoalescesChangesAndCancelsQueuedReloadOnRevocation", async () => {
+  const listeners = new Set<(change: FileTreeChange) => void>();
+  function notify(kind: FileTreeChange["kind"]) {
+    for (const listener of listeners) listener({ kind, directoryId: null, path: "" });
+  }
+  render(
+    React.createElement(Explorer, {
+      ...explorer().props,
+      onlyDiff: true,
+      recursiveMode: true,
+      subscribeFileChanges(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    }),
+  );
+  await screen.findByText("Directory is empty or cannot be accessed");
+  assert.equal(listRequests(null), 1);
+  await act(async () => {
+    notify("git");
+    notify("directory");
+    notify("git");
+  });
+  await waitFor(() => assert.equal(listRequests(null), 2));
+  await screen.findByText("Directory is empty or cannot be accessed");
+  await act(async () => {
+    notify("git");
+    notify("revoked");
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  assert.equal(listRequests(null), 2);
+});
 
 test("Explorer_RefreshSignalChanges_ReloadsRootAndExpandedDirectories", async () => {
   srcChildren = [{ name: "a.ts", path: "src/a.ts", type: "file", size: 1 }];

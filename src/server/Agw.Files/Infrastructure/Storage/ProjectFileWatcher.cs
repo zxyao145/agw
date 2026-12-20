@@ -1,12 +1,39 @@
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Agw.Files.Abstracts;
+using Agw.Files.Infrastructure.Git;
 using Agw.Shared.Exceptions;
 
 namespace Agw.Files.Infrastructure.Storage;
 
 internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimeProvider time) : IProjectFileWatcher
 {
+    internal sealed class PendingChanges
+    {
+        private const int MaxPaths = 256;
+        private readonly HashSet<(string Name, RepositoryWatcher.ChangeKind Kind)> _paths = [];
+        private bool _resync;
+
+        public void Add(string? path, RepositoryWatcher.ChangeKind kind)
+        {
+            if (_resync)
+                return;
+            if (string.IsNullOrEmpty(path) || (_paths.Add((path, kind)) && _paths.Count > MaxPaths))
+            {
+                _paths.Clear();
+                _resync = true;
+            }
+        }
+
+        public (bool Resync, (string Name, RepositoryWatcher.ChangeKind Kind)[] Paths) Drain()
+        {
+            var batch = (_resync, _paths.ToArray());
+            _paths.Clear();
+            _resync = false;
+            return batch;
+        }
+    }
+
     public async IAsyncEnumerable<ProjectFileChange> WatchAsync(
         Guid projectId,
         Guid? directoryId,
@@ -22,36 +49,19 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
 
         var fileSystem = await ResolveAsync();
         var signals = Channel.CreateBounded<bool>(1);
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        var overflow = false;
-        void Signal(string? path)
+        var pending = new PendingChanges();
+        void Signal(string? path, RepositoryWatcher.ChangeKind kind)
         {
-            lock (paths)
+            lock (pending)
             {
-                if (string.IsNullOrEmpty(path) || (!overflow && paths.Add(path) && paths.Count > 256))
-                {
-                    paths.Clear();
-                    overflow = true;
-                }
+                pending.Add(path, kind);
+                signals.Writer.TryWrite(true);
             }
-            signals.Writer.TryWrite(true);
         }
 
-        using var watcher = new FileSystemWatcher(fileSystem.ResolvePhysicalPath(""))
-        {
-            IncludeSubdirectories = true,
-            NotifyFilter =
-                NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-        };
-        watcher.Created += (_, e) => Signal(e.Name);
-        watcher.Changed += (_, e) => Signal(e.Name);
-        watcher.Deleted += (_, e) => Signal(e.Name);
-        watcher.Renamed += (_, e) =>
-        {
-            Signal(e.OldName);
-            Signal(e.Name);
-        };
-        watcher.Error += (_, _) => Signal(null);
+        using var watcher = RepositoryWatcher.CreateWatcher(fileSystem.ResolvePhysicalPath(""), false, Signal);
+        watcher.NotifyFilter |= NotifyFilters.Size;
+        watcher.Error += (_, _) => Signal(null, RepositoryWatcher.ChangeKind.File);
         var interval = TimeSpan.FromSeconds(20);
         using var timer = time.CreateTimer(_ => signals.Writer.TryWrite(true), null, interval, interval);
         watcher.EnableRaisingEvents = true;
@@ -60,15 +70,12 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
         while (await signals.Reader.WaitToReadAsync(ct))
         {
             await Task.Delay(TimeSpan.FromMilliseconds(100), time, ct);
-            string[] batch;
+            (string Name, RepositoryWatcher.ChangeKind Kind)[] batch;
             bool resync;
-            lock (paths)
+            lock (pending)
             {
                 signals.Reader.TryRead(out _);
-                batch = [.. paths];
-                paths.Clear();
-                resync = overflow;
-                overflow = false;
+                (resync, batch) = pending.Drain();
             }
             // 目录身份改变时由客户端重新订阅。Reopen the subscription when the root identity changes.
             if (!ReferenceEquals(fileSystem, await ResolveAsync()))
@@ -82,18 +89,18 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
                 continue;
             }
             var changes = new HashSet<ProjectFileChange>();
-            foreach (var name in batch)
+            foreach (var (name, kind) in batch)
             {
+                if (kind != RepositoryWatcher.ChangeKind.File)
+                {
+                    changes.Add(new("git"));
+                    continue;
+                }
                 var path = name.Replace(Path.DirectorySeparatorChar, '/');
                 var fileName = Path.GetFileName(path);
                 var marker = fileName.LastIndexOf(".agw-", StringComparison.Ordinal);
                 if (marker > 1 && AtomicFileWrite.IsTemporaryNameOf(fileName, fileName[1..marker]))
                     continue;
-                if (path.Split('/').Contains(".git", StringComparer.OrdinalIgnoreCase))
-                {
-                    changes.Add(new("git"));
-                    continue;
-                }
                 var entry = await fileSystem.StatAsync(path, ct);
                 if (entry is { IsDirectory: false })
                 {

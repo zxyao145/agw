@@ -142,7 +142,109 @@ public sealed class FileAppServiceTransferTests : IDisposable
     }
 
     [Fact]
-    public async Task WatchAsync_Over256PendingPaths_RequestsResyncAndResumes()
+    public async Task WatchAsync_DiffReadAndGitTemporaryFiles_OnlyReportsWorkingTreeAndIndexChanges()
+    {
+        using var repository = TempGitRepository.InitializeIn(Workspace);
+        repository.Write("tracked.txt", "base\n");
+        repository.CommitAll();
+        var watcher = new ProjectFileWatcher(
+            new ProjectFileSystemResolver(ProjectId, TestFileSystems.Local(Workspace)),
+            TimeProvider.System
+        );
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        await using var changes = watcher.WatchAsync(ProjectId, null, ct).GetAsyncEnumerator(ct);
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal("ready", changes.Current.Type);
+
+        var list = await _service.ListAsync(ProjectId, "", true, true, ct);
+        Assert.Equal(FileOperationStatus.Success, list.Status);
+        repository.Write(".git/index.lock", "");
+        repository.Delete(".git/index.lock");
+        for (var i = 0; i < 300; i++)
+            repository.Write($".git/objects/pack/temp-{i}", "");
+        repository.Write("package.lock", "changed");
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal(new ProjectFileChange("changed", "package.lock"), changes.Current);
+
+        repository.Git("add", "package.lock");
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal(new ProjectFileChange("git"), changes.Current);
+    }
+
+    [Fact]
+    public async Task WatchAsync_IgnoreFiles_OnlyReportsIncludedPathsAndReloadsRules()
+    {
+        var src = Directory.CreateDirectory(Path.Combine(Workspace, "src")).FullName;
+        var cache = Directory.CreateDirectory(Path.Combine(src, "cache")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(Workspace, ".gitignore"), "**/cache/\n*.log\n", Token);
+        await File.WriteAllTextAsync(Path.Combine(Workspace, ".ignore"), "# local\n/src/*.tmp\n", Token);
+        var rules = Path.Combine(src, ".ignore");
+        await File.WriteAllTextAsync(rules, "!keep.log\n/generated[0-9].txt\n", Token);
+        var watcher = new ProjectFileWatcher(
+            new ProjectFileSystemResolver(ProjectId, TestFileSystems.Local(Workspace)),
+            TimeProvider.System
+        );
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        await using var changes = watcher.WatchAsync(ProjectId, null, timeout.Token).GetAsyncEnumerator(timeout.Token);
+        async Task ExpectAsync(string type, string? path = null)
+        {
+            Assert.True(await changes.MoveNextAsync());
+            Assert.Equal(new ProjectFileChange(type, path), changes.Current);
+        }
+
+        await ExpectAsync("ready");
+        for (var i = 0; i < 300; i++)
+            File.WriteAllText(Path.Combine(cache, $"file-{i}"), "");
+        await File.WriteAllTextAsync(Path.Combine(src, "hidden.log"), "ignored", Token);
+        await File.WriteAllTextAsync(Path.Combine(src, "local.tmp"), "ignored", Token);
+        await File.WriteAllTextAsync(Path.Combine(src, "generated1.txt"), "ignored", Token);
+        await File.WriteAllTextAsync(Path.Combine(src, "keep.log"), "included", Token);
+        await ExpectAsync("changed", "src/keep.log");
+
+        await File.WriteAllTextAsync(rules, "*.log\n", Token);
+        await ExpectAsync("changed", "src/.ignore");
+        await File.WriteAllTextAsync(Path.Combine(src, "keep.log"), "ignored", Token);
+        await File.WriteAllTextAsync(Path.Combine(src, "generated1.txt"), "included", Token);
+        await ExpectAsync("changed", "src/generated1.txt");
+
+        Directory.CreateDirectory(Path.Combine(src, "included"));
+        await ExpectAsync("directory", "src");
+    }
+
+    [Theory]
+    [InlineData("item-256.txt")]
+    [InlineData(null)]
+    public void Drain_OverflowOrWatcherError_RequestsResyncAndResumes(string? lastPath)
+    {
+        var pending = new ProjectFileWatcher.PendingChanges();
+        for (var i = 0; i < 256; i++)
+        {
+            pending.Add($"item-{i}.txt", RepositoryWatcher.ChangeKind.File);
+            pending.Add($"item-{i}.txt", RepositoryWatcher.ChangeKind.File);
+        }
+        var full = pending.Drain();
+        Assert.False(full.Resync);
+        Assert.Equal(256, full.Paths.Length);
+
+        for (var i = 0; i < 256; i++)
+            pending.Add($"item-{i}.txt", RepositoryWatcher.ChangeKind.File);
+        pending.Add(lastPath, RepositoryWatcher.ChangeKind.File);
+        pending.Add("during-resync.md", RepositoryWatcher.ChangeKind.File);
+        var overflow = pending.Drain();
+        Assert.True(overflow.Resync);
+        Assert.Empty(overflow.Paths);
+
+        pending.Add("resumed.md", RepositoryWatcher.ChangeKind.File);
+        var resumed = pending.Drain();
+        Assert.False(resumed.Resync);
+        Assert.Equal("resumed.md", Assert.Single(resumed.Paths).Name);
+    }
+
+    [Fact]
+    public async Task WatchAsync_FileBurst_ReportsEveryPathOrRequestsResyncAndResumes()
     {
         var watcher = new ProjectFileWatcher(
             new ProjectFileSystemResolver(ProjectId, TestFileSystems.Local(Workspace)),
@@ -155,17 +257,25 @@ public sealed class FileAppServiceTransferTests : IDisposable
         Assert.True(await changes.MoveNextAsync());
         Assert.Equal("ready", changes.Current.Type);
 
-        // 消费端暂时停止读取，积累不同的文件路径。Hold the consumer while distinct paths accumulate.
-        for (var i = 0; i < 300; i++)
-            await File.WriteAllTextAsync(Path.Combine(Workspace, $"item-{i}.txt"), "item", ct);
-        Assert.True(await changes.MoveNextAsync());
-        Assert.Equal(new ProjectFileChange("resync"), changes.Current);
+        var remaining = Enumerable.Range(0, 300).Select(i => $"item-{i}.txt").ToHashSet();
+        foreach (var name in remaining)
+            await File.WriteAllTextAsync(Path.Combine(Workspace, name), "item", ct);
+
+        // 系统可能分批发送通知。The OS may deliver the burst in several batches.
+        while (remaining.Count > 0)
+        {
+            Assert.True(await changes.MoveNextAsync());
+            if (changes.Current.Type == "resync")
+                break;
+            Assert.Equal("changed", changes.Current.Type);
+            remaining.Remove(changes.Current.Path!);
+        }
 
         await File.WriteAllTextAsync(Path.Combine(Workspace, "resumed.md"), "updated", ct);
         while (await changes.MoveNextAsync())
             if (changes.Current == new ProjectFileChange("changed", "resumed.md"))
                 return;
-        Assert.Fail("The subscription stopped after resync.");
+        Assert.Fail("The subscription stopped after the file burst.");
     }
 
     [Fact]

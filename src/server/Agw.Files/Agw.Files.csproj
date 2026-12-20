@@ -16,5 +16,6 @@
     <PackageReference Include="Bens.Results" />
     <PackageReference Include="CliWrap" />
     <PackageReference Include="ProcessKit" />
+    <PackageReference Include="XenoAtom.Glob" />
   </ItemGroup>
 </Project>

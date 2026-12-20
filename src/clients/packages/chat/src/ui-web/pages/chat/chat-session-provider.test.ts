@@ -9,6 +9,7 @@ import {
 import type { ChatSessionContextValue, ChatSessionProviderProps } from "./chat-session-provider";
 import type { ChatProjectContextValue } from "./chat-project-provider";
 import {
+  chatHttpClient,
   configureExecutionRuntime,
   getExecutionRuntime,
   executionSessionManager,
@@ -81,7 +82,8 @@ async function mount(
     },
     ...overrides,
   };
-  const element = () => wrap(React.createElement(ChatSessionProvider, props));
+  const element = (projectId = "a") =>
+    wrap(React.createElement(ChatSessionProvider, props), projectId);
   const view = render(element());
   await waitFor(() => assert.equal(project.selectedProjectId, "a"));
   t.after(async () => {
@@ -103,9 +105,11 @@ async function mount(
       return project;
     },
     detailRequests: () => server.requests.filter((r) => r.path === detailsPath).length,
-    change(next: Partial<ChatSessionProviderProps>) {
+    messageRequests: () =>
+      server.requests.filter((r) => r.path === `${detailsPath}/messages`).length,
+    change(next: Partial<ChatSessionProviderProps>, projectId = "a") {
       props = { ...props, ...next };
-      view.rerender(element());
+      view.rerender(element(projectId));
     },
   };
 }
@@ -120,7 +124,7 @@ test("mounting a conversation reads its history and reports the title", async (t
   assert.equal(run.session.restoreExecution, true);
 });
 
-test("an accepted draft keeps its session when conversationId becomes the same id", async (t) => {
+test("an accepted draft reports its title once without reloading messages", async (t) => {
   const run = await mount(t, {});
   conversationComposerStorage.set(scope, { draftId: id }, { input: "next" });
   const revision = run.session.chatSessionSeed.revision;
@@ -130,12 +134,60 @@ test("an accepted draft keeps its session when conversationId becomes the same i
   });
   run.change({ conversationId: id });
   assert.deepEqual(run.accepted, [id]);
-  assert.equal(run.detailRequests(), 0);
+  await waitFor(() => assert.deepEqual(run.titles, [details.title]));
+  assert.equal(run.detailRequests(), 1);
+  assert.equal(run.messageRequests(), 0);
   assert.equal(run.session.chatSessionSeed.revision, revision);
   assert.deepEqual(conversationComposerStorage.get(scope, { conversationId: id }), {
     input: "next",
   });
   assert.deepEqual(conversationComposerStorage.get(scope, { draftId: id }), {});
+});
+
+test("switching projects cancels the accepted draft's title request", async (t) => {
+  const run = await mount(t, {});
+  const responses: string[] = [];
+  t.after(
+    chatHttpClient.subscribe({ ...key, kinds: ["response"], channels: ["http"] }, (event) => {
+      if (event.kind === "response") responses.push(event.ok ? "success" : event.error.name);
+    }),
+  );
+  act(() => run.session.handleConversationAccepted(id));
+  run.change({ conversationId: id }, "b");
+
+  await waitFor(() => assert.deepEqual(responses, ["ApiTransportError"]));
+  assert.deepEqual(run.titles, []);
+});
+
+test("a failed title request leaves the accepted session running", async (t) => {
+  const run = await mount(t, {}, { [`GET ${detailsPath}`]: rawApiResponse({ status: 503 }) });
+  const seed = run.session.chatSessionSeed;
+  const statuses: (number | null)[] = [];
+  t.after(
+    chatHttpClient.subscribe({ ...key, kinds: ["response"], channels: ["http"] }, (event) => {
+      if (event.kind === "response" && !event.ok) statuses.push(event.error.status);
+    }),
+  );
+  act(() => run.session.handleConversationAccepted(id));
+  run.change({ conversationId: id });
+  await waitFor(() => assert.deepEqual(statuses, [503]));
+  assert.deepEqual(run.accepted, [id]);
+  assert.deepEqual(run.titles, []);
+  assert.equal(run.messageRequests(), 0);
+  assert.equal(run.session.loadError, null);
+  assert.equal(run.session.chatSessionSeed, seed);
+});
+
+test("acceptance skips the details request when there is no title callback", async (t) => {
+  const run = await mount(t, { onTitleChange: undefined });
+  const requests: string[] = [];
+  t.after(
+    chatHttpClient.subscribe({ ...key, kinds: ["request"] }, (event) => requests.push(event.id)),
+  );
+  act(() => run.session.handleConversationAccepted(id));
+  run.change({ conversationId: id });
+  assert.deepEqual(run.accepted, [id]);
+  assert.deepEqual(requests, []);
 });
 
 test("a failed read shows loadError and retry reads again", async (t) => {
@@ -185,6 +237,7 @@ test("a submitted draft found on the Server after a restart is accepted", async 
   await waitFor(() => assert.deepEqual(run.accepted, [id]));
   run.change({ conversationId: id, draftSubmitted: false });
   await waitFor(() => assert.deepEqual(run.session.chatSessionSeed.messages, messages.items));
+  assert.deepEqual(run.titles, [details.title]);
   assert.equal(run.detailRequests(), 1);
 });
 

@@ -7,6 +7,25 @@ namespace Agw.Files.Tests;
 public class GitCommandServiceTests
 {
     [Fact]
+    public async Task GetChangedFilesAsync_TrackedFileTimestampChanged_LeavesIndexUnchanged()
+    {
+        using var repository = TempGitRepository.Create();
+        repository.Write("tracked.txt", "base\n");
+        repository.CommitAll();
+        var tracked = new FileInfo(repository.GetPath("tracked.txt"));
+        tracked.LastWriteTimeUtc = tracked.LastWriteTimeUtc.AddMinutes(-1);
+        var index = repository.GetPath(".git/index");
+        var ct = TestContext.Current.CancellationToken;
+        var before = await File.ReadAllBytesAsync(index, ct);
+
+        var service = new GitCommandService(NullLogger<GitCommandService>.Instance);
+        var result = await service.GetChangedFilesAsync(repository.Path, ct);
+
+        Assert.Empty(Assert.IsType<GitChangedFiles>(result).FileStatuses);
+        Assert.Equal(before, await File.ReadAllBytesAsync(index, ct));
+    }
+
+    [Fact]
     public async Task GetChangedFilesAsync_MixedWorkingTree_ReturnsStagedAndUnstagedStatuses()
     {
         using var repository = TempGitRepository.Create();
