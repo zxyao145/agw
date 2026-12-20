@@ -15,11 +15,7 @@ export function parseMessageProposedPlan(
   contentType: string,
   content: string,
 ): ProposedPlanPresentation | null {
-  if (
-    message.role !== "assistant" ||
-    contentType !== MessageContentType.TextContent ||
-    message.additionalProperties?.type === "result"
-  ) {
+  if (message.role !== "assistant" || contentType !== MessageContentType.TextContent) {
     return null;
   }
 

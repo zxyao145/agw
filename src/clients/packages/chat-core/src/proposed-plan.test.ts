@@ -111,8 +111,8 @@ test("a proposed plan closing tag inside fenced code does not close the plan", (
   });
 });
 
-test("only ordinary assistant TextContent is eligible for Plan Card presentation", () => {
-  const content = `${PROPOSED_PLAN_OPEN_TAG}\nPlan${PROPOSED_PLAN_CLOSE_TAG}`;
+test("assistant TextContent supports Plan Cards in replies and Results", () => {
+  const content = `${PROPOSED_PLAN_OPEN_TAG}\nPlan\n${PROPOSED_PLAN_CLOSE_TAG}`;
 
   assert.ok(parseMessageProposedPlan({ role: "assistant" }, "TextContent", content));
   assert.equal(parseMessageProposedPlan({ role: "user" }, "TextContent", content), null);
@@ -120,12 +120,12 @@ test("only ordinary assistant TextContent is eligible for Plan Card presentation
     parseMessageProposedPlan({ role: "assistant" }, "TextReasoningContent", content),
     null,
   );
-  assert.equal(
+  assert.deepEqual(
     parseMessageProposedPlan(
       { role: "assistant", additionalProperties: { type: "result" } },
       "TextContent",
       content,
     ),
-    null,
+    { leadingMarkdown: "", markdown: "Plan", trailingMarkdown: "", isClosed: true },
   );
 });
