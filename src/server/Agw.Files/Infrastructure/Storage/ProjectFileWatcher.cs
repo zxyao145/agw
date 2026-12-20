@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Agw.Files.Abstracts;
+using Agw.Files.Infrastructure.Git;
 using Agw.Shared.Exceptions;
 
 namespace Agw.Files.Infrastructure.Storage;
@@ -22,13 +23,13 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
 
         var fileSystem = await ResolveAsync();
         var signals = Channel.CreateBounded<bool>(1);
-        var paths = new HashSet<string>(StringComparer.Ordinal);
+        var paths = new HashSet<(string Name, RepositoryWatcher.ChangeKind Kind)>();
         var overflow = false;
-        void Signal(string? path)
+        void Signal(string? path, RepositoryWatcher.ChangeKind kind)
         {
             lock (paths)
             {
-                if (string.IsNullOrEmpty(path) || (!overflow && paths.Add(path) && paths.Count > 256))
+                if (string.IsNullOrEmpty(path) || (!overflow && paths.Add((path, kind)) && paths.Count > 256))
                 {
                     paths.Clear();
                     overflow = true;
@@ -37,21 +38,9 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
             signals.Writer.TryWrite(true);
         }
 
-        using var watcher = new FileSystemWatcher(fileSystem.ResolvePhysicalPath(""))
-        {
-            IncludeSubdirectories = true,
-            NotifyFilter =
-                NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-        };
-        watcher.Created += (_, e) => Signal(e.Name);
-        watcher.Changed += (_, e) => Signal(e.Name);
-        watcher.Deleted += (_, e) => Signal(e.Name);
-        watcher.Renamed += (_, e) =>
-        {
-            Signal(e.OldName);
-            Signal(e.Name);
-        };
-        watcher.Error += (_, _) => Signal(null);
+        using var watcher = RepositoryWatcher.CreateWatcher(fileSystem.ResolvePhysicalPath(""), false, Signal);
+        watcher.NotifyFilter |= NotifyFilters.Size;
+        watcher.Error += (_, _) => Signal(null, RepositoryWatcher.ChangeKind.File);
         var interval = TimeSpan.FromSeconds(20);
         using var timer = time.CreateTimer(_ => signals.Writer.TryWrite(true), null, interval, interval);
         watcher.EnableRaisingEvents = true;
@@ -60,7 +49,7 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
         while (await signals.Reader.WaitToReadAsync(ct))
         {
             await Task.Delay(TimeSpan.FromMilliseconds(100), time, ct);
-            string[] batch;
+            (string Name, RepositoryWatcher.ChangeKind Kind)[] batch;
             bool resync;
             lock (paths)
             {
@@ -82,18 +71,18 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
                 continue;
             }
             var changes = new HashSet<ProjectFileChange>();
-            foreach (var name in batch)
+            foreach (var (name, kind) in batch)
             {
+                if (kind != RepositoryWatcher.ChangeKind.File)
+                {
+                    changes.Add(new("git"));
+                    continue;
+                }
                 var path = name.Replace(Path.DirectorySeparatorChar, '/');
                 var fileName = Path.GetFileName(path);
                 var marker = fileName.LastIndexOf(".agw-", StringComparison.Ordinal);
                 if (marker > 1 && AtomicFileWrite.IsTemporaryNameOf(fileName, fileName[1..marker]))
                     continue;
-                if (path.Split('/').Contains(".git", StringComparer.OrdinalIgnoreCase))
-                {
-                    changes.Add(new("git"));
-                    continue;
-                }
                 var entry = await fileSystem.StatAsync(path, ct);
                 if (entry is { IsDirectory: false })
                 {

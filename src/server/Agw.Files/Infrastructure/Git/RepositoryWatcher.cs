@@ -52,43 +52,69 @@ internal static class RepositoryWatcher
 
         void Watch(string path, bool metadata)
         {
-            var watcher = new FileSystemWatcher(path)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
-            };
+            var watcher = CreateWatcher(
+                path,
+                metadata,
+                (_, kind) =>
+                {
+                    // 仅通知数据种类，不发送服务器路径。Send only the change category, never server paths.
+                    Interlocked.Or(ref changes, kind == ChangeKind.Refs ? 2 : 1);
+                    signals.Writer.TryWrite(true);
+                }
+            );
             watchers.Add(watcher);
-            watcher.Created += Changed;
-            watcher.Deleted += Changed;
-            watcher.Changed += Changed;
-            watcher.Renamed += (_, e) =>
-            {
-                Notify(e.OldName);
-                Notify(e.Name);
-            };
             watcher.Error += (_, e) => signals.Writer.TryComplete(e.GetException());
             watcher.EnableRaisingEvents = true;
+        }
+    }
 
-            void Changed(object sender, FileSystemEventArgs e) => Notify(e.Name);
+    internal enum ChangeKind
+    {
+        File,
+        Index,
+        Refs,
+    }
 
-            void Notify(string? name)
+    internal static FileSystemWatcher CreateWatcher(string path, bool metadata, Action<string?, ChangeKind> onChange)
+    {
+        var watcher = new FileSystemWatcher(path)
+        {
+            IncludeSubdirectories = true,
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
+        };
+        var ignores = new WatchIgnoreRules(path);
+        watcher.Error += (_, _) => ignores.Clear();
+        watcher.Created += Changed;
+        watcher.Deleted += Changed;
+        watcher.Changed += Changed;
+        watcher.Renamed += (_, e) =>
+        {
+            Notify(e.OldName);
+            Notify(e.Name);
+        };
+        return watcher;
+
+        void Changed(object sender, FileSystemEventArgs e) => Notify(e.Name);
+
+        void Notify(string? name)
+        {
+            var relative = "/" + name?.Replace(Path.DirectorySeparatorChar, '/');
+            var index = relative.LastIndexOf("/.git/", StringComparison.OrdinalIgnoreCase);
+            if (!metadata && index < 0 && !relative.EndsWith("/.git", StringComparison.OrdinalIgnoreCase))
             {
-                var relative = "/" + name?.Replace(Path.DirectorySeparatorChar, '/');
-                var index = relative.LastIndexOf("/.git/", StringComparison.OrdinalIgnoreCase);
-                var isGit = metadata || index >= 0 || relative.EndsWith("/.git", StringComparison.OrdinalIgnoreCase);
-                var gitPath = index >= 0 ? relative[(index + 5)..] : relative;
-                if (
-                    isGit
-                    && (
-                        gitPath.StartsWith("/objects/", StringComparison.Ordinal)
-                        || gitPath.EndsWith(".lock", StringComparison.Ordinal)
-                    )
-                )
+                if (!string.IsNullOrEmpty(name) && ignores.IsIgnored(name))
                     return;
-                // 仅通知数据种类，不发送服务器路径。Send only the change category, never server paths.
-                Interlocked.Or(ref changes, isGit && !gitPath.EndsWith("/index", StringComparison.Ordinal) ? 2 : 1);
-                signals.Writer.TryWrite(true);
+                onChange(name, ChangeKind.File);
+                return;
             }
+            var gitPath = index >= 0 ? relative[(index + 5)..] : relative;
+            if (
+                gitPath.StartsWith("/objects/", StringComparison.Ordinal)
+                || gitPath.EndsWith(".lock", StringComparison.Ordinal)
+                || (!metadata && index > 0 && ignores.IsIgnored(relative[1..index]))
+            )
+                return;
+            onChange(name, gitPath.EndsWith("/index", StringComparison.Ordinal) ? ChangeKind.Index : ChangeKind.Refs);
         }
     }
 }

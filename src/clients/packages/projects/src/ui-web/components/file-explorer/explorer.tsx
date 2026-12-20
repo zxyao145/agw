@@ -66,6 +66,7 @@ export default function Explorer({
   const [isLoading, setIsLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const reloadTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const diffLoadRef = React.useRef<{ pending: boolean } | null>(null);
   const rootLoadGenerationRef = React.useRef(0);
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
@@ -76,8 +77,17 @@ export default function Explorer({
     };
   }, []);
 
-  const loadRootDirectory = React.useCallback(async () => {
+  const cancelScheduledReload = React.useCallback(() => {
+    if (reloadTimeoutRef.current !== null) {
+      clearTimeout(reloadTimeoutRef.current);
+      reloadTimeoutRef.current = null;
+    }
+  }, []);
+
+  const loadRootDirectory = React.useCallback(async (): Promise<void> => {
+    cancelScheduledReload();
     const generation = ++rootLoadGenerationRef.current;
+    diffLoadRef.current = onlyDiff ? { pending: false } : null;
     setIsLoading(true);
     setError(null);
 
@@ -105,30 +115,38 @@ export default function Explorer({
       setChangeGroups([]);
     } finally {
       if (generation === rootLoadGenerationRef.current) {
-        setIsLoading(false);
+        const pending = diffLoadRef.current?.pending;
+        diffLoadRef.current = null;
+        if (pending) void loadRootDirectory();
+        else setIsLoading(false);
       }
     }
-  }, [projectId, directoryId, rootDirectory, onlyDiff, recursiveMode]);
+  }, [projectId, directoryId, rootDirectory, onlyDiff, recursiveMode, cancelScheduledReload]);
 
   React.useEffect(() => {
     loadRootDirectory();
-  }, [loadRootDirectory]);
+    return cancelScheduledReload;
+  }, [loadRootDirectory, cancelScheduledReload]);
 
   const scheduleRootDirectoryReload = React.useCallback(() => {
-    if (reloadTimeoutRef.current !== null) {
-      clearTimeout(reloadTimeoutRef.current);
+    // Diff 请求期间的通知合并为一次后续读取。Coalesce changes during a diff request into one follow-up read.
+    if (diffLoadRef.current) {
+      diffLoadRef.current.pending = true;
+      return;
     }
-
+    cancelScheduledReload();
     reloadTimeoutRef.current = setTimeout(() => {
       reloadTimeoutRef.current = null;
       void loadRootDirectory();
     }, ROOT_RELOAD_DEBOUNCE_MS);
-  }, [loadRootDirectory]);
+  }, [loadRootDirectory, cancelScheduledReload]);
 
   const observedRefreshSignalRef = React.useRef(refreshSignal);
   const applyRootChange = React.useEffectEvent((change: FileTreeChange) => {
     if (change.directoryId !== (directoryId ?? null)) return;
     if (change.kind === "revoked") {
+      cancelScheduledReload();
+      diffLoadRef.current = null;
       rootLoadGenerationRef.current++;
       setRootItems([]);
       setChangeGroups([]);
@@ -162,16 +180,6 @@ export default function Explorer({
     observedRefreshSignalRef.current = refreshSignal;
     scheduleRootDirectoryReload();
   }, [refreshSignal, scheduleRootDirectoryReload]);
-
-  React.useEffect(
-    () => () => {
-      if (reloadTimeoutRef.current !== null) {
-        clearTimeout(reloadTimeoutRef.current);
-        reloadTimeoutRef.current = null;
-      }
-    },
-    [loadRootDirectory],
-  );
 
   const handleFileDeleted = React.useCallback(
     (path: string) => {

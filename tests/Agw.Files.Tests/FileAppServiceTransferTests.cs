@@ -142,6 +142,76 @@ public sealed class FileAppServiceTransferTests : IDisposable
     }
 
     [Fact]
+    public async Task WatchAsync_DiffReadAndGitTemporaryFiles_OnlyReportsWorkingTreeAndIndexChanges()
+    {
+        using var repository = TempGitRepository.InitializeIn(Workspace);
+        repository.Write("tracked.txt", "base\n");
+        repository.CommitAll();
+        var watcher = new ProjectFileWatcher(
+            new ProjectFileSystemResolver(ProjectId, TestFileSystems.Local(Workspace)),
+            TimeProvider.System
+        );
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        await using var changes = watcher.WatchAsync(ProjectId, null, ct).GetAsyncEnumerator(ct);
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal("ready", changes.Current.Type);
+
+        var list = await _service.ListAsync(ProjectId, "", true, true, ct);
+        Assert.Equal(FileOperationStatus.Success, list.Status);
+        repository.Write(".git/index.lock", "");
+        repository.Delete(".git/index.lock");
+        for (var i = 0; i < 300; i++)
+            repository.Write($".git/objects/pack/temp-{i}", "");
+        repository.Write("package.lock", "changed");
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal(new ProjectFileChange("changed", "package.lock"), changes.Current);
+
+        repository.Git("add", "package.lock");
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal(new ProjectFileChange("git"), changes.Current);
+    }
+
+    [Fact]
+    public async Task WatchAsync_IgnoreFiles_OnlyReportsIncludedPathsAndReloadsRules()
+    {
+        var src = Directory.CreateDirectory(Path.Combine(Workspace, "src")).FullName;
+        var cache = Directory.CreateDirectory(Path.Combine(src, "cache")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(Workspace, ".gitignore"), "**/cache/\n*.log\n", Token);
+        await File.WriteAllTextAsync(Path.Combine(Workspace, ".ignore"), "# local\n/src/*.tmp\n", Token);
+        var rules = Path.Combine(src, ".ignore");
+        await File.WriteAllTextAsync(rules, "!keep.log\n/generated[0-9].txt\n", Token);
+        var watcher = new ProjectFileWatcher(
+            new ProjectFileSystemResolver(ProjectId, TestFileSystems.Local(Workspace)),
+            TimeProvider.System
+        );
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        await using var changes = watcher.WatchAsync(ProjectId, null, timeout.Token).GetAsyncEnumerator(timeout.Token);
+        async Task ExpectAsync(string type, string? path = null)
+        {
+            Assert.True(await changes.MoveNextAsync());
+            Assert.Equal(new ProjectFileChange(type, path), changes.Current);
+        }
+
+        await ExpectAsync("ready");
+        for (var i = 0; i < 300; i++)
+            File.WriteAllText(Path.Combine(cache, $"file-{i}"), "");
+        await File.WriteAllTextAsync(Path.Combine(src, "hidden.log"), "ignored", Token);
+        await File.WriteAllTextAsync(Path.Combine(src, "local.tmp"), "ignored", Token);
+        await File.WriteAllTextAsync(Path.Combine(src, "generated1.txt"), "ignored", Token);
+        await File.WriteAllTextAsync(Path.Combine(src, "keep.log"), "included", Token);
+        await ExpectAsync("changed", "src/keep.log");
+
+        await File.WriteAllTextAsync(rules, "*.log\n", Token);
+        await ExpectAsync("changed", "src/.ignore");
+        await File.WriteAllTextAsync(Path.Combine(src, "keep.log"), "ignored", Token);
+        await File.WriteAllTextAsync(Path.Combine(src, "generated1.txt"), "included", Token);
+        await ExpectAsync("changed", "src/generated1.txt");
+    }
+
+    [Fact]
     public async Task WatchAsync_Over256PendingPaths_RequestsResyncAndResumes()
     {
         var watcher = new ProjectFileWatcher(
