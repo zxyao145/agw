@@ -130,6 +130,40 @@ test("the / menu filters by the typed text and is driven by the arrow keys and E
   assert.equal(editor.state.doc.child(1).textContent, "Title /quo");
 });
 
+test("the / menu shows leading icons and clicking a filtered icon runs its command", async () => {
+  const { document } = await mount("slash-icons.md", "First.\n");
+  const { editor } = document;
+  await act(async () => {
+    editor.commands.setTextSelection(1 + "First.".length);
+    pressKey(editor, "Enter");
+    typeText(editor, "/");
+    await settle();
+  });
+  const menu = window.document.querySelector(".slash-menu")!;
+  const options = menu.querySelectorAll("[role=option]");
+  assert.equal(options.length, 13);
+  for (const option of options) {
+    assert.ok(option.firstElementChild?.matches('svg[width="16"][aria-hidden="true"]'));
+  }
+  assert.ok(menu.querySelector(".lucide-heading-2"));
+  assert.ok(menu.querySelector(".lucide-table"));
+  assert.ok(menu.querySelector(".lucide-image"));
+  assert.ok(menu.querySelector(".lucide-code-xml"));
+
+  await act(async () => {
+    typeText(editor, "div");
+    await settle();
+  });
+  assert.deepEqual(slashMenu(), ["> Divider"]);
+  const icon = window.document.querySelector(".slash-menu .lucide-minus")!;
+  await act(async () => {
+    icon.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    await settle();
+  });
+  assert.deepEqual(slashMenu(), []);
+  assert.equal(editor.state.doc.child(1).type.name, "horizontalRule");
+});
+
 test("moving the mouse over a / menu entry selects it for the arrow keys and Enter", async () => {
   const { document } = await mount("slash-hover.md", "First.\n");
   const { editor } = document;

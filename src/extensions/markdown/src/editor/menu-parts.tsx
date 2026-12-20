@@ -1,22 +1,25 @@
 import type { EditorView } from "@tiptap/pm/view";
 import {
+  CodeXml,
   Heading1,
   Heading2,
   Heading3,
   Heading4,
   Heading5,
   Heading6,
+  Image,
   List,
   ListOrdered,
   ListTodo,
+  Minus,
   SquareCode,
+  Table,
   TextQuote,
   Type,
 } from "lucide-react";
 import { useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 
 import { ToolbarTooltip } from "../shared/editor-chrome";
-import type { CurrentBlockType } from "./block-commands";
 
 // 浮层与工具条共用的部件。Parts shared by the popovers and toolbars.
 
@@ -33,9 +36,13 @@ const BLOCK_ICONS = {
   taskList: ListTodo,
   blockquote: TextQuote,
   codeBlock: SquareCode,
+  table: Table,
+  horizontalRule: Minus,
+  image: Image,
+  rawBlock: CodeXml,
 };
 
-export function BlockIcon({ type }: { type: CurrentBlockType }) {
+export function BlockIcon({ type }: { type: keyof typeof BLOCK_ICONS }) {
   const Icon = BLOCK_ICONS[type];
   return <Icon size={16} aria-hidden />;
 }
