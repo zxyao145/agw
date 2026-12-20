@@ -101,7 +101,13 @@ internal static class RepositoryWatcher
         };
         return watcher;
 
-        void Changed(object sender, FileSystemEventArgs e) => Notify(e.Name);
+        void Changed(object sender, FileSystemEventArgs e)
+        {
+            // 子项写入也会更新目录时间。Writing a child can also update the directory timestamp.
+            if (e.ChangeType == WatcherChangeTypes.Changed && Directory.Exists(e.FullPath))
+                return;
+            Notify(e.Name);
+        }
 
         void Notify(string? name)
         {

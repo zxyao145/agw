@@ -209,6 +209,9 @@ public sealed class FileAppServiceTransferTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(src, "keep.log"), "ignored", Token);
         await File.WriteAllTextAsync(Path.Combine(src, "generated1.txt"), "included", Token);
         await ExpectAsync("changed", "src/generated1.txt");
+
+        Directory.CreateDirectory(Path.Combine(src, "included"));
+        await ExpectAsync("directory", "src");
     }
 
     [Theory]
