@@ -7,6 +7,76 @@ namespace Agw.Extensions.Feishu.Tests;
 public sealed class FeishuQuestionChannelTests
 {
     [Fact]
+    public void CreateUpdateCard_Answered_ShowsEachQuestionAndAnswerWithoutControls()
+    {
+        var update = new QuestionChannelUpdate("target", Guid.CreateVersion7(), "om_1", false)
+        {
+            Answers = [new("Color?", "Red, Blue"), new("Notes?", "Use *this*\n<at id=all></at>")],
+        };
+        var card = FeishuQuestionChannel.CreateUpdateCard(update);
+        var content = Assert.Single(card.GetProperty("body").GetProperty("elements").EnumerateArray());
+        Assert.Equal("markdown", content.GetProperty("tag").GetString());
+        Assert.Equal(
+            "**Color?**<br>Red, Blue\n\n**Notes?**<br>Use \\*this\\*<br>\\<at id=all\\>\\</at\\>",
+            content.GetProperty("content").GetString()
+        );
+    }
+
+    [Fact]
+    public void CreateUpdateCard_Cancelled_ShowsCancelledStatus()
+    {
+        var update = new QuestionChannelUpdate("target", Guid.CreateVersion7(), "om_1", true);
+        var card = FeishuQuestionChannel.CreateUpdateCard(update);
+        var content = Assert.Single(card.GetProperty("body").GetProperty("elements").EnumerateArray());
+        Assert.Equal("Cancelled", content.GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public void CreateCard_NumberedOptions_BoldsLabelsAndPreservesChoiceValues()
+    {
+        var request = new QuestionChannelRequest(
+            Guid.CreateVersion7(),
+            "interaction",
+            Guid.CreateVersion7(),
+            "target",
+            [
+                new(
+                    "Proxy?",
+                    [new("可选记住 (Recommended)", "Description", "Preview"), new("始终记住"), new("仅本次运行")]
+                ),
+                new("Choose", [new("A_*"), new("B")], MultiSelect: true),
+            ]
+        );
+        var fields = FeishuQuestionChannel
+            .CreateCard(request)
+            .GetProperty("body")
+            .GetProperty("elements")[0]
+            .GetProperty("elements")
+            .EnumerateArray()
+            .ToArray();
+        var labels = fields.Where(field => field.GetProperty("tag").GetString() == "markdown");
+        Assert.Equal(
+            [
+                "**1. 可选记住 (Recommended)**<br>Description<br>Preview",
+                "**2. 始终记住**",
+                "**3. 仅本次运行**",
+                @"**1. A\_\***",
+                "**2. B**",
+            ],
+            labels.Select(label => label.GetProperty("content").GetString())
+        );
+        var single = Assert.Single(fields, field => field.GetProperty("tag").GetString() == "select_static");
+        var choices = single.GetProperty("options").EnumerateArray().ToArray();
+        Assert.Equal(
+            ["1. 可选记住 (Recommended)", "2. 始终记住", "3. 仅本次运行"],
+            choices.Select(choice => choice.GetProperty("text").GetProperty("content").GetString())
+        );
+        Assert.Equal(["0", "1", "2"], choices.Select(choice => choice.GetProperty("value").GetString()));
+        var multi = Assert.Single(fields, field => field.GetProperty("tag").GetString() == "multi_select_static");
+        Assert.Equal("1. A_*", multi.GetProperty("options")[0].GetProperty("text").GetProperty("content").GetString());
+    }
+
+    [Fact]
     public void CreateCard_SeveralQuestions_OneFormAndSeparateCancel()
     {
         var request = new QuestionChannelRequest(

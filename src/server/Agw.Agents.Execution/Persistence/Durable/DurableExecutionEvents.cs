@@ -1,4 +1,5 @@
 using Agw.Agents.Application.Persistence;
+using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.Messaging;
 using Agw.Agents.Execution.Turns;
 using Agw.Shared.Data.Entities.Executions;
@@ -20,17 +21,13 @@ internal sealed class PendingExecutionEvent
     private string? _payloadJson;
 
     public PendingExecutionEvent(Guid eventId, AgwMessage message)
-    {
-        EventId = eventId;
-        _message = message;
-        _payloadJson = JsonUtil.Serialize(message);
-    }
+        : this(eventId, message, JsonUtil.Serialize(message)) { }
 
-    private PendingExecutionEvent(Guid eventId, AgwMessage ownedMessage, bool mergeable)
+    private PendingExecutionEvent(Guid eventId, AgwMessage ownedMessage, string? payloadJson)
     {
         EventId = eventId;
         _message = ownedMessage;
-        _payloadJson = mergeable ? null : JsonUtil.Serialize(ownedMessage);
+        _payloadJson = payloadJson;
     }
 
     public Guid EventId { get; }
@@ -41,8 +38,20 @@ internal sealed class PendingExecutionEvent
 
     public static PendingExecutionEvent Create(AgwMessage message) =>
         StreamingMessageMerger.CanMerge(message)
-            ? new(Guid.CreateVersion7(), StreamingMessageMerger.Own(message), mergeable: true)
+            ? new(Guid.CreateVersion7(), StreamingMessageMerger.Own(message), payloadJson: null)
             : new(Guid.CreateVersion7(), message);
+
+    // 迟到的回执需要问答内容，客户端仍只收到状态。Late receipts need answers, while clients receive only the status.
+    public static PendingExecutionEvent CreateResolution(AgwMessage message, QuestionState resolution) =>
+        new(Guid.CreateVersion7(), message, JsonUtil.Serialize(new ResolutionPayload(message, resolution)));
+
+    private sealed record ResolutionPayload : AgwMessage
+    {
+        public ResolutionPayload(AgwMessage message, QuestionState resolution)
+            : base(message) => QuestionResolution = resolution;
+
+        public QuestionState QuestionResolution { get; }
+    }
 
     /// <summary>
     /// 载荷尚未固定且属于同一消息时并入 incoming。

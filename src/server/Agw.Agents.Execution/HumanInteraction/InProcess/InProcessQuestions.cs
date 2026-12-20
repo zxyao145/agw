@@ -37,7 +37,7 @@ internal sealed class InProcessQuestions : IExecutionMessageSink
             {
                 lock (_gate)
                 {
-                    if (pending.State == QuestionState.Pending && delivery != null)
+                    if (pending.State == QuestionState.Pending && delivery.ExternalMessageId != null)
                         pending.Deliveries.Add(delivery);
                     return Task.FromResult(pending.State);
                 }
@@ -71,9 +71,9 @@ internal sealed class InProcessQuestions : IExecutionMessageSink
         {
             if (!_pending.Remove(response.InteractionId, out pending))
                 return ValueTask.CompletedTask;
-            pending.State = response.Cancelled ? QuestionState.Cancelled : QuestionState.Answered;
+            pending.State = QuestionState.Resolve(pending.Request, response);
         }
-        _dispatcher.Close(_broadcast.UserId, pending.Deliveries, response.Cancelled);
+        _dispatcher.Close(_broadcast.UserId, pending.Deliveries, pending.State);
         return _broadcast.WriteAsync(
             InteractionMessageMapper.Resolved(_broadcast.TurnId, response),
             CancellationToken.None
@@ -89,7 +89,7 @@ internal sealed class InProcessQuestions : IExecutionMessageSink
             foreach (var pending in _pending.Values)
             {
                 pending.State = QuestionState.Cancelled;
-                _dispatcher.Close(_broadcast.UserId, pending.Deliveries, true);
+                _dispatcher.Close(_broadcast.UserId, pending.Deliveries, pending.State);
             }
             _pending.Clear();
         }
@@ -98,6 +98,6 @@ internal sealed class InProcessQuestions : IExecutionMessageSink
     private sealed record Pending(UserInputInteraction Request)
     {
         public List<QuestionDelivery> Deliveries { get; } = [];
-        public QuestionState State { get; set; }
+        public QuestionState State { get; set; } = QuestionState.Pending;
     }
 }

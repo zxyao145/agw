@@ -8,6 +8,7 @@ import {
   type PresentedContent,
   type PresentedMessage,
 } from "@agw/chat-core";
+import { mergeStreamingMessage } from "@agw/execution-core";
 
 const { React, fireEvent, observers, render, screen } = await setupDomEnvironment();
 const { PresentedMessageComponent } = await import("./presented-message.tsx");
@@ -182,6 +183,35 @@ test("plan content renders the Plan Card", () => {
 
   assert.ok(screen.getByRole("heading", { name: "Plan", level: 2 }));
   assert.ok(screen.getByRole("heading", { name: "Rollout", level: 1 }));
+});
+
+test("a streaming Result renders the Plan Card as soon as its opening tag arrives", () => {
+  let messages: AiMessage[] = [];
+  function append(content: string, streaming: boolean) {
+    messages = mergeStreamingMessage(messages, {
+      messageId: "plan-result",
+      role: "assistant",
+      additionalProperties: { type: "result", resultFormat: "markdown" },
+      contents: [{ type: "TextContent", content }],
+    });
+    const [item] = buildConversationRenderModel(messages);
+    assert.ok(item?.type === "result");
+    return React.createElement(PresentedMessageComponent, { message: item.message, streaming });
+  }
+
+  const view = render(append("<proposed_plan>", true));
+  assert.ok(screen.getByText("Result"));
+  const card = screen.getByRole("region", { name: "Plan" });
+  assert.doesNotMatch(view.container.textContent ?? "", /proposed_plan/);
+
+  view.rerender(append("\n# Rollout\n</proposed_", true));
+  assert.ok(card.contains(screen.getByRole("heading", { name: "Rollout", level: 1 })));
+  assert.doesNotMatch(card.textContent ?? "", /proposed_/);
+
+  view.rerender(append("plan>\nFollow-up", false));
+  assert.equal(screen.getByRole("region", { name: "Plan" }), card);
+  assert.equal(card.contains(screen.getByText("Follow-up")), false);
+  assert.doesNotMatch(view.container.textContent ?? "", /proposed_plan/);
 });
 
 test("a result message is titled", () => {

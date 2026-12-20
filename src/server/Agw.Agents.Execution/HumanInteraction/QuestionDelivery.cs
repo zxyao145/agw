@@ -5,10 +5,15 @@ using Agw.Tools.Impl.Tools.Basic;
 
 namespace Agw.Agents.Execution.HumanInteraction;
 
-internal sealed record QuestionDelivery(Guid DeliveryId, QuestionChannelAddress Address, string ExternalMessageId)
+internal sealed record QuestionDelivery(
+    Guid DeliveryId,
+    QuestionChannelAddress Address,
+    string? ExternalMessageId = null
+)
 {
     internal bool Matches(Guid extensionId, QuestionChannelResponse response) =>
-        DeliveryId == response.DeliveryId
+        ExternalMessageId != null
+        && DeliveryId == response.DeliveryId
         && Address.ExtensionId == extensionId
         && Address.ChannelId == response.ChannelId
         && Address.TargetId == response.TargetId
@@ -93,9 +98,26 @@ internal sealed record QuestionDelivery(Guid DeliveryId, QuestionChannelAddress 
     }
 }
 
-internal enum QuestionState
+internal sealed record QuestionState(bool IsCancelled, IReadOnlyList<ChannelQuestionResult> Answers)
 {
-    Pending,
-    Answered,
-    Cancelled,
+    public static QuestionState Pending { get; } = new(false, []);
+    public static QuestionState Cancelled { get; } = new(true, []);
+
+    public static QuestionState Resolve(UserInputInteraction request, UserInputResponse response)
+    {
+        if (response.Cancelled)
+            return Cancelled;
+
+        var data = response.ResponseData!.Value.Deserialize<AnswerData>(WebJsonOptions.Default)!;
+        var answers = QuestionDelivery
+            .Questions(request)
+            .Select(question => new ChannelQuestionResult(
+                question.Question,
+                question.Secret ? "******" : data.Answers[question.Question]
+            ))
+            .ToArray();
+        return new(false, answers);
+    }
+
+    private sealed record AnswerData(IReadOnlyDictionary<string, string> Answers);
 }

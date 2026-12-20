@@ -32,7 +32,7 @@ internal sealed class QuestionDispatcher : IDisposable
         Guid turnId,
         string userId,
         UserInputInteraction input,
-        Func<QuestionDelivery?, CancellationToken, Task<QuestionState>> checkOrRecord
+        Func<QuestionDelivery, CancellationToken, Task<QuestionState>> checkOrRecord
     )
     {
         await Task.Yield();
@@ -61,14 +61,15 @@ internal sealed class QuestionDispatcher : IDisposable
                         "send",
                         async (channel, token) =>
                         {
-                            if (await checkOrRecord(null, token) != QuestionState.Pending)
+                            var delivery = new QuestionDelivery(request.DeliveryId, address);
+                            if (await checkOrRecord(delivery, token) != QuestionState.Pending)
                                 return;
                             var receipt = await channel.SendAsync(address, request, token);
-                            var delivery = new QuestionDelivery(request.DeliveryId, address, receipt.ExternalMessageId);
+                            delivery = delivery with { ExternalMessageId = receipt.ExternalMessageId };
                             // 发送期间用户可能已在另一渠道作答。A different channel may have answered during delivery.
                             var state = await checkOrRecord(delivery, token);
                             if (state != QuestionState.Pending)
-                                Close(userId, [delivery], state == QuestionState.Cancelled);
+                                Close(userId, [delivery], state);
                         }
                     );
                 })
@@ -88,16 +89,21 @@ internal sealed class QuestionDispatcher : IDisposable
         }
     }
 
-    public void Close(string userId, IReadOnlyList<QuestionDelivery> deliveries, bool cancelled)
+    public void Close(string userId, IReadOnlyList<QuestionDelivery> deliveries, QuestionState state)
     {
         foreach (var delivery in deliveries)
         {
+            if (delivery.ExternalMessageId == null)
+                continue;
             var update = new QuestionChannelUpdate(
                 delivery.Address.TargetId,
                 delivery.DeliveryId,
                 delivery.ExternalMessageId,
-                cancelled
-            );
+                state.IsCancelled
+            )
+            {
+                Answers = state.Answers,
+            };
             _ = RetryAsync(
                 userId,
                 delivery.DeliveryId,

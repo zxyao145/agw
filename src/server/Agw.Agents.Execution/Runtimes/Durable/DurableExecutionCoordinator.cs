@@ -393,6 +393,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         }
 
         IReadOnlyList<QuestionDelivery> deliveries = [];
+        QuestionState? resolution = null;
         IReadOnlyList<TurnBroadcastEntry> committed = [];
         var accepted = await _leases
             .RunLockedAsync(
@@ -410,18 +411,22 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     if (request.Response is UserInputResponse input && QuestionDelivery.Supports(pending.Request))
                     {
                         deliveries = pending.Deliveries;
+                        resolution = QuestionState.Resolve((UserInputInteraction)pending.Request, input);
                         var message = InteractionMessageMapper.Resolved(
                             request.TurnId,
                             input,
                             after.Manifest.StreamingScopeId
                         );
+                        var pendingEvent = deliveries.Any(delivery => delivery.ExternalMessageId == null)
+                            ? PendingExecutionEvent.CreateResolution(message, resolution)
+                            : PendingExecutionEvent.Create(message);
                         committed = await DurableExecutionEvents.AppendAsync(
                             services.GetRequiredService<IAgentsDbContext>(),
                             services.GetRequiredService<IDurableExecutionEventSequence>(),
                             request.TurnId,
                             0,
                             after.SegmentIndex,
-                            [PendingExecutionEvent.Create(message)],
+                            [pendingEvent],
                             false,
                             token
                         );
@@ -431,9 +436,9 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 cancellationToken
             )
             .ConfigureAwait(false);
-        if (request.Response is UserInputResponse answer && committed.Count > 0)
+        if (resolution != null && committed.Count > 0)
         {
-            _questions?.Close(userId, deliveries, answer.Cancelled);
+            _questions?.Close(userId, deliveries, resolution);
             await PublishAsync(request.TurnId, userId, committed);
         }
         return accepted;
@@ -468,7 +473,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
     {
         var answered = snapshot.Responses.Select(r => r.InteractionId).ToHashSet(StringComparer.Ordinal);
         foreach (var item in snapshot.PendingInteractionDetails.Where(p => !answered.Contains(p.Request.InteractionId)))
-            _questions?.Close(snapshot.Manifest.UserId, item.Deliveries, true);
+            _questions?.Close(snapshot.Manifest.UserId, item.Deliveries, QuestionState.Cancelled);
     }
 
     public async Task<DurableExecutionStatusResponse> GetStatusAsync(

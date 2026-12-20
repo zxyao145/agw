@@ -22,7 +22,10 @@ public sealed record ChannelQuestion(
     string? Header = null,
     bool MultiSelect = false,
     bool AllowOther = true
-);
+)
+{
+    public bool Secret { get; init; }
+}
 
 public sealed record QuestionChannelRequest(
     Guid TurnId,
@@ -34,7 +37,12 @@ public sealed record QuestionChannelRequest(
 
 public sealed record QuestionDeliveryResult(string ExternalMessageId);
 
-public sealed record QuestionChannelUpdate(string TargetId, Guid DeliveryId, string ExternalMessageId, bool Cancelled);
+public sealed record ChannelQuestionResult(string Question, string Answer);
+
+public sealed record QuestionChannelUpdate(string TargetId, Guid DeliveryId, string ExternalMessageId, bool Cancelled)
+{
+    public IReadOnlyList<ChannelQuestionResult> Answers { get; init; } = [];
+}
 
 public interface IExtensionQuestionChannel
 {
