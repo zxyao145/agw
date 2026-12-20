@@ -38,6 +38,20 @@ internal sealed class ModeSetHumanInteractionProvider : AIContextProvider
         return ValueTask.FromResult(context.AIContext);
     }
 
+    internal static UserInputResponse ValidateConfirmation(UserInputResponse response)
+    {
+        if (
+            response.ResponseData is not { ValueKind: JsonValueKind.Object } responseData
+            || !responseData.TryGetProperty("confirmed", out var confirmed)
+            || confirmed.ValueKind != JsonValueKind.True
+        )
+        {
+            throw new AgwException(ErrorCodes.InvalidParam, "Mode change confirmation is required.");
+        }
+
+        return response;
+    }
+
     private sealed class ModeSetInteractionProtocol : IHumanInteractionProtocol
     {
         public UserInputRequest CreateRequest(AIFunctionArguments arguments)
@@ -52,15 +66,7 @@ internal sealed class ModeSetHumanInteractionProvider : AIContextProvider
 
         public AIFunctionArguments BindResponse(AIFunctionArguments arguments, UserInputResponse response)
         {
-            if (
-                response.ResponseData is not { ValueKind: JsonValueKind.Object } responseData
-                || !responseData.TryGetProperty("confirmed", out var confirmed)
-                || confirmed.ValueKind != JsonValueKind.True
-            )
-            {
-                throw new AgwException(ErrorCodes.InvalidParam, "Mode change confirmation is required.");
-            }
-
+            ValidateConfirmation(response);
             return arguments;
         }
 

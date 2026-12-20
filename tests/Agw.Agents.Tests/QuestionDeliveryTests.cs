@@ -9,6 +9,7 @@ using Agw.Agents.Execution.Turns;
 using Agw.Extensions.Contracts;
 using Agw.Settings.Contracts;
 using Agw.Shared.Data.Entities.Executions;
+using Agw.Shared.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agw.Agents.Tests;
@@ -121,8 +122,70 @@ public sealed partial class DurableExecutionStoreTests
 
 public sealed class QuestionDeliveryTests
 {
-    [Fact]
-    public async Task DispatchAsync_UnavailableExtension_TriesThreeTimesWhilePending()
+    private static UserInputInteraction ModeChange(string mode) =>
+        new()
+        {
+            InteractionId = "mode",
+            Source = new InteractionSource { ToolName = "mode_set" },
+            InputKind = "mode-change",
+            Prompt = "Switch mode?",
+            Payload = JsonSerializer.SerializeToElement(new { mode }),
+        };
+
+    [Theory]
+    [InlineData("execute", ChannelAgentMode.Execute, true)]
+    [InlineData("plan", ChannelAgentMode.Plan, false)]
+    public void Bind_ModeChange_RequiresExplicitChoiceAndPreservesOriginalTarget(
+        string mode,
+        ChannelAgentMode target,
+        bool confirm
+    )
+    {
+        var input = QuestionDelivery.ReadRequest(InteractionMessageMapper.Create(ModeChange(mode), "message"))!;
+        var response = new QuestionChannelResponse(
+            Guid.CreateVersion7(),
+            input.InteractionId,
+            Guid.CreateVersion7(),
+            "feishu",
+            "account",
+            "om_mode",
+            !confirm,
+            []
+        )
+        {
+            ConfirmMode = confirm,
+        };
+        var bound = QuestionDelivery.Bind(input, response)!;
+        Assert.Equal(!confirm, bound.Cancelled);
+        if (confirm)
+            Assert.True(bound.ResponseData!.Value.GetProperty("confirmed").GetBoolean());
+        else
+            Assert.Null(bound.ResponseData);
+        Assert.Equal(bound, InteractionRules.ValidateAndNormalize(input, bound, null));
+        var state = QuestionState.Resolve(input, bound);
+        Assert.NotEqual(QuestionState.Pending, state);
+        Assert.Equal(target, state.TargetMode);
+        Assert.Equal(!confirm, state.IsCancelled);
+        Assert.Null(QuestionDelivery.Bind(input, response with { ConfirmMode = !confirm }));
+        Assert.Null(QuestionDelivery.Bind(input, response with { Answers = [new([0], null)] }));
+        Assert.False(QuestionDelivery.Supports(ModeChange("unknown")));
+        Assert.Throws<AgwException>(() =>
+            InteractionRules.ValidateAndNormalize(
+                input,
+                bound with
+                {
+                    Cancelled = false,
+                    ResponseData = JsonSerializer.SerializeToElement(new { confirmed = false }),
+                },
+                null
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DispatchAsync_UnavailableExtension_TriesThreeTimesWhilePending(bool modeChange)
     {
         var token = TestContext.Current.CancellationToken;
         using var owner = TurnPersistenceTestKit.EnterUser();
@@ -142,7 +205,7 @@ public sealed class QuestionDeliveryTests
         var turnId = Guid.CreateVersion7();
         var broadcast = kit.Broadcasts.GetOrCreate(turnId, TurnPersistenceTestKit.UserId);
         var session = new InProcessInteractionSession(broadcast);
-        var input = InteractionTestData.Input("waiting");
+        var input = modeChange ? ModeChange("execute") : InteractionTestData.Input("waiting");
         var pending = session.ResolveAsync(input, token).AsTask();
         var checks = new List<QuestionDelivery>();
         await dispatcher.DispatchAsync(
@@ -161,11 +224,10 @@ public sealed class QuestionDeliveryTests
         );
         Assert.Equal(3, checks.Count);
         Assert.All(checks, delivery => Assert.Null(delivery.ExternalMessageId));
-        Assert.Single(checks.Distinct());
+        Assert.Equal(address, Assert.Single(checks.Distinct()).Address);
         Assert.False(pending.IsCompleted);
-        Assert.True(
-            await session.TrySubmitAsync(InteractionTestData.Decision(input, true, data: ColorAnswer()), token)
-        );
+        var data = modeChange ? JsonSerializer.SerializeToElement(new { confirmed = true }) : ColorAnswer();
+        Assert.True(await session.TrySubmitAsync(InteractionTestData.Decision(input, true, data: data), token));
         await pending;
     }
 

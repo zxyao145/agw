@@ -12,6 +12,7 @@ namespace Agw.Extensions.Feishu;
 
 public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
 {
+    private const string ModeChangeTitle = "Agw · Mode Change";
     private readonly FeishuDbContext _db;
     private readonly FeishuNodeBridge _bridge;
     private readonly FeishuRuntimeState _runtime;
@@ -96,6 +97,11 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
 
     internal static JsonElement CreateUpdateCard(QuestionChannelUpdate update)
     {
+        if (update.TargetMode is { } mode)
+        {
+            var decision = update.Cancelled ? "已取消切换" : "已确认切换";
+            return FeishuCards.CallbackCard(ModeChangeTitle, $"{ModePrompt(mode)}\n\n{decision}");
+        }
         if (update.Cancelled)
             return FeishuCards.CallbackCard("Agw", "Cancelled");
 
@@ -107,6 +113,18 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
 
     internal static JsonElement CreateCard(QuestionChannelRequest request)
     {
+        if (request.TargetMode is { } mode)
+            return Card(
+                ModeChangeTitle,
+                new JsonObject { ["tag"] = "markdown", ["content"] = ModePrompt(mode) },
+                new JsonObject
+                {
+                    ["tag"] = "column_set",
+                    ["flex_mode"] = "none",
+                    ["columns"] = new JsonArray(ModeButtonColumn(request, false), ModeButtonColumn(request, true)),
+                }
+            );
+
         var elements = new JsonArray();
         for (var i = 0; i < request.Questions.Count; i++)
         {
@@ -164,16 +182,30 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
             ["name"] = "questions",
             ["elements"] = elements,
         };
-        return JsonSerializer.SerializeToElement(
+        return Card("Agw · Questions", form, Button(request, true));
+    }
+
+    private static string ModePrompt(ChannelAgentMode mode) => $"是否切换到 **{mode}** 模式？";
+
+    private static JsonObject ModeButtonColumn(QuestionChannelRequest request, bool cancel) =>
+        new()
+        {
+            ["tag"] = "column",
+            ["width"] = "weighted",
+            ["weight"] = 1,
+            ["elements"] = new JsonArray(Button(request, cancel)),
+        };
+
+    private static JsonElement Card(string title, params JsonNode[] elements) =>
+        JsonSerializer.SerializeToElement(
             new JsonObject
             {
                 ["schema"] = "2.0",
                 ["config"] = new JsonObject { ["update_multi"] = true },
-                ["header"] = new JsonObject { ["title"] = Plain("Agw · Questions") },
-                ["body"] = new JsonObject { ["elements"] = new JsonArray(form, Button(request, true)) },
+                ["header"] = new JsonObject { ["title"] = Plain(title) },
+                ["body"] = new JsonObject { ["elements"] = new JsonArray(elements) },
             }
         );
-    }
 
     private static string EscapeMarkdown(string text) =>
         Regex.Replace(text, @"[\\`*_\[\]<>~&|]", @"\$&").ReplaceLineEndings("<br>");
@@ -191,17 +223,24 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
             ["interactionId"] = request.InteractionId,
             ["targetId"] = request.TargetId,
             ["cancel"] = cancel,
-            ["count"] = request.Questions.Count,
         };
+        var label = request.TargetMode != null ? (cancel ? "取消" : "确认切换") : (cancel ? "Cancel" : "Submit");
         var button = new JsonObject
         {
             ["tag"] = "button",
-            ["text"] = Plain(cancel ? "Cancel" : "Submit"),
+            ["text"] = Plain(label),
             ["type"] = cancel ? "default" : "primary",
             ["behaviors"] = new JsonArray(new JsonObject { ["type"] = "callback", ["value"] = value }),
         };
-        if (!cancel)
+        if (request.TargetMode != null)
         {
+            button["width"] = "fill";
+            if (!cancel)
+                value["confirmMode"] = true;
+        }
+        else if (!cancel)
+        {
+            value["count"] = request.Questions.Count;
             button["name"] = "submit";
             button["form_action_type"] = "submit";
         }
@@ -282,8 +321,11 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
             || cancel.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
         )
             return null;
+        var confirmMode = value.TryGetProperty("confirmMode", out var confirmation);
+        if (confirmMode && (confirmation.ValueKind != JsonValueKind.True || cancel.GetBoolean()))
+            return null;
         List<ChannelQuestionAnswer> answers = [];
-        if (!cancel.GetBoolean())
+        if (!cancel.GetBoolean() && !confirmMode)
         {
             if (
                 !value.TryGetProperty("count", out var count)
@@ -304,7 +346,10 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
             messageId,
             cancel.GetBoolean(),
             answers
-        );
+        )
+        {
+            ConfirmMode = confirmMode,
+        };
     }
 
     internal static List<ChannelQuestionAnswer>? ReadAnswers(JsonElement form, int count)

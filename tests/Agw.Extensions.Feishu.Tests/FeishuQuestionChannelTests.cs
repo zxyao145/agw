@@ -6,6 +6,57 @@ namespace Agw.Extensions.Feishu.Tests;
 
 public sealed class FeishuQuestionChannelTests
 {
+    [Theory]
+    [InlineData(ChannelAgentMode.Execute, false, "确认切换", "已确认切换")]
+    [InlineData(ChannelAgentMode.Plan, true, "取消", "已取消切换")]
+    public void CreateCard_ModeChange_ButtonReturnsDecisionAndUpdateShowsTarget(
+        ChannelAgentMode mode,
+        bool cancel,
+        string label,
+        string result
+    )
+    {
+        var request = new QuestionChannelRequest(
+            Guid.CreateVersion7(),
+            "mode",
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7().ToString("D"),
+            []
+        )
+        {
+            TargetMode = mode,
+        };
+        var card = FeishuQuestionChannel.CreateCard(request);
+        Assert.Equal(
+            "Agw · Mode Change",
+            card.GetProperty("header").GetProperty("title").GetProperty("content").GetString()
+        );
+        var body = card.GetProperty("body").GetProperty("elements");
+        Assert.Equal($"是否切换到 **{mode}** 模式？", body[0].GetProperty("content").GetString());
+        var columns = body[1].GetProperty("columns");
+        Assert.Equal(2, columns.GetArrayLength());
+        var button = columns[cancel ? 1 : 0].GetProperty("elements")[0];
+        Assert.Equal(label, button.GetProperty("text").GetProperty("content").GetString());
+        Assert.False(button.TryGetProperty("form_action_type", out _));
+        var value = button.GetProperty("behaviors")[0].GetProperty("value");
+        var callback = JsonSerializer.SerializeToElement(
+            new { context = new { open_message_id = "om_mode" }, action = new { value } }
+        );
+        var response = FeishuQuestionChannel.ReadResponse(callback)!;
+        Assert.Equal(request.DeliveryId, response.DeliveryId);
+        Assert.Equal(cancel, response.Cancelled);
+        Assert.Equal(!cancel, response.ConfirmMode);
+        Assert.Empty(response.Answers);
+
+        var update = new QuestionChannelUpdate(request.TargetId, request.DeliveryId, "om_mode", cancel)
+        {
+            TargetMode = mode,
+        };
+        var updated = FeishuQuestionChannel.CreateUpdateCard(update);
+        var message = Assert.Single(updated.GetProperty("body").GetProperty("elements").EnumerateArray());
+        Assert.Equal($"是否切换到 **{mode}** 模式？\n\n{result}", message.GetProperty("content").GetString());
+    }
+
     [Fact]
     public void CreateUpdateCard_Answered_ShowsEachQuestionAndAnswerWithoutControls()
     {
