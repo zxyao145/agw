@@ -34,10 +34,15 @@ public sealed class BuiltInInteractionIntegrationTests
     [InlineData("mode_set", false, true)]
     [InlineData("mode_set", true, false)]
     [InlineData("mode_set", true, true)]
+    [InlineData("mode_set", false, false, true)]
+    [InlineData("mode_set", false, true, true)]
+    [InlineData("mode_set", true, false, true)]
+    [InlineData("mode_set", true, true, true)]
     public async Task BuiltInInput_BothLifecycles_BindsHumanResponseOrCancels(
         string toolName,
         bool durable,
-        bool cancelled
+        bool cancelled,
+        bool viaChannel = false
     )
     {
         var token = TestContext.Current.CancellationToken;
@@ -103,8 +108,26 @@ public sealed class BuiltInInteractionIntegrationTests
         );
         var session = await agent.CreateSessionAsync(token);
         var permissions = new InteractionPermissionState(AgwPermissionMode.FullAccess);
-        UserInputResponse Answer(UserInputInteraction request) =>
-            new()
+        UserInputResponse Answer(UserInputInteraction request)
+        {
+            if (viaChannel)
+            {
+                var response = new QuestionChannelResponse(
+                    Guid.CreateVersion7(),
+                    request.InteractionId,
+                    Guid.CreateVersion7(),
+                    "feishu",
+                    "account",
+                    "om_mode",
+                    cancelled,
+                    []
+                )
+                {
+                    ConfirmMode = !cancelled,
+                };
+                return Assert.IsType<UserInputResponse>(QuestionDelivery.Bind(request, response));
+            }
+            return new()
             {
                 InteractionId = request.InteractionId,
                 Cancelled = cancelled,
@@ -115,6 +138,7 @@ public sealed class BuiltInInteractionIntegrationTests
                         new { answers = new Dictionary<string, string> { ["Database?"] = "PostgreSQL" } }
                     ),
             };
+        }
         AgentResponse finalResponse;
         if (durable)
         {

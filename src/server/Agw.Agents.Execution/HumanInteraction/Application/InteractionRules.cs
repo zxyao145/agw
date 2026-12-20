@@ -4,6 +4,7 @@ using Agw.Agents.Execution.Messaging;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Tooling;
 using Agw.Shared.Utils;
+using Agw.Tools.Impl.ToolBlocks.Mode;
 using Agw.Tools.Impl.Tools.Basic;
 
 namespace Agw.Agents.Execution.HumanInteraction.Application;
@@ -135,6 +136,9 @@ internal static class InteractionRules
         request.InputKind switch
         {
             "questions" => ValidateQuestionsResponse(request, responseData, response),
+            ModeSetHumanInteractionProvider.InteractionKind
+                when request.Source.ToolName == ModeSetHumanInteractionProvider.ModeSetToolName =>
+                ModeSetHumanInteractionProvider.ValidateConfirmation(response),
             "reply" => ValidateReplyResponse(responseData, response),
             _ => response,
         };

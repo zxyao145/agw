@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agw.Extensions.Contracts;
 using Agw.Shared.Utils;
+using Agw.Tools.Impl.ToolBlocks.Mode;
 using Agw.Tools.Impl.Tools.Basic;
 
 namespace Agw.Agents.Execution.HumanInteraction;
@@ -25,7 +26,31 @@ internal sealed record QuestionDelivery(
             {
                 InputKind: "questions",
                 Source.ToolName: "ask_user_question" or "AskUserQuestion" or "request_user_input"
-            };
+            }
+        || TargetMode(request) != null;
+
+    internal static ChannelAgentMode? TargetMode(InteractionRequest request)
+    {
+        if (
+            request
+                is not UserInputInteraction
+                {
+                    InputKind: ModeSetHumanInteractionProvider.InteractionKind,
+                    Source.ToolName: ModeSetHumanInteractionProvider.ModeSetToolName,
+                    Payload.ValueKind: JsonValueKind.Object
+                } input
+            || !input.Payload.TryGetProperty("mode", out var mode)
+            || mode.ValueKind != JsonValueKind.String
+        )
+            return null;
+
+        return mode.GetString() switch
+        {
+            ModeToolBlock.PlanModeName => ChannelAgentMode.Plan,
+            ModeToolBlock.ExecuteModeName => ChannelAgentMode.Execute,
+            _ => null,
+        };
+    }
 
     internal static UserInputInteraction? ReadRequest(AgwMessage message)
     {
@@ -51,7 +76,16 @@ internal sealed record QuestionDelivery(
             return null;
         var result = new UserInputResponse { InteractionId = input.InteractionId, Cancelled = response.Cancelled };
         if (response.Cancelled)
-            return response.Answers.Count == 0 ? result : null;
+            return !response.ConfirmMode && response.Answers.Count == 0 ? result : null;
+        if (input.InputKind == ModeSetHumanInteractionProvider.InteractionKind)
+            return response.ConfirmMode && response.Answers.Count == 0
+                ? result with
+                {
+                    ResponseData = JsonSerializer.SerializeToElement(new { confirmed = true }),
+                }
+                : null;
+        if (response.ConfirmMode)
+            return null;
         var questions = Questions(input);
         if (questions.Length == 0 || questions.Length != response.Answers.Count)
             return null;
@@ -102,9 +136,12 @@ internal sealed record QuestionState(bool IsCancelled, IReadOnlyList<ChannelQues
 {
     public static QuestionState Pending { get; } = new(false, []);
     public static QuestionState Cancelled { get; } = new(true, []);
+    public ChannelAgentMode? TargetMode { get; init; }
 
     public static QuestionState Resolve(UserInputInteraction request, UserInputResponse response)
     {
+        if (QuestionDelivery.TargetMode(request) is { } mode)
+            return new(response.Cancelled, []) { TargetMode = mode };
         if (response.Cancelled)
             return Cancelled;
 

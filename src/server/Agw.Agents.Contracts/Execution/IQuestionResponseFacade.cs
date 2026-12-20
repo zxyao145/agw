@@ -12,7 +12,10 @@ public sealed record QuestionChannelResponse(
     string ExternalMessageId,
     bool Cancelled,
     IReadOnlyList<ChannelQuestionAnswer> Answers
-);
+)
+{
+    public bool ConfirmMode { get; init; }
+}
 
 public enum QuestionResponseStatus
 {

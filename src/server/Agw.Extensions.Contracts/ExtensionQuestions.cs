@@ -16,6 +16,12 @@ public sealed record QuestionChannelUpdateRequest(long? Version, IReadOnlyList<Q
 
 public sealed record ChannelQuestionOption(string Label, string? Description = null, string? Preview = null);
 
+public enum ChannelAgentMode
+{
+    Plan,
+    Execute,
+}
+
 public sealed record ChannelQuestion(
     string Question,
     IReadOnlyList<ChannelQuestionOption>? Options = null,
@@ -33,7 +39,10 @@ public sealed record QuestionChannelRequest(
     Guid DeliveryId,
     string TargetId,
     IReadOnlyList<ChannelQuestion> Questions
-);
+)
+{
+    public ChannelAgentMode? TargetMode { get; init; }
+}
 
 public sealed record QuestionDeliveryResult(string ExternalMessageId);
 
@@ -42,6 +51,7 @@ public sealed record ChannelQuestionResult(string Question, string Answer);
 public sealed record QuestionChannelUpdate(string TargetId, Guid DeliveryId, string ExternalMessageId, bool Cancelled)
 {
     public IReadOnlyList<ChannelQuestionResult> Answers { get; init; } = [];
+    public ChannelAgentMode? TargetMode { get; init; }
 }
 
 public interface IExtensionQuestionChannel

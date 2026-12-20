@@ -44,7 +44,8 @@ internal sealed class QuestionDispatcher : IDisposable
             var addresses = await channels.GetEnabledAsync(_stopping);
             if (addresses.Count == 0)
                 return;
-            var questions = QuestionDelivery.Questions(input);
+            var targetMode = QuestionDelivery.TargetMode(input);
+            var questions = targetMode == null ? QuestionDelivery.Questions(input) : [];
             await Task.WhenAll(
                 addresses.Select(async address =>
                 {
@@ -54,7 +55,10 @@ internal sealed class QuestionDispatcher : IDisposable
                         Guid.CreateVersion7(),
                         address.TargetId,
                         questions
-                    );
+                    )
+                    {
+                        TargetMode = targetMode,
+                    };
                     await RetryAsync(
                         userId,
                         request.DeliveryId,
@@ -103,6 +107,7 @@ internal sealed class QuestionDispatcher : IDisposable
             )
             {
                 Answers = state.Answers,
+                TargetMode = state.TargetMode,
             };
             _ = RetryAsync(
                 userId,
