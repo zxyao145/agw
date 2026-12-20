@@ -3,6 +3,7 @@ import type { Editor } from "@tiptap/core";
 import type { NestedOptions } from "@tiptap/extension-drag-handle";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Copy, Trash2 } from "lucide-react";
 import { type RefObject, useMemo, useRef, useState } from "react";
 
 import { PopupButton } from "../shared/editor-chrome";
@@ -16,6 +17,7 @@ import {
   turnInto,
 } from "./block-commands";
 import { firstLineRect } from "./first-line";
+import { BlockIcon } from "./menu-parts";
 
 // 块拖动手柄（设计 5.7）：鼠标悬停时内容列的左侧显示 `⋮⋮` 手柄，垂直居中在块的第一行上（Markdown 排版设计第 5 节），
 // 拖动可以移动块；点击打开块菜单：Turn into、Duplicate、Delete。顶层列表中的列表项也有手柄，手柄不随列表的缩进移动。
@@ -140,6 +142,7 @@ export function BlockHandle({ editor }: { editor: Editor }) {
                   })
                 }
               >
+                <BlockIcon type={item.type} />
                 {item.title}
               </button>
             ))}
@@ -151,6 +154,7 @@ export function BlockHandle({ editor }: { editor: Editor }) {
             role="menuitem"
             onClick={() => act((pos) => duplicateBlock(editor, pos))}
           >
+            <Copy size={16} aria-hidden />
             Duplicate
           </button>
         ) : null}
@@ -159,6 +163,7 @@ export function BlockHandle({ editor }: { editor: Editor }) {
           role="menuitem"
           onClick={() => act((pos) => deleteBlock(editor, pos))}
         >
+          <Trash2 size={16} aria-hidden />
           Delete
         </button>
       </PopupButton>

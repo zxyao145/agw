@@ -6334,6 +6334,13 @@ async function textEditorTypography(): Promise<void> {
     "the drag-handle menu",
   );
   assert.equal(
+    await evalFrame<number>(
+      mixed,
+      `document.querySelectorAll('.drag-handle .popup-menu [role="menuitem"] > svg:first-child').length`,
+    ),
+    11,
+  );
+  assert.equal(
     await evalFrame<string>(
       mixed,
       `getComputedStyle(document.querySelector(".drag-handle .popup-menu")).fontSize`,
@@ -10456,8 +10463,8 @@ async function mixedInteractions(): Promise<void> {
   // has focus.
   await selectTextIn(mixed, mixedBlock("Related:", "p"), "Related");
   const toolbar = `document.querySelector(".formatting-menu")`;
-  const toolbarButton = (text: string) =>
-    `[...(${toolbar}?.querySelectorAll("button") ?? [])].find((button) => button.textContent === ${JSON.stringify(text)})`;
+  const toolbarButton = (label: string) =>
+    `${toolbar}?.querySelector('button[aria-label=${JSON.stringify(label)}]')`;
   await clickInFrame(mixed, toolbarButton("Turn into"));
   const popupItem = (text: string) =>
     `[...(${toolbar}?.querySelectorAll('[role="menuitem"]') ?? [])].find((item) => item.textContent === ${JSON.stringify(text)})`;

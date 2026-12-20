@@ -2,13 +2,15 @@ import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
+import { Bold, ChevronDown, Code, Italic, Link, Strikethrough } from "lucide-react";
+import { Tooltip } from "radix-ui";
 import { useEffect, useState, type ComponentProps } from "react";
 
 import { PopupButton } from "../shared/editor-chrome";
-import { canTurnIntoSelection, TURN_INTO_ITEMS, turnInto } from "./block-commands";
+import { currentBlockType, TURN_INTO_ITEMS, turnInto } from "./block-commands";
 import type { EditUi } from "./edit-ui";
 import { applyLink, removeLink, selectionLink } from "./link-commands";
-import { AddressForm, hasFocus, MenuButton } from "./menu-parts";
+import { AddressForm, BlockIcon, hasFocus, MenuButton } from "./menu-parts";
 
 // 格式工具条（设计 5.7）：选中文字时显示 Bold、Italic、Strikethrough、Inline code、Link、Turn into；选区在代码块、
 // `rawBlock`、`frontMatter` 中时不显示。Link 与 `Mod+K` 在工具条中打开地址输入框。
@@ -25,7 +27,7 @@ const NO_SELECTION = {
   strike: false,
   code: false,
   link: false,
-  turnInto: false,
+  blockType: null,
 };
 const shouldShow: ComponentProps<typeof BubbleMenu>["shouldShow"] = ({ view, state, element }) => {
   const { selection } = state;
@@ -54,7 +56,7 @@ export function FormattingMenu({ editor, ui }: { editor: Editor; ui: EditUi }) {
             strike: current.isActive("strike"),
             code: current.isActive("code"),
             link: current.isActive("link"),
-            turnInto: canTurnIntoSelection(current.state),
+            blockType: currentBlockType(current.state),
           },
   });
 
@@ -115,32 +117,48 @@ export function FormattingMenu({ editor, ui }: { editor: Editor; ui: EditUi }) {
           onCancel={closeLink}
         />
       ) : (
-        <>
+        <Tooltip.Provider delayDuration={0}>
           <MenuButton
             label="Bold"
+            icon={<Bold size={16} aria-hidden />}
             active={active.bold}
             onClick={() => editor.chain().focus().toggleBold().run()}
           />
           <MenuButton
             label="Italic"
+            icon={<Italic size={16} aria-hidden />}
             active={active.italic}
             onClick={() => editor.chain().focus().toggleItalic().run()}
           />
           <MenuButton
             label="Strikethrough"
+            icon={<Strikethrough size={16} aria-hidden />}
             active={active.strike}
             onClick={() => editor.chain().focus().toggleStrike().run()}
           />
+          <span className="formatting-separator" aria-hidden />
           <MenuButton
             label="Inline code"
+            icon={<Code size={16} aria-hidden />}
             active={active.code}
             onClick={() => editor.chain().focus().toggleCode().run()}
           />
-          <MenuButton label="Link" active={active.link} onClick={() => setEditingLink(true)} />
+          <MenuButton
+            label="Link"
+            icon={<Link size={16} aria-hidden />}
+            active={active.link}
+            onClick={() => setEditingLink(true)}
+          />
           {/* 表格单元格中没有 Turn into。No Turn into in table cells. */}
-          {active.turnInto ? (
+          {active.blockType ? (
             <PopupButton
-              label="Turn into"
+              label={
+                <>
+                  <BlockIcon type={active.blockType} />
+                  <ChevronDown size={12} aria-hidden />
+                </>
+              }
+              tooltip="Turn into"
               placement="below"
               open={turnIntoOpen}
               onOpenChange={setTurnIntoOpen}
@@ -157,12 +175,13 @@ export function FormattingMenu({ editor, ui }: { editor: Editor; ui: EditUi }) {
                     editor.view.focus();
                   }}
                 >
+                  <BlockIcon type={item.type} />
                   {item.title}
                 </button>
               ))}
             </PopupButton>
           ) : null}
-        </>
+        </Tooltip.Provider>
       )}
     </BubbleMenu>
   );

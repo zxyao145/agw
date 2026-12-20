@@ -48,24 +48,15 @@ export function TableToolbar({ editor }: { editor: Editor }) {
     >
       <Tooltip.Provider delayDuration={0}>
         {TABLE_ACTIONS.map((action) => (
-          <Tooltip.Root key={action.title}>
-            <Tooltip.Trigger asChild>
-              <MenuButton
-                label={<action.icon size={16} aria-hidden />}
-                aria-label={action.title}
-                onClick={() => {
-                  action.run(editor);
-                  editor.view.focus();
-                }}
-              />
-            </Tooltip.Trigger>
-            <Tooltip.Portal>
-              <Tooltip.Content className="tooltip" side="top" sideOffset={6}>
-                {action.title}
-                <Tooltip.Arrow className="tooltip-arrow" />
-              </Tooltip.Content>
-            </Tooltip.Portal>
-          </Tooltip.Root>
+          <MenuButton
+            key={action.title}
+            label={action.title}
+            icon={<action.icon size={16} aria-hidden />}
+            onClick={() => {
+              action.run(editor);
+              editor.view.focus();
+            }}
+          />
         ))}
       </Tooltip.Provider>
     </BubbleMenu>
