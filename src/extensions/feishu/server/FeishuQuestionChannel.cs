@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Agw.Agents.Contracts.Execution;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.Sdk;
@@ -85,13 +86,23 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
     public async ValueTask UpdateAsync(QuestionChannelUpdate update, CancellationToken cancellationToken)
     {
         var (app, _) = await ResolveAsync(update.TargetId, cancellationToken);
-        var status = update.Cancelled ? "Cancelled" : "Answered";
         await _bridge.UpdateApplicationCardAsync(
             _runtime.ToNodeApplication(app),
             update.ExternalMessageId,
-            FeishuCards.CallbackCard("Agw", status),
+            CreateUpdateCard(update),
             cancellationToken
         );
+    }
+
+    internal static JsonElement CreateUpdateCard(QuestionChannelUpdate update)
+    {
+        if (update.Cancelled)
+            return FeishuCards.CallbackCard("Agw", "Cancelled");
+
+        var answers = update.Answers.Select(item =>
+            $"**{EscapeMarkdown(item.Question)}**<br>{EscapeMarkdown(item.Answer)}"
+        );
+        return FeishuCards.CallbackCard("Agw · Answered", string.Join("\n\n", answers));
     }
 
     internal static JsonElement CreateCard(QuestionChannelRequest request)
@@ -113,15 +124,16 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
                 for (var j = 0; j < options.Count; j++)
                 {
                     var option = options[j];
+                    var label = $"{j + 1}. {option.Label}";
                     choices.Add(
-                        new JsonObject
-                        {
-                            ["text"] = Plain(option.Label),
-                            ["value"] = j.ToString(CultureInfo.InvariantCulture),
-                        }
+                        new JsonObject { ["text"] = Plain(label), ["value"] = j.ToString(CultureInfo.InvariantCulture) }
                     );
-                    if (!string.IsNullOrEmpty(option.Description) || !string.IsNullOrEmpty(option.Preview))
-                        elements.Add(Text($"{option.Label}\n{option.Description}\n{option.Preview}".Trim()));
+                    var content = $"**{EscapeMarkdown(label)}**";
+                    if (!string.IsNullOrEmpty(option.Description))
+                        content += $"<br>{EscapeMarkdown(option.Description)}";
+                    if (!string.IsNullOrEmpty(option.Preview))
+                        content += $"<br>{EscapeMarkdown(option.Preview)}";
+                    elements.Add(new JsonObject { ["tag"] = "markdown", ["content"] = content });
                 }
                 elements.Add(
                     new JsonObject
@@ -162,6 +174,9 @@ public sealed class FeishuQuestionChannel : IExtensionQuestionChannel
             }
         );
     }
+
+    private static string EscapeMarkdown(string text) =>
+        Regex.Replace(text, @"[\\`*_\[\]<>~&|]", @"\$&").ReplaceLineEndings("<br>");
 
     private static JsonObject Plain(string content) => new() { ["tag"] = "plain_text", ["content"] = content };
 

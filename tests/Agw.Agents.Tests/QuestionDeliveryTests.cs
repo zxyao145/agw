@@ -3,6 +3,8 @@ using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
+using Agw.Agents.Execution.Persistence.Durable;
+using Agw.Agents.Execution.Runtimes.Durable.Contracts;
 using Agw.Agents.Execution.Turns;
 using Agw.Extensions.Contracts;
 using Agw.Settings.Contracts;
@@ -14,6 +16,56 @@ namespace Agw.Agents.Tests;
 public sealed partial class DurableExecutionStoreTests
 {
     [Fact]
+    public async Task CheckOrRecordDeliveryAsync_ReceiptAfterCompletion_RecoversOnlyDisplayAnswers()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var id = await RegisterAsync();
+        var input = InteractionTestData.Input("late") with
+        {
+            Payload = JsonSerializer.SerializeToElement(
+                new
+                {
+                    questions = new[]
+                    {
+                        new { question = "Color?", secret = false },
+                        new { question = "Key?", secret = true },
+                    },
+                }
+            ),
+        };
+        await WaitForInteractionsAsync(id, [input]);
+        var sending = new QuestionDelivery(Guid.CreateVersion7(), new(Guid.CreateVersion7(), "feishu", "account"));
+        Assert.Equal(QuestionState.Pending, await Store.CheckOrRecordDeliveryAsync(id, UserId, "late", sending, token));
+        var data = JsonSerializer.SerializeToElement(
+            new { answers = new Dictionary<string, string> { ["Key?"] = "private", ["Color?"] = "Blue" } }
+        );
+        var answer = InteractionTestData.Decision(input, true, data: data);
+        Assert.True(await _kit.Coordinator.SubmitHumanResponseAsync(new(id, answer), UserId, token));
+        var lease = await ClaimAsync(id);
+        var running = await Store.GetAsync(id, token);
+        await ApplyAsync(
+            lease,
+            new()
+            {
+                TurnId = id,
+                SegmentIndex = running.SegmentIndex,
+                Status = DurableExecutionSegmentStatus.Completed,
+            }
+        );
+
+        var receipt = sending with { ExternalMessageId = "om_late" };
+        var state = await Store.CheckOrRecordDeliveryAsync(id, UserId, "late", receipt, token);
+        Assert.Equal([new("Color?", "Blue"), new("Key?", "******")], state.Answers);
+        var record = Assert.Single(
+            await _kit.ReadEventsAsync(id),
+            e => e.MessageType == AgwMessageTypes.InteractionResolved
+        );
+        Assert.DoesNotContain("private", record.PayloadJson);
+        var replay = DurableExecutionEvents.ToEntry(record);
+        Assert.DoesNotContain("Blue", JsonSerializer.Serialize(replay.Message));
+    }
+
+    [Fact]
     public async Task SubmitHumanResponseAsync_QuestionReceiptSurvivesReload_ResolvesOnlyOnce()
     {
         var token = TestContext.Current.CancellationToken;
@@ -24,6 +76,11 @@ public sealed partial class DurableExecutionStoreTests
             Guid.CreateVersion7(),
             new(Guid.CreateVersion7(), "feishu", "account"),
             "om_1"
+        );
+        var sending = delivery with { ExternalMessageId = null };
+        Assert.Equal(
+            QuestionState.Pending,
+            await Store.CheckOrRecordDeliveryAsync(id, UserId, "color", sending, token)
         );
         Assert.Equal(
             QuestionState.Pending,
@@ -42,6 +99,7 @@ public sealed partial class DurableExecutionStoreTests
             [new([], "blue")]
         );
         Assert.True(delivery.Matches(delivery.Address.ExtensionId, response));
+        Assert.False(sending.Matches(delivery.Address.ExtensionId, response));
         Assert.False(delivery.Matches(Guid.CreateVersion7(), response));
         Assert.False(delivery.Matches(delivery.Address.ExtensionId, response with { TargetId = "other" }));
         Assert.False(delivery.Matches(delivery.Address.ExtensionId, response with { ExternalMessageId = "om_2" }));
@@ -51,11 +109,13 @@ public sealed partial class DurableExecutionStoreTests
         var saved = await Store.GetAsync(id, token);
         Assert.Equal(DurableExecutionStatus.Resuming, saved.Status);
         Assert.Single(saved.Responses);
-        Assert.Single(await _kit.ReadEventsAsync(id), e => e.MessageType == AgwMessageTypes.InteractionResolved);
-        Assert.Equal(
-            QuestionState.Answered,
-            await Store.CheckOrRecordDeliveryAsync(id, UserId, "color", delivery, token)
+        var record = Assert.Single(
+            await _kit.ReadEventsAsync(id),
+            e => e.MessageType == AgwMessageTypes.InteractionResolved
         );
+        Assert.DoesNotContain("blue", record.PayloadJson);
+        var state = await Store.CheckOrRecordDeliveryAsync(id, UserId, "color", delivery, token);
+        Assert.Equal(new ChannelQuestionResult("Color?", "blue"), Assert.Single(state.Answers));
     }
 }
 
@@ -84,7 +144,7 @@ public sealed class QuestionDeliveryTests
         var session = new InProcessInteractionSession(broadcast);
         var input = InteractionTestData.Input("waiting");
         var pending = session.ResolveAsync(input, token).AsTask();
-        var checks = new List<QuestionDelivery?>();
+        var checks = new List<QuestionDelivery>();
         await dispatcher.DispatchAsync(
             turnId,
             TurnPersistenceTestKit.UserId,
@@ -100,7 +160,8 @@ public sealed class QuestionDeliveryTests
             }
         );
         Assert.Equal(3, checks.Count);
-        Assert.All(checks, Assert.Null);
+        Assert.All(checks, delivery => Assert.Null(delivery.ExternalMessageId));
+        Assert.Single(checks.Distinct());
         Assert.False(pending.IsCompleted);
         Assert.True(
             await session.TrySubmitAsync(InteractionTestData.Decision(input, true, data: ColorAnswer()), token)
@@ -201,6 +262,10 @@ public sealed class QuestionDeliveryTests
         );
         var resolved = InteractionMessageMapper.Resolved(form.TurnId, result);
         Assert.DoesNotContain("private", JsonSerializer.Serialize(resolved));
+        var state = QuestionState.Resolve(input, result);
+        Assert.Equal([new("Color?", "Red, Blue, Custom"), new("Plan?", "Go"), new("Text?", "******")], state.Answers);
+        Assert.DoesNotContain("private", JsonSerializer.Serialize(state));
+        Assert.Equal(QuestionState.Cancelled, QuestionState.Resolve(input, result with { Cancelled = true }));
         Assert.Null(QuestionDelivery.Bind(input, form with { Answers = [new([], null)] }));
         Assert.Null(
             QuestionDelivery.Bind(input, form with { Answers = [new([0], null), new([], "other"), new([], "x")] })

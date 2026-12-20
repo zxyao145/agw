@@ -574,42 +574,31 @@ internal sealed class DurableExecutionStore
         Guid turnId,
         string userId,
         string interactionId,
-        QuestionDelivery? delivery,
+        QuestionDelivery delivery,
         CancellationToken token
     )
     {
-        var record = await FindAsync(turnId, userId, tracking: delivery != null, token);
+        var record = await FindAsync(turnId, userId, tracking: true, token);
         if (record == null)
             return QuestionState.Cancelled;
         var snapshot = ToSnapshot(record);
+        var pending = snapshot.PendingInteractionDetails.SingleOrDefault(p => p.Request.InteractionId == interactionId);
+        if (pending?.Request is not UserInputInteraction request || !QuestionDelivery.Supports(request))
+        {
+            if (delivery.ExternalMessageId == null)
+                return QuestionState.Cancelled;
+            return await ReadQuestionResolutionAsync(turnId, interactionId, token);
+        }
         var response = snapshot
             .Responses.OfType<UserInputResponse>()
             .SingleOrDefault(r => r.InteractionId == interactionId);
         if (response != null)
-            return response.Cancelled ? QuestionState.Cancelled : QuestionState.Answered;
-        var pending = snapshot.PendingInteractionDetails.SingleOrDefault(p => p.Request.InteractionId == interactionId);
-        if (pending == null || !QuestionDelivery.Supports(pending.Request))
-        {
-            if (delivery == null)
-                return QuestionState.Cancelled;
-            var resolved = await DurableExecutionEvents.ReadByTypesAsync(
-                _dbContext,
-                turnId,
-                [AgwMessageTypes.InteractionResolved],
-                token
-            );
-            return resolved.Any(e =>
-                e.Message.AdditionalProperties is { } properties
-                && properties.GetValueOrDefault("interactionId")?.ToString() == interactionId
-                && properties.GetValueOrDefault("status")?.ToString() == "answered"
-            )
-                ? QuestionState.Answered
-                : QuestionState.Cancelled;
-        }
+            return QuestionState.Resolve(request, response);
         await EnsureSessionCurrentAsync(snapshot, token);
-        if (delivery != null && !pending.Deliveries.Any(d => d.DeliveryId == delivery.DeliveryId))
+        var previous = pending.Deliveries.SingleOrDefault(d => d.DeliveryId == delivery.DeliveryId);
+        if (previous == null || (previous.ExternalMessageId == null && delivery.ExternalMessageId != null))
         {
-            var updated = pending with { Deliveries = [.. pending.Deliveries, delivery] };
+            var updated = pending with { Deliveries = [.. pending.Deliveries.Where(d => d != previous), delivery] };
             record.PendingInteractionsJson = DurableExecutionJson.Serialize(
                 new DurableInteractionState
                 {
@@ -625,6 +614,35 @@ internal sealed class DurableExecutionStore
         }
         return QuestionState.Pending;
     }
+
+    private async Task<QuestionState> ReadQuestionResolutionAsync(
+        Guid turnId,
+        string interactionId,
+        CancellationToken token
+    )
+    {
+        var resolved = await DurableExecutionEvents.ReadByTypesAsync(
+            _dbContext,
+            turnId,
+            [AgwMessageTypes.InteractionResolved],
+            token
+        );
+        foreach (var entry in resolved)
+        {
+            var properties = entry.Message.AdditionalProperties;
+            if (properties?.GetValueOrDefault("interactionId")?.ToString() == interactionId)
+            {
+                var payload = DurableExecutionJson.DeserializeRequired<StoredResolution>(
+                    entry.PayloadJson!,
+                    "question event"
+                );
+                return payload.QuestionResolution ?? QuestionState.Cancelled;
+            }
+        }
+        return QuestionState.Cancelled;
+    }
+
+    private sealed record StoredResolution(QuestionState? QuestionResolution);
 
     internal async Task<IReadOnlyList<DurableAnsweredResumeUnit>> ReadAnsweredResumeUnitsAsync(
         Guid turnId,
