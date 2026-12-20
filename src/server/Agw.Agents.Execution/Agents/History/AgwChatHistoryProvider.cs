@@ -9,6 +9,7 @@ using Agw.Shared.Utils;
 using Agw.Tools.Runtime;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace Agw.Agents.Execution.Agents.History;
 
@@ -28,6 +29,7 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
     private readonly TimeProvider _timeProvider;
     private readonly Func<IAgentMessageAdapter<AgentResponseUpdate>> _createAdapter;
     private readonly bool _structuredResult;
+    private readonly AsyncLocal<ModelCallRecording?> _boundCall = new();
     private readonly ConcurrentDictionary<AgentSession, HistoryRecording> _recordings = new(
         ReferenceEqualityComparer.Instance
     );
@@ -107,19 +109,67 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
 
     internal void End(AgentSession session) => _recordings.TryRemove(session, out _);
 
-    internal ValueTask WriteContextAttachmentsAsync(
-        AgentSession session,
-        IReadOnlyList<ChatMessage> messages,
-        CancellationToken cancellationToken
-    )
+    // 会话限制同时执行的请求，异步上下文区分同一会话先后发出的请求。
+    // The session limits concurrent calls. The async context distinguishes successive calls on that session.
+    internal ModelCallRecording? BoundCall
     {
-        if (!_recordings.TryGetValue(session, out var recording))
-            throw new AgwException(
-                ErrorCodes.AgentExecutionFailed,
-                "Writing context attachments requires active history recording."
-            );
+        get => _boundCall.Value;
+        set => _boundCall.Value = value;
+    }
 
-        return recording.WriteContextAttachmentsAsync(messages, cancellationToken);
+    internal ModelCallRecording BeginModelCall(AIAgent agent, AgentSession session, ILogger logger)
+    {
+        var recording = _recordings.GetValueOrDefault(session);
+        if (recording?.Transient == true)
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
+        recording ??= Begin(agent, session, transient: true);
+        return recording.BeginModelCall(session, logger);
+    }
+
+    internal ValueTask EndModelCallAsync(ModelCallRecording call)
+    {
+        call.Close();
+        return call.Recording.Transient
+            ? FinishTransientAsync(call.Session, call.Recording, call.State == ModelCallState.Completed)
+            : ValueTask.CompletedTask;
+    }
+
+    private async ValueTask FinishTransientAsync(AgentSession session, HistoryRecording recording, bool completed)
+    {
+        try
+        {
+            await recording.FinishAsync(completed, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _recordings.TryRemove(new KeyValuePair<AgentSession, HistoryRecording>(session, recording));
+        }
+    }
+
+    private ModelCallRecording? FindCall(AgentSession session)
+    {
+        var call = BoundCall;
+        var recording = _recordings.GetValueOrDefault(session);
+        var active = recording?.CurrentCall;
+        if (call != null && (!ReferenceEquals(session, call.Session) || !ReferenceEquals(call, active)))
+            throw call.Failure("Model call does not match the active history recording.");
+        if (call == null && active != null)
+            throw active.Failure("Missing model call context for the active history recording.");
+        if (call == null && recording?.UsesModelCallScope == true)
+            throw new AgwException(ErrorCodes.AgentExecutionFailed, "History callback outside the model call.");
+        return call;
+    }
+
+    internal ModelCallRecording RequirePreparedCall(AgentSession session)
+    {
+        var call =
+            FindCall(session)
+            ?? throw new AgwException(
+                ErrorCodes.AgentExecutionFailed,
+                "Model request requires an active history recording."
+            );
+        call.RequirePrepared();
+        return call;
     }
 
     protected override async ValueTask<IEnumerable<ChatMessage>> ProvideChatHistoryAsync(
@@ -261,16 +311,18 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
         CancellationToken cancellationToken = default
     )
     {
+        var session =
+            context.Session
+            ?? throw new AgwException(ErrorCodes.InvalidParam, "Agw history requires an Agent session.");
+        var call = FindCall(session);
+        call?.BeginPreparation();
         // 先读历史再写入本次请求，模型请求里同一内容只出现一次。
         // Read history before writing this request so the same content appears once in the model request.
         var history = await base.InvokingCoreAsync(context, cancellationToken).ConfigureAwait(false);
         var messages = FilterModelMessages(history);
-        var session =
-            context.Session
-            ?? throw new AgwException(ErrorCodes.InvalidParam, "Agw history requires an Agent session.");
-        var recording = _recordings.GetValueOrDefault(session) ?? Begin(context.Agent, session, transient: true);
+        var recording =
+            call?.Recording ?? _recordings.GetValueOrDefault(session) ?? Begin(context.Agent, session, transient: true);
         var scope = TracksSteps ? ExecutionScope.Current : null;
-        recording.MarkModelCall(scope?.StepIndex);
         var requestMessages = context.RequestMessages.Where(message => !IsModeChangeNotice(message)).ToList();
 
         await PersistPreviousStepResultsAsync(recording, context, messages, scope, cancellationToken)
@@ -283,11 +335,19 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
                 (recording.TakeStagedInput() ?? SelectRequestInputs(requestMessages)).Concat(
                     ConversationHistoryPrelude.Take(session)
                 ),
-                scope?.StepIndex,
+                call?.InputStepIndex ?? scope?.StepIndex,
                 cancellationToken
             )
             .ConfigureAwait(false);
-        scope?.AdvanceStep();
+        if (call != null)
+            call.FinishPreparation();
+        else
+        {
+            // 单独调用 Provider 的 SDK 没有 Agw 发送中间件，仍由历史回调开始本次调用。
+            // Standalone SDK clients have no Agw dispatch middleware and start the call here.
+            recording.MarkFirstModelCall();
+            scope?.AdvanceStep();
+        }
         return messages;
     }
 
@@ -360,17 +420,17 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
     {
         if (context.Session == null || !_recordings.TryGetValue(context.Session, out var recording))
             return;
+        var call = FindCall(context.Session);
         try
         {
-            var stepIndex = TracksSteps ? ExecutionScope.Current?.StepIndex : null;
+            var stepIndex = call?.ResponseStepIndex ?? (TracksSteps ? ExecutionScope.Current?.StepIndex : null);
             // 没有先调用 InvokingAsync 的 SDK 在这里写入暂存的原始输入，输入仍排在响应之前。
             // For SDKs that skip InvokingAsync the staged original input is written here, still ahead of the response.
-            if (recording.TakeStagedInput() is { } input)
+            if (call == null && recording.TakeStagedInput() is { } input)
                 await recording.WriteMessagesAsync(input, stepIndex, cancellationToken).ConfigureAwait(false);
             if (context.InvokeException == null)
             {
-                // 完整响应校准增量投影；每次模型调用的步骤序号在请求前已经推进。
-                // The complete response calibrates the delta projection; the Step index advanced before the request.
+                call?.RequireStarted();
                 await recording
                     .CalibrateAsync((context.ResponseMessages ?? []).ToList(), stepIndex, cancellationToken)
                     .ConfigureAwait(false);
@@ -378,19 +438,9 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
         }
         finally
         {
-            if (recording.Transient)
-            {
-                try
-                {
-                    await recording
-                        .FinishAsync(context.InvokeException == null, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                finally
-                {
-                    End(context.Session);
-                }
-            }
+            if (recording.Transient && call == null)
+                await FinishTransientAsync(context.Session, recording, context.InvokeException == null)
+                    .ConfigureAwait(false);
         }
     }
 

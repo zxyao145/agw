@@ -7,6 +7,7 @@ using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Exceptions;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace Agw.Agents.Execution.Agents.History;
 
@@ -31,7 +32,7 @@ internal sealed class HistoryRecording
     private readonly string? _agentName;
     private readonly bool _structuredResult;
     private List<ChatMessage>? _stagedInput;
-    private int? _inputStepIndex;
+    private ModelCallRecording? _currentCall;
     private bool _failed;
 
     /// <summary>
@@ -73,16 +74,29 @@ internal sealed class HistoryRecording
     internal Dictionary<Guid, (string Payload, ChatMessage Message)>? ModelHistory { get; set; }
 
     /// <summary>
-    /// 本次运行是否已经开始过模型调用；由 Provider 在模型调用前标记。
-    /// Whether this run has started a model call; marked by the provider before the call.
+    /// 仅用于识别审批续跑时，在首次模型调用之前重放的工具调用。
+    /// Identifies tool calls replayed before the first model call on approval continuation.
     /// </summary>
-    internal bool ModelCallStarted { get; private set; }
+    internal bool HasStartedAnyModelCall { get; private set; }
 
-    internal void MarkModelCall(int? inputStepIndex)
+    // 独立使用 Provider 时可以直接调用 SDK 回调；进入请求管道后，所有回调都必须绑定本次请求。
+    // Standalone providers accept direct SDK callbacks. Once scoped, every callback needs its own call.
+    internal bool UsesModelCallScope { get; private set; }
+
+    internal ModelCallRecording? CurrentCall => Volatile.Read(ref _currentCall);
+
+    internal ModelCallRecording BeginModelCall(AgentSession session, ILogger logger)
     {
-        _inputStepIndex = inputStepIndex;
-        ModelCallStarted = true;
+        var call = new ModelCallRecording(this, session, ExecutionScope.Current, logger);
+        if (Interlocked.CompareExchange(ref _currentCall, call, null) != null)
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
+        UsesModelCallScope = true;
+        return call;
     }
+
+    internal void EndModelCall(ModelCallRecording call) => Interlocked.CompareExchange(ref _currentCall, null, call);
+
+    internal void MarkFirstModelCall() => HasStartedAnyModelCall = true;
 
     /// <summary>
     /// 暂存本次运行的原始输入，在第一次模型请求前写入历史。
@@ -91,17 +105,6 @@ internal sealed class HistoryRecording
     internal void Stage(IReadOnlyList<ChatMessage> input) => _stagedInput = input.ToList();
 
     internal IReadOnlyList<ChatMessage>? TakeStagedInput() => Interlocked.Exchange(ref _stagedInput, null);
-
-    internal ValueTask WriteContextAttachmentsAsync(
-        IReadOnlyList<ChatMessage> messages,
-        CancellationToken cancellationToken
-    ) =>
-        ModelCallStarted
-            ? WriteMessagesAsync(messages, _inputStepIndex, cancellationToken)
-            : throw new AgwException(
-                ErrorCodes.AgentExecutionFailed,
-                "Writing context attachments requires a model call to have started."
-            );
 
     /// <summary>
     /// 按顺序写入完整消息：临时副本与交接前缀不写入，只去掉空白文本（空推理可能带签名）。
@@ -158,7 +161,10 @@ internal sealed class HistoryRecording
         if (_adapter.Map(update) is not { } message)
             return false;
         PrepareHeader(message);
-        var appended = _projection.Append(message, stepIndex: ExecutionScope.Current?.StepIndex);
+        var appended = _projection.Append(
+            message,
+            stepIndex: CurrentCall?.ResponseStepIndex ?? ExecutionScope.Current?.StepIndex
+        );
         _outgoing.Enqueue(appended);
         await ScheduleAsync(EstimateBytes(appended), cancellationToken).ConfigureAwait(false);
         return true;
