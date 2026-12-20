@@ -1,7 +1,44 @@
 import type { EditorView } from "@tiptap/pm/view";
+import {
+  Heading1,
+  Heading2,
+  Heading3,
+  Heading4,
+  Heading5,
+  Heading6,
+  List,
+  ListOrdered,
+  ListTodo,
+  SquareCode,
+  TextQuote,
+  Type,
+} from "lucide-react";
 import { useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 
+import { ToolbarTooltip } from "../shared/editor-chrome";
+import type { CurrentBlockType } from "./block-commands";
+
 // 浮层与工具条共用的部件。Parts shared by the popovers and toolbars.
+
+const BLOCK_ICONS = {
+  paragraph: Type,
+  heading1: Heading1,
+  heading2: Heading2,
+  heading3: Heading3,
+  heading4: Heading4,
+  heading5: Heading5,
+  heading6: Heading6,
+  bulletList: List,
+  orderedList: ListOrdered,
+  taskList: ListTodo,
+  blockquote: TextQuote,
+  codeBlock: SquareCode,
+};
+
+export function BlockIcon({ type }: { type: CurrentBlockType }) {
+  const Icon = BLOCK_ICONS[type];
+  return <Icon size={16} aria-hidden />;
+}
 
 /** 编辑器或浮层自身有焦点（浮层中的输入框获得焦点时浮层保持显示）。The editor or the popover itself has focus (a
  *  popover stays while its input has focus). */
@@ -16,27 +53,31 @@ export function hasFocus(view: EditorView, element: HTMLElement): boolean {
  */
 export function MenuButton({
   label,
+  icon,
   active,
   onMouseDown,
   ...props
 }: Omit<ComponentProps<"button">, "type" | "className" | "children" | "aria-pressed"> & {
-  label: ReactNode;
+  label: string;
+  icon?: ReactNode;
   active?: boolean;
 }) {
-  return (
+  const button = (
     <button
       {...props}
       type="button"
       className="menu-button"
+      aria-label={icon ? label : undefined}
       aria-pressed={active}
       onMouseDown={(event) => {
         event.preventDefault();
         onMouseDown?.(event);
       }}
     >
-      {label}
+      {icon ?? label}
     </button>
   );
+  return icon ? <ToolbarTooltip label={label}>{button}</ToolbarTooltip> : button;
 }
 
 /**

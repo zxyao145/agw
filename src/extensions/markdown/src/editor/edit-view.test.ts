@@ -200,6 +200,94 @@ test("the table toolbar shows icon buttons whose tooltips name the operations", 
   assert.equal(editor.state.doc.child(0).childCount, 3);
 });
 
+test("the formatting toolbar keeps the selection and updates the block icon after Turn into", async () => {
+  const { document } = await mount("formatting.md", "Select me.\n");
+  const { editor } = document;
+  await act(async () => {
+    editor.view.focus();
+    editor.commands.setTextSelection({ from: 1, to: 7 });
+  });
+  await waitForPopovers();
+  const toolbar = window.document.querySelector(".formatting-menu")!;
+  const buttons = [...toolbar.querySelectorAll("button")];
+  assert.deepEqual(
+    buttons.map((item) => item.getAttribute("aria-label")),
+    ["Bold", "Italic", "Strikethrough", "Inline code", "Link", "Turn into"],
+  );
+  for (const item of buttons) {
+    assert.equal(item.textContent, "");
+    assert.ok(item.querySelector('svg[aria-hidden="true"]'));
+  }
+  const [bold, , , , link, turnInto] = buttons;
+  assert.ok(turnInto.querySelector(".lucide-type"));
+  assert.ok(turnInto.querySelector(".lucide-chevron-down"));
+  await act(async () => {
+    bold.dispatchEvent(
+      new window.PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }),
+    );
+    await settle();
+  });
+  assert.equal(window.document.querySelector(".tooltip")?.textContent, "Bold");
+  await act(async () => bold.click());
+  assert.equal(bold.getAttribute("aria-pressed"), "true");
+  assert.equal(editor.isActive("bold"), true);
+  assert.equal(editor.state.selection.from, 1);
+  assert.equal(editor.state.selection.to, 7);
+
+  await act(async () => turnInto.click());
+  assert.equal(turnInto.getAttribute("aria-expanded"), "true");
+  const items = toolbar.querySelectorAll('[role="menuitem"]');
+  assert.equal(items.length, 9);
+  for (const item of items) assert.ok(item.firstElementChild?.matches('svg[aria-hidden="true"]'));
+  const heading = button(toolbar, "Heading 2");
+  assert.ok(heading.querySelector(".lucide-heading-2"));
+  await act(async () => heading.click());
+  assert.equal(turnInto.getAttribute("aria-expanded"), "false");
+  assert.ok(turnInto.querySelector(".lucide-heading-2"));
+  assert.equal(editor.isActive("heading", { level: 2 }), true);
+  assert.equal(editor.view.hasFocus(), true);
+  await act(async () => link.click());
+  assert.ok(toolbar.querySelector('input[aria-label="Link address"]'));
+});
+
+test("Turn into follows the innermost block at the start of a selection", async () => {
+  const { document } = await mount(
+    "block-icons.md",
+    "#### Title\n\n> Quote\n>\n> - Bullet\n> - [ ] Pending\n> - [x] Done\n\n1. Number\n\n| Cell |\n| --- |\n",
+  );
+  const { editor } = document;
+  const positions = new Map<string, number>();
+  editor.state.doc.descendants((node, pos) => {
+    if (node.isText) positions.set(node.textContent, pos);
+  });
+  await act(async () => {
+    editor.view.focus();
+    editor.commands.setTextSelection({
+      from: positions.get("Title")!,
+      to: positions.get("Quote")! + 2,
+    });
+  });
+  await waitForPopovers();
+  const toolbar = window.document.querySelector(".formatting-menu")!;
+  const trigger = () => toolbar.querySelector('button[aria-label="Turn into"]');
+  assert.ok(trigger()?.querySelector(".lucide-heading-4"));
+  for (const [text, icon] of [
+    ["Quote", "text-quote"],
+    ["Bullet", "list"],
+    ["Pending", "list-todo"],
+    ["Done", "list-todo"],
+    ["Number", "list-ordered"],
+    ["Cell", null],
+  ] as const) {
+    const from = positions.get(text)!;
+    await act(async () => {
+      editor.commands.setTextSelection({ from, to: from + text.length });
+    });
+    if (icon) assert.ok(trigger()?.querySelector(`.lucide-${icon}`), text);
+    else assert.equal(trigger(), null);
+  }
+});
+
 test("the / menu's image address input follows later edits and closes once its position is gone", async () => {
   const { document } = await mount("image-insert.md", "First.\n\nSecond.\n");
   const { editor } = document;

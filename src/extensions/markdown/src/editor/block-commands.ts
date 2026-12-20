@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import type { Level } from "@tiptap/extension-heading";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { TextSelection, type EditorState } from "@tiptap/pm/state";
 
@@ -35,6 +36,30 @@ const HEADING_LEVELS: Partial<Record<BlockType, 1 | 2 | 3>> = {
   heading2: 2,
   heading3: 3,
 };
+
+export type CurrentBlockType = BlockType | `heading${Level}`;
+
+// 选区起点所在的最内层块。列表项或引用中的普通文本沿用容器的图标。
+// Use the innermost block at the selection start. Plain text in a list item or quote uses its container's icon.
+export function currentBlockType(state: EditorState): CurrentBlockType | null {
+  if (!canTurnIntoSelection(state)) return null;
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const node = $from.node(depth);
+    switch (node.type.name) {
+      case "heading":
+        return `heading${node.attrs.level as Level}`;
+      case "listItem":
+        if (node.attrs.checked !== null) return "taskList";
+        return $from.node(depth - 1).type.name === "orderedList" ? "orderedList" : "bulletList";
+      case "blockquote":
+        return "blockquote";
+      case "codeBlock":
+        return "codeBlock";
+    }
+  }
+  return "paragraph";
+}
 
 /** 选区所在的最内层列表。The innermost list around the selection. */
 function innermostList(state: EditorState): { node: ProseMirrorNode; depth: number } | null {

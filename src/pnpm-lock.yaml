@@ -1906,6 +1906,9 @@ importers:
       lowlight:
         specifier: 'catalog:'
         version: 3.3.0
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.56.0(@types/react@19.3.0)(react@19.3.0)
       marked:
         specifier: 'catalog:'
         version: 17.0.6

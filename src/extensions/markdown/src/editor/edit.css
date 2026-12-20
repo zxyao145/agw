@@ -443,13 +443,44 @@ body {
   opacity: 0.5;
 }
 
-/* 表格工具条的图标按钮。Icon buttons of the table toolbar. */
+/* 选区与表格工具条的图标按钮。Icon buttons on the selection and table toolbars. */
+.formatting-menu > .menu-button,
 .table-toolbar .menu-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 26px;
   padding: 0;
+}
+
+.formatting-menu > .popup {
+  display: flex;
+  align-items: center;
+}
+
+.formatting-separator,
+.formatting-menu > .popup::before {
+  content: "";
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.formatting-menu .chrome-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+}
+
+.formatting-menu .popup-menu button,
+.drag-handle .popup-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .link-address {

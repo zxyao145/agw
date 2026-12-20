@@ -49,6 +49,7 @@
     "highlight.js": "catalog:",
     "jsdom": "catalog:",
     "lowlight": "catalog:",
+    "lucide-react": "catalog:",
     "marked": "catalog:",
     "marked-footnote": "catalog:",
     "mdast-util-gfm": "catalog:",

@@ -1,10 +1,12 @@
 import type { DocumentSession, ExtensionApi } from "@agw/extension-sdk";
+import { Tooltip } from "radix-ui";
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactElement,
   type ReactNode,
 } from "react";
 
@@ -62,6 +64,20 @@ export function useSessionValue<T extends string | number | boolean | null>(
   return useSyncExternalStore(subscribe, () => select(session));
 }
 
+export function ToolbarTooltip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content className="tooltip" side="top" sideOffset={6}>
+          {label}
+          <Tooltip.Arrow className="tooltip-arrow" />
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  );
+}
+
 /**
  * 按钮与它打开的弹出菜单；点击外部或按 `Esc` 时关闭。`placement` 为弹出层相对按钮的方向。
  * A button and the popup menu it opens; clicking outside or pressing `Esc` closes it. `placement` is the popup's side
@@ -70,6 +86,7 @@ export function useSessionValue<T extends string | number | boolean | null>(
 export function PopupButton({
   label,
   title,
+  tooltip,
   placement,
   open,
   onOpenChange,
@@ -77,6 +94,7 @@ export function PopupButton({
 }: {
   label: ReactNode;
   title?: string;
+  tooltip?: string;
   placement: "above" | "below";
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -99,18 +117,22 @@ export function PopupButton({
     };
   }, [open, onOpenChange]);
 
+  const trigger = (
+    <button
+      type="button"
+      className="chrome-button"
+      title={title}
+      aria-label={tooltip}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      onClick={() => onOpenChange(!open)}
+    >
+      {label}
+    </button>
+  );
   return (
     <div className="popup" ref={rootRef}>
-      <button
-        type="button"
-        className="chrome-button"
-        title={title}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => onOpenChange(!open)}
-      >
-        {label}
-      </button>
+      {tooltip ? <ToolbarTooltip label={tooltip}>{trigger}</ToolbarTooltip> : trigger}
       {open ? (
         <div className="popup-menu" role="menu" data-placement={placement}>
           {children}
