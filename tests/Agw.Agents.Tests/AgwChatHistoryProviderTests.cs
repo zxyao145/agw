@@ -41,22 +41,18 @@ public sealed class AgwChatHistoryProviderTests : IDisposable
     public void Dispose() => _userScope.Dispose();
 
     [Fact]
-    public async Task WriteContextAttachmentsAsync_RecordingMissing_ThrowsAgentExecutionFailed()
+    public async Task RequirePreparedCall_RecordingMissing_ThrowsAgentExecutionFailed()
     {
         await using var fixture = await HistoryTestFixture.CreateAsync();
         var history = fixture.CreateProvider();
-        var cancellationToken = TestContext.Current.CancellationToken;
-
-        var exception = await Assert.ThrowsAsync<AgwException>(async () =>
-            await history.WriteContextAttachmentsAsync(new FakeAgentSession(), [], cancellationToken)
-        );
+        var exception = Assert.Throws<AgwException>(() => history.RequirePreparedCall(new FakeAgentSession()));
 
         Assert.Equal(ErrorCodes.AgentExecutionFailed.Code, exception.Code);
         Assert.Empty(await fixture.ReadMessagesAsync());
     }
 
     [Fact]
-    public async Task WriteContextAttachmentsAsync_ModelCallNotStarted_ThrowsAgentExecutionFailed()
+    public async Task RequirePreparedCall_ModelCallNotStarted_ThrowsAgentExecutionFailed()
     {
         await using var fixture = await HistoryTestFixture.CreateAsync();
         var history = fixture.CreateProvider();
@@ -65,13 +61,7 @@ public sealed class AgwChatHistoryProviderTests : IDisposable
         var session = await fixture.CreateSessionAsync(agent);
         history.Begin(agent, session);
 
-        var exception = await Assert.ThrowsAsync<AgwException>(async () =>
-            await history.WriteContextAttachmentsAsync(
-                session,
-                [new ChatMessage(ChatRole.User, "reminder")],
-                TestContext.Current.CancellationToken
-            )
-        );
+        var exception = Assert.Throws<AgwException>(() => history.RequirePreparedCall(session));
 
         Assert.Equal(ErrorCodes.AgentExecutionFailed.Code, exception.Code);
         Assert.Empty(await fixture.ReadMessagesAsync());

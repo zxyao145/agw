@@ -105,6 +105,7 @@ public static class AgwAgentExtensions
             );
         }
 
+        var usesLocalHistory = definition.ChatHistoryProvider is AgwChatHistoryProvider;
         return new ChatClientAgentOptions
         {
             // Agent 的标识和展示信息。
@@ -119,9 +120,11 @@ public static class AgwAgentExtensions
             UseProvidedChatClientAsIs = true,
             // 每次 Model 请求后保存历史，保留 Run 的中间进度；需要配合下方的 UsePerServiceCallChatHistoryPersistence。
             RequirePerServiceCallChatHistoryPersistence = true,
-            // 如果 Model 服务和本地 Provider 同时管理历史，记录警告但继续执行。
+            // Agw 依赖每次请求的历史回调来推进 Step，遇到远程历史冲突时立即终止。
+            // Agw advances Steps through per-call history callbacks, so fail on a remote history conflict.
             WarnOnChatHistoryProviderConflict = true,
-            ThrowOnChatHistoryProviderConflict = false,
+            ThrowOnChatHistoryProviderConflict = usesLocalHistory,
+            ClearOnChatHistoryProviderConflict = !usesLocalHistory,
         };
     }
 
@@ -151,6 +154,13 @@ public static class AgwAgentExtensions
         chatClientBuilder.Use(static innerClient => new ToolOrderingChatClient(innerClient));
 
         // 每次请求 Model 前处理历史，包括加入新消息、整理顺序、保存进度和 Compaction。
+        var history = definition.ChatHistoryProvider as AgwChatHistoryProvider;
+        if (history is { TracksSteps: true })
+            chatClientBuilder.Use(inner => new ModelCallScopeChatClient(
+                inner,
+                history,
+                loggerFactory.CreateLogger<ModelCallScopeChatClient>()
+            ));
         ConfigureHistoryPipeline(chatClientBuilder, definition, loggerFactory);
         if (capabilities.ConversationContextSources.Count > 0 || capabilities.ContextAttachmentSources.Count > 0)
         {
@@ -158,12 +168,14 @@ public static class AgwAgentExtensions
                 innerClient,
                 capabilities.ConversationContextSources,
                 capabilities.ContextAttachmentSources,
-                definition.ChatHistoryProvider as AgwChatHistoryProvider
+                history
             ));
         }
 
         // 移除空消息和已处理的 Function 审批响应，避免发送 Model 无法接收的内容；MCP 审批响应仍保留。
         chatClientBuilder.Use(static innerClient => new ModelInputFilteringChatClient(innerClient));
+        if (history is { TracksSteps: true })
+            chatClientBuilder.Use(inner => new ModelCallDispatchChatClient(inner, history));
         // 模型调用的 chat span 是当前 Step span 的子 span；EnableSensitiveData 决定是否记录请求和响应内容。
         // The model call's chat span is a child of the current step span; EnableSensitiveData decides whether request and response content is recorded.
         chatClientBuilder.Use(static innerClient => new StepActivityChatClient(innerClient));

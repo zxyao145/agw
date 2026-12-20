@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Steering;
 using Microsoft.Agents.AI;
@@ -36,6 +38,30 @@ internal sealed class HistoryRecordingAgent : DelegatingAIAgent
         _history = history;
         _createMemoryContextAsync = createMemoryContextAsync;
         _logger = logger;
+    }
+
+    protected override ValueTask<AgentSession> DeserializeSessionCoreAsync(
+        JsonElement serializedState,
+        JsonSerializerOptions? jsonSerializerOptions = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        // MAF 通过本地历史标识选择逐次历史回调。恢复旧会话时保留 StateBag 和本地标识。
+        // MAF uses its local history sentinel for per-call callbacks. Keep the state bag and sentinel on restore.
+        if (
+            _history.TracksSteps
+            && serializedState.ValueKind == JsonValueKind.Object
+            && serializedState.TryGetProperty("conversationId", out var id)
+            && id.ValueKind == JsonValueKind.String
+            && !id.ValueEquals(ModelCallRecording.LocalHistoryConversationId)
+        )
+        {
+            var state = serializedState.Deserialize<JsonObject>()!;
+            state.Remove("conversationId");
+            serializedState = JsonSerializer.SerializeToElement(state);
+        }
+
+        return InnerAgent.DeserializeSessionAsync(serializedState, jsonSerializerOptions, cancellationToken);
     }
 
     protected override async Task<AgentResponse> RunCoreAsync(
@@ -160,7 +186,7 @@ internal sealed class HistoryRecordingAgent : DelegatingAIAgent
                         // At the start of a continuation run FICC re-emits the approved or rejected calls, which were written with the previous Step's response.
                         var replayedCalls =
                             _history.TracksSteps
-                            && !recording.ModelCallStarted
+                            && !recording.HasStartedAnyModelCall
                             && update.Contents.Any(content => content is FunctionCallContent);
                         handled =
                             !replayedCalls
