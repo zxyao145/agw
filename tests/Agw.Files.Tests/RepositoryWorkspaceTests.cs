@@ -142,6 +142,9 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
             .GetAsyncEnumerator(stop.Token);
         Assert.True(await events.MoveNextAsync());
         Assert.Equal("ready", events.Current);
+        var pack = Path.Combine(fixture.Root, ".git", "objects", "pack");
+        for (var i = 0; i < 300; i++)
+            File.WriteAllText(Path.Combine(pack, $"temp-{i}"), "");
         await File.WriteAllTextAsync(Path.Combine(fixture.Root, "new.txt"), "new", Token);
         Assert.True(await events.MoveNextAsync());
         Assert.Equal("files", events.Current);

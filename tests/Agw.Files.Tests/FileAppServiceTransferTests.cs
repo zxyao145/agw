@@ -211,8 +211,37 @@ public sealed class FileAppServiceTransferTests : IDisposable
         await ExpectAsync("changed", "src/generated1.txt");
     }
 
+    [Theory]
+    [InlineData("item-256.txt")]
+    [InlineData(null)]
+    public void Drain_OverflowOrWatcherError_RequestsResyncAndResumes(string? lastPath)
+    {
+        var pending = new ProjectFileWatcher.PendingChanges();
+        for (var i = 0; i < 256; i++)
+        {
+            pending.Add($"item-{i}.txt", RepositoryWatcher.ChangeKind.File);
+            pending.Add($"item-{i}.txt", RepositoryWatcher.ChangeKind.File);
+        }
+        var full = pending.Drain();
+        Assert.False(full.Resync);
+        Assert.Equal(256, full.Paths.Length);
+
+        for (var i = 0; i < 256; i++)
+            pending.Add($"item-{i}.txt", RepositoryWatcher.ChangeKind.File);
+        pending.Add(lastPath, RepositoryWatcher.ChangeKind.File);
+        pending.Add("during-resync.md", RepositoryWatcher.ChangeKind.File);
+        var overflow = pending.Drain();
+        Assert.True(overflow.Resync);
+        Assert.Empty(overflow.Paths);
+
+        pending.Add("resumed.md", RepositoryWatcher.ChangeKind.File);
+        var resumed = pending.Drain();
+        Assert.False(resumed.Resync);
+        Assert.Equal("resumed.md", Assert.Single(resumed.Paths).Name);
+    }
+
     [Fact]
-    public async Task WatchAsync_Over256PendingPaths_RequestsResyncAndResumes()
+    public async Task WatchAsync_FileBurst_ReportsEveryPathOrRequestsResyncAndResumes()
     {
         var watcher = new ProjectFileWatcher(
             new ProjectFileSystemResolver(ProjectId, TestFileSystems.Local(Workspace)),
@@ -225,17 +254,25 @@ public sealed class FileAppServiceTransferTests : IDisposable
         Assert.True(await changes.MoveNextAsync());
         Assert.Equal("ready", changes.Current.Type);
 
-        // 消费端暂时停止读取，积累不同的文件路径。Hold the consumer while distinct paths accumulate.
-        for (var i = 0; i < 300; i++)
-            await File.WriteAllTextAsync(Path.Combine(Workspace, $"item-{i}.txt"), "item", ct);
-        Assert.True(await changes.MoveNextAsync());
-        Assert.Equal(new ProjectFileChange("resync"), changes.Current);
+        var remaining = Enumerable.Range(0, 300).Select(i => $"item-{i}.txt").ToHashSet();
+        foreach (var name in remaining)
+            await File.WriteAllTextAsync(Path.Combine(Workspace, name), "item", ct);
+
+        // 系统可能分批发送通知。The OS may deliver the burst in several batches.
+        while (remaining.Count > 0)
+        {
+            Assert.True(await changes.MoveNextAsync());
+            if (changes.Current.Type == "resync")
+                break;
+            Assert.Equal("changed", changes.Current.Type);
+            remaining.Remove(changes.Current.Path!);
+        }
 
         await File.WriteAllTextAsync(Path.Combine(Workspace, "resumed.md"), "updated", ct);
         while (await changes.MoveNextAsync())
             if (changes.Current == new ProjectFileChange("changed", "resumed.md"))
                 return;
-        Assert.Fail("The subscription stopped after resync.");
+        Assert.Fail("The subscription stopped after the file burst.");
     }
 
     [Fact]

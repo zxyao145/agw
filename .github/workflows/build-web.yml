@@ -74,6 +74,8 @@ jobs:
           curl --fail --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:16686/
           curl --fail --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:11434/api/tags
           docker exec agw-web-ollama ollama pull qwen3:0.6b
+          docker cp .github/workflows/e2e/Modelfile agw-web-ollama:/Modelfile
+          docker exec agw-web-ollama ollama create agw-trace:qwen3 -f /Modelfile
           mkdir -p src/clients/web/.scratch
           cp .github/workflows/e2e/execution-trace-services.json src/clients/web/.scratch/
       - name: Test Web end to end

@@ -8,6 +8,32 @@ namespace Agw.Files.Infrastructure.Storage;
 
 internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimeProvider time) : IProjectFileWatcher
 {
+    internal sealed class PendingChanges
+    {
+        private const int MaxPaths = 256;
+        private readonly HashSet<(string Name, RepositoryWatcher.ChangeKind Kind)> _paths = [];
+        private bool _resync;
+
+        public void Add(string? path, RepositoryWatcher.ChangeKind kind)
+        {
+            if (_resync)
+                return;
+            if (string.IsNullOrEmpty(path) || (_paths.Add((path, kind)) && _paths.Count > MaxPaths))
+            {
+                _paths.Clear();
+                _resync = true;
+            }
+        }
+
+        public (bool Resync, (string Name, RepositoryWatcher.ChangeKind Kind)[] Paths) Drain()
+        {
+            var batch = (_resync, _paths.ToArray());
+            _paths.Clear();
+            _resync = false;
+            return batch;
+        }
+    }
+
     public async IAsyncEnumerable<ProjectFileChange> WatchAsync(
         Guid projectId,
         Guid? directoryId,
@@ -23,19 +49,14 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
 
         var fileSystem = await ResolveAsync();
         var signals = Channel.CreateBounded<bool>(1);
-        var paths = new HashSet<(string Name, RepositoryWatcher.ChangeKind Kind)>();
-        var overflow = false;
+        var pending = new PendingChanges();
         void Signal(string? path, RepositoryWatcher.ChangeKind kind)
         {
-            lock (paths)
+            lock (pending)
             {
-                if (string.IsNullOrEmpty(path) || (!overflow && paths.Add((path, kind)) && paths.Count > 256))
-                {
-                    paths.Clear();
-                    overflow = true;
-                }
+                pending.Add(path, kind);
+                signals.Writer.TryWrite(true);
             }
-            signals.Writer.TryWrite(true);
         }
 
         using var watcher = RepositoryWatcher.CreateWatcher(fileSystem.ResolvePhysicalPath(""), false, Signal);
@@ -51,13 +72,10 @@ internal sealed class ProjectFileWatcher(IAgwFileSystemResolver resolver, TimePr
             await Task.Delay(TimeSpan.FromMilliseconds(100), time, ct);
             (string Name, RepositoryWatcher.ChangeKind Kind)[] batch;
             bool resync;
-            lock (paths)
+            lock (pending)
             {
                 signals.Reader.TryRead(out _);
-                batch = [.. paths];
-                paths.Clear();
-                resync = overflow;
-                overflow = false;
+                (resync, batch) = pending.Drain();
             }
             // 目录身份改变时由客户端重新订阅。Reopen the subscription when the root identity changes.
             if (!ReferenceEquals(fileSystem, await ResolveAsync()))

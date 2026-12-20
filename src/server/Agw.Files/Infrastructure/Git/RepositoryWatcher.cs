@@ -5,6 +5,8 @@ namespace Agw.Files.Infrastructure.Git;
 
 internal static class RepositoryWatcher
 {
+    private const int WindowsBufferSize = 64 * 1024;
+
     public static async IAsyncEnumerable<string> WatchAsync(
         GitCli git,
         string root,
@@ -82,6 +84,11 @@ internal static class RepositoryWatcher
             IncludeSubdirectories = true,
             NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
         };
+        // Windows 在执行忽略规则前就会缓冲所有通知。
+        // Windows buffers bursts of notifications before the ignore rules can filter them.
+        if (OperatingSystem.IsWindows())
+            watcher.InternalBufferSize = WindowsBufferSize;
+
         var ignores = new WatchIgnoreRules(path);
         watcher.Error += (_, _) => ignores.Clear();
         watcher.Created += Changed;

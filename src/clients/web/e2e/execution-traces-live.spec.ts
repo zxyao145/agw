@@ -9,7 +9,7 @@ import { readApiResult, standaloneHostTest as test } from "./standalone-host";
 
 const { ollama, tempo, jaeger } = executionTraceServices;
 const toolName = "diff";
-const diffArguments = { before: "alpha", after: "bravo" };
+const userMessage = `Call ${toolName} once with before=alpha and after=bravo. Report the result. /no_think`;
 
 type TraceNode = {
   key: string;
@@ -82,14 +82,13 @@ for (const { provider, capture, flow } of [
         : agentId;
       const conversationId = randomUUID();
       const turnId = randomUUID();
-      const marker = `trace-${turnId}`;
-      await runTurn(origin, token, { projectId, conversationId, turnId, targetId, flow, marker });
+      await runTurn(origin, token, { projectId, conversationId, turnId, targetId, flow });
 
       const detail = await readTrace(client, origin, headers, turnId);
       expect(detail.summary).toMatchObject({ turnId, projectId, conversationId });
       expect(detail.summary.traceId).toMatch(/^[a-f0-9]{32}$/);
       assertTraceTree(detail.nodes, flow);
-      await assertTraceContent(client, origin, headers, detail, capture, marker);
+      await assertTraceContent(client, origin, headers, detail, capture);
       assertTraceStorage(root, detail.summary, provider, flow);
     });
   });
@@ -198,7 +197,6 @@ async function runTurn(
     turnId: string;
     targetId: string;
     flow: boolean;
-    marker: string;
   },
 ) {
   const hub = new HubConnectionBuilder()
@@ -210,9 +208,19 @@ async function runTurn(
     .configureLogging(LogLevel.None)
     .build();
   let status: string | undefined;
-  hub.on("ReceiveMessage", (message: { additionalProperties?: Record<string, string> }) => {
+  const calledTools: string[] = [];
+  type Message = {
+    additionalProperties?: Record<string, string>;
+    contents: { type: string; additionalProperties?: { toolName?: string } }[];
+  };
+  hub.on("ReceiveMessage", (message: Message) => {
     const event = message.additionalProperties;
-    if (event?.turnId === turn.turnId && event.type === "agw-turn-finished") status = event.status;
+    if (event?.turnId !== turn.turnId) return;
+    for (const part of message.contents) {
+      if (part.type === "FunctionCallContent" && part.additionalProperties?.toolName)
+        calledTools.push(part.additionalProperties.toolName);
+    }
+    if (event.type === "agw-turn-finished") status = event.status;
   });
   await hub.start();
   try {
@@ -231,16 +239,12 @@ async function runTurn(
       stream: true,
       input: {
         messageId: randomUUID(),
-        contents: [
-          {
-            type: "TextContent",
-            content: `Call ${toolName} with ${JSON.stringify(diffArguments)} and report the result. ${turn.marker} /no_think`,
-          },
-        ],
+        contents: [{ type: "TextContent", content: userMessage }],
       },
     });
     await expect.poll(() => status, { timeout: 90_000, message: "Turn completion" }).toBeDefined();
     expect(status).toBe("completed");
+    expect(calledTools, "Tool calls received during the Turn").toContain(toolName);
   } finally {
     await hub.stop();
   }
@@ -290,7 +294,6 @@ async function assertTraceContent(
   headers: Record<string, string>,
   detail: TraceDetail,
   capture: boolean,
-  marker: string,
 ) {
   const nodeDetails = await Promise.all(
     detail.nodes
@@ -313,10 +316,10 @@ async function assertTraceContent(
         input.userMessages.recorded === capture && response.recorded === capture,
     ),
   ).toBe(true);
-  if (capture)
-    expect(responses.some(({ input }) => input.userMessages.value?.includes(marker))).toBe(true);
   expect(calls.length).toBeGreaterThan(0);
   if (capture) {
+    const inputs = responses.map(({ input }) => input.userMessages.value);
+    expect(inputs).toContainEqual(expect.stringContaining(userMessage));
     expect(
       calls.some(
         (call) =>
