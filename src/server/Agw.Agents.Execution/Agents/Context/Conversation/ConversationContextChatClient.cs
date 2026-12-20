@@ -77,20 +77,19 @@ internal sealed class ConversationContextChatClient : DelegatingChatClient
                 ErrorCodes.AgentExecutionFailed,
                 "Conversation context requires an Agent session."
             );
+        var call = _attachmentHistory?.RequirePreparedCall(session);
         var request = messages.ToList();
         var contextText =
             _contextSources.Count == 0
                 ? null
                 : await GetContextTextAsync(session, request.FirstOrDefault()?.MessageId, cancellationToken)
                     .ConfigureAwait(false);
-        if (_attachmentHistory is { } history)
+        if (call != null)
         {
             var attachments = await GetAttachmentsAsync(session, request, cancellationToken).ConfigureAwait(false);
             if (attachments.Count > 0)
             {
-                await history
-                    .WriteContextAttachmentsAsync(session, attachments, cancellationToken)
-                    .ConfigureAwait(false);
+                await call.WriteAttachmentsAsync(attachments, cancellationToken).ConfigureAwait(false);
                 request.AddRange(attachments);
             }
         }

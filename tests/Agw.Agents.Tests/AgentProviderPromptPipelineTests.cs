@@ -1,12 +1,18 @@
+using System.ClientModel;
 using System.Text.Json;
 using Agw.Agents.Execution.Agents.Composition;
 using Agw.Agents.Execution.Agents.History;
 using Agw.Agents.Execution.Agents.Middleware.ModelInput;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Tools;
+using Agw.Tools.Impl.ToolBlocks.Mode;
+using Agw.Tools.Runtime;
+using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
+using OpenAI;
+using OpenAI.Responses;
 
 #pragma warning disable SCME0001 // OpenAI 的自定义 JSON 字段使用 JsonPatch。OpenAI's custom JSON fields use JsonPatch.
 #pragma warning disable OPENAI001
@@ -15,6 +21,86 @@ namespace Agw.Agents.Tests;
 
 public sealed class AgentProviderPromptPipelineTests
 {
+    [Theory]
+    [InlineData(true, "resp_previous", null)]
+    [InlineData(false, "resp_previous", null)]
+    [InlineData(true, "_agent_local_chat_history", "_agent_local_chat_history")]
+    public async Task Responses_RestoredPlanSession_WritesAttachmentBeforeModelRequest(
+        bool streaming,
+        string savedId,
+        string? expectedId
+    )
+    {
+        using var owner = HistoryTestFixture.EnterUser();
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        var history = fixture.CreateProvider();
+        using var mode = new AgentModeProvider(new AgentModeProviderOptions { DefaultMode = "execute" });
+        await using var capabilities = AgwAgentTestHost.Capabilities(
+            new ToolContribution { ContextAttachmentSources = { new PlanModeAttachmentSource(mode) } }
+        );
+        var openAi = new OpenAIClient(
+            new ApiKeyCredential("local-test"),
+            new OpenAIClientOptions { Endpoint = new Uri("http://127.0.0.1:0/") }
+        );
+        var client = AgentRuntimeFactory.WithLocalResponsesHistory(
+            openAi.GetResponsesClient().AsIChatClient("gpt-6.2-sol")
+        );
+        var agent = HistoryTestFixture.Record(
+            client.AsAgwAgent(
+                CreateDefinition(history, "gpt-6.2-sol"),
+                capabilities,
+                NullLoggerFactory.Instance,
+                fixture.Services
+            ),
+            history
+        );
+        var token = TestContext.Current.CancellationToken;
+        var original = await agent.GetService<ChatClientAgent>()!.CreateSessionAsync(savedId, token);
+        fixture.SessionState.InitializeSessionState(original, HistoryTestFixture.ContextId, fixture.ProjectId);
+        await mode.SetModeAsync(original, "plan", token);
+        var snapshot = await agent.SerializeSessionAsync(original, cancellationToken: token);
+        var session = await agent.DeserializeSessionAsync(snapshot, cancellationToken: token);
+        Assert.Equal("plan", await mode.GetModeAsync(session, token));
+
+        // 在 SDK 构造请求时取消，验证此前的历史写入。
+        // Cancel during SDK request construction to check earlier history writes.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var rawOptions = new CreateResponseOptions { StoredOutputEnabled = true };
+        var options = new ChatClientAgentRunOptions(
+            new ChatOptions
+            {
+                RawRepresentationFactory = _ =>
+                {
+                    stop.Cancel();
+                    return rawOptions;
+                },
+            }
+        );
+        var input = new ChatMessage(ChatRole.User, "continue") { MessageId = Guid.CreateVersion7().ToString("D") };
+        await using (var turn = fixture.BeginTurn())
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            {
+                if (streaming)
+                {
+                    await foreach (var _ in agent.RunStreamingAsync([input], session, options, stop.Token)) { }
+                }
+                else
+                    await agent.RunAsync([input], session, options, stop.Token);
+            });
+            Assert.True(stop.IsCancellationRequested);
+            Assert.False(rawOptions.StoredOutputEnabled);
+            Assert.Equal(1, turn.Scope.StepIndex);
+        }
+        Assert.Equal(expectedId, session.GetService<ChatClientAgentSession>()!.ConversationId);
+        var messages = await fixture.ReadMessagesAsync();
+        Assert.Single(messages, message => message.MessageId == input.MessageId);
+        Assert.Single(
+            messages,
+            message => ContextAttachmentHistory.GetAttachmentType(message) == ContextAttachmentTypes.PlanMode
+        );
+    }
+
     [Fact]
     public async Task Responses_FirstLocalHistoryRequest_PromotesDefaultSystemInstructionsThroughMaf()
     {
@@ -25,7 +111,7 @@ public sealed class AgentProviderPromptPipelineTests
         var definition = CreateDefinition(history, "gpt-6.2-sol");
         var stableInstructions = AgentRuntimeFactoryUtil.BuildInstructions(definition.SystemPrompt);
         var client = OpenAiResponsesPromptCachingChatClient.Create(
-            model.Client,
+            AgentRuntimeFactory.WithLocalResponsesHistory(model.Client),
             new Uri("https://api.openai.com/v1"),
             definition.ModelId,
             stableInstructions
@@ -38,6 +124,9 @@ public sealed class AgentProviderPromptPipelineTests
             historyFixture.Services
         );
         var agent = HistoryTestFixture.Record(innerAgent, history);
+        var agentOptions = agent.GetService<ChatClientAgentOptions>()!;
+        Assert.True(agentOptions.ThrowOnChatHistoryProviderConflict);
+        Assert.False(agentOptions.ClearOnChatHistoryProviderConflict);
         var session = await historyFixture.CreateSessionAsync(agent);
 
         await using (historyFixture.BeginTurn())
@@ -53,6 +142,7 @@ public sealed class AgentProviderPromptPipelineTests
         }
 
         var payload = Assert.Single(model.Handler.Requests);
+        Assert.False(payload.GetProperty("store").GetBoolean());
         Assert.Equal("developer", payload.GetProperty("input")[0].GetProperty("role").GetString());
         Assert.Equal(
             stableInstructions,
@@ -207,13 +297,21 @@ public sealed class AgentProviderPromptPipelineTests
         await using var model = new OpenAiResponsesReasoningChatClientTests.ClientFixture(endpoint, definition.ModelId);
         model.Handler.CompleteAfterTools = true;
         var client = OpenAiResponsesPromptCachingChatClient.Create(
-            model.Client,
+            AgentRuntimeFactory.WithLocalResponsesHistory(model.Client),
             new Uri(endpoint),
             definition.ModelId,
             AgentRuntimeFactoryUtil.BuildInstructions(definition.SystemPrompt)
         );
         await RunAgentWithToolsAsync(historyFixture, history, definition, client);
 
+        Assert.All(
+            model.Handler.Requests,
+            request =>
+            {
+                Assert.False(request.GetProperty("store").GetBoolean());
+                Assert.False(request.TryGetProperty("previous_response_id", out _));
+            }
+        );
         return model.Handler.Requests.ToArray();
     }
 
@@ -234,13 +332,14 @@ public sealed class AgentProviderPromptPipelineTests
         var agent = HistoryTestFixture.Record(innerAgent, history);
         var session = await historyFixture.CreateSessionAsync(agent);
 
-        await using (historyFixture.BeginTurn())
+        await using (var turn = historyFixture.BeginTurn())
         {
             await agent.RunAsync(
                 [new(ChatRole.User, "question")],
                 session,
                 cancellationToken: TestContext.Current.CancellationToken
             );
+            Assert.Equal(2, turn.Scope.StepIndex);
         }
     }
 

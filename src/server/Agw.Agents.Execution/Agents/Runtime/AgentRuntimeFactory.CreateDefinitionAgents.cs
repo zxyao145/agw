@@ -24,6 +24,7 @@ using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using OpenAI;
+using OpenAI.Responses;
 
 namespace Agw.Agents.Execution.Agents.Runtime;
 
@@ -151,7 +152,8 @@ public partial class AgentRuntimeFactory
                     model,
                     provider,
                     authConfig!,
-                    AgentRuntimeFactoryUtil.BuildInstructions(agentDefinition.SystemPrompt)
+                    AgentRuntimeFactoryUtil.BuildInstructions(agentDefinition.SystemPrompt),
+                    useLocalHistory: true
                 ),
                 ProviderType.Anthropic => CreateAnthropicChatClient(model, provider, authConfig!),
                 ProviderType.OllamaNative => _ollamaChatClientFactory.CreateClient(model, provider),
@@ -264,7 +266,8 @@ public partial class AgentRuntimeFactory
                 model,
                 provider,
                 authConfig!,
-                stableInstructions
+                stableInstructions,
+                useLocalHistory: false
             ),
             ProviderType.Anthropic => CreateAnthropicChatClient(model, provider, authConfig!),
             ProviderType.OllamaNative => _ollamaChatClientFactory.CreateClient(model, provider),
@@ -359,7 +362,8 @@ public partial class AgentRuntimeFactory
         ModelProviderModelSnapshot model,
         ModelProviderProviderSnapshot provider,
         ProviderAuthConfigSnapshot authConfig,
-        string stableInstructions
+        string stableInstructions,
+        bool useLocalHistory
     )
     {
         var apiKey = ResolveApiKey(authConfig);
@@ -372,13 +376,31 @@ public partial class AgentRuntimeFactory
             options.Endpoint
         );
         return OpenAiResponsesPromptCachingChatClient.Create(
-            responsesChatClient,
+            useLocalHistory ? WithLocalResponsesHistory(responsesChatClient) : responsesChatClient,
             options.Endpoint,
             model.Name,
             stableInstructions
         );
-#pragma warning restore OPENAI001
     }
+
+    // Prompt Cache 处理原始选项后再设置 store，防止 SDK 将响应 ID 用作远程会话标识。
+    // Set store after prompt caching inspects the original options so the SDK keeps history local.
+    internal static IChatClient WithLocalResponsesHistory(IChatClient client) =>
+        client
+            .AsBuilder()
+            .ConfigureOptions(options =>
+            {
+                var factory = options.RawRepresentationFactory;
+                options.RawRepresentationFactory = inner =>
+                {
+                    var responseOptions =
+                        factory?.Invoke(inner) as CreateResponseOptions ?? new CreateResponseOptions();
+                    responseOptions.StoredOutputEnabled = false;
+                    return responseOptions;
+                };
+            })
+            .Build();
+#pragma warning restore OPENAI001
 
     private string ResolveApiKey(ProviderAuthConfigSnapshot authConfig)
     {
