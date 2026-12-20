@@ -10,6 +10,7 @@ import type { EditUi } from "./edit-ui";
 
 export type SlashItem = {
   readonly title: string;
+  readonly type: BlockType | "table" | "horizontalRule" | "image" | "rawBlock";
   run(editor: Editor, range: Range, ui: EditUi): void;
 };
 
@@ -21,6 +22,7 @@ const HTML_BLOCK_TEXT = `${HTML_BLOCK_OPEN}</div>`;
 function blockItem(title: string, type: BlockType): SlashItem {
   return {
     title,
+    type,
     run: (editor, range) => {
       editor.commands.deleteRange(range);
       turnInto(editor, type);
@@ -49,6 +51,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
   ...TURN_INTO_ITEMS.map((item) => blockItem(item.title, item.type)),
   {
     title: "Table",
+    type: "table",
     run: (editor, range) => {
       editor
         .chain()
@@ -59,18 +62,20 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
   },
   {
     title: "Divider",
+    type: "horizontalRule",
     run: (editor, range) => {
       editor.chain().deleteRange(range).setHorizontalRule().run();
     },
   },
   {
     title: "Image",
+    type: "image",
     run: (editor, range, ui) => {
       editor.commands.deleteRange(range);
       ui.requestImageInsert(editor.state.selection.from);
     },
   },
-  { title: "HTML block", run: insertHtmlBlock },
+  { title: "HTML block", type: "rawBlock", run: insertHtmlBlock },
 ];
 
 // 表格单元格只能含一个 paragraph，其中只能插入图片。A table cell holds exactly one paragraph, where only an image can

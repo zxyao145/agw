@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
+import { BlockIcon } from "./menu-parts";
 import type { SlashMenuStore } from "./slash-command";
 
 /**
@@ -26,6 +27,7 @@ export function SlashMenu({ store }: { store: SlashMenuStore }) {
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => state.choose(item)}
         >
+          <BlockIcon type={item.type} />
           {item.title}
         </div>
       ))}
