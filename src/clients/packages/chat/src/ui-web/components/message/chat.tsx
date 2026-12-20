@@ -74,7 +74,7 @@ import {
   getAgentSuggestionQueryParams,
   toCommandSource,
 } from "../../../lib/chat/agent-suggestions";
-import { getClaudeInitCommands, prepareClaudeHistory } from "../../../lib/chat/ai-message-handlers";
+import { getClaudeInitCommands } from "../../../lib/chat/ai-message-handlers";
 import { createUuidV7 } from "@agw/api";
 import { cn } from "@agw/components";
 import { useExecutionPlatform } from "../../execution-platform";
@@ -82,7 +82,11 @@ import { useAgentflowsQuery } from "../../use-agentflows-query";
 import type { AiMessage, ConversationHistoryTurn } from "@agw/api";
 import type { ChatTargetOption } from "@agw/api";
 import { conversationComposerStorage } from "../../../lib/chat/conversation-composer-storage";
-import { liveMessageScope, mergeRecoveredHistory } from "../../../lib/chat/recovered-history";
+import {
+  liveMessageScope,
+  mergeOlderHistory,
+  mergeRecoveredHistory,
+} from "../../../lib/chat/recovered-history";
 import { notifyImageDraftError, useConversationImageDraft } from "./use-conversation-image-draft";
 import { createChatContextPromptBuilder } from "../../../lib/chat/chat-context-prompt";
 import type { ChatImageAttachment } from "../../../lib/chat/image-attachments";
@@ -188,21 +192,6 @@ function truncateAtCheckpoint(
   if (boundaryIndex < 0) return messages;
 
   return [...messages.slice(0, boundaryIndex + 1), ...resumedMessages];
-}
-
-function prependUniqueMessages(
-  olderMessages: AiMessage[],
-  currentMessages: AiMessage[],
-): AiMessage[] {
-  const currentMessageIds = new Set(
-    currentMessages.map((message) => message.messageId).filter((messageId) => Boolean(messageId)),
-  );
-  return [
-    ...olderMessages.filter(
-      (message) => !message.messageId || !currentMessageIds.has(message.messageId),
-    ),
-    ...currentMessages,
-  ];
 }
 
 function mergeHistoryTurns(
@@ -2230,11 +2219,11 @@ export function Chat({
               scrollTop: scrollContainer.scrollTop,
             };
           }
-          const pageCommands = prepareClaudeHistory(page.items).commands;
+          const { messages: older, commands: pageCommands } = prepareChatHistory(page.items);
           setMessages((current) => {
-            const prepared = prepareChatHistory(prependUniqueMessages(page.items, current));
-            messagesRef.current = prepared.messages;
-            return prepared.messages;
+            const merged = mergeOlderHistory(older, current);
+            messagesRef.current = merged;
+            return merged;
           });
           setHistoryTurns((current) => mergeHistoryTurns(current, page.turns));
           if (pageCommands.length > 0) {
@@ -2337,11 +2326,11 @@ export function Chat({
         const olderMessages = pages.reverse().flat();
         if (olderMessages.length > 0) {
           setHistoryTurns((current) => mergeHistoryTurns(current, fetchedTurns));
-          const historyCommands = prepareClaudeHistory(olderMessages).commands;
+          const { messages: older, commands: historyCommands } = prepareChatHistory(olderMessages);
           setMessages((current) => {
-            const prepared = prepareChatHistory(prependUniqueMessages(olderMessages, current));
-            messagesRef.current = prepared.messages;
-            return prepared.messages;
+            const merged = mergeOlderHistory(older, current);
+            messagesRef.current = merged;
+            return merged;
           });
           if (historyCommands.length > 0) {
             setClaudeCommands((current) => (current.length === 0 ? historyCommands : current));
