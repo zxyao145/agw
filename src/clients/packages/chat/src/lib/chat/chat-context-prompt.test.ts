@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { LineComment } from "@agw/projects";
-import { buildChatContextPrompt, createChatContextPromptBuilder } from "./chat-context-prompt";
+import {
+  buildChatContextPrompt,
+  createChatContextPromptBuilder,
+  parseChatContextPrompt,
+} from "./chat-context-prompt";
 
 function comment(): LineComment {
   return {
@@ -37,6 +41,31 @@ test("context prompt omits empty context and blank text", () => {
     ),
     true,
   );
+});
+
+test("only the appended context is removed, keeping examples and file comments", () => {
+  const input = buildChatContextPrompt("Example", { projectId: "example" }) + "\n\n<chat_context>";
+  const context = { projectRelativePath: "a&b.md", selection: "one\ntwo" };
+  const prompt = buildChatContextPrompt(input, context, [comment()]);
+  assert.deepEqual(parseChatContextPrompt(prompt), {
+    text: buildChatContextPrompt(input, {}, [comment()]),
+    context,
+  });
+  const windowsPrompt = buildChatContextPrompt("", context).replaceAll("\n", "\r\n");
+  assert.deepEqual(parseChatContextPrompt(windowsPrompt), { text: "", context });
+});
+
+test("incomplete, malformed and non-trailing context stays in the message", () => {
+  for (const text of [
+    "<chat_context>\n{}",
+    "<chat_context>\ninvalid\n</chat_context>",
+    "<chat_context>\n[]\n</chat_context>",
+    "<chat_context>\n{}\n</chat_context>",
+    '<chat_context>\n{"a":1}\n</chat_context>',
+    buildChatContextPrompt("Example", { branch: "main" }) + "\nmore text",
+  ]) {
+    assert.equal(parseChatContextPrompt(text), null);
+  }
 });
 
 test("queued prompt builder retains its context and comments snapshot", () => {

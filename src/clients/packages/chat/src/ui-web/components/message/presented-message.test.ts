@@ -5,10 +5,14 @@ import { setupDomEnvironment } from "@agw/test-harness";
 import type { AiMessage } from "@agw/api";
 import {
   buildConversationRenderModel,
+  createUserTextMessage,
+  getMessageCopyText,
+  presentMessage,
   type PresentedContent,
   type PresentedMessage,
 } from "@agw/chat-core";
 import { mergeStreamingMessage } from "@agw/execution-core";
+import { buildChatContextPrompt } from "../../../lib/chat/chat-context-prompt";
 
 const { React, fireEvent, observers, render, screen } = await setupDomEnvironment();
 const { PresentedMessageComponent } = await import("./presented-message.tsx");
@@ -88,6 +92,68 @@ test("plain content renders as literal text", () => {
 
   assert.equal(screen.queryByRole("heading"), null);
   assert.ok(screen.getByText("# not a heading"));
+});
+
+test("a user prompt keeps its Markdown and collapses file context without changing copy text", () => {
+  const path = "post/IoT/物模型——Thing Model（融合稿）.md";
+  const projectId = "01a02fa0-9be2-7428-be13-e3e90a170067";
+  const prompt = buildChatContextPrompt("Review **this**", {
+    projectId,
+    projectRelativePath: path,
+  });
+  const message = presentMessage(createUserTextMessage(prompt))!;
+  const view = renderMessage(message);
+
+  const toggle = screen.getByRole("button", { name: "Context 物模型——Thing Model（融合稿）.md" });
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.getByText("this").tagName, "STRONG");
+  assert.doesNotMatch(view.container.textContent!, /chat_context|projectRelativePath|01a02fa0/);
+
+  fireEvent.click(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(
+    Array.from(view.container.querySelectorAll("dt"), (el) => el.textContent),
+    ["File", "Project ID"],
+  );
+  assert.ok(screen.getByText(path));
+  assert.ok(screen.getByText(projectId));
+  assert.ok(screen.getByRole("button", { name: "Copy file path" }));
+  fireEvent.click(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByText(projectId), null);
+  assert.equal(getMessageCopyText(message.contents), prompt);
+  assert.equal(message.source.contents[0].content, prompt);
+});
+
+test("context without a file shows the directory and preserves extension fields", () => {
+  const prompt = buildChatContextPrompt("", {
+    directoryName: "notes",
+    directoryId: "directory-1",
+    branch: "docs/review",
+  });
+  renderMessage(presentMessage(createUserTextMessage(prompt))!);
+  fireEvent.click(screen.getByRole("button", { name: "Context notes" }));
+  assert.ok(screen.getByText("Directory Name"));
+  assert.ok(screen.getByText("Directory ID"));
+  assert.ok(screen.getByText("directory-1"));
+  assert.ok(screen.getByText("branch"));
+  assert.ok(screen.getByText("docs/review"));
+  assert.equal(screen.queryByRole("button", { name: "Copy file path" }), null);
+});
+
+test("assistant text and fenced examples keep literal context blocks", () => {
+  const block = buildChatContextPrompt("", { projectId: "example-id" });
+  const assistant = renderMessage(
+    presented([{ type: "markdown", markdown: block, sourceType: "TextContent" }]),
+  );
+  assert.match(assistant.container.textContent!, /example-id/);
+  assert.equal(screen.queryByRole("button", { name: /Context/ }), null);
+  assistant.unmount();
+
+  const prompt = ["```xml", block, "```"].join("\n");
+  const user = renderMessage(presentMessage(createUserTextMessage(prompt))!);
+  assert.match(user.container.querySelector("code")!.textContent!, /<chat_context>/);
+  assert.equal(screen.queryByRole("button", { name: /Context/ }), null);
 });
 
 test("structured result content keeps its JSON formatting", () => {
