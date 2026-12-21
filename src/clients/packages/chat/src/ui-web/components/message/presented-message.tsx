@@ -11,6 +11,8 @@ import {
 import { isResultMessage, isSteerUserMessage } from "@agw/execution-core";
 import { Navigation } from "lucide-react";
 
+import { parseChatContextPrompt } from "../../../lib/chat/chat-context-prompt";
+import { MessageContext } from "./message-context";
 import { MessageCitations, ToolState, isToolStateMessage } from "./tool-state";
 import DataContent from "./renders/data-content";
 import PlanCard from "./renders/plan-card";
@@ -135,6 +137,11 @@ function PresentedMessageView({
 
   const isResult = isResultMessage(message.source);
   const isUser = message.alignment === "right";
+  const text = isUser ? message.contents.findLast((content) => content.type === "markdown") : null;
+  const prompt =
+    text?.sourceType === MessageContentType.TextContent
+      ? parseChatContextPrompt(text.markdown)
+      : null;
   const isToolUse = message.source.contents.some(
     (content) => content.type === MessageContentType.FunctionCallContent,
   );
@@ -166,10 +173,19 @@ function PresentedMessageView({
       ))}
       <div className={cn("agw-msg-body", isUser ? "items-end" : "")}>
         {message.contents.map((content, index) => (
-          <PresentedContentView key={`${content.type}:${index}`} content={content} />
+          <PresentedContentView
+            key={`${content.type}:${index}`}
+            content={content === text && prompt ? { ...text, markdown: prompt.text } : content}
+          />
         ))}
       </div>
       <MessageCitations message={message.source} />
+      {prompt && (
+        <MessageContext
+          context={prompt.context}
+          showDivider={!!prompt.text || message.contents.length > 1}
+        />
+      )}
     </>
   );
 
@@ -180,6 +196,7 @@ function PresentedMessageView({
           className={cn(
             "agw-message min-w-0 max-w-full",
             isUser ? "agw-msg-user" : "agw-msg-response msg-pos-left w-full",
+            prompt && "min-w-[min(15rem,90%)]",
             isResult ? "agw-msg-result" : "",
             message.width === "full" ? "w-full" : "",
           )}
