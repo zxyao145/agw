@@ -2,7 +2,7 @@ import { buildFileCommentPrompt } from "./file-comment-prompt";
 import type { LineComment } from "@agw/projects";
 
 const CHAT_CONTEXT_SUFFIX =
-  /^<chat_context>(.*?)<\/chat_context>(?:\r?\n\r?\n(<file_comments>.*<\/file_comments>))?\s*$/su;
+  /^<chat_context>([\s\S]*?)<\/chat_context>(?:\r?\n\r?\n(<file_comments>[\s\S]*<\/file_comments>))?\s*$/u;
 
 /** 仅提取追加在正文和可选文件批注之间的上下文。Extract only the context appended before optional file comments. */
 export function parseChatContextPrompt(input: string) {
