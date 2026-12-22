@@ -231,7 +231,7 @@ type TabItemProps = {
   focus: ReturnType<typeof useTabFocus>;
 };
 
-function WorkspaceTabLabel({ bar, view, index, drag, focus }: TabItemProps) {
+function WorkspaceTabLabel({ bar, view, index, focus }: TabItemProps) {
   const { tab, title, description, unsaved, icon, status } = view;
   const active = bar.activeTabId === tab.id;
   return (
@@ -252,16 +252,7 @@ function WorkspaceTabLabel({ bar, view, index, drag, focus }: TabItemProps) {
       onDoubleClick={() => bar.onPin(tab.id)}
       onKeyDown={(event) => focus.keys(event, index)}
     >
-      <span
-        className="agw-workspace-tab-icon agw-tab-drag-handle"
-        aria-hidden="true"
-        title="Drag to reorder"
-        draggable
-        onDragStart={(event) => {
-          drag.start(event, tab.id, index);
-          if (tab.preview) bar.onPin(tab.id);
-        }}
-      >
+      <span className="agw-workspace-tab-icon shrink-0" aria-hidden="true">
         <WorkspaceIconView icon={icon} className="shrink-0" />
       </span>
       <span className="agw-workspace-tab-title truncate">{title}</span>
@@ -339,6 +330,11 @@ function WorkspaceTabItem(props: TabItemProps) {
           data-tab-reorder-index={index}
           data-tab-kind={tab.kind}
           title={tooltip}
+          draggable
+          onDragStart={(event) => {
+            drag.start(event, tab.id, index);
+            if (tab.preview) bar.onPin(tab.id);
+          }}
           onAuxClick={(event) => {
             if (event.button !== 1) return;
             event.preventDefault();

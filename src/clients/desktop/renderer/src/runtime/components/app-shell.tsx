@@ -386,6 +386,12 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                         "insert-after",
                     )}
                     data-tab-reorder-index={movable ? reorderIndex : undefined}
+                    draggable={movable}
+                    onDragStart={
+                      movable
+                        ? (event) => projectTabDrag.start(event, projectId, reorderIndex)
+                        : undefined
+                    }
                   >
                     <Link
                       className="agw-project-tab-link select-none"
@@ -395,18 +401,7 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                       })}
                       draggable={false}
                     >
-                      <span
-                        className={movable ? "agw-tab-drag-handle" : "contents"}
-                        title={movable ? "Drag to reorder" : undefined}
-                        draggable={movable}
-                        onDragStart={
-                          movable
-                            ? (event) => projectTabDrag.start(event, projectId, reorderIndex)
-                            : undefined
-                        }
-                      >
-                        <ProjectIcon icon={project?.icon} builtIn={!movable} status={status} />
-                      </span>
+                      <ProjectIcon icon={project?.icon} builtIn={!movable} status={status} />
                       <span className="agw-project-tab-title">{name}</span>
                     </Link>
                     {movable ? (

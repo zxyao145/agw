@@ -226,12 +226,12 @@ test("tab text cannot be selected and Copy Title omits the distinguishing path",
   assert.equal(await navigator.clipboard.readText(), "index.ts");
 });
 
-test("only the icon starts a tab drag", () => {
+test("the whole workspace tab is the drag source for its icon, title and padding", () => {
   const { a } = renderBar();
-  const dragHandle = a.querySelector<HTMLElement>(".agw-workspace-tab-icon");
-  assert.ok(dragHandle);
-  assert.equal(a.draggable, false);
-  assert.equal(dragHandle.draggable, true);
+  const item = a.closest<HTMLElement>(".agw-workspace-tab");
+  assert.ok(item?.draggable);
+  assert.equal(a.querySelector(".agw-workspace-tab-icon")?.closest('[draggable="true"]'), item);
+  assert.equal(a.querySelector(".agw-workspace-tab-title")?.closest('[draggable="true"]'), item);
 });
 
 test("image tab icons use the tab drag handle instead of native image dragging", () => {
@@ -276,7 +276,7 @@ test("image tab icons use the tab drag handle instead of native image dragging",
 
   const tab = environment.screen.getByRole("tab", { name: "Image view" });
   assert.equal(tab.querySelector("img")?.draggable, false);
-  assert.equal(tab.querySelector<HTMLElement>(".agw-workspace-tab-icon")?.draggable, true);
+  assert.ok(tab.closest<HTMLElement>(".agw-workspace-tab")?.draggable);
 });
 
 test("the tab bar describes the selected tab, preview, dirty state and close button", () => {
@@ -438,13 +438,13 @@ test("arrow keys, Home and End focus tabs; Enter activates and Delete closes", (
   assert.deepEqual(closed, [["c"]]);
 });
 
-test("dragging the preview pins it and dropping before another tab moves it", () => {
+test("dragging the preview title pins it and dropping before another tab moves it", () => {
   const { a, b, pinned, moved } = renderBar();
   const data = new Map<string, string>();
   const dataTransfer = { setData: data.set.bind(data), getData: data.get.bind(data) };
-  const dragHandle = b.querySelector(".agw-workspace-tab-icon");
-  assert.ok(dragHandle);
-  environment.fireEvent.dragStart(dragHandle, { dataTransfer });
+  const title = b.querySelector(".agw-workspace-tab-title");
+  assert.ok(title);
+  environment.fireEvent.dragStart(title, { dataTransfer });
   environment.fireEvent.dragOver(a, { dataTransfer, clientX: 0 });
   environment.fireEvent.drop(a, { dataTransfer, clientX: 0 });
   assert.deepEqual(pinned, ["b"]);
@@ -476,9 +476,9 @@ test("dropping into the empty space after the tabs moves the tab to the end", ()
   const blank = list.lastElementChild!;
   const data = new Map<string, string>();
   const dataTransfer = { setData: data.set.bind(data) };
-  const dragHandle = a.querySelector(".agw-workspace-tab-icon");
-  assert.ok(dragHandle);
-  environment.fireEvent.dragStart(dragHandle, { dataTransfer });
+  const item = a.closest(".agw-workspace-tab");
+  assert.ok(item);
+  environment.fireEvent.dragStart(item, { dataTransfer });
   environment.fireEvent.dragOver(blank, { dataTransfer });
   assert.ok(c.closest(".insert-after"));
   environment.fireEvent.drop(blank, { dataTransfer });
