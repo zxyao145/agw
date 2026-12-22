@@ -30,6 +30,23 @@ test("project icons use the built-in and ordinary defaults and show activity onl
   assert.ok(result.container.querySelector(".agw-status-dot.is-running"));
 });
 
+test("Copy Name copies the full project name without opening the icon picker", async () => {
+  const { createElement } = environment.React;
+  const { render, screen, fireEvent } = environment;
+  const name = "Agw Desktop 项目标签与工作区设计";
+  render(
+    createElement(view.ProjectIconMenu, {
+      name,
+      onChange: async () => assert.fail("Copy Name must not change the icon"),
+      children: createElement("a", { href: "/desktop/chat" }, name),
+    }),
+  );
+  fireEvent.contextMenu(screen.getByRole("link", { name }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy Name" }));
+  assert.equal(await navigator.clipboard.readText(), name);
+  assert.equal(screen.queryByRole("dialog"), null);
+});
+
 test("Change Icon searches Lucide names, saves the selection and restores the default", async () => {
   const { createElement } = environment.React;
   const { render, screen, fireEvent, waitFor } = environment;

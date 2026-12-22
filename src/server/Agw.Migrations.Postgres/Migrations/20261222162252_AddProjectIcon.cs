@@ -15,15 +15,14 @@ namespace Agw.Migrations.Postgres.Migrations
                 table: "project",
                 type: "character varying(64)",
                 maxLength: 64,
-                nullable: true);
+                nullable: true
+            );
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropColumn(
-                name: "icon",
-                table: "project");
+            migrationBuilder.DropColumn(name: "icon", table: "project");
         }
     }
 }

@@ -13,6 +13,7 @@ import {
   Cloud,
   Info,
   LoaderCircle,
+  MessagesSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -57,6 +58,9 @@ import { useHorizontalTabDrag } from "./use-horizontal-tab-drag";
 import { useHorizontalTabWheel } from "./use-horizontal-tab-wheel";
 
 const noSubscription = () => () => undefined;
+
+const titlebarMenuClass =
+  "agw-titlebar-control h-7 cursor-pointer text-13 font-normal text-muted-foreground has-[>svg]:px-2 hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground";
 
 type SettingsNavItem = { href: string; label: string; icon: LucideIcon };
 
@@ -384,18 +388,12 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                     data-tab-reorder-index={movable ? reorderIndex : undefined}
                   >
                     <Link
-                      {...pointerHandlers}
-                      className="agw-project-tab-link"
+                      className="agw-project-tab-link select-none"
                       href={buildChatHref("/desktop/chat", {
                         projectId,
                         conversationId: null,
                       })}
                       draggable={false}
-                      onClick={(event) => {
-                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-                          return;
-                        preventSelectionClick(event);
-                      }}
                     >
                       <span
                         className={movable ? "agw-tab-drag-handle" : "contents"}
@@ -409,9 +407,7 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                       >
                         <ProjectIcon icon={project?.icon} builtIn={!movable} status={status} />
                       </span>
-                      <span className="agw-project-tab-title select-text" data-selectable-text>
-                        {name}
-                      </span>
+                      <span className="agw-project-tab-title">{name}</span>
                     </Link>
                     {movable ? (
                       <Button
@@ -442,17 +438,25 @@ function ChatShell({ children }: { children: React.ReactNode }) {
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" className="agw-task-button agw-titlebar-control">
-              <LoaderCircle
-                className={cn(
-                  hasBackgroundConversations && "animate-spin text-(--agw-status-running)",
-                )}
-              />
-              <span>Conversations</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={cn("agw-task-button", titlebarMenuClass)}
+              title="Background conversations"
+            >
               {activity.activeCount > 0 ? (
-                <span className="agw-task-count tabular-nums">{activity.activeCount}</span>
+                <LoaderCircle className="animate-spin text-(--agw-status-running)" />
+              ) : (
+                <MessagesSquare />
+              )}
+              <span className="agw-task-label">Conversations</span>
+              {activity.activeCount > 0 ? (
+                <span className="agw-task-count text-xs font-medium tabular-nums">
+                  {activity.activeCount}
+                </span>
               ) : null}
-            </button>
+            </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="agw-task-menu w-64">
             <DropdownMenuLabel>Background conversations</DropdownMenuLabel>
@@ -484,10 +488,12 @@ function ChatShell({ children }: { children: React.ReactNode }) {
 
         <Popover open={serverPickerOpen} onOpenChange={setServerPickerOpen}>
           <PopoverTrigger asChild>
-            <button
+            <Button
               {...pointerHandlers}
               type="button"
-              className="agw-server-pill agw-titlebar-control"
+              variant="ghost"
+              size="sm"
+              className={cn("agw-server-pill", titlebarMenuClass)}
               aria-label="Switch server"
               onClick={preventSelectionClick}
             >
@@ -495,8 +501,8 @@ function ChatShell({ children }: { children: React.ReactNode }) {
               <span className="max-w-32 truncate select-text" data-selectable-text>
                 {desktop.activeProfile?.name ?? "Localhost"}
               </span>
-              <ChevronDown className="size-3 text-muted-foreground" />
-            </button>
+              <ChevronDown className="size-3" />
+            </Button>
           </PopoverTrigger>
           <PopoverContent
             align="end"

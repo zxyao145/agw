@@ -15,15 +15,14 @@ namespace Agw.Migrations.Sqlite.Migrations
                 table: "project",
                 type: "TEXT",
                 maxLength: 64,
-                nullable: true);
+                nullable: true
+            );
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropColumn(
-                name: "icon",
-                table: "project");
+            migrationBuilder.DropColumn(name: "icon", table: "project");
         }
     }
 }

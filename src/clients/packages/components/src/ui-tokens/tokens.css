@@ -415,7 +415,9 @@ div[role="option"]:hover {
     -webkit-app-region: no-drag;
   }
 
-  .agw-project-tab:not(.is-active) + .agw-project-tab:not(.is-active) .agw-project-tab-link::before {
+  .agw-project-tab:not(.is-active)
+    + .agw-project-tab:not(.is-active)
+    .agw-project-tab-link::before {
     @apply absolute -left-px h-3 w-px bg-foreground/15 content-[''];
   }
 
@@ -491,13 +493,12 @@ div[role="option"]:hover {
     @apply size-4;
   }
 
-  .agw-server-pill,
-  .agw-task-button {
-    @apply flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg border bg-background px-2.5 text-sm font-medium transition-colors hover:bg-muted;
+  .agw-server-pill {
+    @apply relative;
   }
 
-  .agw-task-button svg {
-    @apply size-3.5 text-muted-foreground;
+  .agw-server-pill::before {
+    @apply pointer-events-none absolute -left-1 h-3.5 w-px bg-border content-[''];
   }
 
   .agw-server-state {
@@ -509,7 +510,7 @@ div[role="option"]:hover {
   }
 
   .agw-chat-workspace {
-    @apply min-h-0 flex-1 overflow-hidden bg-card pb-2;
+    @apply min-h-0 flex-1 overflow-hidden bg-card;
   }
 
   /* Desktop 侧栏：侧栏变量连接到容器内共享组件使用的界面变量；挂在 body 下的弹出层不受影响。
@@ -703,8 +704,8 @@ div[role="option"]:hover {
 }
 
 @media (max-width: 1080px) {
-  .agw-task-button span {
-    display: none;
+  .agw-task-label {
+    @apply sr-only;
   }
 
   .agw-settings-nav {

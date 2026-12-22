@@ -17,6 +17,7 @@ import {
   Input,
 } from "@agw/components";
 import { icons, type LucideIcon } from "lucide-react";
+import { toast } from "sonner";
 import { StatusDot } from "./execution-status-dot";
 
 const projectIcons = new Map<string, LucideIcon>([
@@ -145,6 +146,18 @@ export function ProjectIconMenu({ name, icon, children, onChange }: ProjectIconM
       <ContextMenu>
         <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
         <ContextMenuContent>
+          <ContextMenuItem
+            onSelect={async () => {
+              try {
+                await navigator.clipboard.writeText(name);
+              } catch {
+                toast.error("Unable to copy project name");
+              }
+            }}
+          >
+            <icons.Copy />
+            Copy Name
+          </ContextMenuItem>
           <ContextMenuItem
             onSelect={() => {
               setSearch("");
