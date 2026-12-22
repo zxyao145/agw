@@ -12,6 +12,7 @@ import {
   TooltipTrigger,
   cn,
   formatLocalDateTimeExact,
+  formatLocalTimeExact,
   useTextSelectionGesture,
 } from "@agw/components";
 import {
@@ -111,6 +112,7 @@ export function DesktopConversationRow({
           <Button
             id={rowId}
             data-conversation-row
+            data-time={formatLocalTimeExact(time).slice(0, 5)}
             type="button"
             variant="ghost"
             className="agw-conversation-button flex h-8 w-full cursor-pointer scroll-mt-7 select-none justify-start gap-1.5 px-3 text-left font-normal hover:bg-transparent focus-visible:ring-inset dark:hover:bg-transparent"

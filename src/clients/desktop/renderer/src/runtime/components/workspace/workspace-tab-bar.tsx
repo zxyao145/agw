@@ -255,7 +255,9 @@ function WorkspaceTabLabel({ bar, view, index, focus }: TabItemProps) {
       <span className="agw-workspace-tab-icon shrink-0" aria-hidden="true">
         <WorkspaceIconView icon={icon} className="shrink-0" />
       </span>
-      <span className="agw-workspace-tab-title truncate">{title}</span>
+      <span className="agw-workspace-tab-title" data-title={title}>
+        {title}
+      </span>
       {description ? (
         <span className="truncate text-xs text-muted-foreground">{description}</span>
       ) : null}

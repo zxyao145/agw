@@ -433,16 +433,31 @@ div[role="option"]:hover {
     @apply flex h-full min-w-0 flex-1 items-center gap-1.5 px-2.5 text-sm;
   }
 
-  .agw-project-tab.is-active .agw-project-tab-title {
-    @apply font-semibold;
-  }
-
   .agw-project-tab:has(.agw-project-tab-close) .agw-project-tab-link {
     @apply pr-1;
   }
 
-  .agw-project-tab-title {
-    @apply truncate;
+  .agw-project-tab-title,
+  .agw-workspace-tab-title {
+    @apply truncate text-start font-normal;
+  }
+
+  .agw-project-tab.is-active .agw-project-tab-title,
+  .agw-workspace-tab.is-active .agw-workspace-tab-title {
+    @apply font-semibold;
+  }
+
+  /* 用另一种字重测量标题，始终保留两者中更宽的尺寸。
+     Measure the other weight so each tab always reserves the wider of the two. */
+  .agw-project-tab-title::after,
+  .agw-workspace-tab-title::after {
+    @apply invisible block h-0 overflow-hidden font-semibold;
+    content: attr(data-title);
+  }
+
+  .agw-project-tab.is-active .agw-project-tab-title::after,
+  .agw-workspace-tab.is-active .agw-workspace-tab-title::after {
+    @apply font-normal;
   }
 
   .agw-project-tab-close {
@@ -566,7 +581,7 @@ div[role="option"]:hover {
   }
 
   .agw-workspace-tabs {
-    @apply flex min-w-0 shrink-0 items-stretch overflow-x-auto overflow-y-hidden overscroll-x-contain bg-background px-0 pt-1.5;
+    @apply flex min-w-0 shrink-0 items-stretch overflow-x-auto overflow-y-hidden overscroll-x-contain bg-background px-0 pt-0.5;
     scrollbar-width: none;
   }
 
@@ -580,10 +595,6 @@ div[role="option"]:hover {
 
   .agw-workspace-tab.is-active {
     @apply bg-muted text-foreground;
-  }
-
-  .agw-workspace-tab.is-active .agw-workspace-tab-title {
-    @apply font-semibold;
   }
 
   .agw-workspace-tab-label {

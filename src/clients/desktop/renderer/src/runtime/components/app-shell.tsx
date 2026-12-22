@@ -402,7 +402,9 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                       draggable={false}
                     >
                       <ProjectIcon icon={project?.icon} builtIn={!movable} status={status} />
-                      <span className="agw-project-tab-title">{name}</span>
+                      <span className="agw-project-tab-title" data-title={name}>
+                        {name}
+                      </span>
                     </Link>
                     {movable ? (
                       <Button
