@@ -9,6 +9,10 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -30,7 +34,7 @@ import {
   type ConversationRangeSelection,
   type ConversationSummary,
 } from "@agw/projects";
-import { Broom, ChevronRight, Plus, RotateCw } from "lucide-react";
+import { Broom, ChevronRight, Plus, RotateCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { groupConversationsByDate, nextLocalMidnight } from "./conversation-date-groups";
 import { retainVisibleSelection, selectConversationRange } from "./conversation-range-selection";
@@ -152,6 +156,10 @@ function ScopedConversationSidebar({
   const newConversationRef = React.useRef<HTMLButtonElement>(null);
   const cancelDeleteRef = React.useRef<HTMLButtonElement>(null);
   const deleteTrigger = React.useRef<HTMLElement | null>(null);
+  // 每组共用一个菜单，在右键或长按事件冒泡到组之前记下目标。
+  // Each group shares a menu. Capture the row before right-click or long press reaches the group.
+  const menuTarget = React.useRef<string | null>(null);
+  const [menuId, setMenuId] = React.useState<string | null>(null);
   const autoLoadPause = React.useRef<"history-reveal" | "collapsed" | null>(null);
   const previousScrollTop = React.useRef(0);
   const reveal = React.useRef<{
@@ -479,6 +487,10 @@ function ScopedConversationSidebar({
         ) : null}
         {groups.map(({ dateKey, label, items }) => {
           const contentId = `${listId}-date-${dateKey}`;
+          const menuItem = menuId
+            ? items.find(({ conversation }) => conversation.conversationId === menuId)?.conversation
+            : null;
+          const menuUsesSelection = menuId !== null && selectedIds.has(menuId);
           return (
             <Collapsible
               key={dateKey}
@@ -510,53 +522,89 @@ function ScopedConversationSidebar({
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent id={contentId} className="agw-conversation-items mt-1">
-                {items.map((item) => {
-                  const { conversationId, title } = item.conversation;
-                  const rowId = `${listId}-${conversationId}`;
-                  const isSelected = selectedIds.has(conversationId);
-                  return (
-                    <DesktopConversationRow
-                      key={conversationId}
-                      item={item}
-                      rowId={rowId}
-                      active={conversationId === currentConversationId}
-                      selected={isSelected}
-                      status={workspace.conversationStatuses.get(conversationId)}
-                      actions={itemActions}
-                      isDeleting={isDeleting}
-                      deleteCount={isSelected ? selectedIds.size : 1}
-                      onSelectRange={() =>
-                        setSelection((current) =>
-                          selectConversationRange(visibleIds, current.anchorId, conversationId),
-                        )
-                      }
-                      onSelect={(pinned) => {
-                        setSelection({ anchorId: conversationId, selectedIds: new Set() });
-                        onConversationSelect(item.conversation, { pinned });
-                      }}
-                      onRename={() => setRename({ id: conversationId, title, runtime })}
-                      onDelete={(useSelection) => {
-                        const targets = useSelection
-                          ? displayed.filter((row) => selectedIds.has(row.conversationId))
-                          : [item.conversation];
-                        openDelete(
-                          targets.map((row) => ({
-                            conversationId: row.conversationId,
-                            title: row.title,
-                          })),
-                          document.getElementById(rowId),
+                <ContextMenu
+                  onOpenChange={(open) => {
+                    const id = menuTarget.current;
+                    menuTarget.current = null;
+                    if (!open || !id) return;
+                    setMenuId(id);
+                    if (!selectedIds.has(id) && selectedIds.size > 0)
+                      setSelection((current) => ({ ...current, selectedIds: new Set() }));
+                  }}
+                >
+                  <ContextMenuTrigger asChild>
+                    <div>
+                      {items.map((item) => {
+                        const { conversationId, title } = item.conversation;
+                        const rowId = `${listId}-${conversationId}`;
+                        const isSelected = selectedIds.has(conversationId);
+                        return (
+                          <DesktopConversationRow
+                            key={conversationId}
+                            item={item}
+                            rowId={rowId}
+                            active={conversationId === currentConversationId}
+                            selected={isSelected}
+                            status={workspace.conversationStatuses.get(conversationId)}
+                            actions={itemActions}
+                            isDeleting={isDeleting}
+                            onSelectRange={() =>
+                              setSelection((current) =>
+                                selectConversationRange(
+                                  visibleIds,
+                                  current.anchorId,
+                                  conversationId,
+                                ),
+                              )
+                            }
+                            onSelect={(pinned) => {
+                              setSelection({ anchorId: conversationId, selectedIds: new Set() });
+                              onConversationSelect(item.conversation, { pinned });
+                            }}
+                            onRename={() => setRename({ id: conversationId, title, runtime })}
+                            onDelete={() =>
+                              openDelete(
+                                [{ conversationId, title }],
+                                document.getElementById(rowId),
+                              )
+                            }
+                            onContextTarget={() => {
+                              menuTarget.current = conversationId;
+                            }}
+                          />
                         );
+                      })}
+                    </div>
+                  </ContextMenuTrigger>
+                  {menuItem && (
+                    <ContextMenuContent
+                      onCloseAutoFocus={(event) => {
+                        event.preventDefault();
+                        if (!deleteTrigger.current)
+                          focusRow(document.getElementById(`${listId}-${menuId}`));
+                        setMenuId((current) => (current === menuId ? null : current));
                       }}
-                      onContextOpen={() => {
-                        if (!isSelected && selectedIds.size > 0)
-                          setSelection((current) => ({ ...current, selectedIds: new Set() }));
-                      }}
-                      onContextClose={() => {
-                        if (!deleteTrigger.current) focusRow(document.getElementById(rowId));
-                      }}
-                    />
-                  );
-                })}
+                    >
+                      <ContextMenuItem
+                        variant="destructive"
+                        className="cursor-pointer"
+                        disabled={isDeleting}
+                        onSelect={() => {
+                          const targets = menuUsesSelection
+                            ? displayed.filter((row) => selectedIds.has(row.conversationId))
+                            : [menuItem];
+                          openDelete(
+                            targets.map(({ conversationId, title }) => ({ conversationId, title })),
+                            document.getElementById(`${listId}-${menuId}`),
+                          );
+                        }}
+                      >
+                        <Trash2 />
+                        {deleteConversationLabel(menuUsesSelection ? selectedIds.size : 1)}
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  )}
+                </ContextMenu>
               </CollapsibleContent>
             </Collapsible>
           );

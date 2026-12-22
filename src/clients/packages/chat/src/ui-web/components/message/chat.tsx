@@ -110,6 +110,7 @@ export type ConversationChangeOptions = {
 };
 
 export interface ChatProps {
+  visible?: boolean;
   target:
     | (Pick<ChatTargetOption, "id" | "type"> &
         Partial<Pick<ChatTargetOption, "label">> & { agentflowRevision?: number })
@@ -203,11 +204,42 @@ function mergeHistoryTurns(
   return [...turns.values()];
 }
 
+// 消息持续合并，只有可见页面订阅最新快照。
+// Messages keep merging while only the visible pane subscribes to snapshots.
+function createChatMessages(initial: AiMessage[]) {
+  let current = initial;
+  let notify: (() => void) | undefined;
+  return {
+    snapshot: () => current,
+    replace(messages: AiMessage[]) {
+      current = messages;
+      notify?.();
+    },
+    subscribe(listener: () => void) {
+      notify = listener;
+      return () => {
+        notify = undefined;
+      };
+    },
+  };
+}
+
+const hiddenMessages = () => null;
+const noSubscription = () => () => {};
+
+// Activity 暂停测量和历史加载，隐藏期间沿用上次显示的消息树。
+// Activity pauses measurement and history loading. Retain the last visible tree while hidden.
+const MessageList = React.memo(
+  ({ children }: { visible: boolean; children: React.ReactNode }) => children,
+  (_, next) => !next.visible,
+);
+
 /**
  * Shared chat container that owns session state, execution, message rendering, and input.
  * 共享聊天容器，拥有会话状态、执行、消息渲染和输入。
  * */
 export function Chat({
+  visible = true,
   target,
   agentResultFormats,
   projectId,
@@ -253,8 +285,17 @@ export function Chat({
   const [isExecuting, setIsExecuting] = React.useState(false);
   const [isTransitioning, setIsTransitioning] = React.useState(false);
   const [reconnectState, setReconnectState] = React.useState<ExecutionReconnectState | null>(null);
-  const [messages, setMessages] = React.useState<AiMessage[]>(initialHistory.messages);
-  const messagesRef = React.useRef<AiMessage[]>(initialHistory.messages);
+  const [liveMessages] = React.useState(() => createChatMessages(initialHistory.messages));
+  const snapshot = visible ? liveMessages.snapshot : hiddenMessages;
+  const messages = React.useSyncExternalStore<AiMessage[] | null>(
+    visible ? liveMessages.subscribe : noSubscription,
+    snapshot,
+    snapshot,
+  );
+  const visibleRef = React.useRef(visible);
+  React.useLayoutEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
   const [secretQuestionsByCallId, setSecretQuestionsByCallId] = React.useState<
     Record<string, string[]>
   >({});
@@ -454,11 +495,7 @@ export function Chat({
           return;
         }
 
-        setMessages((current) => {
-          const nextMessages = mergeStreamingMessages(current, incomingMessages);
-          messagesRef.current = nextMessages;
-          return nextMessages;
-        });
+        liveMessages.replace(mergeStreamingMessages(liveMessages.snapshot(), incomingMessages));
       },
     );
   }
@@ -800,7 +837,10 @@ export function Chat({
   );
   const buildRenderModel = React.useMemo(createConversationRenderModelBuilder, []);
   const { items: renderItems, unloadedWorkSummaryKeys } = React.useMemo(
-    () => buildRenderModel(messages, renderOptions),
+    () =>
+      messages
+        ? buildRenderModel(messages, renderOptions)
+        : { items: [], unloadedWorkSummaryKeys: [] },
     [buildRenderModel, messages, renderOptions],
   );
   // 已载入且没有任何消息的对话只显示输入框：对话列只包住输入框，并在聊天区域中垂直居中。
@@ -907,11 +947,9 @@ export function Chat({
       streamingMessageBatcherRef.current?.flush(executionGenerationRef.current);
       const complete = recoveringTurns.current ?? new Set<string>();
       recoveringTurns.current = null;
-      setMessages((live) => {
-        const merged = mergeRecoveredHistory(preparedHistory.messages, live, complete);
-        messagesRef.current = merged;
-        return merged;
-      });
+      liveMessages.replace(
+        mergeRecoveredHistory(preparedHistory.messages, liveMessages.snapshot(), complete),
+      );
       setHistoryTurns(sessionSeed.historyTurns);
       setHasOlderMessages(sessionSeed.hasOlderMessages);
       hasOlderMessagesRef.current = sessionSeed.hasOlderMessages;
@@ -931,8 +969,7 @@ export function Chat({
       scrollHeight: 0,
       scrollTop: 0,
     };
-    messagesRef.current = preparedHistory.messages;
-    setMessages(preparedHistory.messages);
+    liveMessages.replace(preparedHistory.messages);
     setHistoryTurns(sessionSeed.historyTurns);
     setExpandedWorkSummaryKeys(new Set());
     setClaudeCommands(preparedHistory.commands);
@@ -979,7 +1016,7 @@ export function Chat({
 
   const syncConversationScrollPosition = React.useCallback(() => {
     const scrollContainer = conversationScrollRef.current;
-    if (!scrollContainer || imagePreviewOpenRef.current) {
+    if (!visibleRef.current || !scrollContainer || imagePreviewOpenRef.current) {
       return;
     }
 
@@ -1009,19 +1046,23 @@ export function Chat({
   }, []);
 
   React.useEffect(() => {
-    syncConversationScrollPosition();
+    // 普通尺寸变化由 ResizeObserver 同步，历史插入仍需立即恢复锚点。
+    // ResizeObserver handles size changes. History prepends still need their anchor restored.
+    if (pendingPrependAnchorRef.current || typeof ResizeObserver === "undefined") {
+      syncConversationScrollPosition();
+    }
   }, [messages, pendingInteractions.length, syncConversationScrollPosition]);
 
   React.useEffect(() => {
     const conversationContent = conversationContentRef.current;
-    if (!conversationContent || typeof ResizeObserver === "undefined") {
+    if (!visible || !conversationContent || typeof ResizeObserver === "undefined") {
       return;
     }
 
     const resizeObserver = new ResizeObserver(syncConversationScrollPosition);
     resizeObserver.observe(conversationContent);
     return () => resizeObserver.disconnect();
-  }, [syncConversationScrollPosition]);
+  }, [syncConversationScrollPosition, visible]);
 
   const refreshAgentflowCheckpoints = React.useCallback(
     async (client: ManagedExecutionHandle, generation: number) => {
@@ -1139,11 +1180,7 @@ export function Chat({
         const turnId = liveMessageScope(message, activeStreamingScopeRef.current);
         activeStreamingScopeRef.current = turnId;
         recoveringTurns.current?.add(turnId);
-        setMessages((current) => {
-          const reset = resetTurnForReplay(current, turnId);
-          messagesRef.current = reset;
-          return reset;
-        });
+        liveMessages.replace(resetTurnForReplay(liveMessages.snapshot(), turnId));
         setIsExecuting(true);
         const acceptedId = conversationIdRef.current;
         setAcceptedConversationId(acceptedId);
@@ -1210,11 +1247,7 @@ export function Chat({
       activeStreamingScopeRef.current = item.turnId;
       recoveringTurns.current?.add(item.turnId);
       const scopedUserMessage = scopeStreamingMessage(message, item.turnId);
-      setMessages((current) => {
-        const nextMessages = mergeStreamingMessages(current, [scopedUserMessage]);
-        messagesRef.current = nextMessages;
-        return nextMessages;
-      });
+      liveMessages.replace(mergeStreamingMessages(liveMessages.snapshot(), [scopedUserMessage]));
       clearPendingInteractions();
       setIsExecuting(true);
     },
@@ -1232,11 +1265,9 @@ export function Chat({
       if (activeStreamingScopeRef.current === item.turnId) {
         activeStreamingScopeRef.current = null;
       }
-      setMessages((current) => {
-        const nextMessages = current.filter((message) => message.messageId !== item.id);
-        messagesRef.current = nextMessages;
-        return nextMessages;
-      });
+      liveMessages.replace(
+        liveMessages.snapshot().filter((message) => message.messageId !== item.id),
+      );
       setIsExecuting(false);
       notifyExecutionError(error);
     },
@@ -1361,12 +1392,11 @@ export function Chat({
       const prepared = prepareChatHistory(snapshot.messages);
       recoveringTurns.current?.add(snapshot.streamingScopeId);
       const nextMessages = mergeRecoveredHistory(
-        messagesRef.current,
+        liveMessages.snapshot(),
         prepared.messages,
         new Set([snapshot.streamingScopeId]),
       );
-      messagesRef.current = nextMessages;
-      setMessages(nextMessages);
+      liveMessages.replace(nextMessages);
       activeStreamingScopeRef.current = snapshot.streamingScopeId;
 
       let nextCommands: string[] | null = null;
@@ -1998,12 +2028,11 @@ export function Chat({
           const resumedMessages = checkpointResumeBufferRef.current ?? [];
           checkpointResumeBufferRef.current = null;
           const retainedMessages = truncateAtCheckpoint(
-            messagesRef.current,
+            liveMessages.snapshot(),
             selectedCheckpoint.occurrenceId,
             resumedMessages,
           );
-          messagesRef.current = retainedMessages;
-          setMessages(retainedMessages);
+          liveMessages.replace(retainedMessages);
           setCheckpointAvailability((current) =>
             current.filter(
               (checkpoint) => checkpoint.boundarySequence <= selectedCheckpoint.boundarySequence,
@@ -2093,8 +2122,7 @@ export function Chat({
       clearPendingInteractions();
       setSecretQuestionsByCallId({});
       setCheckpointAvailability([]);
-      messagesRef.current = [];
-      setMessages([]);
+      liveMessages.replace([]);
       setHistoryTurns([]);
       setExpandedWorkSummaryKeys(new Set());
       const inputQueries = {
@@ -2176,6 +2204,7 @@ export function Chat({
       const activeProjectId = projectId;
       const activeConversationId = conversationIdRef.current;
       if (
+        !visibleRef.current ||
         !activeProjectId ||
         !activeConversationId ||
         !hasOlderMessagesRef.current ||
@@ -2213,18 +2242,14 @@ export function Chat({
 
         if (page.items.length > 0) {
           const scrollContainer = conversationScrollRef.current;
-          if (scrollContainer) {
+          if (scrollContainer && visibleRef.current) {
             pendingPrependAnchorRef.current = {
               scrollHeight: scrollContainer.scrollHeight,
               scrollTop: scrollContainer.scrollTop,
             };
           }
           const { messages: older, commands: pageCommands } = prepareChatHistory(page.items);
-          setMessages((current) => {
-            const merged = mergeOlderHistory(older, current);
-            messagesRef.current = merged;
-            return merged;
-          });
+          liveMessages.replace(mergeOlderHistory(older, liveMessages.snapshot()));
           setHistoryTurns((current) => mergeHistoryTurns(current, page.turns));
           if (pageCommands.length > 0) {
             setClaudeCommands((current) => (current.length === 0 ? pageCommands : current));
@@ -2327,11 +2352,7 @@ export function Chat({
         if (olderMessages.length > 0) {
           setHistoryTurns((current) => mergeHistoryTurns(current, fetchedTurns));
           const { messages: older, commands: historyCommands } = prepareChatHistory(olderMessages);
-          setMessages((current) => {
-            const merged = mergeOlderHistory(older, current);
-            messagesRef.current = merged;
-            return merged;
-          });
+          liveMessages.replace(mergeOlderHistory(older, liveMessages.snapshot()));
           if (historyCommands.length > 0) {
             setClaudeCommands((current) => (current.length === 0 ? historyCommands : current));
           }
@@ -2343,7 +2364,9 @@ export function Chat({
 
         if (
           inputKey &&
-          !messagesRef.current.some((message) => userInputKey(message.messageId) === inputKey) &&
+          !liveMessages
+            .snapshot()
+            .some((message) => userInputKey(message.messageId) === inputKey) &&
           !olderMessages.some((message) => userInputKey(message.messageId) === inputKey)
         ) {
           throw new Error("The selected user input was not found in conversation history.");
@@ -2352,7 +2375,7 @@ export function Chat({
         if (!inputKey)
           requestAnimationFrame(() => {
             requestAnimationFrame(() => {
-              if (conversationIdRef.current === activeConversationId) {
+              if (visibleRef.current && conversationIdRef.current === activeConversationId) {
                 conversationScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
               }
             });
@@ -2389,6 +2412,7 @@ export function Chat({
       shouldAutoScroll: true,
     };
     const scrollToLatestMessage = () => {
+      if (!visibleRef.current) return;
       const currentScrollContainer = conversationScrollRef.current;
       currentScrollContainer?.scrollTo({
         top: currentScrollContainer.scrollHeight,
@@ -2404,7 +2428,7 @@ export function Chat({
 
   const handleConversationScroll = React.useCallback(
     (event: React.UIEvent<HTMLDivElement>) => {
-      if (imagePreviewOpenRef.current) return;
+      if (!visibleRef.current || imagePreviewOpenRef.current) return;
       autoScrollStateRef.current = updateAutoScrollState(
         autoScrollStateRef.current,
         event.currentTarget,
@@ -2476,46 +2500,50 @@ export function Chat({
             >
               <ToolDirectoriesContext.Provider value={directories}>
                 {/* 对话列表 */}
-                {isEmptyConversation ? null : (
-                  <ConversationImageFileProvider
-                    projectId={projectId}
-                    serverId={executionServerId}
-                    conversationId={executionConversationId}
-                    directories={directories}
-                    messages={messages}
-                  >
-                    <Conversation
-                      items={renderItems}
-                      conversationKey={JSON.stringify([
-                        executionServerId,
-                        projectId,
-                        executionConversationId,
-                      ])}
-                      onWorkSummaryToggle={handleUserInputNavigate}
-                      onImagePreviewOpenChange={handleImagePreviewOpenChange}
-                      onWorkSummaryExpansionChange={handleWorkSummaryExpansionChange}
-                      scrollElementRef={conversationScrollRef}
-                      userInputNavigationHost={userInputNavigationHost}
-                      onUserInputNavigate={handleAnchorNavigate}
-                      userInputs={userInputsQuery.data}
-                      onLoadUserInput={loadHistoryThroughInput}
-                      activeStreamingScopeId={activeStreamingScopeRef.current}
-                      hasOlderMessages={hasOlderMessages}
-                      isLoadingOlderMessages={isLoadingOlderMessages}
-                      isInitialLoading={isLoadingConversation}
-                      onLoadOlderMessages={() => void loadOlderMessages(true)}
-                      onAutoLoadOlderMessages={() => void loadOlderMessages()}
-                      autoLoadBlockedSummaryKeys={unloadedWorkSummaryKeys}
-                      permissionMode={activePermissionMode ?? undefined}
-                      onHumanResponse={submitInteractionResponse}
-                      secretQuestionsByCallId={secretQuestionsByCallId}
-                      showCheckpointResume={target?.type === "agentflow"}
-                      checkpointResumeDisabled={checkpointResumeDisabled}
-                      onCheckpointResume={handleResumeCheckpoint}
-                      messageActions={messageActions}
-                    />
-                  </ConversationImageFileProvider>
-                )}
+                <React.Activity mode={visible ? "visible" : "hidden"}>
+                  <MessageList visible={visible}>
+                    {isEmptyConversation || !messages ? null : (
+                      <ConversationImageFileProvider
+                        projectId={projectId}
+                        serverId={executionServerId}
+                        conversationId={executionConversationId}
+                        directories={directories}
+                        messages={messages}
+                      >
+                        <Conversation
+                          items={renderItems}
+                          conversationKey={JSON.stringify([
+                            executionServerId,
+                            projectId,
+                            executionConversationId,
+                          ])}
+                          onWorkSummaryToggle={handleUserInputNavigate}
+                          onImagePreviewOpenChange={handleImagePreviewOpenChange}
+                          onWorkSummaryExpansionChange={handleWorkSummaryExpansionChange}
+                          scrollElementRef={conversationScrollRef}
+                          userInputNavigationHost={userInputNavigationHost}
+                          onUserInputNavigate={handleAnchorNavigate}
+                          userInputs={userInputsQuery.data}
+                          onLoadUserInput={loadHistoryThroughInput}
+                          activeStreamingScopeId={activeStreamingScopeRef.current}
+                          hasOlderMessages={hasOlderMessages}
+                          isLoadingOlderMessages={isLoadingOlderMessages}
+                          isInitialLoading={isLoadingConversation}
+                          onLoadOlderMessages={() => void loadOlderMessages(true)}
+                          onAutoLoadOlderMessages={() => void loadOlderMessages()}
+                          autoLoadBlockedSummaryKeys={unloadedWorkSummaryKeys}
+                          permissionMode={activePermissionMode ?? undefined}
+                          onHumanResponse={submitInteractionResponse}
+                          secretQuestionsByCallId={secretQuestionsByCallId}
+                          showCheckpointResume={target?.type === "agentflow"}
+                          checkpointResumeDisabled={checkpointResumeDisabled}
+                          onCheckpointResume={handleResumeCheckpoint}
+                          messageActions={messageActions}
+                        />
+                      </ConversationImageFileProvider>
+                    )}
+                  </MessageList>
+                </React.Activity>
               </ToolDirectoriesContext.Provider>
 
               <div

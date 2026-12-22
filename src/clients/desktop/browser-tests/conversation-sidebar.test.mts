@@ -422,7 +422,10 @@ test("ConversationSidebar_ActiveHistoryAndRename_UsesTheLocalDateAndPreservesAct
   await assertHistoryVisible(history);
   await afterPaint(page);
   assert.deepEqual(pages, []);
+  const row = history.locator("..");
+  assert.equal(await row.locator(".agw-conversation-actions").count(), 0);
   await history.focus();
+  await row.getByRole("button", { name: "Rename conversation" }).waitFor();
   const tooltip = page.locator('[data-slot="tooltip-content"]');
   try {
     await tooltip.filter({ hasText: "Created 2024-02-29 08:00" }).waitFor();
@@ -444,7 +447,6 @@ test("ConversationSidebar_ActiveHistoryAndRename_UsesTheLocalDateAndPreservesAct
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: "2024-02-29", exact: true }).waitFor();
 
-  const row = history.locator("..");
   await history.hover();
   const more = row.getByRole("button", { name: "More conversation actions" });
   const rowBounds = await row.boundingBox();
@@ -567,6 +569,41 @@ test("ConversationSidebar_RangeAndDeletion_UsesVisibleRowsAndKeepsSingleRowActio
   await page.getByRole("dialog").getByRole("button", { name: "Clear all", exact: true }).click();
   await page.getByText("No chat history yet").waitFor();
   assert.equal(await today.count(), 0);
+});
+
+test("ConversationSidebar_PointerEntersCreatorIcon_ShowsTheCreatorTooltip", async (t) => {
+  const { page } = await open(t);
+  const row = page.getByRole("button", { name: "Today conversation 2", exact: true });
+  await row.getByRole("img", { name: "Created by Agw" }).hover();
+  const tooltip = page.locator('[data-slot="tooltip-content"]');
+  await tooltip.filter({ hasText: "Created by Agw" }).waitFor();
+  await row.locator(".agw-conversation-title").hover();
+  await tooltip
+    .filter({ hasText: "Today conversation 2" })
+    .filter({ hasText: "Updated" })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await tooltip.waitFor({ state: "detached" });
+});
+
+test("ConversationSidebar_ContextMenu_UsesTheInvokingRowAndRestoresFocus", async (t) => {
+  const { page } = await open(t);
+  const first = page.getByRole("button", { name: "Today conversation 1", exact: true });
+  const second = page.getByRole("button", { name: "Today conversation 2", exact: true });
+  const third = page.getByRole("button", { name: "Today conversation 3", exact: true });
+  await first.click();
+  await second.press("Shift+Enter");
+  await second.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete 2 conversations" }).waitFor();
+  await page.keyboard.press("Escape");
+  await second.and(page.locator(":focus")).waitFor();
+  await third.click({ button: "right" });
+  await page.getByText("0 conversations selected", { exact: true }).waitFor({ state: "attached" });
+  await page.getByRole("menuitem", { name: "Delete conversation", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(/permanently delete "Today conversation 3"/).waitFor();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await third.and(page.locator(":focus")).waitFor();
 });
 
 test("ConversationSidebar_NewTurn_PreservesTheHistoricalRowAndSelectionAnchor", async (t) => {

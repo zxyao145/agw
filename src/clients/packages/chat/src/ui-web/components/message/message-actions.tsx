@@ -15,7 +15,7 @@ import { Check, Copy, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import type { ChatMessageActionArgs, ExtensionMenuItem } from "./chat-extension-types";
 
-export function MessageActions({
+export const MessageActions = React.memo(function MessageActions({
   message,
   actions,
 }: {
@@ -123,4 +123,4 @@ export function MessageActions({
       ) : null}
     </div>
   );
-}
+});

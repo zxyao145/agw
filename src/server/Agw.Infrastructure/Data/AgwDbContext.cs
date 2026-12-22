@@ -20,7 +20,9 @@ using Agw.Shared.Data.Entities.Tools;
 using Agw.Skills.Application.Persistence;
 using Agw.Tools.Application.Persistence;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
@@ -149,6 +151,12 @@ public partial class AgwDbContext
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
+        // 外部已打开的连接不会触发 ConnectionOpened。Pre-opened connections skip ConnectionOpened.
+        if (
+            optionsBuilder.Options.Extensions.OfType<RelationalOptionsExtension>().SingleOrDefault()?.Connection
+            is SqliteConnection { State: System.Data.ConnectionState.Open } sqlite
+        )
+            SqliteUtcTicks.Register(sqlite);
         optionsBuilder.AddInterceptors(MaterializationInterceptor);
         optionsBuilder.ReplaceService<IMigrationsModelDiffer, NoForeignKeyModelDiffer>();
         base.OnConfiguring(optionsBuilder);
@@ -284,6 +292,10 @@ public partial class AgwDbContext
             modelBuilder
                 .HasDbFunction(() => SqliteUtcTicks.FromTimestamp(default))
                 .HasName(SqliteUtcTicks.Name)
+                .IsBuiltIn();
+            modelBuilder
+                .HasDbFunction(() => SqliteUtcTicks.ToSortableText(default!))
+                .HasName("agw_utc_sort_text")
                 .IsBuiltIn();
             // SQLite 不能比较文本形式的 DateTimeOffset；租约到期时间与用量结算时间保存为可比较的 64 位整数。
             // SQLite cannot compare DateTimeOffset text; the lease expiry and the usage settlement time are stored as comparable 64-bit integers.

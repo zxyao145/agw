@@ -72,6 +72,77 @@ async function conversationLayout(page: Page) {
   });
 }
 
+test("resizing chat content follows the bottom and preserves a reading position", async (t) => {
+  const { page, errors } = await fixture.newPage();
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(new URL(request.url()).pathname));
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  await page.goto(`${fixture.origin}?scroll`);
+  const scroll = page.locator(".agw-chat-scroll");
+  await scroll.waitFor();
+  const metrics = () =>
+    scroll.evaluate((element) => ({
+      height: element.scrollHeight,
+      viewport: element.clientHeight,
+      top: element.scrollTop,
+    }));
+  const settleScroll = () =>
+    page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => done()));
+        }),
+    );
+  const grow = () =>
+    page.locator(".agw-chat-column").evaluate((column) => {
+      const extra = document.createElement("div");
+      extra.style.height = "160px";
+      extra.style.flexShrink = "0";
+      column.append(extra);
+    });
+  const waitForBottom = (previousHeight: number) =>
+    page.waitForFunction((height) => {
+      const element = document.querySelector<HTMLElement>(".agw-chat-scroll")!;
+      return (
+        element.scrollHeight >= height + 100 &&
+        element.scrollHeight - element.scrollTop - element.clientHeight < 3
+      );
+    }, previousHeight);
+  const initial = await metrics();
+  assert.ok(initial.height > initial.viewport + 200);
+  await scroll.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await settleScroll();
+  await grow();
+  await waitForBottom(initial.height);
+  await scroll.evaluate((element) => {
+    element.scrollTop = 100;
+  });
+  await settleScroll();
+  const reading = await metrics();
+  assert.ok(reading.top > 0 && reading.top < reading.height - reading.viewport - 100);
+  await grow();
+  await page.waitForFunction(
+    (height) =>
+      document.querySelector<HTMLElement>(".agw-chat-scroll")!.scrollHeight >= height + 100,
+    reading.height,
+  );
+  await settleScroll();
+  assert.equal((await metrics()).top, reading.top);
+  const beforeFollow = await metrics();
+  await scroll.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await settleScroll();
+  await grow();
+  await waitForBottom(beforeFollow.height);
+  assert.ok(!requests.includes("/api/quick-prompts"));
+});
+
 for (const short of [false, true]) {
   test(`expanding overlays a ${short ? "short" : "long"} conversation without changing its layout`, async (t) => {
     const page = await open(t, false, false, short);

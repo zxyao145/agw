@@ -23,6 +23,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import started from "electron-squirrel-startup";
+import { rendererStartupStages } from "../shared/contracts/bridge";
 
 import type {
   DesktopNotificationFrame,
@@ -71,7 +72,7 @@ import {
   RendererRecoveryGuard,
 } from "./renderer-recovery";
 import { createLocalDesktopToken } from "./runtime/local-token";
-import { readLocalServerRuntime } from "./runtime/local-server-runtime";
+import { readLocalServerRuntime, watchLocalServerRuntime } from "./runtime/local-server-runtime";
 import { getServerDataDirectory } from "./runtime/server-data-directory";
 import { resolveServerExecutablePath } from "./runtime/server-executable-path";
 import { DesktopNotificationStream, type DesktopNotificationProfile } from "./notification-stream";
@@ -82,10 +83,25 @@ import { WorkspaceTabsFile } from "./settings/workspace-tabs-file";
 import { trayIconFileName } from "./tray-icon";
 import { checkForDesktopUpdate } from "./update/github-release-updater";
 
+const startupStart = performance.now();
+const startupStages = new Set<string>();
+
+function markStartup(stage: string): void {
+  if (startupStages.has(stage)) return;
+  startupStages.add(stage);
+  console.info("[startup]", process.pid, stage, Math.round(performance.now() - startupStart));
+}
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "agw",
-    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      codeCache: true,
+    },
   },
   EXTENSION_SCHEME_PRIVILEGES,
   CONFIRMATION_SCHEME_PRIVILEGES,
@@ -108,6 +124,7 @@ let currentSettings: DesktopSettings;
 let settingsStore: DesktopSettingsStore;
 let workspaceTabsFile: WorkspaceTabsFile;
 let daemonManager: DaemonManager;
+let daemonPreparation: Promise<void>;
 let packageMetadata: DesktopPackageMetadata;
 let pendingOAuthRoute: string | null = null;
 let rendererReady = false;
@@ -240,8 +257,11 @@ function senderUrl(event: IpcMainInvokeEvent): string {
 
 let oidcLogin: DesktopOidcLogin | null = null;
 
+let notificationSyncGeneration = 0;
+
 async function syncDesktopNotificationStream(): Promise<void> {
   if (!notificationStream) return;
+  const generation = ++notificationSyncGeneration;
   const profile = currentSettings.profiles.find(
     (item) => item.id === currentSettings.activeServerId,
   );
@@ -250,11 +270,13 @@ async function syncDesktopNotificationStream(): Promise<void> {
     return;
   }
   const token = await settingsStore.loadToken(profile.id);
+  if (generation !== notificationSyncGeneration) return;
   if (!token) {
     notificationStream.setProfile(null);
     return;
   }
   const local = profile.kind === "local" ? await readLocalServerRuntime() : null;
+  if (generation !== notificationSyncGeneration) return;
   notificationStream.setProfile({
     serverId: profile.id,
     baseUrl: local?.baseUrl ?? profile.baseUrl,
@@ -635,7 +657,10 @@ function createMainWindow(): BrowserWindow {
       window.webContents.getURL() || lastTrustedRendererUrl || "",
     );
   });
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    window.show();
+    markStartup("window-shown");
+  });
   window.on("close", (event) => {
     if (!isQuitting && currentSettings.closeBehavior === "minimize-to-tray") {
       event.preventDefault();
@@ -806,7 +831,24 @@ async function openSetup(baseUrl: string): Promise<void> {
   await setupCompleted;
 }
 
+async function prepareDaemon(): Promise<void> {
+  markStartup("daemon-start");
+  try {
+    if (packageMetadata.packageFlavor === "full" && (await daemonManager.isServerBundled()))
+      await daemonManager.install();
+    if (packageMetadata.packageFlavor === "client") await daemonManager.uninstall();
+  } catch (error) {
+    dialog.showErrorBox(
+      "Agw Server daemon",
+      error instanceof Error ? error.message : String(error),
+    );
+  } finally {
+    markStartup("daemon-end");
+  }
+}
+
 async function prepareUninstall(request: UninstallRequest): Promise<UninstallResult> {
+  await daemonPreparation;
   await daemonManager.uninstall();
   if (request.deleteServerData) {
     const dataRoot = getServerDataDirectory();
@@ -888,8 +930,30 @@ function registerIpc(): void {
     await syncDesktopNotificationStream();
     return result;
   });
-  ipcMain.handle("agw:get-runtime-state", async (event) => {
+  let stopWatching: (() => void) | undefined;
+  ipcMain.handle("agw:stop-watching-local-server-runtime", async (event) => {
     assertTrustedSender(senderUrl(event));
+    stopWatching?.();
+    await syncDesktopNotificationStream();
+  });
+  ipcMain.handle("agw:get-runtime-state", async (event, watchRuntime: boolean) => {
+    assertTrustedSender(senderUrl(event));
+    if (!watchRuntime || stopWatching) return runtimeState();
+    const sender = event.sender;
+    const unsubscribe = watchLocalServerRuntime(() => {
+      sender.send("agw:local-server-runtime-changed");
+    });
+    const stop = () => {
+      unsubscribe();
+      sender.off("destroyed", stop);
+      sender.off("render-process-gone", stop);
+      sender.off("did-navigate", stop);
+      stopWatching = undefined;
+    };
+    sender.once("destroyed", stop);
+    sender.once("render-process-gone", stop);
+    sender.once("did-navigate", stop);
+    stopWatching = stop;
     return runtimeState();
   });
   ipcMain.handle("agw:check-for-updates", async (event) => {
@@ -901,6 +965,14 @@ function registerIpc(): void {
       architecture: process.arch,
       windowsDistribution: windowsDistribution(),
     });
+  });
+  ipcMain.handle("agw:wait-for-local-daemon", (event) => {
+    assertTrustedSender(senderUrl(event));
+    return daemonPreparation;
+  });
+  ipcMain.handle("agw:startup-stage", (event, stage: (typeof rendererStartupStages)[number]) => {
+    assertTrustedSender(senderUrl(event));
+    if (rendererStartupStages.includes(stage)) markStartup(stage);
   });
   ipcMain.handle("agw:save-settings", async (event, settings: DesktopSettingsUpdate) => {
     assertTrustedSender(senderUrl(event));
@@ -1067,6 +1139,7 @@ void app
   .whenReady()
   .then(async () => {
     if (!hasSingleInstanceLock) return;
+    markStartup("ready");
     app.dock?.setIcon(appIconPath());
     registerOAuthProtocolClient();
     registerApplicationMenu();
@@ -1083,7 +1156,6 @@ void app
         publishDesktopNotification(profile, notification, showToast),
       onError: (error) => console.warn("Desktop notification stream error", error),
     });
-    await syncDesktopNotificationStream();
     oidcLogin = new DesktopOidcLogin({
       getProfile: async (profileId) => {
         const settings = await settingsStore.load();
@@ -1180,28 +1252,22 @@ void app
     });
     mainWindow = createMainWindow();
     createTray();
+    daemonPreparation = prepareDaemon();
     await prepareRendererSession();
-
-    try {
-      if (flavor === "full" && (await daemonManager.isServerBundled()))
-        await daemonManager.install();
-      if (flavor === "client") await daemonManager.uninstall();
-    } catch (error) {
-      dialog.showErrorBox(
-        "Agw Server daemon",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
 
     const initialRoute = pendingOAuthRoute ?? "/desktop/chat/";
     pendingOAuthRoute = null;
     try {
+      markStartup("renderer-load");
       await loadRenderer(initialRoute);
     } catch (error) {
       const recovery = rendererRecoveryAttempt;
       if (!recovery || !(await recovery)) throw error;
     }
     rendererReady = true;
+    void syncDesktopNotificationStream().catch((error: unknown) =>
+      console.error("Unable to start Desktop notifications", error),
+    );
     if (pendingOAuthRoute) {
       const nextRoute = pendingOAuthRoute;
       pendingOAuthRoute = null;

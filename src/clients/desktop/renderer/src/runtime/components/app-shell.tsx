@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { apiGet, apiPost } from "@agw/api";
+import { apiPost } from "@agw/api";
 import { getApiErrorMessage } from "@agw/api";
 import {
   AgwLogo,
@@ -44,7 +44,7 @@ import {
 } from "@agw/components";
 import { Popover, PopoverContent, PopoverTrigger } from "@agw/components";
 import { buildChatHref, useExecutionActivity } from "@agw/chat";
-import { DEFAULT_PROJECT_ID, normalizeProjectTabs } from "@agw/projects";
+import { DEFAULT_PROJECT_ID, normalizeProjectTabs, projectListQuery } from "@agw/projects";
 import { cn } from "@agw/components";
 import { useDesktopTheme } from "../appearance/theme-provider";
 import { useExtensionRuntime } from "../extensions/extension-host-provider";
@@ -52,15 +52,9 @@ import { DEFAULT_WORKSPACE_LAYOUT } from "../extensions/workspace-layout-store";
 import { useDesktopRuntime } from "../runtime-provider";
 import { buildSettingsHref, getDesktopChatReturnHref } from "./app-shell-routing";
 import { STATUS_LABEL, StatusDot } from "./execution-status-dot";
-import {
-  DesktopProjectPicker,
-  type DesktopProjectCreateInput,
-  type DesktopProjectOption,
-} from "./project-picker";
+import { DesktopProjectPicker, type DesktopProjectCreateInput } from "./project-picker";
 import { useHorizontalTabDrag } from "./use-horizontal-tab-drag";
 import { useHorizontalTabWheel } from "./use-horizontal-tab-wheel";
-
-type ProjectSummary = DesktopProjectOption;
 
 const noSubscription = () => () => undefined;
 
@@ -173,10 +167,11 @@ function ChatShell({ children }: { children: React.ReactNode }) {
   const runtimeSettings = desktop.runtimeState?.settings;
   const serverProfiles = runtimeSettings?.profiles ?? [];
   const activeServerId = runtimeSettings?.activeServerId ?? serverId;
-  const projectsQuery = useQuery({
-    queryKey: ["projects", serverId],
-    queryFn: async () => (await apiGet("/api/projects")) as ProjectSummary[],
-  });
+  const projectsQuery = useQuery(projectListQuery);
+  const receivedInput = React.useRef(false);
+  React.useEffect(() => {
+    if (projectsQuery.isSuccess) window.agwDesktop?.markStartup("projects-ready");
+  }, [projectsQuery.isSuccess]);
   const projects = projectsQuery.data ?? [];
   const loadedProjectIds = projects.map((project) => project.id);
   const storedTabs = desktop.runtimeState?.settings.projectTabsByServer[serverId] ?? [];
@@ -290,7 +285,7 @@ function ChatShell({ children }: { children: React.ReactNode }) {
   };
 
   const createProject = async ({ name, workspace }: DesktopProjectCreateInput) => {
-    const created = (await apiPost("/api/projects", {
+    const created = await apiPost("/api/projects", {
       body: {
         name,
         description: null,
@@ -302,15 +297,16 @@ function ChatShell({ children }: { children: React.ReactNode }) {
         connectionIds: [],
         environmentVariables: {},
       },
-    })) as ProjectSummary;
+    });
 
-    queryClient.setQueryData<ProjectSummary[]>(["projects", serverId], (currentProjects) => [
+    if (!created) throw new Error("The Server did not return the created project.");
+    queryClient.setQueryData(projectListQuery.queryKey, (currentProjects) => [
       created,
       ...(currentProjects ?? projects).filter((project) => project.id !== created.id),
     ]);
     openProject(created.id);
     toast.success(`Project "${created.name}" created`);
-    void queryClient.invalidateQueries({ queryKey: ["projects"] });
+    void queryClient.invalidateQueries({ queryKey: projectListQuery.queryKey, exact: true });
   };
 
   const switchServer = (nextServerId: string) => {
@@ -536,7 +532,21 @@ function ChatShell({ children }: { children: React.ReactNode }) {
           <Settings />
         </Link>
       </header>
-      <main className="agw-chat-workspace">{children}</main>
+      <main
+        className="agw-chat-workspace"
+        onInputCapture={(event) => {
+          if (
+            !receivedInput.current &&
+            event.target instanceof HTMLTextAreaElement &&
+            event.target.matches('.agw-chat-tab textarea[role="combobox"]')
+          ) {
+            receivedInput.current = true;
+            window.agwDesktop?.markStartup("first-input");
+          }
+        }}
+      >
+        {children}
+      </main>
     </div>
   );
 }

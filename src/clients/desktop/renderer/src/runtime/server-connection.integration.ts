@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import test from "node:test";
 
+import {
+  readLocalServerRuntime,
+  watchLocalServerRuntime,
+} from "../../../src/main/runtime/local-server-runtime";
 import type { DesktopRuntimeState } from "./runtime-model";
 import { connectServer } from "./server-connection";
 
@@ -51,20 +55,18 @@ test("connectServer_DelayedStandaloneStartup_FollowsRuntimePortAndConnects", asy
       ],
     },
   };
-  const readState = async (): Promise<DesktopRuntimeState> => {
-    try {
-      const localServerRuntime = JSON.parse(
-        await readFile(resolve(directory, "runtime/server.json"), "utf8"),
-      );
-      return { ...state, localServerRuntime };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return state;
-      throw error;
-    }
+  const readState = async (): Promise<DesktopRuntimeState> => ({
+    ...state,
+    localServerRuntime: await readLocalServerRuntime(directory),
+  });
+  const runtime = {
+    getRuntimeState: readState,
+    onLocalServerRuntimeChanged: (listener: () => void) =>
+      watchLocalServerRuntime(listener, directory),
   };
   const controller = new AbortController();
   t.after(() => controller.abort());
-  const pending = connectServer(state, readState, controller.signal);
+  const pending = connectServer(state, runtime, controller.signal);
   let settled = false;
   void pending.then(
     () => {
@@ -108,6 +110,6 @@ test("connectServer_DelayedStandaloneStartup_FollowsRuntimePortAndConnects", asy
   assert.ok(connected.state.localServerRuntime);
   assert.notEqual(connected.state.localServerRuntime.port, address.port);
 
-  const alreadyRunning = await connectServer(connected.state, readState, controller.signal);
+  const alreadyRunning = await connectServer(connected.state, runtime, controller.signal);
   assert.deepEqual(alreadyRunning.info, connected.info);
 });

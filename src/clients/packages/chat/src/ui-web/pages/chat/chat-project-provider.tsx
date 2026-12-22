@@ -5,7 +5,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { apiGet, getApiErrorMessage, type components } from "@agw/api";
 import { useQuery } from "@agw/components/query";
-import { getProjectDirectories, type ProjectDirectory, type LineComment } from "@agw/projects";
+import {
+  getProjectDirectories,
+  projectListQuery,
+  type ProjectDirectory,
+  type LineComment,
+} from "@agw/projects";
 import {
   executionSessionManager,
   getExecutionReconnectProgress,
@@ -88,10 +93,7 @@ function useProjectSelection(routeBasePath: string, projects: ChatWorkspaceProje
 }
 
 function useChatDependencies() {
-  const projectsQuery = useQuery({
-    queryKey: ["projects"],
-    queryFn: async () => (await apiGet("/api/projects")) as ChatWorkspaceProject[],
-  });
+  const projectsQuery = useQuery(projectListQuery);
   const agentsQuery = useQuery({
     queryKey: ["agents"],
     queryFn: async () => (await apiGet("/api/agents")) as Agent[],

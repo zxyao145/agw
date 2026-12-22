@@ -59,13 +59,26 @@ export type AgwFloatingChatHostBridge = {
   onOpen(listener: (owner: string) => void): () => void;
 };
 
+export const rendererStartupStages = [
+  "connection-ui",
+  "probe-start",
+  "probe-end",
+  "session-start",
+  "session-end",
+  "projects-ready",
+  "first-input",
+] as const;
+
 export type AgwDesktopBridge = {
   getRuntimeState(): Promise<DesktopRuntimeState>;
+  onLocalServerRuntimeChanged(listener: () => void): () => void;
   /** 扫描本机 ~/.agents/skills。Scans the local ~/.agents/skills directory. */
   scanLocalSkills(): Promise<LocalSkillScan>;
   /** 打包一个本机 Skill 用于上传。Packs one local skill for upload. */
   packLocalSkill(directoryName: string): Promise<LocalSkillPackage>;
   checkForUpdates(): Promise<DesktopUpdateCheckResult>;
+  waitForLocalDaemon(): Promise<void>;
+  markStartup(stage: (typeof rendererStartupStages)[number]): void;
   saveSettings(settings: DesktopSettingsUpdate): Promise<DesktopRuntimeState>;
   getWorkspaceTabs(serverId: string, projectId: string): Promise<PersistedTabGroup | null>;
   saveWorkspaceTabs(serverId: string, projectId: string, group: PersistedTabGroup): Promise<void>;

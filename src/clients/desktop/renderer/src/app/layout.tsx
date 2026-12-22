@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { ThemeProvider, TooltipProvider } from "@agw/components";
-import { DesktopRuntimeProvider } from "@/runtime";
+import { DesktopRuntimeProvider } from "@/runtime/runtime-provider";
 import { DesktopToaster } from "@/runtime/components/desktop-toaster";
 
 import "./globals.css";

@@ -47,14 +47,40 @@ ipcRenderer.on(
   },
 );
 
+const runtimeChannel = "agw:local-server-runtime-changed";
+const reportedStartupStages = new Set<string>();
 const bridge: AgwDesktopBridge = {
   getRuntimeState: () =>
-    ipcRenderer.invoke("agw:get-runtime-state") as Promise<DesktopRuntimeState>,
+    ipcRenderer.invoke(
+      "agw:get-runtime-state",
+      ipcRenderer.listenerCount(runtimeChannel) > 0,
+    ) as Promise<DesktopRuntimeState>,
+  onLocalServerRuntimeChanged: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(runtimeChannel, handler);
+    return () => {
+      ipcRenderer.off(runtimeChannel, handler);
+      if (ipcRenderer.listenerCount(runtimeChannel) === 0)
+        void ipcRenderer
+          .invoke("agw:stop-watching-local-server-runtime")
+          .catch((error) =>
+            console.warn("Unable to stop watching the local Server runtime", error),
+          );
+    };
+  },
   scanLocalSkills: () => ipcRenderer.invoke("agw:scan-local-skills") as Promise<LocalSkillScan>,
   packLocalSkill: (directoryName: string) =>
     ipcRenderer.invoke("agw:pack-local-skill", directoryName) as Promise<LocalSkillPackage>,
   checkForUpdates: () =>
     ipcRenderer.invoke("agw:check-for-updates") as Promise<DesktopUpdateCheckResult>,
+  waitForLocalDaemon: () => ipcRenderer.invoke("agw:wait-for-local-daemon"),
+  markStartup: (stage) => {
+    if (reportedStartupStages.has(stage)) return;
+    reportedStartupStages.add(stage);
+    void ipcRenderer
+      .invoke("agw:startup-stage", stage)
+      .catch((error) => console.warn("Unable to report Desktop startup timing", error));
+  },
   saveSettings: (settings: DesktopSettingsUpdate) =>
     ipcRenderer.invoke("agw:save-settings", settings) as Promise<DesktopRuntimeState>,
   getWorkspaceTabs: (serverId, projectId) =>

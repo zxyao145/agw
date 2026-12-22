@@ -73,57 +73,27 @@ public class ProjectConversationAppService
             return CreateConversationPage([], 0, query);
         }
 
-        var conversations = await GetConversationPageAsync(
-            conversationsQuery,
-            _dbContext.ProjectConversationTurns,
-            query,
-            cancellationToken
-        );
-        if (conversations.Count == 0)
+        var skip = (long)(query.PageIndex - 1) * query.PageSize;
+        if (skip >= total || skip > int.MaxValue)
         {
             return CreateConversationPage([], total, query);
         }
 
-        var conversationIds = conversations.Select(conversation => conversation.Id).ToList();
-        var aggregates = await histories
-            .Where(record => conversationIds.Contains(record.ConversationId))
-            .GroupBy(record => record.ConversationId)
-            .Select(group => new ConversationListAggregate
-            {
-                ConversationId = group.Key,
-                ExecutionCount = group.Select(record => record.TaskId).Distinct().Count(),
-                MessageCount = group.Count(record =>
-                    record.ConversationPayload != null && record.ConversationSequence != null
-                ),
-            })
-            .ToDictionaryAsync(item => item.ConversationId, cancellationToken);
-        var statusRecords = await histories
-            .Where(record => conversationIds.Contains(record.ConversationId))
-            .Select(record => new ProjectConversationChatHistory
-            {
-                Id = record.Id,
-                ConversationId = record.ConversationId,
-                TaskId = record.TaskId,
-                Status = record.Status,
-                FinishedTime = record.FinishedTime,
-                TaskErrorMessage = record.TaskErrorMessage,
-                Error = record.Error,
-                CreateTime = record.CreateTime,
-                UpdateTime = record.UpdateTime,
-            })
+        var conversations = await SelectConversationListRows(
+                _dbContext.OrderConversationsByActivity(conversationsQuery).Skip((int)skip).Take(query.PageSize),
+                _dbContext.ProjectConversationTurns
+            )
             .ToListAsync(cancellationToken);
-        var recordsByConversationId = statusRecords
-            .GroupBy(record => record.ConversationId)
-            .ToDictionary(group => group.Key, group => (IReadOnlyList<ProjectConversationChatHistory>)group.ToList());
+        if (conversations.Count == 0)
+            return CreateConversationPage([], total, query);
+
+        var conversationIds = conversations.Select(conversation => conversation.Id).ToArray();
+        var aggregates = await _dbContext
+            .ConversationListAggregates(conversationIds)
+            .ToDictionaryAsync(item => item.ConversationId, cancellationToken);
 
         var items = conversations
-            .Select(conversation =>
-                ToSummaryResponse(
-                    conversation,
-                    aggregates.GetValueOrDefault(conversation.Id),
-                    recordsByConversationId.GetValueOrDefault(conversation.Id) ?? []
-                )
-            )
+            .Select(conversation => ToSummaryResponse(conversation, aggregates.GetValueOrDefault(conversation.Id)))
             .ToList();
         return CreateConversationPage(items, total, query);
     }
@@ -576,28 +546,9 @@ public class ProjectConversationAppService
 
     private static ProjectConversationSummaryResponse ToSummaryResponse(
         ConversationListRow conversation,
-        ConversationListAggregate? aggregate,
-        IReadOnlyList<ProjectConversationChatHistory> records
+        ConversationListAggregate? aggregate
     )
     {
-        var mappingContext = new ProjectConversation
-        {
-            Id = conversation.Id,
-            Generation = conversation.Generation,
-            ProjectId = conversation.ProjectId,
-            ContextId = conversation.ContextId,
-            Kind = conversation.Kind,
-            RelateId = conversation.RelateId,
-            Title = conversation.Title,
-            CreateTime = conversation.CreateTime,
-            UpdateTime = conversation.UpdateTime,
-        };
-        var tasks = records
-            .GroupBy(record => record.TaskId)
-            .Select(group => TaskExecutionMapper.ToTask(mappingContext, group.ToList()))
-            .ToList();
-        var latestTask = GetLatestTask(tasks);
-
         return new ProjectConversationSummaryResponse(
             conversation.ProjectId.Normalize(),
             conversation.Id,
@@ -605,12 +556,12 @@ public class ProjectConversationAppService
             conversation.Kind,
             conversation.RelateId,
             conversation.Title,
-            latestTask?.Status,
+            aggregate?.Status,
             aggregate?.ExecutionCount ?? 0,
             aggregate?.MessageCount ?? 0,
             conversation.CreateTime,
             conversation.UpdateTime,
-            latestTask?.ErrorMessage,
+            aggregate?.ErrorMessage,
             conversation.ExtensionId,
             ProjectConversationBehavior.IsOpenToExtensions(
                 conversation.ExtensionId,
@@ -826,54 +777,6 @@ public class ProjectConversationAppService
         );
     }
 
-    private static TaskProjection? GetLatestTask(IEnumerable<TaskProjection> tasks) =>
-        tasks
-            .OrderByDescending(task => task.UpdateTime ?? task.CreateTime)
-            .ThenByDescending(task => task.CreateTime)
-            .ThenByDescending(task => task.TaskId)
-            .FirstOrDefault();
-
-    private static async Task<IReadOnlyList<ConversationListRow>> GetConversationPageAsync(
-        IQueryable<ProjectConversation> query,
-        IQueryable<ProjectConversationTurn> turns,
-        ProjectConversationListQuery page,
-        CancellationToken cancellationToken
-    )
-    {
-        var skip = (long)(page.PageIndex - 1) * page.PageSize;
-        if (skip > int.MaxValue)
-        {
-            return [];
-        }
-
-        try
-        {
-            return await SelectConversationListRows(
-                    query
-                        .OrderByDescending(conversation => conversation.UpdateTime ?? conversation.CreateTime)
-                        .ThenByDescending(conversation => conversation.Id)
-                        .Skip((int)skip)
-                        .Take(page.PageSize),
-                    turns
-                )
-                .ToListAsync(cancellationToken);
-        }
-        catch (NotSupportedException exception)
-            when (exception.Message.Contains(
-                    "SQLite does not support expressions of type 'DateTimeOffset'",
-                    StringComparison.Ordinal
-                )
-            )
-        {
-            var rows = await SelectConversationListRows(query, turns).ToListAsync(cancellationToken);
-            return rows.OrderByDescending(conversation => conversation.UpdateTime ?? conversation.CreateTime)
-                .ThenByDescending(conversation => conversation.Id)
-                .Skip((int)skip)
-                .Take(page.PageSize)
-                .ToList();
-        }
-    }
-
     private static IQueryable<ConversationListRow> SelectConversationListRows(
         IQueryable<ProjectConversation> query,
         IQueryable<ProjectConversationTurn> turns
@@ -919,12 +822,5 @@ public class ProjectConversationAppService
         public bool HasAcceptedTurns { get; init; }
         public DateTimeOffset CreateTime { get; init; }
         public DateTimeOffset? UpdateTime { get; init; }
-    }
-
-    private sealed class ConversationListAggregate
-    {
-        public Guid ConversationId { get; init; }
-        public int ExecutionCount { get; init; }
-        public int MessageCount { get; init; }
     }
 }

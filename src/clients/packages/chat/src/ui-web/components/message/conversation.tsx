@@ -178,6 +178,26 @@ export function Conversation({
     useFlushSync: false,
   });
   const virtualRows = virtualizer.getVirtualItems();
+  // Activity 隐藏时保存可见消息和行内偏移，恢复时历史可能已增加。
+  // Save the reading anchor when Activity hides the list. Recovery may prepend history.
+  const readingAnchor = React.useRef<{ key: string; offset: number } | null>(null);
+  React.useLayoutEffect(() => {
+    const anchor = readingAnchor.current;
+    readingAnchor.current = null;
+    const scroller = scrollElementRef.current;
+    if (anchor && scroller) {
+      const row = virtualizer.measurementsCache.find((item) => item.key === anchor.key);
+      if (row) scroller.scrollTop = row.start + anchor.offset;
+    }
+    return () => {
+      const offset = virtualizer.scrollOffset;
+      if (offset == null) return;
+      const row = virtualizer.getVirtualItemForOffset(offset);
+      if (row && typeof row.key === "string") {
+        readingAnchor.current = { key: row.key, offset: offset - row.start };
+      }
+    };
+  }, [scrollElementRef, virtualizer]);
   const viewportHeight = virtualizer.scrollRect?.height ?? 0;
   const totalSize = virtualizer.getTotalSize() + 20;
   const navigationHeight = Math.max(viewportHeight - 168, 0);

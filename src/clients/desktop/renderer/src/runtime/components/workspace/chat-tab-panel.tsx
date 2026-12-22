@@ -64,7 +64,7 @@ export function DesktopChatPane({
       </div>
     );
   }
-  return <ChatConversationPane {...pane} showUserInputNavigation />;
+  return <ChatConversationPane {...pane} visible={visible} showUserInputNavigation />;
 }
 
 export function ChatTabPanel({

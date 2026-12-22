@@ -1,3 +1,4 @@
+import type { AgwDesktopBridge } from "@desktop/shared/contracts";
 import {
   getEffectiveActiveServerProfile,
   type DesktopRuntimeState,
@@ -49,42 +50,62 @@ function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+type ConnectionRuntime = Pick<AgwDesktopBridge, "getRuntimeState"> &
+  Partial<
+    Pick<AgwDesktopBridge, "waitForLocalDaemon" | "onLocalServerRuntimeChanged" | "markStartup">
+  >;
+
 export async function connectServer(
   initialState: DesktopRuntimeState,
-  readRuntimeState: () => Promise<DesktopRuntimeState>,
+  runtime: ConnectionRuntime,
   signal: AbortSignal,
 ): Promise<{ state: DesktopRuntimeState; info: ServerInfo }> {
-  if (getEffectiveActiveServerProfile(initialState).kind !== "local") {
+  signal.throwIfAborted();
+  const profile = getEffectiveActiveServerProfile(initialState);
+  if (profile.kind !== "local") {
+    runtime.markStartup?.("probe-start");
     return {
       state: initialState,
-      info: await probeServer(
-        getEffectiveActiveServerProfile(initialState),
-        initialState.activeToken,
-        signal,
-      ),
+      info: await probeServer(profile, initialState.activeToken, signal),
     };
   }
 
+  if (runtime.waitForLocalDaemon) {
+    await abortable(runtime.waitForLocalDaemon(), signal);
+    signal.throwIfAborted();
+  }
   const deadline = new AbortController();
   const timeout = setTimeout(() => deadline.abort(), 30_000);
   const waitingSignal = AbortSignal.any([signal, deadline.signal]);
-  let state = initialState;
+  let changed = new AbortController();
+  let unsubscribe: (() => void) | undefined;
   let lastError: unknown;
   try {
+    unsubscribe = runtime.onLocalServerRuntimeChanged?.(() => changed.abort());
     for (;;) {
       waitingSignal.throwIfAborted();
+      // 先监听再读取，实例变化时丢弃旧响应。Subscribe before reading and discard stale responses.
+      changed = new AbortController();
+      const state = await abortable(runtime.getRuntimeState(), waitingSignal);
+      if (changed.signal.aborted) continue;
+      const currentProfile = getEffectiveActiveServerProfile(state);
+      if (currentProfile.kind !== "local" || currentProfile.id !== profile.id)
+        throw new DOMException("The active Server profile changed.", "AbortError");
       const attempt = new AbortController();
       const attemptTimeout = setTimeout(() => attempt.abort(), 3_000);
       try {
+        runtime.markStartup?.("probe-start");
         const info = await probeServer(
-          getEffectiveActiveServerProfile(state),
+          currentProfile,
           state.activeToken,
-          AbortSignal.any([waitingSignal, attempt.signal]),
+          AbortSignal.any([waitingSignal, attempt.signal, changed.signal]),
         );
         waitingSignal.throwIfAborted();
+        if (changed.signal.aborted) continue;
         return { state, info };
       } catch (error) {
         waitingSignal.throwIfAborted();
+        if (changed.signal.aborted) continue;
         if (!attempt.signal.aborted && !(error instanceof ServerConnectionError)) throw error;
         lastError = error;
       } finally {
@@ -97,12 +118,13 @@ export async function connectServer(
           new Promise<void>((resolve) => {
             retryTimer = setTimeout(resolve, 1_000);
           }),
-          waitingSignal,
+          AbortSignal.any([waitingSignal, changed.signal]),
         );
+      } catch (error) {
+        if (!changed.signal.aborted) throw error;
       } finally {
         clearTimeout(retryTimer);
       }
-      state = await abortable(readRuntimeState(), waitingSignal);
     }
   } catch (error) {
     signal.throwIfAborted();
@@ -112,5 +134,6 @@ export async function connectServer(
     throw error;
   } finally {
     clearTimeout(timeout);
+    unsubscribe?.();
   }
 }

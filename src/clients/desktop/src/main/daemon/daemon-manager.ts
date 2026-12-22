@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { get } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -14,6 +15,25 @@ import {
 } from "./registration";
 
 const execFileAsync = promisify(execFile);
+
+/** 本机健康检查只接受直接返回的成功状态。The local health check accepts only a direct success response. */
+export function isLocalServerHealthy(baseUrl: string): Promise<boolean> {
+  const url = new URL("/api/health/live", baseUrl);
+  if (url.username || url.password) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    get(url, { signal: AbortSignal.timeout(1_000) }, (response) => {
+      response.on("error", () => resolve(false));
+      response.on("end", () =>
+        resolve(
+          response.statusCode !== undefined &&
+            response.statusCode >= 200 &&
+            response.statusCode < 300,
+        ),
+      );
+      response.resume();
+    }).on("error", () => resolve(false));
+  });
+}
 
 export class DaemonManager {
   public constructor(
@@ -115,20 +135,7 @@ export class DaemonManager {
     if (!running) return false;
 
     // Setup 期间的 Server 也可以复用。Reuse a live Server while setup is pending.
-    try {
-      const response = await fetch(new URL("/api/health/live", runtime.baseUrl), {
-        redirect: "error",
-        signal: AbortSignal.timeout(1_000),
-      });
-      return response.ok;
-    } catch (error) {
-      if (
-        error instanceof TypeError ||
-        (error instanceof DOMException && error.name === "TimeoutError")
-      )
-        return false;
-      throw error;
-    }
+    return isLocalServerHealthy(runtime.baseUrl);
   }
 
   private async installSystemdUserService(): Promise<void> {

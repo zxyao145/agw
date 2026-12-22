@@ -142,13 +142,14 @@ public sealed partial class ConversationTurnQueryService
             .ConfigureAwait(false);
         if (!ownsProject)
             return null;
-        var conversationIds = _dbContext
-            .ProjectConversations.AsNoTracking()
-            .Where(conversation => conversation.ProjectId == query.ProjectId && conversation.CreateBy == owner)
-            .Select(conversation => conversation.Id);
-        var turns = _dbContext
-            .ProjectConversationTurns.AsNoTracking()
-            .Where(turn => conversationIds.Contains(turn.ProjectConversationId));
+        // 直接关联会话，避免 SQLite 为两次状态查询分别创建完整的 ID 列表。
+        // Join conversations directly so SQLite need not build the full ID list for each status query.
+        var turns =
+            from conversation in _dbContext.ProjectConversations.AsNoTracking()
+            join turn in _dbContext.ProjectConversationTurns.AsNoTracking()
+                on conversation.Id equals turn.ProjectConversationId
+            where conversation.ProjectId == query.ProjectId && conversation.CreateBy == owner
+            select turn;
         var activeTurns = await turns
             .Where(turn =>
                 turn.Status == ProjectConversationTurnStatus.Accepted

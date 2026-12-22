@@ -378,6 +378,29 @@ public sealed class ConversationTurnQueryServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GetActivityAsync_MixedOwnersAndProjects_ReturnsOnlyRequestedOwnersConversations()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var context = new AgwDbContext(_options);
+        var projectId = AddProject(context, "tester");
+        var otherProjectId = AddProject(context, "tester");
+        var current = AddConversation(context, projectId, "tester");
+        var other = AddConversation(context, otherProjectId, "tester");
+        var foreign = AddConversation(context, projectId, "another-user");
+        AddTurn(context, current, ProjectConversationTurnStatus.Running, 0);
+        AddTurn(context, other, ProjectConversationTurnStatus.Running, 0);
+        AddTurn(context, foreign, ProjectConversationTurnStatus.Failed, 0);
+        await context.SaveChangesAsync(token);
+
+        var activity = await new ConversationTurnQueryService(context, _user).GetActivityAsync(
+            new() { ProjectId = projectId },
+            token
+        );
+
+        Assert.Equal(current, Assert.Single(activity!.Items).ConversationId);
+    }
+
+    [Fact]
     public async Task GetActivityAsync_EarlierTurnStillRunning_ReturnsRunningWithThatTurn()
     {
         // Arrange: the latest turn finished while an earlier turn is still running.

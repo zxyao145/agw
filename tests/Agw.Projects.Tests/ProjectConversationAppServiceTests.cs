@@ -3,6 +3,7 @@ using System.Text.Json;
 using Agw.Infrastructure.Data;
 using Agw.Projects.Application.Persistence;
 using Agw.Shared;
+using Agw.Shared.Configuration;
 using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Data.Entities.Executions;
 using Agw.Shared.Data.Entities.Projects;
@@ -10,10 +11,12 @@ using Agw.Shared.Exceptions;
 using Agw.Shared.Extensions;
 using Agw.Shared.Utils;
 using Agw.Testing;
+using Agw.Tests;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.AI;
+using Npgsql;
 
 namespace Agw.Projects.Tests;
 
@@ -294,6 +297,179 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         var filteredConversation = Assert.Single(filtered.Items);
         Assert.Equal("context-4", filteredConversation.ContextId);
         Assert.Equal(1, filtered.Total);
+    }
+
+    [Fact]
+    public async Task ListResponsesAsync_Sqlite_UsesDatabasePagingAndRanksTasksByUtcInstant()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        _databaseFixture.CopySchemaTo(connection, TestContext.Current.CancellationToken);
+        var counter = new CommandCounterInterceptor();
+        await using var db = new AgwDbContext(CreateOptions(connection, counter));
+        await AssertConversationRankingAsync(db, counter);
+    }
+
+    [Fact]
+    public async Task ListResponsesAsync_Sqlite_OrdersEquivalentUtcTimesAndOffsetsAcrossPages()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(token);
+        _databaseFixture.CopySchemaTo(connection, token);
+        await using var db = new AgwDbContext(CreateOptions(connection));
+        var projectId = Guid.CreateVersion7();
+        db.Projects.Add(CreateProject(projectId, "Project"));
+        var ids = Enumerable.Range(1, 12).Select(i => Guid.Parse($"00000000-0000-0000-0000-{i:D12}")).ToArray();
+        for (var i = 0; i < ids.Length; i++)
+            db.ProjectConversations.Add(CreateContext(ids[i], projectId, $"context-{i}", $"Conversation {i}"));
+        await db.SaveChangesAsync(token);
+
+        string[] timestamps =
+        [
+            "2026-12-01 01:00:00.000+00:00",
+            "2026-12-01 01:00:00+00:00",
+            "2026-12-01 01:00:00.1000+00:00",
+            "2026-12-01 01:00:00.1+00:00",
+            "2026-12-01 01:00:00.1000001+00:00",
+            "2026-12-01 09:00:00.1000002+08:00",
+            "2026-12-01 01:00:00.2+00:00",
+            "2026-12-01 01:00:00.20+00:00",
+            "2026-12-01 01:00:00.3+00:00",
+            "2026-12-01 01:00:00.30+00:00",
+            "2026-12-01 01:00:00.4+00:00",
+            "2026-12-01 01:00:00.40+00:00",
+        ];
+        for (var i = 0; i < ids.Length; i++)
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE project_conversation SET create_time = {timestamps[i]}, update_time = NULL WHERE id = {ids[i]}",
+                token
+            );
+
+        var service = CreateService(db);
+        var first = await service.ListResponsesAsync(
+            projectId,
+            new ProjectConversationListQuery { PageSize = 10 },
+            token
+        );
+        var second = await service.ListResponsesAsync(
+            projectId,
+            new ProjectConversationListQuery { PageSize = 10, PageIndex = 2 },
+            token
+        );
+        Assert.Equal(ids.Reverse(), first.Items.Concat(second.Items).Select(item => item.ConversationId));
+
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE project_conversation SET create_time = {"2026-12-01 01:00:00.1000002+00:00"} WHERE id = {ids[5]}",
+            token
+        );
+        first = await service.ListResponsesAsync(projectId, new ProjectConversationListQuery { PageSize = 10 }, token);
+        second = await service.ListResponsesAsync(
+            projectId,
+            new ProjectConversationListQuery { PageSize = 10, PageIndex = 2 },
+            token
+        );
+        Assert.Equal(ids.Reverse(), first.Items.Concat(second.Items).Select(item => item.ConversationId));
+    }
+
+    public static bool PostgresEnabled => IsolatedTestConnections.Postgres != null;
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test database.")]
+    public async Task ListResponsesAsync_Postgres_UsesDatabasePagingAndRanksTasksByUtcInstant()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var settings = new NpgsqlConnectionStringBuilder(IsolatedTestConnections.Postgres!) { Pooling = false };
+        var name = $"agw_conversation_list_{Guid.NewGuid():N}";
+        await using var admin = new NpgsqlConnection(settings.ConnectionString);
+        await admin.OpenAsync(token);
+        await using (var create = new NpgsqlCommand($"CREATE DATABASE {name}", admin))
+            await create.ExecuteNonQueryAsync(token);
+        try
+        {
+            settings.Database = name;
+            var counter = new CommandCounterInterceptor();
+            var options = new DbContextOptionsBuilder<AgwDbContext>();
+            AgwDbContextOptionsConfigurator.Configure(options, DatabaseProvider.Postgres, settings.ConnectionString);
+            await using var db = new AgwDbContext(options.AddInterceptors(counter).Options);
+            await db.Database.EnsureCreatedAsync(token);
+            await AssertConversationRankingAsync(db, counter);
+        }
+        finally
+        {
+            await using var drop = new NpgsqlCommand($"DROP DATABASE {name} WITH (FORCE)", admin);
+            await drop.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
+    private static async Task AssertConversationRankingAsync(AgwDbContext db, CommandCounterInterceptor counter)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var service = CreateService(db);
+        var projectId = Guid.CreateVersion7();
+        db.Projects.Add(CreateProject(projectId, "Project"));
+        var first = CreateContext(Guid.CreateVersion7(), projectId, "first", "First");
+        var second = CreateContext(Guid.CreateVersion7(), projectId, "second", "Second");
+        var empty = CreateContext(Guid.CreateVersion7(), projectId, "empty", "Empty");
+        var start = new DateTimeOffset(2026, 12, 1, 1, 0, 0, TimeSpan.Zero);
+        var end = start.AddMinutes(1);
+        var earlier = end.AddTicks(db.Database.IsSqlite() ? -1 : -10);
+        if (db.Database.IsSqlite())
+            earlier = earlier.ToOffset(TimeSpan.FromMinutes(345));
+        first.UpdateTime = end;
+        second.UpdateTime = earlier;
+        empty.UpdateTime = start.AddMinutes(-1);
+        db.ProjectConversations.AddRange(first, second, empty);
+
+        ProjectConversationChatHistory Record(Guid conversation, int task, int id, DateTimeOffset created) =>
+            new()
+            {
+                Id = Guid.Parse($"00000000-0000-0000-0000-{id:D12}"),
+                ConversationId = conversation,
+                TaskId = Guid.Parse($"00000000-0000-0000-0000-{task:D12}"),
+                CreateTime = created,
+                UpdateTime = end,
+                Status = TaskExecutionStatus.Running,
+            };
+        var winner = Record(first.Id, 2, 4, end);
+        winner.Status = TaskExecutionStatus.Failed;
+        winner.Error = "record";
+        winner.TaskErrorMessage = "task";
+        var canceled = Record(second.Id, 4, 7, earlier);
+        canceled.Status = TaskExecutionStatus.Canceled;
+        canceled.Error = "canceled";
+        for (var i = 8; i < 108; i++)
+        {
+            var older = Record(second.Id, 5, i, earlier);
+            older.UpdateTime = null;
+            db.ProjectConversationChatHistories.Add(older);
+        }
+        db.ProjectConversationChatHistories.AddRange(
+            Record(first.Id, 1, 1, end),
+            Record(first.Id, 2, 2, end),
+            Record(first.Id, 2, 3, end),
+            winner,
+            Record(first.Id, 3, 5, earlier),
+            Record(first.Id, 3, 6, end),
+            canceled
+        );
+        await db.SaveChangesAsync(token);
+        counter.Reset();
+        var page = await service.ListResponsesAsync(
+            projectId,
+            new ProjectConversationListQuery { PageSize = 10 },
+            token
+        );
+        Assert.Equal(3, page.Total);
+        Assert.Equal([first.Id, second.Id, empty.Id], page.Items.Select(i => i.ConversationId));
+        Assert.Null(page.Items[2].LatestStatus);
+        Assert.Equal(3, page.Items[0].ExecutionCount);
+        Assert.Equal(TaskExecutionStatus.Failed, page.Items[0].LatestStatus);
+        Assert.Equal("task", page.Items[0].ErrorMessage);
+        Assert.Equal(TaskExecutionStatus.Canceled, page.Items[1].LatestStatus);
+        Assert.Equal(2, page.Items[1].ExecutionCount);
+        Assert.Equal("canceled", page.Items[1].ErrorMessage);
+        Assert.Contains(counter.Commands, sql => sql.Contains("LIMIT") && sql.Contains("OFFSET"));
+        Assert.Equal(2, counter.StatusRows);
     }
 
     [Fact]
@@ -1989,10 +2165,24 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
     {
         public int ReaderCommandCount { get; private set; }
         public List<string> Commands { get; } = [];
+        public int StatusRows { get; private set; }
+
+        public override InterceptionResult DataReaderDisposing(
+            DbCommand command,
+            DataReaderDisposingEventData eventData,
+            InterceptionResult result
+        )
+        {
+            if (command.CommandText.Contains("row_number()", StringComparison.OrdinalIgnoreCase))
+                // 完整读取包含最后一次返回 false 的 Read。A full enumeration includes the final unsuccessful Read.
+                StatusRows += eventData.ReadCount - 1;
+            return base.DataReaderDisposing(command, eventData, result);
+        }
 
         public void Reset()
         {
             ReaderCommandCount = 0;
+            StatusRows = 0;
             Commands.Clear();
         }
 

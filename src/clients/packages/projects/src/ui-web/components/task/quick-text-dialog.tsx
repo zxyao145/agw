@@ -33,12 +33,19 @@ export function QuickTextDialog({ quickCommands, onCommandSelect }: QuickTextDia
   const [loadedCommands, setLoadedCommands] = useState<QuickTextOption[]>(quickCommands ?? []);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
-    if (quickCommands) return;
+    if (!open || quickCommands) return;
+    let active = true;
     setLoading(true);
     void listQuickPrompts()
-      .then((items: QuickPrompt[]) => setLoadedCommands(items))
-      .catch(() => setLoadedCommands([]))
-      .finally(() => setLoading(false));
+      .catch(() => [])
+      .then((items: QuickPrompt[]) => {
+        if (!active) return;
+        setLoadedCommands(items);
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [quickCommands, open]);
 
   const handleSelect = (text: string) => {
