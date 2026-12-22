@@ -348,7 +348,11 @@ test("ConversationSidebar_ThemeClasses_ScaleWithTheInterfaceAndAcceptOverrides",
         getComputedStyle(sidebar.querySelector(".agw-conversation-button")!).height,
         getComputedStyle(sidebar.querySelector(".agw-conversation-tools")!).gap,
       ]);
-  assert.deepEqual(await metrics(), ["14px", "12px", "32px", "6px"]);
+  assert.deepEqual(await metrics(), ["14px", "12px", "32px", "0px"]);
+  const clock = await page
+    .locator(".agw-conversation-row.is-active .agw-conversation-button")
+    .evaluate((button) => getComputedStyle(button, "::after").content);
+  assert.equal(clock, '"00:01"');
   await page.evaluate(async () => {
     document.documentElement.style.fontSize = "20px";
     await Promise.all(
@@ -358,7 +362,7 @@ test("ConversationSidebar_ThemeClasses_ScaleWithTheInterfaceAndAcceptOverrides",
         .map((item) => item.finished),
     );
   });
-  assert.deepEqual(await metrics(), ["17.5px", "15px", "40px", "7.5px"]);
+  assert.deepEqual(await metrics(), ["17.5px", "15px", "40px", "0px"]);
   const sheet = await page.addStyleTag({
     content: ".agw-conversation-tools { gap: 4px } .agw-conversation-title { font-style: italic }",
   });

@@ -490,6 +490,7 @@ test("a persisted CSS theme styles the document, follows mode and cleans up acro
   );
   const sheet = style();
   assert.equal(sheet?.textContent, css);
+  assert.ok(root().hasAttribute("data-extension-theme"));
   assert.deepEqual(current?.appliedTheme, { id: paper.theme, title: "Paper" });
   assert.deepEqual(calls, []);
   view.rerender({ appearance: { ...paper, mode: "dark" } });
@@ -500,14 +501,17 @@ test("a persisted CSS theme styles the document, follows mode and cleans up acro
   view.rerender({ appearance: appearance({ theme: "soft-theme:soft" }) });
   await environment.waitFor(() => assert.equal(variable("--background"), "#ffffff"));
   assert.equal(style(), null);
+  assert.ok(root().hasAttribute("data-extension-theme"));
   view.rerender({ appearance: paper });
   assert.deepEqual(writtenVariables(), []);
   assert.equal(style()?.textContent, css);
   view.rerender({ appearance: appearance() });
   assert.equal(style(), null);
+  assert.ok(!root().hasAttribute("data-extension-theme"));
   view.rerender({ appearance: paper });
   view.unmount();
   assert.equal(style(), null);
+  assert.ok(!root().hasAttribute("data-extension-theme"));
 });
 
 test("rescan replaces the selected CSS and disabling the extension restores Default", async () => {

@@ -151,6 +151,71 @@
   }
 }
 
+/* 默认主题使用一体式双栏，CSS 主题可用同一变量启用。
+   The default theme uses the unified sidebar. CSS themes can opt in with the same variable. */
+:root:not([data-extension-theme]) {
+  --agw-sidebar-layout: unified;
+}
+
+@container style(--agw-sidebar-layout: unified) {
+  .agw-ribbon {
+    @apply w-12 gap-1.5;
+  }
+
+  .agw-ribbon-item .agw-workspace-icon {
+    @apply size-4.5;
+  }
+
+  .agw-conversation-header {
+    @apply min-h-11.5 border-b-0 bg-transparent pr-2 pl-4;
+  }
+
+  .agw-conversation-tools {
+    @apply gap-0 text-muted-foreground;
+  }
+
+  .agw-conversation-tools button {
+    @apply size-7;
+  }
+
+  .agw-conversation-group {
+    @apply mx-2;
+  }
+
+  .agw-conversation-date {
+    @apply rounded-md px-2 font-medium;
+  }
+
+  .agw-conversation-items {
+    @apply mt-0;
+  }
+
+  .agw-conversation-row + .agw-conversation-row {
+    @apply mt-0.5;
+  }
+
+  .agw-conversation-row:not(.is-active, .is-selected) {
+    --accent: color-mix(in srgb, var(--sidebar-foreground) 6%, var(--sidebar));
+  }
+
+  .agw-conversation-row.is-active {
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--color-black) 8%, transparent);
+  }
+
+  .agw-conversation-button {
+    @apply px-2 text-13;
+  }
+
+  .agw-conversation-status:empty {
+    @apply hidden;
+  }
+
+  .agw-conversation-button::after {
+    @apply flex-none text-11 text-muted-foreground tabular-nums;
+    content: attr(data-time);
+  }
+}
+
 /* 全屏弹窗复用 macOS 标题栏高度，顶部留出与底边框相同的空间。
    Match the macOS title bar and balance the bottom border with equal space above. */
 :where(:root[data-agw-platform="darwin"] [data-slot="dialog-content"][data-size="fullscreen"])

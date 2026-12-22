@@ -196,11 +196,13 @@ export function ThemeProvider({
   const writtenRef = React.useRef<readonly string[]>([]);
   const styleRef = React.useRef<HTMLStyleElement | null>(null);
   React.useLayoutEffect(() => {
+    const previous = appliedRef.current;
     appliedRef.current = applied;
     const names = Object.keys(applied.tokens);
-    if (names.length || writtenRef.current.length || applied.css !== null || styleRef.current) {
+    if (!isDefaultTheme(applied.id) || !isDefaultTheme(previous.id)) {
       const root = document.documentElement;
       withoutTransitions(() => {
+        root.toggleAttribute("data-extension-theme", !isDefaultTheme(applied.id));
         styleRef.current?.remove();
         styleRef.current = null;
         for (const name of writtenRef.current) root.style.removeProperty(name);
@@ -226,6 +228,7 @@ export function ThemeProvider({
       styleRef.current?.remove();
       styleRef.current = null;
       for (const name of writtenRef.current) root.style.removeProperty(name);
+      root.removeAttribute("data-extension-theme");
       root.removeAttribute(WORKSPACE_BACKDROP_ATTRIBUTE);
       writtenRef.current = [];
     },
