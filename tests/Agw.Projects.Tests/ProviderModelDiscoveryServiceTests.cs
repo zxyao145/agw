@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
+using Agw.Providers;
+using Agw.Providers.Application;
 using Agw.Providers.Contracts;
 using Agw.Providers.Contracts.Manager;
 using Agw.Providers.Infrastructure;
@@ -9,6 +11,8 @@ using Agw.Shared.Exceptions;
 using Agw.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agw.Projects.Tests;
@@ -45,6 +49,96 @@ public class ProviderModelDiscoveryServiceTests
         Assert.Equal(new AuthenticationHeaderValue("Bearer", "secret"), capturedRequest.Headers.Authorization);
     }
 
+    [Theory]
+    [InlineData("/", "/v1/models")]
+    [InlineData("/gateway/", "/gateway/v1/models")]
+    [InlineData("/gateway/v1/", "/gateway/v1/models")]
+    public async Task DiscoverAsync_Anthropic_RequestsAllPagesWithApiKey(string endpointPath, string modelsPath)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = CreateDiscoveryServer();
+        server.MapGet(
+            modelsPath,
+            (HttpRequest request) =>
+            {
+                Assert.Equal("test-key", request.Headers["x-api-key"].ToString());
+                Assert.Equal("2023-06-01", request.Headers["anthropic-version"].ToString());
+                Assert.False(request.Headers.ContainsKey("Authorization"));
+                return request.Query["after_id"].ToString() switch
+                {
+                    "" => Results.Ok(
+                        new
+                        {
+                            data = new[] { new { id = "claude+a" } },
+                            has_more = true,
+                            last_id = "claude+a",
+                        }
+                    ),
+                    "claude+a" => Results.Ok(
+                        new { data = new[] { new { id = "claude+a" }, new { id = " claude-b " } }, has_more = false }
+                    ),
+                    _ => Results.BadRequest(),
+                };
+            }
+        );
+        await server.StartAsync(token);
+        using var scope = server.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IProviderModelDiscoveryService>();
+
+        var endpoint = server.Urls.Single() + endpointPath;
+        var result = await service.DiscoverAsync(
+            new ProviderModelDiscoveryRequest(ProviderType.Anthropic, endpoint, " test-key "),
+            token
+        );
+
+        Assert.Equal(["claude+a", "claude-b"], result.ModelNames);
+    }
+
+    [Theory]
+    [InlineData("/redirect")]
+    [InlineData("/missing-cursor")]
+    [InlineData("/repeated-cursor")]
+    public async Task DiscoverAsync_AnthropicRedirectOrInvalidPagination_ThrowsDiscoveryFailed(string path)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = CreateDiscoveryServer();
+        var data = new[] { new { id = "claude-a" } };
+        var pages = 0;
+        server.MapGet("/redirect/v1/models", () => Results.Redirect("/other"));
+        server.MapGet("/other", () => new { data });
+        server.MapGet("/missing-cursor/v1/models", () => new { data, has_more = true });
+        server.MapGet(
+            "/repeated-cursor/v1/models",
+            () =>
+                new
+                {
+                    data,
+                    has_more = ++pages <= 2,
+                    last_id = "claude-a",
+                }
+        );
+        await server.StartAsync(token);
+        using var scope = server.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IProviderModelDiscoveryService>();
+
+        var exception = await Assert.ThrowsAsync<AgwException>(() =>
+            service.DiscoverAsync(
+                new ProviderModelDiscoveryRequest(ProviderType.Anthropic, server.Urls.Single() + path, "test-key"),
+                token
+            )
+        );
+
+        Assert.Equal(ErrorCodes.ProviderModelDiscoveryFailed.Code, exception.Code);
+    }
+
+    private static WebApplication CreateDiscoveryServer()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddProviders(builder.Configuration);
+        return builder.Build();
+    }
+
     [Fact]
     public async Task DiscoverAsync_UnsupportedProvider_ThrowsBeforeSendingRequest()
     {
@@ -57,7 +151,7 @@ public class ProviderModelDiscoveryServiceTests
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>
             service.DiscoverAsync(
-                new ProviderModelDiscoveryRequest(ProviderType.Anthropic, "https://example.test/v1", "secret"),
+                new ProviderModelDiscoveryRequest((ProviderType)int.MaxValue, "https://example.test/v1", "secret"),
                 TestContext.Current.CancellationToken
             )
         );
@@ -66,8 +160,10 @@ public class ProviderModelDiscoveryServiceTests
         Assert.False(requestSent);
     }
 
-    [Fact]
-    public async Task DiscoverAsync_EmptyApiKey_ThrowsBeforeSendingRequest()
+    [Theory]
+    [InlineData(ProviderType.OpenAIChatCompletions)]
+    [InlineData(ProviderType.Anthropic)]
+    public async Task DiscoverAsync_EmptyApiKey_ThrowsBeforeSendingRequest(ProviderType providerType)
     {
         var requestSent = false;
         var service = CreateService(_ =>
@@ -78,7 +174,7 @@ public class ProviderModelDiscoveryServiceTests
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>
             service.DiscoverAsync(
-                new ProviderModelDiscoveryRequest(ProviderType.OpenAIChatCompletions, "https://example.test/v1", "  "),
+                new ProviderModelDiscoveryRequest(providerType, "https://example.test/v1", "  "),
                 TestContext.Current.CancellationToken
             )
         );
@@ -87,8 +183,10 @@ public class ProviderModelDiscoveryServiceTests
         Assert.False(requestSent);
     }
 
-    [Fact]
-    public async Task DiscoverAsync_InvalidEndpoint_ThrowsBeforeSendingRequest()
+    [Theory]
+    [InlineData(ProviderType.OpenAIChatCompletions)]
+    [InlineData(ProviderType.Anthropic)]
+    public async Task DiscoverAsync_InvalidEndpoint_ThrowsBeforeSendingRequest(ProviderType providerType)
     {
         var requestSent = false;
         var service = CreateService(_ =>
@@ -99,7 +197,7 @@ public class ProviderModelDiscoveryServiceTests
 
         var exception = await Assert.ThrowsAsync<AgwException>(() =>
             service.DiscoverAsync(
-                new ProviderModelDiscoveryRequest(ProviderType.OpenAIChatCompletions, "not-a-url", "secret"),
+                new ProviderModelDiscoveryRequest(providerType, "not-a-url", "secret"),
                 TestContext.Current.CancellationToken
             )
         );
