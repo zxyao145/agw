@@ -405,8 +405,7 @@ div[role="option"]:hover {
   }
 
   .agw-project-tab-list {
-    @apply flex h-8 shrink-0 items-stretch gap-0.5 rounded-lg p-0.5;
-    background: color-mix(in oklab, var(--muted) 96%, var(--foreground));
+    @apply flex h-8 shrink-0 items-stretch gap-0.5 rounded-lg bg-background p-0.5;
     -webkit-app-region: no-drag;
   }
 
@@ -419,14 +418,6 @@ div[role="option"]:hover {
     + .agw-project-tab:not(.is-active)
     .agw-project-tab-link::before {
     @apply absolute -left-px h-3 w-px bg-foreground/15 content-[''];
-  }
-
-  .agw-project-tab:hover {
-    @apply bg-background/50 text-foreground;
-  }
-
-  .agw-project-tab.is-active {
-    @apply bg-background text-foreground;
   }
 
   .agw-project-tab-link {
@@ -589,10 +580,12 @@ div[role="option"]:hover {
     @apply relative flex h-8 max-w-60 shrink-0 cursor-pointer items-center rounded-t-lg pr-0.5 text-muted-foreground;
   }
 
+  .agw-project-tab:hover,
   .agw-workspace-tab:hover {
     @apply bg-muted/50 text-foreground;
   }
 
+  .agw-project-tab.is-active,
   .agw-workspace-tab.is-active {
     @apply bg-muted text-foreground;
   }
