@@ -198,7 +198,7 @@ function renderBar() {
   return { activated, pinned, closed, moved, a, b, c };
 }
 
-test("workspace tab titles and path descriptions are text-selectable", () => {
+test("tab text cannot be selected and Copy Title omits the distinguishing path", async () => {
   const tabs = tabBar.describeTabs(
     group([file("a", "src/a/index.ts"), file("b", "src/b/index.ts")]),
     context,
@@ -217,33 +217,21 @@ test("workspace tab titles and path descriptions are text-selectable", () => {
   );
 
   const active = environment.screen.getByRole("tab", { name: "index.ts src/a" });
-  const selectableText = active.querySelectorAll("[data-selectable-text]");
-  assert.deepEqual(
-    Array.from(selectableText, (element) => element.textContent),
-    ["index.ts", "src/a"],
+  assert.equal(active.querySelector("[data-selectable-text], .select-text"), null);
+  assert.ok(active.classList.contains("select-none"));
+  environment.fireEvent.contextMenu(active);
+  environment.fireEvent.click(
+    await environment.screen.findByRole("menuitem", { name: "Copy Title" }),
   );
-  assert.ok(
-    Array.from(selectableText).every((element) => element.classList.contains("select-text")),
-  );
+  assert.equal(await navigator.clipboard.readText(), "index.ts");
 });
 
-test("selecting a tab title does not activate it; only the icon starts a tab drag", () => {
-  const { a, activated, pinned } = renderBar();
-  const title = a.querySelector<HTMLElement>("[data-selectable-text]");
+test("only the icon starts a tab drag", () => {
+  const { a } = renderBar();
   const dragHandle = a.querySelector<HTMLElement>(".agw-workspace-tab-icon");
-  assert.ok(title);
   assert.ok(dragHandle);
   assert.equal(a.draggable, false);
   assert.equal(dragHandle.draggable, true);
-
-  environment.selectWithPointer(a, title, 17);
-  environment.fireEvent.click(a, { button: 0, detail: 1 });
-  assert.deepEqual(activated, []);
-  assert.deepEqual(pinned, []);
-  assert.equal(environment.window.getSelection()?.toString(), title.textContent);
-
-  environment.clickWithPointer(a, 18);
-  assert.deepEqual(activated, ["a"]);
 });
 
 test("image tab icons use the tab drag handle instead of native image dragging", () => {
@@ -394,7 +382,7 @@ test("a registered extension tab reloads its view from the context menu", async 
   await closeMenu();
 });
 
-test("the empty space after the tabs opens a new conversation from its context menu", async (t) => {
+test("the tab bar opens new conversations from the plus button and context menu", async (t) => {
   const store = await createTestTabs(t);
   store.openConversation("existing", { preview: false });
   const group = store.getSnapshot().group!;
@@ -412,6 +400,11 @@ test("the empty space after the tabs opens a new conversation from its context m
   );
 
   const list = environment.screen.getByRole("tablist", { name: "Open tabs" });
+  environment.fireEvent.click(environment.screen.getByRole("button", { name: "New conversation" }));
+  const draft = activeTabOf(store.getSnapshot().group!);
+  assert.equal(draft?.kind, "chat");
+  assert.equal(draft.conversationId, null);
+  await store.close([draft.id]);
   environment.fireEvent.contextMenu(list.lastElementChild!);
   const item = environment.screen.getByRole("menuitem", { name: "New Conversation" });
   assert.deepEqual(environment.screen.getAllByRole("menuitem"), [item]);

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Tooling;
 
@@ -15,6 +16,8 @@ public record ProjectCreateRequest(
     Dictionary<string, string>? EnvironmentVariables = null,
     List<ProjectDirectory>? AdditionalDirectories = null
 );
+
+public sealed record ProjectIconUpdateRequest(Guid ProjectId, [property: JsonRequired] string? Icon);
 
 public record ProjectUpdateRequest(
     string Name,
@@ -63,7 +66,8 @@ public sealed record ProjectResponse(
     string? CreateBy,
     DateTimeOffset? UpdateTime,
     string? UpdateBy,
-    IReadOnlyList<ProjectDirectory>? AdditionalDirectories = null
+    IReadOnlyList<ProjectDirectory>? AdditionalDirectories = null,
+    string? Icon = null
 )
 {
     public static ProjectResponse FromDomain(Project project) =>
@@ -83,6 +87,7 @@ public sealed record ProjectResponse(
             project.CreateBy,
             project.UpdateTime,
             project.UpdateBy,
-            project.AdditionalDirectories
+            project.AdditionalDirectories,
+            project.Icon
         );
 }

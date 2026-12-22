@@ -12,6 +12,7 @@ public class Project : BaseEntity, IAggregateRoot
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? Icon { get; set; }
     public ProjectType Type { get; set; } = ProjectType.UserDefined;
     public string? Description { get; set; }
     public string? Workspace { get; set; }

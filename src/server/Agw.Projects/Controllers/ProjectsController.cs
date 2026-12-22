@@ -99,6 +99,17 @@ public class ProjectsController : ControllerBase
             : ApiResult.Ok(ProjectResponse.FromDomain(updated));
     }
 
+    [HttpPut("icon")]
+    [ProducesApiResult]
+    public async Task<IActionResult> UpdateIconAsync(
+        [FromBody] ProjectIconUpdateRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        var updated = await _projectAppService.UpdateIconAsync(request.ProjectId, request.Icon, cancellationToken);
+        return updated ? ApiResult.Ok() : ErrorCodes.ResourceNotFound.ToApiResult();
+    }
+
     [HttpDelete("{id:guid}")]
     [ProducesApiResult]
     public async Task<IActionResult> DeleteAsync(Guid id)

@@ -382,15 +382,13 @@ public sealed class InitialMigrationTests
         using var user = UserInfoUtil.Push(
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, ownerUserId)], "test"))
         );
-        dbContext.Projects.Add(
-            new()
-            {
-                Id = projectId,
-                Name = "Trace migration project",
-                CreateBy = ownerUserId,
-            }
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $$"""
+            INSERT INTO project (id, name, type, tools, environment_variables, create_by, create_time)
+            VALUES ({{projectId}}, 'Trace migration project', 0, '[]', '{}', {{ownerUserId}}, {{timestamp}});
+            """,
+            token
         );
-        await dbContext.SaveChangesAsync(token);
 
         await dbContext.Database.ExecuteSqlInterpolatedAsync(
             $$"""
@@ -420,6 +418,7 @@ public sealed class InitialMigrationTests
 
         await dbContext.Database.MigrateAsync(token);
 
+        Assert.Null((await dbContext.Projects.SingleAsync(item => item.Id == projectId, token)).Icon);
         var traces = await dbContext.Traces.IgnoreQueryFilters().OrderBy(trace => trace.Id).ToListAsync(token);
         Assert.Equal(2, traces.Count);
         var matched = Assert.Single(traces, trace => trace.Id == matchedTraceId);

@@ -2493,6 +2493,7 @@ export function Chat({
           <div className="agw-chat-column-area relative flex min-h-full min-w-0 max-w-5xl flex-1">
             {/* 对话列表和输入框共用同一个宽度容器，保证两者严格对齐 */}
             <div
+              data-empty={isEmptyConversation || undefined}
               className={cn(
                 "agw-chat-column mx-auto flex w-full max-w-3xl flex-col",
                 isEmptyConversation ? "self-center" : "min-h-full",

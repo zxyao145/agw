@@ -8583,6 +8583,49 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/projects/icon": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["ProjectIconUpdateRequest"];
+          "text/json": components["schemas"]["ProjectIconUpdateRequest"];
+          "application/*+json": components["schemas"]["ProjectIconUpdateRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/model-providers": {
     parameters: {
       query?: never;
@@ -12988,6 +13031,11 @@ export interface components {
       id: string;
       path: string;
     };
+    ProjectIconUpdateRequest: {
+      /** Format: uuid */
+      projectId: string;
+      icon: null | string;
+    };
     ProjectMcpToolServerRelationResponse: {
       /** Format: uuid */
       projectId: string;
@@ -13021,6 +13069,7 @@ export interface components {
       updateTime: null | string;
       updateBy: null | string;
       additionalDirectories?: null | components["schemas"]["ProjectDirectory"][];
+      icon?: null | string;
     };
     ProjectSkillRelationResponse: {
       /** Format: uuid */

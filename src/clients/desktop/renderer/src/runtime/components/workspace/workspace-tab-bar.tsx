@@ -2,17 +2,18 @@
 
 import * as React from "react";
 import {
+  Button,
   cn,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
-  useTextSelectionGesture,
 } from "@agw/components";
 import type { ConversationStatus, ExecutionStatus } from "@agw/chat-runtime";
 import { shouldShowFileDiff, type ProjectDirectoryOption } from "@agw/projects";
-import { X } from "lucide-react";
+import { Plus, X } from "lucide-react";
+import { toast } from "sonner";
 
 import { fileBaseName } from "../../extensions/file-viewer-patterns";
 import type { WorkspaceIcon, WorkspaceView } from "../../extensions/workspace-registry";
@@ -233,14 +234,12 @@ type TabItemProps = {
 function WorkspaceTabLabel({ bar, view, index, drag, focus }: TabItemProps) {
   const { tab, title, description, unsaved, icon, status } = view;
   const active = bar.activeTabId === tab.id;
-  const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
   return (
     <button
-      {...pointerHandlers}
       ref={(element) => focus.register(tab.id, element)}
       type="button"
       role="tab"
-      className={cn("agw-workspace-tab-label", tab.preview && "is-preview")}
+      className={cn("agw-workspace-tab-label select-none", tab.preview && "is-preview")}
       id={`workspace-tab-${tab.id}`}
       data-tab-id={tab.id}
       data-tab-kind={tab.kind}
@@ -249,14 +248,8 @@ function WorkspaceTabLabel({ bar, view, index, drag, focus }: TabItemProps) {
       aria-controls={`workspace-tab-panel-${tab.id}`}
       aria-description={unsaved ? "Unsaved changes" : tab.preview ? "Preview" : undefined}
       tabIndex={active || (bar.activeTabId === null && index === 0) ? 0 : -1}
-      onClick={(event) => {
-        if (preventSelectionClick(event)) return;
-        bar.onActivate(tab.id);
-      }}
-      onDoubleClick={(event) => {
-        if (preventSelectionClick(event)) return;
-        bar.onPin(tab.id);
-      }}
+      onClick={() => bar.onActivate(tab.id)}
+      onDoubleClick={() => bar.onPin(tab.id)}
       onKeyDown={(event) => focus.keys(event, index)}
     >
       <span
@@ -271,13 +264,9 @@ function WorkspaceTabLabel({ bar, view, index, drag, focus }: TabItemProps) {
       >
         <WorkspaceIconView icon={icon} className="shrink-0" />
       </span>
-      <span className="agw-workspace-tab-title truncate select-text" data-selectable-text>
-        {title}
-      </span>
+      <span className="agw-workspace-tab-title truncate">{title}</span>
       {description ? (
-        <span className="truncate text-xs text-muted-foreground select-text" data-selectable-text>
-          {description}
-        </span>
+        <span className="truncate text-xs text-muted-foreground">{description}</span>
       ) : null}
       {status ? <StatusDot status={status} /> : null}
     </button>
@@ -301,6 +290,18 @@ function WorkspaceTabMenu({ bar, view, index }: Pick<TabItemProps, "bar" | "view
           <ContextMenuSeparator />
         </>
       ) : null}
+      <ContextMenuItem
+        onSelect={async () => {
+          try {
+            await navigator.clipboard.writeText(view.title);
+          } catch {
+            toast.error("Unable to copy tab title");
+          }
+        }}
+      >
+        Copy Title
+      </ContextMenuItem>
+      <ContextMenuSeparator />
       <ContextMenuItem onSelect={() => bar.onClose([tab.id])}>Close</ContextMenuItem>
       <ContextMenuItem
         disabled={ids.length === 1}
@@ -391,6 +392,17 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
           focus={focus}
         />
       ))}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="shrink-0 cursor-pointer text-muted-foreground hover:text-foreground"
+        aria-label="New conversation"
+        title="New conversation"
+        onClick={props.onNewConversation}
+      >
+        <Plus />
+      </Button>
       <ContextMenu>
         <ContextMenuTrigger className="flex-1" />
         <ContextMenuContent>

@@ -8138,6 +8138,7 @@ async function appearanceSettings(): Promise<void> {
 
 const SOFT_THEME = `${EXTENSION_IDS.softTheme}:soft`;
 const WARM_THEME = `${EXTENSION_IDS.warmMinimalismTheme}:warm-minimalism`;
+const MOUNTAIN_PAPER_THEME = `${EXTENSION_IDS.mountainPaperTheme}:mountain-paper`;
 const CONTRAST_THEME = `${EXTENSION_IDS.contrastTheme}:contrast`;
 const RING_THEME = `${EXTENSION_IDS.contrastTheme}:ring`;
 const THEME_SELECT = `document.getElementById("appearance-theme")`;
@@ -8346,6 +8347,7 @@ async function themeSelection(): Promise<void> {
     EXTENSION_IDS.badTheme,
     EXTENSION_IDS.softTheme,
     EXTENSION_IDS.warmMinimalismTheme,
+    EXTENSION_IDS.mountainPaperTheme,
   ]);
   assert.equal(
     await evalHost<string>(
@@ -8449,6 +8451,7 @@ async function themeSelection(): Promise<void> {
       [RING_THEME, "Ring only"],
       [SOFT_THEME, "Soft"],
       [WARM_THEME, "Warm Minimalism"],
+      [MOUNTAIN_PAPER_THEME, "暖纸山居 (CSS)"],
     ],
   );
   pass("a theme extension installed from a folder lists its themes in the select once enabled");
@@ -8979,13 +8982,13 @@ async function statusColors(): Promise<Record<string, string>> {
   return evalHost<Record<string, string>>(`(() => {
     const titlebar = document.querySelector(".agw-titlebar");
     const probes = document.createElement("div");
-    probes.innerHTML = '<span class="agw-status-dot is-running"></span><span class="agw-status-dot is-waiting-approval"></span><span class="agw-status-dot is-completed-unread"></span><svg class="animate-spin text-(--agw-status-running)"></svg><div class="border border-amber-500/40 bg-amber-500/10"></div>';
+    probes.innerHTML = '<span class="agw-status-dot is-idle"></span><span class="agw-status-dot is-running"></span><span class="agw-status-dot is-waiting-approval"></span><span class="agw-status-dot is-completed-unread"></span><svg class="animate-spin text-(--agw-status-running)"></svg><div class="border border-amber-500/40 bg-amber-500/10"></div>';
     titlebar.append(probes);
     const style = (element) => getComputedStyle(element);
-    const [running, waiting, completed, icon, warning] = probes.children;
+    const [idle, running, waiting, completed, icon, warning] = probes.children;
     const online = document.querySelector(".agw-server-state.is-online");
     const result = {
-      idle: style(document.querySelector(".agw-project-tab .agw-status-dot")).backgroundColor,
+      idle: style(idle).backgroundColor,
       running: style(running).backgroundColor,
       runningHalo: style(running).boxShadow,
       waiting: style(waiting).backgroundColor,

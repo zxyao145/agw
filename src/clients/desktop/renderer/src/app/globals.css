@@ -56,5 +56,6 @@
 
 :where(:root[data-workspace-backdrop] :is(.agw-main-workspace, [data-slot="floating-chat-panel"]))
   .agw-chat-composer {
+  padding-bottom: calc(var(--spacing) * 3);
   border-radius: 0 0 var(--radius-xl) var(--radius-xl);
 }
