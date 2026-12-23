@@ -3,12 +3,20 @@ name: Desktop Build
 on:
   workflow_dispatch:
     inputs:
+      sign-macos:
+        description: Sign and notarize macOS installers (main or v* tags only)
+        type: boolean
+        default: true
       version:
         description: Optional build version in X.Y.Z or X.Y.Z-{preview|alpha|beta}.N format
         required: false
         type: string
   workflow_call:
     inputs:
+      sign-macos:
+        description: Require Developer ID signing and Apple notarization
+        type: boolean
+        default: false
       smoke-only:
         description: Build the Linux x64 client installer
         type: boolean
@@ -17,6 +25,17 @@ on:
         description: Desktop build version
         required: false
         type: string
+    secrets:
+      APPLE_CERTIFICATE_BASE64:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -47,13 +66,15 @@ jobs:
       - name: Select installers
         id: matrix
         run: |
-          installers=$(jq -cn --argjson smoke '${{ toJSON(inputs.smoke-only || false) }}' '[
+          installers=$(jq -cn --argjson smoke '${{ toJSON(inputs.smoke-only || false) }}' \
+            --argjson sign '${{ toJSON(inputs.sign-macos) }}' '[
             {platform: "linux",   runner: "ubuntu-latest", arch: "x64"},
             {platform: "windows", runner: "windows-latest", arch: "x64"},
             {platform: "macos",   runner: "macos-15-intel", arch: "x64"},
             {platform: "macos",   runner: "macos-15", arch: "arm64"}
           ] | [.[] + {flavor: ("client", "full")} |
-               select($smoke == false or (.platform == "linux" and .flavor == "client"))]')
+               select($smoke == false or (.platform == "linux" and .flavor == "client")) |
+               .sign = ($sign and .platform == "macos")]')
           echo "installers=$installers" >> "$GITHUB_OUTPUT"
 
   desktop-test:
@@ -79,6 +100,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.metadata.outputs.installers) }}
     runs-on: ${{ matrix.runner }}
+    environment: ${{ matrix.sign && 'macos-signing' || '' }}
     defaults:
       run:
         working-directory: src/clients
@@ -96,12 +118,36 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y fakeroot dpkg desktop-file-utils
       - run: pnpm install --frozen-lockfile
+      - name: Import Developer ID certificate
+        if: matrix.sign
+        uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       - name: Build installer
         run: >-
           pnpm release:desktop --
           --flavor ${{ matrix.flavor }}
           --arch ${{ matrix.arch }}
           --version ${{ needs.metadata.outputs.version }}
+      - name: Verify Developer ID signatures and notarize DMG
+        if: matrix.sign
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          app="desktop/out/Agw Desktop-darwin-${{ matrix.arch }}/Agw Desktop.app"
+          dmg="desktop/release-artifacts/Agw-Desktop-${{ needs.metadata.outputs.version }}-${{ matrix.flavor }}-macos-${{ matrix.arch }}.dmg"
+          codesign --verify --strict --verbose=2 \
+            -R="anchor apple generic and certificate leaf[subject.OU] = \"${APPLE_TEAM_ID:?}\"" "$app" "$dmg"
+          xcrun notarytool submit "$dmg" --wait --output-format json \
+            --apple-id "${APPLE_ID:?}" --team-id "$APPLE_TEAM_ID" --password "${APPLE_APP_SPECIFIC_PASSWORD:?}" |
+            jq -e 'if .status == "Accepted" then . else error("Notarization \(.id) returned \(.status)") end'
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
       - name: Verify installed Windows icons
         if: matrix.platform == 'windows'
         shell: pwsh

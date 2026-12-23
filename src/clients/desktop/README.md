@@ -202,7 +202,11 @@ pnpm release:desktop -- --flavor client --arch x64 --version 0.1.0
 
 Direct `pnpm make:desktop` remains available for development packaging and defaults to the version in `desktop/package.json`.
 
-On macOS, Forge signs the app and its UDZO disk image with the first valid `Developer ID Application` identity listed by `security find-identity -v -p codesigning`. Without a matching identity, Forge applies an ad-hoc signature to the app and leaves the DMG unsigned. A signing error stops the build. Apple notarization is a separate step.
+On macOS, Forge signs the app and its UDZO disk image with the first valid `Developer ID Application` identity listed by `security find-identity -v -p codesigning`. Without a matching identity, Forge applies an ad-hoc signature to the app and leaves the DMG unsigned. A signing error stops the build.
+
+The Release workflow requires signed macOS installers. To verify signing without publishing a release, run Desktop Build on `main` with `sign-macos` enabled. Disable it for builds on other branches. CI leaves signing disabled. Signed builds verify the team on both the app and the DMG, submit the DMG to Apple, then staple and validate the notarization ticket before uploading the installer.
+
+Restrict the `macos-signing` GitHub environment to the `main` branch and `v*` tags. Store the Base64-encoded Developer ID Application certificate and private key as `APPLE_CERTIFICATE_BASE64` and its export password as `APPLE_CERTIFICATE_PASSWORD`. Apple notarization uses `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_SPECIFIC_PASSWORD` from the same environment.
 
 Releases contain nine artifacts:
 

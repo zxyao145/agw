@@ -77,7 +77,7 @@ Agw can serve as an agent control plane for Cloud Desktop environments, allowing
 
 ### Installation
 
-- **Desktop:** Download an installer from [GitHub Releases](https://github.com/zxyao145/agw/releases). `full` installs Desktop plus a Server that runs as a current-user daemon; `client` installs Desktop only and connects to an existing Server. Windows and Linux support x64, and macOS supports x64 and arm64. Installers are currently unsigned and not notarized.
+- **Desktop:** Download an installer from [GitHub Releases](https://github.com/zxyao145/agw/releases). `full` installs Desktop plus a Server that runs as a current-user daemon; `client` installs Desktop only and connects to an existing Server. Windows and Linux support x64, and macOS supports x64 and arm64. The Release workflow signs macOS apps and disk images with Developer ID and submits the disk images to Apple for notarization.
 - **Docker:** Each release publishes the Standalone image `ghcr.io/zxyao145/agw`, which includes the Server and the Web UI:
 
   ```bash
