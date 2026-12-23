@@ -220,6 +220,9 @@ test("tab text cannot be selected and Copy Title omits the distinguishing path",
   assert.equal(active.querySelector("[data-selectable-text], .select-text"), null);
   assert.ok(active.classList.contains("select-none"));
   environment.fireEvent.contextMenu(active);
+  const menu = await environment.screen.findByRole("menu");
+  assert.notEqual(document.body.style.pointerEvents, "none");
+  assert.ok(menu.classList.contains("animate-none!"));
   environment.fireEvent.click(
     await environment.screen.findByRole("menuitem", { name: "Copy Title" }),
   );
@@ -406,6 +409,9 @@ test("the tab bar opens new conversations from the plus button and context menu"
   assert.equal(draft.conversationId, null);
   await store.close([draft.id]);
   environment.fireEvent.contextMenu(list.lastElementChild!);
+  const menu = environment.screen.getByRole("menu");
+  assert.notEqual(document.body.style.pointerEvents, "none");
+  assert.ok(menu.classList.contains("animate-none!"));
   const item = environment.screen.getByRole("menuitem", { name: "New Conversation" });
   assert.deepEqual(environment.screen.getAllByRole("menuitem"), [item]);
   assert.ok(item.classList.contains("cursor-pointer"));

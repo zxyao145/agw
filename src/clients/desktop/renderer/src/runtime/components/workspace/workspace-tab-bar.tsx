@@ -270,7 +270,7 @@ function WorkspaceTabMenu({ bar, view, index }: Pick<TabItemProps, "bar" | "view
   const { tab } = view;
   const ids = bar.tabs.map((item) => item.tab.id);
   return (
-    <ContextMenuContent>
+    <ContextMenuContent className="animate-none!">
       {tab.preview ? (
         <>
           <ContextMenuItem onSelect={() => bar.onPin(tab.id)}>Keep Open</ContextMenuItem>
@@ -319,7 +319,7 @@ function WorkspaceTabItem(props: TabItemProps) {
   const last = index === bar.tabs.length - 1;
   const close = () => bar.onClose([tab.id]);
   return (
-    <ContextMenu>
+    <ContextMenu modal={false}>
       <ContextMenuTrigger asChild>
         <div
           className={cn(
@@ -401,9 +401,9 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
       >
         <Plus />
       </Button>
-      <ContextMenu>
+      <ContextMenu modal={false}>
         <ContextMenuTrigger className="flex-1" />
-        <ContextMenuContent>
+        <ContextMenuContent className="animate-none!">
           <ContextMenuItem className="cursor-pointer" onSelect={props.onNewConversation}>
             New Conversation
           </ContextMenuItem>

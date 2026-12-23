@@ -42,6 +42,9 @@ test("Copy Name copies the full project name without opening the icon picker", a
     }),
   );
   fireEvent.contextMenu(screen.getByRole("link", { name }));
+  const menu = await screen.findByRole("menu");
+  assert.notEqual(document.body.style.pointerEvents, "none");
+  assert.ok(menu.classList.contains("animate-none!"));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Copy Name" }));
   assert.equal(await navigator.clipboard.readText(), name);
   assert.equal(screen.queryByRole("dialog"), null);

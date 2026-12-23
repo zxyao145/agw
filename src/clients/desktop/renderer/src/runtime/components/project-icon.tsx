@@ -143,9 +143,9 @@ export function ProjectIconMenu({ name, icon, children, onChange }: ProjectIconM
   const matches = open ? [...projectIcons].filter(([id]) => searchKey(id).includes(query)) : [];
   return (
     <>
-      <ContextMenu>
+      <ContextMenu modal={false}>
         <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-        <ContextMenuContent>
+        <ContextMenuContent className="animate-none!">
           <ContextMenuItem
             onSelect={async () => {
               try {
