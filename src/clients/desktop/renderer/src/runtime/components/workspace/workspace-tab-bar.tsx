@@ -10,8 +10,24 @@ import {
   ContextMenuTrigger,
 } from "@agw/components";
 import type { ConversationStatus, ExecutionStatus } from "@agw/chat-runtime";
-import { shouldShowFileDiff, type ProjectDirectoryOption } from "@agw/projects";
-import { Plus, X } from "lucide-react";
+import {
+  resolveProjectFilePath,
+  shouldShowFileDiff,
+  type ProjectDirectoryOption,
+} from "@agw/projects";
+import {
+  Copy,
+  CopyX,
+  Link2,
+  ListX,
+  MessageSquarePlus,
+  PanelRightClose,
+  Pin,
+  Plus,
+  RotateCw,
+  TextSelect,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { fileBaseName } from "../../extensions/file-viewer-patterns";
@@ -35,6 +51,7 @@ export type WorkspaceTabView = {
   /** 同名文件的上级路径或目录名称。The parent path or directory name that distinguishes same-named files. */
   description: string | null;
   tooltip: string;
+  filePaths?: { relative: string; absolute(): Promise<string> };
   icon: WorkspaceIcon;
   status: ExecutionStatus | null;
   unsaved: boolean;
@@ -43,6 +60,7 @@ export type WorkspaceTabView = {
 };
 
 export type TabDescribeContext = {
+  projectId: string;
   directories: readonly ProjectDirectoryOption[];
   onlyDiff?: boolean;
   conversationStatuses: ReadonlyMap<string, ConversationStatus | ExecutionStatus>;
@@ -82,7 +100,7 @@ function groupFilesByName(tabs: readonly WorkspaceTab[]): Map<string, FileTab[]>
 }
 
 type TabLabel = Pick<WorkspaceTabView, "title" | "tooltip" | "icon"> &
-  Partial<Pick<WorkspaceTabView, "description" | "status" | "reloadable">>;
+  Partial<Pick<WorkspaceTabView, "description" | "status" | "reloadable" | "filePaths">>;
 
 function describeChat(tab: ChatTab, context: TabDescribeContext): TabLabel {
   const title = tab.conversationId === null ? "New conversation" : (tab.title ?? "Conversation");
@@ -102,9 +120,8 @@ function describeFile(
   filesByName: ReadonlyMap<string, FileTab[]>,
 ): TabLabel {
   const title = fileBaseName(tab.path);
-  const directoryName = context.directories.find(
-    (directory) => directory.id === tab.directoryId,
-  )?.name;
+  const directory = context.directories.find((item) => item.id === tab.directoryId);
+  const directoryName = directory?.name;
   const showDiff = shouldShowFileDiff(
     context.onlyDiff === true || tab.diffScope !== null,
     tab.diffFileView,
@@ -112,6 +129,11 @@ function describeFile(
   return {
     title,
     description: fileDescription(tab, filesByName.get(title) ?? [], directoryName),
+    filePaths: {
+      relative: tab.path,
+      absolute: () =>
+        resolveProjectFilePath(context.projectId, tab.directoryId, tab.path, directory?.path),
+    },
     tooltip:
       context.directories.length > 1 && directoryName ? `${directoryName}/${tab.path}` : tab.path,
     icon: { kind: "lucide", name: showDiff ? "GitCompare" : "FileText" },
@@ -266,49 +288,76 @@ function WorkspaceTabLabel({ bar, view, index, focus }: TabItemProps) {
   );
 }
 
+async function copyTabText(text: string | Promise<string>, label: string) {
+  try {
+    await navigator.clipboard.writeText(typeof text === "string" ? text : await text);
+  } catch {
+    toast.error(`Unable to copy ${label}`);
+  }
+}
+
 function WorkspaceTabMenu({ bar, view, index }: Pick<TabItemProps, "bar" | "view" | "index">) {
-  const { tab } = view;
+  const { tab, filePaths } = view;
   const ids = bar.tabs.map((item) => item.tab.id);
   return (
     <TabContextMenuContent>
       {tab.preview ? (
         <>
-          <ContextMenuItem onSelect={() => bar.onPin(tab.id)}>Keep Open</ContextMenuItem>
+          <ContextMenuItem onSelect={() => bar.onPin(tab.id)}>
+            <Pin aria-hidden="true" />
+            Keep Open
+          </ContextMenuItem>
           <ContextMenuSeparator />
         </>
       ) : null}
       {view.reloadable ? (
         <>
-          <ContextMenuItem onSelect={() => bar.onReloadView(tab.id)}>Reload view</ContextMenuItem>
+          <ContextMenuItem onSelect={() => bar.onReloadView(tab.id)}>
+            <RotateCw aria-hidden="true" />
+            Reload view
+          </ContextMenuItem>
           <ContextMenuSeparator />
         </>
       ) : null}
-      <ContextMenuItem
-        onSelect={async () => {
-          try {
-            await navigator.clipboard.writeText(view.title);
-          } catch {
-            toast.error("Unable to copy tab title");
-          }
-        }}
-      >
+      <ContextMenuItem onSelect={() => copyTabText(view.title, "tab title")}>
+        <Copy aria-hidden="true" />
         Copy Title
       </ContextMenuItem>
+      {filePaths && (
+        <>
+          <ContextMenuItem onSelect={() => copyTabText(filePaths.absolute(), "file path")}>
+            <Link2 aria-hidden="true" />
+            Copy Path
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => copyTabText(filePaths.relative, "relative path")}>
+            <TextSelect aria-hidden="true" />
+            Copy Relative Path
+          </ContextMenuItem>
+        </>
+      )}
       <ContextMenuSeparator />
-      <ContextMenuItem onSelect={() => bar.onClose([tab.id])}>Close</ContextMenuItem>
+      <ContextMenuItem onSelect={() => bar.onClose([tab.id])}>
+        <X aria-hidden="true" />
+        Close
+      </ContextMenuItem>
       <ContextMenuItem
         disabled={ids.length === 1}
         onSelect={() => bar.onClose(ids.filter((id) => id !== tab.id))}
       >
+        <CopyX aria-hidden="true" />
         Close Others
       </ContextMenuItem>
       <ContextMenuItem
         disabled={index === ids.length - 1}
         onSelect={() => bar.onClose(ids.slice(index + 1))}
       >
+        <PanelRightClose aria-hidden="true" />
         Close to the Right
       </ContextMenuItem>
-      <ContextMenuItem onSelect={() => bar.onClose(ids)}>Close All</ContextMenuItem>
+      <ContextMenuItem onSelect={() => bar.onClose(ids)}>
+        <ListX aria-hidden="true" />
+        Close All
+      </ContextMenuItem>
     </TabContextMenuContent>
   );
 }
@@ -405,6 +454,7 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
         <ContextMenuTrigger className="flex-1" />
         <TabContextMenuContent>
           <ContextMenuItem className="cursor-pointer" onSelect={props.onNewConversation}>
+            <MessageSquarePlus aria-hidden="true" />
             New Conversation
           </ContextMenuItem>
         </TabContextMenuContent>

@@ -3,10 +3,13 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { configureApiRuntime, resetApiRuntime } from "@agw/api";
+import { resolveProjectFilePath } from "@agw/projects-core";
 import { startBrowserFixture, type BrowserFixture } from "@agw/test-harness/browser";
 
 const repository = resolve("../../..");
@@ -351,6 +354,19 @@ async function openFiles(t: TestContext, workspace: string, extra?: string) {
   const treeItem = (name: string) => page.getByRole("treeitem", { name, exact: true });
   return { page, errors, action, treeItem };
 }
+
+test("FilesSidebar_CopyPath_ResolvesHomeRelativeRootFromTheServer", async (t) => {
+  assert.ok(dataDirectory);
+  const workspace = await mkdtemp(resolve(dataDirectory, "copy-path-"));
+  const root = "~/" + relative(homedir(), workspace).replaceAll("\\", "/");
+  const projectId = await createProject(root);
+  configureApiRuntime({ baseUrl: apiUrl, token });
+  t.after(resetApiRuntime);
+  assert.equal(
+    await resolveProjectFilePath(projectId, null, "docs/AGENTS.md", root),
+    resolve(workspace, "docs/AGENTS.md"),
+  );
+});
 
 test("FilesSidebar_ContextMenu_RenamesCopiesMovesAndCopiesPaths", async (t) => {
   assert.ok(dataDirectory);

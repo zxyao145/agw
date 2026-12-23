@@ -174,7 +174,7 @@ function useTabPresentation({ host, snapshot, tabs: { scope, group } }: MainWork
     host.registry.getSnapshot,
     host.registry.getSnapshot,
   );
-  if (!group) return { registry, tabViews: [] };
+  if (!group || !scope) return { registry, tabViews: [] };
   const statuses = new Map<string, ConversationStatus | ExecutionStatus>(conversationStatuses);
   const unsaved = new Set(snapshot.unsavedSourceTabIds);
   for (const key of snapshot.unsavedInstanceKeys) {
@@ -182,7 +182,7 @@ function useTabPresentation({ host, snapshot, tabs: { scope, group } }: MainWork
     if (tabId !== null) unsaved.add(tabId);
   }
   for (const tab of group.tabs) {
-    if (tab.kind === "chat" && scope) {
+    if (tab.kind === "chat") {
       const conversationId = tab.conversationId ?? tab.draftId;
       const status = executionSessionManager.getConversationActivity({ ...scope, conversationId });
       if (status !== "idle") statuses.set(conversationId, status);
@@ -191,6 +191,7 @@ function useTabPresentation({ host, snapshot, tabs: { scope, group } }: MainWork
   return {
     registry,
     tabViews: describeTabs(group, {
+      projectId: scope.projectId,
       directories: projectDirectories,
       onlyDiff,
       conversationStatuses: statuses,

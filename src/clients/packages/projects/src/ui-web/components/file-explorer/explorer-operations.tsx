@@ -17,7 +17,13 @@ import {
   ContextMenuTrigger,
 } from "@agw/components";
 import { toast } from "sonner";
-import { copyFile, listFiles, moveFile, type FileItem } from "../../../services/files";
+import {
+  copyFile,
+  listFiles,
+  moveFile,
+  resolveProjectFilePath,
+  type FileItem,
+} from "../../../services/files";
 import { useProjectFileScope } from "./project-file-scope";
 
 type Entry = Pick<FileItem, "name" | "path" | "type">;
@@ -116,10 +122,11 @@ export function useExplorerOperations({
     }
 
     async function copyPath(path: string, relative: boolean) {
-      const separator = root.includes("\\") ? "\\" : "/";
-      const absolute = root.replace(/[\\/]+$/, "") + separator + path.replaceAll("/", separator);
       try {
-        await navigator.clipboard.writeText(relative ? path : absolute);
+        const text = relative
+          ? path
+          : await resolveProjectFilePath(projectId, directoryId, path, root);
+        await navigator.clipboard.writeText(text);
         setClipboard(null);
       } catch (error) {
         toast.error((error as Error).message);

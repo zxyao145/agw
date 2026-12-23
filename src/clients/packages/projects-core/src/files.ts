@@ -126,6 +126,22 @@ export async function listFiles(
   }
 }
 
+export async function resolveProjectFilePath(
+  projectId: string,
+  directoryId: string | null | undefined,
+  path: string,
+  root?: string,
+): Promise<string> {
+  // 默认工作区的 ~ 属于服务端用户。The default workspace's ~ belongs to the server user.
+  if (!root || !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(root)) {
+    const { rootPath } = await listFiles(projectId, "", false, false, undefined, directoryId);
+    if (!rootPath) throw new FileApiError("Unable to resolve the project directory");
+    root = rootPath;
+  }
+  const separator = root.includes("\\") ? "\\" : "/";
+  return root.replace(/[\\/]+$/, "") + separator + path.replaceAll("/", separator);
+}
+
 /**
  * Read file content from the specified path
  */

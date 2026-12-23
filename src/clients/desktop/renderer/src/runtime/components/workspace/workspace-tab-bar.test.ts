@@ -52,6 +52,7 @@ const group = (tabs: readonly WorkspaceTab[]): TabGroup => ({
   floatingChat: { conversationId: null, draftId: "floating", draftSubmitted: false },
 });
 const context: TabDescribeContext = {
+  projectId: "project",
   directories: [
     { id: null, name: "project", path: "/project", isPrimary: true },
     { id: "second", name: "shared", path: "/shared", isPrimary: false },
@@ -197,6 +198,60 @@ function renderBar() {
   const c = environment.screen.getByRole("tab", { name: "c.md" });
   return { activated, pinned, closed, moved, a, b, c };
 }
+
+test("the file menu copies paths from the invoked tab without activating it", async () => {
+  const tabs = tabBar.describeTabs(
+    group([
+      file("a", "docs/说明.md"),
+      { ...file("b", "docs/说明.md", "second", true), diffScope: "staged" },
+      draft,
+    ]),
+    {
+      ...context,
+      directories: [
+        context.directories[0],
+        { id: "second", name: "shared", path: "D:\\Shared Files\\", isPrimary: false },
+      ],
+    },
+  );
+  environment.render(
+    environment.React.createElement(tabBar.WorkspaceTabBar, {
+      tabs,
+      activeTabId: "a",
+      onActivate: () => assert.fail("Unexpected tab activation"),
+      onPin: () => assert.fail("Unexpected pin"),
+      onClose: () => assert.fail("Unexpected close"),
+      onMove: () => assert.fail("Unexpected move"),
+      onNewConversation: () => assert.fail("Unexpected New Conversation selection"),
+      onReloadView: () => assert.fail("Unexpected Reload view selection"),
+    }),
+  );
+  const [first, second, chat] = environment.screen.getAllByRole("tab");
+  async function copy(target: HTMLElement, label: string, expected: string) {
+    environment.fireEvent.contextMenu(target);
+    const item = await environment.screen.findByRole("menuitem", { name: label });
+    for (const option of environment.screen.getAllByRole("menuitem")) {
+      assert.ok(
+        option.firstElementChild?.matches('svg[aria-hidden="true"]'),
+        option.textContent ?? "",
+      );
+    }
+    environment.fireEvent.click(item);
+    await environment.waitFor(async () =>
+      assert.equal(await navigator.clipboard.readText(), expected),
+    );
+    await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  }
+  await copy(second, "Copy Path", "D:\\Shared Files\\docs\\说明.md");
+  await copy(second, "Copy Relative Path", "docs/说明.md");
+  await copy(first, "Copy Path", "/project/docs/说明.md");
+  environment.fireEvent.contextMenu(chat);
+  const copyTitle = await environment.screen.findByRole("menuitem", { name: "Copy Title" });
+  assert.equal(environment.screen.queryByRole("menuitem", { name: /Copy .*Path/ }), null);
+  environment.fireEvent.click(copyTitle);
+  await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  assert.equal(await navigator.clipboard.readText(), "New conversation");
+});
 
 test("tab text cannot be selected and Copy Title omits the distinguishing path", async () => {
   const tabs = tabBar.describeTabs(
@@ -389,7 +444,12 @@ test("a registered extension tab reloads its view from the context menu", async 
     await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
   }
 
-  assert.equal((await menuItems("Greeting app")).at(0), "Reload view");
+  const extensionItems = await menuItems("Greeting app");
+  assert.equal(extensionItems.at(0), "Reload view");
+  assert.ok(
+    !extensionItems.includes("Copy Path") && !extensionItems.includes("Copy Relative Path"),
+  );
+  assert.ok(environment.screen.getByRole("menuitem", { name: "Reload view" }).querySelector("svg"));
   environment.fireEvent.click(environment.screen.getByRole("menuitem", { name: "Reload view" }));
   await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
   assert.deepEqual(reloaded, ["app"]);
@@ -427,6 +487,7 @@ test("the tab bar opens new conversations from the plus button and context menu"
   assert.notEqual(document.body.style.pointerEvents, "none");
   assert.ok(menu.classList.contains("animate-none!"));
   const item = environment.screen.getByRole("menuitem", { name: "New Conversation" });
+  assert.ok(item.querySelector("svg"));
   assert.deepEqual(environment.screen.getAllByRole("menuitem"), [item]);
   assert.ok(item.classList.contains("cursor-pointer"));
   assert.ok(!item.classList.contains("cursor-default"));
