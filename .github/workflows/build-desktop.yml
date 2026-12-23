@@ -65,6 +65,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: "26"
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:boundaries
       - run: pnpm exec turbo run test --filter=@agw/desktop
@@ -83,6 +85,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: "26"
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"

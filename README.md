@@ -234,7 +234,7 @@ DOCKER_PLATFORMS=linux/amd64 \
 
 Artifacts are written below `artifacts/publish/`. Omit `RIDS` or `DOCKER_PLATFORMS` to build the default platform matrices, or use `PUBLISH_MODE=all` to build both portable Server packages and Docker images. A Docker build produces Standalone, Control Plane, and Data Plane images.
 
-Build a Desktop release installer from `src/clients` with Node.js 24:
+Use Node.js 26 in `src/clients` to build a Desktop release installer.
 
 ```bash
 pnpm release:desktop -- --flavor full --arch x64 --version 0.1.0

@@ -233,7 +233,7 @@ DOCKER_PLATFORMS=linux/amd64 \
 
 产物写入 `artifacts/publish/`。不设置 `RIDS` 或 `DOCKER_PLATFORMS` 时会构建默认平台矩阵；使用 `PUBLISH_MODE=all` 可以同时构建可移植 Server 包和 Docker 镜像。Docker 构建会生成 Standalone、Control Plane 和 Data Plane 三个镜像。
 
-使用 Node.js 24，在 `src/clients` 下构建 Desktop 安装包：
+使用 Node.js 26，在 `src/clients` 目录构建 Desktop 安装包。
 
 ```bash
 pnpm release:desktop -- --flavor full --arch x64 --version 0.1.0
