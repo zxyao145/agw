@@ -41,11 +41,16 @@ test("Copy Name copies the full project name without opening the icon picker", a
       children: createElement("a", { href: "/desktop/chat" }, name),
     }),
   );
-  fireEvent.contextMenu(screen.getByRole("link", { name }));
+  const tab = screen.getByRole("link", { name });
+  fireEvent.pointerDown(tab, { button: 2 });
+  fireEvent.contextMenu(tab, { button: 2 });
   const menu = await screen.findByRole("menu");
   assert.notEqual(document.body.style.pointerEvents, "none");
   assert.ok(menu.classList.contains("animate-none!"));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy Name" }));
+  const copy = screen.getByRole("menuitem", { name: "Copy Name" });
+  fireEvent.pointerUp(copy, { button: 2 });
+  assert.ok(menu.isConnected);
+  fireEvent.click(copy);
   assert.equal(await navigator.clipboard.readText(), name);
   assert.equal(screen.queryByRole("dialog"), null);
 });

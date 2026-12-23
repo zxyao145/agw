@@ -5,7 +5,6 @@ import {
   Button,
   cn,
   ContextMenu,
-  ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
@@ -25,6 +24,7 @@ import {
   type WorkspaceTab,
 } from "../../extensions/workspace-tab";
 import { StatusDot } from "../execution-status-dot";
+import { TabContextMenuContent } from "../tab-context-menu-content";
 import { useHorizontalTabDrag } from "../use-horizontal-tab-drag";
 import { useHorizontalTabWheel } from "../use-horizontal-tab-wheel";
 import { WorkspaceIconView } from "./workspace-icon";
@@ -270,7 +270,7 @@ function WorkspaceTabMenu({ bar, view, index }: Pick<TabItemProps, "bar" | "view
   const { tab } = view;
   const ids = bar.tabs.map((item) => item.tab.id);
   return (
-    <ContextMenuContent className="animate-none!">
+    <TabContextMenuContent>
       {tab.preview ? (
         <>
           <ContextMenuItem onSelect={() => bar.onPin(tab.id)}>Keep Open</ContextMenuItem>
@@ -309,7 +309,7 @@ function WorkspaceTabMenu({ bar, view, index }: Pick<TabItemProps, "bar" | "view
         Close to the Right
       </ContextMenuItem>
       <ContextMenuItem onSelect={() => bar.onClose(ids)}>Close All</ContextMenuItem>
-    </ContextMenuContent>
+    </TabContextMenuContent>
   );
 }
 
@@ -403,11 +403,11 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
       </Button>
       <ContextMenu modal={false}>
         <ContextMenuTrigger className="flex-1" />
-        <ContextMenuContent className="animate-none!">
+        <TabContextMenuContent>
           <ContextMenuItem className="cursor-pointer" onSelect={props.onNewConversation}>
             New Conversation
           </ContextMenuItem>
-        </ContextMenuContent>
+        </TabContextMenuContent>
       </ContextMenu>
     </div>
   );

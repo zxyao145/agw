@@ -304,6 +304,20 @@ test("click activates, double click pins, and middle click and the close button 
   assert.deepEqual(closed, [["c"], [a.dataset.tabId]]);
 });
 
+test("releasing the right button over a menu item keeps the tab menu open", async () => {
+  const { b, closed, activated } = renderBar();
+  const title = environment.screen.getByText("b.md");
+  environment.fireEvent.pointerDown(title, { button: 2 });
+  environment.fireEvent.contextMenu(title, { button: 2 });
+  const close = await environment.screen.findByRole("menuitem", { name: "Close" });
+  environment.fireEvent.pointerUp(close, { button: 2 });
+  assert.deepEqual(closed, []);
+  assert.deepEqual(activated, []);
+  assert.ok(close.isConnected);
+  environment.fireEvent.click(close);
+  assert.deepEqual(closed, [[b.dataset.tabId]]);
+});
+
 test("the context menu closes tab groups or keeps the preview open", async () => {
   const { b, closed, pinned } = renderBar();
   async function select(label: string) {

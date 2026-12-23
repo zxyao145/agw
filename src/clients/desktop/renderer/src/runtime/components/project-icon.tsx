@@ -6,7 +6,6 @@ import type { ExecutionStatus } from "@agw/chat-runtime";
 import {
   Button,
   ContextMenu,
-  ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
   Dialog,
@@ -19,6 +18,7 @@ import {
 import { icons, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { StatusDot } from "./execution-status-dot";
+import { TabContextMenuContent } from "./tab-context-menu-content";
 
 const projectIcons = new Map<string, LucideIcon>([
   ["folder", icons.Folder],
@@ -145,7 +145,7 @@ export function ProjectIconMenu({ name, icon, children, onChange }: ProjectIconM
     <>
       <ContextMenu modal={false}>
         <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-        <ContextMenuContent className="animate-none!">
+        <TabContextMenuContent>
           <ContextMenuItem
             onSelect={async () => {
               try {
@@ -168,7 +168,7 @@ export function ProjectIconMenu({ name, icon, children, onChange }: ProjectIconM
             <icons.Shapes />
             Change Icon
           </ContextMenuItem>
-        </ContextMenuContent>
+        </TabContextMenuContent>
       </ContextMenu>
       <Dialog open={open} onOpenChange={(value) => !saving && setOpen(value)}>
         <DialogContent size="sm" className="gap-3 p-4">
