@@ -290,6 +290,26 @@ function WorkspaceTabStrip({
   );
 }
 
+function handleTabEdgeContextMenu(event: React.MouseEvent<HTMLElement>) {
+  if (event.defaultPrevented || event.button !== 2) return;
+  const { currentTarget, target, clientX, clientY } = event;
+  const { top } = currentTarget.getBoundingClientRect();
+  if (clientY < top || clientY >= top + 4) return;
+  if (
+    !(target instanceof Element) ||
+    !currentTarget.contains(target) ||
+    target.closest(
+      'a, button, input, textarea, select, [contenteditable], [data-slot="context-menu-trigger"]',
+    )
+  )
+    return;
+
+  // 只将下边缘附近的右键交给正上方的标签。Forward only right-clicks just below a tab to that tab.
+  const tab = document.elementFromPoint(clientX, top - 1)?.closest(".agw-workspace-tab");
+  if (!tab || tab.parentElement !== currentTarget.previousElementSibling) return;
+  if (!tab.dispatchEvent(new MouseEvent("contextmenu", event.nativeEvent))) event.preventDefault();
+}
+
 export function MainWorkspace(props: MainWorkspaceProps) {
   const {
     host,
@@ -328,6 +348,7 @@ export function MainWorkspace(props: MainWorkspaceProps) {
       ) : null}
       <main
         className="agw-main-workspace relative"
+        onContextMenu={tabStripVisible ? handleTabEdgeContextMenu : undefined}
         aria-label={activeTitle ?? "Workspace"}
         data-view-id={activeViewId}
         data-tab-id={fullView === null ? activeTab?.id : undefined}
