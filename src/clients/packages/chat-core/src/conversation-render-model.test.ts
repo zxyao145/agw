@@ -31,6 +31,26 @@ function message(
   };
 }
 
+test("streaming updates reuse presentations of unchanged messages", () => {
+  const build = createConversationRenderModelBuilder();
+  const input = message("input", "user", "Start");
+  const previous = message("previous", "assistant", "Earlier");
+  const live = message("live", "assistant", "A");
+  const options = {};
+  const initial = build([input, previous, live], options);
+  const messages = [
+    input,
+    previous,
+    { ...live, contents: [{ type: "TextContent", content: "AB" }] },
+  ];
+  const next = build(messages, options);
+  const first = initial.items[1];
+  const second = next.items[1];
+  assert.ok(first.type === "message" && second.type === "message");
+  assert.strictEqual(second.message, first.message);
+  assert.deepEqual(next.items, buildConversationRenderModel(messages, options));
+});
+
 test("streaming updates reuse completed turns and retain their history and Todo state", () => {
   const input = {
     ...message("input-1", "user", "Start", { turnId: "first" }),

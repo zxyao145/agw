@@ -39,6 +39,7 @@ export interface FileItem {
 }
 
 export interface ListFilesResponse {
+  rootPath?: string | null;
   items: FileItem[];
 }
 
@@ -123,6 +124,22 @@ export async function listFiles(
   } catch (err) {
     throw toFileApiError(err, "Failed to load directory");
   }
+}
+
+export async function resolveProjectFilePath(
+  projectId: string,
+  directoryId: string | null | undefined,
+  path: string,
+  root?: string,
+): Promise<string> {
+  // 默认工作区的 ~ 属于服务端用户。The default workspace's ~ belongs to the server user.
+  if (!root || !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(root)) {
+    const { rootPath } = await listFiles(projectId, "", false, false, undefined, directoryId);
+    if (!rootPath) throw new FileApiError("Unable to resolve the project directory");
+    root = rootPath;
+  }
+  const separator = root.includes("\\") ? "\\" : "/";
+  return root.replace(/[\\/]+$/, "") + separator + path.replaceAll("/", separator);
 }
 
 /**
@@ -324,6 +341,23 @@ export async function createDirectory(
   }
 }
 
+export async function copyFile(
+  projectId: string,
+  sourcePath: string,
+  destinationPath: string,
+  directoryId?: string | null,
+): Promise<FileItem> {
+  try {
+    return (await apiPost("/api/files/copy", {
+      params: {
+        query: { projectId, sourcePath, destinationPath, directoryId: directoryId ?? undefined },
+      },
+    })) as FileItem;
+  } catch (err) {
+    throw toFileApiError(err, "Failed to copy");
+  }
+}
+
 /**
  * Move or rename a file or directory inside one Project directory; returns the destination entry.
  * 在同一个 Project 目录内移动或重命名文件、目录，返回目标的条目。
@@ -407,6 +441,31 @@ export async function setFileStaged(
   } catch (err) {
     throw toFileApiError(err, staged ? "Failed to stage changes" : "Failed to unstage changes");
   }
+}
+
+export type FileContentMatch = components["schemas"]["FileContentSearchResult"];
+
+export async function searchFileContents(
+  projectId: string,
+  directoryId: string | null | undefined,
+  keyword: string,
+  after: FileContentMatch | undefined,
+  signal: AbortSignal,
+) {
+  const result = await apiGet("/api/files/search-content", {
+    params: {
+      query: {
+        projectId,
+        directoryId: directoryId ?? undefined,
+        keyword,
+        afterPath: after?.path,
+        afterLine: after?.lineNumber,
+      },
+    },
+    signal,
+  });
+  if (!result) throw new FileApiError("Missing file search results");
+  return result;
 }
 
 export interface FileSearchResult {

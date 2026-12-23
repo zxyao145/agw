@@ -6,6 +6,7 @@ using Agw.Infrastructure.Data.Interceptors;
 using Agw.Infrastructure.Repositories;
 using Agw.Integrations.Application.Facades;
 using Agw.Projects.Application.Persistence;
+using Agw.Projects.Domain.Behaviors;
 using Agw.Projects.Domain.Services;
 using Agw.Shared.Configuration;
 using Agw.Shared.Data.Entities.Agents;
@@ -33,6 +34,45 @@ public class ProjectAppServiceTests : IDisposable
     );
 
     public void Dispose() => _userScope.Dispose();
+
+    [Fact]
+    public async Task UpdateIconAsync_OnlyOwnerCanSetAndClearIcon_PreservesOtherSettings()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var scope = await ProjectAppServiceTestScope.CreateAsync(token);
+        var project = CreateProject("Icon");
+        project.ExtraSetting = """{"mode":"thorough"}""";
+        var created = await scope.Service.CreateAsync(project, null, null, null);
+        Assert.NotNull(created);
+        Assert.Null(created.Icon);
+
+        Assert.True(await scope.Service.UpdateIconAsync(created.Id, "folder-git-2", token));
+        scope.UserInfo.UserId = "other-user";
+        Assert.False(await scope.Service.UpdateIconAsync(created.Id, "terminal", token));
+        scope.UserInfo.UserId = "tester";
+        var listed = Assert.Single(await scope.Service.ListForCurrentUserAsync());
+        Assert.Equal("folder-git-2", listed.Icon);
+        Assert.Equal("Icon", listed.Name);
+        Assert.Equal("""{"mode":"thorough"}""", listed.ExtraSetting);
+
+        Assert.True(await scope.Service.UpdateIconAsync(created.Id, null, token));
+        await using var db = scope.CreateDbContext();
+        Assert.Null((await db.Projects.SingleAsync(item => item.Id == created.Id, token)).Icon);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Folder Git")]
+    [InlineData("folder--git")]
+    [InlineData("../icon.svg")]
+    [InlineData("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklm")]
+    public void SetIcon_InvalidName_RejectsWithoutChangingIcon(string icon)
+    {
+        var project = CreateProject("Icon");
+        project.Icon = "terminal";
+        Assert.Throws<AgwException>(() => new ProjectBehavior(project).SetIcon(icon));
+        Assert.Equal("terminal", project.Icon);
+    }
 
     [Fact]
     public async Task UpdateAsync_AdditionalDirectories_PreserveIdentityUntilPathChanges()

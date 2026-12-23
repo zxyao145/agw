@@ -116,6 +116,9 @@ public sealed class ProjectFileSystemConfigurationProviderTests
 
         public Task<Project?> GetForCurrentUserAsync(Guid id) => throw new NotSupportedException();
 
+        public Task<bool> UpdateIconAsync(Guid id, string? icon, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<Project?> UpdateAsync(
             Guid id,
             Action<Project> updateAction,

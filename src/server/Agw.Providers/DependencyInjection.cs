@@ -18,6 +18,11 @@ public static class DependencyInjection
         services.AddScoped<IModelAppService, ModelAppService>();
         services.AddScoped<IProviderAppService, ProviderAppService>();
         services.AddScoped<IModelProviderAppService, ModelProviderAppService>();
+        // 禁止重定向将 x-api-key 转发到其他地址。
+        // Prevent redirects from forwarding x-api-key to another endpoint.
+        services
+            .AddHttpClient(ProviderModelDiscoveryService.AnthropicClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddScoped<IProviderModelDiscoveryService, ProviderModelDiscoveryService>();
         services.AddScoped<IModelProviderReferenceFacade, ModelProviderReferenceFacade>();
 

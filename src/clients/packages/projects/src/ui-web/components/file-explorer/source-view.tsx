@@ -68,6 +68,7 @@ export function SourceView({
     <React.Activity mode={active ? "visible" : "hidden"}>
       <EditableSourceView
         document={document}
+        reveal={editable.reveal}
         filePath={filePath}
         autoFocus={editable.autoFocus}
         wordWrap={wordWrap}
@@ -88,6 +89,7 @@ function SourceStatus({ text }: { text: string }) {
 
 function EditableSourceView({
   document,
+  reveal,
   filePath,
   autoFocus,
   wordWrap,
@@ -95,6 +97,7 @@ function EditableSourceView({
   zones,
 }: {
   document: SourceDocumentState;
+  reveal?: EditableSource["reveal"];
   filePath: string;
   autoFocus?: boolean;
   wordWrap: boolean;
@@ -121,6 +124,7 @@ function EditableSourceView({
         <CodeViewer
           content={{
             kind: "editable",
+            reveal,
             model: document.model,
             shown,
             encoding: <SourceEncodingMenu document={document} />,

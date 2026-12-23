@@ -587,21 +587,51 @@ export interface WorkspaceApi {
   /** 文件查看器报告未保存修改。A file viewer reports unsaved changes. */
   setUnsavedChanges(unsaved: boolean): Promise<void>;
   /**
-   * 文件查看器在宿主文件标题栏中的条目，替换之前设置的全部条目，空数组清除。只有文件查看器可以调用，其他 frame 为
-   * `ERR_UNSUPPORTED_OPERATION`；条目不合法时为 `ERR_INVALID_ARGUMENT`。页面关闭或重新加载后条目清除。
-   * A file viewer's items in the host's file header; replaces every item set before, and an empty array clears them.
-   * File viewers only; other frames get `ERR_UNSUPPORTED_OPERATION`, and invalid items `ERR_INVALID_ARGUMENT`. The
-   * items are cleared when the page closes or reloads.
+   * 主视图和文件查看器用完整列表更新当前页面的 Tab Toolbar，最多 16 项。传入 [] 清空。
+   * Main views and file viewers replace this page's Tab Toolbar with up to 16 items. Pass [] to clear it.
+   * 页面关闭或重新加载后条目清除。Items expire when the page closes or reloads.
+   * 其他页面返回 ERR_UNSUPPORTED_OPERATION，参数无效时返回 ERR_INVALID_ARGUMENT。
+   * Other frames get ERR_UNSUPPORTED_OPERATION. Invalid lists get ERR_INVALID_ARGUMENT.
+   */
+  setTabToolbarItems(items: readonly TabToolbarItem[]): Promise<void>;
+  /** 当前页面的工具栏选择事件。Fires for a selection on this page's toolbar. */
+  onDidSelectTabToolbarItem(listener: (selection: TabToolbarItemSelection) => void): Disposable;
+  /**
+   * 文件查看器替换 Tab Toolbar 的 More 菜单中的文件条目，传入 [] 清空。页面关闭或重新加载后条目清除。
+   * 其他页面返回 ERR_UNSUPPORTED_OPERATION，参数无效时返回 ERR_INVALID_ARGUMENT。
+   * File viewers replace their file entries in the Tab Toolbar's More menu. Pass [] to clear them.
+   * Items expire on close or reload. Other frames get ERR_UNSUPPORTED_OPERATION. Invalid lists get ERR_INVALID_ARGUMENT.
    */
   setFileHeaderItems(items: FileHeaderItem[]): Promise<void>;
   /** 用户选择了条目或条目菜单中的一项。The user chose an item or an entry of its menu. */
   onDidSelectFileHeaderItem(listener: (selection: FileHeaderItemSelection) => void): Disposable;
 }
 
+export interface TabToolbarItem {
+  /** 在当前列表中唯一，1 到 64 个字符。Unique in this list, 1 to 64 characters. */
+  id: string;
+  /** Lucide 图标名称，例如 RefreshCw。Lucide icon name, e.g. RefreshCw. */
+  icon: string;
+  /** 提示、无障碍名称和菜单文字，1 到 80 个字符。Tooltip, accessible name and menu label, 1 to 80 characters. */
+  tooltip: string;
+  /** 互斥视图、快捷操作或更多菜单。Mutually exclusive views, quick actions or the More menu. */
+  placement: "view" | "toolbar" | "menu";
+  /** 各组内按整数升序排列，默认 0，同值按声明顺序。Ascending integer within a group, default 0, ties in list order. */
+  order?: number;
+  /** 仅用于 view，最多选中一项。用新列表更新选中项。For views only. Select at most one and republish to change it. */
+  selected?: boolean;
+  disabled?: boolean;
+  /** 加载时显示进度图标并禁止选择。Shows a spinner and prevents selection. */
+  loading?: boolean;
+}
+
+export interface TabToolbarItemSelection {
+  id: string;
+}
+
 /**
- * 文件查看器在宿主文件标题栏 More 菜单中的条目（`workspace.setFileHeaderItems`）。最多 16 个，菜单项合计最多 500 个。
- * A file viewer's item in the More menu of the host's file header (`workspace.setFileHeaderItems`). At most 16 items
- * and 500 menu entries in total.
+ * 文件查看器通过 workspace.setFileHeaderItems 添加的 More 菜单条目。最多 16 个，菜单项合计最多 500 个。
+ * A file viewer's More menu entry from workspace.setFileHeaderItems. Up to 16 items and 500 menu entries in total.
  */
 export interface FileHeaderItem {
   /** 1 到 64 个字符，在全部条目中唯一。1 to 64 characters, unique among all items. */

@@ -1,17 +1,23 @@
 "use client";
 
 import * as React from "react";
-import { Check, FolderKanban, LoaderCircle, Plus, Search } from "lucide-react";
+import { Check, LoaderCircle, Plus, Search } from "lucide-react";
 
 import { getApiErrorMessage } from "@agw/api";
 import { Button, Input, Label } from "@agw/components";
 import { Popover, PopoverContent, PopoverTrigger } from "@agw/components";
 import { cn } from "@agw/components";
-import { formatProjectFolderName, resolveCreateProjectWorkspace } from "@agw/projects";
+import {
+  DEFAULT_PROJECT_ID,
+  formatProjectFolderName,
+  resolveCreateProjectWorkspace,
+} from "@agw/projects";
+import { ProjectIcon } from "./project-icon";
 
 export type DesktopProjectOption = {
   id: string;
   name: string;
+  icon?: string | null;
   workspace?: string | null;
 };
 
@@ -300,7 +306,10 @@ export function DesktopProjectPicker({
                         onClick={() => handleSelect(project.id)}
                       >
                         <span className="agw-picker-icon">
-                          <FolderKanban className="size-4" />
+                          <ProjectIcon
+                            icon={project.icon}
+                            builtIn={project.id === DEFAULT_PROJECT_ID}
+                          />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="agw-picker-title">{project.name}</span>

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Agw.Files.Abstracts;
 using Agw.Files.Abstracts.Dtos;
 using Agw.Shared.Exceptions;
@@ -85,6 +86,7 @@ public sealed class FileAppService
             return await GetAllChangedFilesAsync(projectId, (ILocalFileSystem)fileSystem, path, cancellationToken);
         }
 
+        var rootPath = (fileSystem as ILocalFileSystem)?.ResolvePhysicalPath(string.Empty);
         GitChangedFiles? changedFiles = null;
         ILocalFileSystem? local = null;
         if (diff)
@@ -95,7 +97,7 @@ public sealed class FileAppService
             changedFiles = await _gitCommandService.GetChangedFilesAsync(physicalPath, cancellationToken);
             if (changedFiles == null || changedFiles.FileStatuses.Count == 0)
             {
-                return FileOperationResult<FileListOutput>.Succeeded(new FileListOutput([]));
+                return FileOperationResult<FileListOutput>.Succeeded(new FileListOutput([], rootPath));
             }
         }
 
@@ -168,7 +170,7 @@ public sealed class FileAppService
             .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        return FileOperationResult<FileListOutput>.Succeeded(new FileListOutput(sortedItems));
+        return FileOperationResult<FileListOutput>.Succeeded(new FileListOutput(sortedItems, rootPath));
     }
 
     public async Task<FileOperationResult<string>> ReadAsync(
@@ -704,6 +706,112 @@ public sealed class FileAppService
         return await StatEntryAsync(fileSystem, path, cancellationToken);
     }
 
+    public async Task<FileOperationResult<FileListEntry>> CopyAsync(
+        Guid projectId,
+        string? sourcePath,
+        string? destinationPath,
+        CancellationToken cancellationToken,
+        Guid? directoryId = null
+    )
+    {
+        var source = sourcePath is null ? null : NormalizeRelativePath(sourcePath);
+        var destination = destinationPath is null ? null : NormalizeRelativePath(destinationPath);
+        if (
+            projectId == Guid.Empty
+            || string.IsNullOrWhiteSpace(source)
+            || string.IsNullOrWhiteSpace(destination)
+            || NormalizePath(sourcePath!).StartsWith('/')
+            || NormalizePath(destinationPath!).StartsWith('/')
+            || Path.IsPathRooted(source)
+            || Path.IsPathRooted(destination)
+        )
+        {
+            return FileOperationResult<FileListEntry>.Invalid("A project and two relative paths are required");
+        }
+        if (string.Equals(source, destination, PathComparison) || destination.StartsWith(source + "/", PathComparison))
+        {
+            return FileOperationResult<FileListEntry>.Invalid("Cannot copy an entry into itself");
+        }
+        var fileSystem = await ResolveFileSystemAsync(projectId, cancellationToken, directoryId);
+        if (fileSystem == null)
+        {
+            return FileOperationResult<FileListEntry>.Missing("Project directory not found");
+        }
+        if (fileSystem is ILocalFileSystem local)
+        {
+            if (await local.IsSymbolicLinkAsync(source, cancellationToken))
+            {
+                return FileOperationResult<FileListEntry>.Invalid("Cannot copy a symbolic link");
+            }
+            fileSystem = local.Confine([local.ResolvePhysicalPath(string.Empty)]);
+        }
+
+        var entry = await fileSystem.StatAsync(source, cancellationToken);
+        if (entry == null)
+        {
+            return FileOperationResult<FileListEntry>.Missing("File or directory not found");
+        }
+        var parent = GetParentPath(destination);
+        if (!await fileSystem.ExistsDirectoryAsync(parent, cancellationToken))
+        {
+            return FileOperationResult<FileListEntry>.Missing("Destination directory not found");
+        }
+        if (await fileSystem.StatAsync(destination, cancellationToken) != null)
+        {
+            throw new AgwException(ErrorCodes.FileAlreadyExists, $"'{destination}' already exists.");
+        }
+
+        async Task CopyFileAsync(string from, string to)
+        {
+            await using var stream = await fileSystem.OpenReadAsync(from, cancellationToken);
+            await fileSystem.WriteAsync(
+                to,
+                stream,
+                overwrite: false,
+                createParents: false,
+                expectedSha256: null,
+                cancellationToken
+            );
+        }
+
+        if (!entry.IsDirectory)
+        {
+            await CopyFileAsync(source, destination);
+        }
+        else
+        {
+            // 枚举完成后再写入临时目录，全部复制成功后才发布到目标位置。
+            // List first, then publish the staging directory only after every copy succeeds.
+            var entries = await fileSystem
+                .EnumerateAsync(source, "*", true, cancellationToken)
+                .ToListAsync(cancellationToken);
+            var staging = (parent.Length > 0 ? parent + "/" : "") + $".agw-copy-{Guid.CreateVersion7():N}";
+            await fileSystem.CreateDirectoryAsync(staging, cancellationToken);
+            try
+            {
+                foreach (var child in entries)
+                {
+                    var target = staging + NormalizePath(child.Path)[source.Length..];
+                    if (child.IsDirectory)
+                    {
+                        await fileSystem.CreateDirectoryAsync(target, cancellationToken);
+                    }
+                    else
+                    {
+                        await CopyFileAsync(child.Path, target);
+                    }
+                }
+                await fileSystem.MoveAsync(staging, destination, overwrite: false, cancellationToken);
+            }
+            catch
+            {
+                await fileSystem.DeleteAsync(staging, recursive: true, CancellationToken.None);
+                throw;
+            }
+        }
+        return await StatEntryAsync(fileSystem, destination, cancellationToken);
+    }
+
     public async Task<FileOperationResult<FileListEntry>> MoveAsync(
         Guid projectId,
         string? sourcePath,
@@ -858,6 +966,81 @@ public sealed class FileAppService
         return SetStagedAsync(projectId, path, staged: false, cancellationToken, directoryId);
     }
 
+    public async Task<FileOperationResult<FileContentSearchOutput>> SearchContentAsync(
+        Guid projectId,
+        Guid? directoryId,
+        string? keyword,
+        string? afterPath,
+        int? afterLine,
+        CancellationToken cancellationToken
+    )
+    {
+        const int pageSize = 100;
+        if (projectId == Guid.Empty)
+        {
+            return FileOperationResult<FileContentSearchOutput>.Invalid("Project ID is required");
+        }
+        if (
+            string.IsNullOrWhiteSpace(keyword)
+            || keyword.Length > 256
+            || keyword.Contains('\n')
+            || keyword.Contains('\r')
+        )
+        {
+            return FileOperationResult<FileContentSearchOutput>.Invalid(
+                "Enter a single search term of up to 256 characters"
+            );
+        }
+        if ((afterPath is null) != (afterLine is null) || afterLine is <= 0)
+        {
+            return FileOperationResult<FileContentSearchOutput>.Invalid(
+                "Expected both a path and a positive line number"
+            );
+        }
+
+        var fileSystem = await ResolveFileSystemAsync(projectId, cancellationToken, directoryId);
+        if (fileSystem is null)
+        {
+            return FileOperationResult<FileContentSearchOutput>.Missing(
+                directoryId.HasValue ? "Project directory not found" : "Project not found"
+            );
+        }
+        if (fileSystem is ILocalFileSystem local)
+        {
+            fileSystem = local.Confine([local.ResolvePhysicalPath(string.Empty)]);
+        }
+
+        var options = new SearchOptions(
+            Regex.Escape(keyword),
+            CaseInsensitive: true,
+            MaxHits: pageSize + 1,
+            ExcludedDirectoryNames: [".git", ".worktrees", ".next", ".turbo", "node_modules", "bin", "obj", "dist"],
+            MaxFileSizeBytes: 5 * 1024 * 1024
+        )
+        {
+            OrderByPath = true,
+            After = afterLine is int line ? new FileSearchPosition(afterPath!, line) : null,
+        };
+        var matches = new List<FileContentMatch>();
+        await foreach (var file in fileSystem.SearchAsync(string.Empty, options, cancellationToken))
+        {
+            foreach (var hit in file.MatchingLines)
+            {
+                if (matches.Count == pageSize)
+                {
+                    return FileOperationResult<FileContentSearchOutput>.Succeeded(new(matches, true));
+                }
+                // 长行只返回匹配位置附近的文字。Keep long previews bounded around the match.
+                var index = hit.Line.IndexOf(keyword, StringComparison.OrdinalIgnoreCase);
+                var start = Math.Max(0, index - 80);
+                var end = Math.Min(hit.Line.Length, start + 400);
+                var preview = (start > 0 ? "…" : "") + hit.Line[start..end] + (end < hit.Line.Length ? "…" : "");
+                matches.Add(new FileContentMatch(file.FileName, hit.LineNumber, preview));
+            }
+        }
+        return FileOperationResult<FileContentSearchOutput>.Succeeded(new(matches, false));
+    }
+
     public async Task<FileOperationResult<FileSearchOutput>> SearchAsync(
         Guid projectId,
         string? path,
@@ -1005,12 +1188,13 @@ public sealed class FileAppService
         CancellationToken cancellationToken
     )
     {
+        var rootPath = fileSystem.ResolvePhysicalPath(string.Empty);
         var physicalDirectory = fileSystem.ResolvePhysicalPath(directoryPath);
         await ValidateGitPathAsync(projectId, physicalDirectory, cancellationToken).ConfigureAwait(false);
         var changedFiles = await _gitCommandService.GetChangedFilesAsync(physicalDirectory, cancellationToken);
         if (changedFiles == null || changedFiles.FileStatuses.Count == 0)
         {
-            return FileOperationResult<FileListOutput>.Succeeded(new FileListOutput([]));
+            return FileOperationResult<FileListOutput>.Succeeded(new FileListOutput([], rootPath));
         }
 
         var items = new List<FileListEntry>();
@@ -1044,7 +1228,7 @@ public sealed class FileAppService
         }
 
         var sortedItems = items.OrderBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToList();
-        return FileOperationResult<FileListOutput>.Succeeded(new FileListOutput(sortedItems));
+        return FileOperationResult<FileListOutput>.Succeeded(new FileListOutput(sortedItems, rootPath));
     }
 
     private Task ValidateGitPathAsync(Guid projectId, string path, CancellationToken cancellationToken) =>

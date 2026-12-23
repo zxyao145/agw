@@ -5,6 +5,7 @@ import type { ChatProjectContextValue } from "./chat-project-provider";
 
 const { React, render, waitFor, act, screen } = await setupDomEnvironment();
 const { providerFixture } = await import("./provider-test-fixture");
+const { projectListQuery } = await import("@agw/projects");
 const { useChatProject } = await import("./chat-project-provider");
 let project: ChatProjectContextValue;
 function Probe() {
@@ -26,9 +27,24 @@ test("selecting and accepting conversations refreshes the active project's statu
   await waitFor(() => assert.equal(reads(), 3));
 });
 
+test("chat shares the pending project list and refreshes only after invalidation", async (t) => {
+  const { wrap, client, server } = await providerFixture(t);
+  const reads = () => server.requests.filter((r) => r.path === "/api/projects").length;
+  const pending = client.fetchQuery(projectListQuery);
+  const view = render(wrap(React.createElement(Probe)));
+  await pending;
+  await waitFor(() => assert.equal(project.projectsLoaded, true));
+  await client.fetchQuery(projectListQuery);
+  assert.equal(reads(), 1);
+  view.unmount();
+  render(wrap(React.createElement(Probe)));
+  await act(() => client.invalidateQueries({ queryKey: projectListQuery.queryKey, exact: true }));
+  await waitFor(() => assert.equal(reads(), 2));
+});
+
 test("an outdated project list is refreshed before it can prune stored tabs", async (t) => {
   const { wrap, client } = await providerFixture(t);
-  client.setQueryData(["projects"], [{ id: "a", name: "A" }]);
+  client.setQueryData(["projects"], [{ id: "a", name: "A" }], { updatedAt: Date.now() - 6_000 });
   const snapshots: { loaded: boolean; projects: string[] }[] = [];
   function ProjectList() {
     const value = useChatProject();

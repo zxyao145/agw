@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setupDomEnvironment } from "@agw/test-harness";
+import type { ProviderType } from "./types";
 
 const { React, render, screen, waitFor } = await setupDomEnvironment();
 const { TooltipProvider } = await import("@agw/components");
@@ -12,6 +13,24 @@ const existingModels = [
   { id: "existing-model-id", name: "existing-model" },
   { id: "shared-model-id", name: "shared-model" },
 ];
+
+test("Anthropic enables Fetch Models when an API key is available", () => {
+  const editor = (hasApiKey: boolean) =>
+    React.createElement(SelectionHarness, {
+      discovery: undefined,
+      isLoading: false,
+      providerType: "Anthropic",
+      hasApiKey,
+    });
+  const view = render(editor(false));
+  const button = screen.getByRole("button", { name: "Fetch Models" });
+  assert.equal(button.hasAttribute("disabled"), true);
+  assert.ok(screen.getByText(/Add and enable an ApiKey/));
+
+  view.rerender(editor(true));
+  assert.equal(button.hasAttribute("disabled"), false);
+  assert.equal(screen.queryByText(/Add and enable an ApiKey/), null);
+});
 
 test("invalidating discovery hides and clears only selections outside the model library", async () => {
   const view = render(
@@ -123,9 +142,17 @@ interface SelectionHarnessProps {
   discovery: { modelNames: string[] } | undefined;
   isLoading: boolean;
   error?: Error;
+  providerType?: ProviderType;
+  hasApiKey?: boolean;
 }
 
-function SelectionHarness({ discovery, isLoading, error }: SelectionHarnessProps) {
+function SelectionHarness({
+  discovery,
+  isLoading,
+  error,
+  providerType = "OpenAIChatCompletions",
+  hasApiKey = true,
+}: SelectionHarnessProps) {
   const [selectedModelNames, setSelectedModelNames] = React.useState([
     "existing-model",
     "shared-model",
@@ -133,12 +160,8 @@ function SelectionHarness({ discovery, isLoading, error }: SelectionHarnessProps
   ]);
   const modelOptions = React.useMemo(
     () =>
-      getProviderModelOptions(
-        isLoading || error ? [] : existingModels,
-        discovery,
-        "OpenAIChatCompletions",
-      ),
-    [discovery, isLoading, error],
+      getProviderModelOptions(isLoading || error ? [] : existingModels, discovery, providerType),
+    [discovery, isLoading, error, providerType],
   );
 
   return React.createElement(
@@ -154,9 +177,9 @@ function SelectionHarness({ discovery, isLoading, error }: SelectionHarnessProps
       ),
       React.createElement(ProviderModelsEditor, {
         idPrefix: "provider-test-",
-        providerType: "OpenAIChatCompletions",
+        providerType,
         endpoint: "https://models.example/v1",
-        hasApiKey: true,
+        hasApiKey,
         modelOptions,
         isDiscoveryPending: false,
         fetchModels: () => undefined,

@@ -76,7 +76,7 @@ Closing a page or losing a connection usually does not cancel execution. In InPr
 
 When the connection drops, the UI shows “Reconnecting to Server…” and retries automatically; click **Retry now** to retry immediately. After reconnecting, the client restores execution state; check whether the task is running, awaiting input, or finished.
 
-Desktop gives each Server/Project/Conversation combination an independent execution connection. Switching Project tabs detaches the visible subscriber without automatically stopping background work. A status dot on each project tab shows background work, and closing a tab with a running task asks for confirmation first. Inside each Project, conversations, files, Jobs, and extension views open in Main Workspace tabs (single-clicking opens a preview tab; double-clicking, dragging, or editing keeps it open), alongside a separate **Floating Chat** panel that extensions can open with context.
+Desktop gives each Server/Project/Conversation combination an independent execution connection. Switching Project tabs detaches the visible subscriber without automatically stopping background work. A status dot on each project tab shows background work, and closing a tab with a running task asks for confirmation first. Inside each Project, conversations, files, and extension views open in Main Workspace tabs (single-clicking opens a preview tab; double-clicking, dragging, or editing keeps it open), alongside a separate **Floating Chat** panel that extensions can open with context. Jobs, Events, and Notifications fill the workspace and temporarily hide the sidebar and tab bar.
 
 ## History
 

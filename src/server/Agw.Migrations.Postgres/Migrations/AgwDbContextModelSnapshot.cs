@@ -3213,6 +3213,11 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasColumnType("character varying(16000)")
                         .HasColumnName("extra_setting");
 
+                    b.Property<string>("Icon")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("icon");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)

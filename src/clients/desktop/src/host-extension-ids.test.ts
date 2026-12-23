@@ -12,6 +12,7 @@ const EXTENSION_IDS = [
   "01a173b5-526c-74d8-864c-26b0968892f6",
   "01a173b5-526c-74d8-864c-2fa2035185e4",
   "01a173b5-526c-74d8-864c-3fd14f2c28b8",
+  "01a29e50-8f70-736d-a923-2374bc341bf2",
 ];
 
 test("host code names no bundled extension", async () => {

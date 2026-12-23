@@ -17,8 +17,6 @@ type ConversationImageFileContextValue = {
   serverId: string;
   conversationId: string | null;
   directories: readonly ProjectDirectoryOption[];
-  messages: readonly AiMessage[];
-  currentMessage?: AiMessage;
 };
 
 const IMAGE_SCHEME = /^[a-z][a-z\d+.-]*:/iu;
@@ -29,6 +27,8 @@ const EMPTY_MESSAGES: readonly AiMessage[] = [];
 const ConversationImageFileContext = React.createContext<
   ConversationImageFileContextValue | undefined
 >(undefined);
+const ConversationImageMessagesContext = React.createContext<readonly AiMessage[]>(EMPTY_MESSAGES);
+const ConversationImageMessageContext = React.createContext<AiMessage | undefined>(undefined);
 
 export function ConversationImageFileProvider({
   projectId,
@@ -45,13 +45,15 @@ export function ConversationImageFileProvider({
   messages?: readonly AiMessage[];
 }>) {
   const value = React.useMemo(
-    () => ({ projectId, serverId, conversationId, directories, messages }),
-    [conversationId, directories, messages, projectId, serverId],
+    () => ({ projectId, serverId, conversationId, directories }),
+    [conversationId, directories, projectId, serverId],
   );
 
   return (
     <ConversationImageFileContext.Provider value={value}>
-      {children}
+      <ConversationImageMessagesContext.Provider value={messages}>
+        {children}
+      </ConversationImageMessagesContext.Provider>
     </ConversationImageFileContext.Provider>
   );
 }
@@ -60,18 +62,10 @@ export function ConversationImageMessageProvider({
   message,
   children,
 }: React.PropsWithChildren<{ message: AiMessage }>) {
-  const fileContext = React.useContext(ConversationImageFileContext);
-  const value = React.useMemo(
-    () => (fileContext ? { ...fileContext, currentMessage: message } : undefined),
-    [fileContext, message],
-  );
-
-  return value ? (
-    <ConversationImageFileContext.Provider value={value}>
+  return (
+    <ConversationImageMessageContext.Provider value={message}>
       {children}
-    </ConversationImageFileContext.Provider>
-  ) : (
-    <>{children}</>
+    </ConversationImageMessageContext.Provider>
   );
 }
 
@@ -341,8 +335,8 @@ export function useConversationImageFileSource(src: string): {
   const projectId = fileContext?.projectId ?? null;
   const serverId = fileContext?.serverId ?? "";
   const conversationId = fileContext?.conversationId ?? null;
-  const currentMessage = fileContext?.currentMessage;
-  const messages = fileContext?.messages ?? EMPTY_MESSAGES;
+  const currentMessage = React.useContext(ConversationImageMessageContext);
+  const messages = React.useContext(ConversationImageMessagesContext);
   const localSnapshot = React.useMemo(
     () =>
       currentMessage && request

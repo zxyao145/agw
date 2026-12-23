@@ -140,12 +140,13 @@ export function isProviderModelDiscoverySupported(providerType: ProviderType): b
   return (
     providerType === "OpenAIChatCompletions" ||
     providerType === "OpenAIResponses" ||
+    providerType === "Anthropic" ||
     providerType === "OllamaNative"
   );
 }
 
-// Ollama 允许无认证访问；OpenAI 模型发现需要启用的 ApiKey。
-// Ollama allows unauthenticated access; OpenAI model discovery needs an enabled ApiKey.
+// 只有 Ollama 允许无认证访问。
+// Only Ollama allows unauthenticated discovery.
 export function isProviderModelDiscoveryApiKeyRequired(providerType: ProviderType): boolean {
   return providerType !== "OllamaNative";
 }

@@ -104,16 +104,14 @@ export function ProviderModelsEditor({
             </span>
           </TooltipTrigger>
           <TooltipContent side="top">
-            OpenAI APIs and Ollama are supported. OpenAI APIs require an ApiKey before fetching
-            models.
+            OpenAI and Anthropic require an enabled API key. Ollama can fetch models without one.
           </TooltipContent>
         </Tooltip>
       </div>
 
       {!discoverySupported ? (
         <p className="text-xs text-muted-foreground">
-          Model discovery is available only for OpenAI Chat Completions, OpenAI Responses, and
-          Ollama.
+          Model discovery is unavailable for this provider.
         </p>
       ) : apiKeyRequired && !hasApiKey ? (
         <p className="text-xs text-muted-foreground">

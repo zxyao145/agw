@@ -7,6 +7,7 @@ test("listDesktopExtensionNames_MixedTargets_SelectsDesktopExtensions", async ()
   const names = await listDesktopExtensionNames();
 
   assert.ok(names.includes("markdown"));
+  assert.ok(names.includes("mountain-paper-theme"));
   assert.ok(names.includes("feishu"));
   assert.ok(names.includes("taskpilot"));
   assert.equal(names.includes("linear"), false);

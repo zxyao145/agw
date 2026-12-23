@@ -171,6 +171,21 @@ public class ProjectAppService : IProjectAppService
         return await GetForCurrentUserAsync(existing.Id);
     }
 
+    public async Task<bool> UpdateIconAsync(Guid id, string? icon, CancellationToken cancellationToken)
+    {
+        var user = _userInfoService.RequiredUserId;
+        var project = await _dbContext.Projects.FirstOrDefaultAsync(
+            item => item.Id == id && item.CreateBy == user,
+            cancellationToken
+        );
+        if (project == null)
+            return false;
+
+        new ProjectBehavior(project).SetIcon(icon);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<bool> DeleteAsync(Guid id)
     {
         var existing = await _dbContext.Projects.FirstOrDefaultAsync(

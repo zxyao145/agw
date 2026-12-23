@@ -84,7 +84,8 @@ const groupSchema = z
     if (ids.size !== tabs.length) {
       ctx.addIssue({ code: "custom", path: ["tabs"], message: "Tab IDs must be unique." });
     }
-    if (new Set(tabs.map(tabKey)).size !== tabs.length) {
+    const keys = tabs.map((tab) => (tab.kind === "jobs" ? tab.kind : tabKey(tab)));
+    if (new Set(keys).size !== tabs.length) {
       ctx.addIssue({ code: "custom", path: ["tabs"], message: "Tab identities must be unique." });
     }
     if (tabs.filter((tab) => tab.preview).length > 1) {
@@ -108,6 +109,17 @@ const groupSchema = z
         message: "Recent tab IDs must list every tab once.",
       });
     }
+  })
+  .transform((group): PersistedTabGroup => {
+    // 按关闭标签的规则移除旧版 Jobs 标签。Use normal tab close behavior for legacy Jobs tabs.
+    const jobsId = group.tabs.find((tab) => tab.kind === "jobs")?.id;
+    const recentTabIds = group.recentTabIds.filter((tabId) => tabId !== jobsId);
+    return {
+      ...group,
+      tabs: group.tabs.filter((tab) => tab.kind !== "jobs"),
+      recentTabIds,
+      activeTabId: group.activeTabId === jobsId ? (recentTabIds[0] ?? null) : group.activeTabId,
+    };
   });
 
 const contentSchema = z.strictObject({

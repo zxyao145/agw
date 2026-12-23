@@ -54,7 +54,6 @@ test("tabKey identifies each kind of tab", () => {
   assert.equal(tabKey({ kind: "chat", conversationId: null, draftId: DRAFT }), `draft:${DRAFT}`);
   assert.equal(tabKey({ kind: "file", directoryId: null, path: "a/b.md" }), "file::a/b.md");
   assert.equal(tabKey({ kind: "file", directoryId: "d1", path: "a/b.md" }), "file:d1:a/b.md");
-  assert.equal(tabKey({ kind: "jobs" }), "jobs");
   assert.equal(tabKey({ kind: "extension", viewId: "x:file", key: null }), "view:x:file");
   assert.equal(
     tabKey({ kind: "extension", viewId: "x:file", key: "r/main/a.ts" }),
@@ -65,6 +64,27 @@ test("tabKey identifies each kind of tab", () => {
 test("read returns null for a Project without saved tabs", async (t) => {
   const { file } = await scratchFile(t);
   assert.equal(await file.read("local", "p1"), null);
+});
+
+test("reading saved Jobs tabs preserves the other tabs and selects the most recent one", async (t) => {
+  const { path, file } = await scratchFile(t);
+  const jobs = { id: "j", kind: "jobs", preview: false };
+  const active = {
+    ...group(),
+    tabs: [chat, jobs, doc],
+    activeTabId: jobs.id,
+    recentTabIds: [jobs.id, doc.id, chat.id],
+  };
+  const only = { ...active, tabs: [jobs], recentTabIds: [jobs.id] };
+  await writeFile(
+    join(path, "workspace-tabs.json"),
+    JSON.stringify({ schemaVersion: 1, servers: { local: { active, only } } }),
+  );
+  assert.deepEqual(await file.read("local", "active"), group());
+  assert.deepEqual(
+    await file.read("local", "only"),
+    group({ tabs: [], activeTabId: null, recentTabIds: [] }),
+  );
 });
 
 test("save then read returns the group per Server and Project", async (t) => {

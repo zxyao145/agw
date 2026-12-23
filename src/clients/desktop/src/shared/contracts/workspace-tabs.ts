@@ -31,8 +31,6 @@ export type PersistedFileTab = {
   diffFileView: boolean;
 };
 
-export type PersistedJobsTab = { id: string; kind: "jobs"; preview: false };
-
 export type PersistedExtensionTab = {
   id: string;
   kind: "extension";
@@ -43,11 +41,7 @@ export type PersistedExtensionTab = {
   params: JsonValue;
 };
 
-export type PersistedTab =
-  | PersistedChatTab
-  | PersistedFileTab
-  | PersistedJobsTab
-  | PersistedExtensionTab;
+export type PersistedTab = PersistedChatTab | PersistedFileTab | PersistedExtensionTab;
 
 export type PersistedFloatingChat = {
   conversationId: string | null;

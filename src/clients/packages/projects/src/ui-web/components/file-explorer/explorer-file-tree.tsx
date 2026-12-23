@@ -53,6 +53,8 @@ import {
 import { toast } from "sonner";
 import { handleFileTreeKey, useFileTreeKeyboard } from "./file-tree-keyboard";
 import { formatFileCount } from "./git-change-tree";
+import { ExplorerFileIcon } from "./explorer-icon";
+import { ExplorerEntryMenu, parentOf } from "./explorer-operations";
 import {
   FileItemType,
   FileTreeNodeProps,
@@ -149,7 +151,7 @@ function FileTreeNode({
   refreshSignal,
   flat,
 }: FileTreeNodeProps & { flat?: { expanded: boolean; loading: boolean; toggle(): void } }) {
-  const { directoryId } = useProjectFileScope();
+  const { directoryId, onCreate, operations } = useProjectFileScope();
   const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
   const [expanded, setIsExpanded] = React.useState(
     defaultExpanded && item.type === FileItemType.Directory && (item.children?.length ?? 0) > 0,
@@ -210,7 +212,7 @@ function FileTreeNode({
     if (item.type === FileItemType.Directory && revealPath?.startsWith(`${item.path}/`)) {
       setIsExpanded(true);
       if (!item.children && !isLoading && !childrenLoadedRef.current) void loadChildren();
-    } else if (item.type === FileItemType.File && item.path === revealPath) {
+    } else if (item.path === revealPath) {
       rowRef.current?.scrollIntoView?.({ block: "nearest" });
       onFileRevealed();
     }
@@ -285,6 +287,7 @@ function FileTreeNode({
     try {
       const result = await deleteFile(projectId, item.path, undefined, directoryId);
       if (result.success) {
+        operations?.forget(item.path);
         setIsDeleteDialogOpen(false);
         toast.success(result.message);
         onFileDeleted?.(item.path);
@@ -322,7 +325,7 @@ function FileTreeNode({
     }
   };
 
-  const FileIcon = item.type === FileItemType.File ? getFileIcon(item.name) : null;
+  const FileIcon = !onCreate && item.type === FileItemType.File ? getFileIcon(item.name) : null;
   const FolderIcon = isExpanded ? FolderOpen : Folder;
   const ChevronIcon = isExpanded ? ChevronDown : ChevronRight;
 
@@ -359,6 +362,7 @@ function FileTreeNode({
           <div
             className={cn(
               "agw-file-row group",
+              operations?.clipboard?.cut && operations.clipboard.path === item.path && "opacity-50",
               isSelected && "is-selected bg-accent text-accent-foreground",
             )}
             style={{ "--agw-file-depth": level } as React.CSSProperties}
@@ -377,14 +381,16 @@ function FileTreeNode({
             }
           >
             {item.type === FileItemType.Directory && (
-              <ChevronIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <ChevronIcon className="agw-file-chevron h-4 w-4 shrink-0 text-muted-foreground" />
             )}
-            {item.type === FileItemType.File && <div className="w-4" />}
+            {item.type === FileItemType.File && <div className="agw-file-chevron w-4" />}
 
             {item.type === FileItemType.Directory ? (
               <FolderIcon className="agw-file-folder-icon size-4 shrink-0 text-muted-foreground" />
+            ) : FileIcon ? (
+              <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
             ) : (
-              FileIcon && <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <ExplorerFileIcon name={item.name} />
             )}
 
             <span
@@ -421,7 +427,7 @@ function FileTreeNode({
             )}
 
             {item.type === FileItemType.File && item.size !== undefined && !item.gitStatus && (
-              <span className="text-xs text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity">
+              <span className="agw-file-size text-xs text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity">
                 {formatFileSize(item.size)}
               </span>
             )}
@@ -441,7 +447,10 @@ function FileTreeNode({
             )}
           </div>
         </ContextMenuTrigger>
-        <ContextMenuContent>
+        <ContextMenuContent
+          className={operations && "animate-none! [&_[role=menuitem]]:cursor-pointer"}
+        >
+          <ExplorerEntryMenu item={item} />
           <ContextMenuItem onClick={handleDeleteRequest} variant="destructive">
             <Trash2 className="mr-2 h-4 w-4" />
             Delete
@@ -555,6 +564,9 @@ export function ProjectFileTree({
   rootItems,
   subscribe,
   refreshSignal,
+  revealRequest,
+  onRevealed,
+  onFolderChange,
   ...props
 }: Pick<
   FileTreeNodeProps,
@@ -565,11 +577,26 @@ export function ProjectFileTree({
   | "onFileReset"
   | "contextMenuItems"
   | "refreshSignal"
-> & { rootItems: FileItem[]; subscribe: SubscribeFileChanges }) {
+> & {
+  rootItems: FileItem[];
+  subscribe: SubscribeFileChanges;
+  revealRequest?: { path: string; created: boolean; movedFrom?: string } | null;
+  onRevealed?: () => void;
+  onFolderChange?: (path: string) => void;
+}) {
   const { directoryId } = useProjectFileScope();
   const { projectId, selectedPath } = props;
   const keyboard = useFileTreeKeyboard(true);
   const selection = useFileTreeSelection(selectedPath, props.onFileSelect);
+  const reveal = revealRequest?.path ?? selection.revealPath;
+  const actions = React.useRef({ ...props, ...selection, reveal, onRevealed, onFolderChange });
+  React.useLayoutEffect(() => {
+    actions.current = { ...props, ...selection, reveal, onRevealed, onFolderChange };
+  });
+  const finishReveal = React.useCallback(() => {
+    actions.current.onFileRevealed();
+    actions.current.onRevealed?.();
+  }, []);
   const [expanded, setExpanded] = React.useState(new Map<string, Directory>());
   const rows = React.useMemo(() => {
     const result: Row[] = [];
@@ -590,7 +617,7 @@ export function ProjectFileTree({
     enabled: virtual,
     count: rows.length,
     overscan: 10,
-    estimateSize: () => 28,
+    estimateSize: () => 34,
     getItemKey: (index) => rows[index].item.path,
     getScrollElement,
     initialOffset: () => getScrollElement()?.scrollTop ?? 0,
@@ -612,6 +639,7 @@ export function ProjectFileTree({
         },
         (error: Error) => {
           toast.error(error.message);
+          if (actions.current.reveal?.startsWith(path + "/")) finishReveal();
           setExpanded((previous) => {
             if (previous.get(path)?.pending !== pending) return previous;
             const next = new Map(previous);
@@ -621,7 +649,7 @@ export function ProjectFileTree({
         },
       );
     },
-    [projectId, directoryId],
+    [projectId, directoryId, finishReveal],
   );
   const refresh = React.useEffectEvent((change?: FileTreeChange) => {
     if (change && change.directoryId !== (directoryId ?? null)) return;
@@ -666,12 +694,33 @@ export function ProjectFileTree({
       row.focus();
     }
   });
-  const reveal = selection.revealPath;
+  const reloadParent = React.useEffectEvent((parent: string) => {
+    if (expanded.has(parent)) load(parent);
+  });
+  React.useEffect(() => {
+    if (!revealRequest?.created) return;
+    const parent = parentOf(revealRequest.path);
+    reloadParent(parent);
+    const source = revealRequest.movedFrom;
+    if (source) {
+      if (parentOf(source) !== parent) reloadParent(parentOf(source));
+      setExpanded((previous) =>
+        previous.has(source)
+          ? new Map(
+              [...previous].filter(([path]) => path !== source && !path.startsWith(source + "/")),
+            )
+          : previous,
+      );
+    }
+  }, [revealRequest]);
+  // 退出搜索后等目录树重新获得可见高度再滚动。
+  // Wait for a visible viewport after leaving search before scrolling to a virtual row.
+  const canScroll = !virtual || !!virtualizer.scrollRect?.height;
   React.useEffect(() => {
     if (!reveal) return;
     const index = rows.findIndex((row) => row.item.path === reveal);
     if (index >= 0) {
-      if (virtual) virtualizer.scrollToIndex(index, { align: "auto" });
+      if (virtual && canScroll) virtualizer.scrollToIndex(index, { align: "auto" });
       return;
     }
     const ancestor = rows.find(
@@ -681,7 +730,7 @@ export function ProjectFileTree({
         !expanded.has(row.item.path),
     );
     if (ancestor) load(ancestor.item.path);
-  }, [reveal, rows, expanded, load, virtual, virtualizer]);
+  }, [reveal, rows, expanded, load, virtual, virtualizer, canScroll]);
   const move = (event: React.KeyboardEvent) => {
     const target = event.target as HTMLElement;
     if (!target.dataset.filePath || event.altKey || event.metaKey || event.ctrlKey) return;
@@ -729,22 +778,24 @@ export function ProjectFileTree({
     }
   };
   // 选中项变化只需要更新原行和新行。Changing selection updates only the previous and next rows.
-  const actions = React.useRef({ ...props, ...selection });
-  React.useLayoutEffect(() => {
-    actions.current = { ...props, ...selection };
-  });
   const handlers = React.useMemo(
     () => ({
-      onFileSelect: (...args: Parameters<FileTreeSelectionHandler>) =>
-        actions.current.onFileSelect(...args),
-      onFileRevealed: () => actions.current.onFileRevealed(),
+      onFileSelect: (...args: Parameters<FileTreeSelectionHandler>) => {
+        if (actions.current.reveal) finishReveal();
+        actions.current.onFolderChange?.(args[0].split("/").slice(0, -1).join("/"));
+        actions.current.onFileSelect(...args);
+      },
+      onFileRevealed: finishReveal,
       onFileDeleted: (path: string) => actions.current.onFileDeleted?.(path),
       onFileReset: (path: string) => actions.current.onFileReset?.(path),
     }),
-    [],
+    [finishReveal],
   );
   const toggle = React.useCallback(
     (path: string) => {
+      actions.current.onFolderChange?.(
+        expanded.has(path) ? path.split("/").slice(0, -1).join("/") : path,
+      );
       if (!expanded.has(path)) return load(path);
       setExpanded(
         (previous) =>
@@ -912,6 +963,7 @@ function GitScopeButton({
 }
 
 function GitChangeGroupSection({
+  collapsed,
   projectId,
   group,
   onFileSelect,
@@ -923,6 +975,7 @@ function GitChangeGroupSection({
   onGitScopeChanged,
   contextMenuItems,
 }: {
+  collapsed: boolean;
   projectId: string;
   group: GitChangeGroup;
   onFileSelect: FileTreeSelectionHandler;
@@ -934,7 +987,8 @@ function GitChangeGroupSection({
   onGitScopeChanged: (path: string, targetScope: GitDiffScope) => void;
   contextMenuItems?: readonly ExtensionMenuItem<ExplorerContextMenuArgs>[];
 }) {
-  const [isExpanded, setIsExpanded] = React.useState(true);
+  const [isExpanded, setIsExpanded] = React.useState(!collapsed);
+  React.useEffect(() => setIsExpanded(!collapsed), [collapsed]);
   const keyboard = useFileTreeKeyboard(selectedPath !== undefined && isExpanded);
   React.useEffect(() => {
     if (revealPath) setIsExpanded(true);
@@ -998,6 +1052,7 @@ function containsFile(items: readonly FileTreeItem[], path: string): boolean {
 }
 
 export function ExplorerGitChangeTree({
+  collapsed = false,
   projectId,
   groups,
   onFileSelect,
@@ -1008,6 +1063,7 @@ export function ExplorerGitChangeTree({
   onGitScopeChanged,
   contextMenuItems,
 }: {
+  collapsed?: boolean;
   projectId: string;
   groups: GitChangeGroup[];
   onFileSelect: FileTreeSelectionHandler;
@@ -1042,6 +1098,7 @@ export function ExplorerGitChangeTree({
     <div className="agw-file-tree file-tree space-y-1">
       {groups.map((group) => (
         <GitChangeGroupSection
+          collapsed={collapsed}
           projectId={projectId}
           key={group.scope}
           group={group}

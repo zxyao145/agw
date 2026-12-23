@@ -11,6 +11,9 @@ import { useDesktopRuntime } from "./runtime-provider";
 export function DesktopConnectionGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const desktop = useDesktopRuntime();
+  React.useEffect(() => {
+    window.agwDesktop?.markStartup("connection-ui");
+  }, []);
 
   // Settings 与 Extensions 在 Server 不可用时也能使用。Settings and Extensions work while the Server is unavailable.
   if (
@@ -25,9 +28,14 @@ export function DesktopConnectionGate({ children }: { children: React.ReactNode 
   if (desktop.status === "loading") {
     return (
       <div className="agw-connection-loading grid min-h-screen place-items-center bg-background text-foreground">
-        <div role="status" className="flex items-center gap-3 text-sm text-muted-foreground">
-          <LoaderCircle aria-hidden="true" className="size-5 animate-spin" />
-          <span>Connecting to Agw Server…</span>
+        <div className="flex flex-col items-center gap-3">
+          <div role="status" className="flex items-center gap-3 text-sm text-muted-foreground">
+            <LoaderCircle aria-hidden="true" className="size-5 animate-spin" />
+            <span>Connecting to Agw Server…</span>
+          </div>
+          <Button asChild variant="outline">
+            <Link href="/settings/">Open settings</Link>
+          </Button>
         </div>
       </div>
     );

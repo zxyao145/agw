@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { useChatProject } from "@agw/chat";
 import { SourceEditorScope } from "@agw/code-view";
 import {
@@ -10,6 +11,7 @@ import {
 } from "@agw/chat-runtime";
 import { EventsPage } from "@agw/events";
 import { NotificationsPage } from "@agw/notifications";
+import { FileToolbarContext } from "@agw/projects";
 
 import type { ExtensionHost, ExtensionHostSnapshot } from "../../extensions/extension-host";
 import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-sampler";
@@ -20,6 +22,7 @@ import { activeTabOf, type WorkspaceTabsSnapshot } from "../../extensions/worksp
 import { ChatTabPanel, type ChatSelection, type DesktopChatActions } from "./chat-tab-panel";
 import { EmptyWorkspace } from "./empty-workspace";
 import { ExtensionTabView, reloadExtensionView } from "./extension-view";
+import { TabToolbar } from "./tab-toolbar";
 import { FileTabPanel } from "./file-tab-panel";
 import { JobsWorkspace } from "./jobs-workspace";
 import { WindowFloatingChatButton } from "./window-floating-chat-button";
@@ -36,6 +39,8 @@ export type MainWorkspaceProps = {
   onSetDefaultFileViewer?: (fileName: string, viewerId: string | null) => void;
   getChatActions(conversationId: string | null): DesktopChatActions;
   onChatSelection(id: string, selection: ChatSelection): void;
+  onOpenSource(path: string, lineNumber: number): void;
+  sourceTarget?: { tabId: string; lineNumber: number; onReveal(): void };
 };
 
 function notificationIdFromRequest(value: unknown): string | null {
@@ -93,12 +98,13 @@ function TabPanel({
           tab={tab}
           active={active}
           sourceAutoFocus={tab.id !== keyboardFileTabId}
+          reveal={
+            active && workspace.sourceTarget?.tabId === tab.id ? workspace.sourceTarget : undefined
+          }
           fileViewerDefaults={workspace.fileViewerDefaults}
           onSetDefaultFileViewer={workspace.onSetDefaultFileViewer}
         />
       );
-    case "jobs":
-      return <JobsWorkspace />;
     case "extension":
       return (
         <ExtensionTabView
@@ -169,7 +175,7 @@ function useTabPresentation({ host, snapshot, tabs: { scope, group } }: MainWork
     host.registry.getSnapshot,
     host.registry.getSnapshot,
   );
-  if (!group) return { registry, tabViews: [] };
+  if (!group || !scope) return { registry, tabViews: [] };
   const statuses = new Map<string, ConversationStatus | ExecutionStatus>(conversationStatuses);
   const unsaved = new Set(snapshot.unsavedSourceTabIds);
   for (const key of snapshot.unsavedInstanceKeys) {
@@ -177,7 +183,7 @@ function useTabPresentation({ host, snapshot, tabs: { scope, group } }: MainWork
     if (tabId !== null) unsaved.add(tabId);
   }
   for (const tab of group.tabs) {
-    if (tab.kind === "chat" && scope) {
+    if (tab.kind === "chat") {
       const conversationId = tab.conversationId ?? tab.draftId;
       const status = executionSessionManager.getConversationActivity({ ...scope, conversationId });
       if (status !== "idle") statuses.set(conversationId, status);
@@ -186,6 +192,7 @@ function useTabPresentation({ host, snapshot, tabs: { scope, group } }: MainWork
   return {
     registry,
     tabViews: describeTabs(group, {
+      projectId: scope.projectId,
       directories: projectDirectories,
       onlyDiff,
       conversationStatuses: statuses,
@@ -202,6 +209,8 @@ function FullWorkspaceView({ workspace }: { workspace: MainWorkspaceProps }) {
     workspaceLayout,
   } = workspace;
   switch (workspaceLayout.fullWorkspaceViewId) {
+    case BUILT_IN_VIEWS.jobs:
+      return <JobsWorkspace />;
     case BUILT_IN_VIEWS.events:
       return (
         <div className="agw-events-view min-h-0 flex-1 overflow-y-auto agw-scrollbar">
@@ -301,6 +310,13 @@ export function MainWorkspace(props: MainWorkspaceProps) {
   const { registry, tabViews } = useTabPresentation(props);
   const fullView = workspaceLayout.fullWorkspaceViewId;
   const activeTab = activeTabOf(group);
+  const instanceKey = activeTab?.kind === "extension" ? tabInstanceKey(activeTab.id) : null;
+  const toolbar = instanceKey && snapshot.tabToolbarItems[instanceKey];
+  const [fileActions, setFileActions] = React.useState<HTMLDivElement | null>(null);
+  const renderFileToolbar = React.useCallback(
+    (actions: React.ReactNode) => fileActions && createPortal(actions, fileActions),
+    [fileActions],
+  );
   const [focusRequest, setFocusRequest] = React.useState<{ tabId: string } | null>(null);
   const onKeyboardFileOpen = React.useCallback((tabId: string) => setFocusRequest({ tabId }), []);
   React.useLayoutEffect(() => {
@@ -324,7 +340,18 @@ export function MainWorkspace(props: MainWorkspaceProps) {
   return (
     <div className="agw-workspace-content flex h-full min-h-0 min-w-0 flex-1 flex-col">
       {group && tabStripVisible ? (
-        <WorkspaceTabStrip key={groupKey} workspace={props} group={group} tabViews={tabViews} />
+        <div className="agw-workspace-toolbar">
+          <WorkspaceTabStrip key={groupKey} workspace={props} group={group} tabViews={tabViews} />
+          <div ref={setFileActions} className="agw-workspace-file-actions">
+            {instanceKey && toolbar ? (
+              <TabToolbar
+                key={instanceKey}
+                items={toolbar}
+                onSelect={(item) => host.selectTabToolbarItem(instanceKey, item)}
+              />
+            ) : null}
+          </div>
+        </div>
       ) : null}
       <main
         className="agw-main-workspace relative"
@@ -335,14 +362,16 @@ export function MainWorkspace(props: MainWorkspaceProps) {
         <WindowFloatingChatButton host={host} snapshot={snapshot} hidden={!floatingAllowed} />
         <FullWorkspaceView workspace={props} />
         {group && scope ? (
-          <WorkspacePanels
-            key={groupKey}
-            workspace={props}
-            group={group}
-            tabStripVisible={tabStripVisible}
-            onKeyboardFileOpen={onKeyboardFileOpen}
-            keyboardFileTabId={focusRequest?.tabId}
-          />
+          <FileToolbarContext value={renderFileToolbar}>
+            <WorkspacePanels
+              key={groupKey}
+              workspace={props}
+              group={group}
+              tabStripVisible={tabStripVisible}
+              onKeyboardFileOpen={onKeyboardFileOpen}
+              keyboardFileTabId={focusRequest?.tabId}
+            />
+          </FileToolbarContext>
         ) : null}
       </main>
     </div>

@@ -11,11 +11,15 @@ public sealed record FileListEntry(
     string? GitUnstagedStatus
 );
 
-public sealed record FileListOutput(IReadOnlyList<FileListEntry> Items);
+public sealed record FileListOutput(IReadOnlyList<FileListEntry> Items, string? RootPath = null);
 
 public sealed record FileSearchEntry(string FullPath, string RelativePath, string Type);
 
 public sealed record FileSearchOutput(IReadOnlyList<FileSearchEntry> Results);
+
+public sealed record FileContentMatch(string Path, int LineNumber, string Preview);
+
+public sealed record FileContentSearchOutput(IReadOnlyList<FileContentMatch> Matches, bool HasMore);
 
 /// <summary>
 /// 一个文件在 diff 范围内的改动与两侧全文。The change of a file in a diff scope, with the full text of both sides.

@@ -456,6 +456,142 @@ public sealed class FilesTransferEndpointTests : IDisposable
         Assert.Equal("const a = 2;\n", data.GetProperty("modifiedContent").GetString());
     }
 
+    [Fact]
+    public async Task SearchContent_AdditionalDirectory_MatchesLiteralTextWithLocalLineNumbers()
+    {
+        Directory.CreateDirectory(Path.Combine(Additional, "docs"));
+        Directory.CreateDirectory(Path.Combine(Additional, "node_modules"));
+        await File.WriteAllTextAsync(Path.Combine(Workspace, "other.md"), "a.b", Token);
+        await File.WriteAllTextAsync(Path.Combine(Additional, "node_modules", "skip.js"), "a.b", Token);
+        await File.WriteAllTextAsync(Path.Combine(Additional, "binary"), "\0a.b", Token);
+        await File.WriteAllTextAsync(Path.Combine(Additional, "docs", "notes.md"), "axb\r\n这是 A.B\nend", Token);
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+
+        using var response = await client.GetAsync(
+            Url("search-content", $"keyword=a.b&directoryId={_directoryId}"),
+            Token
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var data = (await ReadJsonAsync(response)).GetProperty("data");
+        Assert.False(data.GetProperty("hasMore").GetBoolean());
+        var match = Assert.Single(data.GetProperty("matches").EnumerateArray());
+        Assert.Equal("docs/notes.md", match.GetProperty("path").GetString());
+        Assert.Equal(2, match.GetProperty("lineNumber").GetInt32());
+        Assert.Equal("这是 A.B", match.GetProperty("preview").GetString());
+    }
+
+    [Fact]
+    public async Task SearchContent_MoreThanOnePage_ContinuesWithinFileAndBoundsPreviews()
+    {
+        var text = string.Concat(Enumerable.Repeat("hello\n", 100)) + new string('x', 5000) + "hello";
+        await File.WriteAllTextAsync(Path.Combine(Workspace, "a.txt"), text, Token);
+        await File.WriteAllTextAsync(Path.Combine(Workspace, "b.txt"), "hello", Token);
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+
+        using var first = await client.GetAsync(Url("search-content", "keyword=hello"), Token);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var page = (await ReadJsonAsync(first)).GetProperty("data");
+        Assert.True(page.GetProperty("hasMore").GetBoolean());
+        Assert.Equal(100, page.GetProperty("matches").GetArrayLength());
+        using var next = await client.GetAsync(
+            Url("search-content", "keyword=hello&afterPath=a.txt&afterLine=100"),
+            Token
+        );
+        var last = (await ReadJsonAsync(next)).GetProperty("data");
+        Assert.False(last.GetProperty("hasMore").GetBoolean());
+        var matches = last.GetProperty("matches");
+        Assert.Equal(2, matches.GetArrayLength());
+        Assert.Equal(101, matches[0].GetProperty("lineNumber").GetInt32());
+        var preview = matches[0].GetProperty("preview").GetString()!;
+        Assert.Contains("hello", preview);
+        Assert.True(preview.Length < 600);
+        Assert.Equal("b.txt", matches[1].GetProperty("path").GetString());
+    }
+
+    [Theory]
+    [InlineData("keyword=%20")]
+    [InlineData("keyword=hello&afterPath=a.txt")]
+    [InlineData("keyword=hello&afterLine=2")]
+    public async Task SearchContent_InvalidQuery_ReturnsBadRequest(string query)
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await client.GetAsync(Url("search-content", query), Token);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task List_AdditionalDirectory_ReturnsResolvedRootForCopyPath()
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await client.GetAsync(Url("list", $"directoryId={_directoryId}"), Token);
+        var data = (await ReadJsonAsync(response)).GetProperty("data");
+        Assert.Equal(Additional, data.GetProperty("rootPath").GetString());
+    }
+
+    [Fact]
+    public async Task Copy_FolderInAdditionalDirectory_PreservesBinaryFilesAndEmptyFolders()
+    {
+        Directory.CreateDirectory(Path.Combine(Additional, "docs", "nested", "empty"));
+        byte[] content = [0, 1, 255, 128, 0];
+        var source = Path.Combine(Additional, "docs", "nested", "image.bin");
+        await File.WriteAllBytesAsync(source, content, Token);
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+
+        using var response = await client.PostAsync(
+            Url("copy", $"sourcePath=docs&destinationPath=backup&directoryId={_directoryId}"),
+            null,
+            Token
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var entry = (await ReadJsonAsync(response)).GetProperty("data");
+        Assert.Equal("backup", entry.GetProperty("path").GetString());
+        Assert.Equal(_directoryId, entry.GetProperty("directoryId").GetGuid());
+        Assert.True(Directory.Exists(Path.Combine(Additional, "backup", "nested", "empty")));
+        Assert.Equal(
+            content,
+            await File.ReadAllBytesAsync(Path.Combine(Additional, "backup", "nested", "image.bin"), Token)
+        );
+        Assert.Equal(content, await File.ReadAllBytesAsync(source, Token));
+        Assert.False(Directory.Exists(Path.Combine(Workspace, "backup")));
+    }
+
+    [Fact]
+    public async Task Copy_ExistingFile_DoesNotOverwriteIt()
+    {
+        await File.WriteAllTextAsync(Path.Combine(Workspace, "a.md"), "first", Token);
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        var url = Url("copy", "sourcePath=a.md&destinationPath=b.md");
+        using var copied = await client.PostAsync(url, null, Token);
+        Assert.Equal(HttpStatusCode.OK, copied.StatusCode);
+        await File.WriteAllTextAsync(Path.Combine(Workspace, "a.md"), "second", Token);
+        using var rejected = await client.PostAsync(url, null, Token);
+        await AssertErrorAsync(rejected, HttpStatusCode.BadRequest, ErrorCodes.FileAlreadyExists.Code);
+        Assert.Equal("first", await File.ReadAllTextAsync(Path.Combine(Workspace, "b.md"), Token));
+    }
+
+    [Theory]
+    [InlineData("sourcePath=.&destinationPath=backup")]
+    [InlineData("sourcePath=docs&destinationPath=docs/backup")]
+    [InlineData("sourcePath=docs&destinationPath=other/../docs/inside")]
+    [InlineData("sourcePath=docs&destinationPath=../other")]
+    [InlineData("sourcePath=docs&destinationPath=/other")]
+    [InlineData("sourcePath=../docs&destinationPath=other")]
+    public async Task Copy_RootOrDescendant_RejectsWithoutWriting(string query)
+    {
+        Directory.CreateDirectory(Path.Combine(Workspace, "docs"));
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await client.PostAsync(Url("copy", query), null, Token);
+        await AssertErrorAsync(response, HttpStatusCode.BadRequest, ErrorCodes.InvalidParam.Code);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(Workspace, "docs")));
+    }
+
     private string Url(string action, string query) => $"/api/files/{action}?projectId={_projectId}&{query}";
 
     /// <summary>

@@ -1,6 +1,7 @@
 export * from "./lib/extension-menu";
 export * from "./lib/project-tabs";
 export * from "./services/files";
+export { projectListQuery } from "./services/project-list";
 export * from "./services/provider-sessions";
 export * from "./services/task-client";
 export {

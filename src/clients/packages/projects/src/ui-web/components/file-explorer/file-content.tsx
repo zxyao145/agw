@@ -8,14 +8,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   ErrorBoundary,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
 } from "@agw/components";
-import { Eye, FileDiff, MoreHorizontal } from "lucide-react";
+import { CodeXml, Eye, FileDiff, MoreHorizontal, TriangleAlert } from "lucide-react";
 
 import { ProjectFileScopeContext, type ProjectFileScope } from "./project-file-scope";
 import type { GitDiffResponse, GitDiffScope } from "../../../services/files";
 import FileError from "./file-error";
-import FileHeader from "./file-header";
+import FileHeader, { FileToolbarContext } from "./file-header";
 import FileLoading from "./file-loading";
 import { fileViewerFileType } from "./file-viewer-file-type";
 import { FileViewerMenuEntries, type FileViewerMenuEntry } from "./file-viewer-menu";
@@ -32,6 +35,7 @@ export type FileViewerSaveStatus = "saved" | "unsaved" | "saving" | "changed-on-
 export type FileViewerOption = {
   id: string;
   title: string;
+  icon?: React.ReactNode;
   /** 有未保存修改。Has unsaved changes. */
   unsaved: boolean;
   /**
@@ -50,6 +54,11 @@ export type FileViewerOption = {
    * Items shown at the end of the "More" menu while the viewer is selected; an item with `menu` is a submenu.
    */
   bottomItems: readonly FileViewerMenuEntry[];
+  /** 将当前查看器的操作和文件菜单放在同一行。Combines the selected viewer's actions and file menu. */
+  renderTabToolbar?(
+    menu: React.ReactNode,
+    onCloseAutoFocus: (event: Event) => void,
+  ): React.ReactNode;
 };
 
 const SOURCE_VIEWER_ID = "source";
@@ -68,6 +77,67 @@ const SAVE_STATUS_LABELS: Record<FileViewerSaveStatus, string> = {
   saving: "Saving…",
   "changed-on-disk": "Changed on disk",
 };
+
+function FileViewTab({
+  viewer,
+  selected,
+  iconOnly,
+  onSelect,
+}: {
+  viewer: FileViewerOption;
+  selected: boolean;
+  iconOnly: boolean;
+  onSelect(id: string): void;
+}) {
+  const button = (
+    <Button
+      type="button"
+      variant="ghost"
+      size={iconOnly ? "icon-sm" : "sm"}
+      role="tab"
+      title={iconOnly ? undefined : viewer.title}
+      aria-label={iconOnly ? viewer.title : undefined}
+      aria-selected={selected}
+      data-file-viewer-tab={viewer.id}
+      className={cn(
+        "agw-file-view relative h-6 min-w-0 cursor-pointer rounded-md focus-visible:z-10 focus-visible:ring-2",
+        iconOnly ? "w-full max-w-8" : "gap-1.5 px-2.5 text-xs font-medium",
+        selected
+          ? "bg-background text-foreground shadow-xs inset-ring-1 inset-ring-foreground/5 hover:bg-background dark:bg-foreground/12 dark:hover:bg-foreground/12"
+          : "text-muted-foreground hover:bg-background/50 hover:text-foreground dark:hover:bg-foreground/5",
+      )}
+      onClick={() => onSelect(viewer.id)}
+    >
+      {viewer.unsaved ? (
+        <span
+          aria-label="Unsaved changes"
+          className={
+            iconOnly && selected
+              ? "sr-only"
+              : "absolute top-0.5 right-0.5 text-[0.5rem] leading-none text-foreground"
+          }
+        >
+          ●
+        </span>
+      ) : null}
+      {viewer.icon}
+      {!iconOnly && (
+        <span className={cn("truncate", viewer.icon && "@max-lg/file-header:sr-only")}>
+          {viewer.title}
+        </span>
+      )}
+    </Button>
+  );
+  if (!iconOnly) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side="bottom" sideOffset={6}>
+        {viewer.title}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
 interface FileContentProps extends ProjectFileScope {
   selectedFile: string | null;
@@ -172,6 +242,7 @@ export default function FileContent({
   onSetDefaultFileViewer,
   renderSourceAccessory,
 }: FileContentProps) {
+  const renderToolbar = React.useContext(FileToolbarContext);
   const viewerToFocus = React.useRef<string | null>(null);
   // Word wrap 在切换文件后保持。Word wrap stays across files.
   const [wordWrap, setWordWrap] = React.useState(false);
@@ -187,7 +258,15 @@ export default function FileContent({
   const showDiff = shouldShowFileDiff(onlyDiff, diffFileView);
   const viewers = showDiff || !renderFileViewer ? [] : fileViewers;
   const currentChoice = choice?.file === selectedFile ? choice : null;
-  const chosen = currentChoice?.viewerId ?? defaultFileViewerId ?? null;
+  const reveal = editableSource?.reveal;
+  React.useLayoutEffect(() => {
+    if (reveal) {
+      setChoice({ file: selectedFile, viewerId: SOURCE_VIEWER_ID, previousViewerId: null });
+    }
+  }, [reveal, selectedFile]);
+  const chosen = reveal
+    ? SOURCE_VIEWER_ID
+    : (currentChoice?.viewerId ?? defaultFileViewerId ?? null);
   const activeViewerId =
     viewers.length === 0
       ? SOURCE_VIEWER_ID
@@ -330,6 +409,19 @@ export default function FileContent({
       : [],
     viewerItems(activeViewer?.bottomItems ?? []),
   ].filter((group) => group.length > 0);
+  const moreMenu = moreMenuGroups.length
+    ? moreMenuGroups.map((group, index) => (
+        <React.Fragment key={index}>
+          {index > 0 ? <DropdownMenuSeparator /> : null}
+          {group}
+        </React.Fragment>
+      ))
+    : null;
+  const restoreFocus = (event: Event) => {
+    const viewerId = viewerToFocus.current;
+    viewerToFocus.current = null;
+    if (viewerId === activeViewerId && onRestoreFileViewerFocus?.(viewerId)) event.preventDefault();
+  };
   const showViewToggle = onlyDiff && onDiffFileViewChange !== undefined;
   const hasHeaderActions = viewers.length > 0 || moreMenuGroups.length > 0 || showViewToggle;
   const hasUnsavedFileView =
@@ -342,7 +434,10 @@ export default function FileContent({
     : "View changes";
 
   return (
-    <div className="agw-file-content flex h-full min-w-0 w-full flex-col">
+    <div
+      className="agw-file-content flex h-full min-w-0 w-full flex-col"
+      data-file-save-status={renderToolbar ? saveStatus : undefined}
+    >
       <ProjectFileScopeContext.Provider value={{ projectId, directoryId, directoryName }}>
         <div className="flex-1 min-h-0">
           {!selectedFile ? (
@@ -350,23 +445,42 @@ export default function FileContent({
           ) : (
             <div className="flex flex-col h-full min-h-0">
               <FileHeader
+                active={editableSource?.active}
                 file={directoryName ? `${directoryName}/ ${selectedFile}` : selectedFile}
                 status={
-                  saveStatus ? (
+                  saveStatus &&
+                  (!renderToolbar ||
+                    saveStatus === "saving" ||
+                    saveStatus === "changed-on-disk") ? (
                     <span
-                      data-file-save-status={saveStatus}
+                      data-file-save-status={renderToolbar ? undefined : saveStatus}
                       className="agw-file-save-status agw-toolbar shrink-0 whitespace-nowrap text-xs text-muted-foreground"
                     >
-                      {SAVE_STATUS_LABELS[saveStatus]}
+                      <span
+                        className={
+                          renderToolbar && saveStatus === "changed-on-disk" && reloadChangedDocument
+                            ? "@max-[475px]/workspace-toolbar:sr-only"
+                            : undefined
+                        }
+                      >
+                        {SAVE_STATUS_LABELS[saveStatus]}
+                      </span>
                       {saveStatus === "changed-on-disk" && reloadChangedDocument ? (
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-6 px-2"
+                          className="h-6 px-2 @max-[475px]/workspace-toolbar:px-1.5"
+                          title={renderToolbar ? "Changed on disk · Reload" : undefined}
                           onClick={reloadChangedDocument}
                         >
-                          Reload
+                          {renderToolbar && (
+                            <TriangleAlert
+                              className="hidden size-4 @max-[475px]/workspace-toolbar:block"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="@max-[475px]/workspace-toolbar:sr-only">Reload</span>
                         </Button>
                       ) : null}
                     </span>
@@ -379,71 +493,57 @@ export default function FileContent({
                         <div
                           role="tablist"
                           aria-label="File views"
-                          className="agw-file-views agw-toolbar"
+                          className={cn(
+                            "agw-file-views grid max-w-[55cqi] grid-flow-col gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5 dark:bg-background/75",
+                            renderToolbar
+                              ? "auto-cols-[minmax(0,2rem)] @max-[365px]/workspace-toolbar:auto-cols-[minmax(0,26px)]"
+                              : "auto-cols-fr",
+                          )}
                         >
                           {[
                             ...viewers,
                             {
                               id: SOURCE_VIEWER_ID,
                               title: "Source",
+                              icon: (
+                                <CodeXml
+                                  aria-hidden="true"
+                                  className={renderToolbar ? "size-4" : "size-3.5"}
+                                />
+                              ),
                               unsaved: sourceDocument?.unsaved ?? false,
                               saveStatus: null,
                               topItems: [],
                               bottomItems: [],
                             },
                           ].map((viewer) => (
-                            <Button
+                            <FileViewTab
                               key={viewer.id}
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              role="tab"
-                              aria-selected={viewer.id === activeViewerId}
-                              data-file-viewer-tab={viewer.id}
-                              className={cn(
-                                "agw-file-view h-6 cursor-pointer gap-1 px-2 font-normal text-muted-foreground hover:text-foreground",
-                                viewer.id === activeViewerId &&
-                                  "bg-accent font-medium text-foreground",
-                              )}
-                              onClick={() => choose(viewer.id)}
-                            >
-                              {viewer.unsaved ? <span aria-label="Unsaved changes">●</span> : null}
-                              {viewer.title}
-                            </Button>
+                              viewer={viewer}
+                              selected={viewer.id === activeViewerId}
+                              iconOnly={!!renderToolbar && !!viewer.icon}
+                              onSelect={choose}
+                            />
                           ))}
                         </div>
                       ) : null}
-                      {moreMenuGroups.length > 0 ? (
+                      {renderToolbar && activeViewer?.renderTabToolbar ? (
+                        activeViewer.renderTabToolbar(moreMenu, restoreFocus)
+                      ) : moreMenu ? (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon-sm"
-                              className="agw-file-menu size-6"
+                              className={cn("agw-file-menu", renderToolbar ? "size-7" : "size-6")}
                               aria-label="More"
                             >
-                              <MoreHorizontal className="size-3.5" />
+                              <MoreHorizontal className={renderToolbar ? "size-4" : "size-3.5"} />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            align="end"
-                            onCloseAutoFocus={(event) => {
-                              const viewerId = viewerToFocus.current;
-                              viewerToFocus.current = null;
-                              if (
-                                viewerId === activeViewerId &&
-                                onRestoreFileViewerFocus?.(viewerId)
-                              )
-                                event.preventDefault();
-                            }}
-                          >
-                            {moreMenuGroups.map((group, index) => (
-                              <React.Fragment key={index}>
-                                {index > 0 ? <DropdownMenuSeparator /> : null}
-                                {group}
-                              </React.Fragment>
-                            ))}
+                          <DropdownMenuContent align="end" onCloseAutoFocus={restoreFocus}>
+                            {moreMenu}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       ) : null}

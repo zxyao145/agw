@@ -37,6 +37,7 @@ export interface CodeViewSideProps {
  */
 export interface EditableCodeContent {
   kind: "editable";
+  reveal?: { lineNumber: number; onReveal(): void };
   model: CodeTextModel;
   /** 文档已读入且没有失败；为 false 时编辑器与状态栏隐藏。The document is loaded and not failed; false hides the editor and the status bar. */
   shown: boolean;

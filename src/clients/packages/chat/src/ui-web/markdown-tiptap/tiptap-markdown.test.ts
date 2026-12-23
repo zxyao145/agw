@@ -11,6 +11,11 @@ const { default: MdCard } = await import("../components/message/renders/md-card.
 const { markdownExtensions } = await import("./markdown-extensions.ts");
 const { markMapping, nodeMapping } = await import("./markdown-node-mapping.tsx");
 const { TiptapMarkdown } = await import("./tiptap-markdown.tsx");
+const { FootnoteIdPrefixContext, renderMarkdownJson } = await import("./markdown-node-mapping.tsx");
+const { parseMarkdown } = await import("./parse-markdown.ts");
+const { normalizeMarkdownDocument } = await import("./normalize-document.ts");
+const { normalizeMathDelimiters } = await import("@agw/chat-core");
+const { renderToStaticMarkup } = await import("react-dom/server");
 const { MarkdownFileLinkProvider } =
   await import("../components/message/renders/markdown-elements.tsx");
 
@@ -320,6 +325,30 @@ const COMPARISON_INPUTS = [
   "Note[^1] and more[^1].\n\n[^1]: The note.",
   "Math $x^2$ and\n\n$$\ny = 1\n$$\n\n---\n\nEnd",
 ];
+
+test("top-level block rendering matches the full document renderer", () => {
+  function FullDocument({ markdown }: { markdown: string }) {
+    const prefix = `${React.useId()}-`;
+    const document = normalizeMarkdownDocument(parseMarkdown(normalizeMathDelimiters(markdown)));
+    return React.createElement(
+      FootnoteIdPrefixContext.Provider,
+      { value: prefix },
+      renderMarkdownJson({ content: document }),
+    );
+  }
+  const samples = [
+    ...COMPARISON_INPUTS,
+    "# Heading\n\nParagraph[^n] and [link][ref].\n\n[ref]: https://example.com\n\n[^n]: Note.",
+    "- first\n\n- second\n  - nested\n\n| a | b |\n| --- | ---: |\n| 1 | 2 |",
+  ];
+  for (const markdown of samples) {
+    assert.equal(
+      renderToStaticMarkup(React.createElement(TiptapMarkdown, { markdown })),
+      renderToStaticMarkup(React.createElement(FullDocument, { markdown })),
+      markdown,
+    );
+  }
+});
 
 function comparable(container: HTMLElement) {
   const clone = container.cloneNode(true) as HTMLElement;

@@ -122,7 +122,7 @@ public sealed class WorkspaceDocumentService
 
 | 方法与路由 | 主要参数 | 作用 |
 | --- | --- | --- |
-| `GET /api/files/list` | `projectId`、`path`、`diff`、`recursive` | 列出目录，可按 Git 变更过滤 |
+| `GET /api/files/list` | `projectId`、`directoryId`、`path`、`diff`、`recursive` | 列出目录，可按 Git 变更过滤。本地文件系统通过 `rootPath` 返回当前项目目录的完整路径 |
 | `GET /api/files/read` | `projectId`、`path` | 读取文本文件 |
 | `GET /api/files/diff` | `projectId`、`path`、可选 `scope` | 获取完整、`staged` 或 `unstaged` Git diff |
 | `DELETE /api/files/delete` | `projectId`、`path`、`recursive`（默认 true） | 删除文件或目录；`recursive=false` 时非空目录返回 `DirectoryNotEmpty` |
@@ -130,11 +130,13 @@ public sealed class WorkspaceDocumentService
 | `GET /api/files/download` | `projectId`、`path` | 以 `application/octet-stream` 返回文件内容，失败时返回 ApiResult |
 | `PUT /api/files/write` | `projectId`、`path`、`overwrite`、`createParents`，multipart 字段 `content` | 写入文件并返回 `FileItem` |
 | `POST /api/files/create-directory` | `projectId`、`path`、`recursive` | 创建目录并返回 `FileItem` |
+| `POST /api/files/copy` | `projectId`、`directoryId`、`sourcePath`、`destinationPath` | 在所选项目目录中复制文件或目录，保留空目录，跳过目录中的符号链接，不覆盖已有条目 |
 | `POST /api/files/move` | `projectId`、`sourcePath`、`destinationPath`、`overwrite` | 在同一个目录内移动或重命名，返回目标的 `FileItem` |
 | `POST /api/files/reset` | `projectId`、`path` | 把文件重置到 Git HEAD |
 | `POST /api/files/stage` | `projectId`、`path` | 暂存一个文件或目录下的变更 |
 | `POST /api/files/unstage` | `projectId`、`path` | 取消暂存一个文件或目录下的变更 |
 | `GET /api/files/search` | `projectId`、`path`、`keyword`、`limit`、`recursive` | 按相对路径名称搜索 |
+| `GET /api/files/search-content` | `projectId`、`directoryId`、`keyword`、`afterPath`、`afterLine` | 在所选目录中按原文搜索，忽略大小写。单个文本文件上限为 5 MiB，每页最多返回 100 个匹配行。下一页使用上一页最后一项的路径和行号。 |
 
 HTTP `search` 的 `fullPath` 返回所选目录下的完整主机路径，`relativePath` 返回相对于搜索起点的路径。聊天 `@` 建议在项目没有附加目录时使用相对路径，配置附加目录后使用完整路径；含空格时加双引号。
 

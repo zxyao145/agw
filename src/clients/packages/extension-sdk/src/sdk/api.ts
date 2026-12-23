@@ -13,6 +13,7 @@ import type {
   FileStat,
   HostContext,
   HttpResponse,
+  TabToolbarItemSelection,
   TextDocument,
   ThemeChangedNotification,
   ThemeInfo,
@@ -172,6 +173,11 @@ export function createExtensionApi(
         await call("workspace.openFile", { uri, options: workspaceOpenOptions(options, "file") });
       },
       setUnsavedChanges: (unsaved) => call("workspace.setUnsavedChanges", { unsaved }),
+      setTabToolbarItems: (items) => call("workspace.setTabToolbarItems", { items }),
+      onDidSelectTabToolbarItem: (listener) =>
+        subscribe(router, "workspace.tabToolbarItemSelected", (data) =>
+          listener(data as TabToolbarItemSelection),
+        ),
       setFileHeaderItems: (items) => call("workspace.setFileHeaderItems", { items }),
       onDidSelectFileHeaderItem: (listener) =>
         subscribe(router, "workspace.fileHeaderItemSelected", (data) =>

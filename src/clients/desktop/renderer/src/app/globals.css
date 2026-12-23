@@ -18,6 +18,10 @@
   --sidebar-ring: var(--ring);
 }
 
+.agw-chat-composer {
+  padding-bottom: calc(var(--spacing) * 4);
+}
+
 /* Main Workspace 的背景图形，默认没有。The Main Workspace backdrop, none by default. */
 :root {
   --agw-workspace-backdrop: none;

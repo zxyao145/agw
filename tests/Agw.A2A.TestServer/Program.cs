@@ -53,7 +53,30 @@ internal sealed class ScriptedAgentHandler : IAgentHandler
         if (!context.IsContinuation)
         {
             await updater.SubmitAsync(cancellationToken);
-            if (context.UserText.Contains("Complete for nested gate.", StringComparison.Ordinal))
+            if (context.UserText?.Contains("Stream numbered rows.", StringComparison.Ordinal) == true)
+            {
+                await updater.StartWorkAsync(cancellationToken: cancellationToken);
+                const int rowCount = 120;
+                for (var row = 1; row <= rowCount; row++)
+                {
+                    await updater.AddArtifactAsync(
+                        [Part.FromText($"- **Row {row:D3}**: `sample`\n")],
+                        "rows",
+                        append: row > 1,
+                        lastChunk: row == rowCount,
+                        cancellationToken: cancellationToken
+                    );
+                    if (row < rowCount)
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken);
+                    }
+                }
+
+                await updater.CompleteAsync(cancellationToken: cancellationToken);
+                return;
+            }
+
+            if (context.UserText?.Contains("Complete for nested gate.", StringComparison.Ordinal) == true)
             {
                 await updater.CompleteAsync(Status(context, "Review complete."), cancellationToken);
                 return;

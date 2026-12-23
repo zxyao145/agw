@@ -14,6 +14,12 @@ internal sealed class SqliteUtcTicks : DbConnectionInterceptor
 
     public static long FromTimestamp(DateTimeOffset timestamp) => timestamp.UtcTicks;
 
+    public static string ToSortableText(string timestamp) =>
+        DateTimeOffset
+            .Parse(timestamp, CultureInfo.InvariantCulture)
+            .ToUniversalTime()
+            .ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
+
     public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) =>
         Register(connection);
 
@@ -27,11 +33,17 @@ internal sealed class SqliteUtcTicks : DbConnectionInterceptor
         return Task.CompletedTask;
     }
 
-    private static void Register(DbConnection connection)
+    internal static void Register(DbConnection connection)
     {
-        ((SqliteConnection)connection).CreateFunction(
+        var sqlite = (SqliteConnection)connection;
+        sqlite.CreateFunction(
             Name,
             (string timestamp) => DateTimeOffset.Parse(timestamp, CultureInfo.InvariantCulture).UtcTicks,
+            isDeterministic: true
+        );
+        sqlite.CreateFunction(
+            "agw_utc_sort_text",
+            (string timestamp) => ToSortableText(timestamp),
             isDeterministic: true
         );
     }

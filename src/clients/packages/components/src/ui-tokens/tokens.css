@@ -405,33 +405,60 @@ div[role="option"]:hover {
   }
 
   .agw-project-tab-list {
-    @apply flex shrink-0 items-center gap-1;
+    @apply flex h-8 shrink-0 items-stretch gap-0.5 rounded-lg bg-background p-0.5;
     -webkit-app-region: no-drag;
   }
 
   .agw-project-tab {
-    @apply relative flex h-8 max-w-44 shrink-0 items-center rounded-lg border border-transparent text-muted-foreground transition-colors;
+    @apply relative flex max-w-44 shrink-0 items-center rounded-md text-muted-foreground transition-colors;
     -webkit-app-region: no-drag;
   }
 
-  .agw-project-tab:hover {
-    @apply bg-muted/70 text-foreground;
-  }
-
-  .agw-project-tab.is-active {
-    @apply border-border bg-background text-foreground shadow-xs;
+  .agw-project-tab:not(.is-active)
+    + .agw-project-tab:not(.is-active)
+    .agw-project-tab-link::before {
+    @apply absolute -left-px h-3 w-px bg-foreground/15 content-[''];
   }
 
   .agw-project-tab-link {
-    @apply flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 text-sm font-medium;
+    @apply flex h-full min-w-0 flex-1 items-center gap-1.5 px-2.5 text-sm;
   }
 
-  .agw-project-tab-title {
-    @apply truncate;
+  .agw-project-tab:has(.agw-project-tab-close) .agw-project-tab-link {
+    @apply pr-1;
+  }
+
+  .agw-project-tab-title,
+  .agw-workspace-tab-title {
+    @apply truncate text-start font-normal;
+  }
+
+  .agw-project-tab.is-active .agw-project-tab-title,
+  .agw-workspace-tab.is-active .agw-workspace-tab-title {
+    @apply font-semibold;
+  }
+
+  /* 用另一种字重测量标题，始终保留两者中更宽的尺寸。
+     Measure the other weight so each tab always reserves the wider of the two. */
+  .agw-project-tab-title::after,
+  .agw-workspace-tab-title::after {
+    @apply invisible block h-0 overflow-hidden font-semibold;
+    content: attr(data-title);
+  }
+
+  .agw-project-tab.is-active .agw-project-tab-title::after,
+  .agw-workspace-tab.is-active .agw-workspace-tab-title::after {
+    @apply font-normal;
   }
 
   .agw-project-tab-close {
-    @apply mr-1 grid size-5 shrink-0 place-items-center rounded-md opacity-45 hover:bg-muted hover:opacity-100;
+    @apply mr-1 grid size-5 shrink-0 place-items-center rounded-md opacity-70 hover:bg-muted hover:opacity-100;
+  }
+
+  @media (hover: hover) {
+    .agw-project-tab:not(:hover, :focus-within) .agw-project-tab-close {
+      @apply opacity-0;
+    }
   }
 
   .agw-project-tab-close svg,
@@ -472,13 +499,12 @@ div[role="option"]:hover {
     @apply size-4;
   }
 
-  .agw-server-pill,
-  .agw-task-button {
-    @apply flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg border bg-background px-2.5 text-sm font-medium transition-colors hover:bg-muted;
+  .agw-server-pill {
+    @apply relative;
   }
 
-  .agw-task-button svg {
-    @apply size-3.5 text-muted-foreground;
+  .agw-server-pill::before {
+    @apply pointer-events-none absolute -left-1 h-3.5 w-px bg-border content-[''];
   }
 
   .agw-server-state {
@@ -490,7 +516,7 @@ div[role="option"]:hover {
   }
 
   .agw-chat-workspace {
-    @apply min-h-0 flex-1 overflow-hidden bg-card pb-2;
+    @apply min-h-0 flex-1 overflow-hidden bg-card;
   }
 
   /* Desktop 侧栏：侧栏变量连接到容器内共享组件使用的界面变量；挂在 body 下的弹出层不受影响。
@@ -545,21 +571,42 @@ div[role="option"]:hover {
     @apply relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden;
   }
 
+  .agw-workspace-toolbar {
+    @apply flex h-[38px] min-w-0 shrink-0 items-center border-b bg-background px-2;
+    container: workspace-toolbar / inline-size;
+  }
+
+  .agw-workspace-file-actions:not(:empty) {
+    @apply shrink-0 pl-2.5;
+  }
+
   .agw-workspace-tabs {
-    @apply flex min-w-0 shrink-0 items-stretch overflow-x-auto overflow-y-hidden overscroll-x-contain border-b bg-muted/30;
+    @apply flex min-w-0 items-stretch gap-0.5 overflow-x-auto overflow-y-hidden overscroll-x-contain bg-background;
     scrollbar-width: none;
   }
 
   .agw-workspace-tab {
-    @apply relative flex h-8 max-w-60 shrink-0 cursor-pointer items-center gap-1 border-r border-b border-b-transparent pr-1 text-muted-foreground;
+    @apply relative flex h-[30px] max-w-60 shrink-0 cursor-pointer items-center rounded-[7px] pr-0.5 text-muted-foreground;
   }
 
+  @container workspace-toolbar (width < 475px) {
+    .agw-workspace-tab:not(.is-active) {
+      display: none;
+    }
+
+    .agw-workspace-tab {
+      max-width: 100%;
+    }
+  }
+
+  .agw-project-tab:hover,
   .agw-workspace-tab:hover {
-    @apply bg-muted/70 text-foreground;
+    @apply bg-muted/50 text-foreground;
   }
 
+  .agw-project-tab.is-active,
   .agw-workspace-tab.is-active {
-    @apply border-b-border bg-background text-foreground;
+    @apply bg-muted text-foreground;
   }
 
   .agw-workspace-tab-label {
@@ -571,24 +618,27 @@ div[role="option"]:hover {
   }
 
   .agw-workspace-tab-close {
-    @apply grid size-5 shrink-0 place-items-center rounded-md opacity-55 hover:bg-muted hover:opacity-100;
+    @apply grid size-5 shrink-0 place-items-center rounded-md opacity-70 hover:bg-foreground/10 hover:opacity-100;
+  }
+
+  @media (hover: hover) {
+    .agw-workspace-tab:not(.is-active, .is-unsaved, :hover, :focus-within)
+      .agw-workspace-tab-close {
+      @apply opacity-0;
+    }
   }
 
   .agw-workspace-tab.is-unsaved .agw-workspace-tab-close > svg,
-  .agw-workspace-tab:hover .agw-workspace-tab-unsaved {
+  .agw-workspace-tab-close:is(:hover, :focus-visible) .agw-workspace-tab-unsaved {
     @apply hidden;
   }
 
-  .agw-workspace-tab.is-unsaved:hover .agw-workspace-tab-close > svg {
+  .agw-workspace-tab.is-unsaved .agw-workspace-tab-close:is(:hover, :focus-visible) > svg {
     @apply block;
   }
 
   .agw-workspace-tab-unsaved {
     @apply size-2 rounded-full bg-current;
-  }
-
-  .agw-tab-drag-handle {
-    @apply -mr-1 -ml-2.5 flex h-full shrink-0 cursor-grab items-center pr-1 pl-2.5 select-none active:cursor-grabbing;
   }
 
   :is(.agw-workspace-tab, .agw-project-tab).insert-before::before,
@@ -674,8 +724,8 @@ div[role="option"]:hover {
 }
 
 @media (max-width: 1080px) {
-  .agw-task-button span {
-    display: none;
+  .agw-task-label {
+    @apply sr-only;
   }
 
   .agw-settings-nav {

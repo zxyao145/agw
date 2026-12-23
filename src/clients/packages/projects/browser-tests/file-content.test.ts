@@ -9,8 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { type BrowserFixture, startBrowserFixture } from "@agw/test-harness/browser";
 import type { Locator, Page } from "playwright";
 
-import type { FileViewerOption } from "../src/ui-web/components/file-explorer/file-content";
-import type { CommentData, EditableScenario, Scenario } from "./fixture/main";
+import type { CommentData, EditableScenario, Scenario, ScenarioViewer } from "./fixture/main";
 
 let fixture: BrowserFixture;
 
@@ -25,7 +24,7 @@ after(async () => {
   await fixture?.close();
 });
 
-const VIEWERS: FileViewerOption[] = [
+const VIEWERS: ScenarioViewer[] = [
   {
     id: "markdown-preview:preview",
     title: "Preview",
@@ -44,7 +43,7 @@ const VIEWERS: FileViewerOption[] = [
   },
 ];
 
-const VIEWERS_WITH_ITEMS: FileViewerOption[] = [
+const VIEWERS_WITH_ITEMS: ScenarioViewer[] = [
   {
     ...VIEWERS[0],
     bottomItems: [
@@ -172,6 +171,61 @@ async function addCommentOn(page: Page, editor: string, line: number, text: stri
   await input.fill(text);
   await page.keyboard.press("Control+Enter");
 }
+
+test("FileContent_ViewSwitch_KeepsSegmentsStableAndFitsNarrowPanes", async (t) => {
+  const { page, done } = await open(t, {
+    selectedFile: "docs/AGENTS.md",
+    viewers: [
+      { ...VIEWERS[0], id: "markdown:markdown", title: "Mixed", icon: "SquarePen" },
+      { ...VIEWERS[0], icon: "BookOpen", unsaved: true },
+    ],
+  });
+  const views = page.getByRole("tablist", { name: "File views" });
+  const layout = () =>
+    views.getByRole("tab").evaluateAll((items) =>
+      items.map((item) => {
+        const { x, width, height } = item.getBoundingClientRect();
+        return { x, width, height };
+      }),
+    );
+  assert.equal(await views.locator("svg").count(), 3);
+  const initial = await layout();
+  assert.ok(initial.every(({ width }) => Math.abs(width - initial[0].width) < 1));
+  await selectTab(page, VIEWERS[0].id);
+  assert.deepEqual(await layout(), initial);
+  for (const theme of ["default", "mountain-paper"]) {
+    if (theme === "mountain-paper") {
+      await page.addStyleTag({
+        path: resolve("../../../extensions/mountain-paper-theme/themes/mountain-paper.css"),
+      });
+    }
+    for (const dark of [false, true]) {
+      await page.evaluate(
+        (value) => document.documentElement.classList.toggle("dark", value),
+        dark,
+      );
+      await views.evaluate((group) =>
+        Promise.all(group.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+      );
+      const colors = await views.evaluate((group) => [
+        getComputedStyle(group).backgroundColor,
+        getComputedStyle(group.querySelector('[aria-selected="true"]')!).backgroundColor,
+      ]);
+      assert.notEqual(colors[0], colors[1], theme);
+    }
+  }
+  await page.locator(".agw-file-content").evaluate((node) => {
+    (node as HTMLElement).style.width = "340px";
+  });
+  const compact = await layout();
+  assert.ok(compact.every(({ width }) => width >= 28 && width < initial[0].width));
+  assert.ok(
+    await page.locator(".agw-file-header").evaluate((node) => node.scrollWidth <= node.clientWidth),
+  );
+  await views.getByRole("tab", { name: "Mixed" }).click();
+  assert.equal(await selectedTab(page), "markdown:markdown");
+  done();
+});
 
 test("FileContent_WithViewers_ShowsSwitchAndMoreMenuWithInfoAndReload", async (t) => {
   const { page, done } = await open(t, {
@@ -744,6 +798,27 @@ test("FileContent_ReadOnlySourceWithoutViewers_MoreMenuTogglesWordWrap", async (
       .getByRole("menuitemcheckbox", { name: "Word wrap" })
       .getAttribute("aria-checked"),
     "true",
+  );
+  done();
+});
+
+test("FileContent_SearchMatch_OpensSourceAtTheRequestedLineAfterLoading", async (t) => {
+  const { page, done } = await open(t, {
+    selectedFile: "docs/notes.md",
+    fileContent: "one\ntwo\nthree",
+    viewers: VIEWERS,
+    editable: { ...CLEAN, status: "loading", saveStatus: null, encodingLabel: null },
+    revealLine: 3,
+  });
+  await page.evaluate(() =>
+    window.fixture.setDocument({ status: "clean", encodingLabel: "UTF-8" }),
+  );
+  await page.locator(STATUS_BAR).waitFor();
+  await until(async () => (await selectedTab(page)) === "source", "the source tab");
+  await page.keyboard.type("match ");
+  await until(
+    async () => (await modelText(page)) === "one\ntwo\nmatch three",
+    "the cursor on line 3",
   );
   done();
 });

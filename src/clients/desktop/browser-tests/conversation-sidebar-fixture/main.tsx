@@ -5,7 +5,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { adaptForAppRouterInstance } from "next/dist/shared/lib/router/adapters";
 import { configureApiRuntime } from "@agw/api";
-import { ChatProjectProvider, ExecutionPlatformProvider } from "@agw/chat";
+import { ChatFilesSidebar, ChatProjectProvider, ExecutionPlatformProvider } from "@agw/chat";
 import { executionSessionManager } from "@agw/chat-runtime";
 import { Button, TooltipProvider, createQueryClient } from "@agw/components";
 import { QueryClientProvider } from "@agw/components/query";
@@ -29,6 +29,24 @@ const registry = new ServerQueryClientRegistry(() => {
 });
 const router = adaptForAppRouterInstance(Router);
 configureApiRuntime({ baseUrl: serverUrl, token });
+
+function Files() {
+  const [selection, setSelection] = useState<{ path: string; line?: number } | null>(null);
+  return (
+    <>
+      <aside className="agw-left-sidebar">
+        <ChatFilesSidebar
+          selectedFile={selection && { ...selection, directoryId: null }}
+          onOpenSource={(path, line) => setSelection({ path, line })}
+          onFileSelected={(path) => setSelection({ path })}
+        />
+      </aside>
+      <output aria-label="Selected source">
+        {selection && selection.path + ":" + selection.line}
+      </output>
+    </>
+  );
+}
 
 function App() {
   const [baseUrl, setBaseUrl] = useState(serverUrl);
@@ -56,29 +74,33 @@ function App() {
             <ChatProjectProvider key={baseUrl} routeBasePath="/" activeConversationId={activeId}>
               <TooltipProvider delayDuration={0}>
                 <div className="h-[260px] w-[360px]">
-                  <DesktopConversationSidebar
-                    currentConversationId={activeId}
-                    onConversationSelect={(item, { pinned }) => {
-                      setActiveId(item.conversationId);
-                      setTab(pinned ? "Pinned" : "Preview");
-                    }}
-                    onConversationsLoaded={(items) => setLoadedCount(items.length)}
-                    onNewConversation={() => {
-                      setActiveId(null);
-                      setTab("New");
-                    }}
-                    onConversationDeleted={(id) => {
-                      if (id === activeId) setActiveId(null);
-                    }}
-                    onAllConversationsDeleted={() => setActiveId(null)}
-                    itemActions={[
-                      {
-                        id: "inspect",
-                        title: "Inspect title",
-                        onSelect: ({ title }) => setActionTitle(title),
-                      },
-                    ]}
-                  />
+                  {search.has("files") ? (
+                    <Files />
+                  ) : (
+                    <DesktopConversationSidebar
+                      currentConversationId={activeId}
+                      onConversationSelect={(item, { pinned }) => {
+                        setActiveId(item.conversationId);
+                        setTab(pinned ? "Pinned" : "Preview");
+                      }}
+                      onConversationsLoaded={(items) => setLoadedCount(items.length)}
+                      onNewConversation={() => {
+                        setActiveId(null);
+                        setTab("New");
+                      }}
+                      onConversationDeleted={(id) => {
+                        if (id === activeId) setActiveId(null);
+                      }}
+                      onAllConversationsDeleted={() => setActiveId(null)}
+                      itemActions={[
+                        {
+                          id: "inspect",
+                          title: "Inspect title",
+                          onSelect: ({ title }) => setActionTitle(title),
+                        },
+                      ]}
+                    />
+                  )}
                 </div>
                 <Button onClick={() => setActiveId(historicalId)}>Open historical tab</Button>
                 <Button

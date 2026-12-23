@@ -34,6 +34,7 @@ import {
   type ServerRequestOptions,
   type FileHeaderItem,
   type FileHeaderMenuEntry,
+  type TabToolbarItem,
   fromExtensionErrorData,
   type HostContext,
   type ModelProviderOption,
@@ -192,6 +193,7 @@ export type ExtensionBridgeBrokerOptions = {
   /** 文件查看器的文档会话报告保存状态。A file viewer's document session reports its save status. */
   setSaveStatus(frameId: string, pageId: string, status: DocumentSaveStatus | null): unknown;
   /** 文件查看器设置文件标题栏中的条目（已检查）。A file viewer sets its file header items (checked). */
+  setTabToolbarItems(frameId: string, pageId: string, items: readonly TabToolbarItem[]): unknown;
   setFileHeaderItems(frameId: string, pageId: string, items: readonly FileHeaderItem[]): unknown;
   /** 打开未批准的地址前由用户确认。Asks the user before opening a URL outside the approved hosts. */
   confirmOpenExternal(extensionId: string, url: string): Promise<boolean>;
@@ -441,6 +443,55 @@ function objectFields(value: unknown, path: string): Record<string, unknown> {
     throw invalidArgument(`${path} must be an object.`);
   }
   return value as Record<string, unknown>;
+}
+
+function toTabToolbarItems(items: unknown): TabToolbarItem[] {
+  if (!Array.isArray(items) || items.length > 16) {
+    throw invalidArgument("The Tab Toolbar accepts up to 16 items.");
+  }
+  const ids = new Set<string>();
+  let hasSelection = false;
+  return Array.from(items, (raw: unknown, index): TabToolbarItem => {
+    const path = `items[${index}]`;
+    const { id, icon, tooltip, placement, order, selected, disabled, loading } = objectFields(
+      raw,
+      path,
+    );
+    if (!isText(id, 1, 64) || !id.trim() || ids.has(id)) {
+      throw invalidArgument(`${path}.id must be unique and have 1 to 64 characters.`);
+    }
+    ids.add(id);
+    if (!isText(icon, 1, 64) || !isText(tooltip, 1, 80) || !tooltip.trim()) {
+      throw invalidArgument(`${path} needs a Lucide icon and a tooltip of 1 to 80 characters.`);
+    }
+    if (placement !== "view" && placement !== "toolbar" && placement !== "menu") {
+      throw invalidArgument(`${path}.placement must be view, toolbar or menu.`);
+    }
+    if (order !== undefined && (typeof order !== "number" || !Number.isSafeInteger(order))) {
+      throw invalidArgument(`${path}.order must be a safe integer.`);
+    }
+    if (selected !== undefined && (placement !== "view" || typeof selected !== "boolean")) {
+      throw invalidArgument(`${path}.selected must be a boolean on a view item.`);
+    }
+    if (selected && hasSelection) throw invalidArgument("Only one view can be selected.");
+    if (selected) hasSelection = true;
+    if (
+      (disabled !== undefined && typeof disabled !== "boolean") ||
+      (loading !== undefined && typeof loading !== "boolean")
+    ) {
+      throw invalidArgument(`${path}.disabled and loading must be booleans.`);
+    }
+    return {
+      id,
+      icon,
+      tooltip,
+      placement,
+      ...(order !== undefined && { order }),
+      ...(selected !== undefined && { selected }),
+      ...(disabled !== undefined && { disabled }),
+      ...(loading !== undefined && { loading }),
+    };
+  });
 }
 
 function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
@@ -1387,6 +1438,20 @@ export class ExtensionBridgeBroker {
         if (typeof params.unsaved !== "boolean")
           throw invalidArgument("unsaved must be a boolean.");
         await this.options.setUnsavedChanges(connection.frameId, connection.pageId, params.unsaved);
+        return null;
+      },
+      "workspace.setTabToolbarItems": async (connection, params: unknown) => {
+        if (connection.kind !== "mainView" && connection.kind !== "fileViewer") {
+          throw createExtensionError(
+            "ERR_UNSUPPORTED_OPERATION",
+            "Only main views and file viewers can set Tab Toolbar items.",
+          );
+        }
+        await this.options.setTabToolbarItems(
+          connection.frameId,
+          connection.pageId,
+          toTabToolbarItems(objectFields(params, "params").items),
+        );
         return null;
       },
       "workspace.setFileHeaderItems": async (connection, params: { items: unknown }) => {

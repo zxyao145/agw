@@ -33,7 +33,7 @@ type StoredFileTab = {
 };
 
 type StoredTabGroup = {
-  tabs: (StoredFileTab | { id: string; kind: "chat" | "extension" | "jobs" })[];
+  tabs: (StoredFileTab | { id: string; kind: "chat" | "extension" })[];
   activeTabId: string | null;
 };
 
@@ -42,6 +42,7 @@ if (!configArgument) throw new Error("The integration config path is required.")
 const configPath = resolve(configArgument);
 const config = JSON.parse(readFileSync(configPath, "utf8")) as IntegrationConfig;
 const WORKSPACE = ".agw-main-workspace";
+const FILE_ACTIONS = ".agw-workspace-toolbar .agw-file-actions";
 const CHAT_PANELS = `${WORKSPACE}[data-view-id="agw.chat"] [data-workspace-tab-panel]`;
 const CHAT_PANEL = `${CHAT_PANELS}:not([hidden])`;
 const TAB = '[aria-label="Open tabs"] [role="tab"]';
@@ -226,14 +227,14 @@ async function assertChatLinkReopensDirtyDiff(window: BrowserWindow, chatTabId: 
   await assertStoredFile("docs/notes#1.txt", fileTabId, false, false, "unstaged");
   await untilHost(`Boolean(document.querySelector('${DIFF}'))`, "the file's Git diff");
 
-  await click(`${WORKSPACE} button[aria-label="View file"]`);
+  await click(`${FILE_ACTIONS} button[aria-label="View file"]`);
   await waitForSourceContent();
   await editSource(window, fileTabId);
-  await click(`${WORKSPACE} button[aria-label="View changes"]`);
+  await click(`${FILE_ACTIONS} button[aria-label="View changes"]`);
   await untilHost(`Boolean(document.querySelector('${DIFF}'))`, "the Git diff after editing");
   await assertStoredFile("docs/notes#1.txt", fileTabId, false, false, "unstaged");
   await untilHost(
-    `Boolean(document.querySelector('${WORKSPACE} button[aria-label="View file, unsaved changes"]'))`,
+    `Boolean(document.querySelector('${FILE_ACTIONS} button[aria-label="View file, unsaved changes"]'))`,
     "the Diff view to retain the unsaved edit",
   );
 

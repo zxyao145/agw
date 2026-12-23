@@ -466,6 +466,13 @@ function useFilesSidebar({
     onFileDeleted: (path) => {
       if (getGroup()) host.tabs.removeFiles(directoryId, path);
     },
+    beforeFileMove: (source, destination) => {
+      if (!getGroup()) throw new Error("The project is no longer active.");
+      host.checkExplorerMove(directoryId, source, destination);
+    },
+    onFileMoved: (source, destination) => {
+      if (getGroup()) host.tabs.moveFiles(directoryId, source, destination);
+    },
     onFileGitScopeChanged: (path, scope) => {
       const group = getGroup();
       if (!group) return;
@@ -559,7 +566,7 @@ function DesktopWorkspaceSidebar({
       view={sidebarView}
       openRequest={workspaceLayout.openRequests[sidebarView.id]}
       conversation={conversation}
-      files={files}
+      files={{ ...files, onOpenSource: main.onOpenSource }}
     />
   );
 }
@@ -595,6 +602,23 @@ function useWorkspaceLayout({
   useWorkspaceProjectBindings(host, tracker, project);
   const fileViewerDefaults = useFileViewerDefaults(desktopBridge);
   const registry = useStore(host.registry.subscribe, host.registry.getSnapshot);
+  const [sourceTarget, setSourceTarget] = React.useState<MainWorkspaceProps["sourceTarget"]>();
+  const directoryId = project.selectedDirectory?.id ?? null;
+  const onOpenSource = React.useCallback(
+    (path: string, lineNumber: number) => {
+      if (!getGroup()) return;
+      host.openExplorerSource(directoryId, path);
+      const tab = activeTabOf(getGroup());
+      if (tab?.kind !== "file") return;
+      const request = {
+        tabId: tab.id,
+        lineNumber,
+        onReveal: () => setSourceTarget((current) => (current === request ? undefined : current)),
+      };
+      setSourceTarget(request);
+    },
+    [directoryId, getGroup, host],
+  );
   const main: MainWorkspaceProps = {
     host,
     layout: viewLayout,
@@ -605,6 +629,8 @@ function useWorkspaceLayout({
     ...fileViewerDefaults,
     getChatActions: createChatActions(host, registry, selectedProjectId),
     onChatSelection,
+    onOpenSource,
+    sourceTarget,
   };
   const activeMainViewId =
     layout.fullWorkspaceViewId ?? (activeTab ? activeViewIdOf(activeTab) : null);

@@ -372,6 +372,7 @@ export function ChatConversationSidebar({
 }
 
 export type ChatFilesSidebarProps = {
+  onOpenSource?(path: string, lineNumber: number): void;
   selectedFile?: {
     directoryId: string | null;
     path: string;
@@ -379,6 +380,8 @@ export type ChatFilesSidebarProps = {
   } | null;
   onFileSelected(path: string, scope: GitDiffScope | undefined, options: { pinned: boolean }): void;
   onFileDeleted?(path: string): void;
+  beforeFileMove?(source: string, destination: string): void;
+  onFileMoved?(source: string, destination: string): void;
   onFileGitScopeChanged?(path: string, scope: GitDiffScope): void;
   contextMenuItems?: readonly ExtensionMenuItem<ExplorerContextMenuArgs>[];
 };
@@ -386,6 +389,9 @@ export type ChatFilesSidebarProps = {
 /** 当前项目的文件浏览器；未选择项目时显示提示。The project's file explorer, or a prompt without a project. */
 export function ChatFilesSidebar({
   selectedFile,
+  onOpenSource,
+  beforeFileMove,
+  onFileMoved,
   onFileSelected,
   onFileDeleted,
   onFileGitScopeChanged,
@@ -416,6 +422,19 @@ export function ChatFilesSidebar({
         selectedFile === undefined ? undefined : (selectedInDirectory?.path ?? null)
       }
       selectedDiffScope={selectedInDirectory?.diffScope}
+      onOpenSource={onOpenSource}
+      beforeFileMove={beforeFileMove}
+      onFileMoved={onFileMoved}
+      onRevealInDirectory={
+        selectedFile &&
+        !selectedInDirectory &&
+        workspace.projectDirectories.some(({ id }) => id === selectedFile.directoryId)
+          ? () => {
+              workspace.setOnlyDiff(false);
+              workspace.selectDirectory(selectedFile.directoryId);
+            }
+          : undefined
+      }
       onFileDeleted={(path) => onFileDeleted?.(path)}
       onFileSelected={onFileSelected}
       onFileReseted={(path) => {
@@ -430,6 +449,7 @@ export function ChatFilesSidebar({
 }
 
 export type ChatConversationPaneProps = {
+  visible?: boolean;
   /** 使用紧凑尺寸的 Agent 选择器。Uses the compact Agent selector. */
   compact?: boolean;
   showUserInputNavigation?: boolean;
@@ -440,6 +460,7 @@ export type ChatConversationPaneProps = {
 
 /** 当前对话与 Agent 选择器。The current conversation with the Agent selector. */
 export function ChatConversationPane({
+  visible = true,
   compact = false,
   showUserInputNavigation = false,
   composerActions,
@@ -455,6 +476,7 @@ export function ChatConversationPane({
 
   return (
     <Chat
+      visible={visible}
       target={selectedTarget}
       agentResultFormats={workspace.agents}
       projectId={selectedProjectId}

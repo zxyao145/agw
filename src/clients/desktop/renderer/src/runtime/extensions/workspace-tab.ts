@@ -40,8 +40,6 @@ export type FileTab = {
   diffFileView: boolean;
 };
 
-export type JobsTab = { id: string; kind: "jobs"; preview: false };
-
 export type ExtensionTab = {
   id: string;
   kind: "extension";
@@ -54,7 +52,7 @@ export type ExtensionTab = {
   sequence: number;
 };
 
-export type WorkspaceTab = ChatTab | FileTab | JobsTab | ExtensionTab;
+export type WorkspaceTab = ChatTab | FileTab | ExtensionTab;
 
 export type TabGroup = {
   tabs: readonly WorkspaceTab[];

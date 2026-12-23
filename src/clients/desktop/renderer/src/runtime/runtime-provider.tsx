@@ -239,12 +239,9 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
         // Keep local settings editable even when the Server probe or authentication fails.
         setRuntimeState(nextState);
 
-        const connected = await connectServer(
-          nextState,
-          () => bridge.getRuntimeState(),
-          abortController.signal,
-        );
+        const connected = await connectServer(nextState, bridge, abortController.signal);
         if (generation !== connectGenerationRef.current || abortController.signal.aborted) return;
+        bridge.markStartup("probe-end");
         nextState = connected.state;
         profile = getEffectiveActiveServerProfile(nextState);
         token = nextState.activeToken;
@@ -270,8 +267,10 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
         }
 
         let session: AuthSession | null = null;
+        if (info.initialized) bridge.markStartup("session-start");
         if (info.initialized && token) {
           session = await readBearerSession(profile, token, abortController.signal);
+          if (generation !== connectGenerationRef.current || abortController.signal.aborted) return;
           if (!session) {
             token = null;
             nextState = { ...nextState, activeToken: null };
@@ -291,8 +290,8 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
           session = await readBearerSession(profile, token, abortController.signal);
         }
 
-        if (generation !== connectGenerationRef.current) return;
-
+        if (generation !== connectGenerationRef.current || abortController.signal.aborted) return;
+        if (session) bridge.markStartup("session-end");
         configureClients(profile, token, nextState.activeCredentialSource === "oidc");
         activateQueryClient(profile, token);
 

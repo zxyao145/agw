@@ -1,7 +1,7 @@
 // Desktop 交给 Files 视图的可编辑 Source（设计文档 5.3、5.4、第 7 节）。Web 没有它，Source 只读。
 // The editable Source Desktop hands to the Files view (design sections 5.3, 5.4 and 7). Web has none, so its Source is
 // read-only.
-import type { CodeTextModel } from "@agw/code-view";
+import type { CodeTextModel, EditableCodeContent } from "@agw/code-view";
 
 import type { FileViewerSaveStatus } from "./file-content";
 
@@ -58,6 +58,7 @@ export interface SourceDocumentState {
  */
 export interface EditableSource {
   document: SourceDocumentState | null;
+  reveal?: EditableCodeContent["reveal"];
   active?: boolean;
   autoFocus?: boolean;
   show(): void;

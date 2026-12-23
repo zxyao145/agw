@@ -44,7 +44,17 @@ public class AgentConfiguration : IEntityTypeConfiguration<Agent>
                         : System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(
                             v,
                             (System.Text.Json.JsonSerializerOptions?)null
-                        ) ?? new Dictionary<string, string>()
+                        ) ?? new Dictionary<string, string>(),
+                new ValueComparer<Dictionary<string, string>>(
+                    (left, right) =>
+                        left == right
+                        || left != null
+                            && right != null
+                            && left.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                                .SequenceEqual(right.OrderBy(pair => pair.Key, StringComparer.Ordinal)),
+                    value => value.Aggregate(0, (hash, pair) => hash ^ HashCode.Combine(pair.Key, pair.Value)),
+                    value => new Dictionary<string, string>(value, value.Comparer)
+                )
             );
 
         // ModelProviderId is optional - required for System agents, optional for External agents

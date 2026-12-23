@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "id": "01a29e50-8f70-736d-a923-2374bc341bf2",
+  "name": "暖纸山居",
+  "version": "1.0.0",
+  "description": "Warm paper, ink mountains and terracotta accents in light and dark modes.",
+  "author": "Agw",
+  "contributes": {
+    "themes": [{ "id": "mountain-paper", "title": "暖纸山居", "path": "themes/mountain-paper.css" }]
+  }
+}

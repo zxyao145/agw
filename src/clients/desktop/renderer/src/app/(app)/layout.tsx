@@ -2,12 +2,10 @@
 
 import * as React from "react";
 
-import {
-  AppShell,
-  DesktopConnectionGate,
-  DesktopWorkspaceBoundary,
-  ExtensionHostProvider,
-} from "@/runtime";
+import { AppShell } from "@/runtime/components/app-shell";
+import { DesktopConnectionGate } from "@/runtime/desktop-connection-gate";
+import { DesktopWorkspaceBoundary } from "@/runtime/desktop-workspace-boundary";
+import { ExtensionHostProvider } from "@/runtime/extensions/extension-host-provider";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (

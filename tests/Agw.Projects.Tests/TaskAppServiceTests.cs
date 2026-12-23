@@ -731,6 +731,13 @@ public partial class TaskAppServiceTests
 
     private sealed class DelegatingProjectsDbContext : IProjectsDbContext
     {
+        public IQueryable<ProjectConversation> OrderConversationsByActivity(
+            IQueryable<ProjectConversation> conversations
+        ) => _dbContext.OrderConversationsByActivity(conversations);
+
+        public IQueryable<ConversationListAggregate> ConversationListAggregates(Guid[] conversationIds) =>
+            _dbContext.ConversationListAggregates(conversationIds);
+
         public Task<int> SaveConversationChangesAsync(
             Guid conversationId,
             int expectedGeneration,

@@ -19,6 +19,8 @@ import { fileViewerDefault } from "../../extensions/workspace-registry";
 import type { FileTab } from "../../extensions/workspace-tab";
 import { useEditableSource } from "../../source/use-editable-source";
 import { ExtensionView, ExtensionViewInfo, reloadExtensionView } from "./extension-view";
+import { TabToolbar } from "./tab-toolbar";
+import { WorkspaceIconView } from "./workspace-icon";
 
 function SourceFloatingChatContext({
   host,
@@ -41,6 +43,7 @@ type FileTabPanelProps = {
   tab: FileTab;
   active: boolean;
   sourceAutoFocus: boolean;
+  reveal?: NonNullable<ChatFilePaneProps["editableSource"]>["reveal"];
   fileViewerDefaults: Readonly<Record<string, string>>;
   onSetDefaultFileViewer?: (fileName: string, viewerId: string | null) => void;
 };
@@ -98,13 +101,27 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
   const fileViewers: ChatFilePaneProps["fileViewers"] = matching.map((view) => {
     const instanceKey = instanceKeyOf(view.id);
     const items = snapshot.fileHeaderItems[instanceKey] ?? [];
+    const toolbar = snapshot.tabToolbarItems[instanceKey];
     return {
       id: view.id,
       title: view.title,
+      icon: <WorkspaceIconView icon={view.icon} />,
       unsaved: snapshot.unsavedInstanceKeys.includes(instanceKey),
       saveStatus: snapshot.saveStatuses[instanceKey] ?? null,
       topItems: items.filter((item) => item.placement === "top"),
       bottomItems: items.filter((item) => item.placement === "bottom"),
+      renderTabToolbar: toolbar
+        ? (menu, onCloseAutoFocus) => (
+            <TabToolbar
+              key={instanceKey}
+              items={toolbar}
+              onSelect={(item) => host.selectTabToolbarItem(instanceKey, item)}
+              onCloseAutoFocus={onCloseAutoFocus}
+            >
+              {menu}
+            </TabToolbar>
+          )
+        : undefined,
     };
   });
   return {
@@ -184,7 +201,12 @@ function FileTabContent(props: FileTabPanelProps & ReturnType<typeof useFileLoca
       onSetDefaultFileViewer={
         onSetDefaultFileViewer && ((viewerId) => onSetDefaultFileViewer(name, viewerId))
       }
-      editableSource={{ ...editableSource, active, autoFocus: sourceAutoFocus }}
+      editableSource={{
+        ...editableSource,
+        active,
+        autoFocus: sourceAutoFocus,
+        reveal: props.reveal,
+      }}
       renderSourceAccessory={() =>
         active && sourceChatContext ? (
           <SourceFloatingChatContext host={host} context={sourceChatContext} />

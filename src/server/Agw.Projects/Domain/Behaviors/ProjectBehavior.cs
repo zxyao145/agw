@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Domain.Rules;
 using Agw.Shared.Exceptions;
@@ -59,6 +60,14 @@ public sealed class ProjectBehavior
         NormalizeEnvironmentVariables(project);
         NormalizeAdditionalDirectories(project, []);
         return true;
+    }
+
+    public void SetIcon(string? icon)
+    {
+        if (icon != null && (icon.Length > 64 || !Regex.IsMatch(icon, @"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z")))
+            throw new AgwException(ErrorCodes.InvalidParam, "Invalid project icon name.");
+
+        _project.Icon = icon;
     }
 
     public bool TryApplyUpdate(

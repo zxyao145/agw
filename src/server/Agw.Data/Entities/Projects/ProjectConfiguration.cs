@@ -13,6 +13,7 @@ public class ProjectConfiguration : IEntityTypeConfiguration<Project>
         builder.HasKey(e => e.Id);
         builder.HasIndex(e => new { e.CreateBy, e.Name }).IsUnique();
         builder.Property(e => e.Name).IsRequired().HasMaxLength(200);
+        builder.Property(e => e.Icon).HasMaxLength(64);
         // UserDefined = 0,
         // DefaultBuiltIn = 1,
         builder.Property(e => e.Type).HasConversion<int>();

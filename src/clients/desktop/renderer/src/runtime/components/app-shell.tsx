@@ -13,6 +13,7 @@ import {
   Cloud,
   Info,
   LoaderCircle,
+  MessagesSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -27,8 +28,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { apiGet, apiPost } from "@agw/api";
-import { getApiErrorMessage } from "@agw/api";
+import { apiPost, apiPut, getApiErrorMessage } from "@agw/api";
 import {
   AgwLogo,
   APP_ROUTES,
@@ -44,7 +44,7 @@ import {
 } from "@agw/components";
 import { Popover, PopoverContent, PopoverTrigger } from "@agw/components";
 import { buildChatHref, useExecutionActivity } from "@agw/chat";
-import { DEFAULT_PROJECT_ID, normalizeProjectTabs } from "@agw/projects";
+import { DEFAULT_PROJECT_ID, normalizeProjectTabs, projectListQuery } from "@agw/projects";
 import { cn } from "@agw/components";
 import { useDesktopTheme } from "../appearance/theme-provider";
 import { useExtensionRuntime } from "../extensions/extension-host-provider";
@@ -52,17 +52,15 @@ import { DEFAULT_WORKSPACE_LAYOUT } from "../extensions/workspace-layout-store";
 import { useDesktopRuntime } from "../runtime-provider";
 import { buildSettingsHref, getDesktopChatReturnHref } from "./app-shell-routing";
 import { STATUS_LABEL, StatusDot } from "./execution-status-dot";
-import {
-  DesktopProjectPicker,
-  type DesktopProjectCreateInput,
-  type DesktopProjectOption,
-} from "./project-picker";
+import { ProjectIcon, ProjectIconMenu } from "./project-icon";
+import { DesktopProjectPicker, type DesktopProjectCreateInput } from "./project-picker";
 import { useHorizontalTabDrag } from "./use-horizontal-tab-drag";
 import { useHorizontalTabWheel } from "./use-horizontal-tab-wheel";
 
-type ProjectSummary = DesktopProjectOption;
-
 const noSubscription = () => () => undefined;
+
+const titlebarMenuClass =
+  "agw-titlebar-control h-7 cursor-pointer text-13 font-normal text-muted-foreground has-[>svg]:px-2 hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground";
 
 type SettingsNavItem = { href: string; label: string; icon: LucideIcon };
 
@@ -173,10 +171,11 @@ function ChatShell({ children }: { children: React.ReactNode }) {
   const runtimeSettings = desktop.runtimeState?.settings;
   const serverProfiles = runtimeSettings?.profiles ?? [];
   const activeServerId = runtimeSettings?.activeServerId ?? serverId;
-  const projectsQuery = useQuery({
-    queryKey: ["projects", serverId],
-    queryFn: async () => (await apiGet("/api/projects")) as ProjectSummary[],
-  });
+  const projectsQuery = useQuery(projectListQuery);
+  const receivedInput = React.useRef(false);
+  React.useEffect(() => {
+    if (projectsQuery.isSuccess) window.agwDesktop?.markStartup("projects-ready");
+  }, [projectsQuery.isSuccess]);
   const projects = projectsQuery.data ?? [];
   const loadedProjectIds = projects.map((project) => project.id);
   const storedTabs = desktop.runtimeState?.settings.projectTabsByServer[serverId] ?? [];
@@ -235,10 +234,22 @@ function ChatShell({ children }: { children: React.ReactNode }) {
     if (projects.length > 0 && JSON.stringify(source) !== JSON.stringify(tabs)) persistTabs(tabs);
   }, [browserTabs, desktop.isDesktop, persistTabs, projects.length, storedTabs, tabs]);
 
-  const projectById = React.useMemo(
-    () => new Map(projects.map((project) => [project.id, project])),
-    [projects],
-  );
+  const projectById = React.useMemo(() => {
+    const byId = new Map(projects.map((project) => [project.id, project]));
+    const builtIn = projects.find(
+      (project) => project.type === 1 && project.name === "default-built-in",
+    );
+    if (builtIn) byId.set(DEFAULT_PROJECT_ID, builtIn);
+    return byId;
+  }, [projects]);
+
+  const changeProjectIcon = async (projectId: string, icon: string | null) => {
+    await apiPut("/api/projects/icon", { body: { projectId, icon } });
+    queryClient.setQueryData(projectListQuery.queryKey, (current) =>
+      current?.map((project) => (project.id === projectId ? { ...project, icon } : project)),
+    );
+    void queryClient.invalidateQueries({ queryKey: projectListQuery.queryKey, exact: true });
+  };
 
   // 切换 Server 或进入 Settings 时确认全部未保存修改。
   // Switching Server or entering Settings confirms all unsaved changes.
@@ -290,7 +301,7 @@ function ChatShell({ children }: { children: React.ReactNode }) {
   };
 
   const createProject = async ({ name, workspace }: DesktopProjectCreateInput) => {
-    const created = (await apiPost("/api/projects", {
+    const created = await apiPost("/api/projects", {
       body: {
         name,
         description: null,
@@ -302,15 +313,16 @@ function ChatShell({ children }: { children: React.ReactNode }) {
         connectionIds: [],
         environmentVariables: {},
       },
-    })) as ProjectSummary;
+    });
 
-    queryClient.setQueryData<ProjectSummary[]>(["projects", serverId], (currentProjects) => [
+    if (!created) throw new Error("The Server did not return the created project.");
+    queryClient.setQueryData(projectListQuery.queryKey, (currentProjects) => [
       created,
       ...(currentProjects ?? projects).filter((project) => project.id !== created.id),
     ]);
     openProject(created.id);
     toast.success(`Project "${created.name}" created`);
-    void queryClient.invalidateQueries({ queryKey: ["projects"] });
+    void queryClient.invalidateQueries({ queryKey: projectListQuery.queryKey, exact: true });
   };
 
   const switchServer = (nextServerId: string) => {
@@ -351,63 +363,67 @@ function ChatShell({ children }: { children: React.ReactNode }) {
         >
           <div className="agw-project-tab-list">
             {tabs.map((projectId, index) => {
+              const project = projectById.get(projectId);
+              const name = project?.name ?? projectId;
               const status = activity.getProjectStatus(projectId);
               const movable = projectId !== DEFAULT_PROJECT_ID;
               const reorderIndex = index - 1;
               return (
-                <div
-                  key={projectId}
-                  className={cn(
-                    "agw-project-tab",
-                    activeProjectId === projectId && "is-active",
-                    movable && projectTabDrag.insertionIndex === reorderIndex && "insert-before",
-                    movable &&
-                      index === tabs.length - 1 &&
-                      projectTabDrag.insertionIndex === index &&
-                      "insert-after",
-                  )}
-                  data-tab-reorder-index={movable ? reorderIndex : undefined}
+                <ProjectIconMenu
+                  key={`${serverId}:${projectId}`}
+                  name={name}
+                  icon={project?.icon}
+                  onChange={(icon) => changeProjectIcon(project?.id ?? projectId, icon)}
                 >
-                  <Link
-                    {...pointerHandlers}
-                    className="agw-project-tab-link"
-                    href={buildChatHref("/desktop/chat", {
-                      projectId,
-                      conversationId: null,
-                    })}
-                    draggable={false}
-                    onClick={(event) => {
-                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                      preventSelectionClick(event);
-                    }}
+                  <div
+                    className={cn(
+                      "agw-project-tab",
+                      activeProjectId === projectId && "is-active",
+                      movable && projectTabDrag.insertionIndex === reorderIndex && "insert-before",
+                      movable &&
+                        index === tabs.length - 1 &&
+                        projectTabDrag.insertionIndex === index &&
+                        "insert-after",
+                    )}
+                    data-tab-reorder-index={movable ? reorderIndex : undefined}
+                    draggable={movable}
+                    onDragStart={
+                      movable
+                        ? (event) => projectTabDrag.start(event, projectId, reorderIndex)
+                        : undefined
+                    }
                   >
-                    <span
-                      className={movable ? "agw-tab-drag-handle" : "contents"}
-                      title={movable ? "Drag to reorder" : undefined}
-                      draggable={movable}
-                      onDragStart={
-                        movable
-                          ? (event) => projectTabDrag.start(event, projectId, reorderIndex)
-                          : undefined
-                      }
+                    <Link
+                      className="agw-project-tab-link select-none"
+                      aria-label={movable ? undefined : name}
+                      title={movable ? undefined : name}
+                      href={buildChatHref("/desktop/chat", {
+                        projectId,
+                        conversationId: null,
+                      })}
+                      draggable={false}
                     >
-                      <StatusDot status={status} />
-                    </span>
-                    <span className="agw-project-tab-title select-text" data-selectable-text>
-                      {projectById.get(projectId)?.name ?? projectId}
-                    </span>
-                  </Link>
-                  {movable ? (
-                    <button
-                      type="button"
-                      className="agw-project-tab-close cursor-pointer"
-                      aria-label={`Close ${projectId}`}
-                      onClick={() => void closeTab(projectId)}
-                    >
-                      <X />
-                    </button>
-                  ) : null}
-                </div>
+                      <ProjectIcon icon={project?.icon} builtIn={!movable} status={status} />
+                      {movable ? (
+                        <span className="agw-project-tab-title" data-title={name}>
+                          {name}
+                        </span>
+                      ) : null}
+                    </Link>
+                    {movable ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="agw-project-tab-close size-5 cursor-pointer"
+                        aria-label={`Close ${projectId}`}
+                        onClick={() => void closeTab(projectId)}
+                      >
+                        <X />
+                      </Button>
+                    ) : null}
+                  </div>
+                </ProjectIconMenu>
               );
             })}
           </div>
@@ -423,17 +439,25 @@ function ChatShell({ children }: { children: React.ReactNode }) {
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" className="agw-task-button agw-titlebar-control">
-              <LoaderCircle
-                className={cn(
-                  hasBackgroundConversations && "animate-spin text-(--agw-status-running)",
-                )}
-              />
-              <span>Conversations</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={cn("agw-task-button", titlebarMenuClass)}
+              title="Background conversations"
+            >
               {activity.activeCount > 0 ? (
-                <span className="agw-task-count tabular-nums">{activity.activeCount}</span>
+                <LoaderCircle className="animate-spin text-(--agw-status-running)" />
+              ) : (
+                <MessagesSquare />
+              )}
+              <span className="agw-task-label">Conversations</span>
+              {activity.activeCount > 0 ? (
+                <span className="agw-task-count text-xs font-medium tabular-nums">
+                  {activity.activeCount}
+                </span>
               ) : null}
-            </button>
+            </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="agw-task-menu w-64">
             <DropdownMenuLabel>Background conversations</DropdownMenuLabel>
@@ -465,10 +489,12 @@ function ChatShell({ children }: { children: React.ReactNode }) {
 
         <Popover open={serverPickerOpen} onOpenChange={setServerPickerOpen}>
           <PopoverTrigger asChild>
-            <button
+            <Button
               {...pointerHandlers}
               type="button"
-              className="agw-server-pill agw-titlebar-control"
+              variant="ghost"
+              size="sm"
+              className={cn("agw-server-pill", titlebarMenuClass)}
               aria-label="Switch server"
               onClick={preventSelectionClick}
             >
@@ -476,8 +502,8 @@ function ChatShell({ children }: { children: React.ReactNode }) {
               <span className="max-w-32 truncate select-text" data-selectable-text>
                 {desktop.activeProfile?.name ?? "Localhost"}
               </span>
-              <ChevronDown className="size-3 text-muted-foreground" />
-            </button>
+              <ChevronDown className="size-3" />
+            </Button>
           </PopoverTrigger>
           <PopoverContent
             align="end"
@@ -536,7 +562,21 @@ function ChatShell({ children }: { children: React.ReactNode }) {
           <Settings />
         </Link>
       </header>
-      <main className="agw-chat-workspace">{children}</main>
+      <main
+        className="agw-chat-workspace"
+        onInputCapture={(event) => {
+          if (
+            !receivedInput.current &&
+            event.target instanceof HTMLTextAreaElement &&
+            event.target.matches('.agw-chat-tab textarea[role="combobox"]')
+          ) {
+            receivedInput.current = true;
+            window.agwDesktop?.markStartup("first-input");
+          }
+        }}
+      >
+        {children}
+      </main>
     </div>
   );
 }

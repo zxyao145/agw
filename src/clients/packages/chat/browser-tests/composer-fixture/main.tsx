@@ -2,6 +2,8 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { createUserMessage } from "@agw/chat-core";
 import { EMPTY_EXECUTION_QUEUE, type AgentMode, type PermissionMode } from "@agw/chat-runtime";
+import { QueryClient, QueryClientProvider } from "@agw/components/query";
+import { Chat } from "../../src/ui-web/components/message/chat";
 import { ChatInputQueue } from "../../src/ui-web/components/message/chat-input-queue";
 import { ChatInputToolbar } from "../../src/ui-web/components/message/chat-input-toolbar";
 import { FloatingChatPanel } from "../../src/ui-web/components/message/floating-chat-panel";
@@ -157,8 +159,39 @@ function FloatingChatFixture() {
 }
 
 Object.assign(window, { composerFixture: fixture });
+function ScrollFixture() {
+  const [client] = React.useState(() => new QueryClient());
+  const [messages] = React.useState(() =>
+    Array.from({ length: 30 }, (_, index) => ({
+      ...createUserMessage(`Question ${index + 1}`, []),
+      messageId: `input-${index}`,
+      additionalProperties: { turnId: `turn-${index}` },
+    })),
+  );
+  return (
+    <QueryClientProvider client={client}>
+      <Chat
+        target={null}
+        projectId={null}
+        conversationId={null}
+        sessionSeed={{
+          revision: 1,
+          conversationId: null,
+          messages,
+          historyTurns: [],
+          olderMessagesCursor: null,
+          hasOlderMessages: false,
+          agentMode: null,
+        }}
+      />
+    </QueryClientProvider>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
-  new URLSearchParams(location.search).has("floating") ? (
+  new URLSearchParams(location.search).has("scroll") ? (
+    <ScrollFixture />
+  ) : new URLSearchParams(location.search).has("floating") ? (
     <FloatingChatFixture />
   ) : (
     <ComposerFixture />

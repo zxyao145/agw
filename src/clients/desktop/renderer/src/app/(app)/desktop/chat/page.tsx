@@ -1,1 +1,1 @@
-export { DesktopChatPage as default } from "@/runtime";
+export { DesktopChatPage as default } from "@/runtime/desktop-chat-page";

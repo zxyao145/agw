@@ -8,6 +8,10 @@ public interface IProjectsDbContext : IModuleDbContext
 {
     bool SupportsDateTimeOffsetComparison => false;
 
+    IQueryable<ProjectConversation> OrderConversationsByActivity(IQueryable<ProjectConversation> conversations);
+
+    IQueryable<ConversationListAggregate> ConversationListAggregates(Guid[] conversationIds);
+
     Task<int> SaveConversationChangesAsync(
         Guid conversationId,
         int expectedGeneration,
@@ -51,3 +55,11 @@ public interface IProjectsDbContext : IModuleDbContext
 
     DbSet<AgentUsage> AgentUsages { get; }
 }
+
+public sealed record ConversationListAggregate(
+    Guid ConversationId,
+    int ExecutionCount,
+    int MessageCount,
+    TaskExecutionStatus Status,
+    string? ErrorMessage
+);

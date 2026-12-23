@@ -578,6 +578,7 @@ function projectConversation(
   options: BuildConversationRenderModelOptions,
   prefix?: ConversationProjection,
   appendUnmatchedInteractions = true,
+  present: typeof presentMessage = presentMessage,
 ): ConversationProjection {
   const hiddenSystemToolKeys = getHiddenSystemToolKeys(visibleMessages);
   const processed = processMessages(visibleMessages);
@@ -646,7 +647,7 @@ function projectConversation(
       }
 
       const presentedMessages = item.messages.flatMap((message) => {
-        const presented = presentMessage(
+        const presented = present(
           message,
           agentResultFormats.get(resultAgentId?.toLowerCase() ?? "") ?? "markdown",
         );
@@ -732,7 +733,7 @@ function projectConversation(
     const toolCall = getToolCallContent([message]);
     if (toolCall && options.collapseToolRuns) {
       const identity = uniqueKey(getToolPresentationBase(message, toolCall));
-      const presented = presentMessage(
+      const presented = present(
         message,
         agentResultFormats.get(resultAgentId?.toLowerCase() ?? "") ?? "markdown",
       );
@@ -751,7 +752,7 @@ function projectConversation(
       continue;
     }
 
-    const presented = presentMessage(
+    const presented = present(
       message,
       agentResultFormats.get(resultAgentId?.toLowerCase() ?? "") ?? "markdown",
     );
@@ -829,6 +830,17 @@ function getProjectionDependencies(
 
 /** 复用当前 Turn 之前的渲染结果。Reuses rendered rows before the current turn. */
 export function createConversationRenderModelBuilder() {
+  // 流式合并保留未变消息的引用。Streaming merges retain references to unchanged messages.
+  const presentations = new WeakMap<AiMessage, Map<ResultFormat, PresentedMessage | null>>();
+  const present: typeof presentMessage = (message, format = "markdown") => {
+    let formats = presentations.get(message);
+    if (!formats) {
+      formats = new Map();
+      presentations.set(message, formats);
+    }
+    if (!formats.has(format)) formats.set(format, presentMessage(message, format));
+    return formats.get(format)!;
+  };
   let cached:
     | {
         options: BuildConversationRenderModelOptions;
@@ -841,7 +853,13 @@ export function createConversationRenderModelBuilder() {
 
   return (messages: readonly AiMessage[], options: BuildConversationRenderModelOptions) => {
     const buildAll = () => {
-      const items = buildConversationRenderModel(messages, options);
+      const items = projectConversation(
+        visibleConversationMessages(messages, options),
+        options,
+        undefined,
+        true,
+        present,
+      ).items;
       return { items, unloadedWorkSummaryKeys: getUnloadedWorkSummaryKeys(items, messages) };
     };
 
@@ -864,7 +882,7 @@ export function createConversationRenderModelBuilder() {
     ) {
       const history = messages.slice(0, start);
       const visibleHistory = visibleConversationMessages(history, options);
-      const projection = projectConversation(visibleHistory, options, undefined, false);
+      const projection = projectConversation(visibleHistory, options, undefined, false, present);
       cached = {
         options,
         messages: history,
@@ -878,7 +896,7 @@ export function createConversationRenderModelBuilder() {
     for (const key of getProjectionDependencies(tail, visibleTail)) {
       if (cached.dependencies.has(key)) return buildAll();
     }
-    const { items } = projectConversation(visibleTail, options, cached.projection);
+    const { items } = projectConversation(visibleTail, options, cached.projection, true, present);
     const first = items[0];
     // 可见的用户输入隔开工作摘要。A visible user input separates work summaries.
     if (

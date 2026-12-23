@@ -2,7 +2,7 @@
 title: "Build Server and Desktop extensions"
 description: "Author, package, and debug loadable extensions with Agw.Extensions.Sdk and @agw/extension-sdk."
 weight: 45
-lastmod: 2026-11-26
+lastmod: 2026-12-23
 translationKey: docs/development/extension-sdk
 ---
 
@@ -205,11 +205,36 @@ defineView({
 
 ### Core `ExtensionApi` surfaces
 
-- **Workspace and tabs (`workspace`)**: `openMainView(id, params?, options?)` opens or activates a main view in the current Project's tab group (supporting `key`, `title`, `preview`, and JSON `params` up to 64 KiB); `openFile(uri, options?)` opens a cloud file tab; file viewers use `setUnsavedChanges(unsaved)` to mark dirty tabs and `setFileHeaderItems(items)` to populate the file header **More** menu.
+- **Workspace and tabs (`workspace`)** include `openMainView(id, params?, options?)` to open or activate a main view in the current Project with `key`, `title`, `preview` and up to 64 KiB of JSON `params`. Use `openFile(uri, options?)` to open a cloud file tab. Main views and file viewers can publish actions with `setTabToolbarItems(items)`.
 - **Files and document sessions (`fs`, `documents`)**: `fs.readTextDocument`, `fs.writeTextDocument`, and `fs.listTextEncodings` detect and convert text encodings in the main process; `fs.writeFile` accepts `expectedSha256` for optimistic concurrency; `documents.openText` and `documents.openBinary` manage `Cmd/Ctrl+S` saves, save-status indicators, and on-disk conflict prompts.
 - **Floating Chat and traffic observation (`chat`)**: with `chat.composer`, views can call `chat.createFloatingChat({ context })` to mount the dockable floating chat button and update document context with `setContext`, or insert text with `chat.composer.insertText`. With `chat.observe`, extensions subscribe to chat traffic on the active Server connection via `chat.observe(filter, listener)` (up to 16 subscriptions per extension).
 - **Execution sessions (`execution`)**: with `execution`, `execution.createSession` opens an execution session. The Server tracks conversation creators, allowing an extension to write only conversations it created, open host conversations without an accepted turn, and new conversations; saved conversations owned by another party return `readOnly: true`.
 - **UI, dialogs, and themes (`ui`, `dialog`, `theme`)**: `ui.openExternal` opens approved hosts directly and prompts for others; `ui.previewImage` opens the host image preview overlay; `dialog.showMessageBox` opens a host confirmation dialog; `theme.apply()` and `theme.onDidChange` synchronize the active appearance mode, tokens, and CSS theme.
+
+### Tab Toolbar
+
+Every Desktop extension can use the Tab Toolbar from `mainViews` and `fileViewers` without an additional permission. Actions still require the permissions of any APIs they invoke. Desktop shows the current tab's selected view controls on the right of the tab strip. Icons show tooltips on hover or keyboard focus. As space narrows, the last controls move into **More** to keep the strip on one line.
+
+Subscribe and publish inside the view's `onLoad(api)`. The extension supplies `refresh` and `exportData`. Keep the subscription and call `subscription.dispose()` in `onUnload`.
+
+```ts
+const subscription = api.workspace.onDidSelectTabToolbarItem(({ id }) => {
+  if (id === "refresh") refresh();
+  if (id === "export") exportData();
+});
+await api.workspace.setTabToolbarItems([
+  { id: "refresh", icon: "RefreshCw", tooltip: "Refresh", placement: "toolbar", order: 10 },
+  { id: "export", icon: "Download", tooltip: "Export", placement: "menu", order: 20 },
+]);
+```
+
+- Each call replaces this page's list of up to 16 items. Pass `[]` to clear it. Tabs of the same view have separate lists. Closing or reloading the page clears its items.
+- Each `id` must be unique in its list and contain 1–64 characters. Use a name from Desktop's Lucide `icons` collection for `icon`. The `tooltip` supplies the accessible name and menu text and takes 1–80 characters. Both `id` and `tooltip` must contain non-whitespace text.
+- Set `placement` to `view` for a mutually exclusive view switcher. Only views accept `selected`, with at most one selected item. On receiving `{ id }`, switch the view and publish the list again with the new selection.
+- Use `toolbar` for frequent actions after the view group. Use `menu` to keep a command in **More** after any overflow items. Each group sorts by ascending integer `order`, defaulting to `0`, and keeps list order for ties.
+- Setting `disabled` or `loading` to `true` blocks selection. Loading also shows a spinner. Invalid lists return `ERR_INVALID_ARGUMENT` and keep the previous items. Other frame kinds receive `ERR_UNSUPPORTED_OPERATION`.
+
+File viewers can still add checkboxes and submenus with `setFileHeaderItems` and receive those selections through `onDidSelectFileHeaderItem`. Both APIs share one **More** menu. Switching to Source or a diff hides viewer actions. Document sessions or `setUnsavedChanges` control the unsaved indicator on the file tab.
 
 ### Theme extensions (JSON and CSS)
 

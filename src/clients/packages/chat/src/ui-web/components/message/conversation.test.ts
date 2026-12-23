@@ -36,6 +36,7 @@ function tool(name: string, summary: string, status: PresentedTool["status"]): P
 }
 
 type ConversationOptions = {
+  visible?: boolean;
   items?: ConversationRenderItem[];
   hasOlderMessages?: boolean;
   isLoadingOlderMessages?: boolean;
@@ -56,17 +57,20 @@ function Harness(options: ConversationOptions) {
     "div",
     { ref: scrollRef, "data-testid": "scroller" },
     ready &&
-      React.createElement(Conversation, {
-        items: options.items ?? [],
-        scrollElementRef: scrollRef,
-        hasOlderMessages: options.hasOlderMessages,
-        isLoadingOlderMessages: options.isLoadingOlderMessages,
-        isInitialLoading: options.isInitialLoading,
-        onLoadOlderMessages: () => options.loadRequests?.push(1),
-        activeStreamingScopeId: options.activeStreamingScopeId,
-        showCheckpointResume: options.showCheckpointResume,
-        onCheckpointResume: (occurrenceId: string) => options.resumes?.push(occurrenceId),
-        onHumanResponse: (response: InteractionResponse) => options.responses?.push(response),
+      React.createElement(React.Activity, {
+        mode: options.visible === false ? "hidden" : "visible",
+        children: React.createElement(Conversation, {
+          items: options.items ?? [],
+          scrollElementRef: scrollRef,
+          hasOlderMessages: options.hasOlderMessages,
+          isLoadingOlderMessages: options.isLoadingOlderMessages,
+          isInitialLoading: options.isInitialLoading,
+          onLoadOlderMessages: () => options.loadRequests?.push(1),
+          activeStreamingScopeId: options.activeStreamingScopeId,
+          showCheckpointResume: options.showCheckpointResume,
+          onCheckpointResume: (occurrenceId: string) => options.resumes?.push(occurrenceId),
+          onHumanResponse: (response: InteractionResponse) => options.responses?.push(response),
+        }),
       }),
   );
 }
@@ -74,6 +78,21 @@ function Harness(options: ConversationOptions) {
 function renderConversation(options: ConversationOptions = {}) {
   return render(React.createElement(Harness, options));
 }
+
+test("a hidden list restores the same message and offset after history is prepended", () => {
+  const items = Array.from({ length: 30 }, (_, index) =>
+    messageItem(String(index), `row ${index}`),
+  );
+  const view = renderConversation({ items });
+  const scroller = screen.getByTestId("scroller");
+  scroller.scrollTop = 730;
+  fireEvent.scroll(scroller);
+  view.rerender(React.createElement(Harness, { visible: false, items }));
+  view.rerender(
+    React.createElement(Harness, { items: [messageItem("earlier", "earlier"), ...items] }),
+  );
+  assert.equal(scroller.scrollTop, 802);
+});
 
 // jsdom 不做排版：给消息滚动区域设定 320px 可见高度和内容高度，按浏览器规则限制 scrollTop，并投递尺寸变化通知。
 // jsdom performs no layout: give the message scroll area a 320px visible height and a content

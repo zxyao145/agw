@@ -52,6 +52,7 @@ const group = (tabs: readonly WorkspaceTab[]): TabGroup => ({
   floatingChat: { conversationId: null, draftId: "floating", draftSubmitted: false },
 });
 const context: TabDescribeContext = {
+  projectId: "project",
   directories: [
     { id: null, name: "project", path: "/project", isPrimary: true },
     { id: "second", name: "shared", path: "/shared", isPrimary: false },
@@ -96,7 +97,6 @@ test("titles follow each tab kind and unknown extension views keep their title",
       { ...draft, id: "busy", conversationId: "busy" },
       { ...draft, id: "running", conversationId: "running", title: "Build" },
       file("a", "docs/a.md"),
-      { id: "jobs", kind: "jobs", preview: false },
       {
         id: "app",
         kind: "extension",
@@ -112,12 +112,12 @@ test("titles follow each tab kind and unknown extension views keep their title",
   );
   assert.deepEqual(
     tabs.map((tab) => tab.title),
-    ["New conversation", "Conversation", "Build", "a.md", "Jobs", "Repository"],
+    ["New conversation", "Conversation", "Build", "a.md", "Repository"],
   );
   assert.equal(tabs[1].status, "waiting-approval");
   assert.equal(tabs[2].status, "running");
   assert.equal(tabs[3].unsaved, true);
-  assert.deepEqual(tabs[5].icon, { kind: "lucide", name: "Puzzle" });
+  assert.deepEqual(tabs[4].icon, { kind: "lucide", name: "Puzzle" });
 });
 
 test("conversation dots represent only active, waiting, or detached executions", () => {
@@ -198,7 +198,61 @@ function renderBar() {
   return { activated, pinned, closed, moved, a, b, c };
 }
 
-test("workspace tab titles and path descriptions are text-selectable", () => {
+test("the file menu copies paths from the invoked tab without activating it", async () => {
+  const tabs = tabBar.describeTabs(
+    group([
+      file("a", "docs/说明.md"),
+      { ...file("b", "docs/说明.md", "second", true), diffScope: "staged" },
+      draft,
+    ]),
+    {
+      ...context,
+      directories: [
+        context.directories[0],
+        { id: "second", name: "shared", path: "D:\\Shared Files\\", isPrimary: false },
+      ],
+    },
+  );
+  environment.render(
+    environment.React.createElement(tabBar.WorkspaceTabBar, {
+      tabs,
+      activeTabId: "a",
+      onActivate: () => assert.fail("Unexpected tab activation"),
+      onPin: () => assert.fail("Unexpected pin"),
+      onClose: () => assert.fail("Unexpected close"),
+      onMove: () => assert.fail("Unexpected move"),
+      onNewConversation: () => assert.fail("Unexpected New Conversation selection"),
+      onReloadView: () => assert.fail("Unexpected Reload view selection"),
+    }),
+  );
+  const [first, second, chat] = environment.screen.getAllByRole("tab");
+  async function copy(target: HTMLElement, label: string, expected: string) {
+    environment.fireEvent.contextMenu(target);
+    const item = await environment.screen.findByRole("menuitem", { name: label });
+    for (const option of environment.screen.getAllByRole("menuitem")) {
+      assert.ok(
+        option.firstElementChild?.matches('svg[aria-hidden="true"]'),
+        option.textContent ?? "",
+      );
+    }
+    environment.fireEvent.click(item);
+    await environment.waitFor(async () =>
+      assert.equal(await navigator.clipboard.readText(), expected),
+    );
+    await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  }
+  await copy(second, "Copy Path", "D:\\Shared Files\\docs\\说明.md");
+  await copy(second, "Copy Relative Path", "docs/说明.md");
+  await copy(first, "Copy Path", "/project/docs/说明.md");
+  environment.fireEvent.contextMenu(chat);
+  const copyTitle = await environment.screen.findByRole("menuitem", { name: "Copy Title" });
+  assert.equal(environment.screen.queryByRole("menuitem", { name: /Copy .*Path/ }), null);
+  environment.fireEvent.click(copyTitle);
+  await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
+  assert.equal(await navigator.clipboard.readText(), "New conversation");
+});
+
+test("tab text cannot be selected and Copy Title omits the distinguishing path", async () => {
   const tabs = tabBar.describeTabs(
     group([file("a", "src/a/index.ts"), file("b", "src/b/index.ts")]),
     context,
@@ -217,33 +271,25 @@ test("workspace tab titles and path descriptions are text-selectable", () => {
   );
 
   const active = environment.screen.getByRole("tab", { name: "index.ts src/a" });
-  const selectableText = active.querySelectorAll("[data-selectable-text]");
-  assert.deepEqual(
-    Array.from(selectableText, (element) => element.textContent),
-    ["index.ts", "src/a"],
+  assert.equal(active.querySelector("[data-selectable-text], .select-text"), null);
+  assert.ok(active.classList.contains("select-none"));
+  environment.fireEvent.contextMenu(active);
+  const menu = await environment.screen.findByRole("menu");
+  assert.notEqual(document.body.style.pointerEvents, "none");
+  assert.ok(menu.classList.contains("animate-none!"));
+  environment.fireEvent.click(
+    await environment.screen.findByRole("menuitem", { name: "Copy Title" }),
   );
-  assert.ok(
-    Array.from(selectableText).every((element) => element.classList.contains("select-text")),
-  );
+  assert.equal(await navigator.clipboard.readText(), "index.ts");
+  await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
 });
 
-test("selecting a tab title does not activate it; only the icon starts a tab drag", () => {
-  const { a, activated, pinned } = renderBar();
-  const title = a.querySelector<HTMLElement>("[data-selectable-text]");
-  const dragHandle = a.querySelector<HTMLElement>(".agw-workspace-tab-icon");
-  assert.ok(title);
-  assert.ok(dragHandle);
-  assert.equal(a.draggable, false);
-  assert.equal(dragHandle.draggable, true);
-
-  environment.selectWithPointer(a, title, 17);
-  environment.fireEvent.click(a, { button: 0, detail: 1 });
-  assert.deepEqual(activated, []);
-  assert.deepEqual(pinned, []);
-  assert.equal(environment.window.getSelection()?.toString(), title.textContent);
-
-  environment.clickWithPointer(a, 18);
-  assert.deepEqual(activated, ["a"]);
+test("the whole workspace tab is the drag source for its icon, title and padding", () => {
+  const { a } = renderBar();
+  const item = a.closest<HTMLElement>(".agw-workspace-tab");
+  assert.ok(item?.draggable);
+  assert.equal(a.querySelector(".agw-workspace-tab-icon")?.closest('[draggable="true"]'), item);
+  assert.equal(a.querySelector(".agw-workspace-tab-title")?.closest('[draggable="true"]'), item);
 });
 
 test("image tab icons use the tab drag handle instead of native image dragging", () => {
@@ -288,7 +334,7 @@ test("image tab icons use the tab drag handle instead of native image dragging",
 
   const tab = environment.screen.getByRole("tab", { name: "Image view" });
   assert.equal(tab.querySelector("img")?.draggable, false);
-  assert.equal(tab.querySelector<HTMLElement>(".agw-workspace-tab-icon")?.draggable, true);
+  assert.ok(tab.closest<HTMLElement>(".agw-workspace-tab")?.draggable);
 });
 
 test("the tab bar describes the selected tab, preview, dirty state and close button", () => {
@@ -300,6 +346,32 @@ test("the tab bar describes the selected tab, preview, dirty state and close but
   assert.equal(b.getAttribute("aria-description"), "Preview");
   assert.ok(b.closest(".is-preview"));
   assert.ok(environment.screen.getByRole("button", { name: "Close a.md" }));
+  assert.ok(a.closest(".agw-workspace-tab")?.querySelector(".agw-workspace-tab-unsaved"));
+  assert.equal(b.closest(".agw-workspace-tab")?.querySelector(".agw-workspace-tab-unsaved"), null);
+  const add = environment.screen.getByRole("button", { name: "New conversation" });
+  assert.ok(!add.closest('[role="tablist"]'));
+});
+
+test("file tab tooltips show the path and the file's save state", async () => {
+  const { a, b } = renderBar();
+  const { act, screen } = environment;
+  await act(async () => a.focus());
+  assert.ok(await screen.findByRole("tooltip", { name: "project/a.md · Unsaved" }));
+  await act(async () => b.focus());
+  assert.ok(await screen.findByRole("tooltip", { name: "project/b.md · Saved" }));
+});
+
+test("the narrow tab menu lists file paths and activates the selected tab", async () => {
+  const { activated } = renderBar();
+  const { fireEvent, screen } = environment;
+  const trigger = screen.getByRole("button", { name: "Switch tabs or start a conversation" });
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const menu = environment.within(await screen.findByRole("menu"));
+  assert.ok(menu.getByRole("menuitem", { name: "New Conversation" }));
+  assert.ok(menu.getByRole("menuitem", { name: /project\/a.md.*Unsaved changes/ }));
+  fireEvent.click(menu.getByRole("menuitem", { name: "project/b.md" }));
+  assert.deepEqual(activated, ["b"]);
+  await environment.waitFor(() => assert.equal(screen.queryByRole("menu"), null));
 });
 
 test("click activates, double click pins, and middle click and the close button close", () => {
@@ -311,6 +383,20 @@ test("click activates, double click pins, and middle click and the close button 
   assert.deepEqual(activated, ["b"]);
   assert.deepEqual(pinned, ["b"]);
   assert.deepEqual(closed, [["c"], [a.dataset.tabId]]);
+});
+
+test("releasing the right button over a menu item keeps the tab menu open", async () => {
+  const { b, closed, activated } = renderBar();
+  const title = environment.screen.getByText("b.md");
+  environment.fireEvent.pointerDown(title, { button: 2 });
+  environment.fireEvent.contextMenu(title, { button: 2 });
+  const close = await environment.screen.findByRole("menuitem", { name: "Close" });
+  environment.fireEvent.pointerUp(close, { button: 2 });
+  assert.deepEqual(closed, []);
+  assert.deepEqual(activated, []);
+  assert.ok(close.isConnected);
+  environment.fireEvent.click(close);
+  assert.deepEqual(closed, [[b.dataset.tabId]]);
 });
 
 test("the context menu closes tab groups or keeps the preview open", async () => {
@@ -384,7 +470,12 @@ test("a registered extension tab reloads its view from the context menu", async 
     await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
   }
 
-  assert.equal((await menuItems("Greeting app")).at(0), "Reload view");
+  const extensionItems = await menuItems("Greeting app");
+  assert.equal(extensionItems.at(0), "Reload view");
+  assert.ok(
+    !extensionItems.includes("Copy Path") && !extensionItems.includes("Copy Relative Path"),
+  );
+  assert.ok(environment.screen.getByRole("menuitem", { name: "Reload view" }).querySelector("svg"));
   environment.fireEvent.click(environment.screen.getByRole("menuitem", { name: "Reload view" }));
   await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
   assert.deepEqual(reloaded, ["app"]);
@@ -394,7 +485,7 @@ test("a registered extension tab reloads its view from the context menu", async 
   await closeMenu();
 });
 
-test("the empty space after the tabs opens a new conversation from its context menu", async (t) => {
+test("the tab bar opens new conversations from the plus button and context menu", async (t) => {
   const store = await createTestTabs(t);
   store.openConversation("existing", { preview: false });
   const group = store.getSnapshot().group!;
@@ -412,8 +503,17 @@ test("the empty space after the tabs opens a new conversation from its context m
   );
 
   const list = environment.screen.getByRole("tablist", { name: "Open tabs" });
-  environment.fireEvent.contextMenu(list.lastElementChild!);
+  environment.fireEvent.click(environment.screen.getByRole("button", { name: "New conversation" }));
+  const draft = activeTabOf(store.getSnapshot().group!);
+  assert.equal(draft?.kind, "chat");
+  assert.equal(draft.conversationId, null);
+  await store.close([draft.id]);
+  environment.fireEvent.contextMenu(list.parentElement!.lastElementChild!);
+  const menu = environment.screen.getByRole("menu");
+  assert.notEqual(document.body.style.pointerEvents, "none");
+  assert.ok(menu.classList.contains("animate-none!"));
   const item = environment.screen.getByRole("menuitem", { name: "New Conversation" });
+  assert.ok(item.querySelector("svg"));
   assert.deepEqual(environment.screen.getAllByRole("menuitem"), [item]);
   assert.ok(item.classList.contains("cursor-pointer"));
   assert.ok(!item.classList.contains("cursor-default"));
@@ -430,7 +530,7 @@ test("the empty space after the tabs opens a new conversation from its context m
 
 test("arrow keys, Home and End focus tabs; Enter activates and Delete closes", () => {
   const { a, b, c, activated, closed } = renderBar();
-  a.focus();
+  environment.act(() => a.focus());
   environment.fireEvent.keyDown(a, { key: "ArrowRight" });
   assert.equal(document.activeElement, b);
   environment.fireEvent.keyDown(b, { key: "End" });
@@ -445,13 +545,13 @@ test("arrow keys, Home and End focus tabs; Enter activates and Delete closes", (
   assert.deepEqual(closed, [["c"]]);
 });
 
-test("dragging the preview pins it and dropping before another tab moves it", () => {
+test("dragging the preview title pins it and dropping before another tab moves it", () => {
   const { a, b, pinned, moved } = renderBar();
   const data = new Map<string, string>();
   const dataTransfer = { setData: data.set.bind(data), getData: data.get.bind(data) };
-  const dragHandle = b.querySelector(".agw-workspace-tab-icon");
-  assert.ok(dragHandle);
-  environment.fireEvent.dragStart(dragHandle, { dataTransfer });
+  const title = b.querySelector(".agw-workspace-tab-title");
+  assert.ok(title);
+  environment.fireEvent.dragStart(title, { dataTransfer });
   environment.fireEvent.dragOver(a, { dataTransfer, clientX: 0 });
   environment.fireEvent.drop(a, { dataTransfer, clientX: 0 });
   assert.deepEqual(pinned, ["b"]);
@@ -480,12 +580,12 @@ test("dragging through another tab keeps the insertion line and leaving the bar 
 test("dropping into the empty space after the tabs moves the tab to the end", () => {
   const { a, c, moved } = renderBar();
   const list = environment.screen.getByRole("tablist");
-  const blank = list.lastElementChild!;
+  const blank = list.parentElement!.lastElementChild!;
   const data = new Map<string, string>();
   const dataTransfer = { setData: data.set.bind(data) };
-  const dragHandle = a.querySelector(".agw-workspace-tab-icon");
-  assert.ok(dragHandle);
-  environment.fireEvent.dragStart(dragHandle, { dataTransfer });
+  const item = a.closest(".agw-workspace-tab");
+  assert.ok(item);
+  environment.fireEvent.dragStart(item, { dataTransfer });
   environment.fireEvent.dragOver(blank, { dataTransfer });
   assert.ok(c.closest(".insert-after"));
   environment.fireEvent.drop(blank, { dataTransfer });

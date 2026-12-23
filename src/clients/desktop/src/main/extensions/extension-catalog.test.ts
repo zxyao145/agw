@@ -9,6 +9,7 @@ import {
   MAX_EXTENSION_MANIFEST_BYTES,
   MAX_ICON_BYTES,
   mergeExtensionCatalogs,
+  readExtensionDirectory,
   scanExtensionDirectory,
   toInstalledExtension,
 } from "./extension-catalog";
@@ -368,6 +369,14 @@ test("theme files are read after the package checks and merged into the entry", 
   } finally {
     await scratch.dispose();
   }
+});
+
+test("the bundled mountain paper theme loads from its manifest", async () => {
+  const directory = join(process.cwd(), "../../extensions/mountain-paper-theme");
+  const entry = await readExtensionDirectory(directory, APP_VERSION, null);
+  assert.deepEqual(entry.errors, []);
+  assert.equal(entry.themes[0]?.format, "css");
+  assert.equal(entry.themes[0]?.title, "暖纸山居");
 });
 
 const CSS_THEME_MANIFEST = {

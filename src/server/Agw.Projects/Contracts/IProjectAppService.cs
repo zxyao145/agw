@@ -22,6 +22,8 @@ public interface IProjectAppService
 
     Task<bool> DeleteAsync(Guid id);
 
+    Task<bool> UpdateIconAsync(Guid id, string? icon, CancellationToken cancellationToken);
+
     Task<Project?> GetAsync(Guid id);
 
     Task<Project?> GetForCurrentUserAsync(Guid id);

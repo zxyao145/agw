@@ -91,7 +91,6 @@ export type {
   PersistedExtensionTab,
   PersistedFileTab,
   PersistedFloatingChat,
-  PersistedJobsTab,
   PersistedTab,
   PersistedTabGroup,
   WorkspaceCommand,

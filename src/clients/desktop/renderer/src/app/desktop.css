@@ -151,6 +151,219 @@
   }
 }
 
+/* 默认主题使用一体式双栏，CSS 主题可用同一变量启用。
+   The default theme uses the unified sidebar. CSS themes can opt in with the same variable. */
+:root:not([data-extension-theme]) {
+  --agw-sidebar-layout: unified;
+}
+
+@container style(--agw-sidebar-layout: unified) {
+  .agw-ribbon {
+    @apply w-12 gap-1.5;
+  }
+
+  .agw-ribbon-item .agw-workspace-icon {
+    @apply size-4.5;
+  }
+
+  .agw-conversation-header,
+  .agw-file-explorer-header {
+    @apply min-h-11.5 border-b-0 bg-transparent pr-2 pl-4;
+  }
+
+  .agw-conversation-tools,
+  .agw-file-tools {
+    @apply gap-0 text-muted-foreground;
+  }
+
+  .agw-conversation-tools button,
+  .agw-file-tools button {
+    @apply size-7;
+  }
+
+  .agw-conversation-group {
+    @apply mx-2;
+  }
+
+  .agw-conversation-date {
+    @apply rounded-md px-2 font-medium;
+  }
+
+  .agw-conversation-items {
+    @apply mt-0;
+  }
+
+  .agw-conversation-row + .agw-conversation-row {
+    @apply mt-0.5;
+  }
+
+  .agw-conversation-row:not(.is-active, .is-selected),
+  .agw-file-row:not(.is-selected) {
+    --accent: color-mix(in srgb, var(--sidebar-foreground) 6%, var(--sidebar));
+  }
+
+  .agw-conversation-row.is-active,
+  .agw-file-row.is-selected {
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--color-black) 8%, transparent);
+  }
+
+  .agw-conversation-button {
+    @apply px-2 text-13;
+  }
+
+  .agw-conversation-status:empty {
+    @apply hidden;
+  }
+
+  .agw-conversation-button::after {
+    @apply flex-none text-11 text-muted-foreground tabular-nums;
+    content: attr(data-time);
+  }
+
+  .agw-file-explorer {
+    --agw-file-indent: 1.0625rem;
+    --agw-file-folder: #4398dc;
+    --agw-file-document: #286fbe;
+    --agw-file-data: #c76712;
+    --agw-file-code: #058379;
+    --agw-file-style: #8150c6;
+    --agw-file-media: #bf437e;
+    --agw-file-test: #318647;
+    --agw-file-book: #555ac6;
+  }
+
+  .dark .agw-file-explorer {
+    --agw-file-folder: #73baff;
+    --agw-file-document: #80baff;
+    --agw-file-data: #ffac60;
+    --agw-file-code: #5bd1bf;
+    --agw-file-style: #c7a0ff;
+    --agw-file-media: #ff91bd;
+    --agw-file-test: #74ce8a;
+    --agw-file-book: #a6a9ff;
+  }
+
+  .agw-file-explorer-header {
+    @apply gap-x-1;
+  }
+
+  .agw-file-tools {
+    @apply flex-wrap;
+  }
+
+  .agw-file-list {
+    @apply pt-0;
+  }
+
+  .agw-file-tree [role="treeitem"] {
+    @apply py-px;
+  }
+
+  .agw-file-row {
+    @apply relative gap-1.5;
+  }
+
+  /* 每行单独绘制缩进线，滚动时无需保留父目录的 DOM。
+     Draw guides per row so virtualized parents can leave the DOM. */
+  .agw-file-row::before {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset-block: -1px;
+    left: calc(var(--spacing-sm) + 0.375rem);
+    width: calc(var(--agw-file-depth) * var(--agw-file-indent));
+    background: repeating-linear-gradient(
+      to right,
+      var(--sidebar-border) 0 1px,
+      transparent 1px var(--agw-file-indent)
+    );
+  }
+
+  .agw-file-chevron,
+  .agw-file-group-trigger > svg {
+    @apply size-3 shrink-0;
+  }
+
+  .agw-file-name {
+    @apply text-13;
+  }
+
+  .agw-file-row.is-selected .agw-file-name {
+    @apply font-semibold;
+  }
+
+  .agw-file-group-title {
+    @apply text-xs font-medium text-muted-foreground;
+  }
+
+  .agw-file-size {
+    @apply shrink-0 text-11 tabular-nums;
+  }
+
+  .agw-file-row:not(:hover) .agw-file-size {
+    display: none;
+  }
+
+  .agw-file-tools .lucide-folder-plus,
+  .agw-file-tools .lucide-file-plus-2 {
+    color: var(--agw-file-folder);
+  }
+
+  .agw-file-folder-icon {
+    @apply size-4.5;
+    color: var(--agw-file-folder);
+    stroke-width: 2;
+  }
+
+  .agw-file-folder-icon.lucide-folder {
+    fill: currentColor;
+  }
+
+  .agw-file-icon {
+    @apply size-4.5;
+    color: var(--agw-file-document);
+  }
+
+  .agw-file-icon:is(
+    [data-file-kind="json"],
+    [data-file-kind="javascript"],
+    [data-file-kind="config"],
+    [data-file-kind="archive"]
+  ) {
+    color: var(--agw-file-data);
+  }
+
+  .agw-file-icon:is([data-file-kind="agent"], [data-file-kind="react"], [data-file-kind="code"]) {
+    color: var(--agw-file-code);
+  }
+
+  .agw-file-icon:is(
+    [data-file-kind="dotnet"],
+    [data-file-kind="style"],
+    [data-file-kind="workflow"],
+    [data-file-kind="yaml"]
+  ) {
+    color: var(--agw-file-style);
+  }
+
+  .agw-file-icon:is(
+    [data-file-kind="image"],
+    [data-file-kind="audio"],
+    [data-file-kind="video"],
+    [data-file-kind="git"]
+  ) {
+    color: var(--agw-file-media);
+  }
+
+  .agw-file-icon:is([data-file-kind="test"], [data-file-kind="table"]) {
+    color: var(--agw-file-test);
+  }
+
+  .agw-file-icon[data-file-kind="book"] {
+    color: var(--agw-file-book);
+  }
+}
+
 /* 全屏弹窗复用 macOS 标题栏高度，顶部留出与底边框相同的空间。
    Match the macOS title bar and balance the bottom border with equal space above. */
 :where(:root[data-agw-platform="darwin"] [data-slot="dialog-content"][data-size="fullscreen"])

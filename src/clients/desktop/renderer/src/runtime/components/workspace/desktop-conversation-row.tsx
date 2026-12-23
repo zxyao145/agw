@@ -3,10 +3,6 @@
 import { useState } from "react";
 import {
   Button,
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -16,6 +12,7 @@ import {
   TooltipTrigger,
   cn,
   formatLocalDateTimeExact,
+  formatLocalTimeExact,
   useTextSelectionGesture,
 } from "@agw/components";
 import {
@@ -62,14 +59,12 @@ export function DesktopConversationRow({
   selected,
   status,
   isDeleting,
-  deleteCount,
   actions,
   onSelectRange,
   onSelect,
   onRename,
   onDelete,
-  onContextOpen,
-  onContextClose,
+  onContextTarget,
 }: {
   item: DatedConversation;
   rowId: string;
@@ -77,216 +72,194 @@ export function DesktopConversationRow({
   selected: boolean;
   status?: ConversationActivityStatus | "idle";
   isDeleting: boolean;
-  deleteCount: number;
   actions?: readonly ExtensionMenuItem<ConversationItemActionArgs>[];
   onSelectRange: () => void;
   onSelect: (pinned: boolean) => void;
   onRename: () => void;
-  onDelete: (useSelection: boolean) => void;
-  onContextOpen: () => void;
-  onContextClose: () => void;
+  onDelete: () => void;
+  onContextTarget: () => void;
 }) {
   const { title, conversationId, extensionId, updateTime } = conversation;
   const displayTitle = title || "Untitled";
-  const creatorIcon = extensionId === HOST_EXTENSION_ID ? MessageCircleText : Puzzle;
+  const CreatorIcon = extensionId === HOST_EXTENSION_ID ? MessageCircleText : Puzzle;
   const creatorLabel =
     extensionId === HOST_EXTENSION_ID ? "Created by Agw" : `Created by extension "${extensionId}"`;
   const statusDisplay = status && status !== "idle" ? STATUS_DISPLAY[status] : null;
   const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const [actionsMounted, setActionsMounted] = useState(false);
+  const [hoveredIcon, setHoveredIcon] = useState<"creator" | "status" | null>(null);
+  const iconLabel =
+    hoveredIcon === "creator" && extensionId !== null
+      ? creatorLabel
+      : hoveredIcon === "status"
+        ? statusDisplay?.label
+        : null;
 
   return (
-    <ContextMenu onOpenChange={(open) => open && onContextOpen()}>
-      <ContextMenuTrigger asChild>
-        <div
-          className={cn(
-            "agw-conversation-row group",
-            active && "is-active",
-            selected && "is-selected",
-          )}
-        >
-          <Tooltip open={tooltipOpen || keyboardFocus} onOpenChange={setTooltipOpen}>
-            <TooltipTrigger asChild>
-              <Button
-                id={rowId}
-                data-conversation-row
-                type="button"
-                variant="ghost"
-                className="agw-conversation-button flex h-8 w-full cursor-pointer scroll-mt-7 select-none justify-start gap-1.5 px-3 text-left font-normal hover:bg-transparent focus-visible:ring-inset dark:hover:bg-transparent"
-                aria-label={displayTitle}
-                aria-current={active || undefined}
-                aria-description={selected ? "Selected" : undefined}
-                onFocus={(event) => setKeyboardFocus(event.currentTarget.matches(":focus-visible"))}
-                onBlur={() => setKeyboardFocus(false)}
-                {...pointerHandlers}
-                onPointerDown={(event) => {
-                  if (!event.shiftKey) pointerHandlers.onPointerDown(event);
-                }}
-                onMouseDown={(event) => {
-                  if (event.shiftKey && event.button === 0) {
-                    event.preventDefault();
-                    event.currentTarget.focus();
-                  }
-                }}
-                onClick={(event) => {
-                  if (preventSelectionClick(event)) return;
-                  if (event.shiftKey) onSelectRange();
-                  else onSelect(false);
-                }}
-                onDoubleClick={(event) => {
-                  if (!preventSelectionClick(event) && !event.shiftKey) onSelect(true);
-                }}
-                onKeyDown={(event) => {
-                  if (event.shiftKey && event.key === "Enter") {
-                    event.preventDefault();
-                    onSelectRange();
-                  } else if (
-                    event.key === "ContextMenu" ||
-                    (event.shiftKey && event.key === "F10")
-                  ) {
-                    event.preventDefault();
-                    const bounds = event.currentTarget.getBoundingClientRect();
-                    event.currentTarget.dispatchEvent(
-                      new MouseEvent("contextmenu", {
-                        bubbles: true,
-                        cancelable: true,
-                        clientX: bounds.left,
-                        clientY: bounds.bottom,
-                      }),
-                    );
-                  }
-                }}
-              >
-                <span className="agw-conversation-icon flex size-3 shrink-0 items-center justify-center">
-                  {extensionId !== null && (
-                    <RowIcon
-                      icon={creatorIcon}
-                      label={creatorLabel}
-                      className="size-3 text-muted-foreground"
-                    />
-                  )}
-                </span>
-                <span className="agw-conversation-title" data-selectable-text>
-                  {displayTitle}
-                </span>
-                {selected && <Check aria-hidden="true" className="size-3.5" />}
-                <span className="agw-conversation-status flex size-4 shrink-0 items-center justify-center">
-                  {statusDisplay && (
-                    <RowIcon
-                      icon={statusDisplay.icon}
-                      label={statusDisplay.label}
-                      className={cn("size-4", statusDisplay.className)}
-                    />
-                  )}
-                </span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent
-              side="right"
-              hideWhenDetached
-              className="max-w-xs wrap-anywhere"
-              onEscapeKeyDown={() => setKeyboardFocus(false)}
+    <div
+      className={cn("agw-conversation-row group", active && "is-active", selected && "is-selected")}
+      onPointerEnter={() => setActionsMounted(true)}
+      onFocusCapture={() => setActionsMounted(true)}
+      onContextMenu={onContextTarget}
+      onPointerDown={(event) => {
+        if (event.pointerType !== "mouse") onContextTarget();
+      }}
+    >
+      <Tooltip open={tooltipOpen || keyboardFocus} onOpenChange={setTooltipOpen}>
+        <TooltipTrigger asChild>
+          <Button
+            id={rowId}
+            data-conversation-row
+            data-time={formatLocalTimeExact(time).slice(0, 5)}
+            type="button"
+            variant="ghost"
+            className="agw-conversation-button flex h-8 w-full cursor-pointer scroll-mt-7 select-none justify-start gap-1.5 px-3 text-left font-normal hover:bg-transparent focus-visible:ring-inset dark:hover:bg-transparent"
+            aria-label={displayTitle}
+            aria-current={active || undefined}
+            aria-description={selected ? "Selected" : undefined}
+            onFocus={(event) => setKeyboardFocus(event.currentTarget.matches(":focus-visible"))}
+            onBlur={() => setKeyboardFocus(false)}
+            {...pointerHandlers}
+            onPointerDown={(event) => {
+              if (!event.shiftKey) pointerHandlers.onPointerDown(event);
+            }}
+            onMouseDown={(event) => {
+              if (event.shiftKey && event.button === 0) {
+                event.preventDefault();
+                event.currentTarget.focus();
+              }
+            }}
+            onClick={(event) => {
+              if (preventSelectionClick(event)) return;
+              if (event.shiftKey) onSelectRange();
+              else onSelect(false);
+            }}
+            onDoubleClick={(event) => {
+              if (!preventSelectionClick(event) && !event.shiftKey) onSelect(true);
+            }}
+            onKeyDown={(event) => {
+              if (event.shiftKey && event.key === "Enter") {
+                event.preventDefault();
+                onSelectRange();
+              } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                event.preventDefault();
+                const bounds = event.currentTarget.getBoundingClientRect();
+                event.currentTarget.dispatchEvent(
+                  new MouseEvent("contextmenu", {
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: bounds.left,
+                    clientY: bounds.bottom,
+                  }),
+                );
+              }
+            }}
+          >
+            <span
+              className="agw-conversation-icon flex size-3 shrink-0 items-center justify-center"
+              role={extensionId !== null ? "img" : undefined}
+              aria-label={extensionId !== null ? creatorLabel : undefined}
+              onPointerEnter={() => setHoveredIcon("creator")}
+              onPointerLeave={() => setHoveredIcon(null)}
             >
-              <div>{displayTitle}</div>
+              {extensionId !== null && (
+                <CreatorIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+              )}
+            </span>
+            <span className="agw-conversation-title" data-selectable-text>
+              {displayTitle}
+            </span>
+            {selected && <Check aria-hidden="true" className="size-3.5" />}
+            <span
+              className="agw-conversation-status flex size-4 shrink-0 items-center justify-center"
+              role={statusDisplay ? "img" : undefined}
+              aria-label={statusDisplay?.label}
+              onPointerEnter={() => setHoveredIcon("status")}
+              onPointerLeave={() => setHoveredIcon(null)}
+            >
+              {statusDisplay && (
+                <statusDisplay.icon
+                  aria-hidden="true"
+                  className={cn("size-4", statusDisplay.className)}
+                />
+              )}
+            </span>
+          </Button>
+        </TooltipTrigger>
+        {actionsMounted && (
+          <TooltipContent
+            side="right"
+            hideWhenDetached
+            className="max-w-xs wrap-anywhere"
+            onEscapeKeyDown={() => setKeyboardFocus(false)}
+          >
+            <div>{iconLabel ?? displayTitle}</div>
+            {!iconLabel && (tooltipOpen || keyboardFocus) && (
               <div className="tabular-nums">
                 {updateTime == null ? "Created" : "Updated"}{" "}
                 {formatLocalDateTimeExact(time).slice(0, -3)}
               </div>
-            </TooltipContent>
-          </Tooltip>
-          <div className="agw-conversation-actions absolute inset-y-0 right-0 hidden items-center group-hover:flex group-focus-within:flex has-[[data-state=open]]:flex">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none h-full w-6 bg-linear-to-r from-transparent to-accent"
-            />
-            <div className="flex items-center rounded-md bg-accent">
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7 cursor-pointer text-muted-foreground"
-                aria-label="Rename conversation"
-                onClick={onRename}
-              >
-                <Pencil />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7 cursor-pointer text-muted-foreground hover:text-destructive"
-                aria-label="Delete conversation"
-                disabled={isDeleting}
-                onClick={() => onDelete(false)}
-              >
-                <Trash2 />
-              </Button>
-              {actions && actions.length > 0 && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="size-7 cursor-pointer text-muted-foreground"
-                      aria-label="More conversation actions"
+            )}
+          </TooltipContent>
+        )}
+      </Tooltip>
+      {actionsMounted && (
+        <div className="agw-conversation-actions absolute inset-y-0 right-0 hidden items-center group-hover:flex group-focus-within:flex has-[[data-state=open]]:flex">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none h-full w-6 bg-linear-to-r from-transparent to-accent"
+          />
+          <div className="flex items-center rounded-md bg-accent">
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 cursor-pointer text-muted-foreground"
+              aria-label="Rename conversation"
+              onClick={onRename}
+            >
+              <Pencil />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 cursor-pointer text-muted-foreground hover:text-destructive"
+              aria-label="Delete conversation"
+              disabled={isDeleting}
+              onClick={onDelete}
+            >
+              <Trash2 />
+            </Button>
+            {actions && actions.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 cursor-pointer text-muted-foreground"
+                    aria-label="More conversation actions"
+                  >
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {actions.map((action) => (
+                    <DropdownMenuItem
+                      key={action.id}
+                      className="cursor-pointer"
+                      onSelect={() => action.onSelect({ conversationId, title })}
                     >
-                      <MoreHorizontal />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    {actions.map((action) => (
-                      <DropdownMenuItem
-                        key={action.id}
-                        className="cursor-pointer"
-                        onSelect={() => action.onSelect({ conversationId, title })}
-                      >
-                        {action.icon}
-                        {action.title}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
+                      {action.icon}
+                      {action.title}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
         </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          onContextClose();
-        }}
-      >
-        <ContextMenuItem
-          variant="destructive"
-          className="cursor-pointer"
-          disabled={isDeleting}
-          onSelect={() => onDelete(selected)}
-        >
-          <Trash2 />
-          {deleteConversationLabel(deleteCount)}
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
-  );
-}
-
-function RowIcon({
-  icon: Icon,
-  label,
-  className,
-}: {
-  icon: typeof Check;
-  label: string;
-  className: string;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span role="img" aria-label={label}>
-          <Icon aria-hidden="true" className={className} />
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+      )}
+    </div>
   );
 }

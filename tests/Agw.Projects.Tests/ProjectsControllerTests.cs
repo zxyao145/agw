@@ -14,6 +14,7 @@ public class ProjectsControllerTests
     public async Task ListAndGetAsync_ReturnProjectResponses()
     {
         var project = CreateProject();
+        project.Icon = "folder-git-2";
         var service = new CapturingProjectAppService(project);
         var controller = new ProjectsController(service);
 
@@ -26,6 +27,8 @@ public class ProjectsControllerTests
         var fetched = Assert.IsType<ProjectResponse>(ReadApiResultData(getResult));
         Assert.Equal(project.Id, listed.Id);
         Assert.Equal(project.Id, fetched.Id);
+        Assert.Equal(project.Icon, listed.Icon);
+        Assert.Equal(project.Icon, fetched.Icon);
     }
 
     [Fact]
@@ -231,6 +234,9 @@ public class ProjectsControllerTests
             updateAction(_project);
             return Task.FromResult<Project?>(_project);
         }
+
+        public Task<bool> UpdateIconAsync(Guid id, string? icon, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<Project?> UpdateAsync(
             Guid id,

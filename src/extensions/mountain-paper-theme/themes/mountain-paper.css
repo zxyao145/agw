@@ -1,0 +1,178 @@
+:root {
+  --agw-sidebar-layout: unified;
+  --radius: 0.625rem;
+  --background: #fffdf8;
+  --foreground: #332f29;
+  --popover: #fffefa;
+  --primary: #bc512b;
+  --primary-foreground: #ffffff;
+  --muted: #f3eee6;
+  --muted-foreground: #70675e;
+  --accent: #ebe4d9;
+  --border: #e2dcd2;
+  --input: #d8cfc2;
+  --ring: #917d68;
+  --sidebar-accent: #fffdf9;
+  --agw-prose-link: #775335;
+  --agw-user-message: #f1e9dd;
+  --agw-code-block: #f6f2eb;
+  --paper-ink: #695d48;
+
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --sidebar: var(--muted);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--foreground);
+  --sidebar-primary-foreground: var(--background);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --agw-sidebar-muted-foreground: var(--muted-foreground);
+  --agw-user-message-foreground: var(--foreground);
+  --agw-code-block-foreground: var(--foreground);
+  --agw-code-block-muted: var(--muted-foreground);
+  --agw-code-block-border: var(--border);
+  --agw-code-block-button: var(--muted-foreground);
+  --agw-code-block-button-hover: var(--foreground);
+  --agw-prose-code-background: var(--muted);
+  --agw-status-running: var(--paper-ink);
+  --agw-agentflow-edge: var(--muted-foreground);
+}
+
+:root.dark {
+  --background: #25221f;
+  --foreground: #f5efe6;
+  --popover: #302d29;
+  --primary: #f89d76;
+  --primary-foreground: #311e17;
+  --muted: #1c1a18;
+  --muted-foreground: #beb6ac;
+  --accent: #3b3631;
+  --border: #433e38;
+  --input: #585048;
+  --ring: #bfa88f;
+  --sidebar-accent: #393531;
+  --agw-prose-link: #e7caaa;
+  --agw-user-message: #3c352d;
+  --agw-code-block: #1e1b19;
+  --paper-ink: #d5c3a8;
+}
+
+.agw-titlebar {
+  background: var(--muted);
+}
+
+.agw-workspace-layout:has(.agw-left-sidebar) .agw-ribbon {
+  border-right-width: 0;
+}
+
+.agw-ribbon-item.is-active {
+  background: var(--sidebar-primary);
+  color: var(--sidebar-primary-foreground);
+}
+
+.agw-chat-input {
+  background: var(--popover);
+  border-color: var(--input);
+  border-radius: var(--radius-2xl);
+}
+
+/* 空对话的山景随输入框宽度缩放。The mountain scene scales with the empty composer's width. */
+.agw-chat-column[data-empty] {
+  --ridge: color-mix(in srgb, var(--paper-ink) 20%, transparent);
+  background: radial-gradient(circle at 61% 45%, var(--ridge) 0 8%, transparent 8.3%) center top /
+    min(94%, 26rem) min(12vw, 7rem) no-repeat;
+}
+
+.agw-chat-column[data-empty]::before,
+.agw-chat-column[data-empty]::after {
+  content: "";
+  order: -1;
+  pointer-events: none;
+  flex: none;
+  align-self: center;
+  width: min(94%, 26rem);
+  height: min(12vw, 7rem);
+  background: var(--ridge);
+  clip-path: polygon(
+    0 94%,
+    12% 80%,
+    19% 82%,
+    28% 65%,
+    33% 69%,
+    42% 39%,
+    46% 46%,
+    48% 44%,
+    56% 66%,
+    61% 61%,
+    65% 64%,
+    76% 33%,
+    79% 37%,
+    81% 32%,
+    93% 77%,
+    100% 94%
+  );
+}
+
+.agw-chat-column[data-empty]::after {
+  margin-top: max(-12vw, -7rem);
+  background: color-mix(in srgb, var(--paper-ink) 58%, transparent);
+  clip-path: polygon(
+    2% 96%,
+    12% 88%,
+    18% 89%,
+    21% 80%,
+    19% 81%,
+    22% 62%,
+    25% 81%,
+    23% 80%,
+    25% 87%,
+    27% 73%,
+    29% 84%,
+    35% 80%,
+    48% 93%,
+    55% 95%,
+    39% 97%,
+    55% 100%,
+    72% 100%,
+    60% 94%,
+    68% 87%,
+    72% 86%,
+    72% 75%,
+    70% 75%,
+    75% 61%,
+    80% 75%,
+    78% 75%,
+    78% 84%,
+    81% 78%,
+    79% 79%,
+    82% 60%,
+    85% 79%,
+    83% 78%,
+    85% 85%,
+    88% 73%,
+    86% 74%,
+    89% 51%,
+    92% 74%,
+    90% 73%,
+    93% 88%,
+    99% 97%,
+    99% 100%,
+    2% 100%
+  );
+}
+
+@media (max-height: 480px) {
+  .agw-chat-column[data-empty] {
+    background: none;
+  }
+
+  .agw-chat-column[data-empty]::before,
+  .agw-chat-column[data-empty]::after {
+    content: none;
+  }
+}

@@ -30,6 +30,7 @@ test("DesktopConnectionGate_InitiallyLoading_ShowsConnectionStatus", () => {
   const markup = render("/desktop/chat/");
   assert.ok(markup.includes('role="status"'));
   assert.ok(markup.includes("Connecting to Agw Server…"));
+  assert.match(markup, /href="\/settings\/?"/);
   assert.ok(!markup.includes("Agw Desktop needs attention"));
   assert.ok(!markup.includes("Workspace"));
 });

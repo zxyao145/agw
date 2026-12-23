@@ -325,14 +325,14 @@ test("a workspace dialog returns its result to the source view and cancels when 
     () => host.getSnapshot().workspaceDialog?.frameId,
     "the second dialog",
   );
-  host.tabs.openJobs();
+  await host.layout.openMainView("agw.jobs");
   assert.equal(await cancellation, null);
   assert.equal(host.getSnapshot().workspaceDialog, null);
   assert.ok(main.destroyed.includes(canceledId));
 });
 
 test("the workspace context reports the active view and null for an empty group", async () => {
-  host.tabs.openJobs();
+  host.layout.openMainView("agw.jobs");
   assert.equal(host.context.snapshot().workspace.activeMainViewId, "agw.jobs");
   host.layout.openMainView("agw.events");
   assert.equal(host.context.snapshot().workspace.activeMainViewId, "agw.events");
@@ -355,6 +355,40 @@ test("composer insertion follows the latest visible registration", async () => {
   first();
   assert.deepEqual(messages, ["last two", "first one"]);
   await assert.rejects(composer.insertText("missing"), absent);
+});
+
+test("explorer moves check unsaved files and retarget only tabs inside the moved folder", () => {
+  const nested = fileTab("docs/sub/file.md");
+  const other = fileTab("docs-old/sub/file.md");
+  host.tabs.activate(nested);
+  host.setSourceUnsaved(nested, "file.md");
+  assert.throws(() => host.checkExplorerMove(null, "docs", "notes"), /Save changes/);
+  host.setSourceUnsaved(nested, null);
+  assert.throws(() => host.checkExplorerMove(null, "docs", "docs-old"), /Close the existing tab/);
+  host.checkExplorerMove(null, "docs", "notes");
+  host.tabs.moveFiles(null, "docs", "notes");
+  const group = host.tabs.getSnapshot().group!;
+  assert.equal(group.activeTabId, nested);
+  const moved = group.tabs.find((tab) => tab.id === nested);
+  const untouched = group.tabs.find((tab) => tab.id === other);
+  assert.ok(moved?.kind === "file" && moved.path === "notes/sub/file.md");
+  assert.ok(untouched?.kind === "file" && untouched.path === "docs-old/sub/file.md");
+});
+
+test("openExplorerSource reuses the matching diff tab and pins the source in its directory", () => {
+  const directoryId = "0192f0c5-3c2a-7cc1-9d4e-6f1a2b3c4d61";
+  host.tabs.openFile({ directoryId, path: "notes.md", diffScope: "staged" }, { preview: true });
+  const id = host.tabs.getSnapshot().group!.activeTabId;
+  host.tabs.activate(viewerTab);
+  host.openExplorerSource(directoryId, "notes.md");
+  const group = host.tabs.getSnapshot().group!;
+  assert.equal(group.activeTabId, id);
+  assert.notEqual(id, viewerTab);
+  const tab = group.tabs.find((item) => item.id === id);
+  assert.ok(tab?.kind === "file");
+  assert.equal(tab.preview, false);
+  assert.equal(tab.diffScope, null);
+  assert.equal(tab.diffFileView, true);
 });
 
 test("openFile waits for its Project group and opens the tab with dirty files retained", async () => {
@@ -450,12 +484,12 @@ test("Source registers the window Chat button with the current file context", ()
   assert.equal(host.getSnapshot().floatingChatButton, null);
 });
 
-test("Events and Notifications keep the Source chat after its component unmounts", async () => {
+test("full workspace views keep the Source chat after its component unmounts", async () => {
   host.tabs.activate(viewerTab);
   const context = { projectRelativePath: "notes.md" };
   host.setSourceFloatingChatContext(context);
   host.openFloatingChatButton("source");
-  await host.layout.openMainView("agw.events");
+  await host.layout.openMainView("agw.jobs");
   host.closeSourceFloatingChat();
   assert.equal(host.getSnapshot().floatingChat?.open, true);
   assert.deepEqual(host.getSnapshot().floatingChat?.context, context);
@@ -470,7 +504,7 @@ test("Events and Notifications keep the Source chat after its component unmounts
   assert.equal(host.getSnapshot().floatingChat?.open, true);
   await host.layout.openMainView("agw.events");
   host.closeSourceFloatingChat();
-  host.tabs.openJobs();
+  fileTab("outline.md");
   host.openFloatingChatButton(button.owner);
   assert.equal(host.getSnapshot().floatingChatButton, null);
   assert.notEqual(host.getSnapshot().floatingChat?.open, true);
@@ -920,6 +954,64 @@ test("closing a frame closes its image preview and rejects the pending call", as
   await until(() => !existsSync(path), "the closed frame's preview file to be removed");
 });
 
+test("Tab Toolbar selections reach only the active page and current, enabled items", async () => {
+  const item = {
+    id: "refresh",
+    placement: "toolbar",
+    icon: "RefreshCw",
+    tooltip: "Refresh",
+  } as const;
+  host.tabs.activate(viewerTab);
+  const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
+  const fileApi = (await viewer.page.api).workspace;
+  const choices: string[] = [];
+  const subscription = fileApi.onDidSelectTabToolbarItem(({ id }) => choices.push(`file:${id}`));
+  await fileApi.setTabToolbarItems([item]);
+  const [original] = host.getSnapshot().tabToolbarItems[VIEWER];
+  await assert.rejects(fileApi.setTabToolbarItems([{ ...item, icon: "constructor" }]), {
+    code: "ERR_INVALID_ARGUMENT",
+  });
+  assert.equal(host.getSnapshot().tabToolbarItems[VIEWER][0], original);
+  host.selectTabToolbarItem(VIEWER, original);
+  await until(() => choices.length === 1, "the file action");
+
+  host.layout.openMainView("sample:main");
+  const key = tabInstanceKey(host.tabs.getSnapshot().group!.activeTabId!);
+  acquire(key, "sample:main");
+  const page = await until(() => pageOf(key), "the main view");
+  await until(() => hooks(page).includes("view.onShow"), "the loaded main view");
+  const api = (await page.api).workspace;
+  api.onDidSelectTabToolbarItem(({ id }) => choices.push(`main:${id}`));
+  await api.setTabToolbarItems([item]);
+  const [old] = host.getSnapshot().tabToolbarItems[key];
+  await api.setTabToolbarItems([
+    { ...item, placement: "view", selected: true },
+    { ...item, id: "busy", loading: true },
+    { ...item, id: "disabled", placement: "menu", disabled: true },
+  ]);
+  const [current, busy, disabled] = host.getSnapshot().tabToolbarItems[key];
+  host.selectTabToolbarItem(VIEWER, original);
+  host.selectTabToolbarItem(key, original);
+  host.selectTabToolbarItem(key, old);
+  host.selectTabToolbarItem(key, busy);
+  host.selectTabToolbarItem(key, disabled);
+  host.selectTabToolbarItem(key, current);
+  await until(() => choices.includes("main:refresh"), "the main action");
+  await api.setTabToolbarItems([]);
+  assert.deepEqual(host.getSnapshot().tabToolbarItems, { [VIEWER]: [item] });
+  host.tabs.activate(viewerTab);
+  viewer.release();
+  host.selectTabToolbarItem(VIEWER, original);
+  await fileApi.setTabToolbarItems([item]);
+  assert.deepEqual(choices, ["file:refresh", "main:refresh"]);
+  acquire(VIEWER);
+  subscription.dispose();
+  host.selectTabToolbarItem(VIEWER, host.getSnapshot().tabToolbarItems[VIEWER][0]);
+  await fileApi.setTabToolbarItems([]);
+  assert.deepEqual(choices, ["file:refresh", "main:refresh"]);
+  assert.deepEqual(host.getSnapshot().tabToolbarItems, {});
+});
+
 const HEADER_ITEMS = [
   {
     id: "encoding",
@@ -957,13 +1049,23 @@ test("a file viewer's header items show under its view id, stay across files and
 
   // Reload view 关闭 frame，条目随之清除。Reload view closes the frame and its items go with it.
   await api.workspace.setFileHeaderItems(HEADER_ITEMS);
+  await api.workspace.setTabToolbarItems([
+    { id: "export", placement: "menu", icon: "Download", tooltip: "Export" },
+  ]);
+  assert.ok(host.getSnapshot().tabToolbarItems[VIEWER]);
   await host.reloadView(VIEWER);
   assert.deepEqual(host.getSnapshot().fileHeaderItems, {});
+  assert.deepEqual(host.getSnapshot().tabToolbarItems, {});
 });
 
 test("a replaced page's header items are cleared while the frame stays", async () => {
   const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
-  await (await viewer.page.api).workspace.setFileHeaderItems(HEADER_ITEMS);
+  const api = await viewer.page.api;
+  await api.workspace.setFileHeaderItems(HEADER_ITEMS);
+  await api.workspace.setTabToolbarItems([
+    { id: "export", placement: "menu", icon: "Download", tooltip: "Export" },
+  ]);
+  assert.ok(host.getSnapshot().tabToolbarItems[VIEWER]);
   const frameId = host.frameIdOf(VIEWER)!;
 
   main.emit({
@@ -977,6 +1079,7 @@ test("a replaced page's header items are cleared while the frame stays", async (
     () => host.getSnapshot().fileHeaderItems[VIEWER] === undefined,
     "the header items to clear",
   );
+  assert.deepEqual(host.getSnapshot().tabToolbarItems, {});
   assert.equal(host.frameIdOf(VIEWER), frameId);
 });
 
