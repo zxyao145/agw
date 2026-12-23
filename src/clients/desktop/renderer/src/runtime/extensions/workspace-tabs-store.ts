@@ -190,10 +190,6 @@ export class WorkspaceTabsStore {
     );
   }
 
-  public openJobs(): void {
-    this.open({ id: newTabId(), kind: "jobs", preview: false });
-  }
-
   public reuseFilePreview(previous: FileTab, file: FileLocation): boolean {
     const group = this.snapshot.group;
     if (

@@ -103,7 +103,7 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
     return {
       id: view.id,
       title: view.title,
-      icon: <WorkspaceIconView icon={view.icon} className="size-3.5" />,
+      icon: <WorkspaceIconView icon={view.icon} />,
       unsaved: snapshot.unsavedInstanceKeys.includes(instanceKey),
       saveStatus: snapshot.saveStatuses[instanceKey] ?? null,
       topItems: items.filter((item) => item.placement === "top"),

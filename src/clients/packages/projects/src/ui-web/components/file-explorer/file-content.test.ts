@@ -8,6 +8,8 @@ import type { FileViewerOption } from "./file-content.tsx";
 // jsdom covers extension viewers, binary diffs, and read errors. Chromium covers the cases that use Monaco.
 const { React, act, fireEvent, render, screen, within } = await setupDomEnvironment();
 const { default: FileContent } = await import("./file-content.tsx");
+const { FileToolbarContext } = await import("./file-header.tsx");
+const { TooltipProvider } = await import("@agw/components");
 
 const VIEWERS: FileViewerOption[] = [
   {
@@ -92,6 +94,49 @@ test("FileContent_WithViewers_SelectsFirstViewerAndListsSource", async () => {
   assert.equal(screen.getByLabelText("Unsaved changes").textContent, "●");
   assert.equal(screen.getByTestId("viewer").textContent, "viewer markdown-preview:preview");
   assert.equal(screen.queryByText("# Title"), null);
+});
+
+test("FileContent_TabToolbar_OnlyShowsActiveActionsAndKeepsDiskReload", async () => {
+  const target = document.createElement("div");
+  document.body.append(target);
+  const { createPortal } = await import("react-dom");
+  const reloaded: string[] = [];
+  const toolbar = (actions: React.ReactNode) => createPortal(actions, target);
+  const pane = (active: boolean) =>
+    React.createElement(
+      TooltipProvider,
+      null,
+      React.createElement(
+        FileToolbarContext.Provider,
+        { value: toolbar },
+        element({
+          editableSource: { active, document: null, show() {} },
+          fileViewers: VIEWERS.map((view) => ({ ...view, icon: React.createElement("svg") })),
+          onReloadFileViewerDocument: (id) => reloaded.push(id),
+          onReloadFileViewer() {},
+        }),
+      ),
+    );
+  try {
+    const { container, rerender } = render(pane(true));
+    assert.equal(container.querySelector(".agw-file-header"), null);
+    assert.equal(container.querySelector(".agw-file-actions"), null);
+    assert.equal(target.querySelector(".agw-file-save-status"), null);
+    assert.ok(within(target).getByRole("button", { name: "More" }));
+    const preview = within(target).getByRole("tab", { name: "Preview" });
+    assert.equal(preview.textContent, "");
+    assert.ok(preview.querySelector("svg"));
+    await selectTab("other:outline");
+    fireEvent.click(within(target).getByRole("button", { name: "Reload" }));
+    assert.deepEqual(reloaded, ["other:outline"]);
+    rerender(pane(false));
+    assert.equal(target.childElementCount, 0);
+    rerender(pane(true));
+    const selected = within(target).getByRole("tab", { selected: true });
+    assert.equal(selected.getAttribute("data-file-viewer-tab"), "other:outline");
+  } finally {
+    target.remove();
+  }
 });
 
 test("FileContent_FileViewInDiffMode_ShowsViewerTabsAndActions", async () => {

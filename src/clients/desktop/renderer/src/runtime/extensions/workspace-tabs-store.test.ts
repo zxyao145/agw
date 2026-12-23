@@ -6,7 +6,7 @@ import { createScratchDirectory } from "@desktop/main/scratch-directory.test-hel
 import { WorkspaceTabsFile } from "@desktop/main/settings/workspace-tabs-file";
 
 import { activeTabOf, workspaceChatState, WorkspaceTabsStore } from "./workspace-tabs-store";
-import { BUILT_IN_VIEWS } from "./workspace-ids";
+import { FULL_WORKSPACE_VIEWS } from "./workspace-ids";
 
 const A = { serverId: "local", projectId: "project-a" };
 const B = { serverId: "local", projectId: "project-b" };
@@ -121,9 +121,9 @@ test("opening a preview replaces the old preview in place and releases it", asyn
   const { store, active, released, order } = await setup(t);
   store.openFile(file("a.md"), preview);
   const oldId = active()!.id;
-  store.openJobs();
+  store.openFile(file("pinned.md"), pinned);
   store.openFile(file("b.md"), preview);
-  assert.deepEqual(order(), ["draft", "b.md", "jobs"]);
+  assert.deepEqual(order(), ["draft", "b.md", "pinned.md"]);
   assert.notEqual(active()?.id, oldId);
   assert.equal(active()?.preview, true);
   assert.deepEqual(released, [{ ids: [oldId], keepUnsaved: false }]);
@@ -195,7 +195,7 @@ test("opening a conversation with a pending draft activates that draft", async (
   const draft = active();
   assert.ok(draft?.kind === "chat");
   store.setDraftSubmitted(draft.id, true);
-  store.openJobs();
+  store.openFile(file("a.md"), pinned);
   store.openConversation(draft.draftId, pinned);
   assert.equal(active()?.id, draft.id);
   store.acceptConversation(draft.id, draft.draftId);
@@ -266,7 +266,7 @@ test("only an on-screen conversation tab suppresses floating chat", async (t) =>
     floatingAllowed: false,
     session: { id: tabId, conversationId: null },
   });
-  for (const viewId of [BUILT_IN_VIEWS.events, BUILT_IN_VIEWS.notifications]) {
+  for (const viewId of FULL_WORKSPACE_VIEWS) {
     assert.deepEqual(workspaceChatState(group(), viewId, true), {
       floatingAllowed: true,
       session: { id: floatingId, conversationId: floatingId },
@@ -391,7 +391,7 @@ test("switching scopes releases resources and restores the Project's own tabs", 
   const ids = group().tabs.map((tab) => tab.id);
   const switching = store.setScope(B);
   assert.equal(store.getSnapshot().group, null);
-  assert.throws(() => store.openJobs(), /The tab group is not loaded\./u);
+  assert.throws(() => store.openNewConversation(), /The tab group is not loaded\./u);
   await store.whenLoaded();
   await switching;
   assert.deepEqual(released.at(-1), { ids, keepUnsaved: true });
@@ -415,6 +415,6 @@ test("a failed read stays in the snapshot and preserves the file", async (t) => 
   assert.equal(store.getSnapshot().group, null);
   assert.ok(store.getSnapshot().error instanceof Error);
   await assert.rejects(store.whenLoaded());
-  assert.throws(() => store.openJobs(), /The tab group is not loaded\./u);
+  assert.throws(() => store.openNewConversation(), /The tab group is not loaded\./u);
   assert.equal(await readFile(path, "utf8"), "{");
 });

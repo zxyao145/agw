@@ -76,7 +76,7 @@ Conversation Settings 显示当前会话的 ID、消息数、创建时间和更�
 
 连接中断时，界面显示 “Reconnecting to Server…” 并自动重试，也可以点击 **Retry now** 立即重试。重新连接后客户端恢复执行状态；检查任务是否仍在运行、等待输入或已经结束。
 
-Desktop 的每个 Server、Project、Conversation 组合有独立执行连接。切换 Project 页签会改变当前显示的会话，不会自动停止后台任务；项目标签页上的状态点显示后台任务状态，关闭仍有任务运行的标签页前会先确认。每个 Project 内，对话、文件、Jobs 与扩展视图都在主工作区标签页中打开（单击打开预览标签页，双击、拖动或编辑后保持打开），同时支持扩展按上下文打开的悬浮对话面板（**Floating Chat**）。
+Desktop 的每个 Server、Project、Conversation 组合有独立执行连接。切换 Project 页签会改变当前显示的会话，不会自动停止后台任务；项目标签页上的状态点显示后台任务状态，关闭仍有任务运行的标签页前会先确认。每个 Project 内，对话、文件与扩展视图都在主工作区标签页中打开（单击打开预览标签页，双击、拖动或编辑后保持打开），同时支持扩展按上下文打开的悬浮对话面板（**Floating Chat**）。Jobs、Events 和 Notifications 占用整个工作区，暂时隐藏侧栏和标签栏。
 
 ## 历史
 

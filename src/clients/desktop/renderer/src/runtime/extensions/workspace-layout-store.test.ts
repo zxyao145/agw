@@ -93,16 +93,20 @@ test("leaving full views restores the original sidebar visibility", async (t) =>
   assert.equal(layout.getSnapshot().sidebarVisible, false);
 });
 
-test("openMainView opens Jobs and extension views as tabs and leaves a full view", async (t) => {
+test("Jobs keeps the tab group until an extension opens its tab", async (t) => {
   const { layout, tabs } = await createStore(t);
+  const original = tabs.getSnapshot().group;
   layout.openMainView(BUILT_IN_VIEWS.events);
   layout.openMainView(BUILT_IN_VIEWS.jobs);
-  assert.equal(layout.getSnapshot().sidebarVisible, true);
+  assert.equal(layout.getSnapshot().fullWorkspaceViewId, BUILT_IN_VIEWS.jobs);
+  assert.equal(layout.getSnapshot().sidebarVisible, false);
+  assert.equal(tabs.getSnapshot().group, original);
   layout.openMainView("sample:app", { a: 1 }, { key: "k", title: "K", preview: true });
   assert.equal(layout.getSnapshot().fullWorkspaceViewId, null);
+  assert.equal(layout.getSnapshot().sidebarVisible, true);
   assert.deepEqual(
     tabs.getSnapshot().group!.tabs.map((tab) => tab.kind),
-    ["chat", "jobs", "extension"],
+    ["chat", "extension"],
   );
   assert.equal("sample:app" in layout.getSnapshot().openRequests, false);
   const tab = activeTabOf(tabs.getSnapshot().group);
@@ -149,7 +153,7 @@ test("an open requested during a group read belongs to that Project", async (t) 
   const a = { serverId: "local", projectId: "a" };
   const b = { serverId: "local", projectId: "b" };
   const loading = tabs.setScope(a);
-  const opening = layout.openMainView(BUILT_IN_VIEWS.jobs);
+  const opening = layout.openMainView("sample:app");
   const rejected = assert.rejects(Promise.resolve(opening), { code: "ERR_CONNECTION_CHANGED" });
   await Promise.all([loading, tabs.setScope(b), rejected]);
   assert.deepEqual(

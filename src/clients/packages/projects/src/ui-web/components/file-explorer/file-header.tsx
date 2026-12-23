@@ -1,16 +1,34 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { createContext, useContext, type ReactNode } from "react";
 import { File } from "lucide-react";
+
+/** Desktop 把当前文件的操作放在标签栏。Desktop places the active file's actions in the tab bar. */
+export const FileToolbarContext = createContext<((actions: ReactNode) => ReactNode) | null>(null);
 
 const FileHeader = ({
   file,
   status,
   actions,
+  active,
 }: {
   file: string;
   /** 显示在文件名后，例如保存状态。Shown after the file name, such as the save status. */
   status?: ReactNode;
   actions?: ReactNode;
+  active?: boolean;
 }) => {
+  const renderToolbar = useContext(FileToolbarContext);
+  if (renderToolbar) {
+    return active === false || (!status && !actions)
+      ? null
+      : renderToolbar(
+          <div className="agw-file-actions agw-toolbar">
+            {status}
+            {actions}
+          </div>,
+        );
+  }
   return (
     <div className="agw-file-header @container/file-header">
       <div className="min-w-0 flex-1">

@@ -8,6 +8,15 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
 } from "@agw/components";
 import type { ConversationStatus, ExecutionStatus } from "@agw/chat-runtime";
 import {
@@ -16,6 +25,7 @@ import {
   type ProjectDirectoryOption,
 } from "@agw/projects";
 import {
+  Check,
   Copy,
   CopyX,
   Link2,
@@ -150,8 +160,6 @@ function describeTab(
       return describeChat(tab, context);
     case "file":
       return describeFile(tab, context, filesByName);
-    case "jobs":
-      return { title: "Jobs", tooltip: "Jobs", icon: { kind: "lucide", name: "Clock3" } };
     case "extension": {
       const registration = context.view(tab.viewId);
       const title = tab.title ?? registration?.title ?? tab.viewId;
@@ -192,19 +200,19 @@ type WorkspaceTabBarProps = {
 
 function useTabFocus({ tabs, activeTabId, onActivate, onClose }: WorkspaceTabBarProps) {
   const buttons = React.useRef(new Map<string, HTMLButtonElement>());
-  React.useEffect(() => {
+  const focusAfterActivation = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
     const button = activeTabId && buttons.current.get(activeTabId);
     if (!button) return;
-    // 布局完成后只滚动被遮挡的标签。Reveal clipped tabs after layout without forcing a synchronous reflow.
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        observer.disconnect();
-        if (entry.intersectionRatio < 1)
-          button.scrollIntoView({ block: "nearest", inline: "nearest" });
-      },
-      { threshold: 1 },
-    );
-    observer.observe(button);
+    if (focusAfterActivation.current === activeTabId) button.focus();
+    focusAfterActivation.current = null;
+    // 文件操作改变可用宽度时，保持整个标签可见。Keep the whole tab visible when file actions resize the strip.
+    const tab = button.parentElement!;
+    const observer = new ResizeObserver(() => {
+      tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    observer.observe(tab.parentElement!);
+    observer.observe(tab);
     return () => observer.disconnect();
   }, [activeTabId]);
 
@@ -236,7 +244,15 @@ function useTabFocus({ tabs, activeTabId, onActivate, onClose }: WorkspaceTabBar
         return;
     }
     event.preventDefault();
-    buttons.current.get(tabs[next].tab.id)?.focus();
+    const id = tabs[next].tab.id;
+    const button = buttons.current.get(id);
+    if (button && getComputedStyle(button.parentElement!).display === "none") {
+      // 窄窗口中只有选中的标签能获得焦点。Only the selected tab can receive focus in a narrow workspace.
+      focusAfterActivation.current = id;
+      onActivate(id);
+    } else {
+      button?.focus();
+    }
   }
   function register(id: string, element: HTMLButtonElement | null) {
     if (element) buttons.current.set(id, element);
@@ -256,7 +272,7 @@ type TabItemProps = {
 function WorkspaceTabLabel({ bar, view, index, focus }: TabItemProps) {
   const { tab, title, description, unsaved, icon, status } = view;
   const active = bar.activeTabId === tab.id;
-  return (
+  const button = (
     <button
       ref={(element) => focus.register(tab.id, element)}
       type="button"
@@ -285,6 +301,15 @@ function WorkspaceTabLabel({ bar, view, index, focus }: TabItemProps) {
       ) : null}
       {status ? <StatusDot status={status} /> : null}
     </button>
+  );
+  if (tab.kind !== "file") return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side="bottom" sideOffset={6} className="max-w-[90vw] break-all">
+        {view.tooltip} · {unsaved ? "Unsaved" : "Saved"}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -380,7 +405,7 @@ function WorkspaceTabItem(props: TabItemProps) {
           )}
           data-tab-reorder-index={index}
           data-tab-kind={tab.kind}
-          title={tooltip}
+          title={tab.kind === "file" ? undefined : tooltip}
           draggable
           onDragStart={(event) => {
             drag.start(event, tab.id, index);
@@ -420,38 +445,69 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
   );
   return (
     <div
-      ref={listRef}
-      className="agw-workspace-tabs"
-      role="tablist"
-      aria-label="Open tabs"
+      className="flex min-w-0 flex-1 items-center self-stretch"
       onDragOver={drag.over}
       onDragLeave={drag.leave}
       onDrop={drag.drop}
       onDragEnd={drag.end}
     >
-      {props.tabs.map((view, index) => (
-        <WorkspaceTabItem
-          key={view.tab.id}
-          bar={props}
-          view={view}
-          index={index}
-          drag={drag}
-          focus={focus}
-        />
-      ))}
+      <div ref={listRef} className="agw-workspace-tabs" role="tablist" aria-label="Open tabs">
+        <TooltipProvider delayDuration={300}>
+          {props.tabs.map((view, index) => (
+            <WorkspaceTabItem
+              key={view.tab.id}
+              bar={props}
+              view={view}
+              index={index}
+              drag={drag}
+              focus={focus}
+            />
+          ))}
+        </TooltipProvider>
+      </div>
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
-        className="shrink-0 cursor-pointer text-muted-foreground hover:text-foreground"
+        className="ml-0.5 size-7 text-muted-foreground hover:text-foreground @max-[475px]/workspace-toolbar:hidden"
         aria-label="New conversation"
         title="New conversation"
         onClick={props.onNewConversation}
       >
         <Plus />
       </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="ml-0.5 hidden size-7 text-muted-foreground hover:text-foreground @max-[475px]/workspace-toolbar:inline-flex"
+            aria-label="Switch tabs or start a conversation"
+          >
+            <Plus />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-w-[90vw]">
+          <DropdownMenuItem onSelect={props.onNewConversation}>
+            <MessageSquarePlus />
+            New Conversation
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {props.tabs.map(({ tab, icon, tooltip, unsaved }) => (
+            <DropdownMenuItem key={tab.id} onSelect={() => props.onActivate(tab.id)}>
+              <WorkspaceIconView icon={icon} />
+              <span className="break-all">{tooltip}</span>
+              {unsaved && (
+                <span className="agw-workspace-tab-unsaved" aria-label="Unsaved changes" />
+              )}
+              {tab.id === props.activeTabId && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <ContextMenu modal={false}>
-        <ContextMenuTrigger className="flex-1" />
+        <ContextMenuTrigger className="flex-1 self-stretch" />
         <TabContextMenuContent>
           <ContextMenuItem className="cursor-pointer" onSelect={props.onNewConversation}>
             <MessageSquarePlus aria-hidden="true" />

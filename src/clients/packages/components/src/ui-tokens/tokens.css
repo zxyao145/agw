@@ -571,13 +571,32 @@ div[role="option"]:hover {
     @apply relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden;
   }
 
+  .agw-workspace-toolbar {
+    @apply flex h-[38px] min-w-0 shrink-0 items-center border-b bg-background px-2;
+    container: workspace-toolbar / inline-size;
+  }
+
+  .agw-workspace-file-actions:not(:empty) {
+    @apply shrink-0 pl-2.5;
+  }
+
   .agw-workspace-tabs {
-    @apply flex min-w-0 shrink-0 items-stretch overflow-x-auto overflow-y-hidden overscroll-x-contain bg-background px-0 pt-0.5;
+    @apply flex min-w-0 items-stretch gap-0.5 overflow-x-auto overflow-y-hidden overscroll-x-contain bg-background;
     scrollbar-width: none;
   }
 
   .agw-workspace-tab {
-    @apply relative flex h-8 max-w-60 shrink-0 cursor-pointer items-center rounded-t-lg pr-0.5 text-muted-foreground;
+    @apply relative flex h-[30px] max-w-60 shrink-0 cursor-pointer items-center rounded-[7px] pr-0.5 text-muted-foreground;
+  }
+
+  @container workspace-toolbar (width < 475px) {
+    .agw-workspace-tab:not(.is-active) {
+      display: none;
+    }
+
+    .agw-workspace-tab {
+      max-width: 100%;
+    }
   }
 
   .agw-project-tab:hover,
@@ -603,17 +622,18 @@ div[role="option"]:hover {
   }
 
   @media (hover: hover) {
-    .agw-workspace-tab:not(.is-unsaved, :hover, :focus-within) .agw-workspace-tab-close {
+    .agw-workspace-tab:not(.is-active, .is-unsaved, :hover, :focus-within)
+      .agw-workspace-tab-close {
       @apply opacity-0;
     }
   }
 
   .agw-workspace-tab.is-unsaved .agw-workspace-tab-close > svg,
-  .agw-workspace-tab:hover .agw-workspace-tab-unsaved {
+  .agw-workspace-tab-close:is(:hover, :focus-visible) .agw-workspace-tab-unsaved {
     @apply hidden;
   }
 
-  .agw-workspace-tab.is-unsaved:hover .agw-workspace-tab-close > svg {
+  .agw-workspace-tab.is-unsaved .agw-workspace-tab-close:is(:hover, :focus-visible) > svg {
     @apply block;
   }
 

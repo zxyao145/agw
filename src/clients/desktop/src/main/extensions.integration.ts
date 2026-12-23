@@ -628,6 +628,7 @@ async function readJson<T>(path: string): Promise<T> {
 /* ---------- 导航 Navigation ---------- */
 
 const WORKSPACE_TABS = '[aria-label="Open tabs"]';
+const FILE_ACTIONS = ".agw-workspace-toolbar .agw-file-actions";
 const ACTIVE_TAB = `${WORKSPACE_TABS} [role="tab"][aria-selected="true"]`;
 const ACTIVE_PANEL = "[data-workspace-tab-panel]:not([hidden])";
 const ACTIVE_WORKSPACE = `.agw-main-workspace ${ACTIVE_PANEL}`;
@@ -4419,11 +4420,11 @@ async function openFileInTree(path: string, pinned = false): Promise<string> {
 }
 
 function shownFileIs(name: string): string {
-  return `document.querySelector('${ACTIVE_WORKSPACE} .agw-file-title')?.textContent === ${JSON.stringify(name)}`;
+  return `document.querySelector('${ACTIVE_TAB}[data-tab-kind="file"] .agw-workspace-tab-title')?.textContent === ${JSON.stringify(name)} && Boolean(document.querySelector('${ACTIVE_WORKSPACE} .agw-file-content'))`;
 }
 
 function viewerTab(id: string): string {
-  return `document.querySelector('${ACTIVE_WORKSPACE} [data-file-viewer-tab="${id}"]')`;
+  return `document.querySelector('${FILE_ACTIONS} [data-file-viewer-tab="${id}"]')`;
 }
 
 /**
@@ -4592,9 +4593,9 @@ async function monacoDiffAndComments(): Promise<void> {
   }
 }
 
-const VIEW_FILE_BUTTON = `${ACTIVE_WORKSPACE} button[aria-label="View file"]`;
-const VIEW_UNSAVED_FILE_BUTTON = `${ACTIVE_WORKSPACE} button[aria-label="View file, unsaved changes"]`;
-const VIEW_CHANGES_BUTTON = `${ACTIVE_WORKSPACE} button[aria-label="View changes"]`;
+const VIEW_FILE_BUTTON = `${FILE_ACTIONS} button[aria-label="View file"]`;
+const VIEW_UNSAVED_FILE_BUTTON = `${FILE_ACTIONS} button[aria-label="View file, unsaved changes"]`;
+const VIEW_CHANGES_BUTTON = `${FILE_ACTIONS} button[aria-label="View changes"]`;
 
 async function diffModeFileView(
   markdownPath: string,
@@ -4668,7 +4669,7 @@ async function diffModeSourceEdits(markdownPath: string, markdown: string): Prom
 const MARKDOWN_VIEWER = `${EXTENSION_IDS.markdown}:preview`;
 
 /** 文件标题行的 "More" 按钮。The file title row's "More" button. */
-const MORE_BUTTON = `${ACTIVE_WORKSPACE} button[aria-label="More"]`;
+const MORE_BUTTON = `${FILE_ACTIONS} button[aria-label="More"]`;
 /** 打开的 "More" 菜单第一行的查看器说明。The viewer info in the first row of the open "More" menu. */
 const MORE_MENU_INFO = `${OPEN_MENU}?.querySelector('[data-slot="dropdown-menu-label"]')?.textContent`;
 
@@ -4698,7 +4699,7 @@ async function chooseFileHeaderEntry(text: string): Promise<void> {
  * The file title row's right-side items and whether each is clickable inside the window.
  */
 const FILE_HEADER_ACTIONS = `(() => {
-  const actions = document.querySelector('${ACTIVE_WORKSPACE} [role="tablist"]')?.parentElement;
+  const actions = document.querySelector('${FILE_ACTIONS}');
   const clickable = (element) => {
     const rect = element.getBoundingClientRect();
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -4844,7 +4845,7 @@ async function textEditorPreview(): Promise<void> {
   assert.equal(await evalFrame<number>(preview, "window.__infoProbe"), 1);
   // 文件标题行的边框与主区域两侧对齐，没有内边距留下的空隙。The file title row's border spans the main workspace edge to edge.
   const edges = await evalHost<{ header: [number, number]; main: [number, number] }>(`(() => {
-    const header = document.querySelector('${ACTIVE_WORKSPACE} [role="tablist"]').parentElement.parentElement.getBoundingClientRect();
+    const header = document.querySelector('.agw-workspace-toolbar').getBoundingClientRect();
     const main = document.querySelector('.agw-main-workspace').getBoundingClientRect();
     return { header: [header.left, header.right], main: [main.left, main.right] };
   })()`);
@@ -4925,7 +4926,7 @@ async function textEditorPreview(): Promise<void> {
   assert.equal(frames(EXTENSION_IDS.markdown).length, 0);
   await openFileInTree("guide.md");
   await untilHost(
-    `!document.querySelector('${ACTIVE_WORKSPACE} [data-file-viewer-tab]') && ${sourceIncludes("[Notes](docs/notes.md)")}`,
+    `!document.querySelector('${FILE_ACTIONS} [data-file-viewer-tab]') && ${sourceIncludes("[Notes](docs/notes.md)")}`,
     "the Markdown source without viewers",
   );
   await enable(EXTENSION_IDS.markdown, "Markdown");
@@ -5389,7 +5390,7 @@ async function excalidrawEditor(): Promise<void> {
 /* ---------- Markdown extension 与 todo-editor Markdown extension and todo-editor ---------- */
 
 const MIXED_VIEWER = `${EXTENSION_IDS.markdown}:markdown`;
-const FILE_VIEWER_TABS = `[...document.querySelectorAll('${ACTIVE_WORKSPACE} [data-file-viewer-tab]')].map((tab) => tab.getAttribute("data-file-viewer-tab"))`;
+const FILE_VIEWER_TABS = `[...document.querySelectorAll('${FILE_ACTIONS} [data-file-viewer-tab]')].map((tab) => tab.getAttribute("data-file-viewer-tab"))`;
 /** 宿主文件名后的保存状态。The save status after the host's file name. */
 function saveStatusIs(status: string): string {
   return `document.querySelector('${ACTIVE_WORKSPACE} [data-file-save-status]')?.getAttribute("data-file-save-status") === ${JSON.stringify(status)}`;
@@ -11451,7 +11452,7 @@ async function measureSave(frame: FrameHandle, viewerId: string, offset: number)
       const panel = document.querySelector('${ACTIVE_WORKSPACE}');
       return {
         status: panel?.querySelector('[data-file-save-status]')?.getAttribute('data-file-save-status'),
-        viewer: panel?.querySelector('[data-file-viewer-tab][aria-selected="true"]')?.getAttribute('data-file-viewer-tab'),
+        viewer: document.querySelector('${FILE_ACTIONS} [data-file-viewer-tab][aria-selected="true"]')?.getAttribute('data-file-viewer-tab'),
         toasts: [...document.querySelectorAll('[data-sonner-toast]')].map((toast) => toast.textContent),
       };
     })()`);
@@ -12167,7 +12168,7 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   );
   assert.ok(tabStyles.length >= 2);
   for (const { height, cursors } of tabStyles) {
-    assert.equal(height, 32);
+    assert.equal(height, 30);
     assert.deepEqual(cursors, ["pointer", "pointer", "pointer"]);
   }
   const message = "workspace tab first message";

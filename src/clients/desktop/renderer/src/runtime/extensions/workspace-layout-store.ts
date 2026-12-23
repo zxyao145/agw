@@ -120,13 +120,11 @@ export class WorkspaceLayoutStore {
     }
     return this.openTabWhenReady(() => {
       this.leaveFullWorkspaceView();
-      if (id === BUILT_IN_VIEWS.jobs) this.tabs.openJobs();
-      else
-        this.tabs.openExtensionView(id, params, {
-          key: options.key ?? null,
-          title: options.title ?? null,
-          preview: options.preview ?? false,
-        });
+      this.tabs.openExtensionView(id, params, {
+        key: options.key ?? null,
+        title: options.title ?? null,
+        preview: options.preview ?? false,
+      });
     });
   }
 

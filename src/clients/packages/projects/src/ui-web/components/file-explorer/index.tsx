@@ -1,4 +1,5 @@
 export { default as Explorer } from "./explorer";
+export { FileToolbarContext } from "./file-header";
 export {
   default as FileContent,
   shouldShowFileDiff,

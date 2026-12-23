@@ -116,7 +116,7 @@ test("an extension item omits the extension suffix when its title already matche
   );
 });
 
-test("Jobs opens a tab and is highlighted when active; full views hide the sidebar", async (t) => {
+test("Jobs and Events fill the workspace and highlight only the active view", async (t) => {
   const host = new ExtensionHost({
     bridge: null,
     app: { version: "0.5.0", platform: "darwin", architecture: "arm64" },
@@ -152,16 +152,19 @@ test("Jobs opens a tab and is highlighted when active; full views hide the sideb
     buttons.map((button) => button.getAttribute("aria-label")),
     ["Conversations", "Files", "Jobs", "Events", "Notifications"],
   );
+  const original = tabs.getSnapshot().group;
   environment.fireEvent.click(environment.screen.getByRole("button", { name: "Jobs" }));
-  assert.equal(activeTabOf(tabs.getSnapshot().group)?.kind, "jobs");
+  assert.equal(workspace.getSnapshot().fullWorkspaceViewId, BUILT_IN_VIEWS.jobs);
+  assert.equal(tabs.getSnapshot().group, original);
   assert.equal(host.registry.view("agw.jobs")?.location, "main");
   view.rerender(render());
   const jobs = environment.screen.getByRole("button", { name: "Jobs" });
   assert.equal(jobs.classList.contains("is-active"), true);
   assert.equal(jobs.getAttribute("aria-pressed"), "true");
-  assert.equal(workspace.getSnapshot().sidebarVisible, true);
+  assert.equal(workspace.getSnapshot().sidebarVisible, false);
   environment.fireEvent.click(environment.screen.getByRole("button", { name: "Events" }));
   view.rerender(render());
+  assert.equal(workspace.getSnapshot().fullWorkspaceViewId, BUILT_IN_VIEWS.events);
   assert.equal(workspace.getSnapshot().sidebarVisible, false);
   assert.equal(
     environment.screen.getByRole("button", { name: "Jobs" }).getAttribute("aria-pressed"),
@@ -170,9 +173,11 @@ test("Jobs opens a tab and is highlighted when active; full views hide the sideb
   environment.fireEvent.click(environment.screen.getByRole("button", { name: "Files" }));
   view.rerender(render());
   assert.equal(workspace.getSnapshot().fullWorkspaceViewId, null);
+  assert.equal(workspace.getSnapshot().sidebarVisible, true);
+  assert.equal(tabs.getSnapshot().group, original);
   assert.equal(
     environment.screen.getByRole("button", { name: "Jobs" }).getAttribute("aria-pressed"),
-    "true",
+    "false",
   );
 });
 

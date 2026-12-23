@@ -64,7 +64,6 @@ test("activeViewIdOf maps tabs to their view ids", () => {
     }),
     BUILT_IN_VIEWS.file,
   );
-  assert.equal(activeViewIdOf({ id: "j", kind: "jobs", preview: false }), BUILT_IN_VIEWS.jobs);
   assert.equal(
     activeViewIdOf({
       id: "e",

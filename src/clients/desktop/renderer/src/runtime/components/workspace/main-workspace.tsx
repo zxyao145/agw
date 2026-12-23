@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { useChatProject } from "@agw/chat";
 import { SourceEditorScope } from "@agw/code-view";
 import {
@@ -10,6 +11,7 @@ import {
 } from "@agw/chat-runtime";
 import { EventsPage } from "@agw/events";
 import { NotificationsPage } from "@agw/notifications";
+import { FileToolbarContext } from "@agw/projects";
 
 import type { ExtensionHost, ExtensionHostSnapshot } from "../../extensions/extension-host";
 import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-sampler";
@@ -102,8 +104,6 @@ function TabPanel({
           onSetDefaultFileViewer={workspace.onSetDefaultFileViewer}
         />
       );
-    case "jobs":
-      return <JobsWorkspace />;
     case "extension":
       return (
         <ExtensionTabView
@@ -208,6 +208,8 @@ function FullWorkspaceView({ workspace }: { workspace: MainWorkspaceProps }) {
     workspaceLayout,
   } = workspace;
   switch (workspaceLayout.fullWorkspaceViewId) {
+    case BUILT_IN_VIEWS.jobs:
+      return <JobsWorkspace />;
     case BUILT_IN_VIEWS.events:
       return (
         <div className="agw-events-view min-h-0 flex-1 overflow-y-auto agw-scrollbar">
@@ -307,6 +309,11 @@ export function MainWorkspace(props: MainWorkspaceProps) {
   const { registry, tabViews } = useTabPresentation(props);
   const fullView = workspaceLayout.fullWorkspaceViewId;
   const activeTab = activeTabOf(group);
+  const [fileActions, setFileActions] = React.useState<HTMLDivElement | null>(null);
+  const renderFileToolbar = React.useCallback(
+    (actions: React.ReactNode) => fileActions && createPortal(actions, fileActions),
+    [fileActions],
+  );
   const [focusRequest, setFocusRequest] = React.useState<{ tabId: string } | null>(null);
   const onKeyboardFileOpen = React.useCallback((tabId: string) => setFocusRequest({ tabId }), []);
   React.useLayoutEffect(() => {
@@ -330,7 +337,10 @@ export function MainWorkspace(props: MainWorkspaceProps) {
   return (
     <div className="agw-workspace-content flex h-full min-h-0 min-w-0 flex-1 flex-col">
       {group && tabStripVisible ? (
-        <WorkspaceTabStrip key={groupKey} workspace={props} group={group} tabViews={tabViews} />
+        <div className="agw-workspace-toolbar">
+          <WorkspaceTabStrip key={groupKey} workspace={props} group={group} tabViews={tabViews} />
+          <div ref={setFileActions} className="agw-workspace-file-actions" />
+        </div>
       ) : null}
       <main
         className="agw-main-workspace relative"
@@ -341,14 +351,16 @@ export function MainWorkspace(props: MainWorkspaceProps) {
         <WindowFloatingChatButton host={host} snapshot={snapshot} hidden={!floatingAllowed} />
         <FullWorkspaceView workspace={props} />
         {group && scope ? (
-          <WorkspacePanels
-            key={groupKey}
-            workspace={props}
-            group={group}
-            tabStripVisible={tabStripVisible}
-            onKeyboardFileOpen={onKeyboardFileOpen}
-            keyboardFileTabId={focusRequest?.tabId}
-          />
+          <FileToolbarContext value={renderFileToolbar}>
+            <WorkspacePanels
+              key={groupKey}
+              workspace={props}
+              group={group}
+              tabStripVisible={tabStripVisible}
+              onKeyboardFileOpen={onKeyboardFileOpen}
+              keyboardFileTabId={focusRequest?.tabId}
+            />
+          </FileToolbarContext>
         ) : null}
       </main>
     </div>

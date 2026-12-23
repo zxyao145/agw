@@ -325,14 +325,14 @@ test("a workspace dialog returns its result to the source view and cancels when 
     () => host.getSnapshot().workspaceDialog?.frameId,
     "the second dialog",
   );
-  host.tabs.openJobs();
+  await host.layout.openMainView("agw.jobs");
   assert.equal(await cancellation, null);
   assert.equal(host.getSnapshot().workspaceDialog, null);
   assert.ok(main.destroyed.includes(canceledId));
 });
 
 test("the workspace context reports the active view and null for an empty group", async () => {
-  host.tabs.openJobs();
+  host.layout.openMainView("agw.jobs");
   assert.equal(host.context.snapshot().workspace.activeMainViewId, "agw.jobs");
   host.layout.openMainView("agw.events");
   assert.equal(host.context.snapshot().workspace.activeMainViewId, "agw.events");
@@ -484,12 +484,12 @@ test("Source registers the window Chat button with the current file context", ()
   assert.equal(host.getSnapshot().floatingChatButton, null);
 });
 
-test("Events and Notifications keep the Source chat after its component unmounts", async () => {
+test("full workspace views keep the Source chat after its component unmounts", async () => {
   host.tabs.activate(viewerTab);
   const context = { projectRelativePath: "notes.md" };
   host.setSourceFloatingChatContext(context);
   host.openFloatingChatButton("source");
-  await host.layout.openMainView("agw.events");
+  await host.layout.openMainView("agw.jobs");
   host.closeSourceFloatingChat();
   assert.equal(host.getSnapshot().floatingChat?.open, true);
   assert.deepEqual(host.getSnapshot().floatingChat?.context, context);
@@ -504,7 +504,7 @@ test("Events and Notifications keep the Source chat after its component unmounts
   assert.equal(host.getSnapshot().floatingChat?.open, true);
   await host.layout.openMainView("agw.events");
   host.closeSourceFloatingChat();
-  host.tabs.openJobs();
+  fileTab("outline.md");
   host.openFloatingChatButton(button.owner);
   assert.equal(host.getSnapshot().floatingChatButton, null);
   assert.notEqual(host.getSnapshot().floatingChat?.open, true);

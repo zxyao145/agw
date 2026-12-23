@@ -97,7 +97,6 @@ test("titles follow each tab kind and unknown extension views keep their title",
       { ...draft, id: "busy", conversationId: "busy" },
       { ...draft, id: "running", conversationId: "running", title: "Build" },
       file("a", "docs/a.md"),
-      { id: "jobs", kind: "jobs", preview: false },
       {
         id: "app",
         kind: "extension",
@@ -113,12 +112,12 @@ test("titles follow each tab kind and unknown extension views keep their title",
   );
   assert.deepEqual(
     tabs.map((tab) => tab.title),
-    ["New conversation", "Conversation", "Build", "a.md", "Jobs", "Repository"],
+    ["New conversation", "Conversation", "Build", "a.md", "Repository"],
   );
   assert.equal(tabs[1].status, "waiting-approval");
   assert.equal(tabs[2].status, "running");
   assert.equal(tabs[3].unsaved, true);
-  assert.deepEqual(tabs[5].icon, { kind: "lucide", name: "Puzzle" });
+  assert.deepEqual(tabs[4].icon, { kind: "lucide", name: "Puzzle" });
 });
 
 test("conversation dots represent only active, waiting, or detached executions", () => {
@@ -282,6 +281,7 @@ test("tab text cannot be selected and Copy Title omits the distinguishing path",
     await environment.screen.findByRole("menuitem", { name: "Copy Title" }),
   );
   assert.equal(await navigator.clipboard.readText(), "index.ts");
+  await environment.waitFor(() => assert.equal(environment.screen.queryByRole("menu"), null));
 });
 
 test("the whole workspace tab is the drag source for its icon, title and padding", () => {
@@ -346,6 +346,32 @@ test("the tab bar describes the selected tab, preview, dirty state and close but
   assert.equal(b.getAttribute("aria-description"), "Preview");
   assert.ok(b.closest(".is-preview"));
   assert.ok(environment.screen.getByRole("button", { name: "Close a.md" }));
+  assert.ok(a.closest(".agw-workspace-tab")?.querySelector(".agw-workspace-tab-unsaved"));
+  assert.equal(b.closest(".agw-workspace-tab")?.querySelector(".agw-workspace-tab-unsaved"), null);
+  const add = environment.screen.getByRole("button", { name: "New conversation" });
+  assert.ok(!add.closest('[role="tablist"]'));
+});
+
+test("file tab tooltips show the path and the file's save state", async () => {
+  const { a, b } = renderBar();
+  const { act, screen } = environment;
+  await act(async () => a.focus());
+  assert.ok(await screen.findByRole("tooltip", { name: "project/a.md · Unsaved" }));
+  await act(async () => b.focus());
+  assert.ok(await screen.findByRole("tooltip", { name: "project/b.md · Saved" }));
+});
+
+test("the narrow tab menu lists file paths and activates the selected tab", async () => {
+  const { activated } = renderBar();
+  const { fireEvent, screen } = environment;
+  const trigger = screen.getByRole("button", { name: "Switch tabs or start a conversation" });
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const menu = environment.within(await screen.findByRole("menu"));
+  assert.ok(menu.getByRole("menuitem", { name: "New Conversation" }));
+  assert.ok(menu.getByRole("menuitem", { name: /project\/a.md.*Unsaved changes/ }));
+  fireEvent.click(menu.getByRole("menuitem", { name: "project/b.md" }));
+  assert.deepEqual(activated, ["b"]);
+  await environment.waitFor(() => assert.equal(screen.queryByRole("menu"), null));
 });
 
 test("click activates, double click pins, and middle click and the close button close", () => {
@@ -482,7 +508,7 @@ test("the tab bar opens new conversations from the plus button and context menu"
   assert.equal(draft?.kind, "chat");
   assert.equal(draft.conversationId, null);
   await store.close([draft.id]);
-  environment.fireEvent.contextMenu(list.lastElementChild!);
+  environment.fireEvent.contextMenu(list.parentElement!.lastElementChild!);
   const menu = environment.screen.getByRole("menu");
   assert.notEqual(document.body.style.pointerEvents, "none");
   assert.ok(menu.classList.contains("animate-none!"));
@@ -504,7 +530,7 @@ test("the tab bar opens new conversations from the plus button and context menu"
 
 test("arrow keys, Home and End focus tabs; Enter activates and Delete closes", () => {
   const { a, b, c, activated, closed } = renderBar();
-  a.focus();
+  environment.act(() => a.focus());
   environment.fireEvent.keyDown(a, { key: "ArrowRight" });
   assert.equal(document.activeElement, b);
   environment.fireEvent.keyDown(b, { key: "End" });
@@ -554,7 +580,7 @@ test("dragging through another tab keeps the insertion line and leaving the bar 
 test("dropping into the empty space after the tabs moves the tab to the end", () => {
   const { a, c, moved } = renderBar();
   const list = environment.screen.getByRole("tablist");
-  const blank = list.lastElementChild!;
+  const blank = list.parentElement!.lastElementChild!;
   const data = new Map<string, string>();
   const dataTransfer = { setData: data.set.bind(data) };
   const item = a.closest(".agw-workspace-tab");

@@ -11,6 +11,7 @@ export const BUILT_IN_VIEWS = {
 
 export const DEFAULT_SIDEBAR_VIEW_ID = BUILT_IN_VIEWS.conversations;
 export const FULL_WORKSPACE_VIEWS: ReadonlySet<string> = new Set([
+  BUILT_IN_VIEWS.jobs,
   BUILT_IN_VIEWS.events,
   BUILT_IN_VIEWS.notifications,
 ]);
