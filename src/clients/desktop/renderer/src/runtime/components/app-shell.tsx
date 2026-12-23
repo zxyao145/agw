@@ -395,6 +395,8 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                   >
                     <Link
                       className="agw-project-tab-link select-none"
+                      aria-label={movable ? undefined : name}
+                      title={movable ? undefined : name}
                       href={buildChatHref("/desktop/chat", {
                         projectId,
                         conversationId: null,
@@ -402,9 +404,11 @@ function ChatShell({ children }: { children: React.ReactNode }) {
                       draggable={false}
                     >
                       <ProjectIcon icon={project?.icon} builtIn={!movable} status={status} />
-                      <span className="agw-project-tab-title" data-title={name}>
-                        {name}
-                      </span>
+                      {movable ? (
+                        <span className="agw-project-tab-title" data-title={name}>
+                          {name}
+                        </span>
+                      ) : null}
                     </Link>
                     {movable ? (
                       <Button
