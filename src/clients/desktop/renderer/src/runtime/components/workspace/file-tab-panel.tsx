@@ -41,6 +41,7 @@ type FileTabPanelProps = {
   tab: FileTab;
   active: boolean;
   sourceAutoFocus: boolean;
+  reveal?: NonNullable<ChatFilePaneProps["editableSource"]>["reveal"];
   fileViewerDefaults: Readonly<Record<string, string>>;
   onSetDefaultFileViewer?: (fileName: string, viewerId: string | null) => void;
 };
@@ -184,7 +185,12 @@ function FileTabContent(props: FileTabPanelProps & ReturnType<typeof useFileLoca
       onSetDefaultFileViewer={
         onSetDefaultFileViewer && ((viewerId) => onSetDefaultFileViewer(name, viewerId))
       }
-      editableSource={{ ...editableSource, active, autoFocus: sourceAutoFocus }}
+      editableSource={{
+        ...editableSource,
+        active,
+        autoFocus: sourceAutoFocus,
+        reveal: props.reveal,
+      }}
       renderSourceAccessory={() =>
         active && sourceChatContext ? (
           <SourceFloatingChatContext host={host} context={sourceChatContext} />

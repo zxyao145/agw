@@ -1242,6 +1242,30 @@ export class ExtensionHost {
     }
   }
 
+  public checkExplorerMove(directoryId: string | null, source: string, destination: string): void {
+    const dirty = new Set(this.snapshot.unsavedSourceTabIds);
+    for (const key of this.snapshot.unsavedInstanceKeys) {
+      const id = tabIdOfInstance(key);
+      if (id) dirty.add(id);
+    }
+    for (const tab of this.tabs.getSnapshot().group?.tabs ?? []) {
+      if (tab.kind !== "file" || tab.directoryId !== directoryId) continue;
+      if (tab.path === destination || tab.path.startsWith(destination + "/"))
+        throw new Error(`Close the existing tab for "${tab.path}" first.`);
+      if (dirty.has(tab.id) && (tab.path === source || tab.path.startsWith(source + "/")))
+        throw new Error(`Save changes to "${tab.path}" before moving or renaming it.`);
+    }
+    this.explorerRequest++;
+  }
+
+  public openExplorerSource(directoryId: string | null, path: string): void {
+    this.explorerRequest++;
+    this.tabs.openFile(
+      { directoryId, path, diffScope: null },
+      { preview: false, replaceDiffView: true, diffFileView: true },
+    );
+  }
+
   public async openExplorerFile(
     file: FileLocation,
     pinned: boolean,

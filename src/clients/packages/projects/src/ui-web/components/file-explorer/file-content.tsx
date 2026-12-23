@@ -187,7 +187,15 @@ export default function FileContent({
   const showDiff = shouldShowFileDiff(onlyDiff, diffFileView);
   const viewers = showDiff || !renderFileViewer ? [] : fileViewers;
   const currentChoice = choice?.file === selectedFile ? choice : null;
-  const chosen = currentChoice?.viewerId ?? defaultFileViewerId ?? null;
+  const reveal = editableSource?.reveal;
+  React.useLayoutEffect(() => {
+    if (reveal) {
+      setChoice({ file: selectedFile, viewerId: SOURCE_VIEWER_ID, previousViewerId: null });
+    }
+  }, [reveal, selectedFile]);
+  const chosen = reveal
+    ? SOURCE_VIEWER_ID
+    : (currentChoice?.viewerId ?? defaultFileViewerId ?? null);
   const activeViewerId =
     viewers.length === 0
       ? SOURCE_VIEWER_ID

@@ -748,6 +748,27 @@ test("FileContent_ReadOnlySourceWithoutViewers_MoreMenuTogglesWordWrap", async (
   done();
 });
 
+test("FileContent_SearchMatch_OpensSourceAtTheRequestedLineAfterLoading", async (t) => {
+  const { page, done } = await open(t, {
+    selectedFile: "docs/notes.md",
+    fileContent: "one\ntwo\nthree",
+    viewers: VIEWERS,
+    editable: { ...CLEAN, status: "loading", saveStatus: null, encodingLabel: null },
+    revealLine: 3,
+  });
+  await page.evaluate(() =>
+    window.fixture.setDocument({ status: "clean", encodingLabel: "UTF-8" }),
+  );
+  await page.locator(STATUS_BAR).waitFor();
+  await until(async () => (await selectedTab(page)) === "source", "the source tab");
+  await page.keyboard.type("match ");
+  await until(
+    async () => (await modelText(page)) === "one\ntwo\nmatch three",
+    "the cursor on line 3",
+  );
+  done();
+});
+
 test("FileContent_EditableSource_ShowsSaveStatusEncodingAndFormatsAndSavesFromMore", async (t) => {
   const { page, done } = await open(t, {
     selectedFile: "src/app.ts",

@@ -4503,6 +4503,81 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/files/copy": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query: {
+          projectId: string;
+          sourcePath?: string;
+          destinationPath?: string;
+          directoryId?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfFileItem"];
+            "application/json": components["schemas"]["ApiResultOfFileItem"];
+            "text/json": components["schemas"]["ApiResultOfFileItem"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Forbidden */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/files/move": {
     parameters: {
       query?: never;
@@ -4975,6 +5050,82 @@ export interface paths {
         };
       };
     };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/files/search-content": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query: {
+          projectId: string;
+          keyword?: string;
+          directoryId?: string;
+          afterPath?: string;
+          afterLine?: null | number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfFileContentSearchResponse"];
+            "application/json": components["schemas"]["ApiResultOfFileContentSearchResponse"];
+            "text/json": components["schemas"]["ApiResultOfFileContentSearchResponse"];
+          };
+        };
+        /** @description Bad Request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Forbidden */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+        /** @description Not Found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -10878,6 +11029,13 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfFileContentSearchResponse: {
+      data?: null | components["schemas"]["FileContentSearchResponse"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfFileDiffResponse: {
       data?: null | components["schemas"]["FileDiffResponse"];
       /** Format: int32 */
@@ -12126,6 +12284,16 @@ export interface components {
       repository: string;
       proxyUrl?: null | string;
     };
+    FileContentSearchResponse: {
+      matches: components["schemas"]["FileContentSearchResult"][];
+      hasMore: boolean;
+    };
+    FileContentSearchResult: {
+      path: string;
+      /** Format: int32 */
+      lineNumber: number;
+      preview: string;
+    };
     /**
      * @description 文件在 diff 范围内的改动：unified diff 文字与两侧全文。
      *     A file's change in a diff scope: the unified diff text and the full text of both sides.
@@ -12168,6 +12336,7 @@ export interface components {
       path: string;
     };
     FileListResponse: {
+      rootPath?: null | string;
       items?: components["schemas"]["FileItem"][];
     };
     FileSearchResponse: {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -188,13 +188,19 @@ function prepareConversationInsert(database: DatabaseSync, projectId: string) {
   };
 }
 
-async function createProject() {
+async function createProject(directory?: string, additionalDirectory?: string) {
   assert.ok(dataDirectory);
-  const workspace = await mkdtemp(resolve(dataDirectory, "project-"));
+  const workspace = directory ?? (await mkdtemp(resolve(dataDirectory, "project-")));
   const project = await fetch(`${apiUrl}/api/projects`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ name: `Sidebar test ${randomUUID()}`, workspace }),
+    body: JSON.stringify({
+      name: `Sidebar test ${randomUUID()}`,
+      workspace,
+      additionalDirectories: additionalDirectory
+        ? [{ id: randomUUID(), path: additionalDirectory }]
+        : undefined,
+    }),
   });
   assert.equal(project.status, 200, await project.clone().text());
   const {
@@ -333,6 +339,257 @@ async function assertHistoryVisible(history: ReturnType<FixturePage["getByRole"]
   assert.ok(position.rowTop >= position.headerBottom - 1, JSON.stringify(position));
   assert.ok(position.rowBottom <= position.viewportBottom + 1, JSON.stringify(position));
 }
+
+async function openFiles(t: TestContext, workspace: string, extra?: string) {
+  const projectId = await createProject(workspace, extra);
+  const { page, errors } = await fixture.newPage();
+  t.after(() => page.close());
+  await page.goto(
+    `${fixture.origin}/?${new URLSearchParams({ serverUrl: apiUrl, token, projectId, files: "1" })}`,
+  );
+  const action = (name: string) => page.getByRole("button", { name, exact: true });
+  const treeItem = (name: string) => page.getByRole("treeitem", { name, exact: true });
+  return { page, errors, action, treeItem };
+}
+
+test("FilesSidebar_ContextMenu_RenamesCopiesMovesAndCopiesPaths", async (t) => {
+  assert.ok(dataDirectory);
+  const workspace = await mkdtemp(resolve(dataDirectory, "menu-"));
+  await mkdir(resolve(workspace, "docs/empty"), { recursive: true });
+  await mkdir(resolve(workspace, "archive"));
+  await writeFile(resolve(workspace, "docs/guide.md"), "文档");
+  const { page, treeItem, errors } = await openFiles(t, workspace);
+  await page
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], { origin: fixture.origin });
+  const item = (path: string) => page.locator(`[data-file-path="${path}"]`);
+  const menu = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  const choose = async (path: string, action: string) => {
+    const target = path ? item(path) : page.locator(".agw-file-root button[aria-expanded]");
+    await target.click({ button: "right" });
+    await menu(action).click();
+  };
+  await treeItem("docs").click();
+  await choose("docs/guide.md", "Copy Path");
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    resolve(workspace, "docs/guide.md"),
+  );
+  await choose("docs/empty", "Copy Relative Path");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "docs/empty");
+  await choose("docs/guide.md", "Rename");
+  const name = page.getByRole("textbox", { name: "Rename" });
+  assert.equal(await name.inputValue(), "guide.md");
+  await afterPaint(page);
+  assert.equal(await name.evaluate((input) => document.activeElement === input), true);
+  assert.equal(
+    await name.evaluate((input: HTMLInputElement) =>
+      input.value.slice(input.selectionStart!, input.selectionEnd!),
+    ),
+    "guide",
+  );
+  await name.fill("draft.md");
+  await name.press("Enter");
+  await item("docs/draft.md").waitFor();
+  await item("docs/guide.md").waitFor({ state: "detached" });
+  await choose("docs/draft.md", "Copy");
+  await choose("docs/draft.md", "Paste");
+  await item("docs/draft copy.md").waitFor();
+  await choose("docs", "Paste");
+  await item("docs/draft copy 2.md").waitFor();
+  assert.equal(await readFile(resolve(workspace, "docs/draft copy 2.md"), "utf8"), "文档");
+  await choose("docs/draft.md", "Cut");
+  await choose("archive", "Paste");
+  await item("archive/draft.md").waitFor();
+  await item("docs/draft.md").waitFor({ state: "detached" });
+  await assert.rejects(access(resolve(workspace, "docs/draft.md")), { code: "ENOENT" });
+  assert.equal(await readFile(resolve(workspace, "archive/draft.md"), "utf8"), "文档");
+  await item("docs").click({ button: "right" });
+  assert.equal(await menu("Paste").isDisabled(), true);
+  await menu("Copy").click();
+  await item("docs/empty").click({ button: "right" });
+  assert.equal(await menu("Paste").isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await choose("archive", "Paste");
+  await item("archive/docs").waitFor();
+  await access(resolve(workspace, "archive/docs/empty"));
+  await choose("archive/docs", "Rename");
+  await name.fill("renamed");
+  await name.press("Enter");
+  await item("archive/renamed").waitFor();
+  await choose("archive/renamed", "Cut");
+  await choose("", "Paste");
+  await item("renamed").waitFor();
+  await item("archive/renamed").waitFor({ state: "detached" });
+  assert.equal(await readFile(resolve(workspace, "renamed/draft copy.md"), "utf8"), "文档");
+  assert.deepEqual(errors, []);
+});
+
+test("FilesSidebar_MoveConflict_PreservesBothFilesAndAllowsRetry", async (t) => {
+  assert.ok(dataDirectory);
+  const workspace = await mkdtemp(resolve(dataDirectory, "move-conflict-"));
+  await mkdir(resolve(workspace, "docs"));
+  await mkdir(resolve(workspace, "other"));
+  await writeFile(resolve(workspace, "a.md"), "original");
+  await writeFile(resolve(workspace, "b.md"), "existing");
+  await writeFile(resolve(workspace, "docs/a.md"), "protected");
+  const { page, treeItem, errors } = await openFiles(t, workspace);
+  const choose = async (file: string, action: string) => {
+    await treeItem(file).click({ button: "right" });
+    await page.getByRole("menuitem", { name: action, exact: true }).click();
+  };
+  await choose("a.md", "Rename");
+  const name = page.getByRole("textbox", { name: "Rename" });
+  await name.fill("b.md");
+  await name.press("Enter");
+  await page.locator("form").getByRole("alert").waitFor();
+  await name.press("Escape");
+  assert.equal(await readFile(resolve(workspace, "b.md"), "utf8"), "existing");
+  await choose("a.md", "Cut");
+  const rejected = page.waitForResponse((response) => response.url().includes("/api/files/move"));
+  await choose("docs", "Paste");
+  assert.equal((await rejected).status(), 400);
+  assert.equal(await readFile(resolve(workspace, "docs/a.md"), "utf8"), "protected");
+  assert.equal(await readFile(resolve(workspace, "a.md"), "utf8"), "original");
+  await choose("other", "Paste");
+  await page.locator('[data-file-path="other/a.md"]').waitFor();
+  assert.equal(await readFile(resolve(workspace, "other/a.md"), "utf8"), "original");
+  assert.deepEqual(
+    errors.filter((error) => !error.includes("status of 400 (Bad Request)")),
+    [],
+  );
+});
+
+test("FilesSidebar_PagedSearch_RevealsAnOffscreenFileInALargeTree", async (t) => {
+  assert.ok(dataDirectory);
+  const workspace = await mkdtemp(resolve(dataDirectory, "large-tree-"));
+  await Promise.all(
+    Array.from({ length: 210 }, (_, i) => writeFile(resolve(workspace, `file-${i}.ts`), "")),
+  );
+  await writeFile(resolve(workspace, "z.txt"), "match\n".repeat(100) + "last match");
+  const { page, action, treeItem, errors } = await openFiles(t, workspace);
+  await treeItem("file-0.ts").waitFor();
+  assert.equal(await treeItem("z.txt").count(), 0);
+  await action("Search file contents").click();
+  await page.getByRole("textbox", { name: "Search file contents" }).fill("match");
+  await action("Show more").click();
+  await page.getByText("101 matching lines", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /last match/ }).click();
+  assert.equal(await page.getByLabel("Selected source").textContent(), "z.txt:101");
+  await action("Reveal current file").click();
+  await treeItem("z.txt").waitFor();
+  await afterPaint(page);
+  const inView = await treeItem("z.txt").evaluate((row) => {
+    const view = row.closest(".agw-file-scroll")!.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    return bounds.top >= view.top && bounds.bottom <= view.bottom;
+  });
+  assert.ok(inView);
+  assert.deepEqual(errors, []);
+});
+
+test("FilesSidebar_CreateRevealAndSearch_UsesRealProjectFilesAndPreservesSelection", async (t) => {
+  assert.ok(dataDirectory);
+  const workspace = await mkdtemp(resolve(dataDirectory, "explorer-"));
+  await mkdir(resolve(workspace, "docs"));
+  await writeFile(resolve(workspace, "docs", "guide.md"), "First\nSecond\n找到 A.B");
+  await writeFile(resolve(workspace, "a.b.ts"), "axb");
+  const extra = await mkdtemp(resolve(dataDirectory, "extra-"));
+  await writeFile(resolve(extra, "extra.txt"), "Additional directory");
+  const { page, action, treeItem, errors } = await openFiles(t, workspace, extra);
+  const docsIcon = treeItem("docs").locator(".agw-file-folder-icon");
+  assert.equal(
+    await docsIcon.evaluate((icon) => getComputedStyle(icon).fill === getComputedStyle(icon).color),
+    true,
+  );
+  await treeItem("docs").click();
+  await treeItem("guide.md").waitFor();
+  assert.equal(await docsIcon.evaluate((icon) => getComputedStyle(icon).fill), "none");
+  await action("New folder").click();
+  const folder = page.getByLabel("New folder path");
+  assert.equal(await folder.inputValue(), "docs/");
+  await folder.fill("docs/notes");
+  await folder.press("Enter");
+  await treeItem("notes").waitFor();
+  await action("New file").click();
+  const file = page.getByLabel("New file path");
+  assert.equal(await file.inputValue(), "docs/notes/");
+  await file.fill("../outside.txt");
+  await file.press("Enter");
+  await page.getByText("Enter a relative path with a valid name.").waitFor();
+  await file.fill("docs/notes/today.json");
+  await action("Create file").click();
+  await treeItem("today.json").waitFor();
+  assert.equal(await readFile(resolve(workspace, "docs/notes/today.json"), "utf8"), "");
+  await action("Collapse groups").click();
+  assert.ok(await treeItem("today.json").isHidden());
+  await action("Expand groups").click();
+  await treeItem("today.json").waitFor();
+  await treeItem("notes").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New folder" }).click();
+  assert.equal(await folder.inputValue(), "docs/notes/");
+  await folder.press("Escape");
+  await treeItem("docs").click();
+  await treeItem("today.json").waitFor({ state: "hidden" });
+  await action("Reveal current file").click();
+  await treeItem("today.json").waitFor();
+  await action("Search file contents").click();
+  const search = page.getByRole("textbox", { name: "Search file contents" });
+  await search.fill("a.b");
+  await search.press("Enter");
+  await page.getByText("1 matching line", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /找到/ }).click();
+  assert.equal(await page.getByLabel("Selected source").textContent(), "docs/guide.md:3");
+  await action("Reveal current file").click();
+  await page.locator('[data-file-path="docs/guide.md"][aria-selected="true"]').waitFor();
+  const checkColors = async () => {
+    const colors = await page
+      .locator(".agw-file-icon, .agw-file-folder-icon")
+      .evaluateAll((icons) => icons.map((icon) => getComputedStyle(icon).color));
+    assert.ok(new Set(colors).size >= 3, JSON.stringify(colors));
+    for (const color of colors) assert.doesNotMatch(color, /^rgb\((\d+), \1, \1\)$/);
+  };
+  await checkColors();
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await checkColors();
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  await page.addStyleTag({
+    path: resolve("../../extensions/mountain-paper-theme/themes/mountain-paper.css"),
+  });
+  await page.evaluate(() => document.documentElement.setAttribute("data-extension-theme", ""));
+  assert.equal(
+    await treeItem("guide.md")
+      .locator(".agw-file-name")
+      .evaluate((node) => getComputedStyle(node).fontSize),
+    "13px",
+  );
+  await checkColors();
+  await page.getByRole("combobox", { name: "Project directory" }).click();
+  await page.getByRole("option", { name: /extra-/ }).click();
+  await treeItem("extra.txt").waitFor();
+  await action("Reveal current file").click();
+  await page.locator('[data-file-path="docs/guide.md"][aria-selected="true"]').waitFor();
+  assert.equal(errors.length, 0, errors.join("\n"));
+  await action("New file").click();
+  await file.fill("docs/guide.md");
+  const rejected = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/files/write"),
+  );
+  await file.press("Enter");
+  assert.equal((await rejected).status(), 400);
+  await page.locator("form").getByRole("alert").waitFor();
+  assert.equal(
+    await readFile(resolve(workspace, "docs/guide.md"), "utf8"),
+    "First\nSecond\n找到 A.B",
+  );
+  await file.press("Escape");
+  await file.waitFor({ state: "hidden" });
+  assert.deepEqual(
+    errors.filter((error) => !error.includes("status of 400 (Bad Request)")),
+    [],
+  );
+});
 
 test("ConversationSidebar_ThemeClasses_ScaleWithTheInterfaceAndAcceptOverrides", async (t) => {
   const { page } = await open(t);

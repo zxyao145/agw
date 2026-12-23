@@ -36,6 +36,8 @@ export type MainWorkspaceProps = {
   onSetDefaultFileViewer?: (fileName: string, viewerId: string | null) => void;
   getChatActions(conversationId: string | null): DesktopChatActions;
   onChatSelection(id: string, selection: ChatSelection): void;
+  onOpenSource(path: string, lineNumber: number): void;
+  sourceTarget?: { tabId: string; lineNumber: number; onReveal(): void };
 };
 
 function notificationIdFromRequest(value: unknown): string | null {
@@ -93,6 +95,9 @@ function TabPanel({
           tab={tab}
           active={active}
           sourceAutoFocus={tab.id !== keyboardFileTabId}
+          reveal={
+            active && workspace.sourceTarget?.tabId === tab.id ? workspace.sourceTarget : undefined
+          }
           fileViewerDefaults={workspace.fileViewerDefaults}
           onSetDefaultFileViewer={workspace.onSetDefaultFileViewer}
         />

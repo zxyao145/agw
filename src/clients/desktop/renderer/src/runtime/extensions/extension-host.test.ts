@@ -357,6 +357,40 @@ test("composer insertion follows the latest visible registration", async () => {
   await assert.rejects(composer.insertText("missing"), absent);
 });
 
+test("explorer moves check unsaved files and retarget only tabs inside the moved folder", () => {
+  const nested = fileTab("docs/sub/file.md");
+  const other = fileTab("docs-old/sub/file.md");
+  host.tabs.activate(nested);
+  host.setSourceUnsaved(nested, "file.md");
+  assert.throws(() => host.checkExplorerMove(null, "docs", "notes"), /Save changes/);
+  host.setSourceUnsaved(nested, null);
+  assert.throws(() => host.checkExplorerMove(null, "docs", "docs-old"), /Close the existing tab/);
+  host.checkExplorerMove(null, "docs", "notes");
+  host.tabs.moveFiles(null, "docs", "notes");
+  const group = host.tabs.getSnapshot().group!;
+  assert.equal(group.activeTabId, nested);
+  const moved = group.tabs.find((tab) => tab.id === nested);
+  const untouched = group.tabs.find((tab) => tab.id === other);
+  assert.ok(moved?.kind === "file" && moved.path === "notes/sub/file.md");
+  assert.ok(untouched?.kind === "file" && untouched.path === "docs-old/sub/file.md");
+});
+
+test("openExplorerSource reuses the matching diff tab and pins the source in its directory", () => {
+  const directoryId = "0192f0c5-3c2a-7cc1-9d4e-6f1a2b3c4d61";
+  host.tabs.openFile({ directoryId, path: "notes.md", diffScope: "staged" }, { preview: true });
+  const id = host.tabs.getSnapshot().group!.activeTabId;
+  host.tabs.activate(viewerTab);
+  host.openExplorerSource(directoryId, "notes.md");
+  const group = host.tabs.getSnapshot().group!;
+  assert.equal(group.activeTabId, id);
+  assert.notEqual(id, viewerTab);
+  const tab = group.tabs.find((item) => item.id === id);
+  assert.ok(tab?.kind === "file");
+  assert.equal(tab.preview, false);
+  assert.equal(tab.diffScope, null);
+  assert.equal(tab.diffFileView, true);
+});
+
 test("openFile waits for its Project group and opens the tab with dirty files retained", async () => {
   const { page } = await showLoaded(VIEWER, fileNamed("notes.md"));
   await reportUnsaved(page, true);

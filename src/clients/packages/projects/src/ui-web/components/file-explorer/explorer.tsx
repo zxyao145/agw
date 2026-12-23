@@ -1,3 +1,5 @@
+"use client";
+
 import {
   listFiles,
   statFile,
@@ -9,7 +11,9 @@ import {
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@agw/components";
 import type { ProjectDirectoryOption } from "@agw/projects-core";
 import { ProjectFileScopeContext } from "./project-file-scope";
-import ExplorerHeader from "./explorer-header";
+import ExplorerHeader, { FileEntryForm, type EntryForm } from "./explorer-header";
+import { ExplorerRootMenu, parentOf, useExplorerOperations } from "./explorer-operations";
+import { ExplorerContentSearch } from "./explorer-content-search";
 import ExplorerFileError from "./explorer-file-error";
 import ExplorerFileEmpty from "./explorer-file-empty";
 import { ExplorerFileTree, ExplorerGitChangeTree, ProjectFileTree } from "./explorer-file-tree";
@@ -30,7 +34,11 @@ export default function Explorer({
   recursiveMode,
   onOnlyDiffChange,
   onFileDeleted,
+  beforeFileMove,
+  onFileMoved,
   onFileSelected,
+  onOpenSource,
+  onRevealInDirectory,
   selectedFilePath,
   selectedDiffScope,
   onFileReseted,
@@ -49,7 +57,11 @@ export default function Explorer({
   onOnlyDiffChange?: (value: boolean) => void;
 
   onFileDeleted: (filePath: string) => void;
+  beforeFileMove?: (source: string, destination: string) => void;
+  onFileMoved?: (source: string, destination: string) => void;
   onFileSelected: FileTreeSelectionHandler;
+  onOpenSource?: (path: string, lineNumber: number) => void;
+  onRevealInDirectory?: () => void;
   selectedFilePath?: string | null;
   selectedDiffScope?: GitDiffScope | null;
   onFileReseted: (filePath: string | null) => void;
@@ -62,9 +74,23 @@ export default function Explorer({
 }): React.ReactNode {
   const selectedDirectory = directories.find((directory) => directory.id === (directoryId ?? null));
   const [rootItems, setRootItems] = React.useState<FileItem[]>([]);
+  const [rootPath, setRootPath] = React.useState(rootDirectory);
   const [changeGroups, setChangeGroups] = React.useState<GitChangeGroup[]>([]);
   const [isLoading, setIsLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [searching, setSearching] = React.useState(false);
+  const [entry, setEntry] = React.useState<EntryForm | null>(null);
+  const [collapsed, setCollapsed] = React.useState(false);
+  const [folder, setFolder] = React.useState("");
+  const [reveal, setReveal] = React.useState<{
+    path: string;
+    created: boolean;
+    movedFrom?: string;
+  } | null>(null);
+  React.useEffect(() => {
+    setFolder(selectedFilePath?.split("/").slice(0, -1).join("/") ?? "");
+    setCollapsed(false);
+  }, [selectedFilePath]);
   const reloadTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const diffLoadRef = React.useRef<{ pending: boolean } | null>(null);
   const rootLoadGenerationRef = React.useRef(0);
@@ -97,6 +123,7 @@ export default function Explorer({
         return;
       }
       const items = data.items || [];
+      setRootPath(data.rootPath ?? rootDirectory);
 
       if (recursiveMode && onlyDiff) {
         setChangeGroups(buildGitChangeGroups(items, ""));
@@ -208,9 +235,50 @@ export default function Explorer({
     [onFileGitScopeChanged, scheduleRootDirectoryReload],
   );
 
+  const showTree = React.useCallback(() => {
+    setSearching(false);
+    setCollapsed(false);
+    setEntry(null);
+    if (onlyDiff) onOnlyDiffChange?.(false);
+  }, [onlyDiff, onOnlyDiffChange]);
+
+  const create = React.useCallback(
+    (parent: string, type: FileItem["type"]) => {
+      showTree();
+      setEntry({ parent, type });
+    },
+    [showTree],
+  );
+
+  const changed = (item: FileItem, movedFrom?: string) => {
+    if (movedFrom) onFileMoved?.(movedFrom, item.path);
+    if (!mountedRef.current) return;
+    showTree();
+    if (!onlyDiff && (!parentOf(item.path) || (movedFrom && !parentOf(movedFrom))))
+      void loadRootDirectory();
+    setReveal({ path: item.path, created: true, movedFrom });
+    setFolder(item.type === "directory" ? item.path : parentOf(item.path));
+  };
+  const operations = useExplorerOperations({
+    projectId,
+    directoryId,
+    root: rootPath,
+    beforeMove: beforeFileMove,
+    changed,
+    rename: (item) => {
+      showTree();
+      setEntry({ parent: parentOf(item.path), type: item.type, originalName: item.name });
+    },
+  });
   const scope = React.useMemo(
-    () => ({ projectId, directoryId, directoryName: selectedDirectory?.name }),
-    [projectId, directoryId, selectedDirectory?.name],
+    () => ({
+      projectId,
+      directoryId,
+      directoryName: selectedDirectory?.name,
+      onCreate: onOpenSource ? create : undefined,
+      operations: onOpenSource ? operations : undefined,
+    }),
+    [projectId, directoryId, selectedDirectory?.name, create, onOpenSource, operations],
   );
   return (
     <ProjectFileScopeContext.Provider value={scope}>
@@ -254,52 +322,98 @@ export default function Explorer({
           loadRootDirectory={loadRootDirectory}
           rootDirectory={rootDirectory}
           onlyDiff={onlyDiff}
-          onOnlyDiffChange={onOnlyDiffChange}
+          onOnlyDiffChange={
+            onOnlyDiffChange &&
+            ((diff) => {
+              setEntry(null);
+              setSearching(false);
+              setCollapsed(false);
+              setReveal(null);
+              onOnlyDiffChange(diff);
+            })
+          }
+          actions={
+            onOpenSource && {
+              create: (type) => create(folder, type),
+              searching,
+              search: () => {
+                setEntry(null);
+                setSearching(!searching);
+              },
+              collapsed,
+              toggleGroups: () => {
+                setSearching(false);
+                setEntry(null);
+                setCollapsed(!collapsed);
+                setFolder("");
+              },
+              reveal: selectedFilePath
+                ? () => {
+                    showTree();
+                    setReveal({ path: selectedFilePath, created: false });
+                  }
+                : onRevealInDirectory,
+            }
+          }
         />
 
-        <div className="agw-file-scroll flex-1 min-h-0 overflow-y-auto agw-scrollbar">
-          <div className="p-2">
-            {error && <ExplorerFileError message={error} />}
+        {entry && (
+          <FileEntryForm
+            key={JSON.stringify(entry)}
+            projectId={projectId}
+            directoryId={directoryId}
+            entry={entry}
+            onRename={operations.move}
+            onCreated={(item) => {
+              changed(item);
+              if (mountedRef.current && item.type === "file") onOpenSource?.(item.path, 1);
+            }}
+            onCancel={() => setEntry(null)}
+          />
+        )}
+        {searching && onOpenSource && (
+          <ExplorerContentSearch
+            projectId={projectId}
+            onOpen={onOpenSource}
+            onClose={() => setSearching(false)}
+          />
+        )}
+        <ExplorerRootMenu>
+          <div
+            hidden={searching || (collapsed && !changeGroups.length)}
+            className="agw-file-scroll flex-1 min-h-0 overflow-y-auto agw-scrollbar"
+          >
+            <div className="agw-file-list p-2">
+              {error && <ExplorerFileError message={error} />}
 
-            {!error && !isLoading && rootItems.length === 0 && changeGroups.length === 0 && (
-              <ExplorerFileEmpty rootDirectory={rootDirectory} />
-            )}
+              {!error && !isLoading && rootItems.length === 0 && changeGroups.length === 0 && (
+                <ExplorerFileEmpty rootDirectory={rootDirectory} />
+              )}
 
-            {!error && changeGroups.length > 0 && (
-              <ExplorerGitChangeTree
-                projectId={projectId}
-                groups={changeGroups}
-                onFileSelect={onFileSelected}
-                selectedPath={selectedFilePath}
-                selectedDiffScope={selectedDiffScope}
-                onFileDeleted={handleFileDeleted}
-                onFileReset={handleFileReset}
-                onGitScopeChanged={handleGitScopeChanged}
-                contextMenuItems={contextMenuItems}
-              />
-            )}
+              {!error && changeGroups.length > 0 && (
+                <ExplorerGitChangeTree
+                  collapsed={collapsed}
+                  projectId={projectId}
+                  groups={changeGroups}
+                  onFileSelect={onFileSelected}
+                  selectedPath={selectedFilePath}
+                  selectedDiffScope={selectedDiffScope}
+                  onFileDeleted={handleFileDeleted}
+                  onFileReset={handleFileReset}
+                  onGitScopeChanged={handleGitScopeChanged}
+                  contextMenuItems={contextMenuItems}
+                />
+              )}
 
-            {!error && rootItems.length > 0 && subscribeFileChanges && !onlyDiff ? (
-              <ProjectFileTree
-                key={JSON.stringify([projectId, directoryId])}
-                projectId={projectId}
-                rootItems={rootItems}
-                subscribe={subscribeFileChanges}
-                onFileSelect={onFileSelected}
-                selectedPath={selectedFilePath}
-                onFileDeleted={handleFileDeleted}
-                onFileReset={handleFileReset}
-                contextMenuItems={contextMenuItems}
-                refreshSignal={refreshSignal}
-              />
-            ) : (
-              !error &&
-              rootItems.length > 0 && (
-                <ExplorerFileTree
+              {!error && rootItems.length > 0 && subscribeFileChanges && !onlyDiff ? (
+                <ProjectFileTree
+                  revealRequest={reveal}
+                  onRevealed={() => setReveal(null)}
+                  onFolderChange={setFolder}
+                  key={JSON.stringify([projectId, directoryId])}
                   projectId={projectId}
                   rootItems={rootItems}
-                  onlyDiff={onlyDiff}
-                  recursiveMode={recursiveMode}
+                  subscribe={subscribeFileChanges}
                   onFileSelect={onFileSelected}
                   selectedPath={selectedFilePath}
                   onFileDeleted={handleFileDeleted}
@@ -307,10 +421,26 @@ export default function Explorer({
                   contextMenuItems={contextMenuItems}
                   refreshSignal={refreshSignal}
                 />
-              )
-            )}
+              ) : (
+                !error &&
+                rootItems.length > 0 && (
+                  <ExplorerFileTree
+                    projectId={projectId}
+                    rootItems={rootItems}
+                    onlyDiff={onlyDiff}
+                    recursiveMode={recursiveMode}
+                    onFileSelect={onFileSelected}
+                    selectedPath={selectedFilePath}
+                    onFileDeleted={handleFileDeleted}
+                    onFileReset={handleFileReset}
+                    contextMenuItems={contextMenuItems}
+                    refreshSignal={refreshSignal}
+                  />
+                )
+              )}
+            </div>
           </div>
-        </div>
+        </ExplorerRootMenu>
       </div>
     </ProjectFileScopeContext.Provider>
   );

@@ -54,6 +54,7 @@ export interface Scenario {
   diffScope?: GitDiffScope;
   comments?: CommentData[];
   editable?: EditableScenario;
+  revealLine?: number;
   showSourceAccessory?: boolean;
 }
 
@@ -95,6 +96,11 @@ function useEditableSource(
   model: CodeTextModel | null,
 ): EditableSource | undefined {
   const [state, setState] = React.useState(scenario.editable);
+  const [reveal, setReveal] = React.useState(() =>
+    scenario.revealLine
+      ? { lineNumber: scenario.revealLine, onReveal: () => setReveal(undefined) }
+      : undefined,
+  );
   React.useEffect(() => {
     const listener = (update: Partial<EditableScenario>) =>
       setState((current) => (current === undefined ? current : { ...current, ...update }));
@@ -130,8 +136,8 @@ function useEditableSource(
     () =>
       state === undefined
         ? undefined
-        : { document, show: () => record("show", scenario.selectedFile) },
-    [state, document, scenario.selectedFile],
+        : { document, reveal, show: () => record("show", scenario.selectedFile) },
+    [state, document, reveal, scenario.selectedFile],
   );
 }
 

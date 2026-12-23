@@ -324,6 +324,25 @@ export class WorkspaceTabsStore {
     );
   }
 
+  public moveFiles(directoryId: string | null, source: string, destination: string): void {
+    const group = this.requireGroup();
+    const tabs = group.tabs.map((tab) => {
+      if (
+        tab.kind !== "file" ||
+        tab.directoryId !== directoryId ||
+        (tab.path !== source && !tab.path.startsWith(source + "/"))
+      )
+        return tab;
+      return {
+        ...tab,
+        path: destination + tab.path.slice(source.length),
+        diffScope: null,
+        diffFileView: true,
+      };
+    });
+    if (tabs.some((tab, i) => tab !== group.tabs[i])) this.commit({ ...group, tabs });
+  }
+
   public removeFiles(directoryId: string | null, path: string): void {
     this.remove(
       this.requireGroup(),

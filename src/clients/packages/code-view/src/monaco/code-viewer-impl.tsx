@@ -190,6 +190,19 @@ export default function CodeViewerImpl(props: CodeViewerProps) {
     if (shared) side.editor.render();
   }, [editable, shown, side, shared]);
 
+  const reveal = content.kind === "editable" ? content.reveal : undefined;
+  React.useLayoutEffect(() => {
+    if (!shown || !side || !reveal) return;
+    const { editor } = side;
+    const model = editor.getModel();
+    if (!model) return;
+    const lineNumber = Math.min(reveal.lineNumber, model.getLineCount());
+    editor.setPosition({ lineNumber, column: 1 });
+    editor.revealLineInCenter(lineNumber);
+    editor.focus();
+    reveal.onReveal();
+  }, [shown, side, reveal]);
+
   const reportLines = React.useEffectEvent((changes: readonly LineChange[]) => {
     if (content.kind === "editable") content.onDidChangeLines(changes);
   });

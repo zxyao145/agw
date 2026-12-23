@@ -55,7 +55,7 @@ public class FilesController : ControllerBase
         }
 
         var items = result.Value!.Items.Select(entry => ToFileItem(entry, directoryId)).ToList();
-        return ApiResult.Ok(new FileListResponse { Items = items });
+        return ApiResult.Ok(new FileListResponse { RootPath = result.Value.RootPath, Items = items });
     }
 
     [HttpGet("stat")]
@@ -242,6 +242,28 @@ public class FilesController : ControllerBase
         return MapEntryResult(result, directoryId);
     }
 
+    [HttpPost("copy")]
+    [ProducesResponseType(typeof(ApiResult<FileItem>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CopyAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromQuery] string? sourcePath,
+        [FromQuery] string? destinationPath,
+        [FromQuery] Guid? directoryId = null
+    )
+    {
+        var result = await _fileAppService.CopyAsync(
+            projectId,
+            sourcePath,
+            destinationPath,
+            RequestCancellationToken,
+            directoryId
+        );
+        return MapEntryResult(result, directoryId);
+    }
+
     [HttpPost("move")]
     [ProducesResponseType(typeof(ApiResult<FileItem>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status400BadRequest)]
@@ -379,6 +401,40 @@ public class FilesController : ControllerBase
             ? await _fileAppService.StageAsync(projectId, path, RequestCancellationToken, directoryId)
             : await _fileAppService.UnstageAsync(projectId, path, RequestCancellationToken, directoryId);
         return MapMutationResult(result);
+    }
+
+    [HttpGet("search-content")]
+    [ProducesResponseType(typeof(ApiResult<FileContentSearchResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SearchContentAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromQuery] string? keyword,
+        [FromQuery] Guid? directoryId = null,
+        [FromQuery] string? afterPath = null,
+        [FromQuery] int? afterLine = null
+    )
+    {
+        var result = await _fileAppService.SearchContentAsync(
+            projectId,
+            directoryId,
+            keyword,
+            afterPath,
+            afterLine,
+            RequestCancellationToken
+        );
+        if (result.Status != FileOperationStatus.Success)
+        {
+            return MapError(result);
+        }
+        var page = result.Value!;
+        return ApiResult.Ok(
+            new FileContentSearchResponse(
+                page.Matches.Select(hit => new FileContentSearchResult(hit.Path, hit.LineNumber, hit.Preview)).ToList(),
+                page.HasMore
+            )
+        );
     }
 
     [HttpGet("search")]
