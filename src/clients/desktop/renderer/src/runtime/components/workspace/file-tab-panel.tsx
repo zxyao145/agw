@@ -19,6 +19,7 @@ import { fileViewerDefault } from "../../extensions/workspace-registry";
 import type { FileTab } from "../../extensions/workspace-tab";
 import { useEditableSource } from "../../source/use-editable-source";
 import { ExtensionView, ExtensionViewInfo, reloadExtensionView } from "./extension-view";
+import { WorkspaceIconView } from "./workspace-icon";
 
 function SourceFloatingChatContext({
   host,
@@ -102,6 +103,7 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
     return {
       id: view.id,
       title: view.title,
+      icon: <WorkspaceIconView icon={view.icon} className="size-3.5" />,
       unsaved: snapshot.unsavedInstanceKeys.includes(instanceKey),
       saveStatus: snapshot.saveStatuses[instanceKey] ?? null,
       topItems: items.filter((item) => item.placement === "top"),

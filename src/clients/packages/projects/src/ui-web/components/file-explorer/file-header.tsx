@@ -12,7 +12,7 @@ const FileHeader = ({
   actions?: ReactNode;
 }) => {
   return (
-    <div className="agw-file-header">
+    <div className="agw-file-header @container/file-header">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <File className="size-4 shrink-0 text-muted-foreground" />

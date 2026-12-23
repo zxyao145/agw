@@ -10,7 +10,7 @@ import {
   ErrorBoundary,
   cn,
 } from "@agw/components";
-import { Eye, FileDiff, MoreHorizontal } from "lucide-react";
+import { CodeXml, Eye, FileDiff, MoreHorizontal } from "lucide-react";
 
 import { ProjectFileScopeContext, type ProjectFileScope } from "./project-file-scope";
 import type { GitDiffResponse, GitDiffScope } from "../../../services/files";
@@ -32,6 +32,7 @@ export type FileViewerSaveStatus = "saved" | "unsaved" | "saving" | "changed-on-
 export type FileViewerOption = {
   id: string;
   title: string;
+  icon?: React.ReactNode;
   /** 有未保存修改。Has unsaved changes. */
   unsaved: boolean;
   /**
@@ -387,13 +388,14 @@ export default function FileContent({
                         <div
                           role="tablist"
                           aria-label="File views"
-                          className="agw-file-views agw-toolbar"
+                          className="agw-file-views grid max-w-[55cqi] auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5 dark:bg-background/75"
                         >
                           {[
                             ...viewers,
                             {
                               id: SOURCE_VIEWER_ID,
                               title: "Source",
+                              icon: <CodeXml aria-hidden="true" className="size-3.5" />,
                               unsaved: sourceDocument?.unsaved ?? false,
                               saveStatus: null,
                               topItems: [],
@@ -406,17 +408,34 @@ export default function FileContent({
                               variant="ghost"
                               size="sm"
                               role="tab"
+                              title={viewer.title}
                               aria-selected={viewer.id === activeViewerId}
                               data-file-viewer-tab={viewer.id}
                               className={cn(
-                                "agw-file-view h-6 cursor-pointer gap-1 px-2 font-normal text-muted-foreground hover:text-foreground",
-                                viewer.id === activeViewerId &&
-                                  "bg-accent font-medium text-foreground",
+                                "agw-file-view relative h-6 min-w-0 cursor-pointer gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:z-10 focus-visible:ring-2",
+                                viewer.id === activeViewerId
+                                  ? "bg-background text-foreground shadow-xs inset-ring-1 inset-ring-foreground/5 hover:bg-background dark:bg-foreground/12 dark:hover:bg-foreground/12"
+                                  : "text-muted-foreground hover:bg-background/50 hover:text-foreground dark:hover:bg-foreground/5",
                               )}
                               onClick={() => choose(viewer.id)}
                             >
-                              {viewer.unsaved ? <span aria-label="Unsaved changes">●</span> : null}
-                              {viewer.title}
+                              {viewer.unsaved ? (
+                                <span
+                                  aria-label="Unsaved changes"
+                                  className="absolute top-0.5 right-0.5 text-[0.5rem] leading-none text-foreground"
+                                >
+                                  ●
+                                </span>
+                              ) : null}
+                              {viewer.icon}
+                              <span
+                                className={cn(
+                                  "truncate",
+                                  viewer.icon && "@max-lg/file-header:sr-only",
+                                )}
+                              >
+                                {viewer.title}
+                              </span>
                             </Button>
                           ))}
                         </div>

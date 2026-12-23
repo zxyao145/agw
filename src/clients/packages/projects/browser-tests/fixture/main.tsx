@@ -7,6 +7,7 @@ import "./fixture.css";
 
 import * as React from "react";
 import { createRoot } from "react-dom/client";
+import { BookOpen, SquarePen } from "lucide-react";
 import { type CodeTextModel, CodeViewAppearanceProvider } from "@agw/code-view";
 import { loadCodeTextModel } from "@agw/code-view/text-model";
 
@@ -42,10 +43,13 @@ export interface EditableScenario {
   error: { code: string | null; message: string } | null;
 }
 
+const viewerIcons = { BookOpen, SquarePen };
+export type ScenarioViewer = Omit<FileViewerOption, "icon"> & { icon?: keyof typeof viewerIcons };
+
 export interface Scenario {
   selectedFile: string;
   fileContent?: string;
-  viewers?: FileViewerOption[];
+  viewers?: ScenarioViewer[];
   handlers?: Handler[];
   defaultFileViewerId?: string | null;
   onlyDiff?: boolean;
@@ -177,7 +181,10 @@ function App({ scenario, model }: { scenario: Scenario; model: CodeTextModel | n
           comments={comments}
           setComments={setComments}
           fileContent={scenario.fileContent ?? "# Title"}
-          fileViewers={scenario.viewers}
+          fileViewers={scenario.viewers?.map(({ icon, ...viewer }) => {
+            const Icon = icon && viewerIcons[icon];
+            return { ...viewer, icon: Icon && <Icon aria-hidden="true" className="size-3.5" /> };
+          })}
           renderFileViewer={(viewerId) => <div data-testid="viewer">viewer {viewerId}</div>}
           renderFileViewerInfo={
             handlers.has("renderFileViewerInfo")
