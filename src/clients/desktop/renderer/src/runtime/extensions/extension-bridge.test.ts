@@ -166,6 +166,7 @@ async function createHarness(permissions: ExtensionPermission[], options: Harnes
   const unsaved: [string, string, boolean][] = [];
   const saveStatuses: [string, string, string | null][] = [];
   const fileHeaderItems: [string, string, unknown][] = [];
+  const tabToolbarItems: [string, string, unknown][] = [];
   const floatingChats: { method: string; frameId: string; pageId: string; context?: unknown }[] =
     [];
   let currentReleaseHash = options.releaseHash ?? null;
@@ -303,6 +304,7 @@ async function createHarness(permissions: ExtensionPermission[], options: Harnes
     },
     setUnsavedChanges: (frameId, pageId, value) => unsaved.push([frameId, pageId, value]),
     setSaveStatus: (frameId, pageId, status) => saveStatuses.push([frameId, pageId, status]),
+    setTabToolbarItems: (frameId, pageId, items) => tabToolbarItems.push([frameId, pageId, items]),
     setFileHeaderItems: (frameId, pageId, items) => fileHeaderItems.push([frameId, pageId, items]),
     confirmOpenExternal: async (_extensionId, url) => {
       linkRequests.push(url);
@@ -401,6 +403,7 @@ async function createHarness(permissions: ExtensionPermission[], options: Harnes
     unsaved,
     saveStatuses,
     fileHeaderItems,
+    tabToolbarItems,
     uri: (path: string) =>
       formatCloudUri({ serverId: "local", projectId: PROJECT, directoryId: null, path }),
     localUri: (path: string) => pathToFileURL(join(storage.path, path)).toString(),
@@ -854,6 +857,66 @@ test("only file viewers report a save status, and only the known statuses", asyn
     ["frame-1", "page-1", "changed-on-disk"],
     ["frame-1", "page-1", null],
   ]);
+});
+
+test("only tab pages can replace and clear their Tab Toolbar without extra permissions", async () => {
+  const item = { id: "refresh", icon: "RefreshCw", tooltip: "Refresh", placement: "toolbar" };
+  for (const kind of ["mainView", "fileViewer"] as const) {
+    const view = await createHarness([], { kind });
+    await view.endpoint.request("workspace.setTabToolbarItems", {
+      items: [{ ...item, frameId: "other", html: "<div>" }],
+    });
+    await view.api.workspace.setTabToolbarItems([]);
+    assert.deepEqual(view.tabToolbarItems, [
+      ["frame-1", "page-1", [item]],
+      ["frame-1", "page-1", []],
+    ]);
+  }
+  for (const kind of [
+    "sidebarView",
+    "background",
+    "settings",
+    "workspaceDialog",
+    "floatingPopup",
+  ] as const) {
+    const view = await createHarness([], { kind });
+    await assert.rejects(view.api.workspace.setTabToolbarItems([]), {
+      code: "ERR_UNSUPPORTED_OPERATION",
+    });
+    assert.deepEqual(view.tabToolbarItems, []);
+  }
+});
+
+test("the bridge rejects invalid Tab Toolbar lists as a whole", async () => {
+  const view = await createHarness([]);
+  const item = {
+    id: "graph",
+    icon: "GitGraph",
+    tooltip: "Graph",
+    placement: "view",
+    selected: true,
+  };
+  for (const items of [
+    null,
+    [null],
+    [item, item],
+    [item, { ...item, id: "history" }],
+    [{ ...item, placement: "toolbar" }],
+    [{ ...item, placement: "aside" }],
+    [{ ...item, id: " " }],
+    [{ ...item, icon: "" }],
+    [{ ...item, tooltip: "x".repeat(81) }],
+    [{ ...item, order: 0.5 }],
+    [{ ...item, selected: 1 }],
+    [{ ...item, disabled: "false" }],
+    [{ ...item, loading: null }],
+    Array.from({ length: 17 }, (_, i) => ({ ...item, id: String(i), selected: false })),
+  ]) {
+    await assert.rejects(view.endpoint.request("workspace.setTabToolbarItems", { items }), {
+      code: "ERR_INVALID_ARGUMENT",
+    });
+  }
+  assert.deepEqual(view.tabToolbarItems, []);
 });
 
 test("only file viewers set file header items, and the host receives only the known fields", async () => {

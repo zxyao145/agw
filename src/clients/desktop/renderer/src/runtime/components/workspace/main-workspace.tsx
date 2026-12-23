@@ -22,6 +22,7 @@ import { activeTabOf, type WorkspaceTabsSnapshot } from "../../extensions/worksp
 import { ChatTabPanel, type ChatSelection, type DesktopChatActions } from "./chat-tab-panel";
 import { EmptyWorkspace } from "./empty-workspace";
 import { ExtensionTabView, reloadExtensionView } from "./extension-view";
+import { TabToolbar } from "./tab-toolbar";
 import { FileTabPanel } from "./file-tab-panel";
 import { JobsWorkspace } from "./jobs-workspace";
 import { WindowFloatingChatButton } from "./window-floating-chat-button";
@@ -309,6 +310,8 @@ export function MainWorkspace(props: MainWorkspaceProps) {
   const { registry, tabViews } = useTabPresentation(props);
   const fullView = workspaceLayout.fullWorkspaceViewId;
   const activeTab = activeTabOf(group);
+  const instanceKey = activeTab?.kind === "extension" ? tabInstanceKey(activeTab.id) : null;
+  const toolbar = instanceKey && snapshot.tabToolbarItems[instanceKey];
   const [fileActions, setFileActions] = React.useState<HTMLDivElement | null>(null);
   const renderFileToolbar = React.useCallback(
     (actions: React.ReactNode) => fileActions && createPortal(actions, fileActions),
@@ -339,7 +342,15 @@ export function MainWorkspace(props: MainWorkspaceProps) {
       {group && tabStripVisible ? (
         <div className="agw-workspace-toolbar">
           <WorkspaceTabStrip key={groupKey} workspace={props} group={group} tabViews={tabViews} />
-          <div ref={setFileActions} className="agw-workspace-file-actions" />
+          <div ref={setFileActions} className="agw-workspace-file-actions">
+            {instanceKey && toolbar ? (
+              <TabToolbar
+                key={instanceKey}
+                items={toolbar}
+                onSelect={(item) => host.selectTabToolbarItem(instanceKey, item)}
+              />
+            ) : null}
+          </div>
         </div>
       ) : null}
       <main

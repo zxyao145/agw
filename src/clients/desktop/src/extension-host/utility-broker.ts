@@ -301,6 +301,8 @@ export class UtilityExtensionBroker {
         this.requestWorkbench<void>("setUnsavedChanges", [frameId, pageId, unsaved]),
       setSaveStatus: (frameId, pageId, status) =>
         this.requestWorkbench<void>("setSaveStatus", [frameId, pageId, status]),
+      setTabToolbarItems: (frameId, pageId, items) =>
+        this.requestWorkbench<void>("setTabToolbarItems", [frameId, pageId, items]),
       setFileHeaderItems: (frameId, pageId, items) =>
         this.requestWorkbench<void>("setFileHeaderItems", [frameId, pageId, items]),
       confirmOpenExternal: (extensionId, url) =>

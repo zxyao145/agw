@@ -57,6 +57,7 @@ function snapshot(overrides: Partial<ExtensionHostSnapshot> = {}): ExtensionHost
     unsavedSourceTabIds: [],
     saveStatuses: {},
     fileHeaderItems: {},
+    tabToolbarItems: {},
     imagePreview: null,
     workspaceMenu: null,
     workspaceDialog: null,

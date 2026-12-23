@@ -2,7 +2,7 @@
 title: "开发 Server 与 Desktop 扩展"
 description: "使用 Agw.Extensions.Sdk 与 @agw/extension-sdk 开发、打包与调试可加载扩展。"
 weight: 45
-lastmod: 2026-11-26
+lastmod: 2026-12-23
 translationKey: docs/development/extension-sdk
 ---
 
@@ -207,11 +207,36 @@ defineView({
 
 ### 常用 `ExtensionApi` 能力
 
-- **工作区与标签页（`workspace`）**：`openMainView(id, params?, options?)` 在当前 Project 的标签页组中打开或激活主视图（支持 `key`、`title`、`preview` 与最大 64 KiB 的 JSON `params`）；`openFile(uri, options?)` 打开云端文件标签页；文件查看器可通过 `setUnsavedChanges(unsaved)` 标记未保存状态，通过 `setFileHeaderItems(items)` 向文件标题栏的 **More** 菜单添加操作项。
+- **工作区与标签页（`workspace`）** 支持用 `openMainView(id, params?, options?)` 在当前 Project 中打开或激活主视图，指定 `key`、`title`、`preview` 和最大 64 KiB 的 JSON `params`。用 `openFile(uri, options?)` 打开云端文件标签页。主视图和文件查看器都可以通过 `setTabToolbarItems(items)` 提供标签页操作。
 - **文件与文档会话（`fs`、`documents`）**：`fs.readTextDocument`、`fs.writeTextDocument` 与 `fs.listTextEncodings` 在主进程处理编码检测与转换；`fs.writeFile` 支持 `expectedSha256` 做并发写入保护；`documents.openText` 与 `documents.openBinary` 提供完整的文档编辑会话，自动接管 `Cmd/Ctrl+S` 保存、保存状态展示与磁盘变更冲突提示。
 - **悬浮对话与消息观察（`chat`）**：声明 `chat.composer` 后，视图可调用 `chat.createFloatingChat({ context })` 创建可拖拽停靠的悬浮对话按钮，并通过 `setContext` 同步当前文档路径，或调用 `chat.composer.insertText` 向输入框插入文本。声明 `chat.observe` 可通过 `chat.observe(filter, listener)` 订阅当前 Server 连接上的对话通信事件（每个扩展最多 16 个订阅）。
 - **会话执行（`execution`）**：声明 `execution` 后，调用 `execution.createSession` 打开执行会话。Server 记录对话创建者，扩展只能写入自己创建的对话、尚未接受过回合的开放对话以及新建对话；其他方已保存的对话会返回 `readOnly: true`。
 - **界面与主题（`ui`、`dialog`、`theme`）**：`ui.openExternal` 打开外部链接（未在 `hostPermissions` 中的地址会弹窗确认）；`ui.previewImage` 复用宿主图片预览层；`dialog.showMessageBox` 弹出确认对话框；`theme.apply()` 与 `theme.onDidChange` 同步宿主明暗模式、主题变量及 CSS 主题。
+
+### Tab Toolbar
+
+所有 Desktop 扩展的 `mainViews` 和 `fileViewers` 都可以使用标签栏右侧的 Tab Toolbar，无需额外权限。操作调用其他 API 时仍需相应权限。Desktop 只显示当前标签页中选定视图的操作。图标在悬停或获得键盘焦点时显示提示，窗口变窄时，靠后的操作会移入 **More**，标签栏保持单行。
+
+在 `defineView` 的 `onLoad(api)` 中订阅选择事件并设置操作。下面的 `refresh` 和 `exportData` 由扩展提供。在 `onUnload` 中调用 `subscription.dispose()` 取消订阅。
+
+```ts
+const subscription = api.workspace.onDidSelectTabToolbarItem(({ id }) => {
+  if (id === "refresh") refresh();
+  if (id === "export") exportData();
+});
+await api.workspace.setTabToolbarItems([
+  { id: "refresh", icon: "RefreshCw", tooltip: "刷新", placement: "toolbar", order: 10 },
+  { id: "export", icon: "Download", tooltip: "导出", placement: "menu", order: 20 },
+]);
+```
+
+- 每次调用会替换当前页面的整组操作，最多 16 项，传入 `[]` 可清空。同一视图打开多个标签页时，各自独立。页面关闭或重新加载后，Desktop 清除该页面的操作。
+- `id` 在列表内唯一，长度为 1 到 64 个字符。`icon` 使用 Desktop 的 Lucide `icons` 集合中的名称。`tooltip` 长度为 1 到 80 个字符，同时用作无障碍名称和菜单文字。`id` 和 `tooltip` 均不能只含空格。
+- `placement` 为 `view` 时，图标组成互斥的视图切换组。只有该组可以设置 `selected`，最多选中一项。收到 `{ id }` 后由扩展切换视图，再次提交列表更新选中状态。
+- `toolbar` 用于常用操作，排在视图组之后。`menu` 固定放在 **More** 中，排在因空间不足而移入的操作之后。各组按整数 `order` 从小到大排列，默认值为 `0`，相同值按声明顺序排列。
+- `disabled` 或 `loading` 为 `true` 时无法触发操作，加载期间显示进度图标。参数无效时返回 `ERR_INVALID_ARGUMENT`，原列表保持不变。其他类型的页面调用时返回 `ERR_UNSUPPORTED_OPERATION`。
+
+文件查看器仍可用 `setFileHeaderItems` 在同一个 **More** 菜单中添加勾选项和子菜单，并通过 `onDidSelectFileHeaderItem` 接收选择事件。切换到 Source 或查看差异时，查看器的操作会隐藏。文件的未保存标记由文档会话或 `setUnsavedChanges` 管理，显示在标签右侧。
 
 ### 主题扩展（JSON 与 CSS）
 

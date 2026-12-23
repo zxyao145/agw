@@ -26,6 +26,59 @@ await api.workspace.openMainView(
 await api.workspace.openFile(uri, { preview: true });
 ```
 
+## Tab Toolbar
+
+Every Desktop extension can use the Tab Toolbar from a `mainViews` or `fileViewers` page. Desktop renders the active page's controls on the right of the tab strip. Registration needs no additional permission. An action still needs the permissions for the APIs it calls.
+
+Call `api.workspace.setTabToolbarItems(items)` in `onLoad` and publish a complete list whenever the state changes. A list has at most 16 items. Pass `[]` to clear it. Each page owns its list, including separate tabs of the same view. A retained page keeps its list while hidden. Reloading or closing a page clears it. Only the selected file viewer contributes actions. Switching to Source or a diff hides them.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Unique nonblank ID within this list, 1–64 characters. The selection event carries this ID. |
+| `icon` | A name from Desktop's Lucide `icons` collection, such as `RefreshCw` or `Download`. |
+| `tooltip` | Nonblank text, 1–80 characters. Desktop uses it for hover and focus hints, the accessible name and the menu label. |
+| `placement` | `view` for a mutually exclusive mode, `toolbar` for a frequent action, or `menu` for a command in **More**. |
+| `order?` | Safe integer, default `0`. Lower values appear first within each group. Ties keep list order. |
+| `selected?` | Boolean for `view` items only. At most one may be selected. The extension updates selection by publishing the next list. |
+| `disabled?`, `loading?` | Either boolean blocks selection when true. Loading also shows a spinner. |
+
+Views precede quick actions. When space runs out, Desktop moves items from the end of that sequence to **More**, ahead of explicit menu items. The same `workspace.onDidSelectTabToolbarItem` listener receives `{ id }` in either location. Invalid lists reject with `ERR_INVALID_ARGUMENT` and leave the current list intact. Other frame kinds receive `ERR_UNSUPPORTED_OPERATION`.
+
+This view switches between history and graph, refreshes the data and can export it from **More**.
+
+```ts
+import { defineView, type Disposable } from "@agw/extension-sdk";
+import { render, refresh, exportData } from "./history";
+
+let subscription: Disposable;
+defineView({
+  async onLoad(api) {
+    let mode = "history";
+    const publish = () => api.workspace.setTabToolbarItems([
+      { id: "history", placement: "view", icon: "Clock", tooltip: "History", selected: mode === "history" },
+      { id: "graph", placement: "view", icon: "GitGraph", tooltip: "Graph", selected: mode === "graph" },
+      { id: "refresh", placement: "toolbar", icon: "RefreshCw", tooltip: "Refresh", order: 10 },
+      { id: "export", placement: "menu", icon: "Download", tooltip: "Export", order: 20 },
+    ]);
+    subscription = api.workspace.onDidSelectTabToolbarItem(({ id }) => {
+      if (id === "history" || id === "graph") {
+        mode = id;
+        render(mode);
+        void publish().catch(console.error);
+      } else if (id === "refresh") refresh();
+      else if (id === "export") exportData();
+    });
+    render(mode);
+    await publish();
+  },
+  onUnload() {
+    subscription.dispose();
+  },
+});
+```
+
+File viewers can also use `workspace.setFileHeaderItems` for existing checkboxes and nested menus. They share **More** and keep their own `onDidSelectFileHeaderItem` event. Use document sessions or `workspace.setUnsavedChanges` for the tab's unsaved indicator.
+
 ## System floating button
 
 Declare the `ui.floatingButton` permission in the manifest. Register the button in the extension background and bind it to commands from `defineBackground`.

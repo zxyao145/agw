@@ -136,7 +136,10 @@ export class ExtensionWorkbench {
         createExtensionError("ERR_UNKNOWN_METHOD", `Unknown workbench command: ${method}`),
       );
     }
-    const replaceable = method === "setSaveStatus" || method === "setFileHeaderItems";
+    const replaceable =
+      method === "setSaveStatus" ||
+      method === "setFileHeaderItems" ||
+      method === "setTabToolbarItems";
     if (replaceable) {
       const index = this.queue.findIndex(
         (action) =>

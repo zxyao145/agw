@@ -54,6 +54,11 @@ export type FileViewerOption = {
    * Items shown at the end of the "More" menu while the viewer is selected; an item with `menu` is a submenu.
    */
   bottomItems: readonly FileViewerMenuEntry[];
+  /** 将当前查看器的操作和文件菜单放在同一行。Combines the selected viewer's actions and file menu. */
+  renderTabToolbar?(
+    menu: React.ReactNode,
+    onCloseAutoFocus: (event: Event) => void,
+  ): React.ReactNode;
 };
 
 const SOURCE_VIEWER_ID = "source";
@@ -404,6 +409,19 @@ export default function FileContent({
       : [],
     viewerItems(activeViewer?.bottomItems ?? []),
   ].filter((group) => group.length > 0);
+  const moreMenu = moreMenuGroups.length
+    ? moreMenuGroups.map((group, index) => (
+        <React.Fragment key={index}>
+          {index > 0 ? <DropdownMenuSeparator /> : null}
+          {group}
+        </React.Fragment>
+      ))
+    : null;
+  const restoreFocus = (event: Event) => {
+    const viewerId = viewerToFocus.current;
+    viewerToFocus.current = null;
+    if (viewerId === activeViewerId && onRestoreFileViewerFocus?.(viewerId)) event.preventDefault();
+  };
   const showViewToggle = onlyDiff && onDiffFileViewChange !== undefined;
   const hasHeaderActions = viewers.length > 0 || moreMenuGroups.length > 0 || showViewToggle;
   const hasUnsavedFileView =
@@ -509,7 +527,9 @@ export default function FileContent({
                           ))}
                         </div>
                       ) : null}
-                      {moreMenuGroups.length > 0 ? (
+                      {renderToolbar && activeViewer?.renderTabToolbar ? (
+                        activeViewer.renderTabToolbar(moreMenu, restoreFocus)
+                      ) : moreMenu ? (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button
@@ -522,24 +542,8 @@ export default function FileContent({
                               <MoreHorizontal className={renderToolbar ? "size-4" : "size-3.5"} />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            align="end"
-                            onCloseAutoFocus={(event) => {
-                              const viewerId = viewerToFocus.current;
-                              viewerToFocus.current = null;
-                              if (
-                                viewerId === activeViewerId &&
-                                onRestoreFileViewerFocus?.(viewerId)
-                              )
-                                event.preventDefault();
-                            }}
-                          >
-                            {moreMenuGroups.map((group, index) => (
-                              <React.Fragment key={index}>
-                                {index > 0 ? <DropdownMenuSeparator /> : null}
-                                {group}
-                              </React.Fragment>
-                            ))}
+                          <DropdownMenuContent align="end" onCloseAutoFocus={restoreFocus}>
+                            {moreMenu}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       ) : null}

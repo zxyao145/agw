@@ -19,6 +19,7 @@ import { fileViewerDefault } from "../../extensions/workspace-registry";
 import type { FileTab } from "../../extensions/workspace-tab";
 import { useEditableSource } from "../../source/use-editable-source";
 import { ExtensionView, ExtensionViewInfo, reloadExtensionView } from "./extension-view";
+import { TabToolbar } from "./tab-toolbar";
 import { WorkspaceIconView } from "./workspace-icon";
 
 function SourceFloatingChatContext({
@@ -100,6 +101,7 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
   const fileViewers: ChatFilePaneProps["fileViewers"] = matching.map((view) => {
     const instanceKey = instanceKeyOf(view.id);
     const items = snapshot.fileHeaderItems[instanceKey] ?? [];
+    const toolbar = snapshot.tabToolbarItems[instanceKey];
     return {
       id: view.id,
       title: view.title,
@@ -108,6 +110,18 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
       saveStatus: snapshot.saveStatuses[instanceKey] ?? null,
       topItems: items.filter((item) => item.placement === "top"),
       bottomItems: items.filter((item) => item.placement === "bottom"),
+      renderTabToolbar: toolbar
+        ? (menu, onCloseAutoFocus) => (
+            <TabToolbar
+              key={instanceKey}
+              items={toolbar}
+              onSelect={(item) => host.selectTabToolbarItem(instanceKey, item)}
+              onCloseAutoFocus={onCloseAutoFocus}
+            >
+              {menu}
+            </TabToolbar>
+          )
+        : undefined,
     };
   });
   return {

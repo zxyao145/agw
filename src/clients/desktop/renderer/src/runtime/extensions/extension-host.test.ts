@@ -954,6 +954,64 @@ test("closing a frame closes its image preview and rejects the pending call", as
   await until(() => !existsSync(path), "the closed frame's preview file to be removed");
 });
 
+test("Tab Toolbar selections reach only the active page and current, enabled items", async () => {
+  const item = {
+    id: "refresh",
+    placement: "toolbar",
+    icon: "RefreshCw",
+    tooltip: "Refresh",
+  } as const;
+  host.tabs.activate(viewerTab);
+  const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
+  const fileApi = (await viewer.page.api).workspace;
+  const choices: string[] = [];
+  const subscription = fileApi.onDidSelectTabToolbarItem(({ id }) => choices.push(`file:${id}`));
+  await fileApi.setTabToolbarItems([item]);
+  const [original] = host.getSnapshot().tabToolbarItems[VIEWER];
+  await assert.rejects(fileApi.setTabToolbarItems([{ ...item, icon: "constructor" }]), {
+    code: "ERR_INVALID_ARGUMENT",
+  });
+  assert.equal(host.getSnapshot().tabToolbarItems[VIEWER][0], original);
+  host.selectTabToolbarItem(VIEWER, original);
+  await until(() => choices.length === 1, "the file action");
+
+  host.layout.openMainView("sample:main");
+  const key = tabInstanceKey(host.tabs.getSnapshot().group!.activeTabId!);
+  acquire(key, "sample:main");
+  const page = await until(() => pageOf(key), "the main view");
+  await until(() => hooks(page).includes("view.onShow"), "the loaded main view");
+  const api = (await page.api).workspace;
+  api.onDidSelectTabToolbarItem(({ id }) => choices.push(`main:${id}`));
+  await api.setTabToolbarItems([item]);
+  const [old] = host.getSnapshot().tabToolbarItems[key];
+  await api.setTabToolbarItems([
+    { ...item, placement: "view", selected: true },
+    { ...item, id: "busy", loading: true },
+    { ...item, id: "disabled", placement: "menu", disabled: true },
+  ]);
+  const [current, busy, disabled] = host.getSnapshot().tabToolbarItems[key];
+  host.selectTabToolbarItem(VIEWER, original);
+  host.selectTabToolbarItem(key, original);
+  host.selectTabToolbarItem(key, old);
+  host.selectTabToolbarItem(key, busy);
+  host.selectTabToolbarItem(key, disabled);
+  host.selectTabToolbarItem(key, current);
+  await until(() => choices.includes("main:refresh"), "the main action");
+  await api.setTabToolbarItems([]);
+  assert.deepEqual(host.getSnapshot().tabToolbarItems, { [VIEWER]: [item] });
+  host.tabs.activate(viewerTab);
+  viewer.release();
+  host.selectTabToolbarItem(VIEWER, original);
+  await fileApi.setTabToolbarItems([item]);
+  assert.deepEqual(choices, ["file:refresh", "main:refresh"]);
+  acquire(VIEWER);
+  subscription.dispose();
+  host.selectTabToolbarItem(VIEWER, host.getSnapshot().tabToolbarItems[VIEWER][0]);
+  await fileApi.setTabToolbarItems([]);
+  assert.deepEqual(choices, ["file:refresh", "main:refresh"]);
+  assert.deepEqual(host.getSnapshot().tabToolbarItems, {});
+});
+
 const HEADER_ITEMS = [
   {
     id: "encoding",
@@ -991,13 +1049,23 @@ test("a file viewer's header items show under its view id, stay across files and
 
   // Reload view 关闭 frame，条目随之清除。Reload view closes the frame and its items go with it.
   await api.workspace.setFileHeaderItems(HEADER_ITEMS);
+  await api.workspace.setTabToolbarItems([
+    { id: "export", placement: "menu", icon: "Download", tooltip: "Export" },
+  ]);
+  assert.ok(host.getSnapshot().tabToolbarItems[VIEWER]);
   await host.reloadView(VIEWER);
   assert.deepEqual(host.getSnapshot().fileHeaderItems, {});
+  assert.deepEqual(host.getSnapshot().tabToolbarItems, {});
 });
 
 test("a replaced page's header items are cleared while the frame stays", async () => {
   const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
-  await (await viewer.page.api).workspace.setFileHeaderItems(HEADER_ITEMS);
+  const api = await viewer.page.api;
+  await api.workspace.setFileHeaderItems(HEADER_ITEMS);
+  await api.workspace.setTabToolbarItems([
+    { id: "export", placement: "menu", icon: "Download", tooltip: "Export" },
+  ]);
+  assert.ok(host.getSnapshot().tabToolbarItems[VIEWER]);
   const frameId = host.frameIdOf(VIEWER)!;
 
   main.emit({
@@ -1011,6 +1079,7 @@ test("a replaced page's header items are cleared while the frame stays", async (
     () => host.getSnapshot().fileHeaderItems[VIEWER] === undefined,
     "the header items to clear",
   );
+  assert.deepEqual(host.getSnapshot().tabToolbarItems, {});
   assert.equal(host.frameIdOf(VIEWER), frameId);
 });
 

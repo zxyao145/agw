@@ -2,6 +2,7 @@ import { conversationComposerStorage, conversationImageDrafts } from "@agw/chat"
 import { getApiRuntime } from "@agw/api";
 import type { FileItem } from "@agw/projects-core";
 import { chatHttpClient } from "@agw/chat-runtime";
+import { icons } from "lucide-react";
 import { toast } from "sonner";
 import type {
   AgwDesktopBridge,
@@ -30,6 +31,7 @@ import {
   type HostContext,
   type OpenFileOptions,
   normalizeFloatingChatContext,
+  type TabToolbarItem,
   type WorkspaceMenuRequest,
 } from "@agw/extension-sdk";
 import { DEFAULT_THEME_ID } from "@desktop/shared/appearance";
@@ -146,6 +148,7 @@ export type ExtensionHostSnapshot = {
   saveStatuses: Readonly<Record<string, DocumentSaveStatus>>;
   /** 各个查看器实例的文件标题栏条目。File header items by viewer instance. */
   fileHeaderItems: Readonly<Record<string, readonly FileHeaderItem[]>>;
+  tabToolbarItems: Readonly<Record<string, readonly TabToolbarItem[]>>;
   /** 视图请求的图片预览（`ui.previewImage`）；没有时为 null。The image preview a view requested (`ui.previewImage`), or null. */
   imagePreview: ExtensionImagePreview | null;
   workspaceMenu: (WorkspaceMenuRequest & { id: number }) | null;
@@ -237,6 +240,7 @@ function deferred(): Deferred {
 
 type HostFrame = {
   canSwitchFile?: boolean;
+  tabToolbarItems?: readonly TabToolbarItem[];
   frameId: string;
   instanceKey: string;
   tabId: string | null;
@@ -442,6 +446,7 @@ export class ExtensionHost {
     unsavedSourceTabIds: [],
     saveStatuses: {},
     fileHeaderItems: {},
+    tabToolbarItems: {},
     imagePreview: null,
     workspaceMenu: null,
     workspaceDialog: null,
@@ -612,6 +617,23 @@ export class ExtensionHost {
         if (frame?.kind === "fileViewer" && frame.pageId === pageId && frame.closing === null) {
           this.setSaveStatus(frameId, status);
         }
+      },
+      setTabToolbarItems: (frameId: string, pageId: string, items: readonly TabToolbarItem[]) => {
+        const frame = this.frames.get(frameId);
+        if (
+          !frame ||
+          (frame.kind !== "mainView" && frame.kind !== "fileViewer") ||
+          frame.pageId !== pageId ||
+          frame.closing
+        )
+          return;
+        for (const item of items) {
+          if (!Object.hasOwn(icons, item.icon)) {
+            throw createExtensionError("ERR_INVALID_ARGUMENT", `Unknown Lucide icon: ${item.icon}`);
+          }
+        }
+        frame.tabToolbarItems = items;
+        if (frame.loaded) this.publish();
       },
       setFileHeaderItems: (frameId: string, pageId: string, items: readonly FileHeaderItem[]) => {
         const frame = this.frames.get(frameId);
@@ -1720,6 +1742,23 @@ export class ExtensionHost {
     });
   }
 
+  public selectTabToolbarItem(instanceKey: string, item: TabToolbarItem): void {
+    const frame = this.instanceFrames.get(instanceKey);
+    if (
+      !frame?.loaded ||
+      frame.closing ||
+      frame.tabId !== this.tabs.getSnapshot().group?.activeTabId ||
+      !this.instanceHolds.has(instanceKey) ||
+      !frame.tabToolbarItems?.includes(item) ||
+      item.disabled ||
+      item.loading
+    )
+      return;
+    this.sendToWorkbench("emit", frame.frameId, frame.pageId, "workspace.tabToolbarItemSelected", {
+      id: item.id,
+    });
+  }
+
   public frameIdOf(instanceKey: string): string | null {
     return this.instanceFrames.get(instanceKey)?.frameId ?? null;
   }
@@ -2286,6 +2325,7 @@ export class ExtensionHost {
   ): Promise<void> {
     frame.closing ??= (async () => {
       if (frame.iframe) frame.iframe.inert = true;
+      delete frame.tabToolbarItems;
       this.clearFloatingChatOwner(frame.frameId);
       this.publish();
       this.dismissMessageBoxes(frame.frameId);
@@ -2461,6 +2501,7 @@ export class ExtensionHost {
       frame.canSwitchFile = capabilities?.canSwitchFile === true;
       if (frame.closing) return;
       frame.loaded = true;
+      if (frame.tabToolbarItems?.length) this.publish();
       if (frame.iframe) {
         if (frame.kind === "workspaceDialog") {
           frame.iframe.inert = false;
@@ -3165,6 +3206,10 @@ export class ExtensionHost {
     frame.pageId = null;
     this.clearFloatingChatOwner(frame.frameId, pageId);
     frame.loaded = false;
+    if (frame.tabToolbarItems?.length) {
+      delete frame.tabToolbarItems;
+      this.publish();
+    }
     this.dismissMessageBoxes(frame.frameId, pageId);
     this.dismissImagePreview(frame.frameId, pageId);
     this.dismissWorkspaceMenu(frame.frameId, pageId);
@@ -3368,6 +3413,13 @@ export class ExtensionHost {
           const frame = this.frames.get(frameId);
           return frame && !frame.closing ? [[frame.instanceKey, status]] : [];
         }),
+      ),
+      tabToolbarItems: Object.fromEntries(
+        [...this.instanceFrames.values()].flatMap((frame) =>
+          frame.loaded && !frame.closing && frame.tabToolbarItems?.length
+            ? [[frame.instanceKey, frame.tabToolbarItems]]
+            : [],
+        ),
       ),
       fileHeaderItems: Object.fromEntries(
         [...this.fileHeaderItems].flatMap(([frameId, items]) => {
