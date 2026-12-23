@@ -1,5 +1,9 @@
 name: Set up pnpm and Node.js
-description: Use the workspace's pnpm version and cache its store with Node.js 24.
+description: Use the workspace's pnpm version and cache its store.
+inputs:
+  node-version:
+    description: Node.js version to install
+    default: "24"
 runs:
   using: composite
   steps:
@@ -8,6 +12,6 @@ runs:
         package_json_file: src/package.json
     - uses: actions/setup-node@v6
       with:
-        node-version: 24
+        node-version: ${{ inputs.node-version }}
         cache: pnpm
         cache-dependency-path: src/pnpm-lock.yaml

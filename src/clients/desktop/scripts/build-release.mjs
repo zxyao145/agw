@@ -9,8 +9,8 @@ const packageManifest = JSON.parse(
   await readFile(resolve(desktopDirectory, "package.json"), "utf8"),
 );
 const nodeMajorVersion = Number.parseInt(process.versions.node.split(".")[0], 10);
-if (nodeMajorVersion !== 24) {
-  throw new Error(`Desktop releases require Node.js 24, received ${process.versions.node}.`);
+if (nodeMajorVersion !== 26) {
+  throw new Error(`Desktop releases require Node.js 26, received ${process.versions.node}.`);
 }
 
 function parseArguments(arguments_) {

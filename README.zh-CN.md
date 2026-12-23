@@ -77,7 +77,7 @@ Agw 可以作为 Cloud Desktop 的 Agent 控制平面，让 AI 在隔离的云�
 
 ### 安装方式
 
-- **Desktop：** 从 [GitHub Releases](https://github.com/zxyao145/agw/releases) 下载安装包。`full` 安装 Desktop 和一个作为当前用户级 daemon 运行的 Server；`client` 只安装 Desktop，需要连接已有的 Server。Windows 和 Linux 支持 x64，macOS 支持 x64 和 arm64。安装包目前没有签名，也没有经过 Apple 公证（notarization）。
+- **Desktop：** 从 [GitHub Releases](https://github.com/zxyao145/agw/releases) 下载安装包。`full` 安装 Desktop 和一个作为当前用户级 daemon 运行的 Server；`client` 只安装 Desktop，需要连接已有的 Server。Windows 和 Linux 支持 x64，macOS 支持 x64 和 arm64。Release 工作流使用 Developer ID 为 macOS 应用和磁盘映像签名，并将磁盘映像提交给 Apple 公证。
 - **Docker：** 每个 Release 都会发布 Standalone 镜像 `ghcr.io/zxyao145/agw`，其中包含 Server 和 Web UI：
 
   ```bash
@@ -233,7 +233,7 @@ DOCKER_PLATFORMS=linux/amd64 \
 
 产物写入 `artifacts/publish/`。不设置 `RIDS` 或 `DOCKER_PLATFORMS` 时会构建默认平台矩阵；使用 `PUBLISH_MODE=all` 可以同时构建可移植 Server 包和 Docker 镜像。Docker 构建会生成 Standalone、Control Plane 和 Data Plane 三个镜像。
 
-使用 Node.js 24，在 `src/clients` 下构建 Desktop 安装包：
+使用 Node.js 26，在 `src/clients` 目录构建 Desktop 安装包。
 
 ```bash
 pnpm release:desktop -- --flavor full --arch x64 --version 0.1.0

@@ -1,4 +1,4 @@
-const { execFile } = require("node:child_process");
+const { execFile, execFileSync } = require("node:child_process");
 const path = require("node:path");
 const packageManifest = require("./package.json");
 
@@ -6,6 +6,14 @@ const productName = "Agw Desktop";
 const flavor = process.env.AGW_PACKAGE_FLAVOR === "client" ? "client" : "full";
 const arch = process.env.AGW_TARGET_ARCH || process.arch;
 const releaseVersion = process.env.AGW_RELEASE_VERSION || packageManifest.version;
+// Use the same valid signing identity for the app and its disk image.
+// 应用和磁盘映像使用同一个有效的签名身份。
+const developerId =
+  process.platform === "darwin"
+    ? execFileSync("security", ["find-identity", "-v", "-p", "codesigning"], {
+        encoding: "utf8",
+      }).match(/\b([A-F0-9]{40})\s+"Developer ID Application:/i)?.[1]
+    : undefined;
 
 module.exports = {
   packagerConfig: {
@@ -15,14 +23,14 @@ module.exports = {
     appVersion: releaseVersion,
     buildVersion: releaseVersion,
     asar: true,
-    // 2026-10-12: Seal assembled macOS bundles with ad-hoc signing for certificate-free builds.
-    // 2026-10-12：使用 ad-hoc signing 完成 macOS 应用资源签名，构建无需证书。
-    osxSign: {
-      identity: "-",
-      identityValidation: false,
-      continueOnError: false,
-      optionsForFile: () => ({ hardenedRuntime: false, timestamp: "none" }),
-    },
+    osxSign: developerId
+      ? { identity: developerId, continueOnError: false }
+      : {
+          identity: "-",
+          identityValidation: false,
+          continueOnError: false,
+          optionsForFile: () => ({ hardenedRuntime: false, timestamp: "none" }),
+        },
     icon: path.resolve(__dirname, "assets", "agw-logo"),
     protocols: [
       {
@@ -96,7 +104,10 @@ module.exports = {
       config: {
         name: `Agw-${flavor}-macos-${arch}`,
         icon: path.resolve(__dirname, "assets", "agw-logo.icns"),
-        format: "ULFO",
+        format: "UDZO",
+        additionalDMGOptions: developerId
+          ? { "code-sign": { "signing-identity": developerId, identifier: "com.agw.desktop.dmg" } }
+          : undefined,
       },
     },
     {

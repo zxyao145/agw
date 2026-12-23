@@ -142,6 +142,9 @@ catalogMode: strict
 
 overrides:
   "@electron/rebuild": 4.0.2
+  # 在 Node.js 26 下，让 Packager 使用 Electron 自带的解压程序。
+  # Use Electron's native ZIP extractor for Packager on Node.js 26.
+  "@electron/packager>extract-zip": "npm:@electron-internal/extract-zip@1.0.5"
   # dts-bundle-generator 调用 TypeScript 编译器 API，TypeScript 7 不再提供该 API。
   # dts-bundle-generator calls the TypeScript compiler API, which TypeScript 7 no longer ships.
   "dts-bundle-generator>typescript": 6.0.3

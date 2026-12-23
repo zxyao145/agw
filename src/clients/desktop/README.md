@@ -192,7 +192,7 @@ Shared business UI is not duplicated in Desktop. Web and Desktop each own a thin
 
 ## Packages
 
-`AGW_PACKAGE_FLAVOR` selects `full` (default) or `client`. Both variants use the same application identity and are mutually exclusive upgrades. Release packaging requires Node.js 24, matching GitHub Actions. Run the cross-platform wrapper from `src/clients`; it clears stale maker output, injects the release version, validates the bundled Server, and collects one installer under `desktop/release-artifacts/`.
+`AGW_PACKAGE_FLAVOR` selects `full` (default) or `client`. Both variants use the same application identity and are mutually exclusive upgrades. Release packaging requires Node.js 26, matching GitHub Actions. Run the cross-platform wrapper from `src/clients`. It clears stale maker output, injects the release version, validates the bundled Server, and collects installers under `desktop/release-artifacts/`.
 
 ```bash
 pnpm release:desktop -- --flavor full --arch x64 --version 0.1.0
@@ -202,7 +202,13 @@ pnpm release:desktop -- --flavor client --arch x64 --version 0.1.0
 
 Direct `pnpm make:desktop` remains available for development packaging and defaults to the version in `desktop/package.json`.
 
-Releases contain nine unsigned artifacts:
+On macOS, Forge signs the app and its UDZO disk image with the first valid `Developer ID Application` identity listed by `security find-identity -v -p codesigning`. Without a matching identity, Forge applies an ad-hoc signature to the app and leaves the DMG unsigned. A signing error stops the build.
+
+The Release workflow requires signed macOS installers. To verify signing without publishing a release, run Desktop Build on `main` with `sign-macos` enabled. Disable it for builds on other branches. CI leaves signing disabled. Signed builds verify the team on both the app and the DMG, submit the DMG to Apple, then staple and validate the notarization ticket before uploading the installer.
+
+Restrict the `macos-signing` GitHub environment to the `main` branch and `v*` tags. Store the Base64-encoded Developer ID Application certificate and private key as `APPLE_CERTIFICATE_BASE64` and its export password as `APPLE_CERTIFICATE_PASSWORD`. Apple notarization uses `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_SPECIFIC_PASSWORD` from the same environment.
+
+Releases contain nine artifacts:
 
 - Windows x64: Full and Client Squirrel Setup EXEs, plus a Client portable ZIP
 - macOS x64 and arm64: Full and Client DMGs
@@ -212,7 +218,7 @@ Artifact names use `Agw-Desktop-{version}-{full|client}-{platform}-{arch}` with 
 
 On relevant pull requests and pushes to `main`, CI runs the Desktop tests and uploads a Linux x64 client installer. The path rules select all eight combinations for packaging, platform-specific checks and shared build dependencies. Run Desktop Build manually to get all installers for a revision. The release workflow uses the full matrix for version tags and manual releases and publishes the files on the matching GitHub Release. [Desktop workflow](../../../.github/workflows/build-desktop.yml) · [Path rules](../../../.github/ci-paths.yml)
 
-Opening About checks GitHub's latest stable Release and offers the artifact matching the current Full/Client flavor, platform, architecture, and Windows installation shape. Downloads open in the default browser and remain user-installed; Desktop does not check in the background, download automatically, or install updates. Code signing and notarization are not currently configured.
+Opening About checks GitHub's latest stable Release and offers the artifact matching the current Full/Client flavor, platform, architecture, and Windows installation shape. Downloads open in the default browser and remain user-installed; Desktop does not check in the background, download automatically, or install updates.
 
 ## Close and uninstall behavior
 

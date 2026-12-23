@@ -77,7 +77,7 @@ Agw can serve as an agent control plane for Cloud Desktop environments, allowing
 
 ### Installation
 
-- **Desktop:** Download an installer from [GitHub Releases](https://github.com/zxyao145/agw/releases). `full` installs Desktop plus a Server that runs as a current-user daemon; `client` installs Desktop only and connects to an existing Server. Windows and Linux support x64, and macOS supports x64 and arm64. Installers are currently unsigned and not notarized.
+- **Desktop:** Download an installer from [GitHub Releases](https://github.com/zxyao145/agw/releases). `full` installs Desktop plus a Server that runs as a current-user daemon; `client` installs Desktop only and connects to an existing Server. Windows and Linux support x64, and macOS supports x64 and arm64. The Release workflow signs macOS apps and disk images with Developer ID and submits the disk images to Apple for notarization.
 - **Docker:** Each release publishes the Standalone image `ghcr.io/zxyao145/agw`, which includes the Server and the Web UI:
 
   ```bash
@@ -234,7 +234,7 @@ DOCKER_PLATFORMS=linux/amd64 \
 
 Artifacts are written below `artifacts/publish/`. Omit `RIDS` or `DOCKER_PLATFORMS` to build the default platform matrices, or use `PUBLISH_MODE=all` to build both portable Server packages and Docker images. A Docker build produces Standalone, Control Plane, and Data Plane images.
 
-Build a Desktop release installer from `src/clients` with Node.js 24:
+Use Node.js 26 in `src/clients` to build a Desktop release installer.
 
 ```bash
 pnpm release:desktop -- --flavor full --arch x64 --version 0.1.0
