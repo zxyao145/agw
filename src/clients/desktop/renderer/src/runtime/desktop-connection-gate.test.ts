@@ -28,6 +28,7 @@ function render(pathname: string) {
 
 test("DesktopConnectionGate_InitiallyLoading_ShowsConnectionStatus", () => {
   const markup = render("/desktop/chat/");
+  assert.ok(markup.includes('src="/icon.svg"'));
   assert.ok(markup.includes('role="status"'));
   assert.ok(markup.includes("Connecting to Agw Server…"));
   assert.match(markup, /href="\/settings\/?"/);

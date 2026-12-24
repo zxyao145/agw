@@ -124,7 +124,7 @@ let currentSettings: DesktopSettings;
 let settingsStore: DesktopSettingsStore;
 let workspaceTabsFile: WorkspaceTabsFile;
 let daemonManager: DaemonManager;
-let daemonPreparation: Promise<void>;
+let daemonPreparation: Promise<string | void> | undefined;
 let packageMetadata: DesktopPackageMetadata;
 let pendingOAuthRoute: string | null = null;
 let rendererReady = false;
@@ -831,17 +831,15 @@ async function openSetup(baseUrl: string): Promise<void> {
   await setupCompleted;
 }
 
-async function prepareDaemon(): Promise<void> {
+async function prepareDaemon(): Promise<string | void> {
   markStartup("daemon-start");
   try {
     if (packageMetadata.packageFlavor === "full" && (await daemonManager.isServerBundled()))
       await daemonManager.install();
     if (packageMetadata.packageFlavor === "client") await daemonManager.uninstall();
   } catch (error) {
-    dialog.showErrorBox(
-      "Agw Server daemon",
-      error instanceof Error ? error.message : String(error),
-    );
+    console.error("Unable to prepare the Agw Server daemon", error);
+    return error instanceof Error ? error.message : String(error);
   } finally {
     markStartup("daemon-end");
   }
@@ -966,9 +964,12 @@ function registerIpc(): void {
       windowsDistribution: windowsDistribution(),
     });
   });
-  ipcMain.handle("agw:wait-for-local-daemon", (event) => {
+  ipcMain.handle("agw:wait-for-local-daemon", async (event) => {
     assertTrustedSender(senderUrl(event));
-    return daemonPreparation;
+    const preparation = (daemonPreparation ??= prepareDaemon());
+    const error = await preparation;
+    if (error && daemonPreparation === preparation) daemonPreparation = undefined;
+    return error;
   });
   ipcMain.handle("agw:startup-stage", (event, stage: (typeof rendererStartupStages)[number]) => {
     assertTrustedSender(senderUrl(event));
