@@ -409,58 +409,16 @@ flowchart TB
 
 ### Desktop（桌面端）
 
-![Desktop Chat](medias/desktop-chat.png)
+![Agw Desktop 新建对话](medias/desktop-chat.png)
 
-![Desktop 概览](medias/desktop-dashboard.png)
-
-### Providers（供应商）
-
-![Providers](medias/provider.png)
-
-### Agents（代理）
-
-![Agent 编辑](medias/agent-edit.png)
-
-### Tools & MCP（工具与 MCP）
-
-![MCP](medias/mcp.png)
-
-### Skills（技能）
-
-![Skills](medias/skill.png)
-
-### Integrations（集成）
-
-![Integrations](medias/integrations.png)
-
-### Chat（对话）
-
-![Chat](medias/chat-conversation.png)
-
-### Chat Workspace Files（对话工作区文件）
-
-![All Files](medias/chat-workspace-files.png)
-
-![Git Changed Files](medias/chat-workspace-files-diff.png)
-
-### Projects（项目）
-
-![Projects](medias/project.png)
-
-### Jobs（任务）
-
-![Jobs](medias/job.png)
-
-### Agentflows（代理编排）
-
-![Agentflows](medias/agent-workflow.png)
+![Desktop 概览中的 Token 用量和执行记录](medias/desktop-dashboard.png)
 
 ### Mobile（移动端）
 
 <p align="center">
-  <img src="medias/mobile-converssations.png" alt="Mobile 会话列表" width="31%">
-  <img src="medias/mobile-chat.png" alt="Mobile 对话" width="31%">
-  <img src="medias/mobile-server-config.png" alt="Mobile Server 配置" width="31%">
+  <img src="medias/ios-conversations.png" alt="iOS 端的项目会话列表" width="31%">
+  <img src="medias/ios-chat.png" alt="在新对话中输入消息草稿" width="31%">
+  <img src="medias/ios-server-config.png" alt="在 iOS 上添加 Agw Server" width="31%">
 </p>
 
 ## 文档

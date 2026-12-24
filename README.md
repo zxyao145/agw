@@ -410,58 +410,16 @@ The pnpm Workspace at `src` contains the `@agw/web`, `@agw/desktop`, and `@agw/m
 
 ### Desktop
 
-![Desktop Chat](medias/desktop-chat.png)
+![New conversation in Agw Desktop](medias/desktop-chat.png)
 
-![Desktop Dashboard](medias/desktop-dashboard.png)
-
-### Providers
-
-![Providers](medias/provider.png)
-
-### Agents
-
-![Agent Editor](medias/agent-edit.png)
-
-### Tools & MCP
-
-![MCP](medias/mcp.png)
-
-### Skills
-
-![Skills](medias/skill.png)
-
-### Integrations
-
-![Integrations](medias/integrations.png)
-
-### Chat
-
-![Chat](medias/chat-conversation.png)
-
-### Chat Workspace Files
-
-![All Files](medias/chat-workspace-files.png)
-
-![Git Changed Files](medias/chat-workspace-files-diff.png)
-
-### Projects
-
-![Projects](medias/project.png)
-
-### Jobs
-
-![Jobs](medias/job.png)
-
-### Agentflows
-
-![Agentflows](medias/agent-workflow.png)
+![Token usage and execution traces in Desktop Overview](medias/desktop-dashboard.png)
 
 ### Mobile
 
 <p align="center">
-  <img src="medias/mobile-converssations.png" alt="Mobile conversations" width="31%">
-  <img src="medias/mobile-chat.png" alt="Mobile chat" width="31%">
-  <img src="medias/mobile-server-config.png" alt="Mobile server configuration" width="31%">
+  <img src="medias/ios-conversations.png" alt="Project conversations on iOS" width="31%">
+  <img src="medias/ios-chat.png" alt="Draft a message in a new chat" width="31%">
+  <img src="medias/ios-server-config.png" alt="Add an Agw Server on iOS" width="31%">
 </p>
 
 ## Documentation
