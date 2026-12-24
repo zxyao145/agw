@@ -160,31 +160,39 @@ test("connectServer_CancelledDuringDaemonPreparation_SkipsRuntimeRead", async (t
   assert.equal(reads, 0);
 });
 
-test("connectServer_LocalUnavailable_WaitsThirtySeconds", async (t) => {
+test("connectServer_LocalUnavailable_WaitsForStartupDeadline", async (t) => {
   const { state, runtime } = await fixture(t);
   const started = performance.now();
-  await assert.rejects(connectServer(state, runtime, new AbortController().signal), /30 seconds/);
-  assert.ok(performance.now() - started >= 29_900);
-  assert.ok(performance.now() - started < 33_000);
+  await assert.rejects(connectServer(state, runtime, new AbortController().signal), /120 seconds/);
+  assert.ok(performance.now() - started >= 119_900);
+  assert.ok(performance.now() - started < 123_000);
 });
 
-test("connectServer_RemoteUnavailable_FailsImmediately", async (t) => {
-  const { state, runtime, server } = await fixture(t, "remote");
-  const started = performance.now();
-  await assert.rejects(
-    connectServer(
-      state,
-      {
-        ...runtime,
-        waitForLocalDaemon: async () => {
-          await once(server, "listening");
-        },
+test("connectServer_RemoteUnavailable_RetriesWithoutLocalDaemon", async (t) => {
+  const { state, runtime, server, port } = await fixture(t, "remote");
+  const controller = new AbortController();
+  t.after(() => {
+    controller.abort();
+    server.close();
+  });
+  const pending = connectServer(
+    state,
+    {
+      ...runtime,
+      waitForLocalDaemon: async () => {
+        await once(server, "listening");
       },
-      AbortSignal.timeout(2_000),
-    ),
+    },
+    controller.signal,
   );
+  await Promise.race([pending, new Promise((done) => setTimeout(done, 250))]);
   assert.equal(server.listenerCount("listening"), 0);
-  assert.ok(performance.now() - started < 1_000);
+  const retry = once(server, "connection", { signal: AbortSignal.timeout(3_000) });
+  server.listen(port, "127.0.0.1");
+  const [socket] = await retry;
+  controller.abort();
+  socket.destroy();
+  await assert.rejects(pending, { name: "AbortError" });
 });
 
 test("connectServer_CancelledDuringRetry_StopsWaiting", async (t) => {
@@ -239,12 +247,29 @@ test("connectServer_ResponseConnectionReset_RetriesUntilCancelled", async (t) =>
   assert.ok(requests >= 2);
 });
 
+test("connectServer_ServiceUnavailable_RetriesBeforeParsingGatewayResponse", async (t) => {
+  const { state, runtime, port } = await fixture(t);
+  let requests = 0;
+  const server = createHttpServer((_request, response) => {
+    requests++;
+    response.writeHead(503).end("Service unavailable");
+  });
+  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  t.after(() => {
+    server.close();
+  });
+  await assert.rejects(connectServer(state, runtime, AbortSignal.timeout(1_800)), {
+    name: "TimeoutError",
+  });
+  assert.ok(requests >= 2);
+});
+
 for (const scenario of [
   {
     name: "HttpFailure",
-    status: 503,
-    body: JSON.stringify({ title: "Server unavailable" }),
-    error: /Server unavailable/,
+    status: 403,
+    body: JSON.stringify({ title: "Access denied" }),
+    error: /Access denied/,
   },
   { name: "MalformedJson", status: 200, body: "invalid JSON", error: SyntaxError },
 ]) {
