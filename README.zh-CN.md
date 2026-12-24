@@ -213,7 +213,7 @@ pnpm fmt:check
 - **后端：** 在 .NET 调试器中使用 launch profile 启动 `src/server/Agw.Standalone.Host`。它会设置 `ASPNETCORE_ENVIRONMENT=Development`，此时可以访问只在开发环境开放的 OpenAPI 和 Scalar 端点。Server 日志同时输出到控制台和 `AgwLogDir` 下按照 Host 角色区分的文件。
 - **Web：** 执行 `pnpm dev:web`，通过浏览器开发者工具调试客户端代码和网络请求，并在 Next.js 终端查看服务端输出。需要连接其他后端时，可以执行 `BACKEND_API_BASE_URL=http://host:port pnpm dev:web`。
 - 调试 **Desktop** 时，在 `src` 目录执行 `pnpm dev:desktop`。启动终端显示 Electron main process 日志和构建输出。通过 Electron DevTools 检查 preload 与 renderer 代码。
-- **单个测试：** 后端可以执行 `dotnet test tests/<Project> --filter "FullyQualifiedName~MethodName"`；客户端可以在 `src/clients` 下执行 `pnpm exec turbo run test --filter=@agw/web`，并按需替换 package filter。
+- **单个测试：** 后端可以执行 `dotnet test tests/<Project> --filter "FullyQualifiedName~MethodName"`；客户端可以在 `src` 下执行 `pnpm exec turbo run test --filter=@agw/web`，并按需替换 package filter。
 
 ## 发布
 
@@ -233,7 +233,7 @@ DOCKER_PLATFORMS=linux/amd64 \
 
 产物写入 `artifacts/publish/`。不设置 `RIDS` 或 `DOCKER_PLATFORMS` 时会构建默认平台矩阵；使用 `PUBLISH_MODE=all` 可以同时构建可移植 Server 包和 Docker 镜像。Docker 构建会生成 Standalone、Control Plane 和 Data Plane 三个镜像。
 
-使用 Node.js 26，在 `src/clients` 目录构建 Desktop 安装包。
+使用 Node.js 26，在 `src` 目录构建 Desktop 安装包。
 
 ```bash
 pnpm release:desktop -- --flavor full --arch x64 --version 0.1.0
@@ -391,6 +391,9 @@ flowchart TB
 - **Agw.Projects：** Project、对话和聊天历史。每个对话都归属于一个 Project。
 - **Agw.Files：** 基于宿主机可见的本地 Workspace 提供项目级文件 API 与 Git 操作。
 - **Agw.Jobs：** 提供 Job 管理 API 和 Agent 工具，管理 Events Timer 来源与订阅。Events 负责计划、投递重试和尝试记录。
+- **Agw.Events：** 事件来源、CloudEvents 接收、订阅、定时计划与投递尝试记录。
+- **Agw.Notifications：** 通知内容、回答、渠道派发与 Desktop 通知流。
+- **Agw.Extensions：** Server extension 启动扫描、本地包快照、运行时启停管理以及带认证的 Desktop 扩展目录。
 - **Agw.A2A：** 通过 A2A 协议对外提供 Agent。
 - **Agw.Auth：** 管理员与 OIDC/OAuth2 认证、本地用户、API Token、CSRF 防护和授权。
 - **Agw.Setup：** 首次运行的管理员初始化，以及保存在数据库中的初始化状态。

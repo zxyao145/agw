@@ -214,7 +214,7 @@ After changing a backend API contract, run `pnpm gen:api` from `src` to regenera
 - **Backend:** Start `src/server/Agw.Standalone.Host` with its launch profile in a .NET debugger. It sets `ASPNETCORE_ENVIRONMENT=Development`; the Development-only OpenAPI and Scalar endpoints are then available. Server logs are written to the console and to role-specific files in `AgwLogDir`.
 - **Web:** Run `pnpm dev:web`, use the browser developer tools for client code and network requests, and inspect the Next.js terminal for server-side output. To target another backend, start Web with `BACKEND_API_BASE_URL=http://host:port pnpm dev:web`.
 - For **Desktop** debugging, run `pnpm dev:desktop` from `src`. The terminal shows main-process logs and build output. Use Electron DevTools to inspect preload and renderer code.
-- **Focused tests:** Use `dotnet test tests/<Project> --filter "FullyQualifiedName~MethodName"` for a backend test, or `pnpm exec turbo run test --filter=@agw/web` (replace the package filter as needed) from `src/clients`.
+- **Focused tests:** Use `dotnet test tests/<Project> --filter "FullyQualifiedName~MethodName"` for a backend test, or `pnpm exec turbo run test --filter=@agw/web` (replace the package filter as needed) from `src`.
 
 ## Publishing
 
@@ -234,7 +234,7 @@ DOCKER_PLATFORMS=linux/amd64 \
 
 Artifacts are written below `artifacts/publish/`. Omit `RIDS` or `DOCKER_PLATFORMS` to build the default platform matrices, or use `PUBLISH_MODE=all` to build both portable Server packages and Docker images. A Docker build produces Standalone, Control Plane, and Data Plane images.
 
-Use Node.js 26 in `src/clients` to build a Desktop release installer.
+Use Node.js 26 in `src` to build a Desktop release installer.
 
 ```bash
 pnpm release:desktop -- --flavor full --arch x64 --version 0.1.0
@@ -392,6 +392,9 @@ flowchart TB
 - **Agw.Projects:** Projects, conversations, and chat history. Every conversation belongs to a Project.
 - **Agw.Files:** Project-scoped file APIs and Git operations over the host-visible local Workspace.
 - **Agw.Jobs:** Job management APIs and Agent tools over Events Timer sources and subscriptions. Events owns scheduling, delivery retries, and attempt records.
+- **Agw.Events:** Event sources, accepted CloudEvents, subscriptions, schedules, and delivery attempts.
+- **Agw.Notifications:** Notifications, answers, channel dispatch, and Desktop streams.
+- **Agw.Extensions:** Server extension startup discovery, local package snapshots, runtime enablement, and the authenticated Desktop catalog.
 - **Agw.A2A:** Exposes agents through the A2A protocol.
 - **Agw.Auth:** Administrator and OIDC/OAuth2 authentication, local users, API Tokens, CSRF protection, and authorization.
 - **Agw.Setup:** First-run administrator setup and database-backed initialization state.
