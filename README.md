@@ -43,7 +43,9 @@ Agw is a self-hosted multi-agent workspace and agent gateway built on [Microsoft
 
 ### Desktop
 
-![Token usage and execution traces in Agw Desktop](medias/desktop-dashboard.png)
+![Agw Desktop Conversations showing project tabs, chat history, and a weekly activity report](medias/desktop-conversations.png)
+
+![Agw Desktop Appearance showing the Warm Minimalism theme in dark mode, font sizes, and a chat preview](medias/desktop-appearance.png)
 
 ### Mobile
 

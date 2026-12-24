@@ -43,7 +43,9 @@ Agw 是一个基于 [Microsoft Agent Framework (MAF)](https://github.com/microso
 
 ### Desktop（桌面端）
 
-![Agw Desktop 概览中的 Token 用量与执行追踪](medias/desktop-dashboard.png)
+![Agw Desktop 的 Conversations 界面，展示项目标签页、会话历史和每周活动报告](medias/desktop-conversations.png)
+
+![Agw Desktop 的 Appearance 界面，展示深色模式下的 Warm Minimalism 主题、字号设置和对话预览](medias/desktop-appearance.png)
 
 ### Mobile（移动端）
 
