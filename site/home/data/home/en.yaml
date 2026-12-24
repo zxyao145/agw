@@ -8,7 +8,7 @@ sections:
   - cta
 hero:
   align: center
-  eyebrow: AGW · A self-hosted agent workspace
+  eyebrow: AGW · A self-hosted multi-agent platform
   title_lines:
     - Let AI assistants
     - work together on your project.

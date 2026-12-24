@@ -2,7 +2,7 @@
 title: "Chat 与执行记录"
 description: "运行对话、发送图片、排队与回合内追加输入、处理人工输入并检查执行状态。"
 weight: 40
-lastmod: 2026-11-26
+lastmod: 2026-12-24
 translationKey: docs/guides/chat
 ---
 
@@ -41,7 +41,16 @@ Web、Desktop、Mobile 支持文本和 JPEG、PNG、GIF、WebP 图片。Web 和 
 一轮执行仍在运行期间，Web 与 Desktop 的输入框仍可继续输入，支持两种提交方式：
 
 - **Queue（排队）**：当前回合成功结束后自动发送下一条。待发送的消息会列在输入框上方，可编辑、移除，或在前面回合失败、被中断导致暂停时点击 **Resume** 继续。队列保存在当前客户端会话内存中，主动停止任务或刷新页面时会清空。
-- **Steer（回合内追加输入）**：在当前这批工具调用结束之后、下一次模型请求之前把新输入送入正在运行的回合（默认最多 8 条待送达输入）。对于支持该能力的目标（当前为 `InProcess` 模式下的自定义 System Agent），可通过分体发送按钮菜单或 `Alt+Enter` 在 **Queue** 与 **Steer** 之间切换；目标不支持时自动使用 **Queue**。
+- **Steer（回合内追加输入）**：把新输入送入正在运行的回合（默认最多 8 条待送达输入）。自定义 Agent 在当前这批工具调用结束之后、下一次模型请求之前收到输入；Codex 和 Pi 由外部引擎在运行期间接收。目标支持 Steer 时，可通过分体发送按钮菜单或 `Alt+Enter` 在 **Queue** 与 **Steer** 之间切换；目标不支持时自动使用 **Queue**。
+
+| 执行目标 | `InProcess` | `Distributed` |
+| --- | --- | --- |
+| 自定义 Agent | 支持 Steer | 支持 Steer |
+| Codex、Pi | 支持 Steer | 无法运行 |
+| Claude Code | 使用 Queue | 无法运行 |
+| ACP、远程 A2A | 使用 Queue | 使用 Queue |
+
+Agentflow 运行时，Steer 发送给正在运行的 Agent 节点，节点能否接收取决于它使用的 Agent 类型。
 
 ## 怎样判断任务进行到哪一步
 
@@ -72,7 +81,7 @@ Conversation Settings 显示当前会话的 ID、消息数、创建时间和更�
 
 ## 状态与连接
 
-关闭页面或断开连接通常不会取消执行。InProcess 模式下，如果断线时本轮正在等待审批、用户输入或 HumanGate，Server 会中断本轮；Distributed 模式下断线不会中断执行。需要停止任务时使用界面提供的中断操作。
+关闭页面或断开连接不会取消执行。断线时本轮正在等待审批、用户输入或 HumanGate 的，会继续等待；重新连接后，或在另一个客户端打开同一会话后，可以继续回答或停止任务。InProcess 模式下，Server 重启会中断正在运行和等待中的回合。需要停止任务时使用界面提供的中断操作。
 
 连接中断时，界面显示 “Reconnecting to Server…” 并自动重试，也可以点击 **Retry now** 立即重试。重新连接后客户端恢复执行状态；检查任务是否仍在运行、等待输入或已经结束。
 

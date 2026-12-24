@@ -6,40 +6,112 @@
 [![Server Docker Image](https://img.shields.io/github/v/release/zxyao145/agw?include_prereleases=true&sort=date&display_name=tag&label=Server%20Image&logo=docker)](https://github.com/zxyao145/agw/pkgs/container/agw)
 [![License](https://img.shields.io/badge/license-Apache%202.0%20%2B%20Additional%20Conditions-blue)](LICENSE)
 
-Agw is a self-hosted multi-agent workspace and agent gateway built on [Microsoft Agent Framework (MAF)](https://github.com/microsoft/agent-framework). Bring custom agents and external agents (**Claude Code**, **Codex**, **Pi**, **ACP**, and remote **A2A**) into one interface, organize conversations and files by project, orchestrate multi-agent workflows (**Agentflows**), and schedule recurring work with **Jobs**, **Events**, and **Extensions**.
+Agw is a self-hosted multi-agent platform where **Claude Code**, **Codex**, **Pi**, **ACP**, remote **A2A**, and custom agents hand work to each other in the same project. Connect them with **Agentflows**, then trigger runs from schedules, webhooks, or polled events.
 
-![Agw Desktop Chat workspace](medias/desktop-chat.png)
+Agw is built on [Microsoft Agent Framework (MAF)](https://github.com/microsoft/agent-framework) and has Web, Desktop, and Mobile clients.
+
+![Agentflow editor: Codex implements a change, Claude Code reviews it, and a person sends it back or commits it](medias/agentflow-editor.png)
 
 > [!NOTE]
 > Agw is under active pre-1.0 development and does not provide OS or container sandbox isolation. Deploy it for personal use or trusted small teams in trusted environments, and back up your data before upgrading.
 
-## Capabilities
+## Highlights
 
-### Unified Agent Runtime & Gateway
+### One conversation, handed between engines
 
-- **Custom Agents:** Combine a Model Provider, system instructions, Tools, MCP tool servers, Skills, and Integration connections. Configure a Response Schema for structured JSON output, and attach the Mode ToolBlock for Plan and Execute modes.
-- **External Agents:** Run **Claude Code**, **Codex**, **Pi**, **ACP** agents, and remote **A2A** agents alongside custom agents. Claude Code, Codex, and Pi can optionally use a Model Provider configured in Agw or keep their own local credentials.
-- **A2A Protocol:** Expose Agw agents externally through standard A2A discovery and protocol endpoints.
+- Switch agents within a conversation and the next agent receives the discussion so far. For example, let Codex make a change, switch to Claude Code for a review, then switch back to Codex to address the comments.
+- Create several agent definitions on the same engine, each with its own model and settings. For example, use one Claude Code definition to write code and another to review it.
+- The handoff carries the conversation's public text, up to 32,000 characters.
 
-### Project-Centered Workspace & Chat
+[Shared context](https://docs.agw-ai.dev/docs/features/shared-context/) · [External agents](https://docs.agw-ai.dev/docs/guides/external-agents/)
 
-- **Projects & Local Workspaces:** Bind each Project to a Server-visible directory (`Project.Workspace`). Browse files, edit source files in Desktop with Monaco, inspect Git diffs, and send line comments directly back to an agent.
-- **Interactive Chat:** Send text with images, switch agents within the same conversation, approve tool calls according to the target's permission mode, and queue follow-up input while a turn is running.
-- **Memory & Observability:** Persist User Memory and Project Memory across conversations. Inspect execution traces and token usage in the built-in dashboard, with optional OpenTelemetry export to Tempo or Jaeger.
+### Agentflows that mix engines
 
-### Orchestration, Events & Automation
+- Each node has its own agent and permission mode. While one node waits for an answer, parallel branches can keep running.
+- Build with conditional branches, parallel paths and joins, controlled cycles, nested Agentflows, **Human Gates**, and **Concurrent**, **Handoff**, **Group Chat**, and **Magentic** blocks.
+- Resume from a **Checkpoint** and continue from that point. `InProcess` checkpoints are lost when the Server restarts; `Distributed` checkpoints are stored in PostgreSQL.
 
-- **Agentflows:** Build executable directed workflow graphs with Agents, nested Agentflows, Human Gates, Checkpoints, controlled cycles, and **Concurrent**, **Handoff**, **Group Chat**, and **Magentic** orchestration blocks.
-- **Jobs & Events:** Schedule one-shot, interval, or Cron runs for Agents and Agentflows on top of `Agw.Events` (CloudEvents ingestion, Timer sources, subscriptions, delivery retries, and per-attempt history).
-- **Notifications:** Deliver interactive alerts, human approval answers, and Desktop notification streams through `Agw.Notifications`.
+[Agentflow guide](https://docs.agw-ai.dev/docs/guides/agentflows/)
 
-### Extensions, Integrations & Clients
+### Event-driven automation that chains
 
-- **Integrations:** Create per-user Connections from built-in Integrations (OAuth 2.0, API Key, or AK/SK, including GitHub) and bind them to Agents and Projects.
-- **Extensions:** Extend both Server and Desktop. Bundled extensions include Markdown (editor and preview), Git, Excalidraw, Image Viewer, Feishu, TaskPilot, Linear, and Desktop themes.
-- **Clients & Multi-User Auth:** Access your Server from **Web**, **Electron Desktop** (Windows, macOS, Linux), and **Expo Mobile** (iOS, Android). Authenticate with an administrator password, named API Tokens, or OIDC/OAuth2 providers where each external account becomes an isolated local user.
+- Trigger agents and Agentflows from timers, webhooks, or HTTP polling. Failed deliveries retry automatically, and every attempt is recorded.
+- Use the **Publish Events** node in an Agentflow to trigger follow-up work.
+- Agents with the `agw-job` Skill can create and manage scheduled jobs from a conversation.
+- The **TaskPilot** extension follows up on ongoing matters and takes GitHub pull requests through review, checks, merge, release, and verification of the live version.
+- Jobs run with `FullAccess`. Run flows that contain a Human Gate from Chat.
 
-## Clients & Screenshots
+[Events and notifications](https://docs.agw-ai.dev/docs/guides/events/) · [Jobs](https://docs.agw-ai.dev/docs/guides/jobs/) · [TaskPilot](src/extensions/taskpilot/README.md)
+
+### Review code and send it straight back
+
+![Line comments on an agent's change in the diff view](medias/diff-comments.png)
+
+- Inspect an agent's changes in Files, comment on specific lines of the diff, and send the comments with your next message.
+- The Desktop Git extension lets you select several repositories for one feature and creates a worktree on the same branch name in each.
+- Line comments work in Web and Desktop. Mobile can browse files and diffs.
+
+[Files and Git review](https://docs.agw-ai.dev/docs/features/files-git/) · [Git extension](src/extensions/git/README.md)
+
+### Answer agents from any client or Feishu
+
+- When an agent waits for an answer or approval, open the same conversation in Web, Desktop, or Mobile to respond or stop the task.
+- With the Feishu extension installed, agent questions arrive as Feishu cards. The first valid answer from Feishu or Agw counts.
+- Web and Desktop can also use Steer to add instructions to a running turn. See [Engine support](#engine-support) for the engines that accept it.
+
+[Chat and execution history](https://docs.agw-ai.dev/docs/guides/chat/) · [Feishu extension](src/extensions/feishu/README.md)
+
+### Extensions that can run agents
+
+- **Desktop extensions** can start agent runs, call models, and add views, file viewers, floating buttons, and themes. Users approve the permissions each extension requests.
+- **Server extensions** can provide Tools, Skills, event sources, event handlers, notification channels, and integrations.
+- Desktop bundles Markdown, Git, Excalidraw, Image Viewer, several themes, and the Feishu and TaskPilot views.
+- The Feishu, TaskPilot, and Linear Server extensions are built separately and installed while the Server is stopped.
+
+[Using extensions](https://docs.agw-ai.dev/docs/guides/extensions/) · [Extension SDK (Desktop)](src/clients/packages/extension-sdk/README.md) · [Extension SDK (Server)](src/server/Agw.Extensions.Sdk/README.md)
+
+## Example: Code, Review, Commit
+
+In one Agentflow, Codex writes the code, Claude Code reviews it, and a person decides what happens next:
+
+```mermaid
+flowchart LR
+    task["Task"] --> coding["Codex<br/>Implement"]
+    coding --> checkpoint["Checkpoint"]
+    checkpoint --> review["Claude Code<br/>Review the diff"]
+    review --> gate{"Human Gate"}
+    gate -->|"Request changes"| coding
+    gate -->|"Commit"| commit["Codex<br/>Commit"]
+```
+
+1. Every node reads and edits files in the same Project workspace.
+2. At the Human Gate, choose the next path and add comments if needed.
+3. To repeat the review, resume from the Checkpoint and keep the finished implementation step.
+
+## Engine Support
+
+| Engine | Model source | Steer | Permission modes | `Distributed` execution |
+| --- | --- | --- | --- | --- |
+| Custom agent | Model Provider in Agw | Yes | `AlwaysAsk`, `AllowSameArguments`, `FullAccess` | Yes |
+| Claude Code | Model Provider in Agw or local settings | No | `AlwaysAsk`, `AllowSameArguments`, `FullAccess` | No |
+| Codex | Model Provider in Agw or local settings | Yes | `FullAccess` | No |
+| Pi | Model Provider in Agw or local settings | Yes | `FullAccess` | No |
+| ACP | The agent's own settings | No | All three with `InProcess`, `FullAccess` with `Distributed` | Yes |
+| A2A | The remote agent | No | `FullAccess`; the remote agent manages its tools | Yes |
+
+When a target does not accept Steer, new messages are queued and sent after the current turn succeeds. Tools, MCP, Skills, and Integrations apply to custom agents only. External agents use the tools configured in their own environment.
+
+## More Capabilities
+
+- **Custom agents:** Combine a model, system instructions, Tools, MCP, Skills, and Integrations, with Plan and Execute modes and structured JSON output.
+- **Background agents:** Custom agents can delegate tasks to other permitted agents and read the results.
+- **Memory:** User Memory keeps personal preferences, and Project Memory keeps project knowledge.
+- **A2A server:** Expose Agw agents through standard discovery and protocol endpoints.
+- **Integrations:** Create per-user Connections with OAuth 2.0, API Key, or AK/SK, including GitHub.
+- **Observability:** Inspect execution traces and token usage, with optional OpenTelemetry export.
+- **Multi-user sign-in:** Use an administrator password, named API Tokens, or OIDC/OAuth2. Each external account becomes an isolated local user.
+
+## Clients
 
 ### Desktop
 
@@ -52,35 +124,7 @@ Agw is a self-hosted multi-agent workspace and agent gateway built on [Microsoft
 <p align="center">
   <img src="medias/ios-conversations.png" alt="Project conversations on iOS" width="31%">
   <img src="medias/ios-chat.png" alt="Drafting a message in a new chat on iOS" width="31%">
-  <img src="medias/ios-server-config.png" alt="Adding an Agw Server on iOS" width="31%">
 </p>
-
-## Common Workflows
-
-### Multi-Agent Collaboration (Agentflow)
-
-Connect specialized agents with human approval gates and resumable checkpoints:
-
-```mermaid
-flowchart LR
-    research["Research Agent"] --> analysis["Analysis Agent"]
-    analysis --> draft["Drafting Agent"]
-    draft --> gate["Human Gate"]
-    gate --> publish["Publish / Archive Agent"]
-```
-
-### Event-Driven & Scheduled Automation (Jobs)
-
-Validate a task interactively in Chat, then automate it on a schedule or event trigger with full execution history:
-
-```mermaid
-flowchart LR
-    trigger["Human / Cron / Event"] --> exec["Agent or Agentflow"]
-    exec --> review["Human Review / Notification"]
-    review --> record["Persisted Trace & History"]
-```
-
-Typical tasks include daily operational summaries, GitHub issue and pull request triage, periodic dependency or documentation checks, release note generation, and scheduled internal system updates.
 
 ## Quick Start
 
@@ -100,7 +144,7 @@ Typical tasks include daily operational summaries, GitHub issue and pull request
   ```
 
   External CLIs (Claude Code, Codex, Pi, ACP registry agents) are omitted from the base image; install them in a derived image when needed. See [`deploy/compose.yaml`](deploy/compose.yaml) for running behind a reverse proxy.
-- **Split Cluster (Control Plane + Data Plane):** Use `ghcr.io/zxyao145/agw-control-plane` and `ghcr.io/zxyao145/agw-data-plane` with PostgreSQL and Redis. See the [Deployment Guide](docs/4.Deployment.md), [`deploy/compose.cluster.yaml`](deploy/compose.cluster.yaml), [`deploy/nginx.split.conf.example`](deploy/nginx.split.conf.example), and [`deploy/k8s/`](deploy/k8s/README.md).
+- **Split Cluster (Control Plane + Data Plane):** Use `ghcr.io/zxyao145/agw-control-plane` and `ghcr.io/zxyao145/agw-data-plane` with PostgreSQL and Redis. Split deployments use `Distributed` execution, which runs custom, ACP, and A2A agents. See the [Deployment Guide](docs/4.Deployment.md), [`deploy/compose.cluster.yaml`](deploy/compose.cluster.yaml), [`deploy/nginx.split.conf.example`](deploy/nginx.split.conf.example), and [`deploy/k8s/`](deploy/k8s/README.md).
 
 ### 2. First Run
 
@@ -113,9 +157,10 @@ For unattended deployments, inject `Setup__AdminPassword` as an environment vari
 ### 3. Connect & Run Your First Task
 
 1. **Sign in:** Web signs in with the administrator password or configured OIDC/OAuth2 provider. Desktop Full creates and stores its API Token in the OS credential store automatically. Desktop Client, Mobile, and automation scripts use named API Tokens created under **Settings → Server access** (`Authorization: Bearer agw_...`).
-2. **Configure a model:** Add a Provider, Model, and Model Provider link (set each model's context window and max output tokens to the provider's actual limits).
-3. **Create an agent:** Define a custom agent or connect an external agent, then attach Tools, MCP servers, Skills, or Integrations.
-4. **Work in a Project:** Point a Project to a Server-visible directory (`Project.Workspace`), run tasks in Chat, and promote repeatable workflows to Agentflows and Jobs.
+2. **Prepare an agent:** Choose one of the following.
+   - External agent: install and sign in to its CLI on the Server's host, or enter the Agent Card URL of a remote A2A agent, then create an External agent.
+   - Custom agent: add a Provider, Model, and Model Provider link (set each model's context window and max output tokens to the provider's actual limits), then create the agent and attach the Tools, MCP servers, Skills, or Integrations it needs.
+3. **Work in a Project:** Point a Project to a Server-visible directory (`Project.Workspace`), run tasks in Chat, and promote repeatable workflows to Agentflows and Jobs.
 
 ## Architecture & Deployment
 
@@ -156,81 +201,31 @@ flowchart LR
     dp --> ext
 ```
 
-### Tech Stack
-
-| Layer | Technologies |
-| --- | --- |
-| Backend | .NET 10, ASP.NET Core, SignalR, EF Core (SQLite & PostgreSQL), Microsoft Agent Framework (`Microsoft.Agents.AI`), MCP C# SDK, A2A .NET SDK, Serilog, OpenTelemetry |
-| Web & Shared UI | Next.js 16 (App Router), React 19, Tailwind CSS 4, shadcn/ui (Radix UI), TanStack Query 5, React Flow, Monaco Editor |
-| Desktop | Electron 44, Electron Forge, isolated Extension Host |
-| Mobile | Expo SDK 57, Expo Router, React Native |
-| Client Tooling | pnpm Workspace, Turborepo, oxlint, oxfmt |
-
-### Configuration Essentials
-
-Backend configuration follows the standard ASP.NET Core precedence chain over [`src/server/Agw.Host/appsettings.json`](src/server/Agw.Host/appsettings.json):
-
-- `AgwDataDir`: Stores the database, `skills/`, and Data Protection `keys/` (defaults to `~/Library/Application Support/Agw` on macOS, `~/.local/share/agw` on Linux, `%LOCALAPPDATA%\Agw` on Windows, and `/data` in containers).
-- `Database:Provider` & `Database:ConnectionString`: Supports `sqlite` (default) and `postgres`.
-- `Execution:Provider`: Supports `InProcess` (default) and `Distributed` (requires PostgreSQL for database and lock; event stream uses PostgreSQL or Redis).
-- `OpenTelemetry:OtlpEndpoint`: Blank by default; set to a collector URL to export traces, metrics, and logs.
-
-See the [Deployment Guide](docs/4.Deployment.md) for split deployments, reverse proxies, OIDC/OAuth2 setup, ACP agent installation, backups, and upgrades.
+See [Architecture](docs/2.Architecture.md) for the tech stack and modules, and the [Deployment Guide](docs/4.Deployment.md) for data directories, databases, execution modes, OpenTelemetry, OIDC/OAuth2 sign-in, backups, and upgrades.
 
 ## Development
 
-### Prerequisites
-
-- **.NET 10 SDK**
-- **Node.js 26**
-- **pnpm 12.5.1**
-- Docker with Buildx (for container builds)
-
-### Setup & Local Run
+You need the .NET 10 SDK, Node.js 26, and pnpm 12.5.1.
 
 ```bash
 # Repository root
 git config core.hooksPath .githooks
 dotnet restore Agw.slnx
 dotnet tool restore
-
-# Client workspace
-cd src
-pnpm install
+dotnet watch --project src/server/Agw.Standalone.Host   # http://localhost:30816
 ```
 
-Run the backend (`http://localhost:30816`) and a client in separate terminals:
+Start a client in another terminal:
 
 ```bash
-# Backend (repository root)
-dotnet watch --project src/server/Agw.Standalone.Host
-
-# Web (src/ — http://localhost:3001, proxies /api and /openapi to :30816)
-pnpm dev:web
-
-# Desktop (src/ — independent renderer on http://localhost:3000)
-pnpm dev:desktop
-
-# Mobile (src/ — also pnpm android:mobile / pnpm ios:mobile)
+cd src
+pnpm install
+pnpm dev:web        # http://localhost:3001
+pnpm dev:desktop    # independent renderer on http://localhost:3000
 pnpm dev:mobile
 ```
 
-### Verification
-
-```bash
-# Repository root
-dotnet build Agw.slnx
-dotnet test Agw.slnx
-dotnet csharpier check .
-
-# src/
-pnpm build
-pnpm lint
-pnpm test
-pnpm fmt:check
-```
-
-Run `pnpm gen:api` from `src/` after backend API contract changes, and `dotnet test tests/Agw.Architecture.Tests` after modifying project references, module boundaries, entities, or Behaviors. For focused tests, EF Core migrations, PostgreSQL integration suites, and release packaging (`publish.sh` and `pnpm release:desktop`), see the [Development Guide](docs/1.Development.md) and [Deployment Guide](docs/4.Deployment.md).
+See the [Development Guide](docs/1.Development.md) for tests, format checks, API type generation, EF Core migrations, and packaging.
 
 ## Documentation
 

@@ -6,81 +6,125 @@
 [![Server Docker Image](https://img.shields.io/github/v/release/zxyao145/agw?include_prereleases=true&sort=date&display_name=tag&label=Server%20Image&logo=docker)](https://github.com/zxyao145/agw/pkgs/container/agw)
 [![License](https://img.shields.io/badge/license-Apache%202.0%20%2B%20Additional%20Conditions-blue)](LICENSE)
 
-Agw 是一个基于 [Microsoft Agent Framework (MAF)](https://github.com/microsoft/agent-framework) 构建的自托管多 Agent 工作平台与 Agent 网关。它把自定义 Agent 以及 **Claude Code**、**Codex**、**Pi**、**ACP** 和远程 **A2A** 等外部 Agent 汇总到同一个界面中，围绕 Project 管理对话与工作目录，并通过 **Agentflow**、**Jobs**、**Events** 和 **Extensions** 支持多步骤协作与持续自动化。
+Agw 是自托管的多 Agent 工作平台。让 **Claude Code**、**Codex**、**Pi**、**ACP**、远程 **A2A** 和自定义 Agent 在同一个项目中接力工作，用 **Agentflow** 编排流程，再由定时任务、Webhook 或轮询事件触发执行。
 
-![Agw Desktop 对话工作区](medias/desktop-chat.png)
+Agw 基于 [Microsoft Agent Framework (MAF)](https://github.com/microsoft/agent-framework) 构建，提供 Web、Desktop 和 Mobile 客户端。
+
+![Agentflow 编辑器：Codex 完成修改，Claude Code 审查，再由人选择返工或提交](medias/agentflow-editor.png)
 
 > [!NOTE]
 > Agw 处于 1.0 之前的持续开发阶段，目前不具备操作系统级或容器级沙箱隔离能力。请仅用于个人使用，或部署在可信环境供可信的小型团队使用；升级版本前请备份数据。
 
-## 核心能力
+## 特色
 
-### 统一 Agent 运行时与网关
+### 不同引擎接力同一个对话
 
-- **自定义 Agent：** 自由组合 Model Provider、系统指令、Tools、MCP Tool Server、Skills 与集成 Connection；支持通过 Response Schema 输出结构化 JSON，通过 Mode ToolBlock 启用 Plan 与 Execute 模式。
-- **外部 Agent：** 在同一平台中运行 **Claude Code**、**Codex**、**Pi**、**ACP** Agent 和远程 **A2A** Agent。Claude Code、Codex 和 Pi 可以选用 Agw 中配置的 Model Provider，也可以继续使用各自的本地配置。
-- **A2A 协议暴露：** 通过标准的 A2A 发现与协议端点对外提供 Agw 中的 Agent。
+- 在同一个对话中切换 Agent，接手的 Agent 会收到已有讨论。例如，Codex 完成修改后切换到 Claude Code 审查，再切回 Codex 处理意见。
+- 同一引擎可以创建多份 Agent 定义，各自选择模型和配置。例如，用两份 Claude Code 定义分别负责编写代码和审查代码。
+- 交接的内容是对话中的公开文字，最多 32,000 个字符。
 
-### 围绕 Project 的工作区与对话
+[多 Agent 上下文复用](https://docs.agw-ai.dev/zh/docs/features/shared-context/) · [接入外部 Agent](https://docs.agw-ai.dev/zh/docs/guides/external-agents/)
 
-- **Project 与本地 Workspace：** 每个 Project 绑定一个 Server 进程可见的工作目录（`Project.Workspace`）。支持浏览项目文件、在 Desktop 中通过 Monaco 编辑器修改源码、查看 Git 差异，并直接把行级评论发送给 Agent。
-- **交互式 Chat：** 支持文字与多张图片输入、在同一对话中随时切换 Agent、按权限模式审批工具调用，以及在执行期间将新消息加入队列等待处理。
-- **记忆与可观测性：** 内置 User Memory 与 Project Memory，跨对话保存个人偏好与项目知识；提供执行追踪与 Token 用量面板，支持通过 OpenTelemetry 导出到 Tempo 或 Jaeger。
+### 混合引擎的 Agentflow
 
-### 编排、事件与自动化
+- 每个节点选择自己的 Agent 和权限模式。一个节点等待回答时，同时进行的其他分支可以继续运行。
+- 支持条件分支、并行与汇合、受控循环、嵌套 Agentflow 和 **Human Gate**，以及 **Concurrent**、**Handoff**、**Group Chat**、**Magentic** 四种协作模块。
+- 可以从 **Checkpoint** 恢复，并从该位置继续执行。`InProcess` 模式的 Checkpoint 在 Server 重启后失效，`Distributed` 模式的 Checkpoint 保存在 PostgreSQL 中。
 
-- **Agentflow：** 可视化有向工作流编排，支持组合 Agent、嵌套 Agentflow、Human Gate 人工审批、Checkpoint 检查点、受控循环，以及 **Concurrent（并发）**、**Handoff（交接）**、**Group Chat（群聊）** 和 **Magentic** 协作模块。
-- **Jobs 与 Events：** 基于 `Agw.Events`（CloudEvents 接收、Timer 定时源、订阅、投递重试与每次尝试记录），按一次性、固定间隔或 Cron 计划运行 Agent 和 Agentflow。
-- **通知中心：** 通过 `Agw.Notifications` 统一管理通知消息、人工回复与 Desktop 实时通知流。
+[Agentflow 使用指南](https://docs.agw-ai.dev/zh/docs/guides/agentflows/)
 
-### 扩展、集成与跨平台客户端
+### 事件驱动的连续自动化
 
-- **集成（Integrations）：** 基于内置集成（OAuth 2.0、API Key 或 AK/SK，包含 GitHub）创建用户级 Connection，并按需绑定到 Agent 与 Project。
-- **扩展系统（Extensions）：** 同时支持 Server 扩展与 Desktop 扩展。内置扩展涵盖 Markdown（编辑与预览）、Git、Excalidraw、Image Viewer、飞书（Feishu）、TaskPilot、Linear 以及多套 Desktop 主题。
-- **跨平台客户端与多用户认证：** 提供 **Web**、**Electron Desktop**（Windows、macOS、Linux）和 **Expo Mobile**（iOS、Android）客户端；支持管理员密码、具名 API Token 以及 OIDC/OAuth2 登录，每个第三方账号自动对应数据隔离的本地用户。
+- 用 Timer、Webhook 或 HTTP 轮询触发 Agent 和 Agentflow。投递失败后自动重试，每次尝试都有记录。
+- Agentflow 可以通过 **Publish Events** 节点发布事件，触发后续任务。
+- 绑定 `agw-job` Skill 的 Agent 可以在对话中创建和管理定时任务。
+- **TaskPilot** 扩展持续跟进事项，并处理 GitHub Pull Request 的审查、检查、合并、发布和线上版本核实。
+- Job 使用 `FullAccess` 权限运行，包含 Human Gate 的流程需要在 Chat 中运行。
 
-## 客户端与界面截图
+[事件中心与通知](https://docs.agw-ai.dev/zh/docs/guides/events/) · [Jobs](https://docs.agw-ai.dev/zh/docs/guides/jobs/) · [TaskPilot](src/extensions/taskpilot/README.md)
 
-### Desktop（桌面端）
+### 审查代码后直接交回 Agent
+
+![在 diff 中为 Agent 的修改添加行评论](medias/diff-comments.png)
+
+- 在 Files 中查看 Agent 修改的文件，在 diff 的具体行上写评论，再随下一条消息一起发送。
+- Desktop 的 Git 扩展可以为一个功能选择多个仓库，并在每个仓库中创建同名分支的 worktree。
+- 行评论支持 Web 和 Desktop，Mobile 可以浏览文件和 diff。
+
+[文件浏览与 Git 变更审查](https://docs.agw-ai.dev/zh/docs/features/files-git/) · [Git 扩展](src/extensions/git/README.md)
+
+### 从任意客户端或飞书回答 Agent
+
+- Agent 等待回答或审批时，可以从 Web、Desktop 或 Mobile 打开同一个对话继续处理，也可以停止任务。
+- 安装飞书扩展后，Agent 的提问会以卡片形式发送到飞书。在飞书或 Agw 中首先提交的有效回答生效。
+- Web 和 Desktop 还可以用 Steer 向运行中的回合追加要求，支持的引擎见[引擎支持](#引擎支持)。
+
+[Chat 与执行记录](https://docs.agw-ai.dev/zh/docs/guides/chat/) · [飞书扩展](src/extensions/feishu/README.md)
+
+### 可以运行 Agent 的扩展系统
+
+- **Desktop 扩展**可以发起 Agent 执行、调用模型，并添加视图、文件查看器、悬浮按钮和主题。每项权限都由用户批准。
+- **Server 扩展**可以提供 Tools、Skills、事件来源、事件处理器、通知渠道和集成。
+- Desktop 内置 Markdown、Git、Excalidraw、Image Viewer 和多套主题，以及飞书和 TaskPilot 的界面。
+- 飞书、TaskPilot 和 Linear 的 Server 扩展需要另行构建，并在 Server 停机时安装。
+
+[使用 Extensions](https://docs.agw-ai.dev/zh/docs/guides/extensions/) · [Desktop Extension SDK](src/clients/packages/extension-sdk/README.md) · [Server Extension SDK](src/server/Agw.Extensions.Sdk/README.md)
+
+## 示例：编码、审查与提交
+
+用一个 Agentflow 让 Codex 编写代码，由 Claude Code 审查，再由人决定下一步：
+
+```mermaid
+flowchart LR
+    task["任务说明"] --> coding["Codex<br/>实现修改"]
+    coding --> checkpoint["Checkpoint"]
+    checkpoint --> review["Claude Code<br/>审查 diff"]
+    review --> gate{"Human Gate"}
+    gate -->|"继续修改"| coding
+    gate -->|"确认提交"| commit["Codex<br/>提交代码"]
+```
+
+1. 各节点在同一个 Project 工作目录中读取和修改文件。
+2. 在 Human Gate 中选择后续路径，并可以附上修改意见。
+3. 需要重新审查时，从 Checkpoint 恢复，保留已经完成的编码步骤。
+
+## 引擎支持
+
+| 引擎 | 模型来源 | Steer | 权限模式 | `Distributed` 执行 |
+| --- | --- | --- | --- | --- |
+| 自定义 Agent | Agw 中的 Model Provider | 支持 | `AlwaysAsk`、`AllowSameArguments`、`FullAccess` | 支持 |
+| Claude Code | Agw 中的 Model Provider 或本地配置 | 不支持 | `AlwaysAsk`、`AllowSameArguments`、`FullAccess` | 不支持 |
+| Codex | Agw 中的 Model Provider 或本地配置 | 支持 | `FullAccess` | 不支持 |
+| Pi | Agw 中的 Model Provider 或本地配置 | 支持 | `FullAccess` | 不支持 |
+| ACP | Agent 自身的配置 | 不支持 | `InProcess` 支持三种，`Distributed` 使用 `FullAccess` | 支持 |
+| A2A | 远程 Agent | 不支持 | `FullAccess`，工具由远程 Agent 管理 | 支持 |
+
+目标不支持 Steer 时，新消息会加入队列，在当前回合成功结束后发送。Tools、MCP、Skills 和 Integrations 只对自定义 Agent 生效，外部 Agent 使用自身环境中的工具配置。
+
+## 其他能力
+
+- **自定义 Agent：** 组合模型、系统指令、Tools、MCP、Skills 和 Integrations，支持 Plan 与 Execute 模式和结构化 JSON 输出。
+- **后台 Agent：** 自定义 Agent 可以把任务交给允许调用的其他 Agent，并读取结果。
+- **Memory：** User Memory 保存个人偏好，Project Memory 保存项目知识。
+- **A2A 服务端：** 通过标准的发现与协议端点对外提供 Agw 中的 Agent。
+- **Integrations：** 使用 OAuth 2.0、API Key 或 AK/SK 创建用户级 Connection，包含 GitHub。
+- **可观测性：** 查看执行追踪和 Token 用量，并可以通过 OpenTelemetry 导出。
+- **多用户登录：** 支持管理员密码、具名 API Token 和 OIDC/OAuth2，每个第三方账号对应一个数据隔离的本地用户。
+
+## 客户端界面
+
+### Desktop
 
 ![Agw Desktop 的 Conversations 界面，展示项目标签页、会话历史和每周活动报告](medias/desktop-conversations.png)
 
 ![Agw Desktop 的 Appearance 界面，展示深色模式下的 Warm Minimalism 主题、字号设置和对话预览](medias/desktop-appearance.png)
 
-### Mobile（移动端）
+### Mobile
 
 <p align="center">
   <img src="medias/ios-conversations.png" alt="iOS 端的项目会话列表" width="31%">
   <img src="medias/ios-chat.png" alt="在 iOS 新对话中输入消息" width="31%">
-  <img src="medias/ios-server-config.png" alt="在 iOS 中添加 Agw Server" width="31%">
 </p>
-
-## 典型场景
-
-### 多 Agent 协作流程（Agentflow）
-
-将不同职责的 Agent 与人工审批节点连接起来，并借助 Checkpoint 支持状态恢复与分支继续：
-
-```mermaid
-flowchart LR
-    research["资料收集 Agent"] --> analysis["分析 Agent"]
-    analysis --> draft["内容生成 Agent"]
-    draft --> gate["Human Gate 人工审批"]
-    gate --> publish["发布与归档 Agent"]
-```
-
-### 事件驱动与定时自动化（Jobs）
-
-先在 Chat 中验证任务步骤与工具权限，再交给定时计划或事件触发持续运行，并保留完整追踪记录：
-
-```mermaid
-flowchart LR
-    trigger["人工触发 / Cron / 事件"] --> exec["Agent 或 Agentflow 执行"]
-    exec --> review["人工审核与通知"]
-    review --> record["持久化历史与追踪"]
-```
-
-常见自动化任务包括：每日经营数据汇总、GitHub Issue 与 Pull Request 分类总结、依赖安全与文档漂移定期巡检、周报与发布说明生成，以及定时同步内部系统数据。
 
 ## 快速开始
 
@@ -100,7 +144,7 @@ flowchart LR
   ```
 
   基础镜像不包含 Claude Code、Codex、Pi 或 ACP 注册表中的外部 Agent，需要时请在派生镜像中自行安装。在反向代理后运行的配置示例见 [`deploy/compose.yaml`](deploy/compose.yaml)。
-- **分离部署（Control Plane + Data Plane）：** 使用 `ghcr.io/zxyao145/agw-control-plane` 与 `ghcr.io/zxyao145/agw-data-plane`，搭配 PostgreSQL 与 Redis。详细配置见[部署指南](docs/4.Deployment.md)、[`deploy/compose.cluster.yaml`](deploy/compose.cluster.yaml)、[`deploy/nginx.split.conf.example`](deploy/nginx.split.conf.example) 和 [`deploy/k8s/`](deploy/k8s/README.md)。
+- **分离部署（Control Plane + Data Plane）：** 使用 `ghcr.io/zxyao145/agw-control-plane` 与 `ghcr.io/zxyao145/agw-data-plane`，搭配 PostgreSQL 与 Redis。分离部署使用 `Distributed` 执行，可以运行自定义 Agent、ACP 和 A2A Agent。详细配置见[部署指南](docs/4.Deployment.md)、[`deploy/compose.cluster.yaml`](deploy/compose.cluster.yaml)、[`deploy/nginx.split.conf.example`](deploy/nginx.split.conf.example) 和 [`deploy/k8s/`](deploy/k8s/README.md)。
 
 ### 2. 首次初始化
 
@@ -113,9 +157,10 @@ flowchart LR
 ### 3. 连接客户端并完成第一次对话
 
 1. **登录与授权：** Web 支持管理员密码或 OIDC/OAuth2 登录；Desktop Full 初始化后会自动创建 API Token 并存入操作系统凭据库；Desktop Client、Mobile 和自动化脚本需在 Web 的 **Settings → Server access** 中创建具名 API Token（请求头 `Authorization: Bearer agw_...`）。
-2. **配置模型：** 依次添加 Provider、Model 与 Model Provider 关联，并按供应商真实规格填写上下文窗口与最大输出 token 上限。
-3. **创建 Agent：** 定义自定义 Agent 或接入外部 Agent，按需绑定 Tools、MCP Tool Server、Skills 或集成 Connection。
-4. **围绕 Project 工作：** 为 Project 指定 Server 可见的目录（`Project.Workspace`），在 Chat 中开展对话，并在流程稳定后编排为 Agentflow 或配置为 Job。
+2. **准备 Agent：** 选择一种方式。
+   - 外部 Agent：在 Server 所在主机安装并登录对应的 CLI，或填写远程 A2A Agent 的 Agent Card URL，再创建 External Agent。
+   - 自定义 Agent：依次添加 Provider、Model 与 Model Provider 关联，按供应商真实规格填写上下文窗口与最大输出 token 上限，再创建 Agent 并绑定需要的 Tools、MCP Tool Server、Skills 或集成 Connection。
+3. **围绕 Project 工作：** 为 Project 指定 Server 可见的目录（`Project.Workspace`），在 Chat 中开展对话，并在流程稳定后编排为 Agentflow 或配置为 Job。
 
 ## 架构与部署
 
@@ -156,81 +201,31 @@ flowchart LR
     dp --> ext
 ```
 
-### 技术栈
-
-| 层级 | 技术选型 |
-| --- | --- |
-| 后端 | .NET 10、ASP.NET Core、SignalR、EF Core（SQLite 与 PostgreSQL）、Microsoft Agent Framework（`Microsoft.Agents.AI`）、MCP C# SDK、A2A .NET SDK、Serilog、OpenTelemetry |
-| Web 与共享 UI | Next.js 16（App Router）、React 19、Tailwind CSS 4、shadcn/ui（Radix UI）、TanStack Query 5、React Flow、Monaco Editor |
-| Desktop | Electron 44、Electron Forge、独立隔离的 Extension Host |
-| Mobile | Expo SDK 57、Expo Router、React Native |
-| 客户端工具链 | pnpm Workspace、Turborepo、oxlint、oxfmt |
-
-### 常用配置说明
-
-后端遵循标准 ASP.NET Core 配置优先级链，基础配置模板见 [`src/server/Agw.Host/appsettings.json`](src/server/Agw.Host/appsettings.json)：
-
-- `AgwDataDir`：保存数据库、`skills/` 与 Data Protection `keys/`（默认路径在 macOS 上为 `~/Library/Application Support/Agw`，Linux 上为 `~/.local/share/agw`，Windows 上为 `%LOCALAPPDATA%\Agw`，容器中为 `/data`）。
-- `Database:Provider` 与 `Database:ConnectionString`：支持 `sqlite`（默认）和 `postgres`。
-- `Execution:Provider`：支持 `InProcess`（默认）与 `Distributed`（分布式模式要求 PostgreSQL 作为数据库与锁提供方，事件流可选 PostgreSQL 或 Redis）。
-- `OpenTelemetry:OtlpEndpoint`：默认留空；填入 Collector 地址即可导出 traces、metrics 与日志。
-
-分离部署、反向代理、OIDC/OAuth2 登录、ACP Agent 安装、备份与版本升级详见[部署指南](docs/4.Deployment.md)。
+技术栈和模块说明见[架构说明](docs/2.Architecture.md)。数据目录、数据库、执行模式、OpenTelemetry、OIDC/OAuth2 登录、备份与升级见[部署指南](docs/4.Deployment.md)。
 
 ## 本地开发
 
-### 环境要求
-
-- **.NET 10 SDK**
-- **Node.js 26**
-- **pnpm 12.5.1**
-- 带 Buildx 的 Docker（仅构建容器镜像时需要）
-
-### 安装依赖与启动
+需要 .NET 10 SDK、Node.js 26 和 pnpm 12.5.1。
 
 ```bash
 # 仓库根目录
 git config core.hooksPath .githooks
 dotnet restore Agw.slnx
 dotnet tool restore
-
-# 客户端工作区
-cd src
-pnpm install
+dotnet watch --project src/server/Agw.Standalone.Host   # http://localhost:30816
 ```
 
-在独立终端中分别启动后端（`http://localhost:30816`）与所需客户端：
+在另一个终端中启动客户端：
 
 ```bash
-# 后端（仓库根目录）
-dotnet watch --project src/server/Agw.Standalone.Host
-
-# Web（src/ 目录，监听 http://localhost:3001，自动代理 /api 与 /openapi 到 :30816）
-pnpm dev:web
-
-# Desktop（src/ 目录，独立 renderer 监听 http://localhost:3000）
-pnpm dev:desktop
-
-# Mobile（src/ 目录，同时提供 pnpm android:mobile 与 pnpm ios:mobile）
+cd src
+pnpm install
+pnpm dev:web        # http://localhost:3001
+pnpm dev:desktop    # 独立 renderer，监听 http://localhost:3000
 pnpm dev:mobile
 ```
 
-### 验证命令
-
-```bash
-# 仓库根目录
-dotnet build Agw.slnx
-dotnet test Agw.slnx
-dotnet csharpier check .
-
-# src/ 目录
-pnpm build
-pnpm lint
-pnpm test
-pnpm fmt:check
-```
-
-修改后端 API 定义后，在 `src/` 下运行 `pnpm gen:api` 更新类型化客户端；调整项目引用、模块边界、实体或 Behavior 后，运行 `dotnet test tests/Agw.Architecture.Tests` 校验架构约束。单个测试执行、EF Core 迁移、PostgreSQL 集成测试以及发布打包（`publish.sh` 与 `pnpm release:desktop`）详见[开发指南](docs/1.Development.md)和[部署指南](docs/4.Deployment.md)。
+测试、格式检查、API 类型生成、EF Core 迁移和打包见[开发指南](docs/1.Development.md)。
 
 ## 文档导航
 
