@@ -2,7 +2,7 @@
 title: "Chat and execution history"
 description: "Run conversations, attach images, queue or steer turns, handle human input, and inspect execution state."
 weight: 40
-lastmod: 2026-11-26
+lastmod: 2026-12-24
 translationKey: docs/guides/chat
 ---
 
@@ -41,7 +41,16 @@ The **Quick prompts** page has **My prompts** (entries of the current user) and 
 While a turn is running, the composer stays editable in Web and Desktop so you can submit follow-up messages without waiting:
 
 - **Queue**: sends your message automatically after the current turn completes successfully. Queued items appear above the composer, where you can edit or remove them, or click **Resume** if a failed or interrupted turn pauses the queue. The queue lives in memory for the current client session and is cleared if you stop the run or reload the page.
-- **Steer**: delivers your message into the active turn after its current tool batch and before the next model call (up to 8 pending inputs by default). When a target supports steering—currently custom System agents running on the `InProcess` provider—use the split send button or `Alt+Enter` to choose between **Queue** and **Steer**. When a target does not support steering, submissions fall back to **Queue**.
+- **Steer**: delivers your message into the active turn (up to 8 pending inputs by default). Custom agents receive it after the current tool batch and before the next model call; Codex and Pi receive it through their own engines while they run. When a target supports steering, use the split send button or `Alt+Enter` to choose between **Queue** and **Steer**. When a target does not support steering, submissions fall back to **Queue**.
+
+| Target | `InProcess` | `Distributed` |
+| --- | --- | --- |
+| Custom agent | Steer | Steer |
+| Codex, Pi | Steer | Cannot run |
+| Claude Code | Queue | Cannot run |
+| ACP, remote A2A | Queue | Queue |
+
+While an Agentflow runs, Steer goes to a running Agent node. Whether the node accepts it depends on the type of agent it uses.
 
 ## Understand progress
 
@@ -72,7 +81,7 @@ These settings are stored per Project in the current client, so another device o
 
 ## State and connections
 
-Closing a page or losing a connection usually does not cancel execution. In InProcess mode, if the turn is waiting for an approval, user input, or a HumanGate when the connection drops, the Server interrupts it; in Distributed mode, a disconnect never interrupts execution. Use the explicit interrupt action to stop a task.
+Closing a page or losing a connection does not cancel execution. A turn that is waiting for an approval, user input, or a HumanGate keeps waiting. After you reconnect, or open the same conversation in another client, you can answer it or stop the task. In InProcess mode, a Server restart interrupts running and waiting turns. Use the explicit interrupt action to stop a task.
 
 When the connection drops, the UI shows “Reconnecting to Server…” and retries automatically; click **Retry now** to retry immediately. After reconnecting, the client restores execution state; check whether the task is running, awaiting input, or finished.
 

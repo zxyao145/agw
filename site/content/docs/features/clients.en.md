@@ -2,7 +2,7 @@
 title: "Multiple clients"
 description: "Access your AGW Server from a browser, desktop, or mobile device."
 weight: 60
-lastmod: 2026-11-26
+lastmod: 2026-12-24
 translationKey: docs/features/clients
 ---
 
@@ -18,6 +18,9 @@ AGW provides Web, Desktop, and Mobile clients. Connect to the same Server with t
 
 ![The AGW Desktop chat workspace; Web and Mobile use interfaces adapted to their platforms.](/images/screenshots/desktop-chat.png)
 {caption="The AGW Desktop chat workspace; Web and Mobile use interfaces adapted to their platforms."}
+
+![Overview in AGW Desktop.](/images/screenshots/desktop-dashboard.png)
+{caption="Open Settings → Overview to see token usage and execution traces."}
 
 ## The same Server versus a different Server
 

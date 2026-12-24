@@ -9,17 +9,21 @@ clients/
 │       └── app/                      # thin browser routes, layouts, CSS, shell composition
 │           ├── login/page.tsx        # imports @agw/auth
 │           ├── (app)/
-│           │   ├── (agents)/         # imports @agw/agents
+│           │   ├── (agents)/        # imports @agw/agents
+│           │   ├── (events)/        # imports @agw/events
 │           │   ├── (interface)/chat/ # imports @agw/chat
-│           │   ├── (jobs)/           # imports @agw/jobs
-│           │   ├── (overview)/       # imports @agw/observability
-│           │   ├── (providers)/      # imports @agw/providers
-│           │   ├── (tasks)/          # imports @agw/projects
-│           │   ├── (tools)/           # imports @agw/integrations MCP UI
-│           │   ├── integrations/     # imports @agw/integrations
-│           │   ├── settings/         # imports @agw/settings
-│           │   ├── skills/           # imports @agw/skills
-│           │   └── user-memory/      # imports @agw/tools
+│           │   ├── (jobs)/          # imports @agw/jobs
+│           │   ├── (notifications)/ # imports @agw/notifications
+│           │   ├── (overview)/      # imports @agw/observability
+│           │   ├── (providers)/     # imports @agw/providers
+│           │   ├── (tasks)/         # imports @agw/projects
+│           │   ├── (tools)/         # imports @agw/integrations MCP UI
+│           │   ├── extensions/      # imports @agw/server-extensions
+│           │   ├── integrations/    # imports @agw/integrations
+│           │   ├── quick-prompts/   # imports @agw/settings
+│           │   ├── settings/        # imports @agw/settings
+│           │   ├── skills/          # imports @agw/skills
+│           │   └── user-memory/     # imports @agw/tools
 │           └── layout.tsx            # composes browser providers
 │
 ├── desktop/                          # @agw/desktop: independent Electron application
@@ -41,7 +45,9 @@ clients/
 ├── packages/
 │   ├── http-client/                  # HTTP primitives, response parsing, transport errors
 │   ├── api/                          # generated OpenAPI types and typed API runtime
+│   ├── execution-types/              # dependency-free execution protocol, interaction, and traffic types
 │   ├── execution-core/               # platform-neutral execution protocol and message helpers
+│   ├── extension-sdk/                # Desktop extension API types, RPC protocol, and SDK runtime
 │   ├── chat-core/                    # React Native-safe message and attachment helpers
 │   ├── projects-core/                # platform-neutral project, task, and file clients
 │   ├── components/                   # shared React UI and design tokens
@@ -58,11 +64,15 @@ clients/
 │   ├── chat-native/                  # React Native Chat host, Composer, and Context History
 │   ├── providers/                    # Providers and models
 │   ├── integrations/                 # plugins, connections, shared capabilities
+│   ├── events/                       # Event Center UI
+│   ├── notifications/                # Notification Center UI
+│   ├── server-extensions/            # Server extensions management UI
 │   ├── jobs/                         # scheduled jobs and logs
 │   ├── skills/                       # skill management
 │   ├── tools/                        # Tool and ToolBlock management
 │   ├── observability/                # dashboard and traces
-│   └── settings/                     # Server and account settings
+│   ├── settings/                     # Server and account settings
+│   └── test-harness/                 # shared DOM and local HTTP server test utilities
 │
 ├── tools/
 │   └── scripts/
