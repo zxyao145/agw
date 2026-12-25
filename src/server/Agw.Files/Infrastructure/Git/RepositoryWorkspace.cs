@@ -92,9 +92,22 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         var main = RepositoryLayout.RequireCheckoutPath(root, selected.Path);
         var branches = read.Branches ?? await RepositoryHistory.ReadBranchesAsync(_git, _refs, root, main, ct);
         var all = branches.Local.Concat(branches.Remote);
-        var target =
-            (selected.Name == repository ? all.FirstOrDefault(item => item.Name == branch) : null)
-            ?? all.FirstOrDefault(item => item.Name == selected.Branch)
+        var requested = selected.Name == repository ? branch : null;
+        var target = all.FirstOrDefault(item => item.Name == requested);
+        if (target is null && branches.HasMore && !string.IsNullOrEmpty(requested))
+        {
+            var match = await RepositoryHistory.ReadBranchesAsync(
+                _git,
+                _refs,
+                root,
+                main,
+                ct,
+                new(Query: requested, Exact: true)
+            );
+            target = match.Local.FirstOrDefault() ?? match.Remote.FirstOrDefault();
+        }
+        target ??=
+            all.FirstOrDefault(item => item.Name == selected.Branch)
             ?? all.FirstOrDefault(item => item.Name == selected.DefaultBranch)
             ?? all.FirstOrDefault();
         if (target is null)

@@ -82,6 +82,7 @@ import { listenForRefsChanged } from "./refs-events";
 import { openCompare, openHistory, type HistoryParams } from "./repository-views";
 import {
   branchRefGroups,
+  useRemoteBranch,
   useRepositoryWatch,
   useFetchAndRefresh,
   useRepositoryBranches,
@@ -459,8 +460,15 @@ function HistoryPage({
     params?.repository,
     setError,
   );
-  const branch =
-    branches && [...branches.local, ...branches.remote].find((item) => item.name === params?.ref);
+  const localBranch = branches?.local.find((item) => item.name === params?.ref);
+  const remoteBranch = useRemoteBranch(
+    api,
+    project.id,
+    params?.repository,
+    branches,
+    localBranch ? undefined : params?.ref,
+  );
+  const branch = localBranch ?? remoteBranch;
   const moved = Boolean(branch && head && branch.head !== head);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [activeCommitId, setActiveCommitId] = useState("");
@@ -966,7 +974,6 @@ function HistoryPage({
       onReset={() => resizeColumn(column, DEFAULT_HISTORY_COLUMN_WIDTHS[column])}
     />
   );
-  const pickerGroups = useMemo(() => branchRefGroups(branches), [branches]);
   const mergeSelected = selectedCommits.some((commit) => commit.parents.length > 1);
   const cherryPickCommits = [...selectedCommits].reverse();
 
@@ -1572,7 +1579,17 @@ function HistoryPage({
         <div className="history-toolbar-main">
           <RefPicker
             aria-label="History reference"
-            groups={pickerGroups}
+            source={
+              branches
+                ? {
+                    api,
+                    projectId: project.id,
+                    repository: params.repository,
+                    branches,
+                    groups: branchRefGroups,
+                  }
+                : undefined
+            }
             value={params.ref}
             onValueChange={(ref) =>
               setParams((current) => (current ? { repository: current.repository, ref } : current))
@@ -1646,7 +1663,6 @@ function HistoryPage({
           request={{
             kind: "new-branch",
             repository: params.repository,
-            branches,
             startPoint: newBranchStart || undefined,
             fixedStartPoint: Boolean(newBranchStart),
           }}
@@ -1660,7 +1676,6 @@ function HistoryPage({
           request={{
             kind: "cherry-pick",
             repository: params.repository,
-            branches,
             commits: cherryPickCommits,
           }}
           onClose={() => setCherryPickOpen(false)}

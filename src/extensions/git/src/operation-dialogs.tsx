@@ -6,9 +6,14 @@ import type {
   RepositoryCommit,
   RepositoryFastForward,
 } from "@agw/extension-sdk";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { broadcastRefsChanged } from "./refs-events";
-import { fetchRepositoryRefs, remoteBranchName } from "./repository-refs";
+import {
+  fetchRepositoryRefs,
+  findRemoteBranch,
+  remoteBranchName,
+  useRemoteBranch,
+} from "./repository-refs";
 import { saveSidebarSelection } from "./sidebar-selection";
 import { errorMessage } from "./view";
 import { Dialog, InlineAlert, RadioGroup, RefPicker, TextField, type RefPickerGroup } from "./ui";
@@ -180,28 +185,22 @@ export function MergeDialog({
   sourceDirty?: boolean;
 }) {
   const [target, setTarget] = useState(initialTarget ?? branches.defaultBranch);
-  const defaultSource =
-    initialSource ??
-    branchByName(branches, target)?.upstream ??
-    (branches.remote.some((branch) => branch.name === `origin/${target}`)
-      ? `origin/${target}`
-      : "");
-  const [source, setSource] = useState(defaultSource);
-  const [fastForward, setFastForward] = useState<RepositoryFastForward>(
-    branchByName(branches, defaultSource)?.name === defaultSource ? "never" : "allow",
+  const [selectedSource, setSource] = useState(
+    initialSource ?? branchByName(branches, target)?.upstream,
   );
-  const [message, setMessage] = useState(
-    mergeMessage(
-      source,
-      target,
-      Boolean(branchByName(branches, source)),
-      branches.remote.some((branch) => branch.name === source),
-    ),
+  const origin = useRemoteBranch(
+    api,
+    projectId,
+    repository,
+    branches,
+    selectedSource ? undefined : `origin/${target}`,
   );
-  const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
-  const groups = useMemo(() => branchOptions(branches), [branches]);
+  const source = selectedSource ?? origin?.name ?? "";
   const local = Boolean(branchByName(branches, source));
-  const remote = branches.remote.some((branch) => branch.name === source);
+  const remote = !local && source.includes("/");
+  const [fastForward, setFastForward] = useState<RepositoryFastForward>(local ? "never" : "allow");
+  const [message, setMessage] = useState(mergeMessage(source, target, local, remote));
+  const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
   const targetProblem = targetError(branches, target);
   const showMessage = fastForward !== "only";
 
@@ -251,7 +250,7 @@ export function MergeDialog({
         <RefPicker
           aria-label="From"
           allowCommit
-          groups={groups}
+          source={{ api, projectId, repository, branches, groups: branchOptions }}
           value={source}
           onValueChange={setSource}
         />
@@ -301,7 +300,6 @@ export function RebaseDialog({
     initialUpstream ?? branchByName(branches, target)?.upstream ?? "",
   );
   const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
-  const groups = useMemo(() => branchOptions(branches), [branches]);
   const targetProblem = targetError(branches, target);
 
   return (
@@ -339,7 +337,7 @@ export function RebaseDialog({
         <RefPicker
           aria-label="Onto"
           allowCommit
-          groups={groups}
+          source={{ api, projectId, repository, branches, groups: branchOptions }}
           value={upstream}
           onValueChange={setUpstream}
         />
@@ -461,7 +459,6 @@ export function NewBranchDialog({
   const [startPoint, setStartPoint] = useState(initialStartPoint ?? branches.defaultBranch);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const groups = useMemo(() => branchOptions(branches), [branches]);
 
   async function submit() {
     const branch = name.trim();
@@ -519,7 +516,7 @@ export function NewBranchDialog({
         <RefPicker
           aria-label="Start point"
           allowCommit
-          groups={groups}
+          source={{ api, projectId, repository, branches, groups: branchOptions }}
           value={startPoint}
           fixed={
             fixedStartPoint && initialStartPoint
@@ -534,10 +531,11 @@ export function NewBranchDialog({
   );
 }
 
-function defaultRemote(branches: RepositoryBranchList, target: string): string {
-  const upstream = branchByName(branches, target)?.upstream;
-  if (upstream && branches.remote.some((branch) => branch.name === upstream)) return upstream;
-  return branches.remote.find((branch) => branch.name === `origin/${target}`)?.name ?? "";
+function remoteCandidate(branches: RepositoryBranchList, target: string): string {
+  const branch = branchByName(branches, target);
+  return branch?.upstream && !branch.upstreamGone && branch.upstream.includes("/")
+    ? branch.upstream
+    : `origin/${target}`;
 }
 
 export function UpdateRemoteDialog({
@@ -556,14 +554,30 @@ export function UpdateRemoteDialog({
   const [remote, setRemote] = useState("");
   const [mode, setMode] = useState<"only" | "merge" | "rebase">("only");
   const operation = useOperation({ api, projectId, repository, onClose, onError, onSuccess });
-  const remoteGroups = useMemo(() => remoteOptions(branches), [branches]);
   const targetProblem = targetError(branches, target);
-  const selectedRemote = remote || defaultRemote(branches, target);
+  const candidate = useRemoteBranch(
+    api,
+    projectId,
+    repository,
+    branches,
+    remote ? undefined : remoteCandidate(branches, target),
+  );
+  const selectedRemote = remote || candidate?.name || "";
 
   async function updateFromRemote() {
     const fetched = await fetchRepositoryRefs(api, projectId, repository);
     setBranches(fetched);
-    const source = selectedRemote || defaultRemote(fetched, target);
+    const source =
+      selectedRemote ||
+      (
+        await findRemoteBranch(
+          api,
+          projectId,
+          repository,
+          remoteCandidate(fetched, target),
+          fetched,
+        )
+      )?.name;
     if (!source) throw new Error("Choose a remote branch.");
 
     const update =
@@ -614,10 +628,10 @@ export function UpdateRemoteDialog({
         Remote
         <RefPicker
           aria-label="Remote"
-          groups={remoteGroups}
+          source={{ api, projectId, repository, branches, groups: remoteOptions }}
           value={selectedRemote}
           onValueChange={setRemote}
-          disabled={remoteGroups.length === 0}
+          disabled={!branches.remote.length && !branches.hasMore}
           placeholder="Find matching branch on update"
         />
       </label>

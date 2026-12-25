@@ -1,5 +1,10 @@
-import type { ExtensionApi, RepositoryBranchList, RepositoryEvent } from "@agw/extension-sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  ExtensionApi,
+  RepositoryBranch,
+  RepositoryBranchList,
+  RepositoryEvent,
+} from "@agw/extension-sdk";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readProxyUrl } from "./proxy-settings";
 import { broadcastRefsChanged } from "./refs-events";
 import type { RefPickerGroup } from "./ui";
@@ -75,6 +80,164 @@ export function remoteBranchName(reference: string): string {
   return reference.slice(reference.indexOf("/") + 1);
 }
 
+export type BranchSource = {
+  api: ExtensionApi;
+  projectId: string;
+  repository: string;
+  branches: RepositoryBranchList;
+};
+
+// 本地分支用于检查 worktree 和操作目标，远程分支由用户按需加载。
+// Worktree and target checks need all locals. Remote pages load on demand.
+export async function loadLocalBranches(
+  api: ExtensionApi,
+  projectId: string,
+  repository: string,
+  first: RepositoryBranchList,
+  fresh = false,
+): Promise<RepositoryBranchList> {
+  if (!first.hasMore || first.remote.length) return first;
+  const local = [...first.local];
+  let page = first;
+  while (page.hasMore && !page.remote.length) {
+    if (!page.local.length) throw new Error("Empty branch page.");
+    page = await api.repositories.branches({ projectId, repository, skip: local.length, fresh });
+    local.push(...page.local);
+  }
+  return { ...page, local };
+}
+
+export async function findRemoteBranch(
+  api: ExtensionApi,
+  projectId: string,
+  repository: string,
+  name: string,
+  branches?: RepositoryBranchList,
+) {
+  const match = branches?.remote.find((item) => item.name === name);
+  if (match || (branches && !branches.hasMore)) return match;
+  const page = await api.repositories.branches({
+    projectId,
+    repository,
+    remoteOnly: true,
+    query: name,
+    exact: true,
+    fresh: true,
+  });
+  return page.remote.find((item) => item.name === name);
+}
+
+export function useRemoteBranch(
+  api: ExtensionApi,
+  projectId: string,
+  repository: string | undefined,
+  branches: RepositoryBranchList | null,
+  name: string | undefined,
+) {
+  const [match, setMatch] = useState<{
+    branches: RepositoryBranchList;
+    branch: RepositoryBranch;
+  }>();
+  const visible = branches?.remote.find((item) => item.name === name);
+  useEffect(() => {
+    if (!repository || !name || visible || !branches?.hasMore) return;
+    let active = true;
+    void findRemoteBranch(api, projectId, repository, name, branches).then(
+      (branch) => {
+        if (active && branch) setMatch({ branches, branch });
+      },
+      (caught) => {
+        if (active) api.ui.notify({ type: "error", message: errorMessage(caught) });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, projectId, repository, branches, name, visible]);
+  return (
+    visible ??
+    (match && match.branches === branches && match.branch.name === name ? match.branch : undefined)
+  );
+}
+
+type RemotePage = {
+  remote: RepositoryBranch[];
+  skip: number;
+  hasMore: boolean;
+  loading: boolean;
+  error: string;
+};
+
+export function useRemoteBranches(
+  source: BranchSource | undefined,
+  filter: string,
+  searchSubjects = false,
+) {
+  const { api, projectId, repository, branches } = source ?? {};
+  const query = branches?.hasMore ? filter.trim() : "";
+  const initial = useMemo<RemotePage>(() => {
+    const remote = query ? [] : (branches?.remote ?? []);
+    return {
+      remote,
+      skip: remote.length,
+      hasMore: Boolean(branches?.hasMore),
+      loading: false,
+      error: "",
+    };
+  }, [branches, query, projectId, repository]);
+  const [result, setResult] = useState<{ initial: RemotePage; page: RemotePage }>();
+  const request = useRef<RemotePage | null>(null);
+  const load = useCallback(
+    async (page: RemotePage) => {
+      if (!api || !projectId || !repository || request.current === initial) return;
+      request.current = initial;
+      setResult({ initial, page: { ...page, loading: true, error: "" } });
+      try {
+        const next = await api.repositories.branches({
+          projectId,
+          repository,
+          remoteOnly: true,
+          skip: page.skip,
+          ...(query && { query, searchSubjects }),
+          fresh: true,
+        });
+        if (request.current !== initial) return;
+        const remote = new Map(page.remote.map((item) => [item.name, item]));
+        for (const item of next.remote) remote.set(item.name, item);
+        setResult({
+          initial,
+          page: {
+            remote: [...remote.values()],
+            skip: page.skip + next.remote.length,
+            hasMore: next.hasMore,
+            loading: false,
+            error: "",
+          },
+        });
+      } catch (caught) {
+        if (request.current === initial)
+          setResult({ initial, page: { ...page, error: errorMessage(caught) } });
+      } finally {
+        if (request.current === initial) request.current = null;
+      }
+    },
+    [api, projectId, repository, initial, query, searchSubjects],
+  );
+  useEffect(() => {
+    const timer = query ? setTimeout(() => void load(initial), 200) : undefined;
+    return () => {
+      clearTimeout(timer);
+      request.current = null;
+    };
+  }, [initial, query, load]);
+  const current = result?.initial === initial ? result.page : initial;
+  return {
+    ...current,
+    loading: current.loading || (Boolean(query) && current === initial),
+    loadMore: () => void load(current),
+  };
+}
+
 export function branchRefGroups(branches: RepositoryBranchList | null): RefPickerGroup[] {
   if (!branches) return [];
   const groups: RefPickerGroup[] = [
@@ -109,7 +272,7 @@ export async function fetchRepositoryRefs(
   const proxyUrl = await readProxyUrl(api);
   const branches = await api.repositories.fetch({ projectId, repository, proxyUrl });
   broadcastRefsChanged(api, projectId, repository);
-  return branches;
+  return loadLocalBranches(api, projectId, repository, branches);
 }
 
 export function useRepositoryBranches(
@@ -127,7 +290,8 @@ export function useRepositoryBranches(
       if (!repository) return;
       const request = ++generation.current;
       try {
-        const branches = await api.repositories.branches({ projectId, repository, fresh });
+        const first = await api.repositories.branches({ projectId, repository, fresh });
+        const branches = await loadLocalBranches(api, projectId, repository, first, fresh);
         if (request === generation.current && currentRepository.current === repository)
           setResult({ repository, branches });
       } catch (caught) {

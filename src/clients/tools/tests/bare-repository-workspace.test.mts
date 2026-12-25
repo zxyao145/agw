@@ -871,6 +871,64 @@ test("History_Toolbar_ShowsTheWholeCommitCountWhenTheRowHasRoom", async (t) => {
   assert.deepEqual(errors, []);
 });
 
+test("Sidebar_ManyRemoteBranches_PagesAndSearchesInSidebarAndDialog", async (t) => {
+  const { page, errors, rpcRequests } = await openRepository(t, "sidebar-pages");
+  const rows = page.locator('[data-branch^="origin/topic/"]');
+  const more = page.getByRole("button", { name: "Load more branches" });
+  await more.waitFor();
+  assert.equal(await rows.count(), 61);
+  assert.equal(
+    rpcRequests.some(({ method }) => method === "repositories.branches"),
+    false,
+  );
+  await more.click();
+  await page.locator('[data-branch="origin/topic/0124"]').waitFor();
+  assert.equal(await rows.count(), 125);
+  assert.equal(
+    rpcRequests.find(({ method }) => method === "repositories.branches")?.input.skip,
+    61,
+  );
+  const filter = page.getByRole("searchbox", { name: "Filter branches" });
+  await filter.fill("TOPIC/1023");
+  const last = page.locator('[data-branch="origin/topic/1023"]');
+  await last.waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.equal(await more.count(), 0);
+
+  await last.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New branch", exact: true }).click();
+  const start = page.getByRole("button", { name: "Start point" });
+  await start.click();
+  await page.getByRole("combobox", { name: "Filter start point references" }).fill("topic/0987");
+  await page.getByRole("option", { name: /topic\/0987/u }).click();
+  assert.match(await start.innerText(), /topic\/0987/u);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await filter.clear();
+  await more.waitFor();
+  assert.equal(await rows.count(), 61);
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_MixedBranchPages_LoadsLocalTargetsAndResolvesOffPageUpstream", async (t) => {
+  const { page, errors, rpcRequests } = await openRepository(t, "sidebar-mixed-pages");
+  await page.getByRole("button", { name: "Load more branches" }).waitFor();
+  assert.equal(await page.locator('[data-branch^="local/"]').count(), 67);
+  assert.equal(await page.locator('[data-branch^="origin/topic/"]').count(), 58);
+  await page.locator('[data-branch="main"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Update from remote…" }).click();
+  await page
+    .getByRole("button", { name: "Remote", exact: true })
+    .getByText("origin/topic/1023")
+    .waitFor();
+  assert.ok(
+    rpcRequests.some(
+      ({ method, input }) =>
+        method === "repositories.branches" && input.exact && input.query === "origin/topic/1023",
+    ),
+  );
+  assert.deepEqual(errors, []);
+});
+
 test("Sidebar_Header_PlacesRepositoryAndActionsInOneRowAboveInsetTabs", async (t) => {
   const { page, errors } = await openRepository(t, "sidebar");
   await page.locator('[data-branch="main"][aria-current="true"]').waitFor();

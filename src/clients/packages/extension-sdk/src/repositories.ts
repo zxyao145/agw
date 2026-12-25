@@ -109,6 +109,8 @@ export interface RepositoryBranchList {
   defaultBranch: string;
   local: RepositoryBranch[];
   remote: RepositoryBranch[];
+  /** 分支按本地、远程顺序分页。Pages list local branches first, followed by remote branches. */
+  hasMore: boolean;
 }
 
 export interface RepositoryRef {
@@ -279,7 +281,26 @@ export interface RepositoryWorkspaceApi {
     projectId: string;
     repository: string;
   }): Promise<RepositoryWorkspaceState>;
-  branches(input: RepositoryInput & { fresh?: boolean }): Promise<RepositoryBranchList>;
+  /**
+   * 快照和分支操作返回首页。继续查询时，skip 加上本页 local 和 remote 的数量，直到 hasMore 为 false。
+   * Snapshots and branch operations return the first page. Advance skip by local.length + remote.length
+   * until hasMore is false. With remoteOnly, skip counts only remote branches.
+   */
+  branches(
+    input: RepositoryInput & {
+      fresh?: boolean;
+      skip?: number;
+      /** 每页默认 64 条，最多 100 条。Defaults to 64 branches per page, at most 100. */
+      limit?: number;
+      remoteOnly?: boolean;
+      /** 默认按名称匹配子串，忽略大小写。Case-insensitive name substring by default. */
+      query?: string;
+      /** 精确匹配完整分支名，区分大小写。Match a complete, case-sensitive branch name. */
+      exact?: boolean;
+      /** 子串搜索包含提交标题。Include commit subjects in substring searches. */
+      searchSubjects?: boolean;
+    },
+  ): Promise<RepositoryBranchList>;
   log(
     input: RepositoryInput & { ref: string; skip?: number; limit?: number; fresh?: boolean },
   ): Promise<RepositoryLog>;
