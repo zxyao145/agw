@@ -33,8 +33,8 @@ Wait for tasks to finish or interrupt them before backing up, so they do not kee
 
 1. Read the target Release notes and record the current image or package version.
 2. Stop every old Standalone, Control Plane, and Data Plane process, then take a consistent backup: copy a simple SQLite installation after stopping, or use PostgreSQL's database backup mechanism.
-3. Apply the new version's migrations for your database (the SQLite or the PostgreSQL set, never both). An initialized Server does not run migrations during a normal start; only first-run Setup does. Source deployments can use the provider-specific commands in the [Development Guide](https://github.com/zxyao145/agw/blob/main/docs/1.Development.md).
-4. Update Server and clients while retaining data, Data Protection keys, and directory mounts, then start the new version. Before accepting requests and starting workers, the new Host checks and upgrades in-flight execution records; if a record cannot be decrypted or validated, startup fails until the data is corrected.
+3. Update Server and clients while retaining data, Data Protection keys, and directory mounts. Start Standalone or one Control Plane with permission to apply schema changes. It automatically applies pending SQLite or PostgreSQL migrations and updates system data. Examples such as the Xiaohongshu Agentflow are created only during first-run Setup.
+4. Wait for readiness before starting additional replicas and Data Plane. If migration fails or an in-flight execution record cannot be decrypted or validated, correct the problem before restarting.
 5. Verify initialization state, login, Project files, and a small task. For split deployments, also verify workers and a Job.
 
 Pre-1.0 upgrades may include schema changes. Rollback requires a mutually compatible application version, database backup, and key backup.
