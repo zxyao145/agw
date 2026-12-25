@@ -2,7 +2,6 @@ import type {
   ContextProject,
   ExtensionApi,
   FeatureRepository,
-  RepositoryBranchList,
   RepositoryWorkspaceState,
   WorkspaceFeature,
   WorkspaceRepository,
@@ -28,7 +27,7 @@ import { confirmDeleteFeature } from "./dialogs";
 import { ProxySettingsForm } from "./proxy-settings-form";
 import { errorMessage, type OpenRequest } from "./view";
 import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
-import { fetchRepositoryRefs } from "./repository-refs";
+import { fetchRepositoryRefs, findRemoteBranch } from "./repository-refs";
 import { openHistory } from "./repository-views";
 import { Badge as UiBadge, Button, IconButton, InlineAlert, Spinner } from "./ui";
 import { GitWorkspaceDialog, type GitDialogRequest } from "./workspace-dialog";
@@ -44,17 +43,15 @@ type Selection = { kind: "main" } | { kind: "proxy" } | { kind: "feature"; name:
 type Dialog =
   | { kind: "clone" }
   | { kind: "feature"; feature?: string }
-  | { kind: "switch"; feature: string; repo: FeatureRepository; branches: string[] }
+  | { kind: "switch"; feature: string; repo: FeatureRepository }
   | {
       kind: "merge";
       repo: string;
       source: string;
       target: string;
-      branches: RepositoryBranchList;
       sourceDirty: boolean;
     };
 
-const DIALOG = "dialog";
 const DELETE_FEATURE = "delete-feature";
 
 function without(errors: Readonly<Record<string, string>>, key: string) {
@@ -87,9 +84,7 @@ export function ProjectWorkspace({
   request: OpenRequest;
 }) {
   const [state, setState] = useState<RepositoryWorkspaceState | null>(null);
-  const [branchLists, setBranchLists] = useState<Readonly<Record<string, RepositoryBranchList>>>(
-    {},
-  );
+  const [defaultRemotes, setDefaultRemotes] = useState<Readonly<Record<string, boolean>>>({});
   const [loadError, setLoadError] = useState("");
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
@@ -112,11 +107,18 @@ export function ProjectWorkspace({
             async (repo) =>
               [
                 repo.name,
-                await api.repositories.branches({ projectId: project.id, repository: repo.name }),
+                Boolean(
+                  await findRemoteBranch(
+                    api,
+                    project.id,
+                    repo.name,
+                    `origin/${repo.defaultBranch}`,
+                  ),
+                ),
               ] as const,
           ),
       );
-      if (active.current) setBranchLists(Object.fromEntries(lists));
+      if (active.current) setDefaultRemotes(Object.fromEntries(lists));
     } catch (caught) {
       if (active.current) setLoadError(errorMessage(caught));
     }
@@ -187,7 +189,6 @@ export function ProjectWorkspace({
 
   function closeDialog() {
     setDialog(null);
-    setErrors((previous) => without(previous, DIALOG));
   }
 
   if (!state)
@@ -233,7 +234,6 @@ export function ProjectWorkspace({
       feature: dialog.feature,
       repository: dialog.repo.name,
       current: dialog.repo.branch,
-      branches: dialog.branches,
     };
   } else if (dialog?.kind === "merge") {
     form = { ...dialog, repository: dialog.repo };
@@ -259,33 +259,16 @@ export function ProjectWorkspace({
     );
   }
 
-  async function merge(repo: FeatureRepository) {
+  function merge(repo: FeatureRepository) {
     const main = mainDefaults.get(repo.name);
     if (!main || main.error || !repo.branch) return;
-    setPending((previous) => new Set(previous).add(DIALOG));
-    setErrors((previous) => without(previous, DIALOG));
-    try {
-      const branches = await api.repositories.branches({
-        projectId: project.id,
-        repository: repo.name,
-      });
-      setDialog({
-        kind: "merge",
-        repo: repo.name,
-        source: repo.branch,
-        target: main.defaultBranch,
-        branches,
-        sourceDirty: repo.dirty,
-      });
-    } catch (caught) {
-      setErrors((previous) => ({ ...previous, [DIALOG]: errorMessage(caught) }));
-    } finally {
-      setPending((previous) => {
-        const next = new Set(previous);
-        next.delete(DIALOG);
-        return next;
-      });
-    }
+    setDialog({
+      kind: "merge",
+      repo: repo.name,
+      source: repo.branch,
+      target: main.defaultBranch,
+      sourceDirty: repo.dirty,
+    });
   }
 
   async function syncAll() {
@@ -309,7 +292,13 @@ export function ProjectWorkspace({
     const repo = mainDefaults.get(repository);
     if (!repo) throw new Error(`Repository ${repository} is unavailable.`);
     const branches = await fetchRepositoryRefs(api, project.id, repository);
-    const remote = branches.remote.find((branch) => branch.name === `origin/${repo.defaultBranch}`);
+    const remote = await findRemoteBranch(
+      api,
+      project.id,
+      repository,
+      `origin/${repo.defaultBranch}`,
+      branches,
+    );
     if (!remote) throw new Error(`origin/${repo.defaultBranch} does not exist.`);
     return api.repositories.merge({
       projectId: project.id,
@@ -325,31 +314,6 @@ export function ProjectWorkspace({
       await openHistory(api, { repository, ref }, false);
     } catch (caught) {
       setErrors((previous) => ({ ...previous, [repository]: errorMessage(caught) }));
-    }
-  }
-
-  async function switchBranch(featureName: string, repo: FeatureRepository) {
-    setPending((previous) => new Set(previous).add(DIALOG));
-    setErrors((previous) => without(previous, DIALOG));
-    try {
-      const branches = await api.repositories.branches({
-        projectId: project.id,
-        repository: repo.name,
-      });
-      setDialog({
-        kind: "switch",
-        feature: featureName,
-        repo,
-        branches: branches.local.map((branch) => branch.name),
-      });
-    } catch (caught) {
-      setErrors((previous) => ({ ...previous, [DIALOG]: errorMessage(caught) }));
-    } finally {
-      setPending((previous) => {
-        const next = new Set(previous);
-        next.delete(DIALOG);
-        return next;
-      });
     }
   }
 
@@ -428,7 +392,7 @@ export function ProjectWorkspace({
                       <Button
                         size="sm"
                         disabled={deleting}
-                        onClick={() => void switchBranch(feature.name, repo)}
+                        onClick={() => setDialog({ kind: "switch", feature: feature.name, repo })}
                       >
                         <GitBranch size={15} /> Switch
                       </Button>
@@ -437,7 +401,7 @@ export function ProjectWorkspace({
                         variant="primary"
                         disabled={Boolean(mergeBlock) || deleting}
                         title={mergeBlock || `Merge into ${main?.defaultBranch}`}
-                        onClick={() => void merge(repo)}
+                        onClick={() => merge(repo)}
                       >
                         <GitMerge size={15} /> Merge
                       </Button>
@@ -480,10 +444,7 @@ export function ProjectWorkspace({
           {repositories.map((repo) => {
             const key = `main/${repo.name}`;
             const off = offDefault(repo);
-            const hasDefaultRemote =
-              branchLists[repo.name]?.remote.some(
-                (branch) => branch.name === `origin/${repo.defaultBranch}`,
-              ) ?? false;
+            const hasDefaultRemote = defaultRemotes[repo.name] ?? false;
             return (
               <Row
                 key={key}

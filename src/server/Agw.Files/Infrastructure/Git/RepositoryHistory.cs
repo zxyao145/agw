@@ -8,6 +8,7 @@ namespace Agw.Files.Infrastructure.Git;
 /// <summary>读取分支、提交与对比信息。Reads branches, commits, and comparison details.</summary>
 public sealed class RepositoryHistory : IRepositoryHistory
 {
+    private const int MaxBranchLimit = 100;
     private const int MaxLogLimit = 500;
     private const int MaxCompareCommits = 1000;
     private const int MaxCommitFiles = 5000;
@@ -21,10 +22,15 @@ public sealed class RepositoryHistory : IRepositoryHistory
         _refs = refs;
     }
 
-    public async Task<RepositoryBranchList> ListBranchesAsync(string root, string repository, CancellationToken ct)
+    public async Task<RepositoryBranchList> ListBranchesAsync(
+        string root,
+        string repository,
+        CancellationToken ct,
+        RepositoryBranchQuery? query = null
+    )
     {
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
-        return await ReadBranchesAsync(_git, _refs, root, main, ct);
+        return await ReadBranchesAsync(_git, _refs, root, main, ct, query);
     }
 
     internal static async Task<RepositoryBranchList> ReadBranchesAsync(
@@ -32,72 +38,142 @@ public sealed class RepositoryHistory : IRepositoryHistory
         GitRefs refs,
         string root,
         string main,
-        CancellationToken ct
+        CancellationToken ct,
+        RepositoryBranchQuery? query = null
     )
     {
-        var output = git.RunCheckedAsync(
+        query ??= new();
+        if (query.Skip < 0 || query.Limit is < 1 or > MaxBranchLimit)
+            throw new AgwException(
+                ErrorCodes.InvalidParam,
+                $"Use skip >= 0 and a limit between 1 and {MaxBranchLimit}."
+            );
+        if (query.Exact && (string.IsNullOrEmpty(query.Query) || query.Query.Any(char.IsControl)))
+            throw new AgwException(ErrorCodes.InvalidParam, "A branch name is required for an exact match.");
+
+        // 先按名称分页，只读取当前页的提交和上游状态。
+        // Page by name before reading commit and upstream details for the selected refs.
+        var searchSubjects = query.SearchSubjects && !query.Exact && !string.IsNullOrEmpty(query.Query);
+        var suffix = query.Exact ? query.Query : "";
+        var remotes = GitRefs.RemoteReferencePrefix + suffix;
+        string[] patterns = query.RemoteOnly ? [remotes] : [GitRefs.LocalReferencePrefix + suffix, remotes];
+        var names = git.RunCheckedAsync(
             main,
-            [
-                "for-each-ref",
-                "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)%00"
-                    + "%(worktreepath)%00%(committerdate:iso-strict)%00%(subject)%00%(symref:short)%00",
-                "refs/heads",
-                "refs/remotes",
-            ],
-            new GitRunOptions { EnvironmentVariables = new Dictionary<string, string?> { ["LC_ALL"] = "C" } },
+            ["for-each-ref", searchSubjects ? "--format=%(refname)%00%(subject)" : "--format=%(refname)", .. patterns],
             ct
         );
-        var checkouts = refs.ListBranchCheckoutsAsync(main, ct);
-        await Task.WhenAll(output, checkouts);
-        var records = ParseRefRecords(await output);
-        var origin = records.FirstOrDefault(fields => fields[0] == "refs/remotes/origin/HEAD")?[7];
-        var defaultBranch =
-            origin?.StartsWith("origin/", StringComparison.Ordinal) == true
-                ? origin["origin/".Length..]
-                : await refs.DefaultBranchAsync(main, ct);
+        var checkouts = query.RemoteOnly
+            ? Task.FromResult(Array.Empty<GitBranchCheckout>())
+            : refs.ListBranchCheckoutsAsync(main, ct);
+        var defaultTask = refs.DefaultBranchAsync(main, ct);
+        await Task.WhenAll(names, checkouts, defaultTask);
+        var defaultBranch = await defaultTask;
+        var (page, hasMore) = SelectBranchPage(await names, await checkouts, defaultBranch, query);
+        if (page.Length == 0)
+            return new(defaultBranch, [], [], false);
+        var records = await ReadBranchRecordsAsync(git, main, page.Select(item => item.FullName), ct);
         var mainPath = PhysicalPaths.ResolveContent(main);
         var linkedWorktrees = (await checkouts)
             .Where(checkout => !checkout.IsMainWorktree && !RepositoryLayout.IsSamePath(checkout.Path, mainPath))
             .ToLookup(checkout => checkout.Branch, checkout => checkout.Path, StringComparer.Ordinal);
-        var local = new List<(RepositoryBranch Branch, int Order)>();
+        var local = new List<RepositoryBranch>();
         var remote = new List<RepositoryBranch>();
-        foreach (var fields in records)
+        foreach (var item in page)
         {
-            var fullName = fields[0];
-            if (fullName.StartsWith(GitRefs.LocalReferencePrefix, StringComparison.Ordinal))
-            {
-                var name = fullName[GitRefs.LocalReferencePrefix.Length..];
-                var branch = CreateBranch(root, name, fields) with
-                {
-                    LinkedWorktreePaths = linkedWorktrees[name].ToArray(),
-                };
-                var order =
-                    branch.Name == defaultBranch ? 0
-                    : branch.Checkout is not null || branch.CheckedOutOutsideProject ? 1
-                    : 2;
-                local.Add((branch, order));
-            }
-            else if (fullName.StartsWith(GitRefs.RemoteReferencePrefix, StringComparison.Ordinal))
-            {
-                var name = fullName[GitRefs.RemoteReferencePrefix.Length..];
-                if (!name.EndsWith("/HEAD", StringComparison.Ordinal))
-                    remote.Add(CreateBranch(root, name, fields));
-            }
+            if (!records.TryGetValue(item.FullName, out var fields))
+                throw new AgwException(
+                    ErrorCodes.RepositoryStateConflict,
+                    "Branches changed while loading. Refresh the list."
+                );
+            var branch = CreateBranch(root, item.Name, fields);
+            if (item.FullName.StartsWith(GitRefs.LocalReferencePrefix, StringComparison.Ordinal))
+                local.Add(branch with { LinkedWorktreePaths = linkedWorktrees[item.Name].ToArray() });
+            else
+                remote.Add(branch);
         }
+        return new(defaultBranch, local.ToArray(), remote.ToArray(), hasMore);
+    }
 
-        return new RepositoryBranchList(
-            defaultBranch,
-            local
-                .OrderBy(item => item.Order)
-                .ThenBy(item => item.Branch.Name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(item => item.Branch.Name, StringComparer.Ordinal)
-                .Select(item => item.Branch)
-                .ToArray(),
-            remote
-                .OrderBy(branch => branch.Name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(branch => branch.Name, StringComparer.Ordinal)
-                .ToArray()
+    private static ((string FullName, string Name)[] Page, bool HasMore) SelectBranchPage(
+        string names,
+        GitBranchCheckout[] checkouts,
+        string defaultBranch,
+        RepositoryBranchQuery query
+    )
+    {
+        var checkedOut = checkouts.Select(item => item.Branch).ToHashSet(StringComparer.Ordinal);
+        var candidates = new List<(string Name, int Order)>();
+        foreach (var range in names.AsSpan().Split('\n'))
+        {
+            var line = names.AsSpan(range).TrimEnd('\r');
+            if (line.IsEmpty)
+                continue;
+            var separator = line.IndexOf('\0');
+            var fullName = separator < 0 ? line : line[..separator];
+            var isRemote = fullName.StartsWith(GitRefs.RemoteReferencePrefix, StringComparison.Ordinal);
+            var prefix = isRemote ? GitRefs.RemoteReferencePrefix : GitRefs.LocalReferencePrefix;
+            var name = fullName[prefix.Length..];
+            if (isRemote && name.EndsWith("/HEAD", StringComparison.Ordinal))
+                continue;
+            if (query.Query is { Length: > 0 } filter)
+            {
+                var matches = query.Exact
+                    ? name.Equals(filter, StringComparison.Ordinal)
+                    : name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                        || (
+                            separator >= 0
+                            && line[(separator + 1)..].Contains(filter, StringComparison.OrdinalIgnoreCase)
+                        );
+                if (!matches)
+                    continue;
+            }
+            var branchName = name.ToString();
+            var order =
+                isRemote ? 3
+                : branchName == defaultBranch ? 0
+                : checkedOut.Contains(branchName) ? 1
+                : 2;
+            candidates.Add((branchName, order));
+        }
+        var page = candidates
+            .OrderBy(item => item.Order)
+            .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.Name, StringComparer.Ordinal)
+            .Skip(query.Skip)
+            .Take(query.Limit)
+            .Select(item =>
+                (
+                    (item.Order == 3 ? GitRefs.RemoteReferencePrefix : GitRefs.LocalReferencePrefix) + item.Name,
+                    item.Name
+                )
+            )
+            .ToArray();
+        return (page, candidates.Count - query.Skip > page.Length);
+    }
+
+    private static async Task<Dictionary<string, string[]>> ReadBranchRecordsAsync(
+        GitCli git,
+        string main,
+        IEnumerable<string> names,
+        CancellationToken ct
+    )
+    {
+        var output = await git.RunCheckedAsync(
+            main,
+            [
+                "for-each-ref",
+                "--stdin",
+                "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)%00"
+                    + "%(worktreepath)%00%(committerdate:iso-strict)%00%(subject)%00",
+            ],
+            new GitRunOptions
+            {
+                EnvironmentVariables = new Dictionary<string, string?> { ["LC_ALL"] = "C" },
+                StandardInput = string.Join('\n', names) + "\n",
+            },
+            ct
         );
+        return ParseRefRecords(output).ToDictionary(fields => fields[0], StringComparer.Ordinal);
     }
 
     public async Task<RepositoryLog> ReadLogAsync(
@@ -361,7 +437,7 @@ public sealed class RepositoryHistory : IRepositoryHistory
         var fields = normalized.Split('\0');
         if (fields.Length > 0 && fields[^1].Length == 0)
             fields = fields[..^1];
-        const int width = 8;
+        const int width = 7;
         if (fields.Length % width != 0)
             throw new AgwException(ErrorCodes.RepositoryStateConflict, "Git returned an invalid branch list.");
         var records = new List<string[]>(fields.Length / width);

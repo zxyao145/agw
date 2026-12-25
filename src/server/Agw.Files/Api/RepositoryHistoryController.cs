@@ -23,8 +23,22 @@ public sealed class RepositoryHistoryController : ControllerBase
     public async Task<IActionResult> BranchesAsync(
         [FromQuery, BindRequired] Guid projectId,
         [FromQuery, BindRequired] string repository,
-        CancellationToken ct
-    ) => ApiResult.Ok(await _service.ListBranchesAsync(projectId, repository, ct));
+        CancellationToken ct,
+        [FromQuery] int skip = 0,
+        [FromQuery] int limit = RepositoryBranchQuery.DefaultLimit,
+        [FromQuery] bool remoteOnly = false,
+        [FromQuery] string? query = null,
+        [FromQuery] bool exact = false,
+        [FromQuery] bool searchSubjects = false
+    ) =>
+        ApiResult.Ok(
+            await _service.ListBranchesAsync(
+                projectId,
+                repository,
+                new(skip, limit, remoteOnly, query, exact, searchSubjects),
+                ct
+            )
+        );
 
     [HttpGet("log")]
     [ProducesResponseType(typeof(ApiResult<RepositoryLog>), StatusCodes.Status200OK)]

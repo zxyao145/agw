@@ -6974,6 +6974,55 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 64
+            }
+          },
+          {
+            "name": "remoteOnly",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exact",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "searchSubjects",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -26500,7 +26549,8 @@
         "required": [
           "defaultBranch",
           "local",
-          "remote"
+          "remote",
+          "hasMore"
         ],
         "type": "object",
         "properties": {
@@ -26518,9 +26568,12 @@
             "items": {
               "$ref": "#/components/schemas/RepositoryBranch"
             }
+          },
+          "hasMore": {
+            "type": "boolean"
           }
         },
-        "description": "仓库中的本地与远程跟踪分支。The local and remote-tracking branches in a repository."
+        "description": "每页先列出本地分支，再列出远程跟踪分支。Local branches precede remote-tracking branches across pages."
       },
       "RepositoryBranchUpdate": {
         "required": [

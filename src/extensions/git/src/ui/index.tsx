@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useRemoteBranches, type BranchSource } from "../repository-refs";
 import {
   Checkbox as CheckboxPrimitive,
   Dialog as DialogPrimitive,
@@ -392,8 +393,29 @@ function isFullCommitId(value: string): boolean {
   return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value);
 }
 
+export function MoreBranches({ page }: { page: ReturnType<typeof useRemoteBranches> }) {
+  if (!page.hasMore) return null;
+  return (
+    <>
+      {page.error && (
+        <p role="alert" className="error">
+          {page.error}
+        </p>
+      )}
+      <Button variant="ghost" size="sm" disabled={page.loading} onClick={page.loadMore}>
+        {page.loading
+          ? "Loading branches…"
+          : page.error
+            ? "Retry loading branches"
+            : "Load more branches"}
+      </Button>
+    </>
+  );
+}
+
 export function RefPicker({
-  groups,
+  groups: staticGroups,
+  source,
   value,
   onValueChange,
   fixed,
@@ -402,7 +424,8 @@ export function RefPicker({
   placeholder = "Select reference",
   "aria-label": ariaLabel,
 }: {
-  groups: readonly RefPickerGroup[];
+  groups?: readonly RefPickerGroup[];
+  source?: BranchSource & { groups(branches: BranchSource["branches"]): RefPickerGroup[] };
   value: string;
   onValueChange(value: string): void;
   fixed?: { value: string; label: string };
@@ -416,6 +439,16 @@ export function RefPicker({
   const [activeIndex, setActiveIndex] = React.useState(0);
   const listId = React.useId();
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const page = useRemoteBranches(source, open ? filter : "", true);
+  const buildGroups = source?.groups;
+  const branches = source?.branches;
+  const groups = React.useMemo(
+    () =>
+      buildGroups && branches
+        ? buildGroups({ ...branches, remote: page.remote })
+        : (staticGroups ?? []),
+    [branches, buildGroups, page.remote, staticGroups],
+  );
   const options = groups.flatMap((group) => group.options);
   const selected =
     options.find((option) => option.value === value) ??
@@ -431,18 +464,22 @@ export function RefPicker({
           kind: "commit" as const,
         }
       : null;
+  const query = filter.trim().toLocaleLowerCase();
   const filteredGroups = groups
     .map((group) => ({
       ...group,
-      options: group.options.filter((option) =>
-        `${option.label} ${option.value} ${option.description ?? ""}`
-          .toLocaleLowerCase()
-          .includes(filter.toLocaleLowerCase()),
+      options: group.options.filter(
+        (option) =>
+          !query ||
+          `${option.label} ${option.value} ${option.description ?? ""}`
+            .toLocaleLowerCase()
+            .includes(query),
       ),
     }))
     .filter((group) => group.options.length > 0);
   if (commitOption) filteredGroups.push({ label: "Commits", options: [commitOption] });
   const filteredOptions = filteredGroups.flatMap((group) => group.options);
+  const indices = new Map(filteredOptions.map((option, index) => [option, index]));
 
   React.useEffect(() => {
     if (open) {
@@ -534,14 +571,14 @@ export function RefPicker({
             role="listbox"
             aria-label={`${ariaLabel} references`}
           >
-            {filteredGroups.length === 0 ? (
+            {filteredGroups.length === 0 && !page.loading && !page.error ? (
               <p className="ui-ref-picker-empty">No references found.</p>
             ) : (
               filteredGroups.map((group) => (
                 <section key={group.label} aria-label={group.label}>
                   <div className="ui-ref-picker-group-label">{group.label}</div>
                   {group.options.map((option) => {
-                    const index = filteredOptions.indexOf(option);
+                    const index = indices.get(option)!;
                     return (
                       <button
                         key={option.value}
@@ -568,6 +605,7 @@ export function RefPicker({
               ))
             )}
           </div>
+          <MoreBranches page={page} />
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>

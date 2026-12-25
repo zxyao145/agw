@@ -16,8 +16,9 @@ public sealed class RepositoryHistoryAppService
     public async Task<RepositoryBranchList> ListBranchesAsync(
         Guid projectId,
         string repository,
+        RepositoryBranchQuery query,
         CancellationToken ct
-    ) => await _history.ListBranchesAsync(await _resolver.ResolveAsync(projectId, ct), repository, ct);
+    ) => await _history.ListBranchesAsync(await _resolver.ResolveAsync(projectId, ct), repository, ct, query);
 
     public async Task<RepositoryLog> ReadLogAsync(
         Guid projectId,

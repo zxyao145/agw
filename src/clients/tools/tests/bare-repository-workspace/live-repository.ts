@@ -58,6 +58,19 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
     git(repository, "commit", "-m", "Local commit");
   }
   git(repository, "switch", "main");
+  if (view === "sidebar-pages" || view === "sidebar-mixed-pages") {
+    const refs = Array.from(
+      { length: 1024 },
+      (_, index) => `create refs/remotes/origin/topic/${String(index).padStart(4, "0")} ${newer}\n`,
+    );
+    if (view === "sidebar-mixed-pages") {
+      for (let index = 0; index < 67; index++)
+        refs.push(`create refs/heads/local/${index} ${older}\n`);
+      git(repository, "config", "branch.main.remote", "origin");
+      git(repository, "config", "branch.main.merge", "refs/heads/topic/1023");
+    }
+    execFileSync("git", ["update-ref", "--stdin"], { cwd: repository, input: refs.join("") });
+  }
   if (view === "sidebar-feature") {
     const feature = "261130-feature";
     const checkout = resolve(workspace, ".worktrees", feature, "project");

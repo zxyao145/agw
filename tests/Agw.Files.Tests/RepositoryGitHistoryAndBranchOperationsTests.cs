@@ -8,6 +8,85 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     public static bool IsUnix => !OperatingSystem.IsWindows();
 
+    [Fact]
+    public async Task ListBranchesAsync_MultiplePages_PreservesOrderSelectionAndSearch()
+    {
+        using var repository = CreateRepository();
+        var services = CreateServices();
+        var name = RepositoryName(repository);
+        var head = Head(repository);
+        repository.Git("remote", "add", "origin", repository.Path);
+        repository.Git("branch", "alpha");
+        for (var index = 0; index < 70; index++)
+            repository.Git("update-ref", $"refs/remotes/origin/topic/{index:D2}", head);
+        repository.Git("update-ref", "refs/remotes/origin/main", head);
+        repository.Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+        var snapshot = await services.Workspace.ReadSnapshotAsync(repository.Path, name, "origin/topic/69", Token);
+        Assert.Equal("origin/topic/69", snapshot.Branch);
+        Assert.NotNull(snapshot.Tree);
+        var first = Assert.IsType<RepositoryBranchList>(snapshot.Branches);
+        Assert.Equal("main", first.DefaultBranch);
+        Assert.Equal(["main", "alpha"], first.Local.Select(item => item.Name));
+        Assert.Equal(62, first.Remote.Length);
+        Assert.True(first.HasMore);
+        var last = await services.History.ListBranchesAsync(repository.Path, name, Token, new(Skip: 64, Limit: 9));
+        Assert.Empty(last.Local);
+        Assert.False(last.HasMore);
+        Assert.Equal(
+            new[] { "origin/main" }.Concat(Enumerable.Range(0, 70).Select(index => $"origin/topic/{index:D2}")),
+            first.Remote.Concat(last.Remote).Select(item => item.Name)
+        );
+
+        var filtered = await services.History.ListBranchesAsync(
+            repository.Path,
+            name,
+            Token,
+            new(Skip: 8, Limit: 2, RemoteOnly: true, Query: "TOPIC/6")
+        );
+        Assert.Equal(["origin/topic/68", "origin/topic/69"], filtered.Remote.Select(item => item.Name));
+        Assert.False(filtered.HasMore);
+        var subject = await services.History.ListBranchesAsync(
+            repository.Path,
+            name,
+            Token,
+            new(Limit: 1, RemoteOnly: true, Query: "initial", SearchSubjects: true)
+        );
+        Assert.Equal("origin/main", Assert.Single(subject.Remote).Name);
+        Assert.True(subject.HasMore);
+        var missing = await services.History.ListBranchesAsync(
+            repository.Path,
+            name,
+            Token,
+            new(Query: "origin/topic/6", Exact: true)
+        );
+        Assert.Empty(missing.Remote);
+        Assert.False(missing.HasMore);
+        var created = await services.BranchOperations.CreateBranchAsync(
+            repository.Path,
+            name,
+            "created",
+            "origin/topic/69",
+            Token
+        );
+        Assert.True(created.HasMore);
+        Assert.Equal(64, created.Local.Length + created.Remote.Length);
+        Assert.Contains(created.Local, item => item.Name == "created" && item.Head == head);
+    }
+
+    [Theory]
+    [InlineData(-1, 1)]
+    [InlineData(0, 0)]
+    [InlineData(0, 101)]
+    public async Task ListBranchesAsync_InvalidPage_RejectsRequest(int skip, int limit)
+    {
+        using var repository = CreateRepository();
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            CreateServices()
+                .History.ListBranchesAsync(repository.Path, RepositoryName(repository), Token, new(skip, limit))
+        );
+        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
+    }
+
     [Theory(SkipUnless = nameof(IsUnix), Skip = "Creating a directory symlink may require privileges on Windows.")]
     [InlineData(false)]
     [InlineData(true)]

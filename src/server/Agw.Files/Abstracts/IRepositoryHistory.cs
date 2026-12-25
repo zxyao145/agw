@@ -18,8 +18,25 @@ public sealed record RepositoryBranch
     public string[] LinkedWorktreePaths { get; init; } = [];
 }
 
-/// <summary>仓库中的本地与远程跟踪分支。The local and remote-tracking branches in a repository.</summary>
-public sealed record RepositoryBranchList(string DefaultBranch, RepositoryBranch[] Local, RepositoryBranch[] Remote);
+/// <summary>每页先列出本地分支，再列出远程跟踪分支。Local branches precede remote-tracking branches across pages.</summary>
+public sealed record RepositoryBranchList(
+    string DefaultBranch,
+    RepositoryBranch[] Local,
+    RepositoryBranch[] Remote,
+    bool HasMore
+);
+
+public sealed record RepositoryBranchQuery(
+    int Skip = 0,
+    int Limit = RepositoryBranchQuery.DefaultLimit,
+    bool RemoteOnly = false,
+    string? Query = null,
+    bool Exact = false,
+    bool SearchSubjects = false
+)
+{
+    public const int DefaultLimit = 64;
+}
 
 /// <summary>提交上的一个分支或标签引用。A branch or tag reference on a commit.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<RepositoryRefKind>))]
@@ -147,7 +164,12 @@ public sealed record RepositoryCompare(
 /// <summary>读取仓库引用、提交历史及提交差异。Reads repository references, commit history, and commit diffs.</summary>
 public interface IRepositoryHistory
 {
-    Task<RepositoryBranchList> ListBranchesAsync(string root, string repository, CancellationToken ct);
+    Task<RepositoryBranchList> ListBranchesAsync(
+        string root,
+        string repository,
+        CancellationToken ct,
+        RepositoryBranchQuery? query = null
+    );
 
     Task<RepositoryLog> ReadLogAsync(
         string root,

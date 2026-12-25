@@ -274,7 +274,16 @@ function ComparePage({
       );
   }, [hideEquivalent, params]);
 
-  const groupsForPickers = useMemo(() => branchRefGroups(branches), [branches]);
+  const pickerSource =
+    branches && params
+      ? {
+          api,
+          projectId: project.id,
+          repository: params.repository,
+          branches,
+          groups: branchRefGroups,
+        }
+      : undefined;
   const leftCommits = data?.left.commits ?? [];
   const rightCommits = data?.right.commits ?? [];
   const visibleLeftCommits = useMemo(
@@ -424,7 +433,7 @@ function ComparePage({
       <header className="compare-toolbar">
         <RefPicker
           aria-label="Left reference"
-          groups={groupsForPickers}
+          source={pickerSource}
           value={params.left}
           onValueChange={(left) =>
             setParams((current) => (current ? { ...current, left } : current))
@@ -446,7 +455,7 @@ function ComparePage({
         </Button>
         <RefPicker
           aria-label="Right reference"
-          groups={groupsForPickers}
+          source={pickerSource}
           value={params.right}
           onValueChange={(right) =>
             setParams((current) => (current ? { ...current, right } : current))
@@ -578,7 +587,6 @@ function ComparePage({
           request={{
             kind: "cherry-pick",
             repository: params.repository,
-            branches,
             commits: cherryPickCommits,
             target: otherIsLocal ? otherRef : undefined,
           }}

@@ -54,7 +54,14 @@ import {
 import { CHANGE_STATUS_LETTERS, ChangesTree } from "./ui/changes-tree";
 import { errorMessage, startView } from "./view";
 import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
-import { fetchRepositoryRefs, remoteBranchName, useRepositoryWatch } from "./repository-refs";
+import {
+  fetchRepositoryRefs,
+  findRemoteBranch,
+  loadLocalBranches,
+  remoteBranchName,
+  useRemoteBranches,
+  useRepositoryWatch,
+} from "./repository-refs";
 import { readProxyUrl } from "./proxy-settings";
 import { openCompare, openHistory } from "./repository-views";
 import {
@@ -67,6 +74,7 @@ import {
   EmptyState,
   IconButton,
   InlineAlert,
+  MoreBranches,
   Select,
   SelectContent,
   SelectItem,
@@ -100,11 +108,11 @@ type BranchRowData = {
 type SidebarDialog =
   | { kind: "clone" }
   | { kind: "feature" }
-  | { kind: "merge"; branches: RepositoryBranchList; target: string; source?: string }
-  | { kind: "rebase"; branches: RepositoryBranchList; target: string; upstream?: string }
-  | { kind: "new-branch"; branches: RepositoryBranchList; startPoint?: string }
-  | { kind: "update-remote"; branches: RepositoryBranchList; target: string }
-  | { kind: "switch"; feature: string; repo: FeatureRepository; branches: string[] };
+  | { kind: "merge"; target: string; source?: string }
+  | { kind: "rebase"; target: string; upstream?: string }
+  | { kind: "new-branch"; startPoint?: string }
+  | { kind: "update-remote"; target: string }
+  | { kind: "switch"; feature: string; repo: FeatureRepository };
 
 function cloudUri(serverId: string, projectId: string, path: string): string {
   const encoded = path.split("/").map(encodeURIComponent).join("/");
@@ -202,7 +210,7 @@ function branchDirty(
 
 function groupByFilter(rows: readonly BranchRowData[], filter: string): BranchRowData[] {
   if (!filter) return [...rows];
-  const query = filter.toLocaleLowerCase();
+  const query = filter.trim().toLocaleLowerCase();
   return rows.filter((row) =>
     `${row.branch.name} ${row.location ?? ""} ${row.feature ?? ""}`
       .toLocaleLowerCase()
@@ -453,11 +461,17 @@ function RepositorySidebar({
     };
   }, []);
 
+  const remotePage = useRemoteBranches(
+    repo && branchList
+      ? { api, projectId: project.id, repository: repo.name, branches: branchList }
+      : undefined,
+    filter,
+  );
   const checkouts = useMemo(() => {
     if (!state || !repo || !branchList)
       return { worktrees: [], local: [], remote: new Map<string, BranchRowData[]>() };
-    return branchRows(state, repo, branchList);
-  }, [state, repo, branchList]);
+    return branchRows(state, repo, { ...branchList, remote: remotePage.remote });
+  }, [state, repo, branchList, remotePage.remote]);
 
   const loadDirectory = useCallback(
     async (
@@ -538,10 +552,21 @@ function RepositorySidebar({
           fresh,
         });
         if (!current()) return;
+        const branches =
+          snapshot.repository && snapshot.branches
+            ? await loadLocalBranches(
+                api,
+                project.id,
+                snapshot.repository,
+                snapshot.branches,
+                fresh,
+              )
+            : null;
+        if (!current()) return;
         requests.handled = id;
         const sameTarget = snapshot.repository === repo?.name && snapshot.branch === branch;
         setState(snapshot.state);
-        setBranchList(snapshot.branches);
+        setBranchList(branches);
         setError("");
         setChangesError("");
         setTreeError("");
@@ -853,11 +878,14 @@ function RepositorySidebar({
     if (!repo || !branchList || busy) return;
     const repository = repo.name;
     const destination = `origin/${source.name}`;
-    const remoteHead = branchList.remote.find((item) => item.name === destination)?.head;
     const gen = branchesGeneration.current;
     setRemoteOperation("push");
     setError("");
     try {
+      const remoteHead = (
+        await findRemoteBranch(api, project.id, repository, destination, branchList)
+      )?.head;
+      if (!active.current || gen !== branchesGeneration.current) return;
       const confirmed = await api.ui.showWorkspaceDialog<GitDialogResult>("operation-dialog", {
         kind: "push",
         repository,
@@ -875,7 +903,8 @@ function RepositorySidebar({
         proxyUrl,
         forceWithLease: confirmed.pushMode === "force" ? (remoteHead ?? "") : undefined,
       });
-      if (gen === branchesGeneration.current) setBranchList(value);
+      const branches = await loadLocalBranches(api, project.id, repository, value);
+      if (gen === branchesGeneration.current) setBranchList(branches);
       broadcastRefsChanged(api, project.id, repository);
       api.ui.notify({ type: "success", message: `Pushed ${source.name} to ${destination}.` });
     } catch (caught) {
@@ -905,7 +934,6 @@ function RepositorySidebar({
     if (kind === "merge")
       setDialog({
         kind,
-        branches: branchList,
         target:
           target ??
           (row?.kind === "remote" ? branchList.defaultBranch : row?.branch.name) ??
@@ -915,16 +943,13 @@ function RepositorySidebar({
     else if (kind === "rebase")
       setDialog({
         kind,
-        branches: branchList,
         target: target ?? row?.branch.name ?? branchList.defaultBranch,
         upstream: row?.branch.upstream ?? undefined,
       });
-    else if (kind === "new-branch")
-      setDialog({ kind, branches: branchList, startPoint: row?.branch.name });
+    else if (kind === "new-branch") setDialog({ kind, startPoint: row?.branch.name });
     else
       setDialog({
         kind,
-        branches: branchList,
         target: target ?? row?.branch.name ?? branchList.defaultBranch,
       });
   }
@@ -987,9 +1012,10 @@ function RepositorySidebar({
         name,
         expectedWorktreePaths: worktrees,
       });
+      const branches = await loadLocalBranches(api, project.id, repository, value);
       if (gen === branchesGeneration.current) {
         branchesGeneration.current += 1;
-        setBranchList(value);
+        setBranchList(branches);
       }
       api.ui.notify({ type: "success", message: `Branch ${name} deleted.` });
       if (selectionRef.current?.repository === repository && selectionRef.current.branch === name) {
@@ -1175,7 +1201,6 @@ function RepositorySidebar({
               kind: "switch",
               feature: sourceCheckout,
               repo: feature,
-              branches: branchList.local.map((item) => item.name),
             }),
         },
       );
@@ -1247,7 +1272,6 @@ function RepositorySidebar({
       feature: dialog.feature,
       repository: dialog.repo.name,
       current: dialog.repo.branch,
-      branches: dialog.branches,
     };
   } else if (dialog && repo) {
     form = {
@@ -1496,6 +1520,7 @@ function RepositorySidebar({
                       />
                     );
                   })}
+                  <MoreBranches page={remotePage} />
                 </div>
               )}
             </>

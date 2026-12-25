@@ -16,6 +16,8 @@ import {
 } from "./operation-dialogs";
 import { readProxyUrl } from "./proxy-settings";
 import { broadcastRefsChanged } from "./refs-events";
+import { loadLocalBranches } from "./repository-refs";
+import { Spinner } from "./ui";
 import { errorMessage } from "./view";
 
 export type GitDialogRequest = { notifyErrors?: boolean } & (
@@ -28,8 +30,8 @@ export type GitDialogRequest = { notifyErrors?: boolean } & (
       existingFeatures: string[];
       selectedRepository?: string;
     }
-  | { kind: "switch"; feature: string; repository: string; current: string; branches: string[] }
-  | ({ repository: string; branches: RepositoryBranchList } & (
+  | { kind: "switch"; feature: string; repository: string; current: string }
+  | ({ repository: string } & (
       | { kind: "merge"; target: string; source?: string; sourceDirty?: boolean }
       | { kind: "rebase"; target: string; upstream?: string }
       | { kind: "new-branch"; startPoint?: string; fixedStartPoint?: boolean }
@@ -106,6 +108,31 @@ export function GitDialogContent({
   const notifyError = (caught: unknown) =>
     api.ui.notify({ type: "error", message: errorMessage(caught) });
   const cancel = () => onClose(null);
+  const [branches, setBranches] = useState<RepositoryBranchList>();
+  const repository =
+    "repository" in request && request.kind !== "push" ? request.repository : undefined;
+  const failLoad = useEffectEvent((caught: unknown) => {
+    notifyError(caught);
+    cancel();
+  });
+  useEffect(() => {
+    if (!repository) return;
+    let active = true;
+    void api.repositories
+      .branches({ projectId, repository })
+      .then((page) => loadLocalBranches(api, projectId, repository, page))
+      .then(
+        (value) => {
+          if (active) setBranches(value);
+        },
+        (caught) => {
+          if (active) failLoad(caught);
+        },
+      );
+    return () => {
+      active = false;
+    };
+  }, [api, projectId, repository]);
 
   async function run(
     operation: () => Promise<RepositoryWorkspaceState>,
@@ -199,12 +226,13 @@ export function GitDialogContent({
         }
       />
     );
+  if (!branches) return <Spinner label="Loading branches" />;
   if (request.kind === "switch")
     return (
       <SwitchBranchDialog
         repository={request.repository}
         current={request.current}
-        branches={request.branches}
+        branches={branches.local.map((branch) => branch.name)}
         busy={busy}
         error={error}
         onClose={cancel}
@@ -228,7 +256,7 @@ export function GitDialogContent({
     api,
     projectId,
     repository: request.repository,
-    branches: request.branches,
+    branches,
     open: true,
     onClose: () => onClose(completed.current),
     onError: request.notifyErrors ? notifyError : undefined,

@@ -5797,6 +5797,12 @@ export interface paths {
         query: {
           projectId: string;
           repository: string;
+          skip?: number;
+          limit?: number;
+          remoteOnly?: boolean;
+          query?: string;
+          exact?: boolean;
+          searchSubjects?: boolean;
         };
         header?: never;
         path?: never;
@@ -13469,11 +13475,12 @@ export interface components {
       checkedOutOutsideProject: boolean;
       linkedWorktreePaths?: string[];
     };
-    /** @description 仓库中的本地与远程跟踪分支。The local and remote-tracking branches in a repository. */
+    /** @description 每页先列出本地分支，再列出远程跟踪分支。Local branches precede remote-tracking branches across pages. */
     RepositoryBranchList: {
       defaultBranch: string;
       local: components["schemas"]["RepositoryBranch"][];
       remote: components["schemas"]["RepositoryBranch"][];
+      hasMore: boolean;
     };
     /**
      * @description 移动分支前后的提交与本次创建的提交。
