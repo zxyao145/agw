@@ -51,6 +51,7 @@ if (
     "server-extension",
     "local-skills",
     "themes",
+    "marketplace",
     "workspace-menu",
   ].includes(values.scenario)
 ) {
@@ -509,6 +510,8 @@ async function startEchoService() {
  * observations the Electron test reads.
  */
 async function startTestService(hubProxy, echo, switchServerExtensionVersion) {
+  const marketplace = join(root, "marketplace");
+  const assets = new Set(useMarketplace ? await readdir(marketplace) : []);
   const requests = [];
   let neverClosed = 0;
   const remoteSkillArchive = new ZipFile();
@@ -523,6 +526,10 @@ async function startTestService(hubProxy, echo, switchServerExtensionVersion) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://local");
     const headers = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+    if (assets.has(url.pathname.slice(1))) {
+      response.end(await readFile(join(marketplace, url.pathname.slice(1))));
+      return;
+    }
     if (url.pathname === "/__test/server-extension-version") {
       const version = url.searchParams.get("version");
       if (version !== "1.0.0" && version !== "1.0.1") {
@@ -946,6 +953,10 @@ async function installFixtures(httpPort) {
   await writeSampleV2Zip(join(extensions, EXTENSION_IDS.sample), join(fixtures, "sample-v2.zip"));
 }
 
+const useMarketplace = ["full", "marketplace", "themes", "iframe-editors"].includes(
+  values.scenario,
+);
+
 async function main() {
   await rm(root, { recursive: true, force: true });
   await mkdir(join(root, "logs"), { recursive: true });
@@ -975,6 +986,23 @@ async function main() {
       ],
       { cwd: repositoryRoot },
     );
+  }
+  if (useMarketplace) {
+    const optional = ["excalidraw", "warm-minimalism-theme", "linear"];
+    if (!values.built) {
+      await run("pnpm", [
+        ...optional.flatMap((name) => ["--filter", `@agw/extension-${name}`]),
+        "run",
+        "build",
+      ]);
+    }
+    await run("pnpm", [
+      "exec",
+      "tsx",
+      "scripts/build-extension-marketplace.mts",
+      join(root, "marketplace"),
+      ...optional,
+    ]);
   }
   await buildExtensionFixtures(fixtures, true);
   const serverExtensionPackages = await buildServerExtensionPackages(

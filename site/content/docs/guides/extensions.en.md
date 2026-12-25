@@ -2,7 +2,7 @@
 title: "Use extensions"
 description: "Install, enable, and manage Desktop and Server extensions, file viewers, and themes."
 weight: 105
-lastmod: 2026-11-26
+lastmod: 2026-12-25
 translationKey: docs/guides/extensions
 ---
 
@@ -15,11 +15,12 @@ Desktop ships with bundled extensions enabled on first run. You can disable or u
 | Bundled extension | Purpose |
 | --- | --- |
 | **Markdown** | Opens `*.md`, `*.markdown`, and text files with **Mixed** (block editor), **Preview** (read-only rendering), and **Code** (Monaco editor with formatting), including Mermaid diagram rendering and text encoding switching |
-| **Excalidraw** | Opens, edits, and saves `*.excalidraw` drawings inside file tabs |
 | **Image Viewer** | Displays PNG, APNG, JPEG, GIF, WebP, AVIF, BMP, ICO, and SVG images with zoom, drag-to-pan, and pixel/file size details |
 | **Git** | Adds a **Repositories** sidebar and **Git** main view to manage default-branch checkouts and feature worktrees, browse branches, and inspect uncommitted changes |
 | **Soft Theme** | Provides soft light and dark themes |
-| **Warm Minimalism Theme** | Provides warm light and dark themes with a workspace backdrop |
+| **暖纸山居** | Provides light and dark themes with an ink mountain backdrop |
+
+Install Excalidraw and Warm Minimalism Theme from **Settings → Extensions → Marketplace**. If you used a bundled copy of either extension, install it from the marketplace after upgrading. Desktop preserves user-installed copies and extension data.
 
 ### Install and manage
 
@@ -27,9 +28,10 @@ Prerequisites: open AGW Desktop. Installing from a local folder or `.zip` archiv
 
 1. Open **Settings → Extensions** (filter by themes to view theme extensions only).
 2. Choose an installation source:
+   - Search **Marketplace** by name or author. For **Desktop** extensions, choose **Install** or **Update**, review the requested permissions, and confirm installation.
    - **Folder**: select an extension directory containing `manifest.json`.
    - **`.zip` archive**: select a packaged extension archive.
-   - **Connected Server**: download and install the Desktop view package published by an enabled combined Server extension (such as TaskPilot or Feishu).
+   - Desktop automatically syncs views for combined extensions such as TaskPilot and Feishu when the connected Server enables them.
 3. Enable the extension. Desktop opens a dedicated confirmation window listing all requested permissions; high-risk permissions (local file access, cloud file writes, repository operations, execution sessions, A2A, chat traffic observation, and clipboard reads) are highlighted. Review and confirm.
 4. Verify the extension surface:
    - Extensions with Ribbon items or views appear in the left Ribbon or main workspace tabs.
@@ -39,6 +41,8 @@ Prerequisites: open AGW Desktop. Installing from a local folder or `.zip` archiv
 From an extension's details panel, you can **Reload**, disable, or **Uninstall** it (optionally deleting its data folder), or open the extensions and data folders. If an extension disrupts the UI, choose **Reload without extensions** from the tray menu to enter safe mode, then click **Resume extensions** on the Extensions page to resume.
 
 ## Server extensions
+
+Download a **Server** or **Server + Desktop** ZIP from the [Extension Marketplace](https://github.com/zxyao145/agw/releases/tag/extension-marketplace) or choose **Download ZIP** in Desktop. Verify the SHA-256 checksum, stop all relevant Hosts, and extract the complete archive into its own subdirectory under `Extensions:Directory` on every Host. Place `manifest.json` directly inside that subdirectory. Replace the entire subdirectory when updating.
 
 Server extensions run inside AGW Hosts. Administrators place them under `Extensions:Directory` while Hosts are stopped, then restart to load them. Repository workspace extensions include:
 
@@ -54,7 +58,7 @@ Prerequisites: an administrator has placed the extension folder on every partici
 3. Use the extension's capabilities:
    - Skills registered by enabled extensions are provided automatically during runtime capability composition without importing or binding them on the **Skills** page.
    - Notification channels and event handlers become available in **Events** and **Notifications**.
-   - For combined extensions (such as TaskPilot and Feishu), install the Desktop view package from the connected Server under Desktop **Settings → Extensions**, then open it from the Ribbon to configure user settings.
+   - For combined extensions, wait for the Desktop view to sync, then review permissions and enable it under **Settings → Extensions**.
 
 Disabling or removing a Server extension preserves its enablement setting, extension business tables, migration history, and data directory.
 

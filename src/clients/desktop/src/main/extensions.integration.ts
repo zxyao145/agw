@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { basename, join, resolve } from "node:path";
@@ -41,6 +41,7 @@ import {
   visibleConfirmationWindow,
 } from "./confirmation/confirmation.integration-helper";
 import { config } from "./extensions-integration-setup";
+import { ExtensionMarketplace } from "./extensions/extension-marketplace";
 import { extensionPartition } from "./extensions/extension-session";
 import { FLOATING_CHAT_BUTTON_VIEW_SIZE } from "./floating-chat/floating-chat-geometry";
 
@@ -851,6 +852,7 @@ async function boot(): Promise<void> {
     config.phase === "frame-visibility" ||
     config.phase === "iframe-editors" ||
     config.phase === "themes" ||
+    config.phase === "marketplace" ||
     config.phase === "workspace-menu" ||
     config.phase === "server-extension" ||
     config.phase === "local-skills"
@@ -1946,7 +1948,7 @@ type SettingsFile = {
  * The bundled extension cards on the Extensions page draw their SVG icons as masks filled with the card title color.
  */
 async function assertBundledIconsUseTextColor(): Promise<void> {
-  for (const id of [EXTENSION_IDS.markdown, EXTENSION_IDS.excalidraw, EXTENSION_IDS.imageViewer]) {
+  for (const id of [EXTENSION_IDS.markdown, EXTENSION_IDS.imageViewer]) {
     await untilHost(
       `Boolean(document.querySelector('[data-extension-id="${id}"] .bg-current'))`,
       `the ${id} card icon`,
@@ -1972,7 +1974,19 @@ async function assertBundledIconsUseTextColor(): Promise<void> {
 async function bundledDefaults(): Promise<void> {
   await goToExtensions();
   await untilStatus(EXTENSION_IDS.markdown, "Active");
-  await untilStatus(EXTENSION_IDS.excalidraw, "Active");
+  assert.deepEqual(
+    (await runtime().listExtensions())
+      .filter((item) => item.source === "bundled")
+      .map((item) => item.id)
+      .sort(),
+    [
+      EXTENSION_IDS.bareRepository,
+      EXTENSION_IDS.markdown,
+      EXTENSION_IDS.imageViewer,
+      EXTENSION_IDS.softTheme,
+      EXTENSION_IDS.mountainPaperTheme,
+    ].sort(),
+  );
   await untilStatus(EXTENSION_IDS.imageViewer, "Active");
   await untilStatus(EXTENSION_IDS.bareRepository, "Active");
   assert.deepEqual(
@@ -1990,11 +2004,8 @@ async function bundledDefaults(): Promise<void> {
     "fs.cloud.read",
     "fs.cloud.write",
   ]);
-  assert.equal(settings.extensions[EXTENSION_IDS.excalidraw].enabled, true);
-  assert.deepEqual([...settings.extensions[EXTENSION_IDS.excalidraw].grantedPermissions].sort(), [
-    "fs.cloud.read",
-    "fs.cloud.write",
-  ]);
+  assert.equal(settings.extensions[EXTENSION_IDS.excalidraw], undefined);
+  assert.equal(settings.extensions[EXTENSION_IDS.warmMinimalismTheme], undefined);
   assert.equal(settings.extensions[EXTENSION_IDS.imageViewer].enabled, true);
   assert.deepEqual(settings.extensions[EXTENSION_IDS.imageViewer].grantedPermissions, [
     "fs.cloud.read",
@@ -2012,6 +2023,35 @@ async function bundledDefaults(): Promise<void> {
   await goToChat();
   pass(
     "bundled extensions are active on first launch with their permissions approved, with data in extensions/data, and their cards draw the SVG icons in the text color",
+  );
+}
+
+async function installOptionalExtensions(): Promise<void> {
+  runtime().marketplace = new ExtensionMarketplace(config.testServiceUrl + "/");
+  await goToExtensions();
+  for (const [id, name] of [
+    [EXTENSION_IDS.excalidraw, "Excalidraw"],
+    [EXTENSION_IDS.warmMinimalismTheme, "Warm Minimalism Theme"],
+  ]) {
+    await clickText("Marketplace");
+    const button = `[data-marketplace-id="${id}"] button:not(:disabled)`;
+    await untilHost(`Boolean(document.querySelector('${button}'))`, name);
+    assert.ok(
+      await evalHost<boolean>(
+        `[...document.querySelectorAll('[data-marketplace-id]')].some(row => row.textContent.includes('Linear') && row.querySelector('button')?.textContent.includes('Download ZIP'))`,
+      ),
+    );
+    await clickHost(button);
+    await expectConfirmation("install", [`Install ${name}?`], `the ${name} install approval`);
+    await answerConfirmation("Install");
+    await untilStatus(id, "Disabled");
+    await enable(id, name);
+    await untilStatus(id, "Active");
+    assert.equal((await runtime().listExtensions()).find((item) => item.id === id)?.source, "user");
+  }
+  await goToChat();
+  pass(
+    "Marketplace installs optional Desktop packages with approval and offers Server ZIP downloads",
   );
 }
 
@@ -8385,7 +8425,7 @@ async function themeSelection(): Promise<void> {
   );
   // 卡片按标题排序：Markdown 的 id 排在 Soft Theme 之后，标题排在它之前。Cards are ordered by title: Markdown's id
   // sorts after Soft Theme's, its title before it.
-  const bundledTitles = [
+  const installedTitles = [
     "Excalidraw",
     "Image Viewer",
     "Markdown",
@@ -8397,8 +8437,8 @@ async function themeSelection(): Promise<void> {
       await evalHost<string[]>(
         `[...document.querySelectorAll('[data-testid="extension-gallery"] > [data-extension-id] h2')].map((title) => title.textContent)`,
       )
-    ).filter((title) => bundledTitles.includes(title)),
-    bundledTitles,
+    ).filter((title) => installedTitles.includes(title)),
+    installedTitles,
   );
   pass(
     "Manage opens the Extensions page with only theme extensions, and the type Select lists file viewers and then every extension ordered by name",
@@ -13311,6 +13351,16 @@ async function localSkillsImport(): Promise<void> {
 
 async function run(): Promise<void> {
   await boot();
+  if (config.phase === "marketplace") {
+    const catalogs = await Promise.all(Array.from({ length: 4 }, () => runtime().listExtensions()));
+    for (const catalog of catalogs) {
+      assert.ok(catalog.some((entry) => entry.id === EXTENSION_IDS.markdown));
+    }
+    pass("concurrent extension listings complete while the Server catalog synchronizes");
+    await bundledDefaults();
+    await installOptionalExtensions();
+    return;
+  }
   if (config.phase === "isolation") {
     await bundledDefaults();
     await sidebarFocusAndLayout();
@@ -13325,6 +13375,7 @@ async function run(): Promise<void> {
   }
   if (config.phase === "themes") {
     await bundledDefaults();
+    await installOptionalExtensions();
     await enableSample();
     await hostScaling();
     await themeSelection();
@@ -13355,6 +13406,7 @@ async function run(): Promise<void> {
   if (config.phase === "iframe-editors") {
     await textCodecBridge();
     await bundledDefaults();
+    await installOptionalExtensions();
     await filesView();
     await monacoDiffAndComments();
     await imageViewer();
@@ -13519,6 +13571,7 @@ async function run(): Promise<void> {
   await beforeEnabling();
   await textCodecBridge();
   await bundledDefaults();
+  await installOptionalExtensions();
   const workspaceTabsFixture = await workspaceTabs();
   await desktopConversationRangeDeletion(
     workspaceTabsFixture.secondProject,
@@ -13591,8 +13644,23 @@ async function run(): Promise<void> {
 }
 
 void run()
-  .then(() => writeFile(join(__dirname, `${config.phase}.complete`), ""))
-  .then(() => app.exit(0))
+  .then(async () => {
+    const marker = join(__dirname, `${config.phase}.complete`);
+    if (config.phase === "marketplace") {
+      // 首次读取完成时，后续扫描仍在队列中。Quit with more scans queued behind the first read.
+      const reads = Array.from({ length: 4 }, () => runtime().listExtensions());
+      await reads[0];
+      app.quit();
+      for (const catalog of await Promise.all(reads)) {
+        assert.ok(catalog.some((entry) => entry.id === EXTENSION_IDS.excalidraw));
+      }
+      pass("pending catalog reads complete before the extension host exits");
+      writeFileSync(marker, "");
+      return;
+    }
+    await writeFile(marker, "");
+    app.exit(0);
+  })
   .catch((error: unknown) => {
     console.error(error);
     app.exit(1);

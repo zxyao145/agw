@@ -19,6 +19,7 @@
     "src/**/*.ts",
     "browser-tests/**/*.ts",
     "browser-tests/**/*.mts",
-    "scripts/test-project-documents.mts"
+    "scripts/test-project-documents.mts",
+    "scripts/build-extension-marketplace.mts"
   ]
 }
