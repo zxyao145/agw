@@ -19,7 +19,7 @@ languages:
         - {name: 下载, url: 'https://github.com/zxyao145/agw/releases', weight: 30}
   en:
     params:
-      description: A self-hosted workspace for agents. Connect models, tools, and projects to run conversations, workflows, and scheduled jobs in one place.
+      description: A self-hosted multi-agent platform. Connect models, tools, and projects to run conversations, workflows, and scheduled jobs in one place.
     menus:
       main:
         - {name: Quick start, url: 'https://docs.agw-ai.dev/docs/start/first-chat/', weight: 10}

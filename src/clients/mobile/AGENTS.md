@@ -15,7 +15,7 @@ Mobile may consume `@agw/api`, `@agw/chat-native`, and `@agw/projects-core`. Cha
 
 ## Commands
 
-Run commands from `src/clients/`:
+Run commands from `src/`:
 
 ```bash
 pnpm install

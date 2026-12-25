@@ -120,7 +120,7 @@ The manifest and each theme file have a 64 KiB limit. The combined theme limit i
 
 ### Bundled extensions and Marketplace
 
-Desktop includes **Git**, **Markdown**, **Image Viewer**, **Soft Theme**, and **暖纸山居**. Use **Settings → Extensions → Marketplace** to install Excalidraw and Warm Minimalism Theme, or to update a Desktop extension. Review the package in the approval window and enable new extensions from the installed list. Server and combined packages offer **Download ZIP** for manual deployment on all Hosts.
+Desktop includes **Git**, **Markdown**, **Image Viewer**, **Soft Theme**, and **暖纸山居** (Mountain Paper Theme, a CSS theme provided by `mountain-paper-theme`). Use **Settings → Extensions → Marketplace** to install Excalidraw and Warm Minimalism Theme, or to update a Desktop extension. Review the package in the approval window and enable new extensions from the installed list. Server and combined packages offer **Download ZIP** for manual deployment on all Hosts.
 
 Run `pnpm build:marketplace` from `src` to generate and validate the packages, `index.json`, and release notes under `clients/desktop/.scratch/marketplace/`. The **Extension Marketplace** workflow publishes these assets from `main` when manually dispatched. Desktop trusts the repository's release and verifies each downloaded Desktop ZIP against its indexed SHA-256 before staging it.
 
@@ -200,7 +200,7 @@ Shared business UI is not duplicated in Desktop. Web and Desktop each own a thin
 
 ## Packages
 
-`AGW_PACKAGE_FLAVOR` selects `full` (default) or `client`. Both variants use the same application identity and are mutually exclusive upgrades. Release packaging requires Node.js 26, matching GitHub Actions. Run the cross-platform wrapper from `src/clients`. It clears stale maker output, injects the release version, validates the bundled Server, and collects installers under `desktop/release-artifacts/`.
+`AGW_PACKAGE_FLAVOR` selects `full` (default) or `client`. Both variants use the same application identity and are mutually exclusive upgrades. Release packaging requires Node.js 26, matching GitHub Actions. Run the cross-platform wrapper from `src`. It clears stale maker output, injects the release version, validates the bundled Server, and collects installers under `src/clients/desktop/release-artifacts/`.
 
 ```bash
 pnpm release:desktop -- --flavor full --arch x64 --version 0.1.0

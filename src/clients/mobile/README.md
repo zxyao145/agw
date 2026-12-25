@@ -4,7 +4,7 @@ Agw Mobile 是基于 Expo SDK 57、Expo Router 和 React Native 的 iOS/Android 
 
 ## 开发
 
-在 `src/clients/` 运行：
+在 `src/` 运行：
 
 ```bash
 pnpm install

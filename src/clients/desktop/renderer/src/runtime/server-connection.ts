@@ -6,6 +6,8 @@ import {
   type ServerProfile,
 } from "./runtime-model";
 
+export const SERVER_WAIT_SECONDS = 120;
+
 class ServerConnectionError extends Error {}
 
 export async function probeServer(
@@ -25,6 +27,10 @@ export async function probeServer(
     throw new ServerConnectionError(
       error instanceof Error ? error.message : "Unable to reach Agw Server.",
     );
+  }
+  if ([408, 502, 503, 504].includes(response.status)) {
+    await response.body?.cancel();
+    throw new ServerConnectionError(`HTTP ${response.status} ${response.statusText}`);
   }
   let body: { title?: string; data?: ServerInfo };
   try {
@@ -62,37 +68,35 @@ export async function connectServer(
 ): Promise<{ state: DesktopRuntimeState; info: ServerInfo }> {
   signal.throwIfAborted();
   const profile = getEffectiveActiveServerProfile(initialState);
-  if (profile.kind !== "local") {
-    runtime.markStartup?.("probe-start");
-    return {
-      state: initialState,
-      info: await probeServer(profile, initialState.activeToken, signal),
-    };
-  }
-
-  if (runtime.waitForLocalDaemon) {
-    await abortable(runtime.waitForLocalDaemon(), signal);
-    signal.throwIfAborted();
-  }
+  const local = profile.kind === "local";
   const deadline = new AbortController();
-  const timeout = setTimeout(() => deadline.abort(), 30_000);
+  const timeout = setTimeout(() => deadline.abort(), SERVER_WAIT_SECONDS * 1_000);
   const waitingSignal = AbortSignal.any([signal, deadline.signal]);
   let changed = new AbortController();
   let unsubscribe: (() => void) | undefined;
-  let lastError: unknown;
+  let lastError = "";
+  let daemonError: string | void = undefined;
   try {
-    unsubscribe = runtime.onLocalServerRuntimeChanged?.(() => changed.abort());
+    if (local) {
+      if (runtime.waitForLocalDaemon) {
+        daemonError = await abortable(runtime.waitForLocalDaemon(), waitingSignal);
+        waitingSignal.throwIfAborted();
+      }
+      unsubscribe = runtime.onLocalServerRuntimeChanged?.(() => changed.abort());
+    }
     for (;;) {
       waitingSignal.throwIfAborted();
       // 先监听再读取，实例变化时丢弃旧响应。Subscribe before reading and discard stale responses.
       changed = new AbortController();
-      const state = await abortable(runtime.getRuntimeState(), waitingSignal);
+      const state = local
+        ? await abortable(runtime.getRuntimeState(), waitingSignal)
+        : initialState;
       if (changed.signal.aborted) continue;
       const currentProfile = getEffectiveActiveServerProfile(state);
-      if (currentProfile.kind !== "local" || currentProfile.id !== profile.id)
+      if (currentProfile.kind !== profile.kind || currentProfile.id !== profile.id)
         throw new DOMException("The active Server profile changed.", "AbortError");
       const attempt = new AbortController();
-      const attemptTimeout = setTimeout(() => attempt.abort(), 3_000);
+      const attemptTimeout = setTimeout(() => attempt.abort(), local ? 3_000 : 10_000);
       try {
         runtime.markStartup?.("probe-start");
         const info = await probeServer(
@@ -106,8 +110,9 @@ export async function connectServer(
       } catch (error) {
         waitingSignal.throwIfAborted();
         if (changed.signal.aborted) continue;
-        if (!attempt.signal.aborted && !(error instanceof ServerConnectionError)) throw error;
-        lastError = error;
+        if (attempt.signal.aborted) lastError = "The Server did not respond.";
+        else if (error instanceof ServerConnectionError) lastError = error.message;
+        else throw error;
       } finally {
         clearTimeout(attemptTimeout);
       }
@@ -129,7 +134,10 @@ export async function connectServer(
   } catch (error) {
     signal.throwIfAborted();
     if (deadline.signal.aborted) {
-      throw new Error("Unable to reach Agw Server after 30 seconds.", { cause: lastError });
+      const reason = daemonError || lastError;
+      throw new Error(
+        `Unable to reach Agw Server after ${SERVER_WAIT_SECONDS} seconds.${reason ? ` ${reason}` : ""}`,
+      );
     }
     throw error;
   } finally {

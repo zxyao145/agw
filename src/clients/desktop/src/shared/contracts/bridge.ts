@@ -78,7 +78,7 @@ export type AgwDesktopBridge = {
   /** 打包一个本机 Skill 用于上传。Packs one local skill for upload. */
   packLocalSkill(directoryName: string): Promise<LocalSkillPackage>;
   checkForUpdates(): Promise<DesktopUpdateCheckResult>;
-  waitForLocalDaemon(): Promise<void>;
+  waitForLocalDaemon(): Promise<string | void>;
   markStartup(stage: (typeof rendererStartupStages)[number]): void;
   saveSettings(settings: DesktopSettingsUpdate): Promise<DesktopRuntimeState>;
   getWorkspaceTabs(serverId: string, projectId: string): Promise<PersistedTabGroup | null>;

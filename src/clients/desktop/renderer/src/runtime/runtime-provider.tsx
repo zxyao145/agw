@@ -54,6 +54,7 @@ export type DesktopAuthUser = {
 type DesktopRuntimeContextValue = {
   isDesktop: boolean;
   status: DesktopConnectionStatus;
+  connectionStartedAt: number | null;
   runtimeState: DesktopRuntimeState | null;
   activeProfile: ServerProfile | null;
   serverInfo: ServerInfo | null;
@@ -121,6 +122,7 @@ function configureClients(
 export function DesktopRuntimeProvider({ children }: { children: React.ReactNode }) {
   const isDesktop = typeof window !== "undefined" && Boolean(window.agwDesktop);
   const [status, setStatus] = React.useState<DesktopConnectionStatus>("loading");
+  const [connectionStartedAt, setConnectionStartedAt] = React.useState<number | null>(null);
   const [runtimeState, setRuntimeState] = React.useState<DesktopRuntimeState | null>(null);
   const [serverInfo, setServerInfo] = React.useState<ServerInfo | null>(null);
   const [authUser, setAuthUser] = React.useState<DesktopAuthUser | null>(null);
@@ -239,8 +241,10 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
         // Keep local settings editable even when the Server probe or authentication fails.
         setRuntimeState(nextState);
 
+        setConnectionStartedAt(performance.now());
         const connected = await connectServer(nextState, bridge, abortController.signal);
         if (generation !== connectGenerationRef.current || abortController.signal.aborted) return;
+        setConnectionStartedAt(null);
         bridge.markStartup("probe-end");
         nextState = connected.state;
         profile = getEffectiveActiveServerProfile(nextState);
@@ -301,6 +305,7 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
         setStatus(classifyDesktopConnection(profile, info, token));
       } catch (connectionError) {
         if (generation !== connectGenerationRef.current) return;
+        setConnectionStartedAt(null);
         if (connectionError instanceof DOMException && connectionError.name === "AbortError")
           return;
         setStatus("unreachable");
@@ -344,7 +349,8 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
       ) {
         return;
       }
-      await connect(saved);
+      // 重试期间仍可编辑 Server 地址。Keep the Server address editable while reconnecting.
+      void connect(saved);
     },
     [connect, runtimeState],
   );
@@ -380,6 +386,7 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
     () => ({
       isDesktop,
       status,
+      connectionStartedAt,
       runtimeState,
       activeProfile,
       serverInfo,
@@ -393,6 +400,7 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
       activeProfile,
       authUser,
       connect,
+      connectionStartedAt,
       error,
       isDesktop,
       runtimeState,
