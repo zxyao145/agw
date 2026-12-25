@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,6 +15,8 @@ import { DesktopSettingsStore, type SecretCodec } from "../settings/settings-sto
 import { writeJsonFile } from "../settings/json-file";
 import { ExtensionInstaller, type ArchiveLimits } from "./extension-installer";
 import { testManifest, writeTestExtension } from "./extension-fixture.test-helper";
+import { ExtensionMarketplace } from "./extension-marketplace";
+import { marketplaceArchiveName, marketplaceIndexSchema } from "../../shared/extension-marketplace";
 
 const codec: SecretCodec = {
   encrypt: (value) => Buffer.from(value, "utf8"),
@@ -143,6 +147,88 @@ test("installing from a folder copies the package and commits it", async () => {
     assert.deepEqual(await stagingEntries(harness), []);
     assert.deepEqual((await harness.settings.load()).extensions, {});
   } finally {
+    await harness.dispose();
+  }
+});
+
+test("marketplace verifies the selected release, archive and staged manifest before approval", async () => {
+  const { buildMarketplace } = await import("../../../scripts/build-extension-marketplace.mjs");
+  const harness = await createHarness();
+  const output = join(harness.root, "marketplace");
+  const server = createServer(async (request, response) => {
+    const file = new URL(request.url!, "http://localhost").pathname.slice(1);
+    response.end(await readFile(join(output, file)));
+  });
+  try {
+    const source = join(harness.sources, "sample", "dist");
+    await writeTestExtension(source, testManifest(EXTENSION_ID));
+    const index = await buildMarketplace(harness.sources, output, ["sample"]);
+    const [release] = index.extensions;
+    const archive = join(output, marketplaceArchiveName(release));
+    const bytes = await readFile(archive);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const marketplace = new ExtensionMarketplace(`http://127.0.0.1:${address.port}/`);
+    const localUrl = `http://127.0.0.1:${address.port}/${marketplaceArchiveName(release)}`;
+    assert.deepEqual(await marketplace.list(), [{ ...release, downloadUrl: localUrl }]);
+    const prepare = () =>
+      marketplace.prepare(
+        release,
+        harness.packages,
+        (file) => harness.installer.prepareFromArchive(file),
+        (id) => harness.installer.cancel(id),
+      );
+    const preview = await prepare();
+    assert.equal(preview.manifest?.id, EXTENSION_ID);
+    assert.deepEqual(preview.errors, []);
+    await harness.installer.cancel(preview.installId);
+
+    const publish = (changes: Partial<typeof release>) =>
+      writeJsonFile(join(output, "index.json"), {
+        schemaVersion: 1,
+        extensions: [{ ...release, ...changes }],
+      });
+    await publish({ sha256: "0".repeat(64) });
+    await assert.rejects(prepare(), /no longer available/u);
+    for (const targets of [1, 3] as const) {
+      await publish({ targets });
+      await assert.rejects(prepare(), /manual installation/u);
+    }
+    await publish({ version: "2.0.0" });
+    await assert.rejects(prepare(), /manifest does not match/u);
+    await publish({ size: bytes.length - 1 });
+    await assert.rejects(prepare(), /size limit/u);
+    await publish({});
+    await writeFile(archive, Buffer.alloc(bytes.length));
+    await assert.rejects(prepare(), /checksum/u);
+    assert.deepEqual(await stagingEntries(harness), []);
+    assert.deepEqual(await readdir(harness.packages), [".staging"]);
+    assert.equal(
+      marketplaceIndexSchema.safeParse({ ...index, extensions: [release, release] }).success,
+      false,
+    );
+    await publish({ slug: "../other" });
+    await assert.rejects(marketplace.list());
+
+    const r2Domain = "extensions.example.org";
+    const r2 = await buildMarketplace(harness.sources, output, ["sample"], r2Domain);
+    const url = `https://${r2Domain}/extensions/${marketplaceArchiveName(r2.extensions[0])}`;
+    assert.equal((await marketplace.list())[0].downloadUrl, url);
+    assert.ok((await readFile(join(output, "README.md"), "utf8")).includes(`(${url})`));
+    for (const domain of [
+      "http://example.org",
+      "user@example.org",
+      "example.org/path",
+      "127.0.0.1",
+      "localhost",
+      "",
+    ]) {
+      assert.equal(marketplaceIndexSchema.safeParse({ ...index, r2Domain: domain }).success, false);
+    }
+  } finally {
+    server.close();
     await harness.dispose();
   }
 });

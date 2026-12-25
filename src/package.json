@@ -8,6 +8,7 @@
     "android:mobile": "pnpm --filter=@agw/mobile android",
     "ios:mobile": "pnpm --filter=@agw/mobile ios",
     "build": "turbo run build",
+    "build:marketplace": "pnpm --filter \"./extensions/*\" --workspace-concurrency=1 run build && pnpm --filter @agw/desktop exec tsx scripts/build-extension-marketplace.mts .scratch/marketplace",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "test": "pnpm test:boundaries && pnpm test:repository-proxy && turbo run test",

@@ -134,6 +134,7 @@ let rendererRecoveryInProgress = false;
 let rendererRecoveryAttempt: Promise<boolean> | null = null;
 const rendererRecoveryGuard = new RendererRecoveryGuard();
 let extensionRuntime: ExtensionRuntime;
+let extensionReset = Promise.resolve();
 let confirmationService: ConfirmationService;
 let notificationStream: DesktopNotificationStream | null = null;
 
@@ -457,7 +458,7 @@ function writeExtensionSafeModeEvent(state: ExtensionSafeModeState, url: string)
 /** 旧宿主页面结束：销毁 extension frame 并释放资源。The old host page ended: destroy extension frames and release resources. */
 function resetExtensionRuntime(): void {
   floatingChatButton?.reset();
-  void extensionRuntime.reset
+  extensionReset = extensionRuntime.reset
     .run()
     .catch((error) => console.error("Unable to reset the extension runtime.", error));
 }
@@ -1114,10 +1115,22 @@ export function integrationTestHooks() {
 
 app.on("before-quit", () => {
   isQuitting = true;
-  extensionRuntime?.dispose();
   rendererRecoveryGuard.dispose();
   oidcLogin?.cancelAll();
   notificationStream?.stop();
+});
+
+// 窗口关闭后，等待资源释放和目录读取完成。Drain cleanup and catalog reads after the windows close.
+app.once("will-quit", (event) => {
+  if (!extensionRuntime) return;
+  event.preventDefault();
+  void extensionReset
+    .then(() => extensionRuntime.dispose())
+    .then(() => app.exit(0))
+    .catch((error) => {
+      console.error("Unable to shut down extensions.", error);
+      app.exit(1);
+    });
 });
 
 app.on("activate", () => showWindowSafely());

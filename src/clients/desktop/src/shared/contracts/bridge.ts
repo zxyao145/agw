@@ -1,4 +1,5 @@
 import type { FloatingButtonOptions, WorkspaceMenuAnchor } from "@agw/extension-sdk";
+import type { MarketplaceListing, MarketplaceSelection } from "../extension-marketplace";
 import type { ConfirmationAnswer, HostConfirmationRequest } from "./confirmation";
 import type { FloatingChatButtonRequest } from "./floating-chat";
 import type { DesktopRuntimeState } from "./runtime";
@@ -110,6 +111,8 @@ export type AgwDesktopBridge = {
   /* extension 管理通道 Extension management channels */
   attachExtensionHost(hostInstanceId: string): Promise<void>;
   listExtensions(): Promise<InstalledExtension[]>;
+  listMarketplaceExtensions(): Promise<MarketplaceListing[]>;
+  prepareMarketplaceInstall(selection: MarketplaceSelection): Promise<ExtensionInstallPreview>;
   markServerExtensionsUnavailable(hostInstanceId: string): Promise<void>;
   hasServerExtensionRelease(
     origin: ServerExtensionOrigin,

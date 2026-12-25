@@ -14,11 +14,13 @@ import {
   RotateCw,
   Settings,
   SquareArrowRightExit,
+  Store,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { extensionDisplayName } from "@desktop/shared/extension-manifest";
+import type { MarketplaceSelection } from "@desktop/shared/extension-marketplace";
 
 import {
   Badge,
@@ -70,6 +72,7 @@ import {
 import { extensionIcon } from "./extensions/extension-contributions";
 import type { ExtensionHost, ExtensionState } from "./extensions/extension-host";
 import { useExtensionRuntime } from "./extensions/extension-host-provider";
+import { ExtensionMarketplacePage } from "./extensions/extension-marketplace-page";
 import { WorkspaceIconView } from "./components/workspace/workspace-icon";
 
 const STATUS_LABELS: Record<ExtensionState["status"], string> = {
@@ -538,6 +541,8 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
     );
   const [uninstalling, setUninstalling] = React.useState<ExtensionState | null>(null);
   const [choosingInstallSource, setChoosingInstallSource] = React.useState(false);
+  const [marketplace, setMarketplace] = React.useState(false);
+  const [installing, setInstalling] = React.useState<string | null>(null);
   const [invalidPreview, setInvalidPreview] = React.useState<Extract<
     ExtensionInstallPreview,
     { canceled: false }
@@ -546,9 +551,13 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
   // 可以安装的包由主进程的确认窗口批准，批准之后才停用已安装的版本并提交。
   // The main process's confirmation window approves installable packages; only then is the installed version
   // deactivated and the install committed.
-  const install = (source: ExtensionInstallSource) =>
-    run(async () => {
-      const preview = await bridge.prepareExtensionInstall({ source });
+  const install = async (source: ExtensionInstallSource | MarketplaceSelection) => {
+    setInstalling(typeof source === "string" ? source : source.id);
+    try {
+      const preview =
+        typeof source === "string"
+          ? await bridge.prepareExtensionInstall({ source })
+          : await bridge.prepareMarketplaceInstall(source);
       if (preview.canceled) return;
       if (preview.errors.length > 0 || !preview.manifest) {
         setInvalidPreview(preview);
@@ -561,14 +570,54 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
       await host.prepareReplace(preview.manifest.id);
       const installed = await bridge.commitExtensionInstall(preview.installId);
       await host.afterInstall(installed.id);
+      if (typeof source !== "string") {
+        if (categoryName !== null) selectCategory(ALL_CATEGORIES);
+        setMarketplace(false);
+      }
       toast.success(`${extensionDisplayName(installed.manifest) ?? installed.id} installed.`);
-    });
+    } finally {
+      setInstalling(null);
+    }
+  };
+
+  const installErrors = (
+    <InstallErrorsDialog
+      preview={invalidPreview}
+      onClose={() => {
+        const current = invalidPreview;
+        setInvalidPreview(null);
+        if (current) run(() => bridge.cancelExtensionInstall(current.installId));
+      }}
+    />
+  );
+
+  if (marketplace) {
+    return (
+      <>
+        <ExtensionMarketplacePage
+          extensions={snapshot.extensions}
+          installing={installing}
+          onBack={() => setMarketplace(false)}
+          onInstall={(selection) => run(() => install(selection))}
+        />
+        {installErrors}
+      </>
+    );
+  }
 
   return (
     <div className="agw-extensions-page @container w-full space-y-4">
       <header className="agw-extensions-header flex flex-wrap items-center justify-between gap-2">
         <h1 className="agw-page-title">Extensions</h1>
         <div className="agw-extensions-toolbar agw-toolbar flex-wrap">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={installing !== null}
+            onClick={() => setMarketplace(true)}
+          >
+            <Store /> Marketplace
+          </Button>
           {/* 未知类型时值为空字符串，显示 placeholder。An unknown type uses the empty value and shows the placeholder. */}
           <Select
             value={extensions ? (categoryName ?? ALL_CATEGORIES) : ""}
@@ -588,6 +637,7 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
           </Select>
           <TooltipIconButton
             label="Install extension"
+            disabled={installing !== null}
             onClick={() => setChoosingInstallSource(true)}
           >
             <PackagePlus />
@@ -674,7 +724,7 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
         onCancel={() => setChoosingInstallSource(false)}
         onSelect={(source) => {
           setChoosingInstallSource(false);
-          install(source);
+          run(() => install(source));
         }}
       />
       <UninstallDialog
@@ -686,14 +736,7 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
           run(() => host.uninstall(extension.id, deleteData));
         }}
       />
-      <InstallErrorsDialog
-        preview={invalidPreview}
-        onClose={() => {
-          const current = invalidPreview;
-          setInvalidPreview(null);
-          if (current) run(() => bridge.cancelExtensionInstall(current.installId));
-        }}
-      />
+      {installErrors}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 title: "使用 Extensions"
 description: "在 Desktop 和 Server 中安装、启用、配置与管理扩展，切换文件查看器与界面主题。"
 weight: 105
-lastmod: 2026-11-26
+lastmod: 2026-12-25
 translationKey: docs/guides/extensions
 ---
 
@@ -15,11 +15,12 @@ Desktop 随安装包内置了一组常用扩展，首次启动时默认启用，
 | 内置扩展 | 用途 |
 | --- | --- |
 | **Markdown** | 打开 `*.md` / `*.markdown` 与文本文件，提供 **Mixed**（分块编辑）、**Preview**（只读渲染）与 **Code**（Monaco 代码编辑与格式化）三种视图，支持 Mermaid 图表渲染与文件编码切换 |
-| **Excalidraw** | 在文件标签页中打开、编辑并保存 `*.excalidraw` 绘图文件 |
 | **Image Viewer** | 查看 PNG、APNG、JPEG、GIF、WebP、AVIF、BMP、ICO 与 SVG 图片，支持缩放、拖拽平移与像素/文件大小显示 |
 | **Git** | 在 Ribbon 增加 **Repositories** 侧边栏与 **Git** 管理视图，按目录约定管理主分支检出与功能 worktree，浏览任意分支和未提交变更 |
 | **Soft Theme** | 提供柔和色调的浅色与深色主题 |
-| **Warm Minimalism Theme** | 提供暖色调浅色与深色主题及工作区背景样式 |
+| **暖纸山居** | 提供带有山水背景的浅色与深色主题 |
+
+Excalidraw 和 Warm Minimalism Theme 可以在 **Settings → Extensions → Marketplace** 中按需安装。升级后，如果你之前使用的是内置版本，请从市场安装需要的扩展。用户自行安装的副本和扩展数据会保留。
 
 ### 安装与管理步骤
 
@@ -27,9 +28,10 @@ Desktop 随安装包内置了一组常用扩展，首次启动时默认启用，
 
 1. 打开 **Settings → Extensions**（选择主题分类可只查看主题扩展）。
 2. 选择安装来源：
+   - **Marketplace** 中可以按名称或作者搜索扩展。对于标记为 **Desktop** 的扩展，选择 **Install** 或 **Update**，核对权限并确认安装。
    - **从文件夹安装**：选择包含 `manifest.json` 的扩展目录。
    - **从 `.zip` 包安装**：选择扩展压缩包。
-   - **从已连接的 Server 安装**：当服务端已启用组合扩展（例如 TaskPilot、Feishu）时，直接下载并安装其对应的 Desktop 视图包。
+   - 已连接的 Server 启用 TaskPilot、Feishu 等组合扩展后，Desktop 自动同步对应的视图包。
 3. 点击启用扩展。Desktop 会在独立的确认窗口中列出该扩展请求的全部权限；涉及本地文件读写、云端文件写入、仓库操作、会话执行、A2A、对话观察或读取剪贴板等高风险权限会以警示颜色标出。核对后确认授权。
 4. 启用后检查预期入口：
    - 带 Ribbon 或视图的扩展会出现在左侧 Ribbon 或主区标签页。
@@ -39,6 +41,8 @@ Desktop 随安装包内置了一组常用扩展，首次启动时默认启用，
 在扩展详情页可以执行 **Reload**（重新加载扩展）、停用、**Uninstall**（卸载时可选择是否同时删除扩展数据目录），也可以打开扩展目录或数据目录。如果扩展导致界面异常，可通过托盘菜单的 **Reload without extensions** 进入安全模式，再在 **Settings → Extensions** 点击 **Resume extensions** 恢复。
 
 ## Server 扩展
+
+在 [Extension Marketplace](https://github.com/zxyao145/agw/releases/tag/extension-marketplace) 下载标记为 **Server** 或 **Server + Desktop** 的 ZIP。也可以在 Desktop 市场选择 **Download ZIP**。核对 SHA-256 后，停止所有相关 Host，将完整安装包解压到每台 Host 的 `Extensions:Directory` 下独立的子目录，确保 `manifest.json` 位于该子目录的根部。更新时请替换整个子目录。
 
 Server 扩展运行在 AGW Host 进程中，由管理员在停机期间放入 `Extensions:Directory` 并重启生效。常见内置源码扩展包括：
 
@@ -54,7 +58,7 @@ Server 扩展运行在 AGW Host 进程中，由管理员在停机期间放入 `E
 3. 启用后即可直接使用扩展提供的能力：
    - 扩展注册的 Skills 会自动参与运行时能力组合，无需在 **Skills** 页面手动导入或绑定。
    - 扩展注册的通知渠道与事件处理器会在 **Events** 与 **Notifications** 中可用。
-   - 若扩展附带 Desktop 视图（如 TaskPilot、Feishu），用户在 Desktop 的 **Settings → Extensions** 中从已连接的 Server 安装后，即可通过左侧 Ribbon 打开对应视图并完成个人设置。
+   - 若扩展附带 Desktop 视图，等待同步完成后，在 Desktop 的 **Settings → Extensions** 中核对权限并启用。
 
 停用或移除 Server 扩展后，原有启用设置、扩展业务表、迁移历史和数据目录会被保留。
 

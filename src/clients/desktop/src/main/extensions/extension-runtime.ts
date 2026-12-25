@@ -44,6 +44,7 @@ import {
   EXTENSION_SDK_API_VERSION_CURRENT,
 } from "../../shared/extension-manifest";
 import { type HostPermission, parseHostPermissions } from "../../shared/extension-host-permissions";
+import type { MarketplaceSelection } from "../../shared/extension-marketplace";
 import type { ExtensionPermission } from "@agw/extension-sdk";
 import type { ConfirmationService } from "../confirmation/confirmation-service";
 import { permissionApprovalView } from "../confirmation/permission-approval";
@@ -67,7 +68,8 @@ import { ExtensionFrameRegistry } from "./extension-frame-registry";
 import { ExtensionHostProcess } from "./extension-host-process";
 import { ExtensionHttpClient } from "./extension-http";
 import { ExtensionIframeManager } from "./extension-iframe-manager";
-import type { ExtensionInstaller } from "./extension-installer";
+import type { ExtensionInstaller, PreparedExtensionInstall } from "./extension-installer";
+import { ExtensionMarketplace } from "./extension-marketplace";
 import { ExtensionOperationError, toExtensionIpcResult } from "./extension-ipc-result";
 import { serviceWorkerRegistrationOutcome } from "./extension-network-rules";
 import { ExtensionResourceTracker } from "./extension-resource-tracker";
@@ -168,6 +170,7 @@ export class ExtensionRuntime {
     "instanceId" | "has" | "load" | "cache" | "prune"
   >;
   private initialization: Promise<void> | null = null;
+  private catalogRefresh: Promise<void> = Promise.resolve();
   private restartCount = 0;
   private readonly resourceWindows = new Map<string, ResourceWindow>();
   private readonly blockedWindows = new Map<string, ResourceWindow>();
@@ -318,7 +321,14 @@ export class ExtensionRuntime {
     return this.initialization;
   }
 
-  public dispose(): void {
+  public async dispose(): Promise<void> {
+    // 请求方处理各自的错误，退出时等待最后一次扫描结束。
+    // Callers handle their own errors. Wait for the last queued scan before terminating the host.
+    let pending: Promise<void>;
+    do {
+      pending = this.catalogRefresh;
+      await Promise.allSettled([this.initialization, pending]);
+    } while (pending !== this.catalogRefresh);
     this.hostProcess.dispose();
   }
 
@@ -502,6 +512,21 @@ export class ExtensionRuntime {
     return this.catalog.get(extensionId)?.manifest?.version ?? null;
   }
 
+  public marketplace = new ExtensionMarketplace();
+
+  public async prepareMarketplaceInstall(
+    selection: MarketplaceSelection,
+  ): Promise<ExtensionInstallPreview> {
+    await this.initialize();
+    const prepared = await this.marketplace.prepare(
+      selection,
+      this.packagesDirectory,
+      (file) => this.hostProcess.request<PreparedExtensionInstall>("prepareFromArchive", { file }),
+      (installId) => this.cancelInstall(installId),
+    );
+    return this.installPreview(prepared);
+  }
+
   public async prepareInstall(source: ExtensionInstallSource): Promise<ExtensionInstallPreview> {
     const window = this.options.getMainWindow();
     const options: Electron.OpenDialogOptions =
@@ -518,12 +543,16 @@ export class ExtensionRuntime {
     if (result.canceled || result.filePaths.length === 0) return { canceled: true };
     const prepared =
       source === "directory"
-        ? await this.hostProcess.request<
-            Awaited<ReturnType<ExtensionInstaller["prepareFromDirectory"]>>
-          >("prepareFromDirectory", { source: result.filePaths[0] })
-        : await this.hostProcess.request<
-            Awaited<ReturnType<ExtensionInstaller["prepareFromArchive"]>>
-          >("prepareFromArchive", { file: result.filePaths[0] });
+        ? await this.hostProcess.request<PreparedExtensionInstall>("prepareFromDirectory", {
+            source: result.filePaths[0],
+          })
+        : await this.hostProcess.request<PreparedExtensionInstall>("prepareFromArchive", {
+            file: result.filePaths[0],
+          });
+    return this.installPreview(prepared);
+  }
+
+  private installPreview(prepared: PreparedExtensionInstall): ExtensionInstallPreview {
     // 只有内置副本时，确认弹窗显示内置 extension 的版本。With only a bundled copy, the confirmation shows the bundled version.
     const bundled = prepared.manifest ? this.catalog.get(prepared.manifest.id) : undefined;
     const installedVersion =
@@ -1548,7 +1577,14 @@ export class ExtensionRuntime {
     return this.hostProcess.request("packageDigest", { directory });
   }
 
-  private async refresh(): Promise<void> {
+  // 每次刷新同时扫描两个目录，按顺序应用结果。Each refresh scans two directories and applies results in order.
+  private refresh(): Promise<void> {
+    const scan = () => this.refreshCatalog();
+    this.catalogRefresh = this.catalogRefresh.then(scan, scan);
+    return this.catalogRefresh;
+  }
+
+  private async refreshCatalog(): Promise<void> {
     const [bundled, user, settings] = await Promise.all([
       this.scanDirectory(this.options.bundledExtensionsDirectory, "bundled"),
       this.scanDirectory(this.packagesDirectory, "user"),

@@ -130,6 +130,9 @@ const bridge: AgwDesktopBridge = {
   attachExtensionHost: (hostInstanceId) =>
     ipcRenderer.invoke("agw:attach-extension-host", hostInstanceId),
   listExtensions: () => ipcRenderer.invoke("agw:list-extensions"),
+  listMarketplaceExtensions: () => ipcRenderer.invoke("agw:list-marketplace-extensions"),
+  prepareMarketplaceInstall: (selection) =>
+    ipcRenderer.invoke("agw:prepare-marketplace-install", selection),
   markServerExtensionsUnavailable: (hostInstanceId) =>
     ipcRenderer.invoke("agw:mark-server-extensions-unavailable", hostInstanceId),
   hasServerExtensionRelease: (origin, extensionId, releaseHash) =>

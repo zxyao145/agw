@@ -22,6 +22,7 @@ import type {
   UninstallExtensionOptions,
 } from "../../shared/contracts";
 import { isExtensionId } from "../../shared/extension-manifest";
+import type { MarketplaceSelection } from "../../shared/extension-marketplace";
 import { isExtensionInstanceId } from "./extension-instance";
 import type { ConfirmationService } from "../confirmation/confirmation-service";
 import { canceledAnswer, hostConfirmationView } from "../confirmation/host-confirmation";
@@ -90,6 +91,10 @@ export function registerExtensionIpc({
     runtime.attachHost(hostInstanceId),
   );
   handle("agw:list-extensions", () => runtime.listExtensions());
+  handle("agw:list-marketplace-extensions", () => runtime.marketplace.list());
+  handle("agw:prepare-marketplace-install", (selection: MarketplaceSelection) =>
+    runtime.prepareMarketplaceInstall(selection),
+  );
   handle("agw:mark-server-extensions-unavailable", (hostInstanceId: string) =>
     runtime.markServerExtensionsUnavailable(hostInstanceId),
   );

@@ -1,0 +1,107 @@
+name: Extension Marketplace
+
+on:
+  workflow_dispatch:
+    inputs:
+      r2_bucket:
+        description: Cloudflare R2 bucket for ZIPs (leave both fields empty for GitHub)
+        type: string
+        required: false
+      r2_domain:
+        description: Public R2 hostname without scheme or path
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-marketplace
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: "26"
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - run: pnpm install --frozen-lockfile
+        working-directory: src
+      - name: Build and verify marketplace
+        working-directory: src
+        run: |
+          set -euo pipefail
+          bucket=$(jq -r '.inputs.r2_bucket // ""' "$GITHUB_EVENT_PATH")
+          domain=$(jq -r '.inputs.r2_domain // ""' "$GITHUB_EVENT_PATH")
+          if [[ -z "$bucket" && -z "$domain" ]]; then
+            pnpm build:marketplace
+          elif [[ "$bucket" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && -n "$domain" ]]; then
+            pnpm build:marketplace --r2-domain "$domain"
+          else
+            echo "::error::Provide both a valid R2 bucket and its public hostname."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: marketplace
+          path: src/clients/desktop/.scratch/marketplace/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketplace
+      - uses: actions/setup-node@v6
+        if: inputs.r2_bucket != ''
+        with:
+          node-version: "26"
+      - name: Upload ZIPs to R2 and verify public downloads
+        if: inputs.r2_bucket != ''
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          bucket=$(jq -er '.inputs.r2_bucket' "$GITHUB_EVENT_PATH")
+          domain=$(jq -er '.r2Domain' index.json)
+          for package in *.zip; do
+            npx --yes wrangler@4.177.0 r2 object put "$bucket/extensions/$package" \
+              --remote --file "$package" --content-type application/zip \
+              --cache-control "public, max-age=31536000, immutable"
+            curl --fail --silent --show-error --retry 3 "https://$domain/extensions/$package" \
+              | cmp "$package" -
+          done
+      - name: Publish packages before the index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=extension-marketplace
+          packages=()
+          if ! jq -e '.r2Domain' index.json >/dev/null; then
+            packages=(*.zip)
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "Extension Marketplace" --notes-file README.md "${packages[@]}" index.json
+          else
+            existing=$(gh release view "$tag" --json assets --jq '.assets[].name')
+            for package in "${packages[@]}"; do
+              if ! grep -Fxq "$package" <<< "$existing"; then
+                gh release upload "$tag" "$package"
+              fi
+            done
+            gh release upload "$tag" index.json --clobber
+            gh release edit "$tag" --notes-file README.md
+          fi

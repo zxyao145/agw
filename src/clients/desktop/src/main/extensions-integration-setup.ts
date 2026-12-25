@@ -16,6 +16,7 @@ export type IntegrationConfig = {
     | "frame-visibility"
     | "iframe-editors"
     | "themes"
+    | "marketplace"
     | "workspace-menu"
     | "local-skills"
     | "server-extension"
