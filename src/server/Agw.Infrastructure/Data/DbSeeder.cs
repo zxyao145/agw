@@ -136,8 +136,8 @@ public class DbSeeder
     }
 
     /// <summary>
-    /// 维护系统提供的内置技能定义。
-    /// Maintains system-provided built-in skill definitions.
+    /// 维护系统技能和服务器身份，保留用户对示例数据的修改和删除。
+    /// Maintains system skills and server identity, preserving edits and deletions of examples.
     /// </summary>
     public async Task MaintainSystemDataAsync()
     {
@@ -146,7 +146,6 @@ public class DbSeeder
             _context.Database.CurrentTransaction == null ? await _context.Database.BeginTransactionAsync() : null;
         await SeedBuiltInClassSkillsAsync();
         await UpgradeServerIdentityAsync();
-        await EnsureBuiltInAgentflowAsync();
         await _context.SaveChangesAsync();
         if (transaction is not null)
             await transaction.CommitAsync();

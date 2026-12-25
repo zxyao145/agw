@@ -129,7 +129,7 @@ public class DbSeederTests : IDisposable
             );
             Assert.Equal(2, await context.Skills.CountAsync(TestContext.Current.CancellationToken));
             Assert.Equal(3, await context.Agents.CountAsync(TestContext.Current.CancellationToken));
-            Assert.Single(await context.Agentflows.ToListAsync(TestContext.Current.CancellationToken));
+            Assert.Empty(await context.Agentflows.ToListAsync(TestContext.Current.CancellationToken));
             Assert.Empty(await context.Projects.ToListAsync(TestContext.Current.CancellationToken));
             Assert.Empty(await context.Settings.ToListAsync(TestContext.Current.CancellationToken));
             Assert.False(Directory.Exists(Path.Combine(paths.SkillsDirectory, "xhs-explore")));
@@ -335,15 +335,15 @@ public class DbSeederTests : IDisposable
     }
 
     [Fact]
-    public Task MaintainSystemDataAsync_BuiltinMissing_CreatesPublishedRevisionOne() =>
+    public Task MaintainSystemDataAsync_ExampleDeleted_LeavesAgentflowAbsent() =>
         VerifySqliteAgentflowMaintenanceAsync(migrate: false);
 
     [Fact]
-    public Task MaintainSystemDataAsync_InitializedSqliteAfterMigration_SeedsBuiltinPublishedRevisionOne() =>
+    public Task MaintainSystemDataAsync_ExampleDeletedOnMigratedSqlite_LeavesAgentflowAbsent() =>
         VerifySqliteAgentflowMaintenanceAsync(migrate: true);
 
     [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
-    public async Task MaintainSystemDataAsync_InitializedPostgresAfterMigration_SeedsBuiltinPublishedRevisionOne()
+    public async Task MaintainSystemDataAsync_ExampleDeletedOnMigratedPostgres_LeavesAgentflowAbsent()
     {
         var admin = new NpgsqlConnectionStringBuilder(IsolatedTestConnections.Postgres) { Pooling = false };
         var database = $"agw_builtin_agentflow_test_{Guid.NewGuid():N}";
@@ -405,6 +405,7 @@ public class DbSeederTests : IDisposable
             [new TestSkillRegistration()]
         );
         await seeder.SeedAsync();
+        await AssertBuiltInAgentflowAsync(context, token);
         var job = NewAgentflowSubscription(EventManagedBy.Job);
         var subscription = NewAgentflowSubscription(EventManagedBy.User);
         context.EventSubscriptions.AddRange(job, subscription);
@@ -413,7 +414,10 @@ public class DbSeederTests : IDisposable
 
         await seeder.MaintainSystemDataAsync();
 
-        await AssertBuiltInAgentflowAsync(context, token);
+        Assert.False(await context.Agentflows.AnyAsync(flow => flow.Id == AgentflowId, token));
+        Assert.False(await context.AgentflowRevisions.AnyAsync(revision => revision.AgentflowId == AgentflowId, token));
+        Assert.False(await context.AgentflowNodes.AnyAsync(node => node.AgentflowId == AgentflowId, token));
+        Assert.False(await context.AgentflowEdges.AnyAsync(edge => edge.AgentflowId == AgentflowId, token));
         var references = await context
             .EventSubscriptions.Where(item => item.Id == job.Id || item.Id == subscription.Id)
             .Select(item => item.AgentId)
@@ -453,10 +457,10 @@ public class DbSeederTests : IDisposable
 
     private static async Task AssertBuiltInAgentflowAsync(AgwDbContext context, CancellationToken token)
     {
-        var restored = await context.Agentflows.SingleAsync(flow => flow.Id == AgentflowId, token);
-        Assert.Equal(1, restored.PublishedRevision);
-        Assert.Equal(1, restored.LatestRevision);
-        Assert.Equal(Constants.AdminUserId, restored.CreateBy);
+        var seeded = await context.Agentflows.SingleAsync(flow => flow.Id == AgentflowId, token);
+        Assert.Equal(1, seeded.PublishedRevision);
+        Assert.Equal(1, seeded.LatestRevision);
+        Assert.Equal(Constants.AdminUserId, seeded.CreateBy);
         Assert.Equal(
             1,
             await context.AgentflowRevisions.CountAsync(revision => revision.AgentflowId == AgentflowId, token)
@@ -550,7 +554,7 @@ public class DbSeederTests : IDisposable
     }
 
     [Fact]
-    public async Task MaintainSystemDataAsync_BuiltinIdentityConflict_FailsBeforeServing()
+    public async Task SeedAsync_BuiltinIdentityConflict_RejectsConflictingOwner()
     {
         var paths = CreatePaths();
         try
@@ -580,7 +584,7 @@ public class DbSeederTests : IDisposable
             var nodeCount = await context.AgentflowNodes.CountAsync(token);
             var edgeCount = await context.AgentflowEdges.CountAsync(token);
 
-            var exception = await Assert.ThrowsAsync<AgwException>(() => seeder.MaintainSystemDataAsync());
+            var exception = await Assert.ThrowsAsync<AgwException>(() => seeder.SeedAsync());
 
             Assert.Equal(ErrorCodes.AgentflowDefinitionInvalid.Code, exception.Code);
             Assert.Contains(AgentflowId.ToString(), exception.Message, StringComparison.Ordinal);
@@ -602,7 +606,7 @@ public class DbSeederTests : IDisposable
     }
 
     [Fact]
-    public async Task MaintainSystemDataAsync_BuiltinAgentMissing_FailsBeforePublishing()
+    public async Task MaintainSystemDataAsync_ExampleAgentAndAgentflowDeleted_PreservesBothDeletions()
     {
         var paths = CreatePaths();
         try
@@ -624,17 +628,12 @@ public class DbSeederTests : IDisposable
             );
             var token = TestContext.Current.CancellationToken;
             await seeder.SeedAsync();
-            await context.AgentflowEdges.Where(item => item.AgentflowId == AgentflowId).ExecuteDeleteAsync(token);
-            await context.AgentflowNodes.Where(item => item.AgentflowId == AgentflowId).ExecuteDeleteAsync(token);
-            await context.AgentflowRevisions.Where(item => item.AgentflowId == AgentflowId).ExecuteDeleteAsync(token);
-            await context.Agentflows.Where(item => item.Id == AgentflowId).ExecuteDeleteAsync(token);
+            await DeleteBuiltInAgentflowAsync(context, token);
             await context.Agents.Where(item => item.Id == LocationExtractorAgentId).ExecuteDeleteAsync(token);
-            context.ChangeTracker.Clear();
 
-            var exception = await Assert.ThrowsAsync<AgwException>(() => seeder.MaintainSystemDataAsync());
+            await seeder.MaintainSystemDataAsync();
 
-            Assert.Equal(ErrorCodes.AgentflowDefinitionInvalid.Code, exception.Code);
-            Assert.Contains(LocationExtractorAgentId.ToString(), exception.Message, StringComparison.Ordinal);
+            Assert.False(await context.Agents.AnyAsync(agent => agent.Id == LocationExtractorAgentId, token));
             Assert.Empty(await context.Agentflows.ToListAsync(token));
             Assert.Empty(await context.AgentflowRevisions.ToListAsync(token));
             Assert.Empty(await context.AgentflowNodes.ToListAsync(token));

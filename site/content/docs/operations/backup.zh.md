@@ -33,8 +33,8 @@ translationKey: docs/operations/backup
 
 1. 阅读目标 Release 说明，记录当前镜像或安装包版本。
 2. 停止全部旧版 Standalone、Control Plane 和 Data Plane 进程，取得一致性备份：SQLite 简单部署可在停止后复制文件；PostgreSQL 使用数据库自身的备份机制。
-3. 应用新版本对应数据库的迁移（SQLite 或 PostgreSQL 其中一套）。已初始化的 Server 正常启动时不会自动执行迁移，只有首次 Setup 会执行；源码部署可使用 [Development Guide](https://github.com/zxyao145/agw/blob/main/docs/1.Development.md) 中按数据库区分的命令。
-4. 更新 Server 与客户端，保留数据、Data Protection 密钥和目录挂载，再启动新版本。新版 Host 在接受请求和启动 Worker 之前，会检查并升级正在进行的执行记录；某条记录无法解密或验证失败时，Host 启动报错，需要修正数据后重新启动。
+3. 更新 Server 与客户端，保留数据、Data Protection 密钥和目录挂载。确认数据库账号有修改表结构的权限，启动 Standalone 或一个 Control Plane。启动时会自动执行 SQLite 或 PostgreSQL 尚未应用的迁移，并更新系统数据。小红书 Agentflow 等示例只在首次 Setup 时创建。
+4. 等待服务就绪后，再启动其他副本和 Data Plane。如果迁移失败，或者正在进行的执行记录无法解密或验证，需要修正问题后重新启动。
 5. 验证初始化状态、登录、Project 文件和一个小任务；分离部署还需验证 worker 与 Job。
 
 AGW 在 1.0 前的升级可能包含 schema 变更。回滚时需要使用彼此兼容的程序版本、数据库备份和密钥备份。
