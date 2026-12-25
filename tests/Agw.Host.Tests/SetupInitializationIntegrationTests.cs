@@ -15,6 +15,7 @@ using Agw.Host.Hosting;
 using Agw.Host.Runtime;
 using Agw.Infrastructure;
 using Agw.Infrastructure.Data;
+using Agw.Jobs.Application.Skills;
 using Agw.Projects.Application;
 using Agw.Projects.Contracts;
 using Agw.Projects.Contracts.History;
@@ -30,6 +31,7 @@ using Agw.Shared.Data.Abstractions;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Results;
 using Agw.Shared.Runtime;
+using Agw.Tests;
 using Bens.Results;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -38,6 +40,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Xunit;
 
 namespace Agw.Host.Tests;
@@ -109,17 +112,8 @@ public sealed class SetupInitializationIntegrationTests : IDisposable
         Assert.Equal(serverId, result.RootElement.GetProperty("data").GetProperty("serverId").GetString());
     }
 
-    [Fact]
-    public async Task MaintainSystemDataAsync_LegacyInitialization_ProvisionsIdentityOnce()
+    private static async Task SetLegacyIdentityStateAsync(AgwDbContext database, CancellationToken cancellationToken)
     {
-        await using var app = await CreateAuthenticationAppAsync();
-        await using var scope = app.Services.CreateAsyncScope();
-        var cancellationToken = TestContext.Current.CancellationToken;
-        await scope
-            .ServiceProvider.GetRequiredService<ISetupInitializationService>()
-            .InitializeAsync(new SetupRequest { AdminPassword = "administrator-password" }, cancellationToken);
-        using var systemScope = UserInfoUtil.PushSystemScope();
-        var database = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
         var authentication = await database.Settings.SingleAsync(
             setting => setting.Key == "auth" && setting.UserId == null,
             cancellationToken
@@ -131,6 +125,21 @@ public sealed class SetupInitializationIntegrationTests : IDisposable
             .Settings.Where(setting => setting.Key == "server.identity" && setting.UserId == null)
             .ExecuteDeleteAsync(cancellationToken);
         await database.SaveChangesAsync(cancellationToken);
+        database.ChangeTracker.Clear();
+    }
+
+    [Fact]
+    public async Task MaintainSystemDataAsync_LegacyInitialization_ProvisionsIdentityOnce()
+    {
+        await using var app = await CreateAuthenticationAppAsync();
+        await using var scope = app.Services.CreateAsyncScope();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await scope
+            .ServiceProvider.GetRequiredService<ISetupInitializationService>()
+            .InitializeAsync(new SetupRequest { AdminPassword = "administrator-password" }, cancellationToken);
+        using var systemScope = UserInfoUtil.PushSystemScope();
+        var database = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+        await SetLegacyIdentityStateAsync(database, cancellationToken);
         var seeder = scope.ServiceProvider.GetRequiredService<DbSeeder>();
 
         await seeder.MaintainSystemDataAsync();
@@ -140,7 +149,7 @@ public sealed class SetupInitializationIntegrationTests : IDisposable
             .GetServerIdAsync(cancellationToken);
         Assert.Equal(7, Guid.Parse(identity).Version);
         database.ChangeTracker.Clear();
-        authentication = await database.Settings.SingleAsync(setting => setting.Key == "auth", cancellationToken);
+        var authentication = await database.Settings.SingleAsync(setting => setting.Key == "auth", cancellationToken);
         using (var upgraded = JsonDocument.Parse(authentication.ValueJson))
             Assert.True(upgraded.RootElement.GetProperty("serverIdentityProvisioned").GetBoolean());
         await scope
@@ -236,10 +245,92 @@ public sealed class SetupInitializationIntegrationTests : IDisposable
         Assert.Equal(Constants.AdminUserId, session.GetProperty("userId").GetString());
     }
 
+    public static bool PostgresEnabled => IsolatedTestConnections.Postgres is not null;
+
+    [Fact]
+    public Task Start_InitializedSqliteDatabase_AppliesPendingMigrations() =>
+        VerifyStartupMigrationAsync("sqlite", $"Data Source={_paths.DatabaseFile}");
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    public Task Start_InitializedPostgresDatabase_AppliesPendingMigrations()
+    {
+        var connection = new NpgsqlConnectionStringBuilder(IsolatedTestConnections.Postgres)
+        {
+            Database = $"agw_startup_{Guid.NewGuid():N}",
+            Pooling = false,
+        };
+        return VerifyStartupMigrationAsync("postgres", connection.ConnectionString);
+    }
+
+    private async Task VerifyStartupMigrationAsync(string provider, string connectionString)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["Database:Provider"] = provider,
+                    ["Database:ConnectionString"] = connectionString,
+                }
+            )
+            .Build();
+        var services = new ServiceCollection();
+        ConfigureServices(services, configuration);
+        await using var container = services.BuildServiceProvider();
+        await using var scope = container.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+        try
+        {
+            // 此版本缺少系统技能维护需要的 skill.extra 列。
+            // This version lacks the skill.extra column required by system skill maintenance.
+            await database.Database.MigrateAsync("AddAgentflowRevisions", token);
+            Assert.NotEmpty(await database.Database.GetPendingMigrationsAsync(token));
+            var state = container.GetRequiredService<DatabaseInitializationStateStore>();
+            var hash = new PasswordHasher<object>().HashPassword(new object(), "administrator-password");
+            await state.PersistAsync(hash, token);
+            using var systemScope = UserInfoUtil.PushSystemScope();
+            await SetLegacyIdentityStateAsync(database, token);
+
+            using var server = ServerStartupTests.ServerProcess.Start(
+                _root,
+                AppContext.BaseDirectory,
+                [
+                    "serve",
+                    $"--AgwDataDir={_paths.Root}",
+                    $"--Database:Provider={provider}",
+                    $"--Database:ConnectionString={connectionString}",
+                    $"--Extensions:Directory={Path.Combine(_root, "extensions")}",
+                ]
+            );
+            await server.WaitUntilReadyAsync(_paths.ServerRuntimeFile);
+            Assert.True(await server.IsInitializedAsync());
+            await server.StopAsync();
+            Assert.Equal(0, server.ExitCode);
+
+            Assert.Empty(await database.Database.GetPendingMigrationsAsync(token));
+            var identity = await scope
+                .ServiceProvider.GetRequiredService<IExtensionDeploymentIdentity>()
+                .GetServerIdAsync(token);
+            Assert.Equal(7, Guid.Parse(identity).Version);
+            var jobSkill = await database.Skills.SingleAsync(
+                skill => skill.Id == JobManagementSkillRegistration.SkillId,
+                token
+            );
+            Assert.Equal(JobManagementSkillRegistration.SkillName, jobSkill.Name);
+            Assert.Empty(await database.Agentflows.ToListAsync(token));
+            await state.RefreshAsync(token);
+            Assert.Equal(hash, state.GetAuthenticationSnapshot().PasswordHash);
+        }
+        finally
+        {
+            await database.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Start_BuiltInAgentflowMissing_RespectsRequiredAgentsAndPreservesUserData(bool deleteAll)
+    public async Task Start_ExamplesDeleted_PreservesDeletionsAndUserData(bool deleteAll)
     {
         await using var app = await CreateAuthenticationAppAsync();
         await using var scope = app.Services.CreateAsyncScope();
@@ -253,7 +344,7 @@ public sealed class SetupInitializationIntegrationTests : IDisposable
             .Settings.Where(setting => setting.Key == "server.identity" && setting.UserId == null)
             .Select(setting => setting.ValueJson)
             .SingleAsync(cancellationToken);
-        var agentflowId = await database.Agentflows.Select(flow => flow.Id).SingleAsync(cancellationToken);
+        Assert.Single(await database.Agentflows.ToListAsync(cancellationToken));
         await database.AgentflowBlockMembers.ExecuteDeleteAsync(cancellationToken);
         await database.AgentflowEdges.ExecuteDeleteAsync(cancellationToken);
         await database.AgentflowNodes.ExecuteDeleteAsync(cancellationToken);
@@ -292,33 +383,15 @@ public sealed class SetupInitializationIntegrationTests : IDisposable
                 AppContext.BaseDirectory,
                 ["serve", $"--AgwDataDir={_paths.Root}", $"--Extensions:Directory={Path.Combine(_root, "extensions")}"]
             );
-            if (deleteAll)
-            {
-                var failure = await server.WaitForStartupFailureAsync();
-                Assert.Equal("HostStart", failure.GetProperty("stage").GetString());
-                Assert.Contains("Built-in Agent '", failure.GetProperty("message").GetString());
-                await server.AssertHttpUnavailableAsync();
-                Assert.Empty(await database.Agentflows.ToListAsync(cancellationToken));
-                Assert.Empty(await database.AgentflowRevisions.ToListAsync(cancellationToken));
-                Assert.Empty(await database.AgentflowNodes.ToListAsync(cancellationToken));
-                Assert.Empty(await database.AgentflowEdges.ToListAsync(cancellationToken));
-            }
-            else
-            {
-                await server.WaitUntilReadyAsync(_paths.ServerRuntimeFile);
-                Assert.True(await server.IsInitializedAsync());
-                await server.StopAsync();
-                Assert.Equal(0, server.ExitCode);
+            await server.WaitUntilReadyAsync(_paths.ServerRuntimeFile);
+            Assert.True(await server.IsInitializedAsync());
+            await server.StopAsync();
+            Assert.Equal(0, server.ExitCode);
 
-                var agentflow = await database.Agentflows.AsNoTracking().SingleAsync(cancellationToken);
-                Assert.Equal(agentflowId, agentflow.Id);
-                Assert.Equal(1, agentflow.LatestRevision);
-                Assert.Equal(1, agentflow.PublishedRevision);
-                Assert.Equal(1, await database.AgentflowRevisions.CountAsync(cancellationToken));
-                Assert.Equal(4, await database.AgentflowNodes.CountAsync(cancellationToken));
-                Assert.Equal(3, await database.AgentflowEdges.CountAsync(cancellationToken));
-            }
-
+            Assert.Empty(await database.Agentflows.ToListAsync(cancellationToken));
+            Assert.Empty(await database.AgentflowRevisions.ToListAsync(cancellationToken));
+            Assert.Empty(await database.AgentflowNodes.ToListAsync(cancellationToken));
+            Assert.Empty(await database.AgentflowEdges.ToListAsync(cancellationToken));
             Assert.Empty(await database.AgentflowBlockMembers.ToListAsync(cancellationToken));
             Assert.Empty(await database.AgentSkillRelations.ToListAsync(cancellationToken));
             Assert.Empty(await database.AgentMcpToolServers.ToListAsync(cancellationToken));

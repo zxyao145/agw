@@ -47,6 +47,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -343,24 +344,24 @@ public static class AgwHostApplication
                 DatabaseConnectionStringResolver.ToSafeLogValue(databaseConnectionString)
             );
 
-            // 首次启动执行配置的 Setup，已初始化的 Control Plane 维护系统数据。
-            // Applies configured first-run Setup or maintains system data on an initialized Control Plane.
+            // 首次 Setup 负责迁移和示例数据。后续启动先迁移表结构，再维护系统数据。
+            // Setup migrates and seeds examples. Subsequent starts migrate before maintaining system data.
             if (hasControlPlane)
             {
                 using var scope = app.Services.CreateScope();
                 var configuredSetupInitializer = scope.ServiceProvider.GetRequiredService<ConfiguredSetupInitializer>();
                 var initializedFromConfiguration = await configuredSetupInitializer.InitializeIfConfiguredAsync();
-                var initializationState = scope.ServiceProvider.GetRequiredService<IServerInitializationState>();
-                if (initializationState.IsInitialized)
+                if (!initializedFromConfiguration && stateStore.IsInitialized)
                 {
                     await using var initializationLock = await scope
                         .ServiceProvider.GetRequiredService<IApplicationLock>()
                         .AcquireAsync("host-startup-initialization", CancellationToken.None);
-                    if (!initializedFromConfiguration)
-                    {
-                        var seeder = scope.ServiceProvider.GetRequiredService<DbSeeder>();
-                        await seeder.MaintainSystemDataAsync();
-                    }
+                    startupStage = ServerStartupStage.Database;
+                    var database = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+                    await database.Database.MigrateAsync();
+                    startupStage = ServerStartupStage.HostStart;
+                    var seeder = scope.ServiceProvider.GetRequiredService<DbSeeder>();
+                    await seeder.MaintainSystemDataAsync();
                 }
             }
 
