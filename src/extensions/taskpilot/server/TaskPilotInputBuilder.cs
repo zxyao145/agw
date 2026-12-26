@@ -216,8 +216,20 @@ internal static class TaskPilotInputBuilder
     private static string BuildPrompt(TaskPilotRuleDetails rule, string factsJson)
     {
         string allowedEvents = string.Join("\n", rule.EmitTypes);
+        string interaction = rule.Unattended
+            ? """
+                This run is unattended. Do not call ask_user_question.
+                If a decision is needed, stop before taking action. Put the question in the final taskpilot block using this format.
+                ```taskpilot
+                {"ask":[{"key":"<stable key>","title":"<short title>","text":"<question>"}]}
+                ```
+                """
+            : "You may ask questions in the project conversation. Do not repeat answered questions in the final receipt.";
         return $$"""
             {{rule.Instructions}}
+
+            Start the final reply with a one-line conclusion.
+            {{interaction}}
 
             Event types allowed for this rule:
             {{allowedEvents}}

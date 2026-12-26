@@ -55,6 +55,8 @@ public sealed record TaskPilotRuleWriteRequest
 
     public AgentExecutionPermissionMode PermissionMode { get; init; }
 
+    public bool Unattended { get; set; } = true;
+
     public string? GroupKey { get; init; }
 
     public int MaxConcurrency { get; init; } = 1;
@@ -132,6 +134,8 @@ public sealed record TaskPilotRuleDetails
     public TaskPilotDataScope DataScope { get; init; } = new();
 
     public AgentExecutionPermissionMode PermissionMode { get; init; }
+
+    public bool Unattended { get; set; } = true;
 
     public string GroupKey { get; init; } = string.Empty;
 

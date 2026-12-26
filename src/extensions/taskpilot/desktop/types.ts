@@ -46,6 +46,7 @@ export type TaskPilotRuleDetails = {
   instructions: string;
   dataScope: TaskPilotDataScope;
   permissionMode: number;
+  unattended: boolean;
   groupKey: string;
   maxConcurrency: number;
   sessionPolicy: number;

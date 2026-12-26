@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Execution.Inbound.Facades;
+using Agw.Agents.Execution.Runtimes.InProcess;
 using Agw.Projects.Contracts.Execution;
 using Agw.Projects.Contracts.Runtime;
 using Agw.Shared.Exceptions;
@@ -70,6 +71,57 @@ public sealed class AgentExecutionFacadeTests : IAsyncLifetime
         {
             UserInfoUtil.Current = null;
         }
+    }
+
+    [Fact]
+    public async Task ExecuteAcceptedAsync_InteractiveBackgroundRun_WaitsForApprovalInOriginalConversation()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var agentId = await AddAgentAsync("owner", token);
+        _kit.Runtimes.RequestsApproval = true;
+        var facade = CreateInProcessFacade();
+        var request = await SeedAsync(
+            CreateRequest(
+                Guid.CreateVersion7(),
+                agentId,
+                HumanInteractionPolicy.Allow,
+                AgentExecutionPermissionMode.AlwaysAsk
+            )
+        );
+        var accepted = await facade.AcceptBackgroundAsync(request, token);
+        var run = facade.ExecuteAcceptedAsync(accepted, token);
+        var output = new InProcessTurnOutputSource(_persistence.Broadcasts);
+        await foreach (var entry in output.ReadAsync(request.TurnId, request.OwnerUserId, 0, token))
+        {
+            if (!AgwMessageClassifier.IsInteractionRequest(entry.Message))
+                continue;
+
+            Assert.False(run.IsCompleted);
+            var approval = Assert.IsType<ToolApprovalInteraction>(InteractionTestData.Read(entry.Message));
+            var target = _persistence.InProcessTurns.FindConversation(
+                request.Task.ProjectConversationId,
+                request.OwnerUserId
+            );
+            Assert.NotNull(target?.ActiveTurn);
+            Assert.True(
+                await target.ActiveTurn.TrySubmitHumanResponseAsync(
+                    new ToolApprovalDecision
+                    {
+                        InteractionId = approval.InteractionId,
+                        Approved = true,
+                        Scope = ApprovalScope.Once,
+                    },
+                    token
+                )
+            );
+        }
+
+        var result = await run;
+        Assert.Equal(AgentExecutionState.Completed, result.State);
+        Assert.Single(result.Messages, AgwMessageClassifier.IsInteractionRequest);
+        Assert.Equal(2, _kit.Runtimes.TurnContexts.Count);
     }
 
     [Fact]

@@ -129,6 +129,8 @@ internal sealed class ExecutionScope : IExecutionIdentity
     /// </summary>
     public IInteractionHandler? InteractionHandler { get; private set; }
 
+    internal bool IsUnattended => InteractionHandler is UnattendedInteractionHandler;
+
     public IHumanInteractionChannel? InteractionChannel { get; private set; }
 
     public IInteractionRequestRegistry? InteractionRequests { get; private set; }

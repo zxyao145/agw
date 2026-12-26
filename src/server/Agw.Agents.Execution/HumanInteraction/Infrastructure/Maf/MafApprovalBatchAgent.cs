@@ -42,6 +42,12 @@ internal sealed class MafApprovalBatchAgent : DelegatingAIAgent
     internal static MafApprovalBatchState? ReadBatch(AgentSession session) =>
         session.StateBag.TryGetValue<MafApprovalBatchState>(BatchStateKey, out var state, JsonOptions) ? state : null;
 
+    internal static void DiscardPreviousTurnBatch(AgentSession session, Guid turnId)
+    {
+        if (ReadBatch(session) is { } batch && batch.TurnId != turnId)
+            session.StateBag.TryRemoveValue(BatchStateKey);
+    }
+
     internal static void RebindBatch(AgentSession session, Guid sourceExecutionId, InteractionBatch restoredBatch)
     {
         if (ReadBatch(session) is not { } saved)
@@ -361,8 +367,11 @@ internal sealed class MafApprovalBatchAgent : DelegatingAIAgent
     private static List<ChatMessage> ContinueAutomatically(List<MafApprovalBatchItem> items) =>
         [new ChatMessage(ChatRole.User, items.Select(item => (AIContent)item.Response!).ToList())];
 
-    private static void SaveBatch(AgentSession session, MafApprovalBatchState batch) =>
-        session.StateBag.SetValue(BatchStateKey, batch, JsonOptions);
+    private static void SaveBatch(AgentSession session, MafApprovalBatchState batch)
+    {
+        if (ExecutionScope.Current?.IsUnattended != true)
+            session.StateBag.SetValue(BatchStateKey, batch, JsonOptions);
+    }
 
     /// <summary>
     /// 回答必须指向原请求的同一个调用：调用 ID、工具名称与参数都一致。

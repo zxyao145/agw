@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agw.Agents;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Contracts.Execution;
+using Agw.Agents.Contracts.Messages;
 using Agw.Agents.Execution;
 using Agw.Auth.Contracts;
 using Agw.Auth.Extensions;
@@ -371,6 +372,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             token
         );
         var body = Assert.IsType<JsonElement>(response.JsonBody);
+        Assert.True(body.GetProperty("unattended").GetBoolean());
         var retry = body.GetProperty("retry");
         Assert.Equal([2, 10, 10], retry.GetProperty("delayMinutes").EnumerateArray().Select(delay => delay.GetInt32()));
         Assert.Equal(2, retry.GetProperty("notificationThreshold").GetInt32());
@@ -786,6 +788,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             JsonElement createdBody =
                 created.JsonBody ?? throw new InvalidOperationException("The rule response body is missing.");
             JsonElement createdRule = createdBody.GetProperty("rule");
+            Assert.True(createdBody.GetProperty("unattended").GetBoolean());
             Guid ruleId = Guid.Parse(createdRule.GetProperty("id").GetString()!);
             Assert.Equal(1, createdRule.GetProperty("version").GetInt64());
 
@@ -815,6 +818,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 Id = ruleId,
                 Version = 1,
                 Name = "Updated TaskPilot lifecycle rule",
+                Unattended = false,
                 EventTypes = ["taskpilot.lifecycle.updated"],
             };
             ExtensionRuntimeIntegrationResponse updated = await host.InvokeEndpointAsync(
@@ -833,6 +837,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             );
             Assert.Equal(outerUserId, UserInfoUtil.RequiredUserId);
             Assert.Equal(200, updated.StatusCode);
+            Assert.False(updated.JsonBody!.Value.GetProperty("unattended").GetBoolean());
             JsonElement updatedRule = (
                 updated.JsonBody ?? throw new InvalidOperationException("The rule response body is missing.")
             ).GetProperty("rule");
@@ -877,6 +882,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             );
             Assert.Equal(outerUserId, UserInfoUtil.RequiredUserId);
             Assert.Equal(200, paused.StatusCode);
+            Assert.False(paused.JsonBody!.Value.GetProperty("unattended").GetBoolean());
             JsonElement pausedRule = (
                 paused.JsonBody ?? throw new InvalidOperationException("The rule response body is missing.")
             ).GetProperty("rule");
@@ -1193,13 +1199,20 @@ public sealed class TaskPilotRuntimeBehaviorTests
         }
     }
 
-    [Fact]
-    public async Task RuleEvent_BackgroundExecution_CreatesNativeConversation()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RuleEvent_BackgroundExecution_CreatesNativeConversation(bool unattended)
     {
         var token = TestContext.Current.CancellationToken;
         var (host, generation) = await CreateHostAsync();
         await using var runtimeHost = host;
         var rule = NewRule();
+        var snapshot = JsonSerializer.SerializeToNode(ToRuleDetails(rule), JsonOptions)!.AsObject();
+        if (unattended)
+            snapshot.Remove("unattended");
+        else
+            snapshot["unattended"] = false;
         await using (var db = CreateDbContext(host, generation))
         {
             db.Rules.Add(rule);
@@ -1208,7 +1221,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 {
                     RootId = rule.Id,
                     Version = rule.Version,
-                    SnapshotJson = JsonSerializer.Serialize(ToRuleDetails(rule), JsonOptions),
+                    SnapshotJson = snapshot.ToJsonString(),
                 }
             );
             db.UserStates.Add(NewUserState());
@@ -1221,6 +1234,13 @@ public sealed class TaskPilotRuntimeBehaviorTests
             token
         );
         Assert.Equal(ExtensionEventHandlerResultKind.Succeeded, result.Kind);
+
+        var (_, payload) = await FindOutboxAsync(host, "SubmitExecution");
+        var request = JsonSerializer.Deserialize<BackgroundExecutionRequest>(payload, JsonOptions)!;
+        var prompt = Assert.IsType<AgwTextContent>(Assert.Single(request.Input.Contents)).Content;
+        Assert.Equal(!unattended, request.AllowHumanInteraction);
+        Assert.Equal(unattended, prompt!.Contains("Do not call ask_user_question", StringComparison.Ordinal));
+        Assert.Equal(unattended, prompt.Contains("\"ask\"", StringComparison.Ordinal));
 
         using var user = UserInfoUtil.Push(
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId)], "Test"))

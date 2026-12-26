@@ -21,6 +21,7 @@ export type RuleFormState = {
   projectId: string;
   instructions: string;
   permissionMode: number;
+  unattended: boolean;
   /** 事件类型到 JSONPath 列表（每行一个）。Event type to JSONPath list, one per line. */
   dataScopePaths: Record<string, string>;
   shareConcurrency: boolean;
@@ -70,6 +71,7 @@ export const EMPTY_RULE_FORM: RuleFormState = {
   projectId: "",
   instructions: "",
   permissionMode: 0,
+  unattended: true,
   dataScopePaths: {},
   shareConcurrency: false,
   groupKey: "",
@@ -156,6 +158,7 @@ export function formFromRule(details: TaskPilotRuleDetails): RuleFormState {
     projectId: details.projectId,
     instructions: details.instructions,
     permissionMode: details.permissionMode,
+    unattended: details.unattended ?? true,
     dataScopePaths: Object.fromEntries(
       Object.entries(details.dataScope.eventPaths).map(([type, paths]) => [type, paths.join("\n")]),
     ),
@@ -320,6 +323,7 @@ export function requestFromRuleForm(
     // Delivery rules do not use the data scope or emitted event types.
     dataScope: { eventPaths },
     permissionMode: form.permissionMode,
+    unattended: !isAgentRule || form.unattended,
     groupKey: form.shareConcurrency ? form.groupKey.trim() : null,
     maxConcurrency: requiredNumber(form.maxConcurrency),
     sessionPolicy: form.sessionPolicy,

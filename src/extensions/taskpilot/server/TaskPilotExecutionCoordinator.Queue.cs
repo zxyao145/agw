@@ -298,7 +298,10 @@ internal sealed partial class TaskPilotExecutionCoordinator
             toolPolicy,
             correlationKey,
             parentEventId
-        );
+        )
+        {
+            AllowHumanInteraction = purpose == TaskPilotAttemptPurpose.Run && !snapshot.Unattended,
+        };
         Guid outboxId = ExtensionOutbox.Enqueue(
             dbContext,
             ExtensionOutboxKind.SubmitExecution,

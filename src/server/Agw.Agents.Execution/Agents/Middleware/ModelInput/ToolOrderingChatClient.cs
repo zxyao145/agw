@@ -1,3 +1,5 @@
+using Agw.Agents.Execution.Context;
+using Agw.Shared.Tooling;
 using Microsoft.Extensions.AI;
 
 namespace Agw.Agents.Execution.Agents.Middleware.ModelInput;
@@ -21,11 +23,16 @@ internal sealed class ToolOrderingChatClient : DelegatingChatClient
 
     private static ChatOptions? Order(ChatOptions? options)
     {
-        if (options?.Tools is not { Count: > 1 } tools)
+        if (options?.Tools is not { Count: > 0 } tools)
             return options;
 
+        var unattended = ExecutionScope.Current?.IsUnattended == true;
+        if (tools.Count == 1 && !unattended)
+            return options;
+
+        var visible = unattended ? tools.Where(static tool => tool.Name != ToolDefinitionNames.AskUserQuestion) : tools;
         var ordered = options.Clone();
-        ordered.Tools = tools.OrderBy(static tool => tool.Name, StringComparer.Ordinal).ToArray();
+        ordered.Tools = visible.OrderBy(static tool => tool.Name, StringComparer.Ordinal).ToArray();
         return ordered;
     }
 }

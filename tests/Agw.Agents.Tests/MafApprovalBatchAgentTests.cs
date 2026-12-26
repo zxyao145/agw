@@ -301,6 +301,31 @@ public sealed class MafApprovalBatchAgentTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task RunAsync_NewInteractiveTurn_DoesNotWaitForPreviousTurnsQuestion()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var model = new ScriptedModel(call =>
+            call == 1 ? [InputCall("input-1", "a")] : [new TextContent("done")]
+        );
+        var turn = await CreateInProcessTurnAsync(
+            model,
+            AgwPermissionMode.FullAccess,
+            new InteractionTestSink(),
+            token
+        );
+        using (PushPermission(AgwPermissionMode.FullAccess))
+            await turn.Runtime.Agent.RunAsync("ask", turn.Session, cancellationToken: token);
+        Assert.NotNull(MafApprovalBatchAgent.ReadBatch(turn.Session));
+
+        await turn.RunAsync(token);
+
+        Assert.Equal(2, model.CallCount);
+        Assert.Empty(_executed);
+        Assert.Null(MafApprovalBatchAgent.ReadBatch(turn.Session));
+        Assert.Equal(TurnOutcomeStatus.Completed, turn.Scope.Outcome!.Status);
+    }
+
+    [Fact]
     public async Task RunAsync_DurableWaitThenResume_ContinuesSameBatchAndRunsToolOnce()
     {
         // Arrange

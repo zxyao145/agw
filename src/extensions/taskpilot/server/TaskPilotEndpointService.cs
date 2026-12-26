@@ -208,7 +208,31 @@ internal sealed class TaskPilotEndpointService
         TaskPilotRule rule =
             await _dbContext.Rules.SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
-        return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+        return await RuleResponseAsync(rule, context, cancellationToken);
+    }
+
+    private async Task<ExtensionEndpointResponse> RuleResponseAsync(
+        TaskPilotRule rule,
+        IExtensionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        // 执行方式随规则版本保存。旧版本默认无人值守。
+        // The rule revision holds the execution mode. Older rules default to unattended runs.
+        var snapshot = await _dbContext
+            .RuleRevisions.Where(row => row.RootId == rule.Id && row.Version <= rule.Version)
+            .OrderByDescending(row => row.Version)
+            .Select(row => row.SnapshotJson)
+            .FirstOrDefaultAsync(cancellationToken);
+        var details = TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions);
+        if (snapshot != null)
+        {
+            var revision =
+                JsonSerializer.Deserialize(snapshot, TaskPilotJsonContext.Default.TaskPilotRuleDetails)
+                ?? throw new AgwException(ErrorCodes.ExtensionPackageInvalid);
+            details = details with { Unattended = revision.Unattended };
+        }
+        return JsonResponse(details, context.JsonOptions);
     }
 
     private async Task<ExtensionEndpointResponse> ListMattersAsync(
@@ -348,7 +372,10 @@ internal sealed class TaskPilotEndpointService
             _dbContext.Rules.Add(rule);
         }
 
-        TaskPilotRuleDetails details = TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions);
+        TaskPilotRuleDetails details = TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions) with
+        {
+            Unattended = rule.Kind == TaskPilotRuleKind.Delivery || request.Unattended,
+        };
         _dbContext.RuleRevisions.Add(
             new TaskPilotRuleRevision
             {
@@ -371,7 +398,7 @@ internal sealed class TaskPilotEndpointService
             context.JsonOptions
         );
         rule.SubscriptionError = null;
-        return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+        return JsonResponse(details with { Rule = TaskPilotRuleMapping.ToSummary(rule) }, context.JsonOptions);
     }
 
     private async Task<ExtensionEndpointResponse> UpdateRuleAsync(
@@ -409,7 +436,7 @@ internal sealed class TaskPilotEndpointService
         EnsureVersion(rule.Version, request.Version);
         if (rule.DeletedAt is not null)
         {
-            return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+            return await RuleResponseAsync(rule, context, cancellationToken);
         }
 
         rule.DeletedAt = _timeProvider.GetUtcNow();
@@ -426,7 +453,7 @@ internal sealed class TaskPilotEndpointService
             context.JsonOptions
         );
         await _execution.CancelRuleRoundsAsync(_dbContext, context, rule, cancellationToken);
-        return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+        return await RuleResponseAsync(rule, context, cancellationToken);
     }
 
     private async Task<ExtensionEndpointResponse> SetRulePausedAsync(
@@ -455,7 +482,7 @@ internal sealed class TaskPilotEndpointService
             await _execution.StartRunnableAsync(_dbContext, context, cancellationToken);
         }
 
-        return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+        return await RuleResponseAsync(rule, context, cancellationToken);
     }
 
     private async Task<ExtensionEndpointResponse> SetMatterStateAsync(

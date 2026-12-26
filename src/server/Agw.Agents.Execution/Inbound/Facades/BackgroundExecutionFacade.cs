@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Messaging;
@@ -146,7 +147,7 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
             projectTask,
             request.Input,
             Resume: request.ConversationId.HasValue,
-            HumanInteractionPolicy: GetHumanInteractionPolicy(execution),
+            HumanInteractionPolicy: GetHumanInteractionPolicy(execution, request.AllowHumanInteraction),
             PermissionMode: request.PermissionMode,
             ToolPolicy: request.ToolPolicy
         );
@@ -423,11 +424,18 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
         return new BackgroundExecutionCaller(userId, correlationKey, null);
     }
 
-    internal static HumanInteractionPolicy GetHumanInteractionPolicy(BackgroundExecution execution) =>
-        execution.TargetKind == AgentTargetKind.Agentflow
-        && execution.CallerKey.StartsWith(DeliveryCallerPrefix, StringComparison.Ordinal)
-            ? HumanInteractionPolicy.AllowAskUserQuestion
-            : HumanInteractionPolicy.Reject;
+    internal static HumanInteractionPolicy GetHumanInteractionPolicy(
+        BackgroundExecution execution,
+        bool allowHumanInteraction
+    )
+    {
+        if (execution.CallerKey.StartsWith(DeliveryCallerPrefix, StringComparison.Ordinal))
+            return execution.TargetKind == AgentTargetKind.Agentflow
+                ? HumanInteractionPolicy.AllowAskUserQuestion
+                : HumanInteractionPolicy.Reject;
+
+        return allowHumanInteraction ? HumanInteractionPolicy.Allow : HumanInteractionPolicy.Reject;
+    }
 
     private string ResolveUserId()
     {
@@ -468,6 +476,7 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
                 Input = request.Input,
                 PermissionMode = request.PermissionMode,
                 ToolPolicy = request.ToolPolicy,
+                AllowHumanInteraction = request.AllowHumanInteraction,
                 CorrelationKey = request.CorrelationKey,
                 ParentEventId = request.ParentEventId,
             }
@@ -535,5 +544,8 @@ internal sealed class BackgroundExecutionFacade : IBackgroundExecutionFacade
         public required BackgroundToolPolicy ToolPolicy { get; init; }
         public required string CorrelationKey { get; init; }
         public Guid? ParentEventId { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool AllowHumanInteraction { get; init; }
     }
 }

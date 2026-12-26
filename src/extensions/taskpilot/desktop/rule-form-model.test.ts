@@ -45,6 +45,7 @@ function agentDetails(): TaskPilotRuleDetails {
       eventPaths: { "github.issue.opened": ["$.issue.title", "$['issue']['body','user']"] },
     },
     permissionMode: 1,
+    unattended: false,
     groupKey: `rule:${RULE_ID}`,
     maxConcurrency: 2,
     sessionPolicy: 1,
@@ -98,6 +99,7 @@ test("formFromRule_AgentRule_RoundTripsToTheSameRequest", () => {
     instructions: "Triage the issue.",
     dataScope: details.dataScope,
     permissionMode: 1,
+    unattended: false,
     groupKey: null,
     maxConcurrency: 2,
     sessionPolicy: 1,
@@ -106,6 +108,11 @@ test("formFromRule_AgentRule_RoundTripsToTheSameRequest", () => {
     retry: details.retry,
     delivery: null,
   });
+});
+
+test("requestFromRuleForm_DefaultsToUnattendedAndAllowsInteractiveRuns", () => {
+  assert.equal(requestFromRuleForm(validForm(), null).unattended, true);
+  assert.equal(requestFromRuleForm(validForm({ unattended: false }), null).unattended, false);
 });
 
 test("formFromRule_CustomGroupKey_KeepsTheGroupKey", () => {

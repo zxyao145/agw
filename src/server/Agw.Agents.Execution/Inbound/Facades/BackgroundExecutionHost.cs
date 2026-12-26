@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Messaging;
+using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Turns;
 using Agw.Auth.Contracts;
 using Agw.Shared.Data.Entities.Agents;
@@ -252,7 +253,12 @@ internal sealed class BackgroundExecutionHost : BackgroundService
 
             if (outcome.State == AgentExecutionState.WaitingForHuman)
             {
-                if (BackgroundExecutionFacade.GetHumanInteractionPolicy(execution) != HumanInteractionPolicy.Reject)
+                using var userScope = PushUser(ownerUserId);
+                var snapshot = await scope
+                    .ServiceProvider.GetRequiredService<DurableExecutionStore>()
+                    .GetAuthorizedAsync(execution.Id, ownerUserId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (snapshot.Manifest.Settings.HumanInteractionPolicy != HumanInteractionPolicy.Reject)
                 {
                     return;
                 }

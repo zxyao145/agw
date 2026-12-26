@@ -471,6 +471,26 @@ export function RuleEditor({
                   />
                 </Field>
               ) : null}
+              {isAgentRule ? (
+                <div className="grid gap-1 sm:col-span-2">
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      id="rule-unattended"
+                      checked={form.unattended}
+                      aria-describedby="rule-unattended-hint"
+                      onCheckedChange={(unattended) => change({ unattended })}
+                    />
+                    <label htmlFor="rule-unattended" className="text-xs font-medium">
+                      Run unattended
+                    </label>
+                  </div>
+                  <p id="rule-unattended-hint" className="text-xs text-muted-foreground">
+                    {form.unattended
+                      ? "Review questions in TaskPilot after each round. Tools that need approval will stop the run."
+                      : "The run can pause for questions and approvals. Respond in the project conversation."}
+                  </p>
+                </div>
+              ) : null}
             </div>
           </FormSection>
 
