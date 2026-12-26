@@ -18,13 +18,13 @@ after(async () => {
   await fixture?.close();
 });
 
-async function open(t: TestContext) {
+async function open(t: TestContext, search = "") {
   const { page, errors } = await fixture.newPage();
   t.after(async () => {
     await page.close();
     assert.deepEqual(errors, []);
   });
-  await page.goto(fixture.origin);
+  await page.goto(fixture.origin + search);
   return page;
 }
 
@@ -95,4 +95,52 @@ test("DesktopToaster_NoticeWithAnAction_KeepsTheActionClickable", async (t) => {
   await page.getByRole("button", { name: "Message with action" }).click();
   await page.getByRole("button", { name: "Open project from toast" }).click();
   assert.equal(await page.getByLabel("Project opens").textContent(), "1");
+});
+
+for (const mode of ["page", "native"]) {
+  test(`DesktopToaster_${mode}_KeepsFocusClicksAndScrolling`, async (t) => {
+    const page = await open(t, mode === "native" ? "?native" : "");
+    const input = page.getByLabel("Rule name");
+    await input.press("Enter");
+    await waitForToast(page);
+    await page.keyboard.type("next");
+    assert.equal(await input.inputValue(), "next");
+
+    const editor = page.getByRole("region", { name: "Editor" });
+    const toast = page.locator(activeToast);
+    const bounds = (await toast.boundingBox())!;
+    if (mode === "native") {
+      assert.equal(await editor.getAttribute("data-obscured"), "false");
+      assert.ok(bounds.y + bounds.height <= (await editor.boundingBox())!.y);
+    }
+    const button = (await page.getByRole("button", { name: "Open from editor" }).boundingBox())!;
+    await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+    assert.equal(await page.getByLabel("Project opens").textContent(), "1");
+    await page.mouse.wheel(0, 200);
+    await page.waitForFunction(
+      () => document.querySelector("section[aria-label='Editor']")!.scrollTop > 0,
+    );
+    await toast.getByRole("button", { name: "Close toast" }).click();
+    await toast.waitFor({ state: "detached" });
+  });
+}
+
+test("DesktopToaster_LongNoticeAboveNativeView_KeepsAllTextReachable", async (t) => {
+  const page = await open(t, "?native");
+  await page.getByRole("button", { name: "Long message" }).click();
+  await waitForToast(page);
+  const toast = page.locator(activeToast);
+  const bounds = (await toast.boundingBox())!;
+  const editor = page.getByRole("region", { name: "Editor" });
+  assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= (await editor.boundingBox())!.y);
+  await toast.locator("[data-content]").hover();
+  await page.mouse.wheel(0, 2000);
+  await page.waitForFunction(() => {
+    const content = document.querySelector("[data-sonner-toast] [data-content]")!;
+    return (
+      content.scrollTop > 0 && content.scrollHeight - content.clientHeight - content.scrollTop <= 1
+    );
+  });
+  await toast.getByRole("button", { name: "Close toast" }).click();
+  await toast.waitFor({ state: "detached" });
 });

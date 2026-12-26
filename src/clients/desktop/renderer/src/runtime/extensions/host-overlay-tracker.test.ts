@@ -271,7 +271,7 @@ test("the image preview covers the whole window, so every extension view gets a 
   await settle();
 });
 
-test("a Desktop toast obscures only the native views it overlaps", async (t) => {
+test("a Desktop toast keeps overlapping native views interactive", async (t) => {
   const view = environment.render(
     h(components.Toaster, { className: "agw-desktop-toaster" }) as Parameters<
       DomEnvironment["render"]
@@ -286,19 +286,13 @@ test("a Desktop toast obscures only the native views it overlaps", async (t) => 
     await new Promise((resolve) => setTimeout(resolve, 50));
   });
   assert.ok(document.querySelector("[data-sonner-toast]"));
-  const overlays = findOpenOverlays(document);
-  assert.deepEqual(
-    overlays.map(({ slot, modal }) => ({ slot, modal })),
-    [{ slot: "desktop-toast", modal: false }],
-  );
   assert.deepEqual(
     [
-      ...tracker.computeObscuredFrames(overlays, [
+      ...tracker.computeObscuredFrames(findOpenOverlays(document), [
         { frameId: "under-toast", left: 0, top: 0, right: 300, bottom: 300 },
-        { frameId: "beside-toast", left: 300, top: 0, right: 600, bottom: 300 },
       ]),
     ],
-    ["under-toast"],
+    [],
   );
 });
 
