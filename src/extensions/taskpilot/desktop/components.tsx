@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Button, Label } from "@agw/extension-sdk/ui";
+import { Button, Label, SelectContent } from "@agw/extension-sdk/ui";
 import {
   CircleAlert,
   FolderKanban,
@@ -70,6 +70,19 @@ export function EmptyState({
       {children ? <div className="text-sm text-muted-foreground">{children}</div> : null}
       {action ? <div className="pt-1">{action}</div> : null}
     </div>
+  );
+}
+
+export function SelectMenu({ children }: { children: React.ReactNode }) {
+  return (
+    <SelectContent
+      position="popper"
+      align="start"
+      sideOffset={2}
+      className="w-(--radix-select-trigger-width)"
+    >
+      {children}
+    </SelectContent>
   );
 }
 

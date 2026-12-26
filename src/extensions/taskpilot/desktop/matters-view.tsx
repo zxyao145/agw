@@ -1,15 +1,8 @@
 import * as React from "react";
-import {
-  Button,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@agw/extension-sdk/ui";
+import { Button, Select, SelectItem, SelectTrigger, SelectValue } from "@agw/extension-sdk/ui";
 import { Plus } from "lucide-react";
 
-import { cx, EmptyState, HowItWorks, StatusDot } from "./components";
+import { cx, EmptyState, HowItWorks, SelectMenu, StatusDot } from "./components";
 import { MatterDetail } from "./matter-detail";
 import { groupMatters, matterStatus } from "./matter-status";
 import type { TaskPilotViewContext } from "./taskpilot-app";
@@ -70,7 +63,7 @@ export function MattersView({
             <SelectTrigger size="sm" aria-label="Filter by rule" className="h-7 w-full text-xs">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectMenu>
               <SelectItem value={ALL_RULES}>All rules</SelectItem>
               {view.rules.map((rule) => (
                 <SelectItem key={rule.id} value={rule.id}>
@@ -78,7 +71,7 @@ export function MattersView({
                   {rule.deletedAt ? " (deleted)" : ""}
                 </SelectItem>
               ))}
-            </SelectContent>
+            </SelectMenu>
           </Select>
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-2 py-2">

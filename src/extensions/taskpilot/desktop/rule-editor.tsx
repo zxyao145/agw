@@ -6,7 +6,6 @@ import {
   RadioGroupItem,
   SearchableSelect,
   Select,
-  SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -15,7 +14,7 @@ import {
 } from "@agw/extension-sdk/ui";
 import { ChevronRight, CircleAlert, Pause, Play, Save, Trash2 } from "lucide-react";
 
-import { cx, Field, FormSection } from "./components";
+import { cx, Field, FormSection, SelectMenu } from "./components";
 import {
   NOTIFY_POLICY_OPTIONS,
   PERMISSION_MODE_OPTIONS,
@@ -47,13 +46,11 @@ function SelectField({
   id,
   value,
   options,
-  position,
   onChange,
 }: {
   id: string;
   value: string;
   options: readonly Option[];
-  position?: "item-aligned" | "popper";
   onChange: (value: string) => void;
 }) {
   return (
@@ -61,18 +58,13 @@ function SelectField({
       <SelectTrigger id={id} size="sm" className="w-full text-sm">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent
-        position={position}
-        align="start"
-        sideOffset={2}
-        className={position === "popper" ? "w-(--radix-select-trigger-width)" : undefined}
-      >
+      <SelectMenu>
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value}>
             {option.label}
           </SelectItem>
         ))}
-      </SelectContent>
+      </SelectMenu>
     </Select>
   );
 }
@@ -429,7 +421,6 @@ export function RuleEditor({
               <Field id="rule-targetKind" label="Type">
                 <SelectField
                   id="rule-targetKind"
-                  position="popper"
                   value={String(form.targetKind)}
                   options={[
                     { value: String(TARGET_KIND.agent), label: "Agent" },
@@ -480,7 +471,6 @@ export function RuleEditor({
                 <Field id="rule-permissionMode" label="Tool permissions">
                   <SelectField
                     id="rule-permissionMode"
-                    position="popper"
                     value={String(form.permissionMode)}
                     options={numberOptions(PERMISSION_MODE_OPTIONS)}
                     onChange={(value) => change({ permissionMode: Number(value) })}
