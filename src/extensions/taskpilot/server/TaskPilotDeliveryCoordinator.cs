@@ -70,6 +70,11 @@ internal sealed partial class TaskPilotDeliveryCoordinator
                 row => row.RootId == rule.Id && row.MatterKey == key,
                 ct
             );
+            if (matter?.State == TaskPilotMatterState.Deleting)
+                return ExtensionEventHandlerResult.Retry(
+                    TimeSpan.FromSeconds(1),
+                    "The previous matter is being deleted."
+                );
             if (matter is null)
             {
                 matter = new TaskPilotMatter
@@ -128,6 +133,8 @@ internal sealed partial class TaskPilotDeliveryCoordinator
         )
             return ExtensionEventHandlerResult.Succeeded;
         var matter = await db.Matters.SingleAsync(row => row.Id == delivery.RootId, ct);
+        if (matter.State == TaskPilotMatterState.Deleting)
+            return ExtensionEventHandlerResult.Succeeded;
         var rule = await db.Rules.SingleAsync(row => row.Id == matter.RootId, ct);
         if (rule.DeletedAt is not null || !rule.Enabled)
             return ExtensionEventHandlerResult.Succeeded;

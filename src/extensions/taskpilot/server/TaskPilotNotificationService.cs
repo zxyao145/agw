@@ -90,7 +90,8 @@ internal static class TaskPilotNotificationService
     public static Guid? StageUpdateAsync(
         TaskPilotDbContext dbContext,
         JsonSerializerOptions jsonOptions,
-        TaskPilotCard card
+        TaskPilotCard card,
+        string? idempotencyKey = null
     )
     {
         ArgumentNullException.ThrowIfNull(dbContext);
@@ -119,7 +120,7 @@ internal static class TaskPilotNotificationService
         Guid outboxId = ExtensionOutbox.Enqueue(
             dbContext,
             ExtensionOutboxKind.UpdateNotification,
-            UpdateIdempotencyKey(card.Id, expectedVersion + 1),
+            idempotencyKey ?? UpdateIdempotencyKey(card.Id, expectedVersion + 1),
             update,
             jsonOptions
         );

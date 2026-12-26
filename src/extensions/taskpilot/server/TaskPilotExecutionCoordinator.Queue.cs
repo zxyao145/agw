@@ -44,6 +44,10 @@ internal sealed partial class TaskPilotExecutionCoordinator
             row => row.RootId == rule.Id && row.MatterKey == matterKey,
             cancellationToken
         );
+        if (matter?.State == TaskPilotMatterState.Deleting)
+        {
+            return ExtensionEventHandlerResult.Retry(TimeSpan.FromSeconds(1), "The previous matter is being deleted.");
+        }
         if (matter is null)
         {
             matter = new TaskPilotMatter

@@ -28,6 +28,7 @@ import {
   Pause,
   Play,
   Square,
+  Trash2,
   Wrench,
   Zap,
 } from "lucide-react";
@@ -131,6 +132,14 @@ export function MatterDetail({
   const canRun = matter.state === MATTER_STATE.active || matter.state === MATTER_STATE.waitingHuman;
   const request = { id: matter.id, version: matter.version };
 
+  async function deleteMatter() {
+    const confirmed = await view.confirm(
+      `Delete “${matter.title || matter.matterKey}” and its TaskPilot history? This cancels its rounds and scheduled checks. The rule can create a new matter from future events. This cannot be undone.`,
+      "Delete matter",
+    );
+    if (confirmed) await view.run("Matter deleted", () => api.deleteMatter(request));
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="grid shrink-0 gap-2.5 border-b border-border px-4 py-3">
@@ -215,6 +224,16 @@ export function MatterDetail({
                 Cancel round
               </Button>
             ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 text-xs text-destructive hover:text-destructive"
+              disabled={view.busy}
+              onClick={() => void deleteMatter()}
+            >
+              <Trash2 />
+              Delete
+            </Button>
           </div>
         </div>
         <p className="flex items-start gap-2 rounded-md bg-muted/50 px-3 py-2 text-sm">

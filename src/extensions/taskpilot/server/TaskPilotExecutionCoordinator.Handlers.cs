@@ -183,6 +183,10 @@ internal sealed partial class TaskPilotExecutionCoordinator
         matter.Version++;
         await TaskPilotRoundTransitions.ReleaseOccupancyAsync(dbContext, round.Id, cancellationToken);
         TaskPilotTelemetry.RecordRoundTransition(round.State);
+        if (matter.State == TaskPilotMatterState.Deleting)
+        {
+            await TryFinishDeletionAsync(dbContext, matter, cancellationToken);
+        }
         await StartRunnableAsync(dbContext, context, cancellationToken);
     }
 
@@ -419,6 +423,10 @@ internal sealed partial class TaskPilotExecutionCoordinator
         TaskPilotMatter matter =
             await dbContext.Matters.SingleOrDefaultAsync(row => row.Id == card.RootId, cancellationToken)
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+        if (matter.State == TaskPilotMatterState.Deleting)
+        {
+            return ExtensionEventHandlerResult.Succeeded;
+        }
         TaskPilotRound askingRound =
             await dbContext.Rounds.SingleOrDefaultAsync(
                 row => row.Id == card.RoundId && row.RootId == matter.Id,
@@ -541,7 +549,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
             row => row.Id == data.MatterId,
             cancellationToken
         );
-        if (matter is null || matter.State == TaskPilotMatterState.Stopped)
+        if (matter is null || matter.State is TaskPilotMatterState.Stopped or TaskPilotMatterState.Deleting)
         {
             return ExtensionEventHandlerResult.Succeeded;
         }

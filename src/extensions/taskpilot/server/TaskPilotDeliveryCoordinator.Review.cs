@@ -149,6 +149,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
                     or TaskPilotAttemptState.Cancelled
         )
             return true;
+        var matter = await db.Matters.SingleAsync(row => row.Id == delivery.RootId, ct);
         if (
             round.State == TaskPilotRoundState.Cancelling
             || delivery.Stage is DeliveryStage.Done or DeliveryStage.ReviewOnlyDone
@@ -159,14 +160,14 @@ internal sealed partial class TaskPilotDeliveryCoordinator
             round.State = cancelled ? TaskPilotRoundState.Cancelled : TaskPilotRoundState.Completed;
             attempt.EndedAt = round.EndedAt = _time.GetUtcNow();
             round.Version++;
-            if (cancelled)
+            await TaskPilotRoundTransitions.ReleaseOccupancyAsync(db, round.Id, ct);
+            if (matter.State == TaskPilotMatterState.Deleting)
+            {
+                await TaskPilotExecutionCoordinator.TryFinishDeletionAsync(db, matter, ct);
+                await _executions.StartRunnableAsync(db, context, ct);
+            }
+            else if (cancelled)
                 Transition(db, delivery, DeliveryStage.Failed, "ReviewCancelled");
-            db.MatterActivities.RemoveRange(
-                await db.MatterActivities.Where(row => row.RoundId == round.Id).ToArrayAsync(ct)
-            );
-            db.ConcurrencySlots.RemoveRange(
-                await db.ConcurrencySlots.Where(row => row.RoundId == round.Id).ToArrayAsync(ct)
-            );
             return true;
         }
         round.InputTokens += data.GetProperty("inputTokens").GetInt64();
@@ -174,7 +175,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
         attempt.InputTokens = data.GetProperty("inputTokens").GetInt64();
         attempt.OutputTokens = data.GetProperty("outputTokens").GetInt64();
         attempt.EndedAt = round.EndedAt = _time.GetUtcNow();
-        var matter = await db.Matters.SingleAsync(row => row.Id == delivery.RootId, ct);
         var rule = await db.Rules.SingleAsync(row => row.Id == matter.RootId, ct);
         TaskPilotReviewResult? parsedResult = null;
         try
@@ -398,9 +398,11 @@ internal sealed partial class TaskPilotDeliveryCoordinator
             || card.State != TaskPilotCardState.Open
         )
             return true;
+        var matter = await db.Matters.SingleAsync(row => row.Id == delivery.RootId, ct);
+        if (matter.State == TaskPilotMatterState.Deleting)
+            return true;
         card.State = TaskPilotCardState.Answered;
         card.AnswerJson = data.GetRawText();
-        var matter = await db.Matters.SingleAsync(row => row.Id == delivery.RootId, ct);
         var rule = await db.Rules.SingleAsync(row => row.Id == matter.RootId, ct);
         if (data.GetProperty("option").ValueKind != JsonValueKind.Number || data.GetProperty("option").GetInt32() != 0)
         {

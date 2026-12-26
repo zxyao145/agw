@@ -40,6 +40,8 @@ export function createTaskPilotApi(extension: ExtensionApi) {
     listMatters: (ruleId?: string) =>
       get<TaskPilotMatterSummary[]>("matters/list", ruleId ? { ruleId } : undefined),
     getMatter: (id: string) => get<TaskPilotMatterDetails>("matters/get", { id }),
+    deleteMatter: (request: TaskPilotVersionRequest) =>
+      post<TaskPilotVersionRequest, string>("matters/delete", request),
     pauseMatter: (request: TaskPilotVersionRequest) =>
       post<TaskPilotVersionRequest, TaskPilotMatterSummary>("matters/pause", request),
     resumeMatter: (request: TaskPilotVersionRequest) =>

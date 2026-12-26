@@ -15,6 +15,7 @@ public enum TaskPilotMatterState
     WaitingHuman,
     Paused,
     Stopped,
+    Deleting,
 }
 
 public enum TaskPilotRoundState

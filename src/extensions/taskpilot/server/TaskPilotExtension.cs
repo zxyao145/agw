@@ -171,6 +171,13 @@ internal sealed record TaskPilotEndpoint
         },
         new()
         {
+            Id = "matters-delete",
+            Method = "POST",
+            Path = "matters/delete",
+            Summary = "Delete a matter and its history",
+        },
+        new()
+        {
             Id = "matters-pause",
             Method = "POST",
             Path = "matters/pause",
