@@ -6,6 +6,7 @@ namespace Agw.Agents.Execution.Summaries;
 
 internal sealed class RepositoryCommitMessageGenerator : IRepositoryCommitMessageGenerator
 {
+    private const int CommitMessageMaxOutputTokens = 768;
     private static readonly string DefaultInstructions = LoadDefaultInstructions();
 
     private readonly IModelResponseGenerator _generator;
@@ -29,8 +30,12 @@ internal sealed class RepositoryCommitMessageGenerator : IRepositoryCommitMessag
         var response = await _generator.GenerateAsync(
             modelProviderId,
             [new ChatMessage(ChatRole.System, systemPrompt), new ChatMessage(ChatRole.User, stagedDiff)],
-            maxOutputTokens: 768,
-            cancellationToken: cancellationToken
+            new ChatOptions
+            {
+                MaxOutputTokens = CommitMessageMaxOutputTokens,
+                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None },
+            },
+            cancellationToken
         );
         var text = string.Concat(response.Messages.Select(message => message.Text)).Trim();
         return text.Length == 0

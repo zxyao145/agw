@@ -15,7 +15,7 @@ internal sealed class ModelResponseGenerator : IModelResponseGenerator
     public async Task<ChatResponse> GenerateAsync(
         Guid modelProviderId,
         IReadOnlyList<ChatMessage> messages,
-        int? maxOutputTokens = null,
+        ChatOptions? options = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -26,11 +26,7 @@ internal sealed class ModelResponseGenerator : IModelResponseGenerator
             await _chatClientFactory.CreateAsync(modelProviderId, cancellationToken)
             ?? throw new AgwException(ErrorCodes.ResourceNotFound, "The selected model provider is unavailable.");
 
-        var response = await client.GetResponseAsync(
-            messages,
-            new ChatOptions { MaxOutputTokens = maxOutputTokens },
-            cancellationToken
-        );
+        var response = await client.GetResponseAsync(messages, options, cancellationToken);
         response.ModelId ??= client.GetService<ChatClientMetadata>()?.DefaultModelId;
         return response;
     }

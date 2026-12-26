@@ -7,7 +7,7 @@ public interface IModelResponseGenerator
     Task<ChatResponse> GenerateAsync(
         Guid modelProviderId,
         IReadOnlyList<ChatMessage> messages,
-        int? maxOutputTokens = null,
+        ChatOptions? options = null,
         CancellationToken cancellationToken = default
     );
 }

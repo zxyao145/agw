@@ -6,6 +6,7 @@ using Agw.Shared.Exceptions;
 using Agw.Shared.Results;
 using Bens.Results;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.AI;
 
 namespace Agw.Providers.Controllers;
 
@@ -77,7 +78,8 @@ public class ModelProvidersController : ControllerBase
     {
         var messages = request.ToChatMessages();
         var id = await _service.ResolveModelProviderIdAsync(request.ProviderId, request.Model, cancellationToken);
-        var response = await generator.GenerateAsync(id, messages, request.MaxOutputTokens, cancellationToken);
+        var options = new ChatOptions { MaxOutputTokens = request.MaxOutputTokens };
+        var response = await generator.GenerateAsync(id, messages, options, cancellationToken);
         return ApiResult.Ok(ModelResponse.FromChatResponse(response));
     }
 

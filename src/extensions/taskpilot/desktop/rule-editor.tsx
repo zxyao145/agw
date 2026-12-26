@@ -16,9 +16,9 @@ import { ChevronRight, CircleAlert, Pause, Play, Save, Trash2 } from "lucide-rea
 
 import { cx, Field, FormSection, SelectMenu } from "./components";
 import {
-  NOTIFY_POLICY_OPTIONS,
   PERMISSION_MODE_OPTIONS,
   plural,
+  ROUND_SUMMARY_OPTIONS,
   RULE_KIND,
   ruleState,
   SESSION_POLICY_OPTIONS,
@@ -551,11 +551,29 @@ export function RuleEditor({
             title={isAgentRule ? "6. Notifications" : "7. Notifications"}
             description="TaskPilot uses the Approval Channels configured in Settings."
           >
-            <Field id="rule-notifyPolicy" label="Notify me">
+            <Field
+              id="rule-notifyPolicy"
+              label={isAgentRule ? "Round summaries" : "Delivery alerts"}
+              hint={
+                isAgentRule
+                  ? "You still receive questions, notices, and failure alerts when summaries are off."
+                  : "You still receive approval requests when alerts are off."
+              }
+            >
               <SelectField
                 id="rule-notifyPolicy"
                 value={String(form.notifyPolicy)}
-                options={numberOptions(NOTIFY_POLICY_OPTIONS)}
+                options={
+                  isAgentRule
+                    ? numberOptions(ROUND_SUMMARY_OPTIONS)
+                    : [
+                        { value: "0", label: "Off" },
+                        {
+                          value: String(form.notifyPolicy || 1),
+                          label: "Review findings and delivery errors",
+                        },
+                      ]
+                }
                 onChange={(value) => change({ notifyPolicy: Number(value) })}
               />
             </Field>
