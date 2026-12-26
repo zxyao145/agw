@@ -5,6 +5,7 @@ import { Activity, ArrowLeft, CircleAlert, Clock3, Plus, RotateCcw, Trash2 } fro
 import { toast } from "sonner";
 
 import {
+  ApiError,
   apiGet,
   apiPost,
   getApiErrorMessage,
@@ -52,6 +53,7 @@ import { SubscriptionDialog } from "../subscriptions/subscription-dialog";
 import {
   createSubscriptionForm,
   subscriptionFormToRequest,
+  subscriptionToggleRequest,
   subscriptionToForm,
   type SubscriptionFormState,
 } from "../subscriptions/subscription-form";
@@ -62,6 +64,8 @@ const listRowClass =
   "agw-event-row flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm";
 const panelHeaderClass =
   "agw-event-panel-header flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2";
+
+const SUBSCRIPTION_CONFLICT_CODE = 4090033;
 
 function eventStateLabel(value: number): string {
   return ["Pending", "Dispatched", "No match", "Hop limit exceeded"][value] ?? `State ${value}`;
@@ -101,6 +105,13 @@ function ManagedBadge({
       {label}
     </Badge>
   ) : null;
+}
+
+function getApiResultCode(error: unknown): number | undefined {
+  if (!(error instanceof ApiError) || typeof error.body !== "object" || error.body === null)
+    return undefined;
+  const code = (error.body as Record<string, unknown>).code;
+  return typeof code === "number" ? code : undefined;
 }
 
 export function EventsPage() {
@@ -280,6 +291,21 @@ export function EventsPage() {
       await invalidateEvents();
     },
     onError: (error) => toast.error(`Unable to delete subscription: ${getApiErrorMessage(error)}`),
+  });
+  const subscriptionToggleMutation = useMutation({
+    mutationFn: (subscription: EventSubscriptionResponse) =>
+      apiPost("/api/events/subscriptions/update", {
+        body: subscriptionToggleRequest(subscription),
+      }),
+    onSuccess: async (_result, subscription) => {
+      toast.success(subscription.enabled ? "Subscription disabled" : "Subscription enabled");
+      await invalidateEvents();
+    },
+    onError: async (error) => {
+      toast.error(`Unable to update subscription: ${getApiErrorMessage(error)}`);
+      if (getApiResultCode(error) === SUBSCRIPTION_CONFLICT_CODE)
+        await queryClient.invalidateQueries({ queryKey: ["events", "subscriptions"] });
+    },
   });
   const republishMutation = useMutation({
     mutationFn: (record: UnpublishedEventRecord) =>
@@ -689,6 +715,14 @@ export function EventsPage() {
                 </div>
                 {isUserManaged(subscription.managedBy) ? (
                   <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => subscriptionToggleMutation.mutate(subscription)}
+                      disabled={subscriptionToggleMutation.isPending}
+                    >
+                      {subscription.enabled ? "Disable" : "Enable"}
+                    </Button>
                     <Button
                       size="sm"
                       variant="outline"

@@ -95,6 +95,28 @@ export function getSubscriptionFormError(form: SubscriptionFormState): string | 
   return form.agentId && form.projectId ? null : "Select an Agent or Agentflow and a project.";
 }
 
+export function subscriptionToggleRequest(
+  subscription: EventSubscriptionResponse,
+): EventSubscriptionRequest {
+  return {
+    id: subscription.id,
+    version: subscription.version,
+    name: subscription.name,
+    enabled: !subscription.enabled,
+    sourceIds: [...subscription.sourceIds],
+    eventTypes: [...subscription.eventTypes],
+    filter: subscription.filter ?? null,
+    targetKind: subscription.targetKind,
+    agentId: subscription.agentId ?? null,
+    projectId: subscription.projectId ?? null,
+    permissionMode: subscription.permissionMode ?? null,
+    instructions: subscription.instructions ?? null,
+    handlerExtensionId: subscription.handlerExtensionId ?? null,
+    handlerId: subscription.handlerId ?? null,
+    handlerConfig: subscription.handlerConfig ?? null,
+  };
+}
+
 export function subscriptionFormToRequest(
   form: SubscriptionFormState,
   editingSubscription: EventSubscriptionResponse | null,
