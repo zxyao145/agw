@@ -1125,6 +1125,34 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     }
 
     [Fact]
+    public async Task FetchAsync_SelectedBranchDeleted_RejectsStaleTrackingRef()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "topic/obsolete");
+        await fixture.CloneAsync("alpha");
+        await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "-D", "topic/obsolete");
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.BranchOperations.FetchAsync(fixture.Root, "alpha", null, Token, "origin/topic/obsolete")
+        );
+
+        Assert.Equal(ErrorCodes.GitRemoteOperationFailed.Code, error.Code);
+    }
+
+    [Theory]
+    [InlineData("unknown/trunk")]
+    [InlineData("origin/trunk:refs/heads/main")]
+    public async Task FetchAsync_InvalidRemoteBranch_RejectsBeforeFetch(string remoteBranch)
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.BranchOperations.FetchAsync(fixture.Root, "alpha", null, Token, remoteBranch)
+        );
+        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
+    }
+
+    [Fact]
     public async Task FetchAsync_RemoteBranchDeleted_PrunesRemoteTrackingRef()
     {
         using var fixture = await CreateFixtureAsync();

@@ -9,6 +9,7 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 import { broadcastRefsChanged } from "./refs-events";
 import {
+  branchRefGroups,
   fetchRepositoryRefs,
   findRemoteBranch,
   remoteBranchName,
@@ -318,7 +319,11 @@ export function RebaseDialog({
       }
       onSubmit={() =>
         void operation.run(
-          () => api.repositories.rebase({ projectId, repository, target, upstream }),
+          async () => {
+            if (upstream.includes("/") && !branchByName(branches, upstream))
+              await fetchRepositoryRefs(api, projectId, repository, upstream);
+            return api.repositories.rebase({ projectId, repository, target, upstream });
+          },
           (update) => updateMessage(`Rebased ${target} onto ${upstream}`, update),
         )
       }
@@ -337,7 +342,7 @@ export function RebaseDialog({
         <RefPicker
           aria-label="Onto"
           allowCommit
-          source={{ api, projectId, repository, branches, groups: branchOptions }}
+          source={{ api, projectId, repository, branches, groups: branchRefGroups }}
           value={upstream}
           onValueChange={setUpstream}
         />
@@ -565,7 +570,12 @@ export function UpdateRemoteDialog({
   const selectedRemote = remote || candidate?.name || "";
 
   async function updateFromRemote() {
-    const fetched = await fetchRepositoryRefs(api, projectId, repository);
+    const fetched = await fetchRepositoryRefs(
+      api,
+      projectId,
+      repository,
+      mode === "rebase" ? selectedRemote : undefined,
+    );
     setBranches(fetched);
     const source =
       selectedRemote ||

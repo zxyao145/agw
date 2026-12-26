@@ -22,7 +22,9 @@ public sealed class RepositoryBranchOperationsController : ControllerBase
     [ProducesResponseType(typeof(ApiResult<RepositoryBranchList>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status502BadGateway)]
     public async Task<IActionResult> FetchAsync([FromBody] FetchRepositoryRequest request, CancellationToken ct) =>
-        ApiResult.Ok(await _service.FetchAsync(request.ProjectId, request.Repository, request.ProxyUrl, ct));
+        ApiResult.Ok(
+            await _service.FetchAsync(request.ProjectId, request.Repository, request.ProxyUrl, request.RemoteBranch, ct)
+        );
 
     [HttpPost("push")]
     [ProducesResponseType(typeof(ApiResult<RepositoryBranchList>), StatusCodes.Status200OK)]

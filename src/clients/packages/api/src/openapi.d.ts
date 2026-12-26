@@ -12289,6 +12289,7 @@ export interface components {
       projectId: string;
       repository: string;
       proxyUrl?: null | string;
+      remoteBranch?: null | string;
     };
     FileContentSearchResponse: {
       matches: components["schemas"]["FileContentSearchResult"][];

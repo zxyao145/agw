@@ -244,7 +244,7 @@ export interface RepositoryWorkspaceApi {
     input: RepositoryInput & { name: string; remote: boolean },
   ): Promise<RepositoryWorkspaceState>;
   fetch(
-    input: RepositoryInput & { proxyUrl?: string },
+    input: RepositoryInput & { proxyUrl?: string; remoteBranch?: string },
     options?: { signal?: AbortSignal },
   ): Promise<RepositoryBranchList>;
   /** 推送本地分支到 origin 的同名分支。Push a local branch to the same name on origin. */

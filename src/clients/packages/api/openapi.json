@@ -21947,6 +21947,12 @@
               "null",
               "string"
             ]
+          },
+          "remoteBranch": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

@@ -46,7 +46,13 @@ public interface IRepositoryBranchOperations
         IReadOnlyList<string>? expectedWorktreePaths = null
     );
 
-    Task<RepositoryBranchList> FetchAsync(string root, string repository, string? proxyUrl, CancellationToken ct);
+    Task<RepositoryBranchList> FetchAsync(
+        string root,
+        string repository,
+        string? proxyUrl,
+        CancellationToken ct,
+        string? remoteBranch = null
+    );
 
     Task<RepositoryBranchList> PushAsync(
         string root,

@@ -17,8 +17,16 @@ public sealed class RepositoryBranchOperationsAppService
         Guid projectId,
         string repository,
         string? proxyUrl,
+        string? remoteBranch,
         CancellationToken ct
-    ) => await _operations.FetchAsync(await _resolver.ResolveAsync(projectId, ct), repository, proxyUrl, ct);
+    ) =>
+        await _operations.FetchAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            proxyUrl,
+            ct,
+            remoteBranch
+        );
 
     public async Task<RepositoryBranchList> PushAsync(
         Guid projectId,
