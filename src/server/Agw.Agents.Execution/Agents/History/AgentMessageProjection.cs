@@ -43,6 +43,8 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     private static readonly JsonSerializerOptions JsonOptions = WebJsonOptions.Default;
     private readonly Lock _gate = new();
     private readonly ConversationMessageWriteScope _scope;
+    private readonly string _producerId;
+    private readonly string? _turnId;
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<MessageIdentity, MessageEntry> _messages = [];
     private readonly Dictionary<MessageIdentity, MessageEntry> _aliases = [];
@@ -51,6 +53,8 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     internal AgentMessageProjection(ConversationMessageWriteScope scope, TimeProvider timeProvider)
     {
         _scope = scope;
+        _producerId = scope.ProducerId.ToString("D");
+        _turnId = scope.TurnId?.ToString("D");
         _timeProvider = timeProvider;
     }
 
@@ -113,27 +117,18 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             {
                 var content = CloneContent(value);
                 var blockId = content.AdditionalProperties?.GetValueOrDefault("blockId")?.ToString();
-                var text = GetText(content);
+                var text = MessageContentBlock.GetText(content);
                 if (text != null && blockId != null && entry.TextBlocks.TryGetValue(blockId, out var block))
                 {
                     if (block.Content.GetType() != content.GetType())
                         throw new AgwException(ErrorCodes.ConversationSessionConflict);
-                    block.Text!.Append(text);
-                    block.Content.AdditionalProperties ??= [];
-                    foreach (var (key, item) in content.AdditionalProperties ?? [])
-                        block.Content.AdditionalProperties[key] = item;
-                    if (content.Annotations?.Count > 0)
-                        block.Content.Annotations = [.. block.Content.Annotations ?? [], .. content.Annotations];
+                    block.Append(content, text);
                 }
                 else
                 {
                     // 输出与块各持有一份副本：输出交给调用方后可能被修改，块的属性随后续增量更新。
                     // The output and the block each hold a copy: the output may be changed after it reaches the caller, and the block's properties follow later deltas.
-                    block = new BlockEntry
-                    {
-                        Content = CloneContent(content),
-                        Text = text == null ? null : new StringBuilder(text),
-                    };
+                    block = new MessageContentBlock { Content = CloneContent(content) };
                     entry.Blocks.Add(block);
                     if (text != null && blockId != null)
                         entry.TextBlocks.Add(blockId, block);
@@ -183,13 +178,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             entry.Blocks.Clear();
             entry.TextBlocks.Clear();
             foreach (var value in message.Contents)
-            {
-                var content = CloneContent(value);
-                var text = GetText(content);
-                entry.Blocks.Add(
-                    new BlockEntry { Content = content, Text = text == null ? null : new StringBuilder(text) }
-                );
-            }
+                entry.Blocks.Add(new MessageContentBlock { Content = CloneContent(value) });
             entry.Completed = true;
             entry.Dirty = true;
             entry.Cached = null;
@@ -250,6 +239,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
         new()
         {
             Id = id,
+            MessageId = id.ToString("D"),
             SourceId = sourceId,
             Purpose = purpose,
             Header = CopyHeader(message),
@@ -260,18 +250,11 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     private static void MergeHeader(MessageEntry entry, ChatMessage message, string purpose)
     {
         entry.Header.AdditionalProperties ??= [];
-        foreach (var (key, value) in message.AdditionalProperties ?? [])
-            entry.Header.AdditionalProperties[key] = value;
+        if (message.AdditionalProperties != null)
+            foreach (var (key, value) in message.AdditionalProperties)
+                entry.Header.AdditionalProperties[key] = value;
         entry.Header.AdditionalProperties["messagePurpose"] = purpose;
     }
-
-    private static string? GetText(AIContent content) =>
-        content switch
-        {
-            TextContent textContent => textContent.Text,
-            TextReasoningContent { ProtectedData: null } reasoning => reasoning.Text,
-            _ => null,
-        };
 
     private ConversationMessageSnapshot Snapshot(MessageEntry entry)
     {
@@ -280,13 +263,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             .Blocks.Select(block =>
             {
                 var content = CloneContent(block.Content);
-                if (block.Text != null)
-                {
-                    if (content is TextContent text)
-                        text.Text = block.Text.ToString();
-                    else if (content is TextReasoningContent reasoning)
-                        reasoning.Text = block.Text.ToString();
-                }
+                block.WriteTextTo(content);
                 return content;
             })
             .ToList();
@@ -312,15 +289,15 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
 
     private void Stamp(ChatMessage message, MessageEntry entry)
     {
-        message.MessageId = entry.Id.ToString("D");
+        message.MessageId = entry.MessageId;
         message.CreatedAt = entry.CreatedAt;
         message.AdditionalProperties ??= [];
         message.AdditionalProperties[MessageTimestampMetadata.CreatedAtKey] = entry.CreatedAt;
         message.AdditionalProperties["sourceMessageId"] = entry.SourceId;
         message.AdditionalProperties["conversationGeneration"] = _scope.Generation;
-        if (_scope.TurnId != null)
-            message.AdditionalProperties["turnId"] = _scope.TurnId.Value.ToString("D");
-        message.AdditionalProperties["producerScopeId"] = _scope.ProducerId.ToString("D");
+        if (_turnId != null)
+            message.AdditionalProperties["turnId"] = _turnId;
+        message.AdditionalProperties["producerScopeId"] = _producerId;
         if (entry.StepIndex != null)
             message.AdditionalProperties["stepIndex"] = entry.StepIndex.Value;
         if (entry.Purpose != AgwMessageClassifier.ResultType)
@@ -342,13 +319,11 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
                 && string.Equals(EntryText(value), message.Text, StringComparison.Ordinal)
             );
         if (source != null)
-            message.AdditionalProperties[AgwMessageClassifier.ResultSourceMessageIdKey] = source.Id.ToString("D");
+            message.AdditionalProperties[AgwMessageClassifier.ResultSourceMessageIdKey] = source.MessageId;
     }
 
     private static string EntryText(MessageEntry entry) =>
-        string.Concat(
-            entry.Blocks.Where(block => block.Content is TextContent).Select(block => block.Text?.ToString())
-        );
+        string.Concat(entry.Blocks.Where(block => block.Content is TextContent).Select(block => block.Text));
 
     internal static string GetPurpose(ChatMessage message) =>
         message.AdditionalProperties?.GetValueOrDefault("messagePurpose")?.ToString() == AgwMessageClassifier.ResultType
@@ -425,22 +400,61 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     private sealed class MessageEntry
     {
         public required Guid Id { get; init; }
+        public required string MessageId { get; init; }
         public required string SourceId { get; init; }
         public required string Purpose { get; init; }
         public required ChatMessage Header { get; init; }
         public required DateTimeOffset CreatedAt { get; init; }
         public int? StepIndex { get; init; }
-        public List<BlockEntry> Blocks { get; } = [];
-        public Dictionary<string, BlockEntry> TextBlocks { get; } = new(StringComparer.Ordinal);
+        public List<MessageContentBlock> Blocks { get; } = [];
+        public Dictionary<string, MessageContentBlock> TextBlocks { get; } = new(StringComparer.Ordinal);
         public bool Completed { get; set; }
         public bool Streamed { get; set; }
         public bool Dirty { get; set; }
         public ConversationMessageSnapshot? Cached { get; set; }
     }
+}
 
-    private sealed class BlockEntry
+internal sealed class MessageContentBlock
+{
+    private StringBuilder? _text;
+
+    public required AIContent Content { get; init; }
+    public string? Text => _text?.ToString() ?? GetText(Content);
+
+    public static string? GetText(AIContent content) =>
+        content switch
+        {
+            TextContent textContent => textContent.Text,
+            TextReasoningContent { ProtectedData: null } reasoning => reasoning.Text,
+            _ => null,
+        };
+
+    public void Append(AIContent delta, string text)
     {
-        public required AIContent Content { get; init; }
-        public StringBuilder? Text { get; init; }
+        _text ??= new StringBuilder(GetText(Content));
+        _text.Append(text);
+        if (delta.AdditionalProperties != null)
+        {
+            Content.AdditionalProperties ??= [];
+            foreach (var (key, value) in delta.AdditionalProperties)
+                Content.AdditionalProperties[key] = value;
+        }
+        if (delta.Annotations is { Count: > 0 } annotations)
+        {
+            Content.Annotations ??= [];
+            foreach (var annotation in annotations)
+                Content.Annotations.Add(annotation);
+        }
+    }
+
+    public void WriteTextTo(AIContent target)
+    {
+        if (_text == null)
+            return;
+        if (target is TextContent text)
+            text.Text = _text.ToString();
+        else if (target is TextReasoningContent reasoning)
+            reasoning.Text = _text.ToString();
     }
 }

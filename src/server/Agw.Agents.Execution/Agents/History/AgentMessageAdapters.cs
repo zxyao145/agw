@@ -85,8 +85,13 @@ internal class ModelMessageAdapter : IAgentMessageAdapter<AgentResponseUpdate>
                 .ToList();
             if (contents.Count == 0)
                 continue;
-            var message = AgentMessageProjection.Clone(source);
+            var message = source.Clone();
             message.RawRepresentation = null;
+            if (source.AdditionalProperties != null)
+            {
+                message.Contents = [];
+                message = AgentMessageProjection.Clone(message);
+            }
             message.Contents = contents;
             var sourceId = GetSourceId(message);
             var key = $"{sourceId}:{AgentMessageProjection.GetPurpose(message)}";
@@ -272,10 +277,9 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
     public override IReadOnlyList<ChatMessage> MapComplete(IEnumerable<ChatMessage> messages)
     {
         List<ChatMessage> completeMessages = [];
-        var sourceIndex = 0;
         foreach (var source in messages)
         {
-            Dictionary<string, ChatMessage> groupsByKey = new(StringComparer.Ordinal);
+            Dictionary<ItemIdentity, ChatMessage> groupsByKey = [];
             List<ChatMessage> groups = [];
             foreach (
                 var content in source
@@ -284,7 +288,7 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
             )
             {
                 var identity = GetIdentity(source, content);
-                var key = GetGroupKey(identity, sourceIndex);
+                var key = GetGroupKey(identity);
                 if (!groupsByKey.TryGetValue(key, out var group))
                 {
                     group = CreateGroup(source, identity);
@@ -303,8 +307,8 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
                 group.Contents.Add(copy);
             }
 
-            HashSet<string> completedItems = new(StringComparer.Ordinal);
-            Dictionary<string, ChatMessage> resultsByGroupKey = new(StringComparer.Ordinal);
+            HashSet<ItemIdentity> completedItems = [];
+            Dictionary<ItemIdentity, ChatMessage> resultsByGroupKey = [];
             foreach (var (notification, item) in GetFinalAnswers(source.RawRepresentation))
             {
                 if (string.IsNullOrWhiteSpace(item.Text))
@@ -315,7 +319,7 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
                     notification.TurnId ?? GetPropertyString(source.AdditionalProperties, "turnId"),
                     item.Id
                 );
-                var key = GetGroupKey(identity, sourceIndex);
+                var key = GetGroupKey(identity);
                 if (!completedItems.Add(key))
                     continue;
                 if (!groupsByKey.TryGetValue(key, out var group))
@@ -333,12 +337,11 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
 
             foreach (var group in groups)
             {
-                var key = GetGroupKey(GetIdentity(group, group.Contents.FirstOrDefault()), sourceIndex);
+                var key = GetGroupKey(GetIdentity(group, group.Contents.FirstOrDefault()));
                 completeMessages.Add(CoalesceCompleteContents(group));
                 if (resultsByGroupKey.TryGetValue(key, out var result))
                     completeMessages.Add(result);
             }
-            sourceIndex++;
         }
 
         return base.MapComplete(completeMessages);
@@ -387,17 +390,14 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
         };
     }
 
-    private ChatMessage CoalesceCompleteContents(ChatMessage message)
+    private static ChatMessage CoalesceCompleteContents(ChatMessage message)
     {
-        Dictionary<(string BlockId, Type ContentType), AIContent> textBlocks = [];
+        Dictionary<(string BlockId, Type ContentType), MessageContentBlock> textBlocks = [];
         List<AIContent> contents = [];
         foreach (var content in message.Contents)
         {
             var blockId = GetPropertyString(content.AdditionalProperties, "blockId");
-            if (
-                blockId is not { Length: > 0 }
-                || content is not (TextContent or TextReasoningContent { ProtectedData: null })
-            )
+            if (blockId == null || MessageContentBlock.GetText(content) is not { } text)
             {
                 contents.Add(content);
                 continue;
@@ -406,23 +406,16 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
             var key = (blockId, content.GetType());
             if (!textBlocks.TryGetValue(key, out var existing))
             {
-                textBlocks.Add(key, content);
+                textBlocks.Add(key, new MessageContentBlock { Content = content });
                 contents.Add(content);
                 continue;
             }
 
-            if (existing is TextContent targetText && content is TextContent nextText)
-                targetText.Text += nextText.Text;
-            else if (existing is TextReasoningContent targetReasoning && content is TextReasoningContent nextReasoning)
-                targetReasoning.Text += nextReasoning.Text;
-
-            existing.AdditionalProperties ??= [];
-            foreach (var (name, value) in content.AdditionalProperties ?? [])
-                existing.AdditionalProperties[name] = value;
-            if (content.Annotations?.Count > 0)
-                existing.Annotations = [.. existing.Annotations ?? [], .. content.Annotations];
+            existing.Append(content, text);
         }
 
+        foreach (var block in textBlocks.Values)
+            block.WriteTextTo(block.Content);
         message.Contents = contents;
         return message;
     }
@@ -587,8 +580,8 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
             yield return item;
     }
 
-    private static string GetGroupKey(ItemIdentity identity, int sourceIndex) =>
-        identity.ItemId is { Length: > 0 } ? FormatSourceId(identity) : $"message:{sourceIndex}";
+    private static ItemIdentity GetGroupKey(ItemIdentity identity) =>
+        identity.ItemId is { Length: > 0 } ? identity : default;
 
     private static string FormatSourceId(ItemIdentity identity) =>
         JsonSerializer.Serialize(new string?[] { "codex", identity.ThreadId, identity.TurnId, identity.ItemId });
