@@ -9,6 +9,109 @@ namespace Agw.Agents.Tests;
 public sealed class AgentMessageProjectionTests
 {
     [Fact]
+    public void MapComplete_ModelResponse_PreservesIndependentHeaderAndFilteredContents()
+    {
+        var source = new ChatMessage(ChatRole.Assistant, [new TextContent("answer"), new TextContent(" ")])
+        {
+            MessageId = "response",
+            AuthorName = "model",
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            AdditionalProperties = new() { ["details"] = new[] { 42 } },
+            RawRepresentation = new object(),
+        };
+
+        var mapped = Assert.Single(new ModelMessageAdapter().MapComplete([source]));
+
+        Assert.Equal(source.MessageId, mapped.MessageId);
+        Assert.Equal(source.AuthorName, mapped.AuthorName);
+        Assert.Equal(source.CreatedAt, mapped.CreatedAt);
+        Assert.Null(mapped.RawRepresentation);
+        Assert.Equal(42, Assert.IsType<JsonElement>(mapped.AdditionalProperties!["details"])[0].GetInt32());
+        Assert.NotSame(source.AdditionalProperties, mapped.AdditionalProperties);
+        Assert.Equal("answer", Assert.IsType<TextContent>(Assert.Single(mapped.Contents)).Text);
+        Assert.NotSame(source.Contents[0], mapped.Contents[0]);
+        Assert.Equal(2, source.Contents.Count);
+    }
+
+    [Fact]
+    public void MapComplete_InterleavedCodexFragments_PreservesTypesAnnotationsAndLatestProperties()
+    {
+        var first = new TextContent("a")
+        {
+            AdditionalProperties = new() { ["blockId"] = "shared", ["version"] = 1 },
+            Annotations = [new CitationAnnotation { Title = "first" }],
+        };
+        var last = new TextContent("b")
+        {
+            AdditionalProperties = new() { ["blockId"] = "shared", ["version"] = 2 },
+            Annotations = [new CitationAnnotation { Title = "last" }],
+        };
+        var reasoning = new TextReasoningContent("reason") { AdditionalProperties = new() { ["blockId"] = "shared" } };
+        var signed = new TextReasoningContent("signed")
+        {
+            AdditionalProperties = new() { ["blockId"] = "shared" },
+            ProtectedData = "signature",
+        };
+        var source = new ChatMessage(ChatRole.Assistant, [first, reasoning, signed, last, reasoning, last]);
+
+        var mapped = Assert.Single(new CodexMessageAdapter().MapComplete([source]));
+
+        Assert.Equal(3, mapped.Contents.Count);
+        var text = Assert.IsType<TextContent>(mapped.Contents[0]);
+        Assert.Equal("abb", text.Text);
+        Assert.Equal(2, text.AdditionalProperties!["version"]);
+        Assert.Equal(
+            ["first", "last", "last"],
+            text.Annotations!.Cast<CitationAnnotation>().Select(item => item.Title)
+        );
+        Assert.Equal("reasonreason", Assert.IsType<TextReasoningContent>(mapped.Contents[1]).Text);
+        Assert.Equal("signature", Assert.IsType<TextReasoningContent>(mapped.Contents[2]).ProtectedData);
+        Assert.Equal("a", first.Text);
+        Assert.Single(first.Annotations);
+    }
+
+    [Fact]
+    public void MapComplete_CodexItemsAcrossThreadsAndSources_PreservesGroupBoundaries()
+    {
+        var first = new TextContent("a")
+        {
+            AdditionalProperties = new() { ["threadId"] = "one", ["itemId"] = "x" },
+        };
+        var second = new TextContent("b")
+        {
+            AdditionalProperties = new() { ["threadId"] = "two", ["itemId"] = "x" },
+        };
+        var source = new ChatMessage(ChatRole.Assistant, [first, second, first, new TextContent("c")]);
+        var next = new ChatMessage(ChatRole.Assistant, "d");
+
+        var messages = new CodexMessageAdapter().MapComplete([source, next]);
+
+        Assert.Equal(["aa", "b", "c", "d"], messages.Select(message => message.Text));
+        Assert.NotEqual(messages[0].MessageId, messages[1].MessageId);
+    }
+
+    [Fact]
+    public void Put_CompleteMessageAfterDeltas_PreservesSnapshotsAndMatchesResultByText()
+    {
+        var projection = CreateProjection();
+        projection.Append(Message("original"));
+        var previous = Assert.Single(projection.CapturePending());
+        var replacement = Message("final");
+        replacement.Contents.Add(new TextContent(" answer"));
+        var body = projection.Put(replacement);
+        var result = Message("final answer", messageId: "result");
+        result.AdditionalProperties = new() { ["type"] = "result" };
+
+        var delivered = projection.Put(result);
+        projection.Complete();
+
+        Assert.Equal("original", previous.Message.Text);
+        Assert.Equal(previous.Message.MessageId, body.MessageId);
+        Assert.Equal(body.MessageId, delivered.AdditionalProperties!["resultSourceMessageId"]);
+        Assert.Equal("final answer", projection.CapturePending().Single(item => !item.IsResult).Message.Text);
+    }
+
+    [Fact]
     public void Append_UserMessagePutInEarlierStep_ReusesExistingRow()
     {
         var projection = CreateProjection();
