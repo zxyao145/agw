@@ -11,6 +11,7 @@ import type {
   TaskPilotRoundDetails,
   TaskPilotRoundSummary,
   TaskPilotRuleDetails,
+  TaskPilotRuleOptions,
   TaskPilotRuleSummary,
   TaskPilotRuleWriteRequest,
   TaskPilotVersionRequest,
@@ -24,6 +25,7 @@ export function createTaskPilotApi(extension: ExtensionApi) {
 
   return {
     listRules: () => get<TaskPilotRuleSummary[]>("rules/list"),
+    getRuleOptions: () => get<TaskPilotRuleOptions>("rules/options"),
     getRule: (id: string) => get<TaskPilotRuleDetails>("rules/get", { id }),
     createRule: (request: TaskPilotRuleWriteRequest) =>
       post<TaskPilotRuleWriteRequest, TaskPilotRuleDetails>("rules/create", request),

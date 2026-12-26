@@ -111,6 +111,7 @@ public sealed record TaskPilotReceiptParseResult
 [JsonSerializable(typeof(TaskPilotCancelReviewScheduleRequest))]
 [JsonSerializable(typeof(Guid))]
 [JsonSerializable(typeof(TaskPilotRuleWriteRequest))]
+[JsonSerializable(typeof(TaskPilotRuleOptions))]
 [JsonSerializable(typeof(TaskPilotVersionRequest))]
 [JsonSerializable(typeof(TaskPilotDeleteManagedSubscriptionRequest))]
 [JsonSerializable(typeof(TaskPilotMatterCancelRequest))]

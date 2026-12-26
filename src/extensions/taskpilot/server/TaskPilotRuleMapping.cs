@@ -27,9 +27,23 @@ internal static class TaskPilotRuleMapping
             SessionPolicy = rule.SessionPolicy,
             NotifyPolicy = rule.NotifyPolicy,
             EmitTypes = JsonSerializer.Deserialize<string[]>(rule.EmitTypesJson, jsonOptions) ?? [],
-            Retry = JsonSerializer.Deserialize<TaskPilotRetryPolicy>(rule.RetryJson, jsonOptions) ?? new(),
+            Retry = ReadRetry(rule.RetryJson, jsonOptions),
             Delivery = ParseOptionalJson(rule.DeliveryJson),
         };
+    }
+
+    public static TaskPilotRetryPolicy ReadRetry(string json, JsonSerializerOptions jsonOptions)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        var retry = root.Deserialize<TaskPilotRetryPolicy>(jsonOptions) ?? new();
+        // 保留旧规则的实际等待时间。Preserve the effective delays of existing rules.
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("maximumDelayMinutes", out var maximum))
+        {
+            int limit = maximum.GetInt32();
+            return retry with { DelayMinutes = retry.DelayMinutes.Select(delay => Math.Min(delay, limit)).ToArray() };
+        }
+        return retry;
     }
 
     public static TaskPilotRuleSummary ToSummary(TaskPilotRule rule) =>

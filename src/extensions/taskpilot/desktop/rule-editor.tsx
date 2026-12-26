@@ -22,19 +22,19 @@ import {
   RULE_KIND,
   ruleState,
   SESSION_POLICY_OPTIONS,
-  TARGET_KIND,
 } from "./labels";
 import {
   EMPTY_RULE_FORM,
   exactEventTypes,
   formFromRule,
   requestFromRuleForm,
+  targetOptions,
   validateRuleForm,
   type RuleFormErrors,
   type RuleFormState,
 } from "./rule-form-model";
 import type { TaskPilotViewContext } from "./taskpilot-app";
-import type { TaskPilotRuleDetails } from "./types";
+import type { TaskPilotRuleDetails, TaskPilotRuleOptions } from "./types";
 
 const FORM_ID = "taskpilot-rule-form";
 const INPUT_CLASS = "h-8 text-sm";
@@ -84,11 +84,13 @@ function subscriptionText(details: TaskPilotRuleDetails): string {
 
 export function RuleEditor({
   view,
+  options,
   ruleId,
   onSaved,
   onCancel,
 }: {
   view: TaskPilotViewContext;
+  options: TaskPilotRuleOptions | null;
   ruleId: string | null;
   onSaved: (id: string) => void;
   onCancel: () => void;
@@ -129,14 +131,21 @@ export function RuleEditor({
   const deleted = Boolean(rule?.deletedAt);
   const isAgentRule = form.kind === RULE_KIND.agent;
   const errorCount = Object.keys(errors).length;
-  const targetType = form.targetKind === TARGET_KIND.agentflow ? "agentflow" : "agent";
-  const targetOptions = view.targets
-    .filter((target) => target.type === targetType)
-    .map((target) => ({
-      value: target.id,
-      title: target.displayName || target.name,
-      keywords: [target.name],
-    }));
+  const targets = targetOptions(view.targets);
+  const sources = Object.entries(options?.eventSources ?? {}).map(([value, title]) => ({
+    value,
+    title,
+  }));
+  for (const id of form.sourceIds) {
+    if (options && !options.eventSources[id])
+      sources.push({ value: id, title: `Unavailable source (${id})` });
+  }
+  const connections = Object.entries(options?.gitHubConnections ?? {}).map(([value, title]) => ({
+    value,
+    title,
+  }));
+  const missingConnection =
+    options && form.deliveryConnectionId && !options.gitHubConnections[form.deliveryConnectionId];
   const projectOptions = view.projects.map((project) => ({
     value: project.id,
     title: project.name,
@@ -148,6 +157,9 @@ export function RuleEditor({
     setDirty(true);
     setForm((current) => ({ ...current, ...next }));
     const cleared = Object.keys(next);
+    if (next.shareConcurrency === false) cleared.push("groupKey");
+    if (next.customRetry === false)
+      cleared.push("retryDelayMinutes", "retryNotificationThreshold", "retryStopThreshold");
     setErrors((current) =>
       Object.fromEntries(
         Object.entries(current).filter(
@@ -360,13 +372,27 @@ export function RuleEditor({
             <div className="grid gap-3 sm:grid-cols-2">
               <Field
                 id="rule-sourceIds"
-                label="Event source IDs"
+                label="Event sources"
                 error={errors.sourceIds}
-                hint="Comma separated. Leave empty to accept matching events from any of your sources."
+                hint="Leave empty to accept matching events from any of your sources."
               >
-                <Input
-                  {...textProps("sourceIds")}
-                  className={cx(INPUT_CLASS, "font-mono text-xs")}
+                <SearchableSelect
+                  id="rule-sourceIds"
+                  size="sm"
+                  multiple
+                  value={form.sourceIds}
+                  options={sources}
+                  selectionText={
+                    sources
+                      .filter((source) => form.sourceIds.includes(source.value))
+                      .map((source) => source.title)
+                      .join(", ") || undefined
+                  }
+                  placeholder={options ? "All event sources" : "Loading sources…"}
+                  searchPlaceholder="Search event sources…"
+                  disabled={!options}
+                  invalid={Boolean(errors.sourceIds)}
+                  onValueChange={(sourceIds) => change({ sourceIds })}
                 />
               </Field>
               <Field
@@ -386,31 +412,7 @@ export function RuleEditor({
           </FormSection>
 
           <FormSection
-            title="3. Matter grouping"
-            description="Events with the same matter key belong to one matter and are handled one round at a time."
-          >
-            <Field
-              id="rule-matterKey"
-              label="Matter key (JSONLogic, optional)"
-              error={errors.matterKey}
-              hint={
-                <>
-                  Leave empty to use the event subject. Example:{" "}
-                  <code className="font-mono">{'{"var": "data.issue.number"}'}</code>
-                </>
-              }
-            >
-              <Textarea
-                {...textProps("matterKey")}
-                rows={2}
-                className={CODE_CLASS}
-                spellCheck={false}
-              />
-            </Field>
-          </FormSection>
-
-          <FormSection
-            title={isAgentRule ? "4. Agent" : "4. Reviewer"}
+            title={isAgentRule ? "3. Agent" : "3. Reviewer"}
             description={
               isAgentRule
                 ? "Who does the work, and in which Project."
@@ -418,20 +420,10 @@ export function RuleEditor({
             }
           >
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="rule-targetKind" label="Type">
-                <SelectField
-                  id="rule-targetKind"
-                  value={String(form.targetKind)}
-                  options={[
-                    { value: String(TARGET_KIND.agent), label: "Agent" },
-                    { value: String(TARGET_KIND.agentflow), label: "Agentflow" },
-                  ]}
-                  onChange={(value) => change({ targetKind: Number(value), targetId: "" })}
-                />
-              </Field>
               <Field
                 id="rule-targetId"
-                label={isAgentRule ? "Agent" : "Reviewer"}
+                label={isAgentRule ? "Agent or Agentflow" : "Reviewer"}
+                className={isAgentRule ? "sm:col-span-2" : ""}
                 error={errors.targetId}
                 hint="It must support runs without tools; TaskPilot uses them to fix the result format."
               >
@@ -439,14 +431,16 @@ export function RuleEditor({
                   id="rule-targetId"
                   size="sm"
                   clearable={false}
-                  value={form.targetId}
-                  options={targetOptions}
-                  placeholder={targetOptions.length > 0 ? "Choose…" : "None available"}
-                  searchPlaceholder={
-                    targetType === "agent" ? "Search agents…" : "Search agentflows…"
-                  }
+                  value={form.targetId ? `${form.targetKind}:${form.targetId}` : ""}
+                  options={targets}
+                  placeholder={targets.length > 0 ? "Choose…" : "None available"}
+                  searchPlaceholder="Search agents and agentflows…"
                   invalid={Boolean(errors.targetId)}
-                  onValueChange={(targetId) => change({ targetId })}
+                  onValueChange={(value) => {
+                    const target = targets.find((item) => item.value === value);
+                    if (target)
+                      change({ targetKind: target.targetKind, targetId: target.targetId });
+                  }}
                 />
               </Field>
               <Field
@@ -481,7 +475,7 @@ export function RuleEditor({
           </FormSection>
 
           <FormSection
-            title="5. Instructions"
+            title="4. Instructions"
             description={
               isAgentRule
                 ? "What the Agent should do for each matter. Event content is given to it as reference material."
@@ -504,19 +498,39 @@ export function RuleEditor({
 
           {!isAgentRule ? (
             <FormSection
-              title="6. Repository"
+              title="5. Repository"
               description="TaskPilot reads .agw/delivery.json from the pull request's target branch for checks, ship and health settings."
             >
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field
                   id="rule-deliveryConnectionId"
-                  label="GitHub connection ID"
+                  label="GitHub connection"
                   error={errors.deliveryConnectionId}
-                  hint="The ID of your GitHub connection in Integrations."
+                  hint={
+                    missingConnection
+                      ? "The saved connection is unavailable. Choose another or check Integrations."
+                      : "Manage GitHub connections in Integrations."
+                  }
                 >
-                  <Input
-                    {...textProps("deliveryConnectionId")}
-                    className={cx(INPUT_CLASS, "font-mono text-xs")}
+                  <SearchableSelect
+                    id="rule-deliveryConnectionId"
+                    size="sm"
+                    clearable={false}
+                    disabled={!options}
+                    value={form.deliveryConnectionId}
+                    options={connections}
+                    placeholder={
+                      !options
+                        ? "Loading connections…"
+                        : missingConnection
+                          ? "Saved connection unavailable"
+                          : connections.length > 0
+                            ? "Choose…"
+                            : "No GitHub connections available"
+                    }
+                    searchPlaceholder="Search GitHub connections…"
+                    invalid={Boolean(errors.deliveryConnectionId)}
+                    onValueChange={(deliveryConnectionId) => change({ deliveryConnectionId })}
                   />
                 </Field>
                 <Field
@@ -548,7 +562,7 @@ export function RuleEditor({
           ) : null}
 
           <FormSection
-            title={isAgentRule ? "6. Notifications" : "7. Notifications"}
+            title={isAgentRule ? "5. Notifications" : "6. Notifications"}
             description="TaskPilot uses the Approval Channels configured in Settings."
           >
             <Field
@@ -588,10 +602,28 @@ export function RuleEditor({
               <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
               Advanced
               <span className="text-xs font-normal text-muted-foreground">
-                Conditions, data, concurrency and retries. The defaults work for most rules.
+                Conditions, matter grouping, data, concurrency and retries.
               </span>
             </summary>
             <div className="grid gap-4 pt-3 pl-5.5">
+              <Field
+                id="rule-matterKey"
+                label="Matter key (JSONLogic, optional)"
+                error={errors.matterKey}
+                hint={
+                  <>
+                    Events with the same key share a matter. Leave empty to use the event subject.
+                    Example: <code className="font-mono">{'{"var": "data.issue.number"}'}</code>
+                  </>
+                }
+              >
+                <Textarea
+                  {...textProps("matterKey")}
+                  rows={2}
+                  className={CODE_CLASS}
+                  spellCheck={false}
+                />
+              </Field>
               <Field
                 id="rule-condition"
                 label="Condition (JSONLogic, optional)"
@@ -653,19 +685,6 @@ export function RuleEditor({
                       })}
                     </div>
                   )}
-                  <Field
-                    id="rule-dataScopeMaximumBytes"
-                    label="Maximum event data (bytes)"
-                    error={errors.dataScopeMaximumBytes}
-                    hint="A round fails when its event data is larger."
-                    className="sm:max-w-60"
-                  >
-                    <Input
-                      {...textProps("dataScopeMaximumBytes")}
-                      inputMode="numeric"
-                      className={cx(INPUT_CLASS, "tabular-nums")}
-                    />
-                  </Field>
                 </div>
               ) : null}
 
@@ -694,18 +713,28 @@ export function RuleEditor({
                     className={cx(INPUT_CLASS, "tabular-nums")}
                   />
                 </Field>
-                <Field
-                  id="rule-groupKey"
-                  label="Share the limit with (group)"
-                  hint="Rules with the same group share one limit and must use the same number."
-                  className="sm:col-span-2"
-                >
-                  <Input
-                    {...textProps("groupKey")}
-                    className={INPUT_CLASS}
-                    placeholder="This rule only"
-                  />
-                </Field>
+                <div className="grid content-start gap-2 sm:col-span-2">
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      id="rule-shareConcurrency"
+                      checked={form.shareConcurrency}
+                      onCheckedChange={(shareConcurrency) => change({ shareConcurrency })}
+                    />
+                    <label htmlFor="rule-shareConcurrency" className="text-xs font-medium">
+                      Share the concurrency limit with other rules
+                    </label>
+                  </div>
+                  {form.shareConcurrency ? (
+                    <Field
+                      id="rule-groupKey"
+                      label="Group name"
+                      error={errors.groupKey}
+                      hint="Rules in the same group must use the same limit."
+                    >
+                      <Input {...textProps("groupKey")} className={INPUT_CLASS} />
+                    </Field>
+                  ) : null}
+                </div>
               </div>
 
               {isAgentRule ? (
@@ -725,56 +754,61 @@ export function RuleEditor({
               ) : null}
 
               <div className="grid gap-2">
-                <p className="text-xs font-medium">When a round fails</p>
-                <div className="grid gap-3 sm:grid-cols-4">
-                  <Field
-                    id="rule-retryDelayMinutes"
-                    label="Retry after (minutes)"
-                    error={errors.retryDelayMinutes}
-                    className="sm:col-span-4 sm:max-w-sm"
-                    hint="Waits before each retry, comma separated."
-                  >
-                    <Input
-                      {...textProps("retryDelayMinutes")}
-                      className={cx(INPUT_CLASS, "tabular-nums")}
-                    />
-                  </Field>
-                  <Field
-                    id="rule-retryMaximumDelayMinutes"
-                    label="Longest wait (min)"
-                    error={errors.retryMaximumDelayMinutes}
-                  >
-                    <Input
-                      {...textProps("retryMaximumDelayMinutes")}
-                      inputMode="numeric"
-                      className={cx(INPUT_CLASS, "tabular-nums")}
-                    />
-                  </Field>
-                  <Field
-                    id="rule-retryNotificationThreshold"
-                    label="Notify after"
-                    error={errors.retryNotificationThreshold}
-                    hint="failures in a row"
-                  >
-                    <Input
-                      {...textProps("retryNotificationThreshold")}
-                      inputMode="numeric"
-                      className={cx(INPUT_CLASS, "tabular-nums")}
-                    />
-                  </Field>
-                  <Field
-                    id="rule-retryStopThreshold"
-                    label="Stop after"
-                    error={errors.retryStopThreshold}
-                    hint="failures in a row"
-                  >
-                    <Input
-                      {...textProps("retryStopThreshold")}
-                      inputMode="numeric"
-                      className={cx(INPUT_CLASS, "tabular-nums")}
-                    />
-                  </Field>
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="rule-customRetry"
+                    checked={form.customRetry}
+                    onCheckedChange={(customRetry) => change({ customRetry })}
+                  />
+                  <label htmlFor="rule-customRetry" className="text-xs font-medium">
+                    Customize retry policy
+                  </label>
                 </div>
+                {form.customRetry ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field
+                      id="rule-retryDelayMinutes"
+                      label="Retry after (minutes)"
+                      error={errors.retryDelayMinutes}
+                      className="sm:col-span-2"
+                      hint="Enter 1 to 60 minutes per retry, separated by commas. The last delay repeats."
+                    >
+                      <Input
+                        {...textProps("retryDelayMinutes")}
+                        className={cx(INPUT_CLASS, "tabular-nums")}
+                      />
+                    </Field>
+                    <Field
+                      id="rule-retryNotificationThreshold"
+                      label="Notify after"
+                      error={errors.retryNotificationThreshold}
+                      hint="failures in a row"
+                    >
+                      <Input
+                        {...textProps("retryNotificationThreshold")}
+                        inputMode="numeric"
+                        className={cx(INPUT_CLASS, "tabular-nums")}
+                      />
+                    </Field>
+                    <Field
+                      id="rule-retryStopThreshold"
+                      label="Stop after"
+                      error={errors.retryStopThreshold}
+                      hint="failures in a row"
+                    >
+                      <Input
+                        {...textProps("retryStopThreshold")}
+                        inputMode="numeric"
+                        className={cx(INPUT_CLASS, "tabular-nums")}
+                      />
+                    </Field>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    Retry after 2, 4, 8, and 16 minutes. Notify after 3 consecutive failures and
+                    stop after 5.
+                  </p>
+                )}
               </div>
             </div>
           </details>
@@ -786,11 +820,11 @@ export function RuleEditor({
 
 const ADVANCED_FIELDS = new Set([
   "condition",
-  "dataScopeMaximumBytes",
+  "matterKey",
+  "groupKey",
   "maxConcurrency",
   "emitTypes",
   "retryDelayMinutes",
-  "retryMaximumDelayMinutes",
   "retryNotificationThreshold",
   "retryStopThreshold",
 ]);

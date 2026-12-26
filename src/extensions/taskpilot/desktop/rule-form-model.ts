@@ -1,7 +1,8 @@
+import type { ContextTarget } from "@agw/extension-sdk";
+
 import { RULE_KIND, TARGET_KIND } from "./labels";
 import type {
   JsonValue,
-  TaskPilotDataScope,
   TaskPilotRetryPolicy,
   TaskPilotRuleDetails,
   TaskPilotRuleWriteRequest,
@@ -11,7 +12,7 @@ export type RuleFormState = {
   name: string;
   kind: number;
   enabled: boolean;
-  sourceIds: string;
+  sourceIds: string[];
   eventTypes: string;
   condition: string;
   matterKey: string;
@@ -20,16 +21,16 @@ export type RuleFormState = {
   projectId: string;
   instructions: string;
   permissionMode: number;
-  dataScopeMaximumBytes: string;
   /** 事件类型到 JSONPath 列表（每行一个）。Event type to JSONPath list, one per line. */
   dataScopePaths: Record<string, string>;
+  shareConcurrency: boolean;
   groupKey: string;
   maxConcurrency: string;
   sessionPolicy: number;
   notifyPolicy: number;
   emitTypes: string;
+  customRetry: boolean;
   retryDelayMinutes: string;
-  retryMaximumDelayMinutes: string;
   retryNotificationThreshold: string;
   retryStopThreshold: string;
   deliveryConnectionId: string;
@@ -40,10 +41,8 @@ export type RuleFormState = {
 /** 字段名到错误文字；资料范围的键为 `dataScopePaths:<事件类型>`。Field to error; data scope keys are `dataScopePaths:<type>`. */
 export type RuleFormErrors = Record<string, string>;
 
-const DEFAULT_DATA_SCOPE: TaskPilotDataScope = { eventPaths: {}, maximumBytes: 16000 };
 const DEFAULT_RETRY: TaskPilotRetryPolicy = {
   delayMinutes: [2, 4, 8, 16, 32],
-  maximumDelayMinutes: 60,
   notificationThreshold: 3,
   stopThreshold: 5,
 };
@@ -62,7 +61,7 @@ export const EMPTY_RULE_FORM: RuleFormState = {
   name: "",
   kind: RULE_KIND.agent,
   enabled: true,
-  sourceIds: "",
+  sourceIds: [],
   eventTypes: "",
   condition: "",
   matterKey: "",
@@ -71,21 +70,32 @@ export const EMPTY_RULE_FORM: RuleFormState = {
   projectId: "",
   instructions: "",
   permissionMode: 0,
-  dataScopeMaximumBytes: String(DEFAULT_DATA_SCOPE.maximumBytes),
   dataScopePaths: {},
+  shareConcurrency: false,
   groupKey: "",
   maxConcurrency: "1",
   sessionPolicy: 0,
   notifyPolicy: 1,
   emitTypes: "",
+  customRetry: false,
   retryDelayMinutes: DEFAULT_RETRY.delayMinutes.join(", "),
-  retryMaximumDelayMinutes: String(DEFAULT_RETRY.maximumDelayMinutes),
   retryNotificationThreshold: String(DEFAULT_RETRY.notificationThreshold),
   retryStopThreshold: String(DEFAULT_RETRY.stopThreshold),
   deliveryConnectionId: "",
   deliveryRepository: "",
   deliveryCheckIntervalSeconds: String(DEFAULT_CHECK_INTERVAL_SECONDS),
 };
+
+export function targetOptions(targets: ContextTarget[]) {
+  return targets.map((target) => ({
+    value: `${TARGET_KIND[target.type]}:${target.id}`,
+    title: target.displayName || target.name,
+    group: target.type === "agent" ? "Agents" : "Agentflows",
+    keywords: [target.name],
+    targetKind: TARGET_KIND[target.type],
+    targetId: target.id,
+  }));
+}
 
 /** 逗号或换行分隔的列表。A comma or newline separated list. */
 export function splitList(value: string): string[] {
@@ -131,11 +141,13 @@ function readDelivery(delivery: JsonValue | null): {
 
 export function formFromRule(details: TaskPilotRuleDetails): RuleFormState {
   const delivery = readDelivery(details.delivery);
+  const groupKey = details.groupKey === `rule:${details.rule.id}` ? "" : details.groupKey;
+  const retry = details.retry;
   return {
     name: details.rule.name,
     kind: details.rule.kind,
     enabled: details.rule.enabled,
-    sourceIds: details.sourceIds.join(", "),
+    sourceIds: details.sourceIds,
     eventTypes: details.eventTypes.join("\n"),
     condition: jsonText(details.condition),
     matterKey: jsonText(details.matterKey),
@@ -144,21 +156,22 @@ export function formFromRule(details: TaskPilotRuleDetails): RuleFormState {
     projectId: details.projectId,
     instructions: details.instructions,
     permissionMode: details.permissionMode,
-    dataScopeMaximumBytes: String(details.dataScope.maximumBytes),
     dataScopePaths: Object.fromEntries(
       Object.entries(details.dataScope.eventPaths).map(([type, paths]) => [type, paths.join("\n")]),
     ),
-    // Server 把空分组保存为 `rule:<id>`，表单中显示为空（使用默认分组）。
-    // The Server stores an empty group as `rule:<id>`; the form shows it empty (the default group).
-    groupKey: details.groupKey === `rule:${details.rule.id}` ? "" : details.groupKey,
+    shareConcurrency: Boolean(groupKey),
+    groupKey,
     maxConcurrency: String(details.maxConcurrency),
     sessionPolicy: details.sessionPolicy,
     notifyPolicy: details.notifyPolicy,
     emitTypes: details.emitTypes.join("\n"),
-    retryDelayMinutes: details.retry.delayMinutes.join(", "),
-    retryMaximumDelayMinutes: String(details.retry.maximumDelayMinutes),
-    retryNotificationThreshold: String(details.retry.notificationThreshold),
-    retryStopThreshold: String(details.retry.stopThreshold),
+    customRetry:
+      retry.delayMinutes.join(",") !== DEFAULT_RETRY.delayMinutes.join(",") ||
+      retry.notificationThreshold !== DEFAULT_RETRY.notificationThreshold ||
+      retry.stopThreshold !== DEFAULT_RETRY.stopThreshold,
+    retryDelayMinutes: retry.delayMinutes.join(", "),
+    retryNotificationThreshold: String(retry.notificationThreshold),
+    retryStopThreshold: String(retry.stopThreshold),
     deliveryConnectionId: delivery.connectionId,
     deliveryRepository: delivery.repository,
     deliveryCheckIntervalSeconds: delivery.checkIntervalSeconds,
@@ -203,8 +216,8 @@ export function validateRuleForm(form: RuleFormState): RuleFormErrors {
   const isAgentRule = form.kind === RULE_KIND.agent;
 
   if (!form.name.trim()) add("name", "Enter a name.");
-  if (splitList(form.sourceIds).some((id) => !GUID_PATTERN.test(id)))
-    add("sourceIds", "Each source ID must be an ID copied from the Events view.");
+  if (form.sourceIds.some((id) => !GUID_PATTERN.test(id)))
+    add("sourceIds", "Choose valid event sources.");
   const eventTypes = splitList(form.eventTypes);
   if (isAgentRule && eventTypes.length === 0) add("eventTypes", "Enter at least one event type.");
   const invalidType = eventTypes.find((type) => !isEventTypePattern(type));
@@ -219,9 +232,11 @@ export function validateRuleForm(form: RuleFormState): RuleFormErrors {
     add("targetId", isAgentRule ? "Choose who does the work." : "Choose a reviewer.");
   if (!form.projectId) add("projectId", "Choose a Project.");
   add("maxConcurrency", rangeError(form.maxConcurrency, 1, 64));
+  if (form.shareConcurrency && !form.groupKey.trim()) add("groupKey", "Enter a group name.");
+  if (form.shareConcurrency && form.groupKey.trim().length > 200)
+    add("groupKey", "Use at most 200 characters for the group name.");
 
   if (isAgentRule) {
-    add("dataScopeMaximumBytes", rangeError(form.dataScopeMaximumBytes, 1, 1_000_000));
     for (const type of exactEventTypes(form.eventTypes)) {
       const invalidPath = splitLines(form.dataScopePaths[type] ?? "").find(
         (path) => !path.startsWith("$"),
@@ -242,20 +257,21 @@ export function validateRuleForm(form: RuleFormState): RuleFormErrors {
       );
   }
 
-  const delays = splitList(form.retryDelayMinutes).map(wholeNumber);
-  if (delays.length === 0 || delays.some((delay) => delay === null || delay <= 0))
-    add("retryDelayMinutes", "Enter one or more positive whole numbers, separated by commas.");
-  add("retryMaximumDelayMinutes", rangeError(form.retryMaximumDelayMinutes, 1, 60));
-  const notifyAfter = wholeNumber(form.retryNotificationThreshold);
-  const stopAfter = wholeNumber(form.retryStopThreshold);
-  if (notifyAfter === null || notifyAfter < 1)
-    add("retryNotificationThreshold", "Enter a whole number of 1 or more.");
-  if (stopAfter === null || (notifyAfter !== null && stopAfter < notifyAfter))
-    add("retryStopThreshold", "Must be at least the notification threshold.");
+  if (form.customRetry) {
+    const delays = splitList(form.retryDelayMinutes).map(wholeNumber);
+    if (delays.length === 0 || delays.some((delay) => delay === null || delay < 1 || delay > 60))
+      add("retryDelayMinutes", "Enter whole numbers from 1 to 60, separated by commas.");
+    const notifyAfter = wholeNumber(form.retryNotificationThreshold);
+    const stopAfter = wholeNumber(form.retryStopThreshold);
+    if (notifyAfter === null || notifyAfter < 1)
+      add("retryNotificationThreshold", "Enter a whole number of 1 or more.");
+    if (stopAfter === null || (notifyAfter !== null && stopAfter < notifyAfter))
+      add("retryStopThreshold", "Must be at least the notification threshold.");
+  }
 
   if (!isAgentRule) {
     if (!GUID_PATTERN.test(form.deliveryConnectionId.trim()))
-      add("deliveryConnectionId", "Enter the ID of a GitHub connection.");
+      add("deliveryConnectionId", "Choose a GitHub connection.");
     const parts = form.deliveryRepository.trim().split("/");
     if (parts.length !== 2 || parts.some((part) => !part.trim() || part === "." || part === ".."))
       add("deliveryRepository", "Enter the repository as owner/name.");
@@ -292,7 +308,7 @@ export function requestFromRuleForm(
     name: form.name.trim(),
     kind: form.kind,
     enabled: form.enabled,
-    sourceIds: splitList(form.sourceIds),
+    sourceIds: form.sourceIds,
     eventTypes: splitList(form.eventTypes),
     condition: optionalJson(form.condition),
     matterKey: optionalJson(form.matterKey),
@@ -302,24 +318,20 @@ export function requestFromRuleForm(
     instructions: form.instructions,
     // PR 交付规则不使用资料范围与允许发布的事件类型。
     // Delivery rules do not use the data scope or emitted event types.
-    dataScope: {
-      eventPaths,
-      maximumBytes: isAgentRule
-        ? requiredNumber(form.dataScopeMaximumBytes)
-        : DEFAULT_DATA_SCOPE.maximumBytes,
-    },
+    dataScope: { eventPaths },
     permissionMode: form.permissionMode,
-    groupKey: form.groupKey.trim() || null,
+    groupKey: form.shareConcurrency ? form.groupKey.trim() : null,
     maxConcurrency: requiredNumber(form.maxConcurrency),
     sessionPolicy: form.sessionPolicy,
     notifyPolicy: form.notifyPolicy,
     emitTypes: isAgentRule ? splitList(form.emitTypes) : [],
-    retry: {
-      delayMinutes: splitList(form.retryDelayMinutes).map(requiredNumber),
-      maximumDelayMinutes: requiredNumber(form.retryMaximumDelayMinutes),
-      notificationThreshold: requiredNumber(form.retryNotificationThreshold),
-      stopThreshold: requiredNumber(form.retryStopThreshold),
-    },
+    retry: form.customRetry
+      ? {
+          delayMinutes: splitList(form.retryDelayMinutes).map(requiredNumber),
+          notificationThreshold: requiredNumber(form.retryNotificationThreshold),
+          stopThreshold: requiredNumber(form.retryStopThreshold),
+        }
+      : DEFAULT_RETRY,
     delivery: isAgentRule
       ? null
       : {

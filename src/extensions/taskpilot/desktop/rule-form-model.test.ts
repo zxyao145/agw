@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { RULE_KIND } from "./labels";
+import { RULE_KIND, TARGET_KIND } from "./labels";
 import {
   EMPTY_RULE_FORM,
   exactEventTypes,
   formFromRule,
   requestFromRuleForm,
+  targetOptions,
   validateRuleForm,
   type RuleFormState,
 } from "./rule-form-model";
@@ -42,7 +43,6 @@ function agentDetails(): TaskPilotRuleDetails {
     instructions: "Triage the issue.",
     dataScope: {
       eventPaths: { "github.issue.opened": ["$.issue.title", "$['issue']['body','user']"] },
-      maximumBytes: 32000,
     },
     permissionMode: 1,
     groupKey: `rule:${RULE_ID}`,
@@ -52,7 +52,6 @@ function agentDetails(): TaskPilotRuleDetails {
     emitTypes: ["taskpilot.issue.triaged"],
     retry: {
       delayMinutes: [1, 5],
-      maximumDelayMinutes: 30,
       notificationThreshold: 2,
       stopThreshold: 4,
     },
@@ -76,6 +75,8 @@ test("formFromRule_AgentRule_RoundTripsToTheSameRequest", () => {
   const form = formFromRule(details);
 
   assert.equal(form.groupKey, "");
+  assert.equal(form.shareConcurrency, false);
+  assert.equal(form.customRetry, true);
   assert.equal(
     form.dataScopePaths["github.issue.opened"],
     "$.issue.title\n$['issue']['body','user']",
@@ -110,8 +111,60 @@ test("formFromRule_AgentRule_RoundTripsToTheSameRequest", () => {
 test("formFromRule_CustomGroupKey_KeepsTheGroupKey", () => {
   const details = { ...agentDetails(), groupKey: "github" };
 
-  assert.equal(formFromRule(details).groupKey, "github");
-  assert.equal(requestFromRuleForm(formFromRule(details), details).groupKey, "github");
+  const form = formFromRule(details);
+  assert.equal(form.shareConcurrency, true);
+  assert.equal(requestFromRuleForm(form, details).groupKey, "github");
+  assert.ok(validateRuleForm({ ...form, groupKey: " " }).groupKey);
+  assert.equal(requestFromRuleForm({ ...form, shareConcurrency: false }, details).groupKey, null);
+});
+
+test("targetOptions_SameIdInBothGroups_UsesTheSelectedKind", () => {
+  const target = {
+    id: TARGET_ID,
+    name: "Triage",
+    displayName: null,
+    description: null,
+    externalAgentKind: null,
+  };
+  const [agent, flow] = targetOptions([
+    { ...target, type: "agent" },
+    { ...target, type: "agentflow" },
+  ]);
+  assert.ok(agent && flow);
+  assert.notEqual(agent.value, flow.value);
+  assert.equal(agent.group, "Agents");
+  assert.equal(flow.group, "Agentflows");
+  const request = requestFromRuleForm(validForm(flow), null);
+  assert.equal(request.targetKind, TARGET_KIND.agentflow);
+  assert.equal(request.targetId, TARGET_ID);
+});
+
+test("requestFromRuleForm_MultipleSourcesAndClear_PreservesTheSelection", () => {
+  const sourceIds = [SOURCE_ID, "019a4c17-5f00-7a80-8b3d-2b732f48a206"];
+  const form = formFromRule({ ...agentDetails(), sourceIds });
+  assert.deepEqual(requestFromRuleForm(form, null).sourceIds, sourceIds);
+  assert.deepEqual(requestFromRuleForm({ ...form, sourceIds: [] }, null).sourceIds, []);
+});
+
+test("requestFromRuleForm_DefaultRetry_IgnoresHiddenCustomSettings", () => {
+  const form = validForm({ retryDelayMinutes: "invalid", retryStopThreshold: "0" });
+  assert.deepEqual(validateRuleForm(form), {});
+  const { retry } = requestFromRuleForm(form, null);
+  assert.deepEqual(retry, {
+    delayMinutes: [2, 4, 8, 16, 32],
+    notificationThreshold: 3,
+    stopThreshold: 5,
+  });
+  assert.equal(formFromRule({ ...agentDetails(), retry }).customRetry, false);
+});
+
+test("validateRuleForm_CustomDelay_RequiresOneToSixtyMinutes", () => {
+  const form = validForm({ customRetry: true, retryDelayMinutes: "1, 60" });
+  assert.deepEqual(validateRuleForm(form), {});
+  assert.deepEqual(requestFromRuleForm(form, null).retry.delayMinutes, [1, 60]);
+  for (const retryDelayMinutes of ["", "0", "1, 61", "1.5"]) {
+    assert.ok(validateRuleForm({ ...form, retryDelayMinutes }).retryDelayMinutes);
+  }
 });
 
 test("requestFromRuleForm_DataScopePaths_KeepOnlyListedExactTypesWithPaths", () => {
@@ -126,7 +179,6 @@ test("requestFromRuleForm_DataScopePaths_KeepOnlyListedExactTypesWithPaths", () 
   assert.deepEqual(exactEventTypes(form.eventTypes), ["github.issue.opened"]);
   assert.deepEqual(requestFromRuleForm(form, null).dataScope, {
     eventPaths: { "github.issue.opened": ["$.issue.title"] },
-    maximumBytes: 16000,
   });
 });
 
@@ -149,7 +201,7 @@ test("requestFromRuleForm_DeliveryRule_WritesDeliveryConfigAndClearsAgentOnlyFie
     checkIntervalSeconds: 120,
   });
   assert.deepEqual(request.emitTypes, []);
-  assert.deepEqual(request.dataScope, { eventPaths: {}, maximumBytes: 16000 });
+  assert.deepEqual(request.dataScope, { eventPaths: {} });
 });
 
 test("formFromRule_DeliveryRule_ReadsDeliveryConfig", () => {
@@ -178,16 +230,15 @@ test("validateRuleForm_EmptyAgentRule_ReportsRequiredFields", () => {
 test("validateRuleForm_InvalidValues_ReportsEachField", () => {
   const errors = validateRuleForm(
     validForm({
-      sourceIds: "events-1",
+      sourceIds: ["events-1"],
       eventTypes: "github.*.opened",
       condition: "{",
       matterKey: "{ var: 1 }",
       maxConcurrency: "65",
-      dataScopeMaximumBytes: "0",
       dataScopePaths: { "github.*.opened": "issue.title" },
       emitTypes: "taskpilot.round.retry",
+      customRetry: true,
       retryDelayMinutes: "2, 0",
-      retryMaximumDelayMinutes: "61",
       retryNotificationThreshold: "4",
       retryStopThreshold: "3",
     }),
@@ -195,13 +246,11 @@ test("validateRuleForm_InvalidValues_ReportsEachField", () => {
 
   assert.deepEqual(Object.keys(errors).sort(), [
     "condition",
-    "dataScopeMaximumBytes",
     "emitTypes",
     "eventTypes",
     "matterKey",
     "maxConcurrency",
     "retryDelayMinutes",
-    "retryMaximumDelayMinutes",
     "retryStopThreshold",
     "sourceIds",
   ]);
@@ -226,7 +275,6 @@ test("validateRuleForm_DeliveryRule_ChecksDeliveryFieldsOnly", () => {
       kind: RULE_KIND.delivery,
       eventTypes: "",
       emitTypes: "invalid",
-      dataScopeMaximumBytes: "0",
       deliveryConnectionId: "github",
       deliveryRepository: "acme/app/extra",
       deliveryCheckIntervalSeconds: "5",

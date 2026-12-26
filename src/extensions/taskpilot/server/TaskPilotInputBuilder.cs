@@ -16,6 +16,8 @@ internal sealed record TaskPilotInputBuildResult
 
 internal static class TaskPilotInputBuilder
 {
+    private const int MaximumFactsBytes = 16_000;
+
     public static TaskPilotInputBuildResult Build(
         TaskPilotRuleDetails rule,
         TaskPilotMatter matter,
@@ -84,12 +86,12 @@ internal static class TaskPilotInputBuilder
             ),
         };
         string factsJson = facts.ToJsonString();
-        if (Encoding.UTF8.GetByteCount(factsJson) > rule.DataScope.MaximumBytes)
+        if (Encoding.UTF8.GetByteCount(factsJson) > MaximumFactsBytes)
         {
             return new TaskPilotInputBuildResult
             {
                 Input = null,
-                Error = $"TaskPilot input exceeds the configured {rule.DataScope.MaximumBytes} byte data limit.",
+                Error = $"TaskPilot input exceeds the {MaximumFactsBytes} byte data limit.",
             };
         }
 

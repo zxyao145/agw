@@ -3,19 +3,20 @@ using Agw.Agents.Contracts.Execution;
 
 namespace Agw.Extensions.TaskPilot;
 
+public sealed record TaskPilotRuleOptions(
+    IReadOnlyDictionary<Guid, string> EventSources,
+    IReadOnlyDictionary<Guid, string> GitHubConnections
+);
+
 public sealed record TaskPilotDataScope
 {
     public IReadOnlyDictionary<string, IReadOnlyList<string>> EventPaths { get; init; } =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-
-    public int MaximumBytes { get; init; } = 16000;
 }
 
 public sealed record TaskPilotRetryPolicy
 {
     public IReadOnlyList<int> DelayMinutes { get; init; } = [2, 4, 8, 16, 32];
-
-    public int MaximumDelayMinutes { get; init; } = 60;
 
     public int NotificationThreshold { get; init; } = 3;
 

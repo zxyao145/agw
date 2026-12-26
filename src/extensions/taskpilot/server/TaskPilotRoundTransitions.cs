@@ -39,8 +39,7 @@ internal static class TaskPilotRoundTransitions
         matter.ConsecutiveFailures++;
         matter.RetryRequestSeq++;
         matter.Version++;
-        TaskPilotRetryPolicy retry =
-            JsonSerializer.Deserialize<TaskPilotRetryPolicy>(rule.RetryJson, jsonOptions) ?? new();
+        TaskPilotRetryPolicy retry = TaskPilotRuleMapping.ReadRetry(rule.RetryJson, jsonOptions);
         matter.State =
             matter.ConsecutiveFailures >= retry.StopThreshold ? TaskPilotMatterState.Stopped
             : matter.State == TaskPilotMatterState.Paused ? TaskPilotMatterState.Paused
@@ -49,8 +48,7 @@ internal static class TaskPilotRoundTransitions
         if (matter.State != TaskPilotMatterState.Stopped)
         {
             int index = Math.Min(matter.ConsecutiveFailures - 1, retry.DelayMinutes.Count - 1);
-            int delayMinutes = Math.Min(retry.DelayMinutes[index], retry.MaximumDelayMinutes);
-            StageRetry(dbContext, jsonOptions, matter, round, now, delayMinutes);
+            StageRetry(dbContext, jsonOptions, matter, round, now, retry.DelayMinutes[index]);
         }
 
         if (matter.ConsecutiveFailures >= retry.NotificationThreshold)

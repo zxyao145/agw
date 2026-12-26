@@ -177,7 +177,7 @@ const GUIDE_STEPS = [
   {
     icon: Radio,
     title: "Add an event source",
-    text: "In the Events view on the left, add a source such as a GitHub webhook or an HTTP poll. Copy its ID.",
+    text: "Add a source in Events, such as a GitHub webhook or an HTTP poll. Select it by name in the rule.",
   },
   {
     icon: ListChecks,

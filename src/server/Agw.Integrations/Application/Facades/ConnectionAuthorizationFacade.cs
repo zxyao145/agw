@@ -37,6 +37,24 @@ public sealed class ConnectionAuthorizationFacade : IConnectionAuthorizationFaca
         _timeProvider = timeProvider;
     }
 
+    public async Task<IReadOnlyDictionary<Guid, string>> ListGitHubConnectionsAsync(CancellationToken cancellationToken)
+    {
+        var owner = UserInfoUtil.RequiredUserId;
+        return await _db
+            .Connections.AsNoTracking()
+            .Where(connection =>
+                connection.CreateBy == owner
+                && connection.Enabled
+                && connection.Status == ConnectionStatus.Ready
+                && connection.PluginId == "github"
+                && connection.ConnectorId == "github-cloud"
+                && connection.AuthSchemeId == "oauth2"
+            )
+            .OrderBy(connection => connection.DisplayName)
+            .ThenBy(connection => connection.Id)
+            .ToDictionaryAsync(connection => connection.Id, connection => connection.DisplayName, cancellationToken);
+    }
+
     public async Task<string> GetAuthorizationHeaderAsync(Guid connectionId, CancellationToken cancellationToken)
     {
         var owner = UserInfoUtil.RequiredUserId;

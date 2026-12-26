@@ -28,6 +28,7 @@ using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Abstractions;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Events;
+using Agw.Shared.Data.Entities.Integrations;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
 using Agw.Skills;
@@ -286,6 +287,137 @@ public sealed class TaskPilotRuntimeBehaviorTests
             );
             Assert.Equal([customId, foreignId], JsonSerializer.Deserialize<Guid[]>(subscription.SourceIdsJson)!);
         }
+    }
+
+    [Fact]
+    public async Task RuleOptions_OnlyListsCurrentUsersSourcesAndReadyGitHubConnections()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (host, _) = await CreateHostAsync();
+        await using var lifetime = host;
+        using var user = PushUser(UserId);
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+        var github = new Connection
+        {
+            Id = Guid.CreateVersion7(),
+            Alias = "work",
+            DisplayName = "Work GitHub",
+            PluginId = "github",
+            ConnectorId = "github-cloud",
+            AuthSchemeId = "oauth2",
+            Status = ConnectionStatus.Ready,
+        };
+        db.Connections.Add(github);
+        await db.SaveChangesAsync(token);
+
+        async Task<JsonElement> OptionsAsync()
+        {
+            var response = await host.InvokeEndpointAsync(
+                ExtensionId,
+                "rules-options",
+                JsonSerializer.SerializeToElement(
+                    new { method = "GET", query = new Dictionary<string, string[]>() },
+                    JsonOptions
+                ),
+                token
+            );
+            Assert.Equal(200, response.StatusCode);
+            return Assert.IsType<JsonElement>(response.JsonBody);
+        }
+
+        var options = await OptionsAsync();
+        Assert.Equal(
+            "TaskPilot runtime test source",
+            options.GetProperty("eventSources").GetProperty(SourceId.ToString("D")).GetString()
+        );
+        var connection = Assert.Single(options.GetProperty("gitHubConnections").EnumerateObject());
+        Assert.Equal(github.Id.ToString("D"), connection.Name);
+        Assert.Equal(github.DisplayName, connection.Value.GetString());
+        using (PushUser("another-user"))
+        {
+            var other = await OptionsAsync();
+            Assert.False(other.GetProperty("eventSources").TryGetProperty(SourceId.ToString("D"), out _));
+            Assert.Empty(other.GetProperty("gitHubConnections").EnumerateObject());
+        }
+        github.Enabled = false;
+        await db.SaveChangesAsync(token);
+        Assert.Empty((await OptionsAsync()).GetProperty("gitHubConnections").EnumerateObject());
+    }
+
+    [Fact]
+    public async Task GetRule_PreviousLimits_ReturnsEffectiveDelaysAndEventPaths()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (host, generation) = await CreateHostAsync();
+        await using var lifetime = host;
+        using var user = PushUser(UserId);
+        var rule = NewRule();
+        rule.RetryJson =
+            """{"delayMinutes":[2,10,90],"maximumDelayMinutes":10,"notificationThreshold":2,"stopThreshold":4}""";
+        rule.DataScopeJson = """{"eventPaths":{"taskpilot.input":["$.title"]},"maximumBytes":4096}""";
+        await using (var db = CreateDbContext(host, generation))
+        {
+            db.Rules.Add(rule);
+            await db.SaveChangesAsync(token);
+        }
+        var response = await host.InvokeEndpointAsync(
+            ExtensionId,
+            "rules-get",
+            JsonSerializer.SerializeToElement(
+                new { method = "GET", query = new { id = new[] { rule.Id.ToString("D") } } },
+                JsonOptions
+            ),
+            token
+        );
+        var body = Assert.IsType<JsonElement>(response.JsonBody);
+        var retry = body.GetProperty("retry");
+        Assert.Equal([2, 10, 10], retry.GetProperty("delayMinutes").EnumerateArray().Select(delay => delay.GetInt32()));
+        Assert.Equal(2, retry.GetProperty("notificationThreshold").GetInt32());
+        Assert.Equal(4, retry.GetProperty("stopThreshold").GetInt32());
+        Assert.False(retry.TryGetProperty("maximumDelayMinutes", out _));
+        var dataScope = body.GetProperty("dataScope");
+        Assert.False(dataScope.TryGetProperty("maximumBytes", out _));
+        Assert.Equal("$.title", dataScope.GetProperty("eventPaths").GetProperty("taskpilot.input")[0].GetString());
+    }
+
+    [Fact]
+    public async Task RuleEvent_LegacySnapshotWithHigherLimit_EnforcesSystemInputLimit()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (host, generation) = await CreateHostAsync();
+        await using var lifetime = host;
+        var rule = NewRule();
+        var snapshot = JsonSerializer.SerializeToNode(ToRuleDetails(rule), JsonOptions)!;
+        snapshot["dataScope"] = JsonSerializer.SerializeToNode(
+            new
+            {
+                eventPaths = new Dictionary<string, string[]> { ["taskpilot.input"] = ["$.value"] },
+                maximumBytes = 100_000,
+            }
+        );
+        await using (var db = CreateDbContext(host, generation))
+        {
+            db.Rules.Add(rule);
+            db.RuleRevisions.Add(
+                new TaskPilotRuleRevision
+                {
+                    RootId = rule.Id,
+                    Version = rule.Version,
+                    SnapshotJson = snapshot.ToJsonString(),
+                }
+            );
+            db.UserStates.Add(NewUserState());
+            await db.SaveChangesAsync(token);
+        }
+        var input = NewCloudEvent("taskpilot.input", new { value = new string('a', 16_001) }, "large-event");
+        await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, input), token);
+
+        await using var assertions = CreateDbContext(host, generation);
+        var round = await assertions.Rounds.SingleAsync(token);
+        Assert.Equal(TaskPilotRoundState.Failed, round.State);
+        Assert.Contains("16000", round.Error);
+        Assert.Equal(0, await CountOutboxAsync(host, "SubmitExecution"));
     }
 
     [Fact]
@@ -617,6 +749,24 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 MaxConcurrency = 1,
                 SessionPolicy = TaskPilotSessionPolicy.PerMatter,
             };
+            var invalidDelay = createRequest with { Retry = new TaskPilotRetryPolicy { DelayMinutes = [61] } };
+            var invalid = await Assert.ThrowsAsync<AgwException>(() =>
+                host.InvokeEndpointAsync(
+                    ExtensionId,
+                    "rules-create",
+                    JsonSerializer.SerializeToElement(
+                        new
+                        {
+                            method = "POST",
+                            query = new Dictionary<string, string[]>(),
+                            body = invalidDelay,
+                        },
+                        JsonOptions
+                    ),
+                    TestContext.Current.CancellationToken
+                )
+            );
+            Assert.Equal(ErrorCodes.InvalidParam.Code, invalid.Code);
             ExtensionRuntimeIntegrationResponse created = await host.InvokeEndpointAsync(
                 ExtensionId,
                 "rules-create",

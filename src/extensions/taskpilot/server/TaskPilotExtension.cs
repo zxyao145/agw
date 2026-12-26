@@ -108,6 +108,13 @@ internal sealed record TaskPilotEndpoint
         },
         new()
         {
+            Id = "rules-options",
+            Method = "GET",
+            Path = "rules/options",
+            Summary = "List event sources and GitHub connections for rules",
+        },
+        new()
+        {
             Id = "rules-get",
             Method = "GET",
             Path = "rules/get",

@@ -6,6 +6,7 @@ using Agw.Events.Contracts;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.Sdk;
 using Agw.Extensions.Sdk.EntityFrameworkCore;
+using Agw.Integrations.Contracts;
 using Agw.Shared.Exceptions;
 using Json.Logic;
 using Json.Path;
@@ -77,6 +78,15 @@ internal sealed class TaskPilotEndpointService
                 (await _dbContext.Rules.OrderBy(rule => rule.CreateTime).ToArrayAsync(cancellationToken))
                     .Select(TaskPilotRuleMapping.ToSummary)
                     .ToArray(),
+                context.JsonOptions
+            ),
+            "rules-options" => JsonResponse(
+                new TaskPilotRuleOptions(
+                    await context.HostCapabilities.GetRequired<IEventSourceFacade>().ListNamesAsync(cancellationToken),
+                    await context
+                        .HostCapabilities.GetRequired<IConnectionAuthorizationFacade>()
+                        .ListGitHubConnectionsAsync(cancellationToken)
+                ),
                 context.JsonOptions
             ),
             "rules-get" => await GetRuleAsync(context, request, cancellationToken),
@@ -789,7 +799,6 @@ internal sealed class TaskPilotEndpointService
             || request.ProjectId == Guid.Empty
             || request.EventTypes.Count == 0 && request.Kind == TaskPilotRuleKind.Agent
             || request.MaxConcurrency is < 1 or > 64
-            || request.DataScope.MaximumBytes is < 1 or > 1_000_000
             || request.EventTypes.Any(string.IsNullOrWhiteSpace)
             || request.EmitTypes.Any(eventType =>
                 string.IsNullOrWhiteSpace(eventType)
@@ -799,8 +808,7 @@ internal sealed class TaskPilotEndpointService
                 || TaskPilotSystemSubscription.SystemTypes.Contains(eventType, StringComparer.Ordinal)
             )
             || request.Retry.DelayMinutes.Count == 0
-            || request.Retry.DelayMinutes.Any(delay => delay <= 0)
-            || request.Retry.MaximumDelayMinutes is < 1 or > 60
+            || request.Retry.DelayMinutes.Any(delay => delay is < 1 or > 60)
             || request.Retry.NotificationThreshold < 1
             || request.Retry.StopThreshold < request.Retry.NotificationThreshold
         )
