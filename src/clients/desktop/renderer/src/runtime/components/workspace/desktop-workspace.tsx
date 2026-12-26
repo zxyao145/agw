@@ -564,6 +564,7 @@ function DesktopWorkspaceSidebar({
       layout={layout}
       snapshot={snapshot}
       view={sidebarView}
+      instanceKey={sidebarInstanceKey(sidebarView.id, serverId, treeProject)}
       openRequest={workspaceLayout.openRequests[sidebarView.id]}
       conversation={conversation}
       files={{ ...files, onOpenSource: main.onOpenSource }}
@@ -638,6 +639,7 @@ function useWorkspaceLayout({
     main,
     getGroup,
     registry,
+    selectedProjectId,
     serverId,
     desktopBridge,
     isReconnecting,
@@ -651,6 +653,7 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
     main,
     getGroup,
     registry,
+    selectedProjectId,
     serverId,
     desktopBridge,
     isReconnecting,
@@ -694,7 +697,12 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
           onSelect={(entry) => runWorkspaceAction(props.host, entry, {})}
           onReloadSidebarView={(viewId) => {
             const view = registry.views.get(viewId);
-            if (view) void reloadExtensionView(props.host, view, sidebarInstanceKey(viewId));
+            if (view)
+              void reloadExtensionView(
+                props.host,
+                view,
+                sidebarInstanceKey(viewId, serverId, selectedProjectId),
+              );
           }}
         />
         <ColResizeSplit>

@@ -74,6 +74,7 @@ export class WorkspaceTabsStore {
       bridge: WorkspaceTabsBridge;
       resources: TabResources;
       reportError(message: string, error: unknown): void;
+      retainedTabId?(scope: TabGroupScope, key: string): string | undefined;
       onActivate?(): void;
     },
   ) {}
@@ -214,7 +215,9 @@ export class WorkspaceTabsStore {
   }
 
   public openExtensionView(viewId: string, params: JsonValue, options: ExtensionTabOptions): void {
-    this.open({ id: newTabId(), kind: "extension", viewId, params, sequence: 0, ...options });
+    const tab = { kind: "extension" as const, viewId, params, sequence: 0, ...options };
+    const id = this.options.retainedTabId?.(this.snapshot.scope!, tabKey(tab)) ?? newTabId();
+    this.open({ id, ...tab });
   }
 
   public activate(tabId: string): void {
