@@ -2,7 +2,7 @@
 title: "Use extensions"
 description: "Install, enable, and manage Desktop and Server extensions, file viewers, and themes."
 weight: 105
-lastmod: 2026-12-25
+lastmod: 2026-12-26
 translationKey: docs/guides/extensions
 ---
 
@@ -16,7 +16,7 @@ Desktop ships with bundled extensions enabled on first run. You can disable or u
 | --- | --- |
 | **Markdown** | Opens `*.md`, `*.markdown`, and text files with **Mixed** (block editor), **Preview** (read-only rendering), and **Code** (Monaco editor with formatting), including Mermaid diagram rendering and text encoding switching |
 | **Image Viewer** | Displays PNG, APNG, JPEG, GIF, WebP, AVIF, BMP, ICO, and SVG images with zoom, drag-to-pan, and pixel/file size details |
-| **Git** | Adds a **Repositories** sidebar and **Git** main view to manage default-branch checkouts and feature worktrees, browse branches, and inspect uncommitted changes |
+| **Git** | Adds a **Repositories** sidebar and **Git** main view to manage default-branch checkouts and [feature worktrees]({{< relref "/docs/guides/git-worktrees" >}}), browse branches, and inspect uncommitted changes |
 | **Soft Theme** | Provides soft light and dark themes |
 | **暖纸山居** | Provides light and dark themes with an ink mountain backdrop |
 
@@ -46,8 +46,9 @@ Download a **Server** or **Server + Desktop** ZIP from the [Extension Marketplac
 
 Server extensions run inside AGW Hosts. Administrators place them under `Extensions:Directory` while Hosts are stopped, then restart to load them. Repository workspace extensions include:
 
-- **TaskPilot**: converts subscribed events into user-owned matters and serialized execution rounds, running an Agent or managing GitHub pull request deliveries through the user's GitHub Connection, with a paired Desktop main view.
-- **Feishu**: provides a Feishu notification channel, card actions, and account binding, with a paired Desktop settings view.
+- **Linear**: lets agents read Linear issues, projects, and comments, with optional write access. See [Integrations]({{< relref "/docs/guides/integrations" >}}).
+- **TaskPilot** ([guide]({{< relref "/docs/guides/taskpilot" >}})): converts subscribed events into user-owned matters and serialized execution rounds, running an Agent or managing GitHub pull request deliveries through the user's GitHub Connection, with a paired Desktop main view.
+- **Feishu** ([guide]({{< relref "/docs/guides/feishu" >}})): provides a Feishu notification channel, card actions, and account binding, with a paired Desktop settings view.
 
 ### Enable and use
 

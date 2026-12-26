@@ -2,11 +2,11 @@
 title: "开发环境与运行"
 description: "安装依赖，独立运行后端、Web、Desktop 或 Mobile。"
 weight: 10
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/development/setup
 ---
 
-前提：.NET 10 SDK、Node.js 24、pnpm 12.5.1（版本由 `src/package.json` 的 `packageManager` 指定）和 Git。只有构建容器镜像时才需要 Docker Buildx。以下应用命令在 AGW 仓库执行，文档站本身不依赖这些工具链。
+前提：.NET 10 SDK、Node.js 26、pnpm 12.5.1（版本由 `src/package.json` 的 `packageManager` 指定）和 Git。只有构建容器镜像时才需要 Docker Buildx。以下应用命令在 AGW 仓库执行，文档站本身不依赖这些工具链。
 
 ## 后端
 

@@ -2,7 +2,7 @@
 title: "Scheduled jobs"
 description: "Schedule Agent or Agentflow runs with Events Timers and inspect delivery attempts."
 weight: 70
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/jobs
 ---
 
@@ -35,7 +35,7 @@ A scheduled task may run without anyone available to clarify it. Specify the sou
 
 ## Execution, retries, and pausing
 
-Jobs in the same Project can execute concurrently. Each delivery starts or resumes a background execution in the Project with Full access; requests that need a human answer or HumanGate are rejected. When an execution failure is retryable, Events schedules the next attempt using `Events:Delivery:BaseBackoff`, `Events:Delivery:MaxBackoff`, and `Events:Delivery:MaxAttempts`. These settings apply to Event deliveries rather than to an individual Job. After the attempt limit, that delivery becomes `Parked` and can be retried from Events. The Job remains enabled, and future Timer occurrences continue to create deliveries.
+Jobs in the same Project can execute concurrently. Each delivery starts or resumes a background execution in the Project with Full access. When the target is an agent, a request that needs a human answer fails the run. When the target is an Agentflow, its agents can ask with `ask_user_question` and wait for an answer. A Human Gate is unavailable in both cases. When an execution failure is retryable, Events schedules the next attempt using `Events:Delivery:BaseBackoff`, `Events:Delivery:MaxBackoff`, and `Events:Delivery:MaxAttempts`. These settings apply to Event deliveries rather than to an individual Job. After the attempt limit, that delivery becomes `Parked` and can be retried from Events. The Job remains enabled, and future Timer occurrences continue to create deliveries.
 
 Each completed delivery attempt records its time, result, error, and execution turn. Disabling a Job cancels its future Timer schedule, while already-created deliveries continue under Events rules. Deleting a Job cancels deliveries that have not submitted an execution; submitted executions continue to completion.
 
@@ -81,7 +81,7 @@ Jobs schedule Agent or Agentflow work through Events Timers. Background Agents c
 2. Create a Job with instructions and a schedule; configure Background Agents for delegated subtasks.
 3. Inspect status, results, and errors in task records and adjust the schedule as needed.
 
-Closing Chat does not automatically cancel execution, but the Server and its execution workers must keep running. Background Agents cannot wait for new human approval. Unattended Jobs cannot automatically complete requests that need a real human answer or HumanGate decision.
+Closing Chat does not automatically cancel execution, but the Server and its execution workers must keep running. Background Agents cannot wait for new human approval. Run flows with a Human Gate from Chat. See [Weekly project report]({{< relref "/docs/examples/weekly-report" >}}) for a complete example.
 
 ## Jobs API
 

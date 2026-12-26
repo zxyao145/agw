@@ -2,11 +2,11 @@
 title: "配置 Integrations"
 description: "连接自己的外部服务账号，并授权 Agent 使用。"
 weight: 100
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/integrations
 ---
 
-集成让自定义 Agent 使用已授权的外部服务账号，例如读取 GitHub 中的资料。同一种服务可以配置多个账号，Agent 选择其中一个使用。当前内建目录提供 GitHub。
+集成让自定义 Agent 使用已授权的外部服务账号，例如读取 GitHub 中的资料。同一种服务可以配置多个账号，Agent 选择其中一个使用。内建目录提供 GitHub；管理员安装并启用 Linear 扩展后，目录中还会出现 Linear。
 
 开始前，准备服务要求的认证资料，并确认该账号可以访问任务需要的资源。
 
@@ -32,6 +32,23 @@ Alias 创建后不可修改，并在当前用户内唯一；只能使用小写�
 ## 所有权与凭据
 
 安装设置和 Connection 都属于当前用户。修改接入设置后，当前用户的相关连接需要重新检查；其他用户的连接不受影响。Agent 只能使用属于当前用户且处于 Ready 状态的连接。凭据读取、OAuth 和工具调用都验证所有权。
+
+## 连接 Linear
+
+Linear 由独立的 [Server 扩展]({{< relref "/docs/operations/extensions" >}})提供，使用 API Key 认证：
+
+| 字段 | 填写 |
+| --- | --- |
+| Read-only API key | 在 Linear 中创建的个人 API Key，只授予 Read 权限，必填 |
+| Write API key | 可选。需要让 Agent 创建或更新 issue、发表评论时填写 |
+
+不填写第二项时，Agent 只能读取 issue、项目与评论。建议先使用只读连接，确认结果后再添加写入权限。
+
+## 适合怎样的 Agent
+
+- 读取类任务可以直接使用，例如“列出我最近更新的 5 个仓库，并用一句话说明用途”。
+- `clone_repository` 会在 Project 工作目录中写入文件，仍受审批设置约束。
+- 需要在事件来源中访问受保护的接口时，HTTP poll 的认证方式可以选择 **Connection**，直接使用这里的连接。
 
 ## 当前限制
 

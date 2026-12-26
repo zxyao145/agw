@@ -2,7 +2,7 @@
 title: "Projects、文件与工作目录"
 description: "设置主目录与附加目录，区分文件浏览目录与 Agent 默认工作目录。"
 weight: 50
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/projects
 ---
 
@@ -12,9 +12,9 @@ Project 把一项工作的文件目录、背景资料和会话放在一起。例
 
 ## 配置工作空间
 
-1. 创建 Project，填写 **Primary directory**（主工作目录，必填）。在 Settings 的 Projects 表单中输入名称时，会自动填入 `~/.agw/<项目文件夹名>`；Desktop 标题栏新建 Project 时，**Workspace (optional)** 留空也使用这个路径。
+1. 创建 Project，填写 **Primary directory**（主工作目录，必填）。在 Settings 的 Projects 表单中输入名称时，会自动填入 `~/.agw/<项目文件夹名>`；Desktop 标题栏新建 Project 时，**Workspace** 留空也使用这个路径。
 2. 如需同时浏览其他路径，添加 Additional directories。每个关联有稳定 ID；修改路径会生成新 ID。
-3. 在 Chat 工作区的 Files 中用目录下拉框切换浏览根，检查文件与 Git 访问，详见[文件浏览与 Git 变更审查]({{< relref "/docs/features/files-git" >}})。
+3. 在 Chat 工作区的 Files 中用目录下拉框切换浏览根，检查文件与 Git 访问，详见[文件浏览与 Git 变更审查]({{< relref "/docs/features/files-git" >}})。同时进行多项开发时，参见 [Git 仓库与功能 worktree]({{< relref "/docs/guides/git-worktrees" >}})。
 4. 在该 Project 中运行 Agent，验证任务使用预期的主工作目录。
 
 Project 表单还提供 **Tools**、**Skills**、**MCP Tool Server**、**Integrations** 和 **Environment Variables** 标签。这里的配置在运行时与自定义 Agent 自身的配置合并，适合放置整个 Project 共用的能力。

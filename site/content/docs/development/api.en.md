@@ -2,11 +2,13 @@
 title: "APIs and execution protocols"
 description: "Distinguish management JSON APIs, SignalR execution, and A2A."
 weight: 30
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/development/api
 ---
 
 Prerequisites: access to a development Server and a valid authenticated identity, such as an API Key or a browser session. Use current OpenAPI and owning-module Contracts for exact fields; this site does not duplicate the complete schema.
+
+See [Management API]({{< relref "/docs/reference/http-api" >}}) for paths by feature, [Call an agent from a script]({{< relref "/docs/examples/api-automation" >}}) for a runnable example, and [Expose agents over A2A]({{< relref "/docs/guides/a2a-server" >}}) for the A2A server.
 
 ## Protocol boundaries
 

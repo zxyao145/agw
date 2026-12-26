@@ -2,13 +2,15 @@
 title: "API 与执行协议"
 description: "区分管理 JSON API、SignalR 执行与 A2A 协议。"
 weight: 30
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/development/api
 ---
 
 AGW 的管理操作和任务执行使用不同接口。创建或查询配置使用普通 HTTP JSON API；持续接收 Agent 回复和状态使用 SignalR 执行连接；对接其他 Agent 系统时可以使用 A2A。
 
 接入前，先准备可访问的开发 Server 和有效的认证身份，例如 API Key 或浏览器登录会话。具体参数以运行实例的 OpenAPI 及所属模块 `Contracts` 中的类型定义为准，避免照抄与运行版本不一致的请求。
+
+按功能查找接口路径时使用[管理 API]({{< relref "/docs/reference/http-api" >}})，可以直接运行的示例见[在脚本中调用 Agent]({{< relref "/docs/examples/api-automation" >}})，对外提供 A2A 服务的方法见[通过 A2A 对外提供 Agent]({{< relref "/docs/guides/a2a-server" >}})。
 
 ## 协议边界
 

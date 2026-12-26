@@ -2,7 +2,7 @@
 title: "快速开始"
 description: "安装 AGW 并完成第一次对话。"
 weight: 10
-lastmod: 2026-09-15
+lastmod: 2026-12-26
 translationKey: docs/start/_index
 icon: fa-solid fa-rocket
 ---
@@ -13,4 +13,4 @@ icon: fa-solid fa-rocket
 2. [安装与配置 Server]({{< relref "/docs/start/install" >}})：选择安装包，完成初始化和客户端连接。
 3. [开始第一次对话]({{< relref "/docs/start/first-chat" >}})：配置模型和 Agent，验证一次连续对话。
 
-遇到不熟悉的名词时，查阅[核心概念]({{< relref "/docs/start/concepts" >}})。
+遇到不熟悉的名词时，查阅[核心概念]({{< relref "/docs/start/concepts" >}})；关于费用、数据和安装的疑问，查看[常见问题]({{< relref "/docs/start/faq" >}})。

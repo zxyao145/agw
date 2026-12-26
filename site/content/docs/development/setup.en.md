@@ -2,11 +2,11 @@
 title: "Development setup"
 description: "Install dependencies and run the backend, Web, Desktop, or Mobile independently."
 weight: 10
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/development/setup
 ---
 
-Prerequisites: .NET 10 SDK, Node.js 24, pnpm 12.5.1 (pinned by `packageManager` in `src/package.json`), and Git. Docker Buildx is needed only for container images. These application commands run in the AGW repository; the documentation site does not depend on this toolchain.
+Prerequisites: .NET 10 SDK, Node.js 26, pnpm 12.5.1 (pinned by `packageManager` in `src/package.json`), and Git. Docker Buildx is needed only for container images. These application commands run in the AGW repository; the documentation site does not depend on this toolchain.
 
 ## Backend
 

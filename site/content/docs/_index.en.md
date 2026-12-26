@@ -2,7 +2,7 @@
 title: "Documentation"
 description: "From your first conversation to operating your own agent service."
 weight: 1
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/_index
 type: docs
 sidebar_root_for: self
@@ -21,7 +21,9 @@ Choose the path that matches your task. Start with Getting started for a new ins
 - [Getting started]({{< relref "/docs/start" >}}): concepts, installation choices, and your first conversation.
 - [AGW features]({{< relref "/docs/features" >}}): explore custom agents, Agentflow, agent handoffs, image input, memory, working modes, structured responses, tool approval, file and Git change review, multiple clients, and third-party sign-in.
 - [User guide]({{< relref "/docs/guides" >}}): agents, projects, workflows, and scheduled jobs.
-- [Operations]({{< relref "/docs/operations" >}}): hosting, authentication, backups, and troubleshooting.
+- [Examples]({{< relref "/docs/examples" >}}): work through code review, weekly reports, issue triage, and scripting.
+- [Operations]({{< relref "/docs/operations" >}}): hosting, authentication, security, monitoring, backups, and troubleshooting.
+- [Reference]({{< relref "/docs/reference" >}}): built-in tools, management API, command line, shortcuts, and error codes.
 - [Development]({{< relref "/docs/development" >}}): source setup, module boundaries, and extensions.
 {.cards}
 

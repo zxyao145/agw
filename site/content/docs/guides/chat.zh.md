@@ -2,7 +2,7 @@
 title: "Chat 与执行记录"
 description: "运行对话、发送图片、排队与回合内追加输入、处理人工输入并检查执行状态。"
 weight: 40
-lastmod: 2026-12-24
+lastmod: 2026-12-26
 translationKey: docs/guides/chat
 ---
 
@@ -13,7 +13,7 @@ Chat 是向 Agent 或 Agentflow 提交任务、查看结果的地方。同一会
 ## 一次交互
 
 1. 打开 Chat，选择 Project：Desktop 在窗口顶部的项目标签页中选择，Web 在左侧栏顶部的下拉框中选择。然后在输入框左上方的选择器中选择执行目标。
-2. 输入任务，按需附加图片，按 Ctrl/Shift+Enter 或点击发送按钮发送；单独按 Enter 换行。
+2. 输入任务，按需附加图片，按 Enter 或点击发送按钮发送，按 Shift+Enter 换行。需要编写较长内容时，点击 **Expand input** 放大输入框，此时 Enter 用于换行。
 3. 查看流式回复与工具活动；如果出现审批或用户输入请求，在当前会话中处理。
 4. 回看会话记录，确认结果与执行状态。
 
@@ -28,7 +28,7 @@ Web、Desktop、Mobile 支持文本和 JPEG、PNG、GIF、WebP 图片。Web 和 
 | --- | --- |
 | 在行首或空格后输入 `/` | 显示命令建议：自定义 Agent 列出可用的 Skills 和 Tools，Claude Code 列出它的斜杠命令 |
 | 输入 `@` | 搜索当前 Project 中的文件，最多显示 8 条 |
-| 上下方向键与 Enter | 在建议列表中切换并选中 |
+| 上下方向键，再按 Enter 或 Tab | 在建议列表中切换并选中 |
 | **+** 按钮 | 开启 Plan mode（配置了 Mode ToolBlock 的自定义 Agent），或插入 Skills 和 Tools |
 | 闪电按钮 | 打开 **Quick Text Insert**，插入在 **Quick prompts** 页面维护的常用文字 |
 | 权限下拉框 | 选择工具权限模式，修改在下一回合生效 |
@@ -74,7 +74,7 @@ Agentflow 运行时，Steer 发送给正在运行的 Agent 节点，节点能否
 
 Conversation Settings 显示当前会话的 ID、消息数、创建时间和更新时间，以及 **Engine Sessions**（在会话未运行时查看并归档 External Agent 绑定的 provider session）和两项执行设置：
 
-- **Only Stream Turn Result**：只推送每一回合的 Result，并自动拒绝需要人工处理的提问和工具审批；会话历史仍完整保存。它只对 External Agent 和开启 Generate Turn Summary 的自定义 Agent 生效，从下一回合开始生效。
+- **Only Stream Turn Result**（Web 中显示为 **Only Turn Result**）：只推送每一回合的 Result，并自动拒绝需要人工处理的提问和工具审批；会话历史仍完整保存。它只对 External Agent 和开启 Generate Turn Summary 的自定义 Agent 生效，从下一回合开始生效。
 - **Environment Variables**：随执行发送的环境变量。
 
 这些设置按 Project 保存在当前客户端中，换一台设备或浏览器需要重新设置。
@@ -94,6 +94,8 @@ Desktop 的每个 Server、Project、Conversation 组合有独立执行连接。
 打开会话时先显示最近的消息，向上滚动时每次加载 50 条更早的消息。Desktop 还提供用户输入导航，列出会话中的每一条用户输入，包括尚未加载的早期输入；点击后跳转到该输入，并按需加载更早的历史。
 
 回合被中断或失败时，未完成的消息和带致命错误的消息仍显示在会话中，但不会进入后续回合的模型上下文，也不会交给切换后的 Agent。
+
+需要检查模型实际收到的内容或工具失败的原因时，使用[执行追踪]({{< relref "/docs/guides/observability" >}})。
 
 如界面与预期不符，先确认 Server 和会话选择，检查等待输入状态，再看服务日志。工作目录与权限调整会在下一回合生效。
 

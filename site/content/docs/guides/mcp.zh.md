@@ -2,7 +2,7 @@
 title: "MCP 服务"
 description: "连接工具服务，并核对服务端的网络与进程环境。"
 weight: 90
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/guides/mcp
 ---
 
@@ -31,6 +31,22 @@ MCP（Model Context Protocol）是一种让 Agent 使用外部工具的协议。
 | http | AGW 访问正在运行的工具服务。连接 SSE 服务时也选择 `http`，AGW 会自动识别服务使用的 HTTP 传输方式 | 服务地址和认证方式正确，执行主机能够访问 |
 
 例如，stdio 命令在个人终端能运行，但 Server 使用另一个账号或运行在容器中时，可能找不到同一个程序。应在 Server 所用环境中检查命令和环境变量。远程地址则需要从执行主机测试连通性。
+
+## 配置示例
+
+以下示例接入官方的文件系统 MCP 服务，让 Agent 读取一个目录。Server 主机需要安装 Node.js：
+
+| 字段 | 填写 |
+| --- | --- |
+| Transport Type | `stdio` |
+| Command | `npx` |
+| Arguments | 每行填写一项：`-y`、`@modelcontextprotocol/server-filesystem`、`/work/reference` |
+
+首次启动会下载程序包，可能需要等待。官方 Docker 镜像不包含 Node.js，需要在派生镜像中安装。
+
+远程服务选择 `http`，填写服务地址，并在请求头中加入对方要求的凭据，例如 `Authorization`。
+
+MCP 工具会占用模型的上下文，工具过多时也会降低选择的准确性。只为 Agent 绑定当前任务需要的服务。
 
 ## 与 Integrations 的区别
 

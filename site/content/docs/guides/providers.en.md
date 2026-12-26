@@ -2,7 +2,7 @@
 title: "Model providers"
 description: "Configure providers, models, and model-provider links with accurate limits."
 weight: 10
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/providers
 ---
 
@@ -25,6 +25,29 @@ Current protocols include `OpenAIChatCompletions`, `OpenAIResponses`, `Anthropic
 ![AGW Desktop: create a Provider with its protocol, endpoint, authentication, and models. No credentials have been entered.](/images/screenshots/provider-create.png)
 {caption="AGW Desktop: create a Provider with its protocol, endpoint, authentication, and models. No credentials have been entered."}
 
+## Choose the protocol for your service
+
+The service's API decides the protocol. Check the endpoint path in its documentation:
+
+| Protocol | API it matches | Fetching models |
+| --- | --- | --- |
+| `OpenAIChatCompletions` | `/chat/completions`, used by most OpenAI-compatible services | Needs an API Key |
+| `OpenAIResponses` | `/responses`; required when used with Codex | Needs an API Key |
+| `Anthropic` | `/v1/messages`; required when used with Claude Code | Create models manually |
+| `OllamaNative` | Ollama's own API | No API Key; also reads context windows |
+
+If a service offers several protocols, create a Provider for each and link them to the same model.
+
+### Example: a local Ollama
+
+1. Download a model on the Ollama host, such as `ollama pull qwen3`. Choose one that supports tool calls.
+2. Create a Provider with `OllamaNative` and the address `http://localhost:11434`. No Auth Configs are needed.
+3. In the **Models** tab, click **Fetch Models**, select the model, and save.
+
+Enter the address as seen from the Server. When the Server runs in Docker and Ollama on the host, `localhost` is the container itself, so use a host address the container can reach, such as `http://host.docker.internal:11434` with Docker Desktop.
+
+Small models may not call tools reliably. Verify a plain conversation first, then a simple file-reading task.
+
 ## Context limits
 
 Each model has length limits. Configure these two values separately:
@@ -37,6 +60,16 @@ Both values must be positive integers, and maximum output must be smaller than t
 When discovering a model, AGW may fill in `256,000` for the context window and `64,000` for maximum output tokens as defaults. These values do not guarantee that the selected model supports those lengths. Use the limits published by your model service provider. Values that are too high can cause requests to be rejected. If short conversations work but longer ones fail, check these two settings first, then consult the Server logs for the specific error.
 
 Success means an agent completes a conversation. Fix invalid credentials, endpoints, or unavailable models before adding tools. Keep real API keys out of shared prompts and Git files.
+
+## When the connection fails
+
+| Symptom | Check |
+| --- | --- |
+| 401 or 403 | Whether the API Key is correct, enabled, and allowed to use the model |
+| 404 | Whether protocol and address match, including a missing or extra `/v1` |
+| No model list | Whether the service has a model list API; otherwise create models on the **Models** page |
+| Long conversations fail while short ones work | Whether the context window and maximum output exceed the real limits |
+| Errors after setting a thinking level | Whether the model supports it; clear it and retry |
 
 ## Implementation and references
 

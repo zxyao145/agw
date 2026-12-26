@@ -2,7 +2,7 @@
 title: "Chat and execution history"
 description: "Run conversations, attach images, queue or steer turns, handle human input, and inspect execution state."
 weight: 40
-lastmod: 2026-12-24
+lastmod: 2026-12-26
 translationKey: docs/guides/chat
 ---
 
@@ -13,7 +13,7 @@ Connect to the intended Server and prepare a working agent or agentflow. For an 
 ## An interaction
 
 1. Open Chat and select the Project: in Desktop, use the project tabs at the top of the window; in Web, use the dropdown at the top of the left sidebar. Then choose the execution target in the selector at the top-left of the message box.
-2. Enter the task, optionally attach images, and press Ctrl/Shift+Enter or click the send button. Enter alone inserts a new line.
+2. Enter the task, optionally attach images, and press Enter or click the send button. Shift+Enter inserts a new line. For longer text, click **Expand input** to enlarge the composer; Enter then inserts a new line.
 3. Read streamed output and tool activity. Handle approval or user input requests in the conversation.
 4. Review the conversation history and final execution state.
 
@@ -74,7 +74,7 @@ The top of the conversation list refreshes the list, deletes all history (**Dele
 
 Conversation Settings shows the conversation ID, message count, and creation and update times, **Engine Sessions** (for listing and archiving External Agent provider sessions when the conversation is not running), and two execution settings:
 
-- **Only Stream Turn Result**: streams only each turn's Result and automatically declines questions and tool approvals that need a person; the full history is still saved. It applies only to external agents and to custom agents with Generate Turn Summary enabled, starting with the next turn.
+- **Only Stream Turn Result** (shown as **Only Turn Result** in Web): streams only each turn's Result and automatically declines questions and tool approvals that need a person; the full history is still saved. It applies only to external agents and to custom agents with Generate Turn Summary enabled, starting with the next turn.
 - **Environment Variables**: environment variables sent with each execution.
 
 These settings are stored per Project in the current client, so another device or browser needs its own settings.
@@ -94,6 +94,8 @@ The server persists conversation and tool activity in batches. The Host template
 A conversation opens at its most recent messages, and scrolling up loads 50 older messages at a time. Desktop also offers user input navigation, which lists every user input in the conversation, including early inputs that are not loaded yet; selecting one jumps to it and loads older history as needed.
 
 When a turn is interrupted or fails, unfinished messages and messages with fatal errors stay visible in the conversation but are excluded from later turns' model context and from handoffs to another agent.
+
+To see what the model actually received or why a tool failed, use [execution traces]({{< relref "/docs/guides/observability" >}}).
 
 If the UI looks wrong, first check the selected Server and conversation, then pending input requests and Server logs. Workspace and permission changes take effect on the next turn.
 

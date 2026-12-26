@@ -2,7 +2,7 @@
 title: "Tools 与 Skills"
 description: "为 Agent 选择工具和任务说明，理解权限与项目绑定。"
 weight: 80
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/guides/tools-skills
 ---
 
@@ -25,12 +25,16 @@ translationKey: docs/guides/tools-skills
 | --- | --- | --- |
 | Todo | 用持久保存的待办清单跟踪多步骤工作 | Agent、Project |
 | Mode | 在 Plan 与 Execute 之间切换，见 [Plan 与 Execute 模式]({{< relref "/docs/features/plan-execute" >}}) | Agent、Project |
-| File Access | 读取和修改 Project 工作目录中的文件 | Agent、Project |
+| File Readonly Access | 只读取和搜索 Project 工作目录中的文件 | Agent、Project |
+| File Access | 读取和修改 Project 工作目录中的文件，已包含 File Readonly Access | Agent、Project |
 | User Memory | 当前用户跨 Project 使用的记忆 | Agent、Project |
 | Project Memory | 当前 Project 共享的记忆，保存在数据库或主目录中，见[记忆]({{< relref "/docs/features/memory" >}}) | Agent、Project |
 | Background Agents | 把工作委派给明确允许的 Agent，需要在 **Allowed delegation targets** 中选择目标 | 仅 Agent |
+| Notification | 查询通知目标、发送通知并检查送达状态 | 仅 Agent |
 
-File Access 中的 `file_access_read`、`file_access_read_lines`、`file_access_ls` 和 `file_access_grep` 是只读工具，可以在 Plan 模式中使用；`file_access_write`、`file_access_delete`、`file_access_replace` 和 `file_access_replace_lines` 需要写入权限。
+File Access 中的 `file_access_read`、`file_access_read_lines`、`file_access_ls` 和 `file_access_grep` 是只读工具，可以在 Plan 模式中使用；`file_access_write`、`file_access_delete`、`file_access_replace` 和 `file_access_replace_lines` 需要写入权限。只需要阅读资料的 Agent 应选择 File Readonly Access。
+
+除 ToolBlock 外，还可以单独选择网页搜索、网页读取、Shell、提问和发布事件等工具。每个工具的权限及 Plan 模式限制见[内置工具]({{< relref "/docs/reference/tools" >}})。
 
 ![AGW Desktop：在 Agent 的 Tools 中按组选择 ToolBlocks，并查看各组包含的工具。](/images/screenshots/tool-blocks.png)
 {caption="AGW Desktop：在 Agent 的 Tools 中按组选择 ToolBlocks，并查看各组包含的工具。"}

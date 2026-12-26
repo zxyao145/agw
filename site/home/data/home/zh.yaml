@@ -45,13 +45,28 @@ cards:
       icon: fa-solid fa-clock
       desc: 按一次性、固定间隔或 Cron 执行 Agent 和工作流，并查看每次尝试的运行记录。
       url: https://docs.agw-ai.dev/zh/docs/guides/jobs/
+    - title: Events
+      meta: 05 / 事件触发
+      icon: fa-solid fa-bolt
+      desc: 收到 Webhook、接口数据变化或其他任务完成时，自动启动对应的 Agent，失败后按间隔重试。
+      url: https://docs.agw-ai.dev/zh/docs/guides/events/
     - title: Tools & Integrations
-      meta: 05 / 外部能力
+      meta: 06 / 外部能力
       icon: fa-solid fa-plug
       desc: 通过工具、Skills、MCP 和配置好的集成连接，让 Agent 使用任务需要的能力。
       url: https://docs.agw-ai.dev/zh/docs/guides/integrations/
+    - title: Code review & Git
+      meta: 07 / 代码审查
+      icon: fa-solid fa-code-branch
+      desc: 逐行评论 Agent 的改动并交回修改，用独立目录同时进行多项开发。
+      url: https://docs.agw-ai.dev/zh/docs/features/files-git/
+    - title: Trace
+      meta: 08 / 执行追踪
+      icon: fa-solid fa-magnifying-glass-chart
+      desc: 查看每一步的模型输入、工具参数、用时与 Token 用量，找到结果不符合预期的原因。
+      url: https://docs.agw-ai.dev/zh/docs/guides/observability/
     - title: Web · Desktop · Mobile
-      meta: 06 / 访问方式
+      meta: 09 / 访问方式
       icon: fa-solid fa-laptop
       desc: 从浏览器、独立桌面客户端或移动端连接自己的 Server，按场景选择使用入口。
       url: https://docs.agw-ai.dev/zh/docs/guides/clients/
@@ -87,7 +102,10 @@ paths:
   link_label: 打开文档
   items:
     - {title: 第一次使用, icon: fa-solid fa-rocket, desc: '选择安装方式，初始化服务，完成第一次模型对话。', url: 'https://docs.agw-ai.dev/zh/docs/start/'}
+    - {title: 从示例开始, icon: fa-solid fa-list-check, desc: '完整走一遍代码审查、项目周报、issue 分诊与脚本调用。', url: 'https://docs.agw-ai.dev/zh/docs/examples/'}
     - {title: 部署自己的服务, icon: fa-solid fa-server, desc: '从单机到 Control/Data Plane，了解配置、认证和备份。', url: 'https://docs.agw-ai.dev/zh/docs/operations/'}
+    - {title: 安全与监控, icon: fa-solid fa-shield-halved, desc: '了解 Agent 的实际权限，完成对外访问前的检查。', url: 'https://docs.agw-ai.dev/zh/docs/operations/security/'}
+    - {title: 查阅参考, icon: fa-solid fa-book, desc: '内置工具、管理 API、命令行、快捷键与错误码。', url: 'https://docs.agw-ai.dev/zh/docs/reference/'}
     - {title: 参与开发, icon: fa-solid fa-code, desc: '运行源码，理解模块边界，扩展工具与集成。', url: 'https://docs.agw-ai.dev/zh/docs/development/'}
 faq:
   eyebrow: 开始之前
@@ -99,6 +117,8 @@ faq:
       answer: 第一次在本机使用，选 Full：它包含客户端和 Server 后台服务。如果已经有可连接的 Server，选 Client。两种安装包使用相同的应用标识，只需安装其中一种。
     - question: 可以自动执行定时任务吗？
       answer: 可以。用 Jobs 设置执行时间，用 Agentflows 组织多个步骤。先手动验证任务能正常完成，再设置自动运行。无人值守任务无法自动完成需要人工审批或补充信息的步骤，应先调整任务要求和权限。
+    - question: Agent 能访问电脑上的哪些内容？
+      answer: 文件工具只访问 Project 中设置的目录。Shell 命令和外部 Agent 使用运行 Server 的系统账号，可以访问该账号能访问的内容。AGW 不提供操作系统级别的隔离，建议使用单独的低权限账号运行，并只与相互信任的人共用。
     - question: 当前版本稳定吗？
       answer: AGW 处于 1.0 之前的开发阶段。数据库结构、接口和界面可能随版本变化，升级前应阅读发布说明并备份数据。
 cta:

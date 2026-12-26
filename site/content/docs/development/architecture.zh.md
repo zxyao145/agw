@@ -2,7 +2,7 @@
 title: "架构与模块边界"
 description: "理解模块化单体、数据所有权和客户端包分工。"
 weight: 20
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/development/architecture
 ---
 
@@ -29,6 +29,30 @@ flowchart LR
 | Infrastructure | 连接数据库和外部系统 | 持久化、外部服务适配和具体实现 |
 
 Domain 中的 Entity 保存状态。单个 Aggregate 的业务规则由 Behavior 处理；需要其他 Aggregate 信息的规则由 DomainService 处理。Application 读取数据、协调调用并保存变更。普通增删改查由 Application 直接完成。
+
+## 按功能查找模块
+
+源码位于 `src/server/`：
+
+| 模块 | 负责内容 |
+| --- | --- |
+| `Agw.Agents` | Agent、Agentflow、MCP 服务定义 |
+| `Agw.Agents.Execution` | 回合执行、SignalR、审批、检查点 |
+| `Agw.Projects` | Project、会话、历史与执行追踪 |
+| `Agw.Events` | 事件来源、订阅、投递与定时计划 |
+| `Agw.Jobs` | Job 接口与 `agw-job` Skill，定时由 Events 负责 |
+| `Agw.Notifications` | 通知、提问与渠道派发 |
+| `Agw.Tools` | 内置工具、ToolBlock 与用户记忆 |
+| `Agw.Skills` | Local、Remote 与内置 Skill |
+| `Agw.Integrations` | 集成目录、OAuth 与 Connection |
+| `Agw.Providers` | Provider、Model 与 Model Provider |
+| `Agw.Files` | 文件浏览、搜索与 Git 操作 |
+| `Agw.Auth` | 登录、API Key 与当前用户 |
+| `Agw.Setup` | 首次初始化 |
+| `Agw.Extensions` | Server 扩展的加载与管理 |
+| `Agw.A2A` | A2A 服务端 |
+
+`Agw.Data` 集中存放实体类型，`Agw.Infrastructure` 实现数据库访问，`Agw.Host` 组合各模块。以 `.Contracts` 结尾的项目只包含供其他模块使用的接口与数据类型。
 
 ## 数据所有权
 

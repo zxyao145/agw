@@ -2,7 +2,7 @@
 title: "安装与配置 Server"
 description: "选择安装方式，完成 Server 初始化并连接客户端。"
 weight: 20
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/start/install
 aliases: ["/docs/start/setup/"]
 ---
@@ -25,7 +25,7 @@ AGW 需要一个持续运行的 Server，以及用来操作它的客户端。首
 2. 按平台选择 Full 或 Client。Windows、Ubuntu 当前提供 x64；macOS 提供 x64 和 arm64。
 3. Full 首次启动时完成 Server 的初始化；Client 连接现有 Server。
 
-Full 和 Client 使用相同的应用标识，只能安装其中一种。Full 安装包含 Desktop Client 以及当前用户级 Server 后台服务；关闭 Desktop 不会自动停止 Server。安装包当前未签名或公证。
+Full 和 Client 使用相同的应用标识，只能安装其中一种。Full 安装包含 Desktop Client 以及当前用户级 Server 后台服务；关闭 Desktop 不会自动停止 Server。macOS 安装包经过 Apple 签名与公证。Windows 首次运行安装程序时，系统可能显示来源提示，请确认文件来自本项目的 Releases 页面。
 
 ![AGW Desktop 对话界面：选择 Project 和 Agent 后输入消息。](/images/screenshots/desktop-chat.png)
 {caption="AGW Desktop 对话界面：选择 Project 和 Agent 后输入消息。"}
@@ -64,11 +64,11 @@ Docker 镜像不包含 Claude Code、Codex、Pi 等任何外部 Agent；如需�
 
 ### 连接客户端
 
-- 远程 Web 使用管理员密码登录，获得会话 Cookie。Server 配置了身份提供商时，Web 登录页还会显示第三方账号按钮；Desktop 在 **Settings → Connections & app** 中每个 Server 下方显示 **Sign in with …** 按钮，通过系统浏览器登录后自动获得 API Key，见[配置与认证]({{< relref "/docs/operations/configuration" >}})。
+- 远程 Web 使用管理员密码登录，获得会话 Cookie。Server 配置了身份提供商时，Web 登录页还会显示第三方账号按钮；Desktop 在 **Settings → Servers** 中每个 Server 下方显示 **Sign in with …** 按钮，通过系统浏览器登录后自动获得 API Key，见[配置与认证]({{< relref "/docs/operations/configuration" >}})。
 - Desktop、Mobile 和自动化使用 API Key，通过 `Authorization: Bearer agw_...` 请求头发送。API Key 明文只在创建时显示一次。
 - Desktop Full 的本地初始化由 Server 页面完成，主进程随后配置自己的 API Key，并使用操作系统凭据存储保护它。
 
-API Key（访问密钥）相当于客户端连接 Server 的钥匙。给 Desktop Client 或 Mobile 配置远程连接时，先登录 Web，在 **Settings** 的 **Server access** 页面中，于 **API tokens** 填写 **Token name** 并创建一个 API Key，再将 Server 地址和完整的 API Key 填入客户端。Desktop Client 在 **Settings → Connections & app** 中点击 **+**（Add remote Server），填写 **Name**、**Server URL** 和 **API token**。手机上的 `localhost` 指手机本身，不能用它访问电脑上的 Server。
+API Key（访问密钥）相当于客户端连接 Server 的钥匙。给 Desktop Client 或 Mobile 配置远程连接时，先登录 Web，在 **Settings** 的 **Server access** 页面中，填写 **Key name**（例如设备名称）并点击 **Create** 创建一个 API Key，再将 Server 地址和完整的 API Key 填入客户端。Desktop Client 在 **Settings → Servers** 中点击 **+**（Add remote Server），填写 **Name**、**Server URL** 和 **API token**。手机上的 `localhost` 指手机本身，不能用它访问电脑上的 Server。
 
 ### 无人值守初始化
 

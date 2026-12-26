@@ -2,7 +2,7 @@
 title: "Data, backups, and upgrades"
 description: "Back up databases and keys, and manage project workspaces separately."
 weight: 40
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/operations/backup
 ---
 
@@ -27,7 +27,32 @@ Logs are independent of the data directory. Logs and temporary files are not req
 
 Record the database location, resolved `AgwDataDir`, all Project directories, and current application version. Include the hidden `.agw/memory/` directory for workspace-based Memory; database-based Memory is included in the database backup. The form's default primary directory `~/.agw/<project folder name>` and the Server default `~/.agw/projects/{projectId:N}` both live under the home directory of the account running Server, outside `AgwDataDir`. In Docker they are also outside the `/data` volume, so mount and back them up separately.
 
-Wait for tasks to finish or interrupt them before backing up, so they do not keep changing files. For a simple SQLite deployment, stop Server before copying the database and related files. Use PostgreSQL’s backup tools for PostgreSQL. Data and workspaces may be in different locations; check each rather than assuming everything is under `/data`.
+Wait for tasks to finish or interrupt them before backing up, so they do not keep changing files. For SQLite, stop Server and copy the whole `database/` directory: `agw.db-wal` holds data too, so copying only `agw.db` can lose recent content. Use PostgreSQL’s backup tools for PostgreSQL. Data and workspaces may be in different locations; check each rather than assuming everything is under `/data`.
+
+## Backup examples
+
+For a standalone SQLite deployment on Linux, stop Server and archive the default data directory:
+
+```bash
+tar -czf "agw-$(date +%Y%m%d).tar.gz" -C "$HOME/.local/share" agw
+```
+
+For a Docker volume:
+
+```bash
+docker stop agw
+docker run --rm -v agw-data:/data -v "$PWD":/backup alpine \
+  tar -czf "/backup/agw-$(date +%Y%m%d).tar.gz" -C /data .
+docker start agw
+```
+
+For PostgreSQL, back up both the database and the shared data directory:
+
+```bash
+pg_dump --format=custom --file=agw.dump "$AGW_DATABASE_URL"
+```
+
+These files contain encryption keys and conversations. Encrypt them and restrict access. Back up project directories separately.
 
 ## Upgrade sequence
 

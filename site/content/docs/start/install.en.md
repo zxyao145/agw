@@ -2,7 +2,7 @@
 title: "Install and configure Server"
 description: "Choose an installation, initialize Server, and connect clients."
 weight: 20
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/start/install
 aliases: ["/docs/start/setup/"]
 ---
@@ -25,7 +25,7 @@ AGW needs a running Server and a client to operate it. For a first local install
 2. Select Full or Client for your platform. Windows and Ubuntu currently support x64; macOS supports x64 and arm64.
 3. Complete initialization on the first Full launch, or connect Client to an existing Server.
 
-Full and Client share an application identity and are mutually exclusive variants. Full installs a current-user Server daemon; closing Desktop does not stop it. Packages are currently unsigned and not notarized.
+Full and Client share an application identity and are mutually exclusive variants. Full installs a current-user Server daemon; closing Desktop does not stop it. The macOS packages are signed and notarized by Apple. Windows may show a publisher warning on first run; confirm that the file came from this project's Releases page.
 
 ![AGW Desktop chat: select a Project and Agent, then enter a message.](/images/screenshots/desktop-chat.png)
 {caption="AGW Desktop chat: select a Project and Agent, then enter a message."}
@@ -64,11 +64,11 @@ After initialization, authentication settings are saved in the database, so late
 
 ### Connect clients
 
-- Remote Web signs in with the administrator password and receives a session Cookie. With identity providers configured, the Web sign-in page also shows third-party account buttons. Desktop shows **Sign in with …** buttons below each Server in **Settings → Connections & app**; they sign in through the system browser and obtain an API Key automatically. See [Configuration and authentication]({{< relref "/docs/operations/configuration" >}}).
+- Remote Web signs in with the administrator password and receives a session Cookie. With identity providers configured, the Web sign-in page also shows third-party account buttons. Desktop shows **Sign in with …** buttons below each Server in **Settings → Servers**; they sign in through the system browser and obtain an API Key automatically. See [Configuration and authentication]({{< relref "/docs/operations/configuration" >}}).
 - Desktop, Mobile, and automation use API Keys, sent in the `Authorization: Bearer agw_...` header. Plaintext is shown only once when a key is created.
 - Desktop Full uses the Server-owned setup page, then provisions its own API Key and protects it with the operating system credential store.
 
-An API Key is the client’s access key to Server. To connect Desktop Client or Mobile remotely, sign in to Web, open **Settings** → **Server access**, enter a **Token name** under **API tokens**, and create an API Key. Then enter the Server URL and full key in the client. In Desktop Client, open **Settings → Connections & app**, click **+** (Add remote Server), and fill in **Name**, **Server URL**, and **API token**. On a phone, `localhost` refers to the phone, not your computer.
+An API Key is the client’s access key to Server. To connect Desktop Client or Mobile remotely, sign in to Web, open **Settings** → **Server access**, enter a **Key name** such as the device name, and click **Create** to create an API Key. Then enter the Server URL and full key in the client. In Desktop Client, open **Settings → Servers**, click **+** (Add remote Server), and fill in **Name**, **Server URL**, and **API token**. On a phone, `localhost` refers to the phone, not your computer.
 
 ### Unattended initialization
 

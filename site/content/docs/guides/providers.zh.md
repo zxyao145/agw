@@ -2,7 +2,7 @@
 title: "模型提供商"
 description: "配置 Provider、Model 与 Model Provider，校准模型限制。"
 weight: 10
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/providers
 ---
 
@@ -25,6 +25,29 @@ translationKey: docs/guides/providers
 ![AGW Desktop：创建 Provider，配置协议、端点、认证和模型。图中尚未填写认证信息。](/images/screenshots/provider-create.png)
 {caption="AGW Desktop：创建 Provider，配置协议、端点、认证和模型。图中尚未填写认证信息。"}
 
+## 按服务选择协议
+
+协议由服务商的接口决定，填写前查看对方文档中的接口路径：
+
+| 协议 | 适用的接口 | 获取模型列表 |
+| --- | --- | --- |
+| `OpenAIChatCompletions` | `/chat/completions`，多数兼容 OpenAI 的服务使用这一种 | 需要 API Key |
+| `OpenAIResponses` | `/responses`；供 Codex 使用时必须选择它 | 需要 API Key |
+| `Anthropic` | `/v1/messages`；供 Claude Code 使用时必须选择它 | 手动创建模型 |
+| `OllamaNative` | Ollama 自己的接口 | 无需 API Key，并读取上下文窗口 |
+
+同一家服务同时提供多种协议时，可以分别创建 Provider，并关联到同一个模型。
+
+### 示例：使用本机的 Ollama
+
+1. 在 Ollama 所在主机下载模型，例如 `ollama pull qwen3`，选择支持工具调用的模型。
+2. 创建 Provider，协议选择 `OllamaNative`，地址填写 `http://localhost:11434`，无需添加 Auth Configs。
+3. 在 **Models** 标签点击 **Fetch Models**，勾选模型并保存。
+
+地址从 Server 的角度填写。Server 运行在 Docker 中、Ollama 运行在主机上时，`localhost` 指容器自身，应改为容器能够访问的主机地址，例如 Docker Desktop 提供的 `http://host.docker.internal:11434`。
+
+小模型可能无法稳定地调用工具。先验证普通对话，再测试一个简单的文件读取任务。
+
 ## 上下文限制
 
 每个模型都有内容长度限制，填写时需要区分两个值：
@@ -37,6 +60,16 @@ translationKey: docs/guides/providers
 自动发现模型时，AGW 可能填入 `256,000`（上下文窗口）和 `64,000`（最大输出 token）作为默认值。这不代表所选模型实际支持这么长的内容，请按模型服务商公布的限制填写。数值设得过大，可能导致请求被拒绝；如果短对话正常、聊久后报错，先核对这两个值，再查看 Server 日志中的具体错误。
 
 成功标志是 Agent 能完成一次对话。凭据无效、地址错误或模型不可用时，先修复连接，再添加工具。不要把真实 API Key 放入共享提示词或 Git 文件。
+
+## 连接失败时
+
+| 现象 | 检查 |
+| --- | --- |
+| 返回 401 或 403 | API Key 是否正确、是否已启用、是否有权使用该模型 |
+| 返回 404 | 协议与地址是否匹配，地址中是否多写或少写了 `/v1` |
+| 获取不到模型列表 | 服务是否提供模型列表接口；可以在 **Models** 页面手动创建 |
+| 短对话正常，长对话报错 | 上下文窗口与最大输出是否超过实际规格 |
+| 设置思考级别后报错 | 该模型是否支持所选级别，清空后再试 |
 
 ## 实现与参考
 

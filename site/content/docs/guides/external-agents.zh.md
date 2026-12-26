@@ -2,7 +2,7 @@
 title: "接入外部 Agent"
 description: "使用 Claude Code、Codex、Pi、ACP 或远程 A2A Agent 执行任务，为不同用途分别配置 Agent。"
 weight: 30
-lastmod: 2026-11-29
+lastmod: 2026-12-26
 translationKey: docs/guides/external-agents
 ---
 
@@ -11,6 +11,8 @@ translationKey: docs/guides/external-agents
 前提：使用本地 CLI 类外部 Agent 时，对应 CLI 已安装在实际执行节点，并能在 Server 使用的账号与环境下工作；浏览器里安装 CLI 无效，容器执行需要容器内可用。使用远程 A2A Agent 时，执行主机需要能访问目标 Agent Card URL 及接口地址。
 
 ACP Agent 可以从 registry 安装，也可以通过 Server 可用的 command 启动。请在 **Extra Settings** 中选择已安装的 Agent，或配置 `command` 与可选的 `args`。安装说明见[ACP 部署文档](https://github.com/zxyao145/agw/blob/main/docs/4.Deployment.md)。
+
+反过来把 AGW 中的 Agent 提供给其他系统调用时，参见[通过 A2A 对外提供 Agent]({{< relref "/docs/guides/a2a-server" >}})。
 
 ## 同一种外部 Agent，多份独立配置
 
