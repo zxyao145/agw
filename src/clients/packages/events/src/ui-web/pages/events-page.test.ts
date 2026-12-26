@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
-import { setupDomEnvironment, startApiServer, type ApiRequestRecord } from "@agw/test-harness";
+import {
+  rawApiResponse,
+  setupDomEnvironment,
+  startApiServer,
+  type ApiRequestRecord,
+} from "@agw/test-harness";
 import type {
   EventDeliveryResponse,
   EventResponse,
   EventScheduleResponse,
   EventSourceResponse,
+  EventSubscriptionRequest,
   EventSubscriptionResponse,
   UnpublishedEventRecord,
 } from "@agw/api";
@@ -15,6 +21,7 @@ const { React, act, fireEvent, render, screen, waitFor, within } = await setupDo
 const { apiPost, configureApiRuntime, resetApiRuntime } = await import("@agw/api");
 const { QueryClient, QueryClientProvider } = await import("@agw/components/query");
 const { EventsPage } = await import("./events-page.tsx");
+const { Toaster } = await import("sonner");
 
 const timestamp = "2026-11-14T00:00:00Z";
 const events: EventResponse[] = Array.from({ length: 45 }, (_, index) => ({
@@ -125,6 +132,11 @@ async function renderPage(
   {
     sources = Array.from({ length: 45 }, (_, index) => newSource(index + 1)),
     subscriptions = Array.from({ length: 45 }, (_, index) => newSubscription(index + 1)),
+    updateSubscription,
+  }: {
+    sources?: EventSourceResponse[];
+    subscriptions?: EventSubscriptionResponse[];
+    updateSubscription?: (request: ApiRequestRecord) => unknown;
   } = {},
 ) {
   const api = await startApiServer({
@@ -188,6 +200,23 @@ async function renderPage(
       subscriptions.push({ ...newSubscription(subscriptions.length + 1), ...request });
       return subscriptions.at(-1);
     },
+    "POST /api/events/subscriptions/update": (request: ApiRequestRecord) => {
+      if (updateSubscription) return updateSubscription(request);
+      const body = request.body as EventSubscriptionRequest;
+      const index = subscriptions.findIndex((subscription) => subscription.id === body.id);
+      if (index === -1)
+        return rawApiResponse({
+          status: 404,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: 4040001, title: "Subscription not found" }),
+        });
+      subscriptions[index] = {
+        ...subscriptions[index],
+        ...body,
+        version: Number(subscriptions[index].version) + 1,
+      } as EventSubscriptionResponse;
+      return subscriptions[index];
+    },
     "POST /api/events/sources/delete": ({ body }: ApiRequestRecord) => {
       const { id } = body as { id: string };
       sources = sources.filter((source) => source.id !== id);
@@ -202,7 +231,16 @@ async function renderPage(
     },
   });
   const view = render(
-    React.createElement(QueryClientProvider, { client }, React.createElement(EventsPage)),
+    React.createElement(
+      QueryClientProvider,
+      { client },
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(EventsPage),
+        React.createElement(Toaster),
+      ),
+    ),
   );
   context.after(async () => {
     view.unmount();
@@ -217,6 +255,10 @@ async function renderPage(
       api.requests.findLast((request) => request.method === "GET" && request.path === path)?.query,
     lastPost: (path: string) =>
       api.requests.findLast((request) => request.method === "POST" && request.path === path)?.body,
+    posts: (path: string) =>
+      api.requests.filter((request) => request.method === "POST" && request.path === path),
+    gets: (path: string) =>
+      api.requests.filter((request) => request.method === "GET" && request.path === path),
   };
 }
 
@@ -233,6 +275,12 @@ async function clickButton(name: string | RegExp) {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name }));
   });
+}
+
+function rowFor(name: string): HTMLElement {
+  const row = screen.getByText(name).closest("li");
+  assert.ok(row);
+  return row;
 }
 
 async function enterConditionValue(number: number, value: string) {
@@ -300,6 +348,8 @@ test("job-managed event sources and subscriptions show their job ID and stay rea
   assert.equal(screen.getByText("Read only").textContent, "Read only");
   assert.equal(screen.queryAllByRole("button", { name: "Edit" }).length, 0);
   assert.equal(screen.queryAllByRole("button", { name: "Delete" }).length, 0);
+  assert.equal(screen.queryAllByRole("button", { name: "Enable" }).length, 0);
+  assert.equal(screen.queryAllByRole("button", { name: "Disable" }).length, 0);
   await clickButton("View");
   const dialog = await screen.findByRole("dialog");
   assert.match(dialog.textContent ?? "", /View subscription/);
@@ -750,4 +800,234 @@ test("switching tabs keeps each list's page", async (context) => {
   await screen.findByText("Showing 11–20 of 45");
   await switchTab("Subscriptions");
   await screen.findByText("Page 3 of 3");
+});
+
+test("user subscriptions can be disabled and re-enabled from the list", async (context) => {
+  const { lastPost } = await renderPage(context, { subscriptions: [newSubscription(1)] });
+  await switchTab("Subscriptions");
+  await screen.findByText("Subscription 1");
+  await clickButton("Disable");
+  await waitFor(() => assert.ok(lastPost("/api/events/subscriptions/update")));
+  const disableRequest = lastPost("/api/events/subscriptions/update") as Record<string, unknown>;
+  assert.equal(disableRequest.id, "subscription-1");
+  assert.equal(disableRequest.version, 1);
+  assert.equal(disableRequest.enabled, false);
+  await waitFor(() =>
+    assert.ok(within(rowFor("Subscription 1")).getByRole("button", { name: "Enable" })),
+  );
+  assert.equal(within(rowFor("Subscription 1")).getByText("Disabled").textContent, "Disabled");
+
+  await clickButton("Enable");
+  await waitFor(() => {
+    const request = lastPost("/api/events/subscriptions/update") as Record<string, unknown>;
+    assert.equal(request.enabled, true);
+    assert.equal(request.version, 2);
+  });
+  await waitFor(() =>
+    assert.ok(within(rowFor("Subscription 1")).getByRole("button", { name: "Disable" })),
+  );
+  assert.equal(within(rowFor("Subscription 1")).getByText("Enabled").textContent, "Enabled");
+});
+
+test("toggling a subscription preserves its filter and handler configuration", async (context) => {
+  const subscription: EventSubscriptionResponse = {
+    ...newSubscription(1),
+    name: "Extension handler subscription",
+    version: 7,
+    sourceIds: ["source-1", "source-2"],
+    eventTypes: ["paging.test", "paging.other"],
+    filter: { "==": [{ var: "subject" }, "review"] },
+    targetKind: 2,
+    permissionMode: 1,
+    instructions: "Review the change",
+    handlerExtensionId: "extension-1",
+    handlerId: "handler",
+    handlerConfig: { mode: "demo" },
+  };
+  const { lastPost } = await renderPage(context, { subscriptions: [subscription] });
+  await switchTab("Subscriptions");
+  await screen.findByText("Extension handler subscription");
+  await clickButton("Disable");
+  await waitFor(() => assert.ok(lastPost("/api/events/subscriptions/update")));
+  assert.deepEqual(lastPost("/api/events/subscriptions/update"), {
+    id: "subscription-1",
+    version: 7,
+    name: "Extension handler subscription",
+    enabled: false,
+    sourceIds: ["source-1", "source-2"],
+    eventTypes: ["paging.test", "paging.other"],
+    filter: { "==": [{ var: "subject" }, "review"] },
+    targetKind: 2,
+    agentId: null,
+    projectId: null,
+    permissionMode: 1,
+    instructions: "Review the change",
+    handlerExtensionId: "extension-1",
+    handlerId: "handler",
+    handlerConfig: { mode: "demo" },
+  });
+});
+
+test("extension-managed subscriptions stay read only", async (context) => {
+  await renderPage(context, {
+    subscriptions: [{ ...newSubscription(1), managedBy: "ext:taskpilot", managedKey: "issues" }],
+  });
+  await switchTab("Subscriptions");
+  await screen.findByText("Subscription 1");
+  assert.equal(
+    screen.getByText("Managed by extension taskpilot").textContent,
+    "Managed by extension taskpilot",
+  );
+  assert.equal(screen.getByText("Read only").textContent, "Read only");
+  assert.equal(screen.queryByRole("button", { name: "Enable" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Disable" }), null);
+});
+
+test("subscription toggle ignores clicks while the update is pending", async (context) => {
+  const originalFetch = globalThis.fetch;
+  let releaseUpdate!: () => void;
+  const updateGate = new Promise<void>((resolve) => {
+    releaseUpdate = resolve;
+  });
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/api/events/subscriptions/update")) await updateGate;
+    return originalFetch(input, init);
+  };
+  context.after(() => {
+    releaseUpdate();
+    globalThis.fetch = originalFetch;
+  });
+
+  const { posts } = await renderPage(context, { subscriptions: [newSubscription(1)] });
+  await switchTab("Subscriptions");
+  await screen.findByText("Subscription 1");
+  await clickButton("Disable");
+  await waitFor(() => {
+    const button = within(rowFor("Subscription 1")).getByRole("button", {
+      name: "Disable",
+    }) as HTMLButtonElement;
+    assert.equal(button.disabled, true);
+  });
+  const pendingButton = within(rowFor("Subscription 1")).getByRole("button", {
+    name: "Disable",
+  }) as HTMLButtonElement;
+  await act(async () => {
+    fireEvent.click(pendingButton);
+  });
+  releaseUpdate();
+  await waitFor(() =>
+    assert.ok(within(rowFor("Subscription 1")).getByRole("button", { name: "Enable" })),
+  );
+  assert.equal(posts("/api/events/subscriptions/update").length, 1);
+});
+
+test("a failed subscription toggle shows the API error and keeps the confirmed state", async (context) => {
+  await renderPage(context, {
+    subscriptions: [newSubscription(1)],
+    updateSubscription: () =>
+      rawApiResponse({
+        status: 400,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: 4000001, title: "Invalid subscription" }),
+      }),
+  });
+  await switchTab("Subscriptions");
+  await screen.findByText("Subscription 1");
+  await clickButton("Disable");
+  assert.ok(await screen.findByText("Unable to update subscription: Invalid subscription"));
+  assert.equal(within(rowFor("Subscription 1")).getByText("Enabled").textContent, "Enabled");
+  assert.ok(within(rowFor("Subscription 1")).getByRole("button", { name: "Disable" }));
+});
+
+test("a version conflict reloads the subscription before allowing a retry", async (context) => {
+  const originalFetch = globalThis.fetch;
+  let holdReload = false;
+  let markReloadStarted!: () => void;
+  const reloadStarted = new Promise<void>((resolve) => {
+    markReloadStarted = resolve;
+  });
+  let releaseReload!: () => void;
+  const reloadGate = new Promise<void>((resolve) => {
+    releaseReload = resolve;
+  });
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (holdReload && url.includes("/api/events/subscriptions/list")) {
+      holdReload = false;
+      markReloadStarted();
+      await reloadGate;
+    }
+    return originalFetch(input, init);
+  };
+  context.after(() => {
+    releaseReload();
+    globalThis.fetch = originalFetch;
+  });
+
+  const subscriptions = [newSubscription(1)];
+  let conflict = true;
+  const { lastPost, gets } = await renderPage(context, {
+    subscriptions,
+    updateSubscription: ({ body }: ApiRequestRecord) => {
+      const request = body as EventSubscriptionRequest;
+      if (conflict) {
+        conflict = false;
+        subscriptions[0] = { ...subscriptions[0], version: 2 };
+        holdReload = true;
+        return rawApiResponse({
+          status: 409,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: 4090033, title: "Subscription version conflict" }),
+        });
+      }
+      assert.equal(request.version, 2);
+      subscriptions[0] = {
+        ...subscriptions[0],
+        ...request,
+        version: 3,
+      } as EventSubscriptionResponse;
+      return subscriptions[0];
+    },
+  });
+
+  await switchTab("Subscriptions");
+  await screen.findByText("Subscription 1");
+  const listRequestsBefore = gets("/api/events/subscriptions/list").length;
+  await clickButton("Disable");
+  assert.ok(
+    await screen.findByText("Unable to update subscription: Subscription version conflict"),
+  );
+  await act(async () => {
+    await reloadStarted;
+  });
+  await waitFor(() => {
+    const reloadingButton = within(rowFor("Subscription 1")).getByRole("button", {
+      name: "Disable",
+    }) as HTMLButtonElement;
+    assert.equal(reloadingButton.disabled, true);
+  });
+  assert.equal(within(rowFor("Subscription 1")).getByText("Enabled").textContent, "Enabled");
+  releaseReload();
+  await waitFor(() => {
+    assert.equal(gets("/api/events/subscriptions/list").length, listRequestsBefore + 1);
+    assert.equal(
+      (
+        within(rowFor("Subscription 1")).getByRole("button", {
+          name: "Disable",
+        }) as HTMLButtonElement
+      ).disabled,
+      false,
+    );
+  });
+
+  await clickButton("Disable");
+  await waitFor(() => {
+    const request = lastPost("/api/events/subscriptions/update") as Record<string, unknown>;
+    assert.equal(request.version, 2);
+    assert.equal(request.enabled, false);
+  });
+  await waitFor(() =>
+    assert.ok(within(rowFor("Subscription 1")).getByRole("button", { name: "Enable" })),
+  );
 });
