@@ -2,7 +2,7 @@
 title: "Jobs 定时任务"
 description: "通过 Events Timer 安排 Agent 或 Agentflow，并查看投递尝试。"
 weight: 70
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/jobs
 ---
 
@@ -35,7 +35,7 @@ Job 管理一个 Events Timer 来源和一条 Agent 或 Agentflow 订阅。Timer
 
 ## 执行、重试与暂停
 
-同一 Project 中的 Jobs 可以同时执行。每次投递都会在 Project 中开始或恢复后台执行，并使用 Full access；需要人工回答或 HumanGate 的请求会被拒绝。执行失败且可以重试时，Events 使用 `Events:Delivery:BaseBackoff`、`Events:Delivery:MaxBackoff` 和 `Events:Delivery:MaxAttempts` 安排下一次尝试。这些设置作用于 Event 投递，不属于单个 Job。达到尝试上限后，该投递进入 `Parked`，可以在 Events 中手动重试。Job 仍保持启用，后续 Timer 触发仍会创建投递。
+同一 Project 中的 Jobs 可以同时执行。每次投递都会在 Project 中开始或恢复后台执行，并使用 Full access。执行目标是 Agent 时，需要人工回答的请求会使本次执行失败；执行目标是 Agentflow 时，其中的 Agent 可以用 `ask_user_question` 提问并等待回答。Human Gate 在两种情况下都无法使用。执行失败且可以重试时，Events 使用 `Events:Delivery:BaseBackoff`、`Events:Delivery:MaxBackoff` 和 `Events:Delivery:MaxAttempts` 安排下一次尝试。这些设置作用于 Event 投递，不属于单个 Job。达到尝试上限后，该投递进入 `Parked`，可以在 Events 中手动重试。Job 仍保持启用，后续 Timer 触发仍会创建投递。
 
 每次完成的投递尝试都会记录时间、结果、错误和执行 turn。停用 Job 会取消后续 Timer 计划，已创建的投递仍按 Events 规则处理。删除 Job 会取消尚未提交执行的投递；已提交的执行会继续到结束。
 
@@ -81,7 +81,7 @@ Jobs 通过 Events Timer 计划运行 Agent 或 Agentflow。后台 Agent 能力�
 2. 创建 Job，填写任务要求和计划；需要委派子任务时配置 Background Agents 能力。
 3. 在任务记录中查看状态、结果与错误，按实际需要调整计划。
 
-关闭 Chat 页面不会自动取消执行；Server 和执行 Worker 必须保持运行。后台 Agent 不能等待新的人工审批；无人值守 Job 遇到必须由人回答的问题或 HumanGate 时也无法自动完成。
+关闭 Chat 页面不会自动取消执行；Server 和执行 Worker 必须保持运行。后台 Agent 不能等待新的人工审批；需要人工选择路径的 Human Gate 应在 Chat 中运行。完整示例见[每周项目周报]({{< relref "/docs/examples/weekly-report" >}})。
 
 ## Jobs API
 

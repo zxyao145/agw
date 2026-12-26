@@ -2,7 +2,7 @@
 title: "Connect external agents"
 description: "Run tasks with Claude Code, Codex, Pi, ACP, or remote A2A agents and configure separate agents for different purposes."
 weight: 30
-lastmod: 2026-11-29
+lastmod: 2026-12-26
 translationKey: docs/guides/external-agents
 ---
 
@@ -11,6 +11,8 @@ When you connect an external agent, tools such as Claude Code, Codex, Pi, an ACP
 Prerequisites: for CLI-based agents, the matching CLI is installed on the execution node and works under the Server's account and environment. Installing it on a browser machine is insufficient; container execution needs the CLI inside the container. For remote A2A agents, the execution host must be able to reach the remote Agent Card URL and service endpoint.
 
 ACP agents can be installed from the registry or launched with a command available to the Server. Select the installed agent in **Extra Settings**, or configure `command` and optional `args`. See [ACP installation and deployment](https://github.com/zxyao145/agw/blob/main/docs/4.Deployment.md).
+
+To let other systems call AGW agents, see [Expose agents over A2A]({{< relref "/docs/guides/a2a-server" >}}).
 
 ## One external agent type, separate configurations
 

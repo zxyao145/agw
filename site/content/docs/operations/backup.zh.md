@@ -2,7 +2,7 @@
 title: "数据目录、备份与升级"
 description: "备份数据库与密钥，并单独管理项目工作目录。"
 weight: 40
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/operations/backup
 ---
 
@@ -27,7 +27,32 @@ translationKey: docs/operations/backup
 
 记录数据库位置、`AgwDataDir` 的实际值、各 Project 的目录及当前程序版本。项目使用文件型 Memory 时，还要包含主目录下的隐藏目录 `.agw/memory/`；数据库型 Memory 随数据库保存。表单默认的主目录 `~/.agw/<项目文件夹名>` 和 Server 默认的 `~/.agw/projects/{projectId:N}` 都位于运行 Server 的账号的主目录下，不在 `AgwDataDir` 中；Docker 中也不在 `/data` 卷内，需要另外挂载并备份。
 
-备份数据库和文件前，先等待任务结束或中断任务，避免备份期间仍有写入。SQLite 的简单做法是停止 Server 后复制数据库及相关文件；PostgreSQL 使用自己的备份工具。数据目录和项目目录可能在不同位置，应逐项核对，不能假定它们都在 `/data` 内。
+备份数据库和文件前，先等待任务结束或中断任务，避免备份期间仍有写入。SQLite 需要先停止 Server，再复制整个 `database/` 目录：其中的 `agw.db-wal` 也包含数据，只复制 `agw.db` 可能丢失最近的内容。PostgreSQL 使用自己的备份工具。数据目录和项目目录可能在不同位置，应逐项核对，不能假定它们都在 `/data` 内。
+
+## 备份示例
+
+Linux 上的单机 SQLite 部署，停止 Server 后打包默认数据目录：
+
+```bash
+tar -czf "agw-$(date +%Y%m%d).tar.gz" -C "$HOME/.local/share" agw
+```
+
+Docker 数据卷：
+
+```bash
+docker stop agw
+docker run --rm -v agw-data:/data -v "$PWD":/backup alpine \
+  tar -czf "/backup/agw-$(date +%Y%m%d).tar.gz" -C /data .
+docker start agw
+```
+
+PostgreSQL 部署同时备份数据库与共享数据目录：
+
+```bash
+pg_dump --format=custom --file=agw.dump "$AGW_DATABASE_URL"
+```
+
+备份文件包含加密密钥与对话记录，应加密保存，并限制访问权限。项目目录需要另外备份。
 
 ## 升级顺序
 

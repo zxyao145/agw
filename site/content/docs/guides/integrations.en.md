@@ -2,7 +2,7 @@
 title: "Configure integrations"
 description: "Create your own Connection from an available integration and bind it to an agent."
 weight: 100
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/integrations
 ---
 
@@ -32,6 +32,23 @@ Aliases are immutable after creation and unique per user. They allow only lowerc
 ## Ownership and credentials
 
 Installation setup and Connections belong to the current user. Setup changes invalidate only that user's connections. Only owner-matched Ready connections contribute runtime capabilities. Credential access, OAuth, and tool invocation all check ownership.
+
+## Connect Linear
+
+Linear comes from a separate [Server extension]({{< relref "/docs/operations/extensions" >}}) and uses API Keys:
+
+| Field | Value |
+| --- | --- |
+| Read-only API key | Required. A personal API key from Linear with only the Read permission |
+| Write API key | Optional. Needed for agents to create or update issues and post comments |
+
+Without the second key, agents can only read issues, projects, and comments. Start read-only and add write access once the results look right.
+
+## What suits an agent
+
+- Read tasks work right away, such as “List my 5 most recently updated repositories with a one-line purpose for each.”
+- `clone_repository` writes files into the Project workspace and still follows your approval settings.
+- When an event source needs a protected API, choose **Connection** as the HTTP poll authentication to reuse a connection from here.
 
 ## Current limits
 

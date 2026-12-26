@@ -2,7 +2,7 @@
 title: "Configuration and authentication"
 description: "Understand configuration precedence, deployment defaults, and API Key behavior."
 weight: 30
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/operations/configuration
 ---
 
@@ -180,6 +180,7 @@ All fields below use the prefix `ConversationHistory:`.
 | `Mode` | Interval | `Immediate`: write pending data immediately. `Interval`: buffer and flush periodically. `TurnEnd`: primarily flush when a turn ends. Reaching the buffer limit also triggers a flush. |
 | `FlushIntervalSeconds` | Template: 10; omitted: 5 | Flush interval in seconds for Interval mode; must be positive and within the supported timer range. |
 | `MaxBufferedBytes` | 16777216 (16 MiB) | Buffer limit in bytes; must be positive. Reaching it triggers an early flush. |
+| `EnableCommittedCache` | false | Caches recent history in memory to reduce database reads, using up to 64 MiB per Host. Turn it on after every Host runs the same version. |
 
 These settings control persistence timing, not whether live output is visible. Buffering reduces writes, but abnormal termination can lose unflushed data. Choose Immediate when prompt persistence matters.
 
@@ -258,6 +259,18 @@ All fields below use the prefix `OpenTelemetry:`.
 | `ServiceName` | Template: Agw | Telemetry service name. Split Hosts replace the template value Agw with `Agw.ControlPlane` or `Agw.DataPlane`; when omitted, the fallback is `Agw.{HostProfile}`. |
 | `ServiceVersion` | 1.0.0 | Service-version label in telemetry. |
 | `OtlpEndpoint` | Template: empty | OTLP receiver URL. Empty or omitted values disable OpenTelemetry tracing, metrics, and log export. |
+| `CaptureMessageContent` | true | Whether exported traces include prompts, replies, tool arguments, and results. Content is not redacted; set `false` when many people can read the monitoring system. |
+
+### Execution traces
+
+`Traces:Provider` decides where the Trace page reads its data: `Database` by default, or `Tempo` or `Jaeger`. See [Monitoring and tracing]({{< relref "/docs/operations/monitoring" >}}) for every setting and examples.
+
+### Local Skill updates
+
+| Setting | Default | Purpose and accepted values |
+| --- | --- | --- |
+| `Skill:RollingUpdate` | true | `true`: each uploaded Local Skill goes to a new directory, and running tasks keep the previous version. `false`: the same directory is replaced, so a running task may briefly miss files or read new content. |
+| `Skill:RollingUpdateDistributedLock` | false | Set `true` with the `postgres` lock when several Hosts share the Skills directory, so that a version in use by another Host is not cleaned up. |
 
 
 

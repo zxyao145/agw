@@ -2,7 +2,7 @@
 title: "Start your first conversation"
 description: "The shortest path from configuring a model to running an agent."
 weight: 40
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/start/first-chat
 ---
 
@@ -47,6 +47,8 @@ The reply should appear progressively and the execution should finish. Follow up
 ## Next steps
 
 Verify plain text chat before adding [tools and Skills]({{< relref "/docs/guides/tools-skills" >}}). File-based work needs a [Project workspace]({{< relref "/docs/guides/projects" >}}). An existing Codex or Claude Code installation can use an [external agent]({{< relref "/docs/guides/external-agents" >}}).
+
+When you are ready for real work, pick one of the [Examples]({{< relref "/docs/examples" >}}).
 
 ## No response
 

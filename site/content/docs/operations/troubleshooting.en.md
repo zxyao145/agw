@@ -2,7 +2,7 @@
 title: "Logs and troubleshooting"
 description: "Diagnose connection, authentication, model, file, and execution failures."
 weight: 50
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/operations/troubleshooting
 ---
 
@@ -33,6 +33,29 @@ Record the Server, Project, conversation, and time, then inspect the matching lo
 5. Find the specific error in Server logs at the recorded time. Repeat the same small task after the fix.
 
 This sequence separates model, tool, and connection failures without changing several settings at once.
+
+## The Server does not start
+
+When startup fails, the Server writes one JSON line to standard error. `stage` names the failing stage, `path` the related path, and `message` the reason. With Docker, use `docker logs agw`.
+
+| `stage` | Common causes |
+| --- | --- |
+| `Configuration` | A configuration file is not valid JSON, or an argument is malformed |
+| `DataPaths` | The data directory setting is invalid, or both the default and an earlier directory exist and `AgwDataDir` must be set explicitly |
+| `Directories` | No write permission, or a file already exists at that location |
+| `Logger` | The log directory is not writable, or the Serilog configuration is wrong |
+| `Deployment` | The combination is not allowed, such as Distributed with SQLite |
+| `Database` | The SQLite file is on network storage or not accessible |
+| `HostStart` | Database connection or migration failure, a busy port, or a failed extension check |
+
+SQLite databases must be on a local file system. Do not place them on NFS, SMB, or other network storage.
+
+## Collect information about a failed task
+
+1. Note the error code and look it up in [Error codes]({{< relref "/docs/reference/error-codes" >}}).
+2. Open the run in **Overview → Trace** and find the failing step; see [Usage and execution traces]({{< relref "/docs/guides/observability" >}}).
+3. Copy the Trace ID and search `agw-info-*.log` for the same execution.
+4. For tasks started by an event or Job, also check errors and attempts in **Events → Deliveries**.
 
 ## Third-party sign-in failures
 

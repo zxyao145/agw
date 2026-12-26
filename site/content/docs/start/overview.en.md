@@ -2,7 +2,7 @@
 title: "What is AGW?"
 description: "Understand agents, projects, chat, agentflows, and jobs."
 weight: 10
-lastmod: 2026-12-24
+lastmod: 2026-12-26
 translationKey: docs/start/overview
 ---
 
@@ -35,6 +35,10 @@ For a code project, ask one agent to explain unfamiliar code, then ask another t
 | Continue with a different agent | Switch agents in the same conversation and describe the next task |
 | Follow a repeatable sequence | Connect steps in an Agentflow, adding human confirmation where needed |
 | Repeat work on a schedule | Create a Job and inspect the outcome of each run |
+| React when something changes outside AGW | Receive Webhooks or poll an API in the [Event Center]({{< relref "/docs/guides/events" >}}) |
+| Call agents from scripts or other systems | Use the [API]({{< relref "/docs/examples/api-automation" >}}) or [A2A]({{< relref "/docs/guides/a2a-server" >}}) |
+
+The [Examples]({{< relref "/docs/examples" >}}) walk through each use step by step.
 
 ## Where tasks run
 
@@ -61,7 +65,7 @@ Execution records live in your server database. Self-hosting does not mean infer
 
 ## Current boundaries
 
-AGW is pre-1.0. It suits clearly defined tasks and human-agent collaboration. Complex work still needs clear inputs, completion criteria, and human review. Authentication uses an administrator login, third-party account sign-in, and API Keys; roles and per-key permission scopes are not available.
+AGW is pre-1.0. It suits clearly defined tasks and human-agent collaboration. Complex work still needs clear inputs, completion criteria, and human review. Authentication uses an administrator login, third-party account sign-in, and API Keys; roles and per-key permission scopes are not available. AGW does not provide operating system or container isolation, so it suits personal use or small teams that trust each other; see [Security and permission boundaries]({{< relref "/docs/operations/security" >}}).
 
 ## Implementation and references
 

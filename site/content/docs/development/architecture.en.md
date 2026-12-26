@@ -2,7 +2,7 @@
 title: "Architecture and module boundaries"
 description: "Understand the modular monolith, data ownership, and client package responsibilities."
 weight: 20
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/development/architecture
 ---
 
@@ -27,6 +27,30 @@ flowchart LR
 | Infrastructure | Connect databases and external systems | Persistence and concrete adapters |
 
 Domain entities hold state. A Behavior handles rules within one Aggregate, while a DomainService handles rules that need facts beyond it. Application loads data, coordinates these calls, and persists changes. Ordinary CRUD stays in Application without creating a Behavior for every entity.
+
+## Find a module by feature
+
+The source is under `src/server/`:
+
+| Module | Responsibility |
+| --- | --- |
+| `Agw.Agents` | Agents, Agentflows, and MCP server definitions |
+| `Agw.Agents.Execution` | Turn execution, SignalR, approvals, and checkpoints |
+| `Agw.Projects` | Projects, conversations, history, and execution traces |
+| `Agw.Events` | Event sources, subscriptions, deliveries, and schedules |
+| `Agw.Jobs` | Job API and the `agw-job` Skill; Events owns the timers |
+| `Agw.Notifications` | Notices, questions, and channel dispatch |
+| `Agw.Tools` | Built-in tools, ToolBlocks, and user memory |
+| `Agw.Skills` | Local, Remote, and built-in Skills |
+| `Agw.Integrations` | Integration catalog, OAuth, and Connections |
+| `Agw.Providers` | Providers, Models, and Model Providers |
+| `Agw.Files` | File browsing, search, and Git operations |
+| `Agw.Auth` | Sign-in, API Keys, and the current user |
+| `Agw.Setup` | First-run initialization |
+| `Agw.Extensions` | Loading and managing Server extensions |
+| `Agw.A2A` | A2A server |
+
+`Agw.Data` holds all entity types, `Agw.Infrastructure` implements database access, and `Agw.Host` composes the modules. Projects ending in `.Contracts` contain only the interfaces and data types that other modules use.
 
 ## Data ownership
 

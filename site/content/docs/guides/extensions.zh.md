@@ -2,7 +2,7 @@
 title: "使用 Extensions"
 description: "在 Desktop 和 Server 中安装、启用、配置与管理扩展，切换文件查看器与界面主题。"
 weight: 105
-lastmod: 2026-12-25
+lastmod: 2026-12-26
 translationKey: docs/guides/extensions
 ---
 
@@ -16,7 +16,7 @@ Desktop 随安装包内置了一组常用扩展，首次启动时默认启用，
 | --- | --- |
 | **Markdown** | 打开 `*.md` / `*.markdown` 与文本文件，提供 **Mixed**（分块编辑）、**Preview**（只读渲染）与 **Code**（Monaco 代码编辑与格式化）三种视图，支持 Mermaid 图表渲染与文件编码切换 |
 | **Image Viewer** | 查看 PNG、APNG、JPEG、GIF、WebP、AVIF、BMP、ICO 与 SVG 图片，支持缩放、拖拽平移与像素/文件大小显示 |
-| **Git** | 在 Ribbon 增加 **Repositories** 侧边栏与 **Git** 管理视图，按目录约定管理主分支检出与功能 worktree，浏览任意分支和未提交变更 |
+| **Git** | 在 Ribbon 增加 **Repositories** 侧边栏与 **Git** 管理视图，按目录约定管理主分支检出与[功能 worktree]({{< relref "/docs/guides/git-worktrees" >}})，浏览任意分支和未提交变更 |
 | **Soft Theme** | 提供柔和色调的浅色与深色主题 |
 | **暖纸山居** | 提供带有山水背景的浅色与深色主题 |
 
@@ -46,8 +46,9 @@ Excalidraw 和 Warm Minimalism Theme 可以在 **Settings → Extensions → Mar
 
 Server 扩展运行在 AGW Host 进程中，由管理员在停机期间放入 `Extensions:Directory` 并重启生效。常见内置源码扩展包括：
 
-- **TaskPilot**：将事件中心订阅的事件转化为用户自己的事项与串行执行回合，支持驱动 Agent 或通过用户的 GitHub Connection 管理 Pull Request 投递，并提供 Desktop 主视图。
-- **飞书（Feishu）**：提供飞书通知渠道、卡片交互与账号身份绑定，并提供 Desktop 设置视图。
+- **Linear**：让 Agent 读取 Linear 中的 issue、项目与评论，并可按需授予写入权限，参见[配置 Integrations]({{< relref "/docs/guides/integrations" >}})。
+- **TaskPilot**（[使用方法]({{< relref "/docs/guides/taskpilot" >}})）：将事件中心订阅的事件转化为用户自己的事项与串行执行回合，支持驱动 Agent 或通过用户的 GitHub Connection 管理 Pull Request 投递，并提供 Desktop 主视图。
+- **飞书（Feishu）**（[使用方法]({{< relref "/docs/guides/feishu" >}})）：提供飞书通知渠道、卡片交互与账号身份绑定，并提供 Desktop 设置视图。
 
 ### 启用与使用步骤
 

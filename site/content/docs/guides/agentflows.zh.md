@@ -3,11 +3,13 @@ title: "Agentflow"
 description: "构建包含修订版本、分支、汇合与检查点的可验证工作流。"
 weight: 60
 date: 2026-09-15
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/agentflows
 ---
 
 Agentflow 指 **Agent Workflow（Agent 工作流）**，把多个处理步骤连接起来。例如，先由一个 Agent 整理材料，再由另一个 Agent 审查，最后由人决定下一步走向。各步骤的输入、输出和先后关系都可以在画布中查看。
+
+可以直接参照[实现、审查与提交代码]({{< relref "/docs/examples/code-review-flow" >}})搭建第一个流程。
 
 先单独验证每个 Agent 能完成自己的任务，再把它们接成流程。第一版建议只保留一条从输入到输出的路径，验证后再添加分支和审批。
 
@@ -84,7 +86,7 @@ Clear Messages 丢弃到达该节点的消息，以空消息继续下游流程�
 | Choices | 有序选项列表（支持 **Add choice**、调整顺序、重命名与删除）。每个选项各自连接一条下游路径。 |
 | Allow a text reply | 开启后，允许人在点击选项按钮时一并填写文字说明，随该路径传给下游。 |
 
-流程到达这里会暂停，在交互界面等待处理。选择某个选项后，流程沿绑定到该选项的连线继续；如果开启了 **Allow a text reply**，附带的文字回复也会一并传给下游。选择 Reject 或中断时流程直接停止。人工节点需要能够接收和回应请求的交互通道，无人值守 Job 遇到此类节点会失败。
+流程到达这里会暂停，在交互界面等待处理。选择某个选项后，流程沿绑定到该选项的连线继续；如果开启了 **Allow a text reply**，附带的文字回复也会一并传给下游。选择 Reject 或中断时流程直接停止。人工节点需要在 Chat 中运行，由 Job 或事件触发的流程遇到此类节点会失败。
 
 ### Checkpoint：保存恢复边界
 
@@ -93,6 +95,22 @@ Clear Messages 丢弃到达该节点的消息，以空消息继续下游流程�
 经过该节点后，系统在对应执行阶段结束时保存完整工作流检查点。Chat 中每个已保存的检查点显示为一张带 **Checkpoint** 标记的卡片，点击卡片上的 **Resume** 从这次保存恢复；检查点不可用时按钮禁用，并提示 “This checkpoint is unavailable”。恢复时选择的是一次具体保存记录，会使用来源回合记录的流程修订版本快照创建新分支，并移除当前会话中保存边界之后的记录。
 
 恢复要求仍是同一用户、Project、会话和 Agentflow，快照可读，且没有冲突的执行。单机 InProcess 检查点只在原运行时仍持有该记录时可恢复；Distributed 模式将检查点持久化到 PostgreSQL，可以跨断线或 Server 重启恢复。
+
+### Publish Events：发布事件
+
+在流程中向[事件中心]({{< relref "/docs/guides/events" >}})发布事件，用来触发其他 Agent、Agentflow 或扩展。例如，提交代码后发布 `code.committed`，再由订阅启动发布说明任务。
+
+每个字段可以选择三种填写方式：
+
+| 方式 | 作用 |
+| --- | --- |
+| Fixed | 使用固定内容 |
+| Generated | 由 **Generation model** 根据流入的消息生成 |
+| Omitted | 不填写 |
+
+**Event type** 必须填写，不能使用通配符或 `agw.` 开头的类型。全部使用固定内容时，节点每次发布一个事件；存在由模型生成的字段时，可以发布 0–20 个事件，没有事件时流程照常继续。
+
+发布事件只表示通知其他任务，当前流程不会等待它们完成。
 
 ### Output：输出结果与可选总结
 
@@ -152,10 +170,12 @@ flowchart LR
 
 ### Magentic Team：Manager 协调团队
 
-加入至少两名参与者，并指定 **Manager** 成员（未指定时由第一个参与者担任 Manager，其余成员组成执行团队）。Manager 根据输入任务安排计划和成员工作。
+加入至少两名参与者，并为 Manager 选择模型。Manager 由 AGW 用这个模型运行，负责制订计划并分配工作，不需要占用一名成员。
 
 | 字段 | 作用 |
 | --- | --- |
+| Manager model | Manager 使用的模型，必填 |
+| Manager instructions | 给 Manager 的补充要求，例如分工原则与完成标准 |
 | Max rounds | 整体调度轮次上限 |
 | Max stalls | 控制无进展状态的容忍次数 |
 | Max resets | 限制重新规划或重置的次数 |
@@ -187,6 +207,8 @@ flowchart LR
 工作流支持符合安全规则的受控循环，每个循环必须有明确的退出路径（例如 `Branch` 的退出分支或 Human Gate 的退出选项）。
 
 ## 验证与历史
+
+需要逐步查看各节点的模型输入与工具调用时，使用[执行追踪]({{< relref "/docs/guides/observability" >}})。
 
 分别测试正常路径、条件不匹配、人工拒绝及需要等待的路径。运行时，Chat 会在当前回合中把每个节点收到的输入显示为单独的输入气泡，并保留上游节点归属，可以据此检查执行顺序。Checkpoint 标记完整 MAF 检查点的边界；恢复会从选定的具体保存记录继续，而不会随意从任意节点重新运行。
 

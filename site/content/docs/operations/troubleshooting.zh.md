@@ -2,7 +2,7 @@
 title: "日志与常见问题"
 description: "沿连接、认证、模型、文件与执行状态排查问题。"
 weight: 50
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/operations/troubleshooting
 ---
 
@@ -33,6 +33,29 @@ translationKey: docs/operations/troubleshooting
 5. 根据出错时间查找服务日志中的具体错误，修改后重复同一个小任务验证。
 
 这个顺序可以把模型、工具和连接问题分开，避免同时更改多项设置后无法判断原因。
+
+## Server 无法启动
+
+启动失败时，Server 向标准错误输出一行 JSON，其中 `stage` 表示失败的阶段，`path` 是相关路径，`message` 是原因。Docker 使用 `docker logs agw` 查看。
+
+| `stage` | 常见原因 |
+| --- | --- |
+| `Configuration` | 配置文件不是有效的 JSON，或参数格式错误 |
+| `DataPaths` | 数据目录设置无效；默认目录与原有目录同时存在，需要明确指定 `AgwDataDir` |
+| `Directories` | 没有写入权限，或同名位置已有一个文件 |
+| `Logger` | 日志目录不可写，或 Serilog 配置有误 |
+| `Deployment` | 配置组合不允许，例如 Distributed 使用了 SQLite |
+| `Database` | SQLite 文件位于网络存储，或没有访问权限 |
+| `HostStart` | 数据库连接或迁移失败、端口被占用、扩展校验失败 |
+
+SQLite 数据库必须位于本机文件系统。不要把它放在 NFS、SMB 等网络目录中。
+
+## 任务失败时收集信息
+
+1. 记下界面显示的错误码，在[错误码]({{< relref "/docs/reference/error-codes" >}})中查看原因。
+2. 在 **Overview → Trace** 中打开这次执行，找到失败的步骤，参见[用量与执行追踪]({{< relref "/docs/guides/observability" >}})。
+3. 复制 Trace ID，在 `agw-info-*.log` 中搜索，查看同一次执行的日志。
+4. 由事件或 Job 触发的任务，还要查看 **Events → Deliveries** 中的错误与重试次数。
 
 ## 第三方登录失败
 

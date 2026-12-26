@@ -2,11 +2,13 @@
 title: "创建自定义 Agent"
 description: "用模型、指令与必要能力定义 Agent。"
 weight: 20
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/agents
 ---
 
 Agent 是一份可重复使用的助手配置：模型决定它如何理解问题，指令说明它要做什么，工具决定它能执行哪些操作。例如，可以分别创建“代码解释助手”和“文档审查助手”，在 Chat 中按任务选择。
+
+内置工具的完整清单见[内置工具]({{< relref "/docs/reference/tools" >}})。
 
 开始前，先按[模型提供商指南]({{< relref "/docs/guides/providers" >}})准备可用的 Model Provider。本页介绍由 AGW 运行的自定义 Agent；Claude Code、Codex、Pi、ACP 和远程 A2A Agent 请参阅[外部 Agent]({{< relref "/docs/guides/external-agents" >}})。
 
@@ -52,6 +54,12 @@ Agent 是一份可重复使用的助手配置：模型决定它如何理解问�
 
 开启后，这个 Agent 的回合会产生 Result，Conversation Settings 中的 **Only Stream Turn Result** 也会对它生效。
 
+## 思考级别
+
+自定义 Agent 的 **Thinking Level** 决定模型在回答前思考的深度，可选 None、Low、Medium、High 和 Extra High。级别越高，通常越适合复杂分析，但回复更慢，Token 用量也更多。不选择时使用模型的默认设置。
+
+不同模型支持的级别不同。选择后如果请求报错，换一个级别或清空选择。这项设置只对自定义 Agent 有效；外部 Agent 在各自的 **Extra Settings** 中设置。
+
 ## 修改与复用
 
 Agent 定义修改在下一回合生效，同时保留现有会话身份。活跃回合使用开始时的配置快照，不会在执行中途切换权限或目录。
@@ -60,7 +68,7 @@ Agents 列表中的 **Copy agent** 可以复制任何 Agent。复制 External Ag
 
 ## 验证
 
-用一条与职责相符的问题验证输出，并检查工具活动是否只包含预期能力。若没有工具，检查绑定、工具目录以及 Connection 的 Ready 状态；不要用提高权限代替修复缺失配置。
+用一条与职责相符的问题验证输出，在[执行追踪]({{< relref "/docs/guides/observability" >}})中可以看到模型实际收到的指令与工具结果。还应检查工具活动是否只包含预期能力。若没有工具，检查绑定、工具目录以及 Connection 的 Ready 状态；不要用提高权限代替修复缺失配置。
 
 ## 实现与参考
 

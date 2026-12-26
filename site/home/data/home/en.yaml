@@ -45,13 +45,28 @@ cards:
       icon: fa-solid fa-clock
       desc: Run agents and workflows once, at fixed intervals, or on Cron schedules. Inspect records for each attempt.
       url: https://docs.agw-ai.dev/docs/guides/jobs/
+    - title: Events
+      meta: 05 / TRIGGERS
+      icon: fa-solid fa-bolt
+      desc: Start an agent when a Webhook arrives, API data changes, or another task finishes. Failed runs are retried.
+      url: https://docs.agw-ai.dev/docs/guides/events/
     - title: Tools & Integrations
-      meta: 05 / CAPABILITIES
+      meta: 06 / CAPABILITIES
       icon: fa-solid fa-plug
       desc: Equip agents with tools, Skills, MCP, and configured integration connections for the task at hand.
       url: https://docs.agw-ai.dev/docs/guides/integrations/
+    - title: Code review & Git
+      meta: 07 / REVIEW
+      icon: fa-solid fa-code-branch
+      desc: Comment on an agent's changes line by line and send them back. Give parallel work its own directory.
+      url: https://docs.agw-ai.dev/docs/features/files-git/
+    - title: Trace
+      meta: 08 / INSIGHT
+      icon: fa-solid fa-magnifying-glass-chart
+      desc: See each step's model input, tool arguments, duration, and token usage to find out why a result is off.
+      url: https://docs.agw-ai.dev/docs/guides/observability/
     - title: Web · Desktop · Mobile
-      meta: 06 / ACCESS
+      meta: 09 / ACCESS
       icon: fa-solid fa-laptop
       desc: Connect to your Server from a browser, an independent desktop client, or mobile. Choose the entry point that fits your work.
       url: https://docs.agw-ai.dev/docs/guides/clients/
@@ -87,7 +102,10 @@ paths:
   link_label: Open the docs
   items:
     - {title: New to AGW, icon: fa-solid fa-rocket, desc: 'Choose an installation, initialize the Server, and complete your first model conversation.', url: 'https://docs.agw-ai.dev/docs/start/'}
+    - {title: Start from an example, icon: fa-solid fa-list-check, desc: 'Walk through code review, weekly reports, issue triage, and scripting.', url: 'https://docs.agw-ai.dev/docs/examples/'}
     - {title: Host your own service, icon: fa-solid fa-server, desc: 'From Standalone to Control/Data Plane, learn configuration, authentication, and backups.', url: 'https://docs.agw-ai.dev/docs/operations/'}
+    - {title: Security and monitoring, icon: fa-solid fa-shield-halved, desc: 'Understand what agents can reach and what to check before exposing the service.', url: 'https://docs.agw-ai.dev/docs/operations/security/'}
+    - {title: Look things up, icon: fa-solid fa-book, desc: 'Built-in tools, management API, command line, shortcuts, and error codes.', url: 'https://docs.agw-ai.dev/docs/reference/'}
     - {title: Build with AGW, icon: fa-solid fa-code, desc: 'Run from source, understand module boundaries, and extend tools and integrations.', url: 'https://docs.agw-ai.dev/docs/development/'}
 faq:
   eyebrow: Before you start
@@ -99,6 +117,8 @@ faq:
       answer: Full includes a current-user Server daemon and suits a local start. Client connects to an existing Server. Both share an application identity, so install one variant.
     - question: Can I run unattended tasks?
       answer: Jobs support scheduled and recurring execution, and Agentflows orchestrate multiple steps. Verify the target agent, tool permissions, and inputs first, then inspect execution records. Unattended jobs cannot automatically complete steps requiring human approval or input; adjust the task and permissions before scheduling.
+    - question: What can agents access on my computer?
+      answer: File tools reach only the directories set in the Project. Shell commands and external agents run as the Server's system account and can reach whatever it can. AGW does not provide operating system isolation, so run it under a separate low-privilege account and share it only with people you trust.
     - question: Is the current version stable?
       answer: AGW is in active development before 1.0. Database schemas, APIs, and interfaces may change between releases. Read the release notes and back up your data before upgrading.
 cta:

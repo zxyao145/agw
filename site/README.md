@@ -75,7 +75,7 @@ Cloudflare Pages 使用两个项目：`agw-home` 发布 `public/home/` 并绑定
 
 ## 内容维护 / Content maintenance
 
-- `content/docs/{start,features,guides,operations,development}`: task-oriented Markdown, independent of internal repository docs.
+- `content/docs/{start,features,guides,examples,operations,reference,development}`: task-oriented Markdown, independent of internal repository docs.
 - `page.zh.md` and `page.en.md`: adjacent translations with the same `translationKey`, `weight`, and relative route. `_index` files define section roots.
 - `home/content/`: homepage metadata and future introduction pages, built only for `agw-ai.dev`.
 - `home/data/home/zh.yaml` and `home/data/home/en.yaml`: translated homepage data using Oink sections. Keep the same capabilities and links in both languages.
@@ -105,6 +105,8 @@ Technical articles end with implementation references; feature pages may link to
 | Public section | Primary sources |
 | --- | --- |
 | Getting started | Root README, Setup/Auth implementations, provider and agent UI |
+| Examples | The features each example combines; run its commands and scripts against a local Server before publishing |
+| Reference | Tool catalog (`/api/tools/catalog`), API controllers and endpoints, `ErrorCodes.cs`, command handlers, client key handlers |
 | User guide | Module READMEs and code for Agents.Execution, Jobs, Files, Tools, Integrations; client packages |
 | Operations | Host configuration, `deploy/`, Auth/Setup, execution persistence |
 | Development | `AGENTS.md`, `docs/human/` rules, Development/Architecture guides, client package scripts |

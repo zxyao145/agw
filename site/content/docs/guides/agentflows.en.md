@@ -3,11 +3,13 @@ title: "Agentflow"
 description: "Build valid workflows with revisions, branches, joins, and checkpoints."
 weight: 60
 date: 2026-09-15
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/agentflows
 ---
 
 Agentflow means **Agent Workflow**: a workflow that connects several processing steps. One agent might prepare material, another review it, and a person choose the next path. The canvas shows the steps, their inputs and outputs, and their order.
+
+[Implement, review, and commit code]({{< relref "/docs/examples/code-review-flow" >}}) walks through a complete first flow.
 
 Verify each agent independently before connecting it. Start with one path from input to output, then add branches and approvals once it works.
 
@@ -94,6 +96,22 @@ After this node, the system saves a complete workflow checkpoint at the end of t
 
 Resume requires the same user, Project, conversation, and Agentflow, readable snapshots, and no conflicting execution. InProcess checkpoints remain resumable only while the original runtime still holds the occurrence. Distributed mode persists checkpoints in PostgreSQL and supports recovery across disconnects or Server restarts.
 
+### Publish Events: publish events
+
+Publishes events to the [Event Center]({{< relref "/docs/guides/events" >}}) to trigger other agents, Agentflows, or extensions. For example, publish `code.committed` after a commit and let a subscription start a release-notes task.
+
+Fill in each field in one of three ways:
+
+| Mode | Effect |
+| --- | --- |
+| Fixed | Uses fixed content |
+| Generated | The **Generation model** writes it from the incoming messages |
+| Omitted | Leaves it empty |
+
+**Event type** is required and cannot contain a wildcard or start with `agw.`. With only fixed fields the node publishes one event each time. With generated fields it can publish 0–20 events, and the flow continues even when there are none.
+
+Publishing only notifies other tasks; the current flow does not wait for them.
+
 ### Output: return results and optionally summarize
 
 Output emits arriving messages as flow results. A simple flow can connect `Agent → Output` directly.
@@ -152,10 +170,12 @@ Add at least two participants and check their order. The current implementation 
 
 ### Magentic Team: coordinate through a Manager
 
-Add at least two participants and select the **Manager** member (if none is designated, the first participant acts as Manager and the rest form the team). The Manager plans and assigns work based on the task.
+Add at least two participants and choose a model for the Manager. AGW runs the Manager with that model to plan and assign the work, so it does not take a member slot.
 
 | Field | Purpose |
 | --- | --- |
+| Manager model | Model used by the Manager; required |
+| Manager instructions | Extra guidance for the Manager, such as how to divide work and when it is done |
 | Max rounds | Overall scheduling-round limit |
 | Max stalls | Limit tolerance for lack of progress |
 | Max resets | Bound replanning or resets |
@@ -187,6 +207,8 @@ For conditional connections, add rules in the Inspector's condition editor. When
 Controlled cycles are supported when every cycle has an explicit exit path (such as a `Branch` `If`/`Else` exit or a Human Gate choice exiting the cycle).
 
 ## Verify and inspect history
+
+Use [execution traces]({{< relref "/docs/guides/observability" >}}) to inspect each node's model input and tool calls step by step.
 
 Test success, unmatched conditions, human rejection, and waiting paths separately. While the flow runs, Chat shows the input each node receives as its own input bubble in the current turn, keeping the upstream node attribution, so you can check execution order. Checkpoint marks a full MAF checkpoint boundary; recovery restores from that exact saved occurrence rather than restarting an arbitrary node.
 

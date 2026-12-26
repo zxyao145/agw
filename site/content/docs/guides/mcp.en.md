@@ -2,7 +2,7 @@
 title: "MCP servers"
 description: "Connect tool servers and verify the Server-side network and process environment."
 weight: 90
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/guides/mcp
 ---
 
@@ -31,6 +31,22 @@ Directories, commands, and network access belong to the actual Server/execution 
 | http | AGW connects to an already running tool service. Choose `http` for SSE services too; AGW detects the HTTP transport the service uses | The URL and authentication are correct and reachable from the execution host |
 
 A stdio command may work in your personal terminal but be unavailable to a Server running under another account or in a container. Check commands and environment variables in that environment. Test remote URLs from the execution host as well.
+
+## Example
+
+This connects the official filesystem MCP server so that an agent can read a directory. The Server host needs Node.js:
+
+| Field | Value |
+| --- | --- |
+| Transport Type | `stdio` |
+| Command | `npx` |
+| Arguments | One per line: `-y`, `@modelcontextprotocol/server-filesystem`, `/work/reference` |
+
+The first start downloads the package and may take a while. The official Docker image does not include Node.js; install it in a derived image.
+
+For a remote service choose `http`, enter its URL, and add the credentials it requires as headers, such as `Authorization`.
+
+MCP tools take up model context, and too many of them make tool choice less accurate. Bind only the servers an agent needs.
 
 ## Relationship to Integrations
 

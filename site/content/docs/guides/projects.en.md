@@ -2,7 +2,7 @@
 title: "Projects, files, and workspaces"
 description: "Set primary and additional directories and understand file browsing versus the agent’s working directory."
 weight: 50
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/projects
 ---
 
@@ -12,9 +12,9 @@ The account running AGW Server must be able to access these directories. Saving 
 
 ## Configure the workspace
 
-1. Create a Project and set its **Primary directory** (required). In the Projects form in Settings, typing a name pre-fills `~/.agw/<project folder name>`; when creating a Project from the Desktop title bar, leaving **Workspace (optional)** empty uses the same path.
+1. Create a Project and set its **Primary directory** (required). In the Projects form in Settings, typing a name pre-fills `~/.agw/<project folder name>`; when creating a Project from the Desktop title bar, leaving **Workspace** empty uses the same path.
 2. Add Additional directories for other browsing roots. Each association has a stable ID; changing its path creates a new ID.
-3. In the Chat workspace's Files view, switch roots with the directory dropdown and verify file and Git access; see [File browsing and Git change review]({{< relref "/docs/features/files-git" >}}).
+3. In the Chat workspace's Files view, switch roots with the directory dropdown and verify file and Git access; see [File browsing and Git change review]({{< relref "/docs/features/files-git" >}}). For parallel development, see [Git repositories and feature worktrees]({{< relref "/docs/guides/git-worktrees" >}}).
 4. Run an agent in the Project and verify that it uses the intended primary working directory.
 
 The Project form also has **Tools**, **Skills**, **MCP Tool Server**, **Integrations**, and **Environment Variables** tabs. At run time these settings merge with a custom agent's own configuration, which suits capabilities shared across the Project.

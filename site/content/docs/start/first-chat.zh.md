@@ -2,7 +2,7 @@
 title: "开始第一次对话"
 description: "从配置模型到运行 Agent 的最短路径。"
 weight: 40
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/start/first-chat
 ---
 
@@ -47,6 +47,8 @@ translationKey: docs/start/first-chat
 ## 下一步
 
 先验证纯文本对话，再按任务添加[工具与 Skills]({{< relref "/docs/guides/tools-skills" >}})。文件任务需要[配置 Project 的工作目录]({{< relref "/docs/guides/projects" >}})；已有 Codex 或 Claude Code 环境可以使用[外部 Agent]({{< relref "/docs/guides/external-agents" >}})。
+
+准备好处理真实任务时，从[场景示例]({{< relref "/docs/examples" >}})中选择一个开始。
 
 ## 没有收到回复
 

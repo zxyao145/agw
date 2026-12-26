@@ -2,7 +2,7 @@
 title: "配置与认证"
 description: "了解各项设置的用途、默认值，以及如何配置服务和登录认证。"
 weight: 30
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/operations/configuration
 ---
 
@@ -184,6 +184,7 @@ Agent 执行时会不断产生回复和状态消息。系统保存这些消息�
 | `Mode` | Interval | `Immediate`：有需要保存的内容就立即写入数据库。`Interval`：先暂存在内存中，隔一段时间一起保存。`TurnEnd`：主要等这一回合结束后再保存。暂存内容达到大小上限时，也会提前保存。 |
 | `FlushIntervalSeconds` | 10 秒 | Server 自带的 `appsettings.json` 设为 10 秒；如果所有配置来源都没有设置这一项，程序使用 5 秒。Interval 模式下，隔多少秒把暂存内容保存到数据库。必须大于 0，且不能超过程序计时器支持的范围。 |
 | `MaxBufferedBytes` | 16777216（16 MiB） | 允许暂存在内存中的内容大小，单位字节。默认 16 MiB；达到上限会提前保存到数据库，必须大于 0。 |
+| `EnableCommittedCache` | false | 是否在内存中缓存最近的历史记录，减少数据库读取。每个 Host 最多使用 64 MiB。全部 Host 都升级到相同版本后再开启。 |
 
 这些设置决定聊天记录什么时候保存到数据库，页面仍可实时显示回复。先暂存、后保存可以减少数据库写入，但程序意外退出时，尚未保存的部分可能丢失。如果更看重记录及时保存，可以选择 Immediate。
 
@@ -264,6 +265,18 @@ OpenTelemetry 用于把运行指标和调用追踪等信息发送到监控系统
 | `ServiceName` | `appsettings.json` Agw | 监控系统中显示的服务名称。分离 Host 遇到`appsettings.json`值 Agw 时会改为 `Agw.ControlPlane` 或 `Agw.DataPlane`；未设置时使用 `Agw.{Host角色}`。 |
 | `ServiceVersion` | 1.0.0 | 监控系统中显示的版本号，方便区分不同版本的运行情况。 |
 | `OtlpEndpoint` | `appsettings.json`空 | 接收运行指标、调用追踪等数据的监控服务地址。留空或不填时，不启用 OpenTelemetry 的追踪、指标和日志导出。 |
+| `CaptureMessageContent` | true | 导出的追踪是否包含提示词、回复、工具参数与结果。内容不会脱敏；监控系统的可见范围较大时设为 `false`。 |
+
+### 执行追踪
+
+`Traces:Provider` 决定 Trace 页面使用的数据位置，默认为 `Database`，也可以设为 `Tempo` 或 `Jaeger`。各项设置与示例见[监控与链路追踪]({{< relref "/docs/operations/monitoring" >}})。
+
+### Local Skill 更新
+
+| 配置项 | 默认值 | 用途与可选值 |
+| --- | --- | --- |
+| `Skill:RollingUpdate` | true | `true`：每次上传的 Local Skill 保存为新目录，正在执行的任务继续使用原来的版本。`false`：直接替换同一个目录，正在执行的任务可能短暂读取不到文件，或读到新内容。 |
+| `Skill:RollingUpdateDistributedLock` | false | 多个 Host 共用 Skills 目录时设为 `true`，并使用 `postgres` 锁，防止清理其他 Host 正在使用的版本。 |
 
 ### 日志配置
 

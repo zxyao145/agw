@@ -2,7 +2,7 @@
 title: "Tools and Skills"
 description: "Select agent tools and task instructions with permissions and project binding."
 weight: 80
-lastmod: 2026-09-25
+lastmod: 2026-12-26
 translationKey: docs/guides/tools-skills
 ---
 
@@ -25,12 +25,16 @@ Every tool explicitly declares `AgwToolPermission`. The execution pipeline check
 | --- | --- | --- |
 | Todo | Tracks multi-step work with a persistent todo list | Agent, Project |
 | Mode | Switches between Plan and Execute; see [Plan and Execute modes]({{< relref "/docs/features/plan-execute" >}}) | Agent, Project |
-| File Access | Reads and modifies files in the Project workspace | Agent, Project |
+| File Readonly Access | Reads and searches files in the Project workspace | Agent, Project |
+| File Access | Reads and modifies files in the Project workspace; includes File Readonly Access | Agent, Project |
 | User Memory | Memory for the current user across Projects | Agent, Project |
 | Project Memory | Memory shared across the current Project, stored in the database or the primary directory; see [Memory]({{< relref "/docs/features/memory" >}}) | Agent, Project |
 | Background Agents | Delegates work to explicitly allowed agents chosen in **Allowed delegation targets** | Agent only |
+| Notification | Finds destinations, sends notices, and checks delivery | Agent only |
 
-In File Access, `file_access_read`, `file_access_read_lines`, `file_access_ls`, and `file_access_grep` are read-only and allowed in Plan mode; `file_access_write`, `file_access_delete`, `file_access_replace`, and `file_access_replace_lines` require write permission.
+In File Access, `file_access_read`, `file_access_read_lines`, `file_access_ls`, and `file_access_grep` are read-only and allowed in Plan mode; `file_access_write`, `file_access_delete`, `file_access_replace`, and `file_access_replace_lines` require write permission. Choose File Readonly Access for agents that only need to read.
+
+Web search, web fetch, Shell, user questions, and event publishing are available as standalone tools. See [Built-in tools]({{< relref "/docs/reference/tools" >}}) for each tool's permission and Plan mode availability.
 
 ![AGW Desktop: select ToolBlocks as groups in the Agent’s Tools tab and inspect their member tools.](/images/screenshots/tool-blocks.png)
 {caption="AGW Desktop: select ToolBlocks as groups in the Agent’s Tools tab and inspect their member tools."}

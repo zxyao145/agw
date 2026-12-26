@@ -2,7 +2,7 @@
 title: "AGW 是什么"
 description: "理解 Agent、Project、Chat、Agentflow 与 Job 的关系。"
 weight: 10
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/start/overview
 ---
 
@@ -35,6 +35,10 @@ AGW 是面向个人和小型研发团队的自托管 Agent 工作平台，也可
 | 让不同 Agent 接着讨论 | 在同一会话中切换 Agent，说明下一步任务 |
 | 按固定步骤协作 | 用 Agentflow 连接各个步骤，按需加入人工确认 |
 | 定期重复一项工作 | 用 Job 设置时间，并查看每次执行结果 |
+| 外部发生变化时自动处理 | 在[事件中心]({{< relref "/docs/guides/events" >}})中接收 Webhook 或轮询接口 |
+| 从脚本或其他系统调用 | 使用 [API]({{< relref "/docs/examples/api-automation" >}}) 或 [A2A]({{< relref "/docs/guides/a2a-server" >}}) |
+
+每种用法的完整步骤见[场景示例]({{< relref "/docs/examples" >}})。
 
 ## 任务在哪里运行
 
@@ -61,7 +65,7 @@ AGW 是面向个人和小型研发团队的自托管 Agent 工作平台，也可
 
 ## 当前边界
 
-AGW 尚未达到 1.0。它适合清晰、可拆分的任务与人机协作；复杂任务仍需要清楚的输入、完成标准和人工检查。当前使用管理员登录、第三方账号登录及 API Key，尚不提供角色管理或按 API Key 分配权限范围。
+AGW 尚未达到 1.0。它适合目标清晰、可以分步完成的任务与人机协作；复杂任务仍需要清楚的输入、完成标准和人工检查。当前使用管理员登录、第三方账号登录及 API Key，尚不提供角色管理或按 API Key 分配权限范围。AGW 也不提供操作系统或容器级别的隔离，适合个人或相互信任的小型团队，详见[安全与权限边界]({{< relref "/docs/operations/security" >}})。
 
 ## 实现与参考
 

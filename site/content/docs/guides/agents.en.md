@@ -2,11 +2,13 @@
 title: "Create a custom agent"
 description: "Define an agent with a model, instructions, and the capabilities it needs."
 weight: 20
-lastmod: 2026-11-26
+lastmod: 2026-12-26
 translationKey: docs/guides/agents
 ---
 
 An agent is a reusable assistant configuration. Its model interprets requests, its instructions define the task, and its tools determine which operations it can perform. For example, create separate agents for explaining code and reviewing documentation, then select one in Chat.
+
+See [Built-in tools]({{< relref "/docs/reference/tools" >}}) for the complete tool list.
 
 Start with a working [Model Provider]({{< relref "/docs/guides/providers" >}}). This page covers custom agents run by AGW; see [External agents]({{< relref "/docs/guides/external-agents" >}}) for Claude Code, Codex, Pi, ACP, and remote A2A agents.
 
@@ -51,6 +53,12 @@ Among external agents, Claude Code and Codex support this configuration. For Pi,
 A custom agent can turn on **Generate Turn Summary**. After each successful turn, AGW uses the **Summary Model Provider** to append a Markdown summary as the turn's Result; without a selection, it uses the agent's own Model Provider. The summary input contains only this turn's user text and the agent's reply text, without history, tools, or Skills. External agents do not offer this switch.
 
 With the switch on, the agent's turns produce a Result, so **Only Stream Turn Result** in Conversation Settings also applies to it.
+
+## Thinking level
+
+**Thinking Level** sets how deeply the model reasons before answering a custom agent's request: None, Low, Medium, High, or Extra High. Higher levels usually suit complex analysis but reply more slowly and use more tokens. Leave it empty to use the model's default.
+
+Models support different levels. If requests fail after you choose one, try another or clear it. The setting applies to custom agents only; external agents use their own **Extra Settings**.
 
 ## Edit and reuse
 
