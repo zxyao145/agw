@@ -4,6 +4,7 @@ import {
   Input,
   RadioGroup,
   RadioGroupItem,
+  SearchableSelect,
   Select,
   SelectContent,
   SelectItem,
@@ -46,28 +47,26 @@ function SelectField({
   id,
   value,
   options,
-  placeholder,
-  invalid,
+  position,
   onChange,
 }: {
   id: string;
   value: string;
   options: readonly Option[];
-  placeholder?: string;
-  invalid?: boolean;
+  position?: "item-aligned" | "popper";
   onChange: (value: string) => void;
 }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger
-        id={id}
-        size="sm"
-        aria-invalid={invalid || undefined}
-        className="w-full text-sm"
-      >
-        <SelectValue placeholder={placeholder} />
+      <SelectTrigger id={id} size="sm" className="w-full text-sm">
+        <SelectValue />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent
+        position={position}
+        align="start"
+        sideOffset={2}
+        className={position === "popper" ? "w-(--radix-select-trigger-width)" : undefined}
+      >
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value}>
             {option.label}
@@ -141,10 +140,14 @@ export function RuleEditor({
   const targetType = form.targetKind === TARGET_KIND.agentflow ? "agentflow" : "agent";
   const targetOptions = view.targets
     .filter((target) => target.type === targetType)
-    .map((target) => ({ value: target.id, label: target.displayName || target.name }));
+    .map((target) => ({
+      value: target.id,
+      title: target.displayName || target.name,
+      keywords: [target.name],
+    }));
   const projectOptions = view.projects.map((project) => ({
     value: project.id,
-    label: project.name,
+    title: project.name,
   }));
   const dataScopeTypes = exactEventTypes(form.eventTypes);
 
@@ -293,7 +296,7 @@ export function RuleEditor({
         id={FORM_ID}
         noValidate
         onSubmit={(event) => void save(event)}
-        className="min-h-0 flex-1 overflow-auto"
+        className="relative min-h-0 flex-1 overflow-auto"
       >
         <fieldset disabled={deleted} className="grid max-w-3xl gap-4 px-4 py-4">
           <FormSection title="1. Basics" description="Name the rule and choose what it does.">
@@ -426,6 +429,7 @@ export function RuleEditor({
               <Field id="rule-targetKind" label="Type">
                 <SelectField
                   id="rule-targetKind"
+                  position="popper"
                   value={String(form.targetKind)}
                   options={[
                     { value: String(TARGET_KIND.agent), label: "Agent" },
@@ -440,13 +444,18 @@ export function RuleEditor({
                 error={errors.targetId}
                 hint="It must support runs without tools; TaskPilot uses them to fix the result format."
               >
-                <SelectField
+                <SearchableSelect
                   id="rule-targetId"
+                  size="sm"
+                  clearable={false}
                   value={form.targetId}
                   options={targetOptions}
                   placeholder={targetOptions.length > 0 ? "Choose…" : "None available"}
+                  searchPlaceholder={
+                    targetType === "agent" ? "Search agents…" : "Search agentflows…"
+                  }
                   invalid={Boolean(errors.targetId)}
-                  onChange={(targetId) => change({ targetId })}
+                  onValueChange={(targetId) => change({ targetId })}
                 />
               </Field>
               <Field
@@ -455,19 +464,23 @@ export function RuleEditor({
                 error={errors.projectId}
                 hint="The working directory for each run."
               >
-                <SelectField
+                <SearchableSelect
                   id="rule-projectId"
+                  size="sm"
+                  clearable={false}
                   value={form.projectId}
                   options={projectOptions}
                   placeholder="Choose…"
+                  searchPlaceholder="Search projects…"
                   invalid={Boolean(errors.projectId)}
-                  onChange={(projectId) => change({ projectId })}
+                  onValueChange={(projectId) => change({ projectId })}
                 />
               </Field>
               {isAgentRule ? (
                 <Field id="rule-permissionMode" label="Tool permissions">
                   <SelectField
                     id="rule-permissionMode"
+                    position="popper"
                     value={String(form.permissionMode)}
                     options={numberOptions(PERMISSION_MODE_OPTIONS)}
                     onChange={(value) => change({ permissionMode: Number(value) })}

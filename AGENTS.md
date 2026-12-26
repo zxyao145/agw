@@ -64,6 +64,16 @@ pnpm test:boundaries
 - `pnpm test` runs `test:boundaries` first (manifest checks plus dependency-cruiser with `.dependency-cruiser.cjs`), then every package's `typecheck` and `test`.
 - Desktop installers: `AGW_PACKAGE_FLAVOR=client|full pnpm make:desktop [-- --arch=x64]`.
 
+### Hot reload for Desktop extension frontends
+
+When only an extension's Desktop frontend changes, update the running Desktop instance directly. **Do not restart the Server.**
+
+1. Build the extension frontend and locate its active local package. On macOS, Desktop caches Server-managed extensions under `~/Library/Application Support/Agw Desktop/extensions/server-packages/<releaseHash>/<extensionId>/`.
+2. Back up the cached frontend under the repository's ignored `.scratch/` directory. Replace only the frontend files with the new build. For TaskPilot, replace the cached `desktop/` directory with `src/extensions/taskpilot/dist/desktop/`. Leave Server files, extension data and release metadata unchanged.
+3. In **Settings → Extensions**, click **Reload** for that extension. Reopen its view and verify the change.
+
+This local update can be overwritten when Desktop revalidates the cache. Desktop API v2 checks file hashes on each request. If validation blocks the update, report the blocker and keep the Server running.
+
 ## Backend architecture
 
 ### Hosts

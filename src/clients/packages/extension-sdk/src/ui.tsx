@@ -5,6 +5,7 @@ export {
   Label,
   RadioGroup,
   RadioGroupItem,
+  SearchableSelect,
   Select,
   SelectContent,
   SelectItem,

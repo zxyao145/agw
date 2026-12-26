@@ -1,2 +1,3 @@
 @import "@agw/components/ui-tokens.css";
-@source "../../components/src/ui-web/shadcn/{badge,button,input,label,radio-group,select,switch,tabs,textarea}.tsx";
+@source "../../components/src/ui-web/shadcn/{badge,button,combobox,input,input-group,label,radio-group,select,switch,tabs,textarea}.tsx";
+@source "../../components/src/ui-web/searchable-select/searchable-select.tsx";
