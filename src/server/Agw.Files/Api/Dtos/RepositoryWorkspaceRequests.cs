@@ -145,6 +145,7 @@ public sealed record FetchRepositoryRequest
     [Required]
     public required string Repository { get; init; }
     public string? ProxyUrl { get; init; }
+    public string? RemoteBranch { get; init; }
 }
 
 public sealed record PushBranchRequest

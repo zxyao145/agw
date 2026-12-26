@@ -121,14 +121,29 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
         string root,
         string repository,
         string? proxyUrl,
-        CancellationToken ct
+        CancellationToken ct,
+        string? remoteBranch = null
     )
     {
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
+        string[] arguments = ["fetch", "--prune", "origin"];
+        if (remoteBranch is not null)
+        {
+            var remotes = await _git.RunCheckedAsync(main, ["remote"], lease.Token);
+            var remote = remotes
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .Where(name => remoteBranch.StartsWith(name + "/", StringComparison.Ordinal))
+                .MaxBy(name => name.Length);
+            if (remote is null)
+                throw new AgwException(ErrorCodes.InvalidParam, "A configured remote branch is required.");
+            var branch = remoteBranch[(remote.Length + 1)..];
+            await _refs.ValidateBranchNameAsync(main, branch, lease.Token);
+            arguments = ["fetch", "--", remote, $"+refs/heads/{branch}:refs/remotes/{remoteBranch}"];
+        }
         await _git.RunCheckedAsync(
             main,
-            ["fetch", "--prune", "origin"],
+            arguments,
             new GitRunOptions { ProxyUrl = proxyUrl, FailureErrorCode = ErrorCodes.GitRemoteOperationFailed },
             lease.Token
         );

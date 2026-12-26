@@ -2039,8 +2039,62 @@ test("RebaseDialog_ManyBranches_ScrollsOntoOptionsWithMouseWheel", async (t) => 
   assert.deepEqual(errors, []);
 });
 
+for (const remote of ["origin", "upstream"]) {
+  test(`RebaseDialog_StaleRemote_FetchesLatestFrom_${remote}`, async (t) => {
+    const { page, git, older, newer, proxyUrl, rpcRequests, errors } = await openRepository(
+      t,
+      "sidebar",
+    );
+    if (remote !== "origin") git("remote", "rename", "origin", remote);
+    git("config", "http.proxy", proxyUrl);
+    git("update-ref", `refs/remotes/${remote}/main`, older);
+    const localMain = git("rev-parse", "main");
+    await page.reload();
+    await page.locator('[data-branch="A"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rebase", exact: true }).click();
+    const onto = page.getByRole("button", { name: "Onto", exact: true });
+    await onto.click();
+    await page.getByRole("option", { name: /Older commit/ }).click();
+    assert.equal(await onto.textContent(), `${remote}/main`);
+    assert.ok(!rpcRequests.some(({ method }) => method === "repositories.fetch"));
+    await page.getByRole("button", { name: "Rebase", exact: true }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.deepEqual(
+      rpcRequests
+        .map(({ method }) => method)
+        .filter((method) => method === "repositories.fetch" || method === "repositories.rebase"),
+      ["repositories.fetch", "repositories.rebase"],
+    );
+    assert.equal(git("rev-parse", `${remote}/main`), newer);
+    assert.equal(git("rev-parse", "A"), newer);
+    assert.equal(git("rev-parse", "main"), localMain);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("RebaseDialog_FetchFails_LeavesTargetUnchanged", { timeout: 20_000 }, async (t) => {
+  const { page, git, older, rpcRequests, beforeRequest } = await openRepository(t, "sidebar");
+  const failure = Promise.withResolvers<Record<string, unknown>>();
+  beforeRequest(({ method, input }) => {
+    if (method === "ui.notify" && input.type === "error") failure.resolve(input);
+  });
+  git("remote", "set-url", "origin", "http://127.0.0.1:1/");
+  git("update-ref", "refs/remotes/origin/A", older);
+  const before = git("rev-parse", "A");
+  await page.reload();
+  await page.locator('[data-branch="A"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rebase", exact: true }).click();
+  await page.getByRole("button", { name: "Rebase", exact: true }).click();
+  assert.match(String((await failure.promise).message), /git fetch failed/i);
+  assert.ok(rpcRequests.some(({ method }) => method === "repositories.fetch"));
+  assert.ok(!rpcRequests.some(({ method }) => method === "repositories.rebase"));
+  assert.equal(git("rev-parse", "A"), before);
+});
+
 test("RebaseDialog_WorkspaceWidthPreservesUpstreamSelectionAndSubmission", async (t) => {
   const { page, errors, rpcRequests, projectId, git, newer } = await openRepository(t, "sidebar");
+  git("branch", "feature/local", "B");
+  await page.reload();
   await page.setViewportSize({ width: 760, height: 690 });
   const sidebar = page.locator("#root");
   await sidebar.evaluate((element) => {
@@ -2055,19 +2109,22 @@ test("RebaseDialog_WorkspaceWidthPreservesUpstreamSelectionAndSubmission", async
   assert.ok(bounds.x + bounds.width > sidebarRight);
   assert.equal(Math.round(bounds.x + bounds.width / 2), 380);
   await page.getByRole("button", { name: "Onto", exact: true }).click();
-  await page.getByRole("option", { name: /^B\b/ }).click();
+  await page.getByRole("option", { name: /^feature\/local\b/ }).click();
   const submit = page.getByRole("button", { name: "Rebase", exact: true });
   assert.equal(await submit.isEnabled(), true);
   await submit.click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.deepEqual(
     rpcRequests.filter(
-      ({ method }) => method === "repositories.rebase" || method === "repositories.compare",
+      ({ method }) =>
+        method === "repositories.rebase" ||
+        method === "repositories.fetch" ||
+        method === "repositories.compare",
     ),
     [
       {
         method: "repositories.rebase",
-        input: { projectId, repository: "project", target: "A", upstream: "B" },
+        input: { projectId, repository: "project", target: "A", upstream: "feature/local" },
       },
     ],
   );
@@ -2544,7 +2601,7 @@ test("UpdateRemoteDialog_DivergedBranches_ReportsConflictAfterSubmitAndAllowsReb
       },
       {
         method: "repositories.fetch",
-        input: { projectId, repository: "project", proxyUrl },
+        input: { projectId, repository: "project", proxyUrl, remoteBranch: "origin/A" },
       },
       {
         method: "repositories.rebase",

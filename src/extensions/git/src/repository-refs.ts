@@ -268,9 +268,15 @@ export async function fetchRepositoryRefs(
   api: ExtensionApi,
   projectId: string,
   repository: string,
+  remoteBranch?: string,
 ): Promise<RepositoryBranchList> {
   const proxyUrl = await readProxyUrl(api);
-  const branches = await api.repositories.fetch({ projectId, repository, proxyUrl });
+  const branches = await api.repositories.fetch({
+    projectId,
+    repository,
+    proxyUrl,
+    ...(remoteBranch && { remoteBranch }),
+  });
   broadcastRefsChanged(api, projectId, repository);
   return loadLocalBranches(api, projectId, repository, branches);
 }
