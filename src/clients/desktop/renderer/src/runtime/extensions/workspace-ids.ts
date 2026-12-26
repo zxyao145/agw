@@ -17,8 +17,12 @@ export const FULL_WORKSPACE_VIEWS: ReadonlySet<string> = new Set([
 ]);
 
 /** 侧栏视图的实例键。The instance key of a sidebar view. */
-export function sidebarInstanceKey(viewId: string): string {
-  return `sidebar:${viewId}`;
+export function sidebarInstanceKey(
+  viewId: string,
+  serverId: string,
+  projectId: string | null,
+): string {
+  return `sidebar:${JSON.stringify([serverId, projectId, viewId])}`;
 }
 
 const TAB_PREFIX = "tab:";

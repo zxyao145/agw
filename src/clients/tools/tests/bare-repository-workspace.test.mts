@@ -1357,6 +1357,44 @@ test(
 );
 
 test(
+  "Sidebar_CommitRejectedAfterHide_KeepsDraftAndDoesNotRetry",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, workspace, git, beforeRequest, rpcRequests } = await openRepository(t, "sidebar");
+    const checkout = resolve(workspace, "project");
+    const initial = git("rev-parse", "HEAD");
+    await writeFile(resolve(checkout, "README.md"), "Staged change\n");
+    git("add", "README.md");
+    git("config", "core.hooksPath", ".git/hooks");
+    await writeFile(
+      resolve(checkout, ".git/hooks/pre-commit"),
+      "#!/bin/sh\necho rejected >&2\nexit 1\n",
+      {
+        mode: 0o700,
+      },
+    );
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const message = page.getByRole("textbox", { name: "Commit message", exact: true });
+    await message.fill("Edit README");
+    const failed = Promise.withResolvers<unknown>();
+    beforeRequest(async ({ method, input }) => {
+      if (method === "repositories.commit-changes")
+        await page.evaluate(() => window.openRepositoryView());
+      if (method === "ui.notify" && input.type === "error") failed.resolve(input.message);
+    });
+    await page.getByRole("button", { name: "Commit", exact: true }).click();
+    assert.match(String(await failed.promise), /rejected/u);
+    assert.equal(await message.inputValue(), "Edit README");
+    assert.equal(git("rev-parse", "HEAD"), initial);
+    assert.equal(
+      rpcRequests.filter(({ method }) => method === "repositories.commit-changes").length,
+      1,
+    );
+  },
+);
+
+test(
   "Sidebar_CommitOptions_AmendsAndSkipsHooksOnlyWhenSelected",
   { timeout: 30_000 },
   async (t) => {

@@ -8,7 +8,7 @@ import {
 
 import type { ExtensionHost, ExtensionHostSnapshot } from "../../extensions/extension-host";
 import type { ExtensionLayoutSampler } from "../../extensions/extension-layout-sampler";
-import { BUILT_IN_VIEWS, sidebarInstanceKey } from "../../extensions/workspace-ids";
+import { BUILT_IN_VIEWS } from "../../extensions/workspace-ids";
 import type { ViewOpenRequest } from "../../extensions/workspace-layout-store";
 import type { WorkspaceView } from "../../extensions/workspace-registry";
 import { DesktopConversationSidebar } from "./desktop-conversation-sidebar";
@@ -19,6 +19,7 @@ export type LeftSidebarProps = {
   layout: ExtensionLayoutSampler;
   snapshot: ExtensionHostSnapshot;
   view: WorkspaceView;
+  instanceKey: string;
   openRequest: ViewOpenRequest | undefined;
   conversation: ChatConversationSidebarProps;
   files: ChatFilesSidebarProps;
@@ -35,11 +36,11 @@ export function LeftSidebar(props: LeftSidebarProps) {
         <ChatFilesSidebar {...props.files} />
       ) : (
         <ExtensionView
-          key={view.id}
+          key={props.instanceKey}
           host={props.host}
           layout={props.layout}
           snapshot={props.snapshot}
-          instanceKey={sidebarInstanceKey(view.id)}
+          instanceKey={props.instanceKey}
           view={view}
           openRequest={props.openRequest}
         />

@@ -275,8 +275,17 @@ function frameOf(extensionId: string, kind: string) {
 }
 
 async function untilFrame(extensionId: string, kind: string) {
-  const frame = await until(() => {
-    const found = frameOf(extensionId, kind);
+  const frame = await until(async () => {
+    const sidebarId =
+      kind === "sidebarView"
+        ? await evalHost<string | undefined>(
+            "document.querySelector('.agw-left-sidebar [data-frame-id]')?.dataset.frameId",
+          )
+        : undefined;
+    const found =
+      kind === "sidebarView"
+        ? frames(extensionId).find((item) => item.frameId === sidebarId)
+        : frameOf(extensionId, kind);
     return found && runtime().registry.get(found.frameId)?.pageId ? found : null;
   }, `${extensionId} ${kind} frame`);
   return frame;
@@ -1491,7 +1500,83 @@ async function bareRepositoryWorkflow(): Promise<void> {
         ),
       "the root file in Changes",
     );
-    git(rootDirectory, "commit", "-am", "Edit root file");
+    const beforeCommit = git(rootDirectory, "rev-parse", "HEAD");
+    git(rootDirectory, "add", "root.txt");
+    const hook = join(rootDirectory, ".git/hooks/pre-commit");
+    git(rootDirectory, "config", "core.hooksPath", ".git/hooks");
+    const started = join(rootDirectory, ".git/commit-started");
+    const resume = join(rootDirectory, ".git/commit-resume");
+    const message = "document.querySelector('textarea[aria-label=\"Commit message\"]')";
+    await evalFrame(
+      sidebar,
+      `(() => {
+      const input = ${message};
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, "Edit root file");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    })()`,
+    );
+    const commit = button("Commit");
+    await until(
+      () => evalFrame<boolean>(sidebar, `${commit}?.disabled === false`),
+      "Commit enabled",
+    );
+    // 用真实 Git hook 暂停提交，直到项目标签关闭。Hold the real commit until the project tab closes.
+    await writeFile(
+      hook,
+      [
+        "#!/bin/sh",
+        "touch .git/commit-started",
+        "i=0",
+        "while test $i -lt 300; do",
+        "  if test -f .git/commit-resume; then exit 0; fi",
+        "  i=$((i+1))",
+        "  sleep 0.1",
+        "done",
+        "exit 1",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    try {
+      await clickInFrame(sidebar, commit);
+      await until(() => existsSync(started), "the Git hook to start");
+      await showSidebarView("agw.conversations", "agw.ribbon.conversations");
+      await until(async () => !(await sidebar.visible()), "the Git sidebar to hide");
+      await clickHostElement(projectTabLink(config.projectId));
+      await untilWorkspaceProject(config.projectId);
+      await clickHost(`button[aria-label="Close ${rootProject.id}"]`);
+      await untilHost(`!${projectTabLink(rootProject.id)}`, "the root project tab to close");
+      assert.ok(runtime().registry.get(sidebar.frameId));
+      await writeFile(resume, "");
+      await until(
+        () => git(rootDirectory, "rev-parse", "HEAD") !== beforeCommit,
+        "the background commit",
+      );
+      assert.equal(git(rootDirectory, "show", "-s", "--format=%P", "HEAD"), beforeCommit);
+      assert.equal(git(rootDirectory, "log", "-1", "--format=%s"), "Edit root file");
+      await clickHost('button[aria-label="Open project"]');
+      await clickText(
+        "Root repository tests",
+        "document.querySelector('[aria-label=\"Projects\"]')",
+      );
+      await untilWorkspaceProject(rootProject.id);
+      await showSidebarView(
+        `${EXTENSION_IDS.bareRepository}:explorer`,
+        `${EXTENSION_IDS.bareRepository}:repositories`,
+      );
+      assert.equal(
+        (await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView")).frameId,
+        sidebar.frameId,
+      );
+      await until(
+        () => evalFrame<boolean>(sidebar, `${message}?.value === ""`),
+        "the committed message to clear",
+      );
+    } finally {
+      await rm(hook, { force: true });
+    }
+    pass("Commit finishes once after switching views and closing the project tab");
     git(rootDirectory, "switch", "-c", "root-alternate");
     await activateWorkspaceTab(rootManagerTab, managerView);
     frame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "repositories");
@@ -2401,10 +2486,8 @@ async function hostOverlays(): Promise<void> {
   // 对话设置对话框位于对话列表的标题中。The chat settings dialog sits in the conversation list header.
   assert.equal(sidebar.view.getVisible(), true);
   await clickHost('.agw-ribbon [data-entry-id="agw.ribbon.conversations"]');
-  await until(
-    () => !frameOf(EXTENSION_IDS.sample, "sidebarView"),
-    "the sample sidebar view to close",
-  );
+  await until(() => !sidebar.view.getVisible(), "the sample sidebar to hide");
+  assert.ok(runtime().registry.get(sidebar.frameId));
   await clickHost('button[aria-label="Open chat settings"]');
   await untilHost(
     `Boolean(document.querySelector('[data-slot="dialog-content"]'))`,
@@ -2500,6 +2583,10 @@ async function hostOverlays(): Promise<void> {
 
 async function leaveChatRoute(): Promise<void> {
   await goToChat();
+  const retained = frames().filter(
+    (frame) => frame.kind === "mainView" || frame.kind === "sidebarView",
+  );
+  assert.ok(retained.length);
   await clickHost('a[aria-label="Settings"]');
   await untilHost("Boolean(document.querySelector('.agw-settings-nav'))", "Settings");
   assert.equal(
@@ -2517,12 +2604,9 @@ async function leaveChatRoute(): Promise<void> {
     "extension views to be hidden",
   );
   await openSettingsPage("/extensions/");
-  await until(
-    () => frames().every((frame) => frame.kind === "background"),
-    "view frames to close with the shell",
-  );
+  for (const frame of retained) assert.ok(runtime().registry.get(frame.frameId));
   await goToChat();
-  pass("leaving the chat route hides and closes extension views while Settings stays usable");
+  pass("leaving the chat route hides extension views while Settings stays usable");
 }
 
 async function contextAndFiles(): Promise<void> {
@@ -3752,7 +3836,6 @@ async function undeclaredExtension(): Promise<void> {
     ),
     "blocked",
   );
-  // 离开对话页面会关闭视图 frame，所以页面相关的检查在前。Leaving the chat page closes view frames, so page checks come first.
   await goToExtensions();
   await clickText(
     "Details",
@@ -4160,17 +4243,11 @@ async function closeReasons(): Promise<void> {
   );
   await disable(EXTENSION_IDS.sample);
   await untilStatus(EXTENSION_IDS.sample, "Disabled", 10_000);
-  // 停用只能在 Extensions 页面进行；离开对话路由时视图先按 frame-unloaded 关闭，background 随后按 deactivated 关闭。
-  // Disabling happens on the Extensions page: leaving the chat route closes the view with frame-unloaded first,
-  // then deactivation closes the background with deactivated.
-  for (const [file, reason] of [
-    ["background-close.json", "deactivated"],
-    ["main-close.json", "frame-unloaded"],
-  ] as const) {
+  for (const file of ["background-close.json", "main-close.json"]) {
     const record = await readCloseRecord(file);
     assert.deepEqual(
       record.closes.map((close) => close.reason),
-      [reason],
+      ["deactivated"],
       file,
     );
     assert.ok(record.closes[0].at <= record.hookAt, `${file}: onClose ran before the hook`);
@@ -4202,11 +4279,15 @@ async function closeReasons(): Promise<void> {
   );
   assert.equal((await runtime().frameResources(sidebar.frameId)).watchers, 1);
   await clickHost('.agw-ribbon [data-entry-id="agw.ribbon.conversations"]');
-  await until(() => !frameOf(EXTENSION_IDS.sample, "sidebarView"), "the sidebar view to close");
+  await until(async () => !(await sidebar.visible()), "the sidebar to hide");
+  assert.equal((await runtime().frameResources(sidebar.frameId)).watchers, 1);
+  assert.ok((await serviceState()).hub.hubOpen > sidebarHubBefore);
+  await reloadExtension(EXTENSION_IDS.sample);
+  await until(() => !runtime().registry.get(sidebar.frameId), "the old sidebar to close");
   const record = await readCloseRecord("sidebar-close.json");
   assert.deepEqual(
     record.closes.map((close) => close.reason),
-    ["frame-unloaded"],
+    ["deactivated"],
   );
   assertRefusedWhileClosing(record, "sidebar-close.json");
   assert.equal((await runtime().frameResources(sidebar.frameId)).watchers, 0);
@@ -4214,8 +4295,10 @@ async function closeReasons(): Promise<void> {
     async () => (await serviceState()).hub.hubOpen <= sidebarHubBefore,
     "the sidebar session connection to close",
   );
-  pass("unloading a view closes its sessions with frame-unloaded and releases its watchers");
+  pass("sidebar sessions and watchers survive navigation and close on extension reload");
 
+  await untilStatus(EXTENSION_IDS.sample, "Active");
+  await goToChat();
   await fetch(`${config.testServiceUrl}/__test/delay-hub?enabled=true`);
   const held = (await serviceState()).hub;
   await clickHost(`.agw-ribbon [data-entry-id="${EXTENSION_IDS.sample}:list"]`);
@@ -4226,6 +4309,9 @@ async function closeReasons(): Promise<void> {
   );
   await until(async () => (await serviceState()).hub.held > held.held, "the held hub connection");
   await clickHost('.agw-ribbon [data-entry-id="agw.ribbon.conversations"]');
+  await until(async () => !(await pendingSidebar.visible()), "the pending sidebar to hide");
+  assert.equal((await serviceState()).hub.heldClosed, held.heldClosed);
+  await reloadExtension(EXTENSION_IDS.sample);
   await until(
     async () => (await serviceState()).hub.heldClosed > held.heldClosed,
     "the held connection to close",
@@ -4241,7 +4327,8 @@ async function closeReasons(): Promise<void> {
   );
   const hub = (await serviceState()).hub;
   assert.equal(hub.held, hub.heldClosed);
-  pass("an unfinished createSession is aborted when its view closes");
+  await untilStatus(EXTENSION_IDS.sample, "Active");
+  pass("an unfinished createSession survives hiding and is aborted on extension reload");
 }
 
 type CloseRecord = {
@@ -12137,13 +12224,10 @@ async function workspaceTabs(): Promise<WorkspaceTabsFixture> {
   const betaFrame = await untilViewerFrame(EXTENSION_IDS.bareRepository, "file");
   assert.notEqual(alphaTab, betaTab);
   assert.notEqual(alphaFrame.frameId, betaFrame.frameId);
-  await until(
-    () => !runtime().registry.get(alphaFrame.frameId),
-    "the hidden repository file view to unload",
-  );
+  await until(async () => !(await alphaFrame.visible()), "the repository file view to hide");
   await activateWorkspaceTab(alphaTab, repositoryView);
   const reopenedAlpha = await untilViewerFrame(EXTENSION_IDS.bareRepository, "file");
-  assert.notEqual(reopenedAlpha.frameId, alphaFrame.frameId);
+  assert.equal(reopenedAlpha.frameId, alphaFrame.frameId);
   await until(
     () =>
       evalFrame<boolean>(

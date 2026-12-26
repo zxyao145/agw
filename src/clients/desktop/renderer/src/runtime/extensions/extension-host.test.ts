@@ -8,7 +8,7 @@ import type { FileViewerFile } from "@agw/extension-sdk";
 import { createScratchDirectory } from "@desktop/main/scratch-directory.test-helper";
 import { extensionPreviewName } from "@desktop/shared/extension-preview";
 import type { ExtensionHost } from "./extension-host";
-import { fileViewerInstanceKey, tabInstanceKey } from "./workspace-ids";
+import { fileViewerInstanceKey, sidebarInstanceKey, tabInstanceKey } from "./workspace-ids";
 import {
   createMainProcess,
   type ExtensionPage,
@@ -36,7 +36,10 @@ const installed = sampleExtension([
   { id: "viewer", title: "Viewer", icon: "Eye", patterns: ["*.md"], entry: "viewer.html" },
   { id: "outline", title: "Outline", icon: "List", patterns: ["*.md"], entry: "outline.html" },
 ]);
-installed.grantedPermissions = ["chat.composer"];
+installed.grantedPermissions = ["chat.composer", "context.project"];
+installed.manifest!.contributes!.sidebarViews = [
+  { id: "sidebar", title: "Sidebar", icon: "List", entry: "sidebar.html" },
+];
 installed.manifest!.contributes!.mainViews = [
   { id: "main", title: "Main", icon: "File", entry: "main.html" },
 ];
@@ -294,6 +297,83 @@ test("an extension frame loads with its tab parameters and receives a reopen", a
   assert.deepEqual(page.calls.at(-1), { method: "view.onShow", params: { params: { a: 2 } } });
 });
 
+test("closing an extension tab and its project keeps the page for the same logical tab", async () => {
+  const view = "sample:main";
+  await host.layout.openMainView(view, { revision: 1 }, { key: "history" });
+  const id = host.tabs.getSnapshot().group!.activeTabId!;
+  const key = tabInstanceKey(id);
+  const release = acquire(key, view);
+  const page = await until(() => pageOf(key), "the history page");
+  await until(() => hooks(page).includes("view.onShow"), "the first show");
+  const response = (await page.api).dialog.showMessageBox({
+    message: "Continue?",
+    buttons: ["OK"],
+  });
+  await until(() => currentConfirmation()?.kind === "message", "the pending request");
+  await host.tabs.close([id]);
+  release();
+  host.releaseScope(SCOPE);
+  await until(() => hooks(page).includes("view.onHide"), "the retained page to hide");
+  await host.tabs.setScope(null);
+  await answer(0);
+  assert.equal(await response, 0);
+  await host.tabs.setScope(SCOPE);
+  await host.layout.openMainView(view, {}, { key: "compare" });
+  assert.notEqual(host.tabs.getSnapshot().group!.activeTabId, id);
+  await host.layout.openMainView(view, { revision: 2 }, { key: "history" });
+  assert.equal(host.tabs.getSnapshot().group!.activeTabId, id);
+  acquire(key, view);
+  await until(() => page.calls.length === 4, "the retained page to show");
+  assert.equal(pageOf(key), page);
+  assert.deepEqual(hooks(page), ["view.onLoad", "view.onShow", "view.onHide", "view.onShow"]);
+  assert.deepEqual(page.calls.at(-1)?.params, { params: { revision: 2 } });
+});
+
+test("a hidden sidebar keeps its project while another project opens the same view", async () => {
+  const view = "sample:sidebar";
+  const other = "0192f0c5-3c2a-7cc1-9d4e-6f1a2b3c4d62";
+  host.context.setConnection(
+    { profileId: "local", baseUrl: "http://localhost", token: null },
+    { id: "local", name: "Local", kind: "local", serverId: null },
+  );
+  const select = (id: string) =>
+    host.context.setSelection(host.context.connectionKey!, {
+      project: { id, name: id, description: null, directories: [] },
+      conversation: null,
+      target: null,
+    });
+  select(PROJECT);
+  const key = sidebarInstanceKey(view, "local", PROJECT);
+  const detach = host.attachWorkspace(() => false);
+  const release = acquire(key, view);
+  const page = await until(() => pageOf(key), "the first sidebar");
+  const api = await page.api;
+  await until(() => hooks(page).includes("view.onShow"), "the sidebar to show");
+  detach();
+  release();
+  await until(() => hooks(page).includes("view.onHide"), "the sidebar to hide");
+  select(other);
+  const otherKey = sidebarInstanceKey(view, "local", other);
+  const releaseOther = acquire(otherKey, view);
+  const second = await until(() => pageOf(otherKey), "the second sidebar");
+  assert.equal((await second.api).context.get().project?.id, other);
+  assert.equal(api.context.get().project?.id, PROJECT);
+  releaseOther();
+  select(PROJECT);
+  const hide = acquire(key, view);
+  await until(() => page.calls.length === 4, "the first sidebar to return");
+  assert.equal(pageOf(key), page);
+  assert.deepEqual(hooks(page), ["view.onLoad", "view.onShow", "view.onHide", "view.onShow"]);
+  hide();
+  host.context.setConnection(null, null);
+  await until(
+    () => !host.frameIdOf(key) && !host.frameIdOf(otherKey),
+    "the old connection to close",
+  );
+  assert.equal(hooks(page).at(-1), "view.onUnload");
+  assert.equal(hooks(second).at(-1), "view.onUnload");
+});
+
 test("a workspace dialog returns its result to the source view and cancels when the workspace switches", async () => {
   const view = "sample:main";
   await host.layout.openMainView(view);
@@ -532,7 +612,7 @@ test("full views retain a viewer's offered chat after hide and clear it on a Pro
   host.layout.leaveFullWorkspaceView();
 });
 
-test("a full view keeps the open chat of a destroyed main view and honors Close on return", async () => {
+test("a full view keeps the open chat of a hidden main view and honors Close on return", async () => {
   const viewId = "sample:main";
   await host.layout.openMainView(viewId);
   const key = tabInstanceKey(host.tabs.getSnapshot().group!.activeTabId!);
@@ -543,7 +623,7 @@ test("a full view keeps the open chat of a destroyed main view and honors Close 
   await handle.open();
   await host.layout.openMainView("agw.events");
   release();
-  await until(() => host.frameIdOf(key) === null, "the main frame to close");
+  await until(() => hooks(page).includes("view.onHide"), "the main frame to hide");
   assert.equal(host.getSnapshot().floatingChat?.open, true);
   assert.deepEqual(host.getSnapshot().floatingChat?.context, context);
   const owner = host.getSnapshot().floatingChatButton!.owner;
@@ -553,12 +633,10 @@ test("a full view keeps the open chat of a destroyed main view and honors Close 
   host.closeFloatingChat();
   host.layout.leaveFullWorkspaceView();
   acquire(key, viewId);
-  const replacement = await until(() => pageOf(key), "the new main frame");
-  await (await replacement.api).chat.createFloatingChat({ context: { repository: "current" } });
-  host.openFloatingChatButton(owner);
+  assert.equal(pageOf(key), page);
   assert.notEqual(host.getSnapshot().floatingChat?.open, true);
-  host.openFloatingChatButton(host.getSnapshot().floatingChatButton!.owner);
-  assert.deepEqual(host.getSnapshot().floatingChat?.context, { repository: "current" });
+  host.openFloatingChatButton(owner);
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, context);
 });
 
 test("floating Chat handles survive retained-view hide and keep registrations per view", async () => {

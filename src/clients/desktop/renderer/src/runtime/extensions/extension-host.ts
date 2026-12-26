@@ -79,7 +79,7 @@ import {
   tabIdOfInstance,
 } from "./workspace-ids";
 import { WorkspaceLayoutStore } from "./workspace-layout-store";
-import { activeViewIdOf, type FileLocation } from "./workspace-tab";
+import { activeViewIdOf, tabKey, type FileLocation } from "./workspace-tab";
 import { activeTabOf, WorkspaceTabsStore, type TabGroupScope } from "./workspace-tabs-store";
 import { fileViewerDefault, type WorkspaceView, WorkspaceRegistry } from "./workspace-registry";
 
@@ -239,6 +239,8 @@ function deferred(): Deferred {
 }
 
 type HostFrame = {
+  project?: HostContext["project"];
+  tabKey?: string;
   canSwitchFile?: boolean;
   tabToolbarItems?: readonly TabToolbarItem[];
   frameId: string;
@@ -283,7 +285,11 @@ type ExtensionRecord = {
   registered: boolean;
 };
 
-type FramePage = Pick<HostFrame, "extensionId" | "kind" | "viewId" | "params"> & {
+function isProjectView(kind: ExtensionFrameKind): boolean {
+  return kind === "sidebarView" || kind === "mainView";
+}
+
+type FramePage = Pick<HostFrame, "extensionId" | "kind" | "viewId" | "params" | "tabKey"> & {
   entry: string | null;
   instanceKey?: string;
   floatingButtonId?: number;
@@ -537,6 +543,13 @@ export class ExtensionHost {
         },
       },
       reportError: reportWorkspaceError,
+      retainedTabId: (scope, key) => {
+        for (const frame of this.instanceFrames.values()) {
+          if (frame.tabKey !== key || !frame.tabId || frame.closing) continue;
+          const owner = this.tabScopes.get(frame.tabId);
+          if (owner && sameWorkspaceTabScope(owner, scope)) return frame.tabId;
+        }
+      },
       onActivate: () => this.layout.leaveFullWorkspaceView(),
     });
     this.layout = new WorkspaceLayoutStore(this.registry, this.tabs);
@@ -564,7 +577,19 @@ export class ExtensionHost {
     this.context.onConnectionChanged(() => this.cloudGrants.clear());
     this.context.onConnectionChanged(() => this.clearFloatingChat());
     this.context.onConnectionChanged(() => this.markServerExtensionsUnavailableLocally());
+    let connection = this.context.connectionKey;
+    let userId = this.context.snapshot().user?.id;
     this.context.subscribe((context) => {
+      if (
+        (connection !== null && connection !== this.context.connectionKey) ||
+        (userId !== undefined && userId !== context.user?.id)
+      ) {
+        for (const frame of this.instanceFrames.values()) {
+          if (isProjectView(frame.kind)) void this.closeFrame(frame, "frame-unloaded", true);
+        }
+      }
+      connection = this.context.connectionKey;
+      userId = context.user?.id;
       const scopeChanged = (scope: { serverId: string; projectId: string | null }) =>
         scope.projectId !== (context.project?.id ?? null) || scope.serverId !== context.server.id;
       if (this.workspaceMenu && scopeChanged(this.workspaceMenu.scope)) this.dismissWorkspaceMenu();
@@ -1408,9 +1433,9 @@ export class ExtensionHost {
     }
     for (const frame of this.instanceFrames.values()) {
       if (frame.tabId === null || !ids.has(frame.tabId)) continue;
-      if (keepUnsaved && this.unsavedFrames.has(frame.frameId)) {
+      if (frame.kind === "mainView" || (keepUnsaved && this.unsavedFrames.has(frame.frameId))) {
         retained.add(frame.tabId);
-        frame.releaseWhenClean = true;
+        frame.releaseWhenClean = frame.kind !== "mainView";
         void this.hideView(frame.instanceKey);
       } else {
         void this.closeFrame(frame, "frame-unloaded", true);
@@ -1661,8 +1686,8 @@ export class ExtensionHost {
         const keepUnsaved = isWorkspaceRoute();
         for (const frame of this.instanceFrames.values()) {
           if (frame.kind === "settings" || frame.kind === "floatingPopup") continue;
-          if (keepUnsaved && this.unsavedFrames.has(frame.frameId)) {
-            frame.releaseWhenClean = true;
+          if (isProjectView(frame.kind) || (keepUnsaved && this.unsavedFrames.has(frame.frameId))) {
+            frame.releaseWhenClean = !isProjectView(frame.kind);
             void this.hideView(frame.instanceKey);
           } else void this.closeFrame(frame, "frame-unloaded", true);
         }
@@ -2271,6 +2296,8 @@ export class ExtensionHost {
       frameId,
       instanceKey: instanceKey ?? frameId,
       tabId: instanceKey ? tabIdOfInstance(instanceKey) : null,
+      tabKey: page.tabKey,
+      project: isProjectView(kind) ? this.context.snapshot().project : undefined,
       releaseWhenClean: false,
       extensionId,
       instanceId,
@@ -2380,7 +2407,8 @@ export class ExtensionHost {
       this.fileHeaderItems.delete(frame.frameId);
       if (this.instanceFrames.get(frame.instanceKey) === frame)
         this.instanceFrames.delete(frame.instanceKey);
-      if (frame.tabId !== null && frame.releaseWhenClean) this.forgetUnusedScope(frame.tabId);
+      if (frame.tabId !== null && (frame.releaseWhenClean || frame.kind === "mainView"))
+        this.forgetUnusedScope(frame.tabId);
       this.publish();
     })();
     this.dismissWorkspaceDialog(frame.frameId);
@@ -2455,6 +2483,7 @@ export class ExtensionHost {
       kind,
       viewId,
       entry: view.entry,
+      tabKey: tab?.kind === "extension" ? tabKey(tab) : undefined,
       params,
       instanceKey,
     });
@@ -2520,6 +2549,8 @@ export class ExtensionHost {
         await this.workbench.request("call", frame.frameId, "view.onShow", {
           params: frame.params,
         });
+      } else if (isProjectView(frame.kind)) {
+        await this.workbench.request("call", frame.frameId, "view.onHide", {});
       }
     } catch (error) {
       console.error(`[extension ${frame.extensionId}/${frame.viewId}] view hook failed.`, error);
@@ -2532,14 +2563,7 @@ export class ExtensionHost {
     frame.shown = false;
     this.updateIframeLayout(frame);
     const view = frame.viewId && this.registry.view(frame.viewId);
-    // 保留页面的主区视图与文件查看器只隐藏。Retained main views and file viewers are only hidden.
-    if (
-      (view &&
-        view.location === "main" &&
-        view.retainContextWhenHidden &&
-        frame.kind === "mainView") ||
-      frame.kind === "fileViewer"
-    ) {
+    if ((view && view.retainContextWhenHidden) || frame.kind === "fileViewer") {
       this.clearFloatingChatOwner(frame.frameId, frame.pageId ?? undefined, true);
       if (frame.loaded) {
         void this.workbench
@@ -2613,6 +2637,7 @@ export class ExtensionHost {
         kind: frame.kind,
         viewId: frame.viewId === null ? null : localViewId(frame.viewId),
         params: frame.params,
+        project: frame.project,
       };
       await this.workbench.request("connect", info, extension);
     } catch (error) {
