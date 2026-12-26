@@ -19,16 +19,13 @@ export type RuleFormState = {
   targetId: string;
   projectId: string;
   instructions: string;
-  skill: string;
   permissionMode: number;
-  askFirst: string;
   dataScopeMaximumBytes: string;
   /** 事件类型到 JSONPath 列表（每行一个）。Event type to JSONPath list, one per line. */
   dataScopePaths: Record<string, string>;
   groupKey: string;
   maxConcurrency: string;
   sessionPolicy: number;
-  channels: string;
   notifyPolicy: number;
   emitTypes: string;
   retryDelayMinutes: string;
@@ -73,15 +70,12 @@ export const EMPTY_RULE_FORM: RuleFormState = {
   targetId: "",
   projectId: "",
   instructions: "",
-  skill: "",
   permissionMode: 0,
-  askFirst: "",
   dataScopeMaximumBytes: String(DEFAULT_DATA_SCOPE.maximumBytes),
   dataScopePaths: {},
   groupKey: "",
   maxConcurrency: "1",
   sessionPolicy: 0,
-  channels: "",
   notifyPolicy: 1,
   emitTypes: "",
   retryDelayMinutes: DEFAULT_RETRY.delayMinutes.join(", "),
@@ -149,9 +143,7 @@ export function formFromRule(details: TaskPilotRuleDetails): RuleFormState {
     targetId: details.targetId ?? "",
     projectId: details.projectId,
     instructions: details.instructions,
-    skill: details.skill ?? "",
     permissionMode: details.permissionMode,
-    askFirst: details.askFirst.join("\n"),
     dataScopeMaximumBytes: String(details.dataScope.maximumBytes),
     dataScopePaths: Object.fromEntries(
       Object.entries(details.dataScope.eventPaths).map(([type, paths]) => [type, paths.join("\n")]),
@@ -161,7 +153,6 @@ export function formFromRule(details: TaskPilotRuleDetails): RuleFormState {
     groupKey: details.groupKey === `rule:${details.rule.id}` ? "" : details.groupKey,
     maxConcurrency: String(details.maxConcurrency),
     sessionPolicy: details.sessionPolicy,
-    channels: details.channels.join(", "),
     notifyPolicy: details.notifyPolicy,
     emitTypes: details.emitTypes.join("\n"),
     retryDelayMinutes: details.retry.delayMinutes.join(", "),
@@ -309,9 +300,8 @@ export function requestFromRuleForm(
     targetId: form.targetId || null,
     projectId: form.projectId,
     instructions: form.instructions,
-    skill: form.skill.trim() || null,
-    // PR 交付规则不使用资料范围、Ask first 与允许发布的事件类型。
-    // Delivery rules do not use the data scope, Ask first, or emitted event types.
+    // PR 交付规则不使用资料范围与允许发布的事件类型。
+    // Delivery rules do not use the data scope or emitted event types.
     dataScope: {
       eventPaths,
       maximumBytes: isAgentRule
@@ -319,11 +309,9 @@ export function requestFromRuleForm(
         : DEFAULT_DATA_SCOPE.maximumBytes,
     },
     permissionMode: form.permissionMode,
-    askFirst: isAgentRule ? splitLines(form.askFirst) : [],
     groupKey: form.groupKey.trim() || null,
     maxConcurrency: requiredNumber(form.maxConcurrency),
     sessionPolicy: form.sessionPolicy,
-    channels: splitList(form.channels),
     notifyPolicy: form.notifyPolicy,
     emitTypes: isAgentRule ? splitList(form.emitTypes) : [],
     retry: {

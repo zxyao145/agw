@@ -218,17 +218,25 @@ public sealed class TaskPilotRuntimeBehaviorTests
     }
 
     [Fact]
-    public async Task RuleEndpoints_SourceIsOtherExtensionPublisher_RecordsSubscriptionError()
+    public async Task RuleEndpoints_UserCustomAndOtherExtensionPublishers_CreateActiveSubscription()
     {
-        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        var (host, _) = await CreateHostAsync();
         await using (host)
         {
             using var user = PushUser(UserId);
+            var customId = Guid.CreateVersion7();
             var foreignId = Guid.CreateVersion7();
             await using (var scope = host.Services.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
-                db.EventSources.Add(
+                db.EventSources.AddRange(
+                    PublisherSource(
+                        customId,
+                        EventUserSources.Custom,
+                        EventSourceNames.CeSource(customId),
+                        EventManagedBy.User,
+                        EventUserSources.CustomManagedKey
+                    ),
                     PublisherSource(
                         foreignId,
                         "ext.foreign",
@@ -241,10 +249,10 @@ public sealed class TaskPilotRuntimeBehaviorTests
             }
             var request = new TaskPilotRuleWriteRequest
             {
-                Name = "Foreign source rule",
+                Name = "Publisher source rule",
                 Kind = TaskPilotRuleKind.Agent,
-                SourceIds = [foreignId],
-                EventTypes = ["taskpilot.input"],
+                SourceIds = [customId, foreignId],
+                EventTypes = ["github/issue/newly-discovered"],
                 TargetKind = AgentTargetKind.Agent,
                 TargetId = AgentId,
                 ProjectId = ProjectId,
@@ -270,22 +278,13 @@ public sealed class TaskPilotRuntimeBehaviorTests
             Assert.Equal(200, created.StatusCode);
             var ruleId = Assert.IsType<JsonElement>(created.JsonBody).GetProperty("rule").GetProperty("id").GetGuid();
 
-            var error = await WaitForManagedSubscriptionErrorAsync(
+            var subscription = await WaitForManagedSubscriptionAsync(
                 host,
-                generation,
-                ruleId,
-                TestContext.Current.CancellationToken
+                $"rule:{ruleId:D}",
+                1,
+                EventSubscriptionManagedState.Active
             );
-            Assert.Contains("outside the extension subscription scope", error);
-            await using var verification = host.Services.CreateAsyncScope();
-            Assert.False(
-                await verification
-                    .ServiceProvider.GetRequiredService<AgwDbContext>()
-                    .EventSubscriptions.AnyAsync(
-                        row => row.ManagedKey == $"rule:{ruleId:D}",
-                        TestContext.Current.CancellationToken
-                    )
-            );
+            Assert.Equal([customId, foreignId], JsonSerializer.Deserialize<Guid[]>(subscription.SourceIdsJson)!);
         }
     }
 
@@ -1476,6 +1475,22 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 Assert.Equal(TaskPilotMatterState.WaitingHuman, matter.State);
             }
 
+            var (notifyKey, payloadJson) = await FindOutboxAsync(host, "Notify");
+            var notification = JsonSerializer.Deserialize(
+                payloadJson,
+                TaskPilotJsonContext.Default.NotificationRequest
+            );
+            Assert.NotNull(notification);
+            Assert.True(notification.UseApprovalChannels);
+            Assert.Empty(notification.ChannelKeys);
+            var deadline = TimeProvider.System.GetUtcNow().AddSeconds(15);
+            while (await ReadOutboxStateAsync(host, notifyKey) != "Completed")
+            {
+                if (TimeProvider.System.GetUtcNow() >= deadline)
+                    Assert.Fail(await ReadOutboxDiagnosticAsync(host, notifyKey));
+                await Task.Delay(TimeSpan.FromMilliseconds(50), TestContext.Current.CancellationToken);
+            }
+
             using IDisposable userScope = UserInfoUtil.Push(
                 new ClaimsPrincipal(
                     new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId)], "TaskPilotRuntimeTest")
@@ -1499,6 +1514,15 @@ public sealed class TaskPilotRuntimeBehaviorTests
             JsonElement body = response.JsonBody ?? throw new InvalidOperationException("The matter body is missing.");
             JsonElement card = Assert.Single(body.GetProperty("cards").EnumerateArray());
             Assert.Equal("Which label?", card.GetProperty("title").GetString());
+            await using var scope = host.Services.CreateAsyncScope();
+            var notifications =
+                scope.ServiceProvider.GetRequiredService<Agw.Notifications.Application.NotificationAppService>();
+            var detail = await notifications.GetAsync(
+                card.GetProperty("notificationId").GetGuid(),
+                TestContext.Current.CancellationToken
+            );
+            Assert.NotNull(detail);
+            Assert.Equal("desktop", Assert.Single(detail.Dispatches).ChannelKey);
             Assert.Equal(
                 ["bug", "feature"],
                 card.GetProperty("options").EnumerateArray().Select(option => option.GetProperty("label").GetString())
@@ -2042,6 +2066,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 services.AddExtensionHostCapability<IEventSourceFacade>();
                 services.AddExtensionHostCapability<IEventScheduler>();
                 services.AddExtensionHostCapability<IEventSubscriptionFacade>();
+                services.AddExtensionHostCapability<Agw.Notifications.Contracts.INotificationFacade>();
                 services.AddExtensionHostCapability<IConnectionAuthorizationFacade>();
             },
             hostRole: "Standalone",

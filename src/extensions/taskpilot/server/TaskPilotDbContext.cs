@@ -93,14 +93,12 @@ public sealed class TaskPilotDbContext : ExtensionDbContext
             entity.Property(row => row.TargetId).HasColumnName("target_id");
             entity.Property(row => row.ProjectId).HasColumnName("project_id");
             entity.Property(row => row.Instructions).HasColumnName("instructions").HasColumnType("text");
-            entity.Property(row => row.Skill).HasColumnName("skill");
             entity.Property(row => row.DataScopeJson).HasColumnName("data_scope_json").HasColumnType("text");
             entity
                 .Property(row => row.PermissionMode)
                 .HasColumnName("permission_mode")
                 .HasConversion<string>()
                 .HasColumnType("text");
-            entity.Property(row => row.AskFirstJson).HasColumnName("ask_first_json").HasColumnType("text");
             entity.Property(row => row.GroupKey).HasColumnName("group_key").HasMaxLength(200);
             entity.Property(row => row.MaxConcurrency).HasColumnName("max_concurrency");
             entity
@@ -108,7 +106,6 @@ public sealed class TaskPilotDbContext : ExtensionDbContext
                 .HasColumnName("session_policy")
                 .HasConversion<string>()
                 .HasColumnType("text");
-            entity.Property(row => row.ChannelsJson).HasColumnName("channels_json").HasColumnType("text");
             entity
                 .Property(row => row.NotifyPolicy)
                 .HasColumnName("notify_policy")

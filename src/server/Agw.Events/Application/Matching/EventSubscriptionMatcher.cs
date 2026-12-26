@@ -37,7 +37,6 @@ public static class EventSubscriptionMatcher
             || subscription.CreateBy != eventRecord.CreateBy
             || subscription.CreateBy != source.CreateBy
             || eventRecord.SourceId != source.Id
-            || !IsTrustedPublisher(source, subscription.ManagedBy)
             || !MatchesSourceIds(source, subscription)
             || !MatchesEventType(eventRecord.Type, subscription.EventTypesJson)
         )
@@ -53,12 +52,6 @@ public static class EventSubscriptionMatcher
         var sourceIds = JsonSerializer.Deserialize<Guid[]>(subscription.SourceIdsJson) ?? [];
         return sourceIds.Length == 0 || sourceIds.Contains(source.Id);
     }
-
-    internal static bool IsTrustedPublisher(EventSource source, string subscriptionManagedBy) =>
-        !EventManagedBy.IsExtension(subscriptionManagedBy)
-        || source.Kind != EventSourceKind.Publisher
-        || source.ManagedBy == EventManagedBy.Agw
-        || source.ManagedBy == subscriptionManagedBy;
 
     private static bool MatchesEventType(string eventType, string eventTypesJson)
     {

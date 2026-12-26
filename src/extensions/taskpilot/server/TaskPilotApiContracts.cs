@@ -50,21 +50,15 @@ public sealed record TaskPilotRuleWriteRequest
 
     public string Instructions { get; init; } = string.Empty;
 
-    public string? Skill { get; init; }
-
     public TaskPilotDataScope DataScope { get; init; } = new();
 
     public AgentExecutionPermissionMode PermissionMode { get; init; }
-
-    public IReadOnlyList<string> AskFirst { get; init; } = [];
 
     public string? GroupKey { get; init; }
 
     public int MaxConcurrency { get; init; } = 1;
 
     public TaskPilotSessionPolicy SessionPolicy { get; init; }
-
-    public IReadOnlyList<string> Channels { get; init; } = [];
 
     public TaskPilotNotifyPolicy NotifyPolicy { get; init; }
 
@@ -134,21 +128,15 @@ public sealed record TaskPilotRuleDetails
 
     public string Instructions { get; init; } = string.Empty;
 
-    public string? Skill { get; init; }
-
     public TaskPilotDataScope DataScope { get; init; } = new();
 
     public AgentExecutionPermissionMode PermissionMode { get; init; }
-
-    public IReadOnlyList<string> AskFirst { get; init; } = [];
 
     public string GroupKey { get; init; } = string.Empty;
 
     public int MaxConcurrency { get; init; }
 
     public TaskPilotSessionPolicy SessionPolicy { get; init; }
-
-    public IReadOnlyList<string> Channels { get; init; } = [];
 
     public TaskPilotNotifyPolicy NotifyPolicy { get; init; }
 

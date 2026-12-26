@@ -40,17 +40,14 @@ function agentDetails(): TaskPilotRuleDetails {
     targetId: TARGET_ID,
     projectId: PROJECT_ID,
     instructions: "Triage the issue.",
-    skill: null,
     dataScope: {
       eventPaths: { "github.issue.opened": ["$.issue.title", "$['issue']['body','user']"] },
       maximumBytes: 32000,
     },
     permissionMode: 1,
-    askFirst: ["run_shell"],
     groupKey: `rule:${RULE_ID}`,
     maxConcurrency: 2,
     sessionPolicy: 1,
-    channels: ["desktop"],
     notifyPolicy: 2,
     emitTypes: ["taskpilot.issue.triaged"],
     retry: {
@@ -98,14 +95,11 @@ test("formFromRule_AgentRule_RoundTripsToTheSameRequest", () => {
     targetId: TARGET_ID,
     projectId: PROJECT_ID,
     instructions: "Triage the issue.",
-    skill: null,
     dataScope: details.dataScope,
     permissionMode: 1,
-    askFirst: ["run_shell"],
     groupKey: null,
     maxConcurrency: 2,
     sessionPolicy: 1,
-    channels: ["desktop"],
     notifyPolicy: 2,
     emitTypes: ["taskpilot.issue.triaged"],
     retry: details.retry,
@@ -140,7 +134,6 @@ test("requestFromRuleForm_DeliveryRule_WritesDeliveryConfigAndClearsAgentOnlyFie
   const form = validForm({
     kind: RULE_KIND.delivery,
     eventTypes: "",
-    askFirst: "run_shell",
     emitTypes: "taskpilot.issue.triaged",
     dataScopePaths: { "github.issue.opened": "$.issue.title" },
     deliveryConnectionId: CONNECTION_ID,
@@ -155,7 +148,6 @@ test("requestFromRuleForm_DeliveryRule_WritesDeliveryConfigAndClearsAgentOnlyFie
     repository: "acme/app",
     checkIntervalSeconds: 120,
   });
-  assert.deepEqual(request.askFirst, []);
   assert.deepEqual(request.emitTypes, []);
   assert.deepEqual(request.dataScope, { eventPaths: {}, maximumBytes: 16000 });
 });

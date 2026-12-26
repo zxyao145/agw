@@ -25,7 +25,7 @@ public sealed class TaskPilotPackageMigrationTests
 
         await host.LoadAndActivateAsync(ExtensionId, cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.True(await HasTableAsync(host.DatabaseConnection, $"zext_{ExtensionId:N}_rule"));
+        await AssertRuleColumnsAsync(host.DatabaseConnection);
         Assert.True(await HasTableAsync(host.DatabaseConnection, $"zext_{ExtensionId:N}_delivery"));
         Assert.True(await HasTableAsync(host.DatabaseConnection, $"zext_{ExtensionId:N}___outbox"));
         Assert.True(await HasTableAsync(host.DatabaseConnection, $"zext_{ExtensionId:N}___inbox"));
@@ -69,12 +69,12 @@ public sealed class TaskPilotPackageMigrationTests
             INSERT INTO "{prefix}rule"
                 (id, name, kind, enabled, paused, version, subscription_id, subscription_outbox_id,
                  subscription_error, source_ids_json, condition_json, event_types_json, target_kind,
-                 project_id, instructions, data_scope_json, permission_mode, ask_first_json, group_key,
-                 max_concurrency, session_policy, channels_json, notify_policy, emit_types_json, retry_json,
+                 project_id, instructions, data_scope_json, permission_mode, group_key,
+                 max_concurrency, session_policy, notify_policy, emit_types_json, retry_json,
                  delivery_json, create_by, create_time)
             VALUES ('{Guid.CreateVersion7():D}', 'existing rule', 'Agent', TRUE, FALSE, 1, '{subscriptionId:D}',
                     '{outboxId:D}', 'previous error', '[]', '[]', '[]', 'Agent', '{Guid.Empty:D}', '',
-                    '[]', 'Default', '[]', 'rule:existing', 1, 'PerMatter', '[]', 'Never', '[]',
+                    '[]', 'Default', 'rule:existing', 1, 'PerMatter', 'Never', '[]',
                     '[]', '[]', 'owner', {createTimeLiteral})
             """
         );
@@ -142,7 +142,7 @@ public sealed class TaskPilotPackageMigrationTests
             );
             await host.LoadAndActivateAsync(ExtensionId, cancellationToken: TestContext.Current.CancellationToken);
 
-            Assert.True(await HasTableAsync(host.DatabaseConnection, $"zext_{ExtensionId:N}_rule"));
+            await AssertRuleColumnsAsync(host.DatabaseConnection);
             Assert.True(await HasTableAsync(host.DatabaseConnection, $"zext_{ExtensionId:N}_delivery"));
             Assert.True(await HasTableAsync(host.DatabaseConnection, $"zext_{ExtensionId:N}___outbox"));
             Assert.True(await HasTableAsync(host.DatabaseConnection, $"zext_{ExtensionId:N}___inbox"));
@@ -185,6 +185,18 @@ public sealed class TaskPilotPackageMigrationTests
         }
 
         throw new DirectoryNotFoundException("Could not find the repository root.");
+    }
+
+    private static async Task AssertRuleColumnsAsync(DbConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT * FROM \"zext_{ExtensionId:N}_rule\" LIMIT 0";
+        await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+        var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
+        Assert.Contains("instructions", columns);
+        Assert.DoesNotContain("ask_first_json", columns);
+        Assert.DoesNotContain("channels_json", columns);
+        Assert.DoesNotContain("skill", columns);
     }
 
     private static async Task<bool> HasTableAsync(System.Data.Common.DbConnection connection, string tableName)

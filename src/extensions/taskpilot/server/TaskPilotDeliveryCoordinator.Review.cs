@@ -87,8 +87,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
                         + "with JSON {\"approved\":true,\"summary\":\"...\",\"findings\":[]}. "
                         + "For findings set approved=false and use findings [{\"file\":\"path\",\"line\":1,\"message\":\"...\",\"severity\":\"error\"}]. "
                         + "Severity is error or warning. Approval requires no findings.\n"
-                        + rule.Instructions
-                        + (string.IsNullOrWhiteSpace(rule.Skill) ? string.Empty : "\nSkill:\n" + rule.Skill),
+                        + rule.Instructions,
                 },
                 new AgwTextContent { Content = snapshot },
             ],
@@ -337,7 +336,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
     private async Task AskAttendedAsync(
         TaskPilotDbContext db,
         IExtensionContext context,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotDelivery delivery,
         Guid parentEventId,
@@ -366,7 +364,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
             [new("Continue delivery", "continue"), new("Stop delivery", "stop")],
             0,
             false,
-            JsonSerializer.Deserialize<string[]>(rule.ChannelsJson, context.JsonOptions) ?? [],
             key,
             parentEventId
         );
@@ -434,7 +431,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
             Kind = NotificationKind.Notice,
             Title = title,
             Text = text.Length > 4000 ? text[..4000] : text,
-            ChannelKeys = JsonSerializer.Deserialize<string[]>(rule.ChannelsJson, context.JsonOptions) ?? [],
+            UseApprovalChannels = true,
             CorrelationKey = $"delivery:{delivery.Id:D}",
             ParentEventId = parentEventId,
         };

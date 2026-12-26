@@ -41,14 +41,11 @@ export type TaskPilotRuleDetails = {
   targetId: string | null;
   projectId: string;
   instructions: string;
-  skill: string | null;
   dataScope: TaskPilotDataScope;
   permissionMode: number;
-  askFirst: string[];
   groupKey: string;
   maxConcurrency: number;
   sessionPolicy: number;
-  channels: string[];
   notifyPolicy: number;
   emitTypes: string[];
   retry: TaskPilotRetryPolicy;

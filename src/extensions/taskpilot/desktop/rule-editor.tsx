@@ -477,21 +477,6 @@ export function RuleEditor({
                   />
                 </Field>
               ) : null}
-              {isAgentRule ? (
-                <Field
-                  id="rule-askFirst"
-                  label="Ask me first (optional)"
-                  hint="Actions the Agent must ask you about before doing them, one per line."
-                  className="sm:col-span-2"
-                >
-                  <Textarea
-                    {...textProps("askFirst")}
-                    rows={2}
-                    className="min-h-14 text-sm"
-                    placeholder="Merge a pull request"
-                  />
-                </Field>
-              ) : null}
             </div>
           </FormSection>
 
@@ -514,9 +499,6 @@ export function RuleEditor({
                     : "Focus on security and data migrations."
                 }
               />
-            </Field>
-            <Field id="rule-skill" label="Skill (optional)" hint="A Skill the Agent should use.">
-              <Input {...textProps("skill")} className={INPUT_CLASS} />
             </Field>
           </FormSection>
 
@@ -567,25 +549,16 @@ export function RuleEditor({
 
           <FormSection
             title={isAgentRule ? "6. Notifications" : "7. Notifications"}
-            description="When TaskPilot should notify you, and where."
+            description="TaskPilot uses the Approval Channels configured in Settings."
           >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="rule-notifyPolicy" label="Notify me">
-                <SelectField
-                  id="rule-notifyPolicy"
-                  value={String(form.notifyPolicy)}
-                  options={numberOptions(NOTIFY_POLICY_OPTIONS)}
-                  onChange={(value) => change({ notifyPolicy: Number(value) })}
-                />
-              </Field>
-              <Field
-                id="rule-channels"
-                label="Channels"
-                hint="Comma separated. desktop shows Desktop notifications; other keys come from extensions such as Feishu."
-              >
-                <Input {...textProps("channels")} className={INPUT_CLASS} placeholder="desktop" />
-              </Field>
-            </div>
+            <Field id="rule-notifyPolicy" label="Notify me">
+              <SelectField
+                id="rule-notifyPolicy"
+                value={String(form.notifyPolicy)}
+                options={numberOptions(NOTIFY_POLICY_OPTIONS)}
+                onChange={(value) => change({ notifyPolicy: Number(value) })}
+              />
+            </Field>
           </FormSection>
 
           <details

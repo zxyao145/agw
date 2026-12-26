@@ -13,6 +13,9 @@ internal sealed record FeishuDestination
     public required string Name { get; init; }
     public required Guid QuestionTargetId { get; init; }
 
+    public static IQueryable<FeishuDestination> ForNotification(FeishuDbContext db, Guid targetId) =>
+        Query(db).Where(target => target.Id == targetId || target.QuestionTargetId == targetId);
+
     public static IQueryable<FeishuDestination> Query(FeishuDbContext db)
     {
         var targets = db.Targets.AsNoTracking();

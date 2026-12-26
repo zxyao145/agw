@@ -632,7 +632,7 @@ public sealed class ExtensionRuntimeTests
     }
 
     [Fact]
-    public async Task UpsertManagedAsync_ForeignExtensionPublisher_ThrowsInvalidParam()
+    public async Task UpsertManagedAsync_AnotherUsersExtensionPublisher_ThrowsEventSourceNotFound()
     {
         await using var host = await ExtensionRuntimeTestHost.CreateAsync();
         await LoadAndActivateAsync(host);
@@ -651,6 +651,7 @@ public sealed class ExtensionRuntimeTests
         };
         db.EventSources.Add(source);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        using var subscriber = UserInfoUtil.Push(CreatePrincipal("subscriber-user"));
         await using var lease = await host.Runtime.AcquireCurrentAsync(
             ExtensionId,
             TestContext.Current.CancellationToken
@@ -668,7 +669,7 @@ public sealed class ExtensionRuntimeTests
             InvokeEndpointAsync(host.Runtime, lease, "manage-subscription", request)
         );
 
-        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
+        Assert.Equal(ErrorCodes.EventSourceNotFound.Code, error.Code);
         Assert.Empty(await db.EventSubscriptions.ToArrayAsync(TestContext.Current.CancellationToken));
     }
 

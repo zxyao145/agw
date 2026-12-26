@@ -322,14 +322,11 @@ internal sealed class TaskPilotEndpointService
         rule.TargetId = request.TargetId;
         rule.ProjectId = request.ProjectId;
         rule.Instructions = request.Instructions;
-        rule.Skill = request.Skill;
         rule.DataScopeJson = JsonSerializer.Serialize(request.DataScope, context.JsonOptions);
         rule.PermissionMode = request.PermissionMode;
-        rule.AskFirstJson = JsonSerializer.Serialize(request.AskFirst, context.JsonOptions);
         rule.GroupKey = groupKey;
         rule.MaxConcurrency = request.MaxConcurrency;
         rule.SessionPolicy = request.SessionPolicy;
-        rule.ChannelsJson = JsonSerializer.Serialize(request.Channels, context.JsonOptions);
         rule.NotifyPolicy = request.NotifyPolicy;
         rule.EmitTypesJson = JsonSerializer.Serialize(request.EmitTypes, context.JsonOptions);
         rule.RetryJson = JsonSerializer.Serialize(request.Retry, context.JsonOptions);

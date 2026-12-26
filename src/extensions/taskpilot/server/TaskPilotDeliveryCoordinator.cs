@@ -164,17 +164,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
                 var config = await ReadProjectConfigAsync(delivery, pull, ct);
                 progress = await AdvanceReviewAsync(db, context, rule, matter, delivery, input, pull, config, ct);
                 if (progress == AdvanceProgress.Continue)
-                    progress = await AdvanceMergeAsync(
-                        db,
-                        context,
-                        rule,
-                        matter,
-                        delivery,
-                        parentEventId,
-                        pull,
-                        config,
-                        ct
-                    );
+                    progress = await AdvanceMergeAsync(db, context, matter, delivery, parentEventId, pull, config, ct);
                 if (progress == AdvanceProgress.Continue)
                     progress = await AdvanceShipAsync(db, delivery, pull, config, ct);
             }
@@ -444,7 +434,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
     private async Task<AdvanceProgress> AdvanceMergeAsync(
         TaskPilotDbContext db,
         IExtensionContext context,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotDelivery delivery,
         Guid parentEventId,
@@ -464,7 +453,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
             AdvanceProgress verifyProgress = await AdvancePreMergeVerificationAsync(
                 db,
                 context,
-                rule,
                 matter,
                 delivery,
                 parentEventId,
@@ -528,7 +516,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
     private async Task<AdvanceProgress> AdvancePreMergeVerificationAsync(
         TaskPilotDbContext db,
         IExtensionContext context,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotDelivery delivery,
         Guid parentEventId,
@@ -551,7 +538,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
         }
         if (pull.Labels.Contains("deliver-attended") && !await IsAttendedApprovedAsync(db, delivery, ct))
         {
-            await AskAttendedAsync(db, context, rule, matter, delivery, parentEventId, ct);
+            await AskAttendedAsync(db, context, matter, delivery, parentEventId, ct);
             return AdvanceProgress.Wait;
         }
 

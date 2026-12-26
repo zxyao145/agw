@@ -202,7 +202,7 @@ public sealed record FeishuActionPayload
 
     public required string DispatchKey { get; init; }
 
-    public required int Option { get; init; }
+    public int? Option { get; init; }
 
     public string? Text { get; init; }
 }

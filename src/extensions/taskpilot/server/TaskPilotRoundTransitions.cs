@@ -55,7 +55,7 @@ internal static class TaskPilotRoundTransitions
 
         if (matter.ConsecutiveFailures >= retry.NotificationThreshold)
         {
-            await StageFailureNoticeAsync(dbContext, jsonOptions, rule, matter, round, cancellationToken);
+            await StageFailureNoticeAsync(dbContext, jsonOptions, matter, round, cancellationToken);
         }
 
         await ReleaseOccupancyAsync(dbContext, round.Id, cancellationToken);
@@ -271,7 +271,6 @@ internal static class TaskPilotRoundTransitions
     private static async Task StageFailureNoticeAsync(
         TaskPilotDbContext dbContext,
         JsonSerializerOptions jsonOptions,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotRound round,
         CancellationToken cancellationToken
@@ -312,7 +311,6 @@ internal static class TaskPilotRoundTransitions
             [],
             null,
             allowText: false,
-            JsonSerializer.Deserialize<string[]>(rule.ChannelsJson, jsonOptions) ?? [],
             $"card:{card.Id:D}",
             round.HeadEventId
         );

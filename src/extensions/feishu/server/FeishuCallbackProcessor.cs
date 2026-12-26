@@ -64,7 +64,8 @@ public static class FeishuCallbackProcessor
             action.NotificationId,
             action.DispatchKey,
             message,
-            target
+            target,
+            binding
         );
         if (!messageMatches)
         {
@@ -74,7 +75,10 @@ public static class FeishuCallbackProcessor
 
         FeishuMessage verifiedMessage = message!;
         callback.TargetId = verifiedMessage.TargetId;
-        if (!FeishuCallbackRules.MatchesIdentity(app, action.OpenId, binding))
+        bool identityMatches = target is { Kind: FeishuTargetKind.User }
+            ? target.ReceiveId == action.OpenId && app.CreateBy == db.CurrentUserId
+            : FeishuCallbackRules.MatchesIdentity(app, action.OpenId, binding);
+        if (!identityMatches)
         {
             await db.SaveChangesAsync(cancellationToken);
             return Rejected(
@@ -84,7 +88,7 @@ public static class FeishuCallbackProcessor
         }
 
         callback.State = FeishuCallbackState.Processing;
-        callback.UserId = binding!.UserId;
+        callback.UserId = app.CreateBy;
         callback.Option = action.Option;
         callback.Text = action.Text;
         callback.OutboxId = ExtensionOutbox.Enqueue(
@@ -170,18 +174,29 @@ public static class FeishuCallbackProcessor
             return false;
         if (!TryGetString(value, "dispatchKey", out string dispatchKey))
             return false;
-        if (!TryGetProperty(value, "option", out JsonElement optionValue))
-            return false;
-
-        int option = optionValue.ValueKind switch
+        int? option = null;
+        string? text;
+        if (TryGetProperty(value, "option", out JsonElement optionValue))
         {
-            JsonValueKind.Number when optionValue.TryGetInt32(out int number) => number,
-            JsonValueKind.String when int.TryParse(optionValue.GetString(), out int number) => number,
-            _ => -1,
-        };
-        if (option < 0)
+            option = optionValue.ValueKind switch
+            {
+                JsonValueKind.Number when optionValue.TryGetInt32(out int number) => number,
+                JsonValueKind.String when int.TryParse(optionValue.GetString(), out int number) => number,
+                _ => -1,
+            };
+            if (option < 0)
+                return false;
+            text = TryGetProperty(value, "text", out string actionText) ? actionText : null;
+        }
+        else if (
+            TryGetProperty(actionData, "form_value", out JsonElement form)
+            && TryGetString(form, "text", out string answer)
+        )
+        {
+            text = answer.Trim();
+        }
+        else
             return false;
-        string? text = TryGetProperty(value, "text", out string actionText) ? actionText : null;
         action = new FeishuActionPayload
         {
             EventId = eventId,

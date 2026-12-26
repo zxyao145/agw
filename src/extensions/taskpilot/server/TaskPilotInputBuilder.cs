@@ -213,15 +213,9 @@ internal static class TaskPilotInputBuilder
 
     private static string BuildPrompt(TaskPilotRuleDetails rule, string factsJson)
     {
-        string askFirst = string.Join("\n", rule.AskFirst);
         string allowedEvents = string.Join("\n", rule.EmitTypes);
         return $$"""
             {{rule.Instructions}}
-
-            {{(string.IsNullOrWhiteSpace(rule.Skill) ? string.Empty : $"Skill:\n{rule.Skill}")}}
-
-            Decisions that require asking first:
-            {{askFirst}}
 
             Event types allowed for this rule:
             {{allowedEvents}}

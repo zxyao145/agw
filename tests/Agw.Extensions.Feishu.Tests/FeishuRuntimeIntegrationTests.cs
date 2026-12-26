@@ -37,11 +37,29 @@ public sealed class FeishuRuntimeIntegrationTests
     public async Task UserDestination_SavedOncePerApp_ProvidesAndRevokesQuestionChannel()
     {
         var token = TestContext.Current.CancellationToken;
-        await using var host = await CreateHostAsync(token);
+        await using var host = await CreateNotificationHostAsync(token);
         await host.LoadAndActivateAsync(FeishuExtension.ExtensionId, cancellationToken: token);
         using var user = UserInfoUtil.Push(CreateUser("alice"));
         await using var scope = host.Services.CreateAsyncScope();
         var channels = scope.ServiceProvider.GetRequiredService<QuestionChannelService>();
+        var notifications = scope.ServiceProvider.GetRequiredService<NotificationAppService>();
+        async Task<string[]> DispatchesAsync(NotificationKind kind)
+        {
+            var request = new NotificationRequest
+            {
+                IdempotencyKey = Guid.CreateVersion7().ToString("D"),
+                Kind = kind,
+                Title = "TaskPilot",
+                Text = "Review the plan",
+                AllowText = kind == NotificationKind.Question,
+                UseApprovalChannels = true,
+                CorrelationKey = "card:review",
+            };
+            var id = await notifications.CreateAsync(request, token);
+            var detail = Assert.IsType<NotificationDetail>(await notifications.GetAsync(id, token));
+            return detail.Dispatches.Select(dispatch => dispatch.ChannelKey).ToArray();
+        }
+
         var app = await host.InvokeEndpointAsync(
             FeishuExtension.ExtensionId,
             "apps-create",
@@ -90,7 +108,14 @@ public sealed class FeishuRuntimeIntegrationTests
         Assert.True(option.Available);
         Assert.False(option.Enabled);
         Assert.Contains("Team member", option.Name);
+        Assert.Equal(["desktop"], await DispatchesAsync(NotificationKind.Question));
         await channels.SaveAsync(new(null, [option.Address]), token);
+        var selected = new[] { "desktop", FeishuChannel.ChannelKey(FeishuExtension.ExtensionId, target) };
+        Assert.Equal(selected, await DispatchesAsync(NotificationKind.Question));
+        Assert.Equal(selected, await DispatchesAsync(NotificationKind.Notice));
+        await channels.SaveAsync(new((await channels.GetAsync(token)).Version, []), token);
+        Assert.Equal(["desktop"], await DispatchesAsync(NotificationKind.Question));
+        await channels.SaveAsync(new((await channels.GetAsync(token)).Version, [option.Address]), token);
         Assert.Equal(target, await SaveAsync("User", "ou_first", target));
         var conflict = await Assert.ThrowsAsync<AgwException>(() => SaveAsync("User", "ou_second"));
         Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, conflict.Code);
@@ -98,6 +123,7 @@ public sealed class FeishuRuntimeIntegrationTests
         using (UserInfoUtil.Push(CreateUser("bob")))
         {
             Assert.Empty((await channels.GetAsync(token)).Channels);
+            Assert.Equal(["desktop"], await DispatchesAsync(NotificationKind.Question));
             await Assert.ThrowsAsync<AgwException>(() => SaveAsync("User", "ou_second"));
         }
 
@@ -112,6 +138,7 @@ public sealed class FeishuRuntimeIntegrationTests
         var active = Assert.Single((await channels.GetAsync(token)).Channels, item => item.Available);
         Assert.Equal(replacement.ToString("D"), active.Address.TargetId);
         Assert.False(active.Enabled);
+        Assert.Equal(["desktop"], await DispatchesAsync(NotificationKind.Notice));
     }
 
     [Fact]
@@ -209,12 +236,12 @@ public sealed class FeishuRuntimeIntegrationTests
         }
     }
 
-    [Fact]
-    public async Task NotificationTool_ConfiguredFeishuDestination_QueuesNoticeForSelectedChannels()
+    private static Task<ExtensionRuntimeIntegrationHost> CreateNotificationHostAsync(
+        CancellationToken cancellationToken
+    )
     {
-        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         IConfiguration configuration = new ConfigurationBuilder().Build();
-        await using ExtensionRuntimeIntegrationHost host = await ExtensionRuntimeIntegrationHost.CreateAsync(
+        return ExtensionRuntimeIntegrationHost.CreateAsync(
             FeishuPackageDirectory(),
             services =>
                 services
@@ -227,6 +254,13 @@ public sealed class FeishuRuntimeIntegrationTests
             hostRole: "DataPlane",
             cancellationToken: cancellationToken
         );
+    }
+
+    [Fact]
+    public async Task NotificationTool_ConfiguredFeishuDestination_QueuesNoticeForSelectedChannels()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        await using var host = await CreateNotificationHostAsync(cancellationToken);
         await host.LoadAndActivateAsync(FeishuExtension.ExtensionId, cancellationToken: cancellationToken);
         var registry = host.Services.GetRequiredService<ToolRegistryService>();
         Assert.Contains(registry.GetListedTools(), tool => tool.Name == "notification");
