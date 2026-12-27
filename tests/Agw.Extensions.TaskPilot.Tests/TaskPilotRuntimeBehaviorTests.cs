@@ -89,7 +89,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             Assert.Equal(EventSourceKind.Publisher, source.Kind);
             Assert.Equal(EventManagedBy.ForExtension(ExtensionId), source.ManagedBy);
             Assert.Equal("publisher", source.ManagedKey);
-            Assert.Equal($"/agw/extensions/{ExtensionId:D}", source.CeSource);
+            Assert.Equal($"agw/extensions/{ExtensionId:D}", source.CeSource);
             Assert.Equal(source.Id, (await db.Events.SingleAsync(TestContext.Current.CancellationToken)).SourceId);
             Assert.False(staged.Duplicate);
         }
@@ -128,7 +128,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             var source = await db.EventSources.SingleAsync(TestContext.Current.CancellationToken);
             var record = await db.Events.SingleAsync(TestContext.Current.CancellationToken);
             Assert.Equal(source.Id, record.SourceId);
-            Assert.Equal($"/agw/extensions/{ExtensionId:D}", record.CeSource);
+            Assert.Equal($"agw/extensions/{ExtensionId:D}", record.CeSource);
             Assert.Equal(EventManagedBy.ForExtension(ExtensionId), source.ManagedBy);
         }
     }
@@ -152,7 +152,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                     CreateBy = UserId,
                     Name = "ext.taskpilot",
                     Kind = EventSourceKind.Provider,
-                    CeSource = "/agw/sources/provider",
+                    CeSource = "agw/sources/provider",
                     ConfigJson = "{}",
                     Enabled = true,
                 }
@@ -242,7 +242,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                     PublisherSource(
                         foreignId,
                         "ext.foreign",
-                        "/agw/extensions/foreign",
+                        "agw/extensions/foreign",
                         EventManagedBy.ForExtension(Guid.CreateVersion7()),
                         "publisher"
                     )
@@ -1965,6 +1965,10 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 Assert.Equal($"taskpilot:retry:{first.MatterId:D}:3", idempotencyKey);
                 using JsonDocument payload = JsonDocument.Parse(payloadJson);
                 Assert.Equal(3, payload.RootElement.GetProperty("requestSeq").GetInt64());
+                Assert.Equal(
+                    $"agw/extensions/{ExtensionId:D}/rounds/{first.LaterRoundId:D}",
+                    payload.RootElement.GetProperty("event").GetProperty("source").GetString()
+                );
             }
 
             CloudEventEnvelope staleRetry = NewRetryEvent(first.MatterId, first.RoundId, requestSeq: 1);
@@ -2700,21 +2704,21 @@ public sealed class TaskPilotRuntimeBehaviorTests
             PublisherSource(
                 ExecutionSourceId,
                 EventBuiltInSources.Execution,
-                "/agw/executions",
+                EventBuiltInSources.ExecutionCeSource,
                 EventManagedBy.Agw,
                 EventBuiltInSources.Execution
             ),
             PublisherSource(
                 NotificationSourceId,
                 EventBuiltInSources.Notifications,
-                "/agw/notifications",
+                EventBuiltInSources.NotificationsCeSource,
                 EventManagedBy.Agw,
                 EventBuiltInSources.Notifications
             ),
             PublisherSource(
                 SchedulerSourceId,
                 "ext.taskpilot",
-                $"/agw/extensions/{ExtensionId:D}",
+                EventSourceNames.ExtensionCeSource(ExtensionId),
                 EventManagedBy.ForExtension(ExtensionId),
                 "publisher"
             )
@@ -3130,9 +3134,9 @@ public sealed class TaskPilotRuntimeBehaviorTests
     {
         var (sourceId, source) = cloudEvent.Type switch
         {
-            "agw.execution.completed" => (ExecutionSourceId, "/agw/executions"),
-            "agw.notification.answered" => (NotificationSourceId, "/agw/notifications"),
-            _ => (SchedulerSourceId, $"/agw/schedules/ext:{ExtensionId:D}"),
+            "agw.execution.completed" => (ExecutionSourceId, EventBuiltInSources.ExecutionCeSource),
+            "agw.notification.answered" => (NotificationSourceId, EventBuiltInSources.NotificationsCeSource),
+            _ => (SchedulerSourceId, $"agw/schedules/ext:{ExtensionId:D}"),
         };
         return new()
         {

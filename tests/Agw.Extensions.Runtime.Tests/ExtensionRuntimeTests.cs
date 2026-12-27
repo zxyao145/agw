@@ -579,7 +579,7 @@ public sealed class ExtensionRuntimeTests
             Name = "agw.timer.allowed",
             Kind = EventSourceKind.Timer,
             ManagedBy = EventManagedBy.Job,
-            CeSource = "/agw/timer/allowed",
+            CeSource = "agw/timer/allowed",
             ConfigJson = "{}",
         };
         var webhook = new EventSource
@@ -588,7 +588,7 @@ public sealed class ExtensionRuntimeTests
             CreateBy = "source-user",
             Name = "webhook.allowed",
             Kind = EventSourceKind.Webhook,
-            CeSource = "/agw/webhook/allowed",
+            CeSource = "agw/webhook/allowed",
             ConfigJson = "{}",
         };
         db.EventSources.AddRange(timer, webhook);
@@ -647,7 +647,7 @@ public sealed class ExtensionRuntimeTests
             Name = "ext.foreign",
             Kind = EventSourceKind.Publisher,
             ManagedBy = EventManagedBy.ForExtension(Guid.CreateVersion7()),
-            CeSource = "/agw/extensions/foreign",
+            CeSource = "agw/extensions/foreign",
             ConfigJson = "{}",
         };
         db.EventSources.Add(source);
@@ -685,7 +685,7 @@ public sealed class ExtensionRuntimeTests
             Kind = EventSourceKind.Provider,
             ProviderExtensionId = ExtensionId,
             ProviderId = "source",
-            CeSource = $"/agw/sources/{id:N}",
+            CeSource = EventSourceNames.CeSource(id),
             ConfigJson = configJson,
             Enabled = true,
             NextRunAt = TimeProvider.System.GetUtcNow(),

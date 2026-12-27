@@ -157,7 +157,7 @@ public sealed class NotificationDispatchHostedService : BackgroundService
         messageVersion = default;
         if (
             message.Type != "agw.notification.dispatch"
-            || message.Source != "/agw/notifications"
+            || message.Source != EventBuiltInSources.NotificationsCeSource
             || message.Data is not { Kind: CloudEventDataKind.Json, Json: { } data }
         )
             return false;

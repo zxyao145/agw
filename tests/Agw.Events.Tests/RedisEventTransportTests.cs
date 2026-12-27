@@ -41,6 +41,18 @@ public sealed class RedisEventTransportTests : IClassFixture<RedisServerFixture>
     }
 
     [Fact]
+    public async Task ConsumeAsync_QueuedLegacySource_MatchesMigratedEvent()
+    {
+        var transport = CreateTransport(Guid.NewGuid().ToString("N"));
+        var message = CreateMessage("event-1") with { Source = "/agw/executions" };
+        await transport.PublishAsync("events.test", message, TestContext.Current.CancellationToken);
+
+        var delivery = await ReadOneAsync(transport, "events.test", "consumer");
+
+        AssertCloudEventEqual(message with { Source = "agw/executions" }, delivery.Message);
+    }
+
+    [Fact]
     public async Task PublishAsync_DifferentServersAndTopics_UsesIsolatedStreams()
     {
         var serverId = Guid.NewGuid().ToString("N");
@@ -371,7 +383,7 @@ public sealed class RedisEventTransportTests : IClassFixture<RedisServerFixture>
         return new CloudEventEnvelope
         {
             Id = id,
-            Source = "/agw/tests",
+            Source = "agw/tests",
             Type = "com.agw.tests.event",
             Time = DateTimeOffset.Parse("2026-11-08T00:00:00Z"),
             Subject = "items/3",

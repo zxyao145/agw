@@ -75,7 +75,9 @@ public sealed class EventSourceScanTests
         {
             var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
             Assert.Equal(3, await db.EventSourceItems.CountAsync(TestContext.Current.CancellationToken));
-            Assert.Equal("good", (await db.Events.SingleAsync(TestContext.Current.CancellationToken)).CeId);
+            var record = await db.Events.SingleAsync(TestContext.Current.CancellationToken);
+            Assert.Equal("good", record.CeId);
+            Assert.Equal("upstream", record.CeSource);
             Assert.Null(
                 (await db.EventSources.FindAsync([fixture.SourceId], TestContext.Current.CancellationToken))!.LastError
             );
@@ -229,7 +231,7 @@ public sealed class EventSourceScanTests
                         Name = "http.test",
                         Kind = EventSourceKind.HttpPoll,
                         Enabled = true,
-                        CeSource = $"/agw/sources/{sourceId:N}",
+                        CeSource = EventSourceNames.CeSource(sourceId),
                         NextRunAt = timeProvider.GetUtcNow(),
                         ConfigJson = JsonSerializer.Serialize(
                             new

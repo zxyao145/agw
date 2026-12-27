@@ -70,7 +70,7 @@ public sealed partial class EventStagingTests
                     {
                         Id = $"{turnId:D}:completed",
                         Type = "agw.execution.completed",
-                        Source = "/agw/executions",
+                        Source = EventBuiltInSources.ExecutionCeSource,
                         DataContentType = "application/json",
                         Data = new CloudEventData
                         {
@@ -175,7 +175,7 @@ public sealed partial class EventStagingTests
                     {
                         Id = $"{turnId:D}:completed",
                         Type = "agw.execution.completed",
-                        Source = "/agw/executions",
+                        Source = EventBuiltInSources.ExecutionCeSource,
                         DataContentType = "application/json",
                         Data = new CloudEventData
                         {

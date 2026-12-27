@@ -232,10 +232,13 @@ public sealed class RedisEventTransport : IEventTransport
             );
 
         var payload = (ReadOnlyMemory<byte>)entry.Values[0].Value;
+        var message = _serializer.Deserialize(payload);
+        if (message.Source.StartsWith('/'))
+            message = message with { Source = EventSourceNames.NormalizeCeSource(message.Source) };
         return new TransportDelivery
         {
             Topic = topic,
-            Message = _serializer.Deserialize(payload),
+            Message = message,
             MessageId = entry.Id.ToString(),
             DeliveryCount = deliveryCount,
         };

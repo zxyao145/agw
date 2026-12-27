@@ -60,6 +60,7 @@ public sealed class EventStaging : IEventStaging
             return new EventExternalStageResult(null, false, true);
         }
 
+        draft = draft with { Source = EventSourceNames.NormalizeCeSource(draft.Source ?? source.CeSource) };
         var staged = await _records.StageSourceAsync(source, draft, null, cancellationToken);
         return new EventExternalStageResult(staged.EventId, staged.Duplicate, false);
     }
@@ -108,10 +109,18 @@ public sealed class EventStaging : IEventStaging
             source = await _publisherSources.EnsureExtensionAsync(request.ExtensionId!.Value, cancellationToken);
         }
 
-        var draft = request.Event with { Source = request.Event.Source ?? source.CeSource };
-        if (!BelongsToSource(draft.Source!, source.CeSource))
+        var ceSource = EventSourceNames.NormalizeCeSource(request.Event.Source ?? source.CeSource);
+        if (!BelongsToSource(ceSource, source.CeSource))
             throw new AgwException(ErrorCodes.InvalidParam, "CloudEvents source is outside the publisher source.");
-        return await _records.StageSourceAsync(source, draft, request, cancellationToken);
+        return await _records.StageSourceAsync(
+            source,
+            request.Event with
+            {
+                Source = ceSource,
+            },
+            request,
+            cancellationToken
+        );
     }
 
     private static bool BelongsToSource(string source, string prefix) =>

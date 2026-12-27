@@ -184,7 +184,7 @@ internal static class TaskPilotRoundTransitions
         {
             Id = $"{round.Id:D}:retry:{matter.RetryRequestSeq}",
             Type = "taskpilot.round.retry",
-            Source = $"/agw/extensions/{TaskPilotExtension.ExtensionId:D}/rounds/{round.Id:D}",
+            Source = $"{EventSourceNames.ExtensionCeSource(TaskPilotExtension.ExtensionId)}/rounds/{round.Id:D}",
             Time = now,
             Subject = matter.Id.ToString("D"),
             DataContentType = "application/json",
@@ -235,7 +235,7 @@ internal static class TaskPilotRoundTransitions
         {
             Id = $"{round.Id:D}:wake:{matter.Version}",
             Type = "taskpilot.round.retry",
-            Source = $"/agw/extensions/{TaskPilotExtension.ExtensionId:D}/rounds/{round.Id:D}",
+            Source = $"{EventSourceNames.ExtensionCeSource(TaskPilotExtension.ExtensionId)}/rounds/{round.Id:D}",
             Time = now,
             Subject = matter.Id.ToString("D"),
             DataContentType = "application/json",

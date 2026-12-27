@@ -264,7 +264,7 @@ public sealed class EventSubscriptionMatcherTests
             Id = Guid.CreateVersion7(),
             CreateBy = "owner",
             SourceId = source.Id,
-            CeSource = "/agw/events",
+            CeSource = "agw/events",
             CeId = Guid.CreateVersion7().ToString(),
             Type = type,
         };

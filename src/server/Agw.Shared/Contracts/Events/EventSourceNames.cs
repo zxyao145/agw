@@ -37,7 +37,17 @@ public static partial class EventSourceNames
 
     public static string ForJobTimer(string jobName) => JobTimerPrefix + jobName;
 
-    public static string CeSource(Guid sourceId) => $"/agw/sources/{sourceId:N}";
+    public static string CeSource(Guid sourceId) => $"agw/sources/{sourceId:N}";
+
+    public static string ExtensionCeSource(Guid extensionId) => $"agw/extensions/{extensionId:D}";
+
+    public static string NormalizeCeSource(string source)
+    {
+        var value = source.TrimStart('/');
+        if (value.Length == 0)
+            throw new AgwException(ErrorCodes.InvalidParam, "CloudEvents source cannot be empty.");
+        return value;
+    }
 
     public static bool IsValidJobName(string jobName) => HasValidSuffix(ForJobTimer(jobName), JobTimerPrefix);
 

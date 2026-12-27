@@ -40,7 +40,7 @@ public sealed class EventJobManagedRecordTests
             CreateBy = Owner,
             Name = "Job Timer",
             Kind = EventSourceKind.Timer,
-            CeSource = $"/agw/sources/{id:N}",
+            CeSource = EventSourceNames.CeSource(id),
             ConfigJson = config.RootElement.GetRawText(),
             ManagedBy = EventManagedBy.Job,
             ManagedKey = Guid.CreateVersion7().ToString("D"),

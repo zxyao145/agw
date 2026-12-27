@@ -984,7 +984,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
             {
                 Id = $"round:{round.Id:D}:{emitted.Id}",
                 Type = emitted.Type,
-                Source = $"/agw/extensions/{TaskPilotExtension.ExtensionId:D}/rules/{rule.Id:D}",
+                Source = $"{EventSourceNames.ExtensionCeSource(TaskPilotExtension.ExtensionId)}/rules/{rule.Id:D}",
                 Time = _timeProvider.GetUtcNow(),
                 Subject = emitted.Subject,
                 Scope = emitted.Scope,
@@ -1168,7 +1168,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
         {
             Id = $"{review.Id:D}:due:{review.RequestSeq}",
             Type = "taskpilot.review.due",
-            Source = $"/agw/extensions/{TaskPilotExtension.ExtensionId:D}/reviews/{review.Id:D}",
+            Source = $"{EventSourceNames.ExtensionCeSource(TaskPilotExtension.ExtensionId)}/reviews/{review.Id:D}",
             Subject = matter.Id.ToString("D"),
             Time = _timeProvider.GetUtcNow(),
             DataContentType = "application/json",

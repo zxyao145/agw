@@ -232,7 +232,7 @@ public sealed class InProcessEventTransportTests
         new()
         {
             Id = "event-id",
-            Source = "/agw/sources/source-id",
+            Source = "agw/sources/source-id",
             Type = "example.event",
             Time = new DateTimeOffset(2026, 11, 8, 9, 31, 0, TimeSpan.Zero),
             Subject = "subject",

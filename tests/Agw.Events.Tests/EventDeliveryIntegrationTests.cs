@@ -808,7 +808,13 @@ public sealed class EventDeliveryIntegrationTests
                 error,
             }
         );
-        await StageEventAsync(services, "agw.execution.completed", "agw.execution", data, "/agw/executions");
+        await StageEventAsync(
+            services,
+            "agw.execution.completed",
+            "agw.execution",
+            data,
+            EventBuiltInSources.ExecutionCeSource
+        );
         var acceptedEvent = await ReadTransportDeliveryAsync(
             services.GetRequiredService<IEventTransport>(),
             "agw.events.accepted"
@@ -1608,7 +1614,7 @@ public sealed class EventDeliveryIntegrationTests
                     error = (string?)null,
                 }
             ),
-            "/agw/executions"
+            EventBuiltInSources.ExecutionCeSource
         );
         var completionEvent = await db.Events.SingleAsync(
             row => row.Id == completionEventId,
@@ -1687,7 +1693,7 @@ public sealed class EventDeliveryIntegrationTests
                     error = (string?)null,
                 }
             ),
-            "/agw/executions"
+            EventBuiltInSources.ExecutionCeSource
         );
         var completionEvent = await db.Events.SingleAsync(
             row => row.Id == completionEventId,
