@@ -768,7 +768,7 @@ public sealed class FileAppService
                 to,
                 stream,
                 overwrite: false,
-                createParents: false,
+                createParents: entry.IsDirectory,
                 expectedSha256: null,
                 cancellationToken
             );
