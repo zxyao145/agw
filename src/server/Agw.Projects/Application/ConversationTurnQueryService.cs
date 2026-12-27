@@ -81,14 +81,14 @@ public sealed partial class ConversationTurnQueryService
         ArgumentNullException.ThrowIfNull(query);
         if (!await IsOwnedConversationAsync(query.ConversationId, cancellationToken).ConfigureAwait(false))
             return null;
-        var exists = await _dbContext
+        var turn = await _dbContext
             .ProjectConversationTurns.AsNoTracking()
-            .AnyAsync(
+            .SingleOrDefaultAsync(
                 turn => turn.Id == query.TurnId && turn.ProjectConversationId == query.ConversationId,
                 cancellationToken
             )
             .ConfigureAwait(false);
-        if (!exists)
+        if (turn == null)
             return null;
         var records = await _dbContext
             .ProjectConversationChatHistories.AsNoTracking()
@@ -107,6 +107,7 @@ public sealed partial class ConversationTurnQueryService
             records,
             cancellationToken
         );
+        var cards = AsyncQuestionMessageHydrator.ForTurns([turn]);
         return new ConversationTurnMessagesResponse(
             query.TurnId,
             visibleRecords
@@ -116,7 +117,7 @@ public sealed partial class ConversationTurnQueryService
                         .Select(message => new ConversationTurnMessageResponse(
                             record.ConversationSequence!.Value,
                             record.StepIndex,
-                            message
+                            AsyncQuestionMessageHydrator.Hydrate(message, cards)
                         ))
                 )
                 .ToList()
@@ -238,7 +239,9 @@ public sealed partial class ConversationTurnQueryService
             turn.LastSequence,
             turn.ErrorCode,
             turn.InputMessageId,
-            GetInputSummary(input)
+            input != null && ConversationInputCopyFilter.IsAsyncQuestionAnswer(input)
+                ? string.Empty
+                : GetInputSummary(input)
         );
     }
 

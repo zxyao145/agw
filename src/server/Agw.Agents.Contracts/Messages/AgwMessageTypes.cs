@@ -13,6 +13,8 @@ public static class AgwMessageTypes
     public const string StepDiscarded = "agw-step-discarded";
     public const string InteractionRequest = "interaction-request";
     public const string InteractionResolved = "interaction-resolved";
+    public const string AsyncQuestion = "async-question";
+    public const string AsyncQuestionUpdate = "async-question-update";
     public const string SteerDelivered = "steer-delivered";
     public const string SteerReturned = "steer-returned";
     public const string AgentflowCheckpoint = "agentflow-checkpoint";

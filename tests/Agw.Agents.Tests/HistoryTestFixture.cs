@@ -166,7 +166,8 @@ internal sealed class HistoryTestFixture : DbTransactionInterceptor, IAsyncDispo
     /// </summary>
     public HistoryRecording CreateRecording(
         IAgentMessageAdapter<AgentResponseUpdate> adapter,
-        bool structuredResult = false
+        bool structuredResult = false,
+        Guid? turnId = null
     ) =>
         new(
             new ConversationMessageWriteScope
@@ -175,6 +176,7 @@ internal sealed class HistoryTestFixture : DbTransactionInterceptor, IAsyncDispo
                 ContextId = ContextId,
                 Generation = 0,
                 ProducerId = Guid.CreateVersion7(),
+                TurnId = turnId,
             },
             Store,
             adapter,

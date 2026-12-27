@@ -1,4 +1,5 @@
 import type {
+  AsyncQuestionAnswerInput,
   ConversationSubscription,
   ExecutionStatusEvent,
   HumanResponseCommandInput,
@@ -83,7 +84,8 @@ type ExecutionClient = Pick<
   | "retryConnection"
   | "hasRunningTurn"
   | "dispose"
->;
+> &
+  Partial<Pick<ExecutionSession, "submitAsyncQuestionAnswer">>;
 
 type ClientFactory = (handlers: ExecutionHubHandlers, key: ExecutionSessionKey) => ExecutionClient;
 
@@ -220,6 +222,7 @@ export type ManagedExecutionHandle = {
   interrupt(reason?: string): Promise<void>;
   interruptAndWait(reason?: string): Promise<void>;
   submitHumanResponse(args: HumanResponseCommandInput): Promise<void>;
+  submitAsyncQuestionAnswer(input: AsyncQuestionAnswerInput): Promise<void>;
   getStatus(): ExecutionStatus;
   getReconnectState(): ExecutionReconnectState | null;
   getActiveTurnSnapshot(): ActiveTurnSnapshot | null;
@@ -511,6 +514,12 @@ export class ExecutionSessionManager {
         } else if (this.activity.isActive(key)) {
           this.activity.turnStarted(key);
         }
+      },
+      submitAsyncQuestionAnswer: (input) => {
+        const submit = attachedEntry.client.submitAsyncQuestionAnswer;
+        if (!submit)
+          throw new Error("Async question answers are not supported by this execution client.");
+        return submit.call(attachedEntry.client, attachedEntry.key.conversationId, input);
       },
       getStatus: () => this.activity.getStatus(key),
       getReconnectState: () => attachedEntry.reconnectState,

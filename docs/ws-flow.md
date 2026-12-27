@@ -38,6 +38,7 @@ Commands are registered through the typed handler and JSON-discriminator seam. T
 | `SetModeCommand` | Changes the mode of an Agent that supports runtime modes. An Agentflow target also carries `agentflowId` and `nodePath`. Omit `agentflowRevision` to select the published revision. |
 | `SetPermissionModeCommand` | Selects the next turn's permission mode, or the permission mode for one Agentflow node when `agentflowId`, `nodePath`, and `agentId` are supplied together. A null node `permissionMode` clears that node selection. Active executions and pending interactions keep their original snapshot. |
 | `HumanResponseCommand` | Supplies a typed `response` (`kind` plus `interactionId`) for tool approval, a workflow gate, or user input in the configured conversation. |
+| `AnswerAsyncQuestionCommand` | Answers or cancels a [Codex asynchronous question](#codex-asynchronous-questions) in the configured conversation. |
 | `SteerCommand` | Adds an input to the running turn of the configured conversation. Agentflow steering targets an execution instance with `executionId`. See [Steering a running turn](#steering-a-running-turn). |
 | `ResumeCheckpointCommand` | Starts a new Agentflow branch from one exact checkpoint occurrence of the configured conversation. |
 
@@ -59,7 +60,7 @@ Each `project_conversation` row records its creator in `extension_id`: `host`, o
 
 The host may write every conversation. An extension may write only conversations it created, open conversations, and draft conversations. Otherwise the Server refuses these operations with HubException `4030008` (`ConversationReadOnly`) before it reads a checkpoint, resolves a task, or changes any data:
 
-- `DispatchCommand` with `ExecCommand`, `ResumeCheckpointCommand`, `InterruptCommand`, `HumanResponseCommand`, `SteerCommand`, `SetModeCommand`, or `SetPermissionModeCommand`.
+- `DispatchCommand` with `ExecCommand`, `ResumeCheckpointCommand`, `InterruptCommand`, `HumanResponseCommand`, `AnswerAsyncQuestionCommand`, `SteerCommand`, `SetModeCommand`, or `SetPermissionModeCommand`.
 
 Read-only connections can call `SubscribeConversation`, `GetAgentflowCheckpoints`, and `GetAgentflowNodeStatuses` after configuring the conversation. The conversation list and details report the creator as `extensionId`, together with `openToExtensions`.
 
@@ -146,6 +147,28 @@ Agentflow Todo updates use `agentflow-todo` process messages with empty `content
 `GetAgentflowNodeStatuses` may include a `todo` snapshot with `activeRuns` in start order and a `throughSequence` watermark. Each run contains `runId`, `source`, and `items`. Apply the watermark to Todo events during replay. The Durable cursor still controls replay for the complete stream.
 
 When `stream=false`, the in-process provider buffers ordinary output until completion but forwards human-interaction control messages immediately. The distributed provider rejects non-streaming execution because a durable buffer across multiple human-interaction segments has no defined compatibility contract.
+
+## Codex asynchronous questions
+
+An interactive InProcess Codex Agent can publish an assistant message with `additionalProperties.type = "async-question"`. The turn keeps running. Read `additionalProperties.asyncQuestion` for the card. Its identity is the original Agw `sourceTurnId` and the Codex item identifier `cardId`. Each item in `questions` has a `title` and optional string `options`. Preserve their order and allow free text.
+
+Send one command through `DispatchCommand` for the whole card. Use a fresh request ID for the submission and reuse it on retry.
+
+```json
+{
+  "type": "AnswerAsyncQuestionCommand",
+  "conversationId": "0190c7e9-19f3-7fb5-8c16-21b70989f001",
+  "sourceTurnId": "0190c7e9-19f3-7fb5-8c16-21b70989f002",
+  "cardId": "call_123",
+  "requestId": "0190c7e9-19f3-7fb5-8c16-21b70989f003",
+  "answers": ["Show in both groups", "Save on the server"],
+  "cancelled": false
+}
+```
+
+Only the first valid answer or cancellation takes effect. To close a card without sending model input, set `cancelled` to `true` and omit `answers`. A running turn receives the answers via Steer. After normal completion the server starts another turn in the same conversation if it can establish that the answers were not delivered. A timeout alone is insufficient evidence to send them again.
+
+The conversation group receives `async-question-update` messages with the full card under `additionalProperties.asyncQuestion`. Merge the state (`pending`, `sending`, `answered`, or `cancelled`) and ordered answers into the original card. A submitted input marked with `additionalProperties.asyncQuestionId` belongs to that card. Render its answers only there. On reconnect, use the original card's stored state even if the answer came in a later turn.
 
 ## Steering a running turn
 

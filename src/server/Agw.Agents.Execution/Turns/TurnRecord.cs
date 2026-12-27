@@ -1,4 +1,5 @@
 using Agw.Agents.Execution.Diagnostics;
+using Agw.Agents.Execution.Steering;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Contracts.Coordination;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,11 +36,40 @@ internal sealed class TurnRecord
     /// </summary>
     public Guid? InputMessageId { get; }
 
+    public List<AgwUserInput>? ReturnedAnswers { get; private set; }
+
+    public void DeferAnswer(AgwUserInput input) => (ReturnedAnswers ??= []).Add(input);
+
     public Task MarkRunningAsync(CancellationToken cancellationToken) =>
         RunAsync((services, token) => Store(services).MarkRunningAsync(TurnId, token), cancellationToken);
 
     public Task CompleteStepAsync(int stepCount, CancellationToken cancellationToken) =>
         RunAsync((services, token) => Store(services).CompleteStepAsync(TurnId, stepCount, token), cancellationToken);
+
+    public Task<AsyncQuestionCard> RegisterQuestionAsync(
+        Guid conversationId,
+        AsyncQuestionCard card,
+        CancellationToken cancellationToken
+    ) =>
+        RunAsync(
+            (services, token) =>
+                services.GetRequiredService<IAsyncQuestionStore>().RegisterAsync(conversationId, card, token),
+            cancellationToken
+        );
+
+    public Task SettleQuestionAsync(Guid conversationId, AsyncQuestionCard card, bool delivered) =>
+        RunAsync(
+            async (services, token) =>
+            {
+                var questions = services.GetRequiredService<IAsyncQuestionStore>();
+                var requestId = card.RequestId!.Value;
+                var updated = delivered
+                    ? await questions.MarkAnsweredAsync(conversationId, TurnId, card.CardId, requestId, null, token)
+                    : await questions.ReleaseAsync(conversationId, TurnId, card.CardId, requestId, token);
+                await AsyncQuestionDelivery.PublishAsync(services, conversationId, updated);
+            },
+            CancellationToken.None
+        );
 
     /// <summary>
     /// 写入结局；调用时执行已经退出，用量从结束时间起结算。

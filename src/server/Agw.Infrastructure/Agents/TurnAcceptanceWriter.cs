@@ -170,6 +170,21 @@ public sealed class TurnAcceptanceWriter : ITurnAcceptanceWriter
                     : null
             )
             .ConfigureAwait(false);
+        if (write.AsyncQuestion is { RequestId: { } requestId } card && acceptance.Created)
+        {
+            // 新轮次和原卡片的回答一起提交。Commit the new turn and its source card's answer together.
+            await scopedServices
+                .ServiceProvider.GetRequiredService<IAsyncQuestionStore>()
+                .MarkAnsweredAsync(
+                    turn.ConversationId,
+                    card.SourceTurnId,
+                    card.CardId,
+                    requestId,
+                    turn.TurnId,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
         var durable = await RegisterDurableAsync(
                 scopedServices.DbContext,
                 turn,

@@ -127,15 +127,18 @@ export function collapseCompletedWork(
   let boundary: MessageItem | Extract<ConversationMessageRenderItem, { type: "result" }> | null =
     null;
   let process: Exclude<ConversationMessageRenderItem, { type: "result" }>[] = [];
+  let asyncQuestionSinceBoundary = false;
   for (const item of items) {
     if (isTurnInput(item)) {
       output.push(...process, item);
       process = [];
       boundary = item;
+      asyncQuestionSinceBoundary = false;
     } else if (item.type === "result") {
       const hasProcess =
         process.length > 0 ||
-        item.message.source.additionalProperties?.hasPrecedingProcessMessages === true;
+        (item.message.source.additionalProperties?.hasPrecedingProcessMessages === true &&
+          !asyncQuestionSinceBoundary);
       if (boundary && hasProcess && !process.some((entry) => entry.type === "human-interaction")) {
         const duration =
           Date.parse(item.message.source.createdAt ?? "") -
@@ -158,6 +161,11 @@ export function collapseCompletedWork(
       }
       process = [];
       boundary = item;
+      asyncQuestionSinceBoundary = false;
+    } else if (item.type === "async-question") {
+      output.push(...process, item);
+      process = [];
+      asyncQuestionSinceBoundary = true;
     } else {
       process.push(item);
     }

@@ -116,6 +116,7 @@ internal sealed class TurnPersistenceTestKit : IAsyncDisposable
         services.AddScoped<IExtensionExecutionUsage, DurableExecutionScopeMaintenance>();
         services.AddScoped<IDurableExecutionEventSequence, DurableExecutionEventSequence>();
         services.AddScoped<IConversationTurnStore, ConversationTurnStore>();
+        services.AddScoped<IAsyncQuestionStore, AsyncQuestionStore>();
         services.AddScoped<ITurnAcceptanceWriter, TurnAcceptanceWriter>();
         services.AddSingleton<IDurableExecutionLeases, DurableExecutionLeases>();
         services.AddSingleton(Options.Create(executionOptions));

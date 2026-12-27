@@ -58,4 +58,23 @@ public class ProjectConversationChatHistoryMetadataFactoryTests
 
         Assert.Equal("execute", metadata!["agentMode"].GetString());
     }
+
+    [Fact]
+    public void FromMessage_CopiesAsyncQuestionIdForUserMessages()
+    {
+        var message = new ChatMessage(ChatRole.User, "answer")
+        {
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [Agw.Agents.Contracts.Messages.AgwMessageClassifier.AsyncQuestionIdKey] = "card-1",
+            },
+        };
+
+        var metadata = ProjectConversationChatHistoryMetadataFactory.FromMessage(message);
+
+        Assert.Equal(
+            "card-1",
+            metadata![Agw.Agents.Contracts.Messages.AgwMessageClassifier.AsyncQuestionIdKey].GetString()
+        );
+    }
 }

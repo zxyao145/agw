@@ -1,4 +1,5 @@
 import type {
+  AsyncQuestionAnswerInput,
   AgentflowNodePermissionMode,
   ConversationSubscription,
   ConversationSubscriptionRequest,
@@ -14,8 +15,9 @@ import {
   type IRetryPolicy,
 } from "@microsoft/signalr";
 
-import type { AiMessage } from "@agw/api";
+import { createUuidV7, type AiMessage } from "@agw/api";
 import {
+  buildAnswerAsyncQuestionCommand,
   buildExecCommand as buildCoreExecCommand,
   buildHumanResponseCommand,
   buildInterruptCommand,
@@ -581,6 +583,19 @@ export class ExecutionSession {
     this.interactionRequests.delete(args.response.interactionId);
   }
 
+  public async submitAsyncQuestionAnswer(
+    conversationId: string,
+    input: AsyncQuestionAnswerInput,
+  ): Promise<void> {
+    await this.dispatch(
+      buildAnswerAsyncQuestionCommand({
+        ...input,
+        conversationId,
+        requestId: createUuidV7(),
+      }),
+    );
+  }
+
   /** 立即执行当前重连次数；失败后继续等待下一次，耗尽后可重新开始一轮。 */
   public retryConnection(): Promise<void> {
     if (this.disposed) return Promise.reject(new Error("Execution connection is disposed"));
@@ -1110,6 +1125,11 @@ function isSamePosition(left: TurnPosition, right: TurnPosition): boolean {
 export { ExecutionSession as ExecutionHubClient };
 
 export type {
+  AnswerAsyncQuestionCommandInput,
+  AsyncQuestionAnswerInput,
+  AsyncQuestionCard,
+  AsyncQuestionQuestion,
+  AsyncQuestionStatus,
   InteractionResponse,
   ApprovalScope,
   HumanResponseCommandInput,

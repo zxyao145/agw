@@ -10,12 +10,14 @@ import {
   isResultMessage,
   isSteerUserMessage,
   isUserTurnMessage,
+  mergeAsyncQuestionCard,
   processMessages,
   STEER_DELIVERED_MESSAGE_TYPE,
   STEER_RETURNED_MESSAGE_TYPE,
   TURN_FINISHED_MESSAGE_TYPE,
   TURN_START_MESSAGE_TYPE,
   type AgentflowTodoRun,
+  type AsyncQuestionCard,
 } from "@agw/execution-core";
 
 import { parseClaudeInitCommands } from "./claude-commands";
@@ -24,6 +26,7 @@ import {
   getHumanInteractionQuestionResult,
   isReplyRequest,
   matchesHumanInteractionCall,
+  parseAsyncQuestionCard,
   type AgentflowCheckpointAvailability,
   type AgentflowCheckpointMessage,
   type HumanInteractionQuestionResult,
@@ -234,6 +237,7 @@ export type ConversationMessageRenderItem =
       type: "human-interaction-result";
       result: HumanInteractionQuestionResult;
     })
+  | (BaseConversationRenderItem & { type: "async-question"; asyncQuestion: AsyncQuestionCard })
   | (BaseConversationRenderItem & {
       type: "checkpoint";
       checkpoint: AgentflowCheckpointMessage;
@@ -298,7 +302,13 @@ function shouldShowClaudeCodeSystemMessage(message: AiMessage): boolean {
 export function prepareVisibleMessages(messages: readonly AiMessage[]): AiMessage[] {
   return collapseConsecutiveSystemMessages(
     stripUsageContents([...messages]).filter(
-      (message) => !isHiddenControlMessage(message) && shouldShowClaudeCodeSystemMessage(message),
+      (message) =>
+        !isHiddenControlMessage(message) &&
+        !(
+          message.role === "user" &&
+          typeof message.additionalProperties?.asyncQuestionId === "string"
+        ) &&
+        shouldShowClaudeCodeSystemMessage(message),
     ),
   );
 }
@@ -582,6 +592,10 @@ function projectConversation(
 ): ConversationProjection {
   const hiddenSystemToolKeys = getHiddenSystemToolKeys(visibleMessages);
   const processed = processMessages(visibleMessages);
+  const asyncQuestions = new Map<
+    string,
+    Extract<ConversationMessageRenderItem, { type: "async-question" }>
+  >();
   const {
     byGroupKey: todoSnapshotsByGroupKey,
     byIdentity: todoSnapshotsByIdentity,
@@ -608,6 +622,26 @@ function projectConversation(
   };
 
   for (const item of processed) {
+    if (item.type === "normal" && item.message.additionalProperties?.type === "async-question") {
+      const card = parseAsyncQuestionCard(item.message.additionalProperties.asyncQuestion);
+      if (!card) continue;
+      const key = `async-question:${card.sourceTurnId}:${card.cardId}`;
+      const previous = asyncQuestions.get(key);
+      if (previous) {
+        previous.asyncQuestion = mergeAsyncQuestionCard(previous.asyncQuestion, card);
+        continue;
+      }
+      const row = {
+        type: "async-question",
+        key: uniqueKey(key),
+        alignment: "left",
+        width: "full",
+        asyncQuestion: card,
+      } satisfies ConversationMessageRenderItem;
+      asyncQuestions.set(key, row);
+      items.push(row);
+      continue;
+    }
     if (item.type === "accordion") {
       if (HIDDEN_SYSTEM_TOOL_NAMES.has(item.toolName)) continue;
 

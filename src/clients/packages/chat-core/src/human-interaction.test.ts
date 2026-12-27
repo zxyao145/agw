@@ -6,9 +6,11 @@ import {
   createQuestionSelections,
   getHumanInteractionQuestionResult,
   getPendingInteraction,
+  parseAsyncQuestionCard,
   parseHumanInteractionModeChange,
   parseHumanInteractionQuestions,
   parseHumanInteractionQuestionResult,
+  toAsyncQuestionFormQuestions,
 } from "./human-interaction";
 
 test("parseHumanInteractionModeChange accepts supported modes only", () => {
@@ -16,6 +18,55 @@ test("parseHumanInteractionModeChange accepts supported modes only", () => {
   assert.deepEqual(parseHumanInteractionModeChange({ mode: "plan" }), { mode: "plan" });
   assert.equal(parseHumanInteractionModeChange({ mode: "review" }), null);
   assert.equal(parseHumanInteractionModeChange(null), null);
+});
+
+test("parseAsyncQuestionCard preserves question order, repeated titles and status updates", () => {
+  const questions = [
+    { title: "Choose a branch", options: ["main", "release"] },
+    { title: "Choose a branch", options: null },
+  ];
+  for (const status of ["pending", "sending", "answered", "cancelled"] as const) {
+    assert.deepEqual(
+      parseAsyncQuestionCard({
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions,
+        status,
+        answers: status === "answered" ? ["main", "hotfix"] : null,
+      }),
+      {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions,
+        status,
+        answers: status === "answered" ? ["main", "hotfix"] : null,
+      },
+    );
+  }
+  assert.equal(parseAsyncQuestionCard({ cardId: "card-1", status: "pending", questions }), null);
+});
+
+test("async question form responses retain answers for repeated titles in order", () => {
+  const card = parseAsyncQuestionCard({
+    cardId: "card-1",
+    sourceTurnId: "turn-1",
+    questions: [
+      { title: "Choose a branch", options: ["main", "release"] },
+      { title: "Choose a branch" },
+    ],
+    status: "pending",
+  });
+  assert.ok(card);
+  const questions = toAsyncQuestionFormQuestions(card);
+  const selections = createQuestionSelections(questions);
+  selections[questions[0]!.id!]!.selected = ["release"];
+  selections[questions[1]!.id!]!.otherText = "hotfix";
+  const response = buildQuestionResponse(questions, selections, { useQuestionIds: true });
+  assert.ok(response);
+  assert.deepEqual(
+    questions.map((question) => response.answers[question.id!]),
+    ["release", "hotfix"],
+  );
 });
 
 test("parseHumanInteractionQuestionResult preserves question order and answers", () => {

@@ -8,6 +8,7 @@ import {
   getMessageTextContent,
   mergeStreamingMessage,
   mergeStreamingMessages,
+  isUserTurnMessage,
   resetTurnForReplay,
   replaceStreamingScope,
   scopeMessagesByUserTurn,
@@ -556,6 +557,215 @@ test("replaces one streaming scope without disturbing other turns", () => {
     history.map((message) => message.contents[0]?.content),
     ["previous", "run", "persisted"],
   );
+});
+
+test("async question updates merge into their original card and ignore stale statuses", () => {
+  const card: ExecutionMessage = {
+    messageId: "card-message",
+    role: "assistant",
+    contents: [{ type: "TextContent", content: "Choose a color." }],
+    additionalProperties: {
+      type: "async-question",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color", options: ["Red", "Blue"] }],
+        status: "pending",
+      },
+    },
+  };
+  const update = (status: "pending" | "sending" | "answered" | "cancelled", answers?: string[]) =>
+    ({
+      messageId: `update-${status}`,
+      role: "system",
+      contents: [],
+      additionalProperties: {
+        type: "async-question-update",
+        conversationId: "conversation-1",
+        asyncQuestion: {
+          cardId: "card-1",
+          sourceTurnId: "turn-1",
+          questions: [{ title: "Color", options: ["Red", "Blue"] }],
+          status,
+          ...(answers === undefined ? {} : { answers }),
+        },
+      },
+    }) satisfies ExecutionMessage;
+
+  const merged = mergeStreamingMessages(
+    [card],
+    [update("answered", ["Red"]), update("sending", ["Blue"]), update("pending")],
+  );
+
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].messageId, "card-message");
+  assert.deepEqual(merged[0].additionalProperties?.asyncQuestion, {
+    cardId: "card-1",
+    sourceTurnId: "turn-1",
+    questions: [{ title: "Color", options: ["Red", "Blue"] }],
+    status: "answered",
+    answers: ["Red"],
+  });
+});
+
+test("async question history updates apply when the original card follows in the same page", () => {
+  const card: ExecutionMessage = {
+    messageId: "card-message",
+    role: "assistant",
+    contents: [],
+    additionalProperties: {
+      type: "async-question",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "pending",
+      },
+    },
+  };
+  const update: ExecutionMessage = {
+    messageId: "update-message",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "async-question-update",
+      conversationId: "conversation-1",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "cancelled",
+      },
+    },
+  };
+
+  const merged = mergeStreamingMessages([], [update, card]);
+
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].messageId, "card-message");
+  assert.equal(merged[0].additionalProperties?.asyncQuestion instanceof Object, true);
+  assert.equal(
+    (merged[0].additionalProperties?.asyncQuestion as { status: string } | undefined)?.status,
+    "cancelled",
+  );
+});
+
+test("a pending async question update can release an unaccepted answer", () => {
+  const card: ExecutionMessage = {
+    messageId: "card-message",
+    role: "assistant",
+    contents: [],
+    additionalProperties: {
+      type: "async-question",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "sending",
+        answers: ["Red"],
+      },
+    },
+  };
+  const release: ExecutionMessage = {
+    messageId: "release-message",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "async-question-update",
+      conversationId: "conversation-1",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "pending",
+      },
+    },
+  };
+
+  const merged = mergeStreamingMessages([card], [release]);
+
+  assert.equal(merged[0].messageId, "card-message");
+  assert.deepEqual(merged[0].additionalProperties?.asyncQuestion, {
+    cardId: "card-1",
+    sourceTurnId: "turn-1",
+    questions: [{ title: "Color" }],
+    status: "pending",
+  });
+});
+
+test("an async question card replaces streamed text and ignores later text replay", () => {
+  const streamed = textMessage({
+    messageId: "item-1",
+    role: "assistant",
+    author: "agent",
+    content: "Choose a color.",
+    streamingScopeId: "turn-1",
+  });
+  const card: ExecutionMessage = {
+    messageId: "item-1",
+    role: "assistant",
+    author: "agent",
+    streamingScopeId: "turn-1",
+    contents: [],
+    additionalProperties: {
+      type: "async-question",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "pending",
+      },
+    },
+  };
+  const answer: ExecutionMessage = {
+    messageId: "answer-update",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "async-question-update",
+      conversationId: "conversation-1",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "answered",
+        answers: ["Red"],
+      },
+    },
+  };
+
+  const cardMessages = mergeStreamingMessage([streamed], card);
+  const answered = mergeStreamingMessage(cardMessages, answer);
+  const replayedText = mergeStreamingMessage(
+    answered,
+    textMessage({
+      messageId: "item-1",
+      role: "assistant",
+      author: "agent",
+      content: "Choose a color.",
+      streamingScopeId: "turn-1",
+    }),
+  );
+
+  assert.equal(cardMessages.length, 1);
+  assert.deepEqual(cardMessages[0].contents, []);
+  assert.deepEqual(replayedText[0].contents, []);
+  assert.equal(
+    (replayedText[0].additionalProperties?.asyncQuestion as { status: string } | undefined)?.status,
+    "answered",
+  );
+});
+
+test("a linked async question input is excluded from user-turn messages", () => {
+  const linkedInput = textMessage({
+    messageId: "answer-input",
+    role: "user",
+    author: "$agw",
+    content: "Red",
+    additionalProperties: { asyncQuestionId: "card-1" },
+  });
+
+  assert.equal(isUserTurnMessage(linkedInput), false);
 });
 
 test("replaces only the requested scope when message ids repeat", () => {

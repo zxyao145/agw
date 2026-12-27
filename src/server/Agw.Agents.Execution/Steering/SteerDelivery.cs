@@ -41,6 +41,8 @@ internal static class SteerDelivery
                 );
                 scope.Telemetry.RecordSteerDelivered(entry.SteerId, scope.StepIndex);
                 SteerMetrics.RecordInProcessTerminal(scope, entry, SteerTerminalOutcome.Delivered);
+                if (entry.Input.AsyncQuestion is { } card)
+                    await scope.Turn!.SettleQuestionAsync(scope.ProjectConversationId, card, delivered: true);
                 messages.Add(message);
                 delivered++;
             }
@@ -65,6 +67,13 @@ internal static class SteerDelivery
         ArgumentNullException.ThrowIfNull(entries);
         foreach (var entry in entries)
         {
+            if (entry.Input.AsyncQuestion is { } card)
+            {
+                if (turnStatus == AgwTurnStatus.Completed)
+                    scope.Turn!.DeferAnswer(entry.Input);
+                else
+                    await scope.Turn!.SettleQuestionAsync(scope.ProjectConversationId, card, delivered: false);
+            }
             await scope.Output.WriteAsync(
                 SteerMessages.CreateReturned(scope, entry, SteerMessages.ToReturnReason(turnStatus)),
                 CancellationToken.None

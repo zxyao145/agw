@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using Agw.Infrastructure.Data;
 using Agw.Projects.Application.Persistence;
+using Agw.Projects.Contracts.History;
 using Agw.Shared;
 using Agw.Shared.Configuration;
 using Agw.Shared.Contracts.Conversations;
@@ -1257,6 +1258,135 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         Assert.Equal("agent", response.ResumeState?.TargetType);
         Assert.Equal(targetId.ToString("D"), response.ResumeState?.TargetId);
         Assert.Equal("plan", response.ResumeState?.AgentMode);
+    }
+
+    [Fact]
+    public async Task GetMessagePageAsync_AsyncQuestionAnswer_HidesAnswerAndHydratesCardAcrossPages()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(cancellationToken);
+        var options = CreateOptions(connection);
+        _databaseFixture.CopySchemaTo(connection, cancellationToken);
+
+        var projectId = Guid.CreateVersion7();
+        var conversationId = Guid.CreateVersion7();
+        var sourceTurnId = Guid.CreateVersion7();
+        var answerTurnId = Guid.CreateVersion7();
+        var answerInputId = Guid.CreateVersion7();
+        const string cardId = "async-question-page";
+        var requestId = Guid.CreateVersion7();
+        var deliveryId = Guid.CreateVersion7();
+        var sourceTurn = CreateTurn(conversationId, ProjectConversationTurnStatus.Completed);
+        sourceTurn.Id = sourceTurnId;
+        sourceTurn.Extra = new ProjectConversationTurnExtra
+        {
+            AsyncQuestions =
+            [
+                new ProjectConversationTurnAsyncQuestionCard(
+                    cardId,
+                    sourceTurnId,
+                    [new ProjectConversationTurnAsyncQuestion("Choose one", ["A", "B"])],
+                    "answered",
+                    ["A"],
+                    requestId,
+                    answerTurnId,
+                    deliveryId
+                ),
+            ],
+        };
+        var answerTurn = CreateTurn(conversationId, ProjectConversationTurnStatus.Completed);
+        answerTurn.Id = answerTurnId;
+        answerTurn.InputMessageId = answerInputId;
+        var cardMessage = new ChatMessage(ChatRole.Assistant, "Choose one")
+        {
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [AgwMessageClassifier.TypeKey] = AgwMessageTypes.AsyncQuestion,
+                [AgwMessageClassifier.AsyncQuestionKey] = new AsyncQuestionCard(
+                    cardId,
+                    sourceTurnId,
+                    [new AsyncQuestion("Choose one", ["A", "B"])]
+                ),
+            },
+        };
+        var linkedAnswer = new ChatMessage(ChatRole.User, "A")
+        {
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [AgwMessageClassifier.AsyncQuestionIdKey] = cardId,
+            },
+        };
+        var ordinaryMessage = new ChatMessage(ChatRole.User, "Ordinary input");
+        var cardRow = CreateRecord(conversationId, sourceTurnId, 0, cardMessage, TaskExecutionStatus.Succeeded);
+        cardRow.TurnId = sourceTurnId;
+        cardRow.Purpose = ConversationMessagePurpose.Result;
+        var answerRow = CreateRecord(conversationId, answerTurnId, 1, linkedAnswer, TaskExecutionStatus.Succeeded);
+        answerRow.Id = answerInputId;
+        answerRow.TurnId = answerTurnId;
+        answerRow.Purpose = ConversationMessagePurpose.Input;
+        answerRow.Metadata = new Dictionary<string, JsonElement>
+        {
+            [AgwMessageClassifier.AsyncQuestionIdKey] = JsonSerializer.SerializeToElement(cardId),
+        };
+        var ordinaryRow = CreateRecord(conversationId, sourceTurnId, 2, ordinaryMessage, TaskExecutionStatus.Succeeded);
+        ordinaryRow.TurnId = sourceTurnId;
+
+        await using (var seedContext = new AgwDbContext(options))
+        {
+            seedContext.Projects.Add(CreateProject(projectId, "Project"));
+            seedContext.ProjectConversations.Add(CreateContext(conversationId, projectId, "context-1", "Questions"));
+            seedContext.ProjectConversationTurns.AddRange(sourceTurn, answerTurn);
+            seedContext.ProjectConversationChatHistories.AddRange(cardRow, answerRow, ordinaryRow);
+            await seedContext.SaveChangesAsync(cancellationToken);
+        }
+
+        await using var dbContext = new AgwDbContext(options);
+        var service = CreateService(dbContext);
+        var firstPage = await service.GetMessagePageAsync(
+            projectId,
+            conversationId,
+            new ProjectConversationMessagesQuery { PageSize = 1 },
+            cancellationToken
+        );
+
+        Assert.NotNull(firstPage);
+        var firstPageCard = Assert.Single(firstPage.Items);
+        Assert.Equal(AgwMessageTypes.AsyncQuestion, AgwMessageClassifier.GetMessageType(firstPageCard));
+        var firstPageState = Assert.IsType<AsyncQuestionCard>(
+            firstPageCard.AdditionalProperties![AgwMessageClassifier.AsyncQuestionKey]
+        );
+        Assert.Equal("answered", firstPageState.Status);
+        var presentedCard = Assert.Single(Assert.Single(firstPage.Turns).Results);
+        Assert.Equal(
+            "answered",
+            Assert
+                .IsType<AsyncQuestionCard>(presentedCard.AdditionalProperties![AgwMessageClassifier.AsyncQuestionKey])
+                .Status
+        );
+        Assert.True(firstPage.HasMore);
+
+        var secondPage = await service.GetMessagePageAsync(
+            projectId,
+            conversationId,
+            new ProjectConversationMessagesQuery { PageSize = 1, Cursor = firstPage.NextCursor },
+            cancellationToken
+        );
+
+        Assert.NotNull(secondPage);
+        Assert.Equal("Ordinary input", GetMessageText(Assert.Single(secondPage.Items)));
+        Assert.DoesNotContain(secondPage.Items, message => message.MessageId == answerInputId.ToString("D"));
+        Assert.Equal(
+            "answered",
+            Assert
+                .IsType<AsyncQuestionCard>(
+                    Assert.Single(Assert.Single(secondPage.Turns).Results).AdditionalProperties![
+                        AgwMessageClassifier.AsyncQuestionKey
+                    ]
+                )
+                .Status
+        );
+        Assert.False(secondPage.HasMore);
     }
 
     [Fact]

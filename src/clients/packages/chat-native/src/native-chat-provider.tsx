@@ -11,6 +11,7 @@ import {
 } from "@agw/chat-core";
 import type {
   AgentflowNodePermissionMode,
+  AsyncQuestionAnswerInput,
   AgentMode,
   InteractionResponse,
   PermissionMode,
@@ -99,6 +100,7 @@ export type NativeChatBindings = {
   sendMessage(text: string, attachments: readonly ChatImageAttachment[]): Promise<void>;
   stopExecution(): void;
   submitHumanResponse(response: InteractionResponse): Promise<boolean>;
+  submitAsyncQuestionAnswer?(input: AsyncQuestionAnswerInput): Promise<boolean>;
   setActiveReplyInteractionId(interactionId: string | null): void;
   renameConversation(conversationId: string, title: string): Promise<void>;
   deleteConversation(conversationId: string): Promise<void>;

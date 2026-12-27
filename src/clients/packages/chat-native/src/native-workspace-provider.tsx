@@ -1,5 +1,6 @@
 import {
   getTurnPosition,
+  type AsyncQuestionAnswerInput,
   type ExecutionStatusEvent,
   type InteractionResponse,
   type AgentflowNodePermissionMode,
@@ -154,6 +155,7 @@ export type NativeWorkspaceContextValue = {
   sendMessage(text: string, attachments: readonly ChatImageAttachment[]): Promise<void>;
   stopExecution(): void;
   submitHumanResponse(response: InteractionResponse): Promise<boolean>;
+  submitAsyncQuestionAnswer(input: AsyncQuestionAnswerInput): Promise<boolean>;
   setActiveReplyInteractionId(interactionId: string | null): void;
   resumeCheckpoint(occurrenceId: string): Promise<void>;
   clearCurrentConversation(): Promise<void>;
@@ -1545,6 +1547,36 @@ function NativeWorkspaceSession({
     [syncPendingInteractions],
   );
 
+  const submitAsyncQuestionAnswer = React.useCallback(
+    async (input: AsyncQuestionAnswerInput): Promise<boolean> => {
+      const conversationId = readyConversationIdRef.current;
+      if (!conversationId) return false;
+      const generation = executionGenerationRef.current;
+      try {
+        const configured = await ensureConfiguredSession(conversationId, permissionMode);
+        if (
+          !configured ||
+          generation !== executionGenerationRef.current ||
+          readyConversationIdRef.current !== conversationId
+        ) {
+          return false;
+        }
+        await configured.session.submitAsyncQuestionAnswer(conversationId, input);
+        return (
+          generation === executionGenerationRef.current &&
+          configured.session === executionSessionRef.current &&
+          readyConversationIdRef.current === conversationId
+        );
+      } catch (caught) {
+        if (generation === executionGenerationRef.current) {
+          setOperationError(getErrorMessage(caught));
+        }
+        return false;
+      }
+    },
+    [ensureConfiguredSession, permissionMode],
+  );
+
   const resumeCheckpoint = React.useCallback(
     async (occurrenceId: string) => {
       if (!selectedProjectId || !readyConversationId || selectedTarget?.type !== "agentflow") {
@@ -1788,6 +1820,7 @@ function NativeWorkspaceSession({
       sendMessage,
       stopExecution,
       submitHumanResponse,
+      submitAsyncQuestionAnswer,
       setActiveReplyInteractionId,
       resumeCheckpoint,
       clearCurrentConversation,
@@ -1861,6 +1894,7 @@ function NativeWorkspaceSession({
       sendMessage,
       stopExecution,
       submitHumanResponse,
+      submitAsyncQuestionAnswer,
       setActiveReplyInteractionId,
       resumeCheckpoint,
       clearCurrentConversation,

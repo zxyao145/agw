@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Threading.Channels;
 using Agw.Agents.Execution.Outbound;
+using Agw.Agents.Execution.Steering;
 using Agw.Auth.Contracts;
 using Agw.Projects.Contracts.History;
 using Agw.Shared.Exceptions;
@@ -120,6 +121,7 @@ internal sealed class ConversationBroadcast
 
                     if (activeTurn is null)
                     {
+                        await ReplayQuestionsAsync(sink, cancellationToken);
                         var drainingTurnId = _currentTurnFinished ? null : _currentTurnId;
                         var subscriber = new Subscriber(
                             connectionId,
@@ -191,6 +193,7 @@ internal sealed class ConversationBroadcast
                                 .ConfigureAwait(false);
                     }
 
+                    await ReplayQuestionsAsync(sink, cancellationToken);
                     if (replay.Finished)
                     {
                         var finishedSubscriber = new Subscriber(
@@ -271,6 +274,44 @@ internal sealed class ConversationBroadcast
         {
             _turnTransitionGate.Release();
         }
+    }
+
+    // 卡片状态独立于轮次游标，订阅和更新不能交错。Card updates are outside the turn cursor and must not race subscription.
+    public async Task PublishQuestionAsync(AsyncQuestionCard card)
+    {
+        await _turnTransitionGate.WaitAsync();
+        try
+        {
+            await _deliveryGate.WaitAsync();
+            try
+            {
+                var message = AsyncQuestionDelivery.CreateUpdate(_conversationId, card);
+                await _group.WriteAsync(message, CancellationToken.None);
+                foreach (var subscriber in _subscribers.Values)
+                    if (!subscriber.Joined)
+                        await subscriber.Sink.WriteAsync(message, CancellationToken.None);
+            }
+            finally
+            {
+                _deliveryGate.Release();
+            }
+        }
+        finally
+        {
+            _turnTransitionGate.Release();
+        }
+    }
+
+    private async Task ReplayQuestionsAsync(IExecutionMessageSink sink, CancellationToken cancellationToken)
+    {
+        if (_waitForDiscovery)
+            return;
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var cards = await scope
+            .ServiceProvider.GetRequiredService<IConversationTurnStore>()
+            .ListAsyncQuestionsAsync(_conversationId, cancellationToken);
+        foreach (var card in cards)
+            await sink.WriteAsync(AsyncQuestionDelivery.CreateUpdate(_conversationId, card), cancellationToken);
     }
 
     public async Task JoinAsync(

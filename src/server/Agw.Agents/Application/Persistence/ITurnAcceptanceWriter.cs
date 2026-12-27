@@ -19,6 +19,7 @@ public interface ITurnAcceptanceWriter
 public sealed record TurnAcceptanceWrite
 {
     public required AcceptConversationTurnRequest Turn { get; init; }
+    public AsyncQuestionCard? AsyncQuestion { get; init; }
 
     /// <summary>
     /// 请求的根 revision；0 表示已发布的 revision，目标是 Agent 时为 0。

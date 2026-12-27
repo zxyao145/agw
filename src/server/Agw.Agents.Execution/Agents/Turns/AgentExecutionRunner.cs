@@ -500,6 +500,12 @@ internal sealed class AgentExecutionRunner
                             summaryMessages.Add(SteerDelivery.CreateModelMessage(steered));
                         }
                         scope.Telemetry.RecordSteerDelivered(steered.SteerId, scope.StepIndex);
+                        if (steered.Input.AsyncQuestion is { } answeredCard)
+                            await scope.Turn!.SettleQuestionAsync(
+                                scope.ProjectConversationId,
+                                answeredCard,
+                                delivered: true
+                            );
                         yield return SteerMessages.CreateUserMessage(scope, steered);
                         yield return SteerMessages.CreateDelivered(scope, steered, scope.StepIndex);
                         SteerMetrics.RecordInProcessTerminal(scope, steered, SteerTerminalOutcome.Delivered);
@@ -517,7 +523,21 @@ internal sealed class AgentExecutionRunner
                     approvals.AddRange(update.Contents.OfType<ToolApprovalRequestContent>());
 
                     var aiMessage = update.ToAiMessage();
-                    if (aiMessage?.Contents.Count > 0)
+                    if (
+                        aiMessage?.AdditionalProperties?.GetValueOrDefault(AgwMessageClassifier.AsyncQuestionKey)
+                        is AsyncQuestionCard card
+                    )
+                    {
+                        // 先前的增量可能已包含全部正文。Earlier deltas may already contain all the text.
+                        aiMessage.AdditionalProperties[AgwMessageClassifier.AsyncQuestionKey] =
+                            await scope.Turn!.RegisterQuestionAsync(
+                                scope.ProjectConversationId,
+                                card,
+                                cancellationToken
+                            );
+                        yield return aiMessage;
+                    }
+                    else if (aiMessage?.Contents.Count > 0)
                     {
                         yield return aiMessage;
                     }

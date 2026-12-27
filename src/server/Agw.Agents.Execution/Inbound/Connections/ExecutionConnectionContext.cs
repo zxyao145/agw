@@ -27,7 +27,7 @@ using Microsoft.Extensions.AI;
 
 namespace Agw.Agents.Execution.Inbound.Connections;
 
-public sealed class ExecutionConnectionContext : IAsyncDisposable
+public sealed partial class ExecutionConnectionContext : IAsyncDisposable
 {
     private const string SetModeAfterTurnActionKey = "set-mode";
 

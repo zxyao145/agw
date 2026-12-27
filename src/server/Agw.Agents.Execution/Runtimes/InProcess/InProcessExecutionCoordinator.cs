@@ -10,12 +10,14 @@ using Agw.Agents.Execution.Configuration;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
+using Agw.Agents.Execution.Inbound.Facades;
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Runtimes.Contracts;
 using Agw.Agents.Execution.Steering;
 using Agw.Agents.Execution.Turns;
 using Agw.Files.Abstracts;
 using Agw.Projects.Contracts.Execution;
+using Agw.Projects.Contracts.History;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
@@ -173,7 +175,9 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                     request.Settings,
                     request.TurnId,
                     hostExtensionCapabilities,
-                    request.UserId
+                    request.UserId,
+                    scope.Turn,
+                    request
                 );
             }
             return new ExecutionReceipt(request.TurnId, activeTurn != null);
@@ -565,7 +569,9 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
         ExecutionSettings settings,
         Guid turnId,
         ExtensionCapabilitySnapshot? extensionCapabilities,
-        string userId
+        string userId,
+        TurnRecord? turn = null,
+        ExecutionRequest? request = null
     )
     {
         try
@@ -590,6 +596,61 @@ internal sealed class InProcessExecutionCoordinator : IExecutionCoordinator, IAs
                 _turns.Release(turnId, userId);
                 ownership.Dispose();
             }
+        }
+        if (turn?.ReturnedAnswers is { } answers && request != null)
+        {
+            foreach (var input in answers)
+                await ContinueReturnedAnswerAsync(request, turn, input);
+        }
+    }
+
+    // 只有原轮次已释放执行锁且明确退回的回答才能开启下一轮。
+    // Only a confirmed return can start a follow-up after the source turn releases its execution lease.
+    private async Task ContinueReturnedAnswerAsync(ExecutionRequest source, TurnRecord turn, AgwUserInput input)
+    {
+        var card = input.AsyncQuestion!;
+        var conversationId = source.Task.ProjectConversationId;
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var acceptance = services.GetRequiredService<TurnAcceptanceService>();
+            var finished = await acceptance.FindTurnAsync(turn.TurnId, _hostToken);
+            if (finished?.Status != ConversationTurnStatus.Completed)
+                return;
+            var accepted = await acceptance.AcceptAsync(
+                new TurnAcceptanceRequest(
+                    source.UserId,
+                    card.DeliveryId,
+                    source.Target,
+                    conversationId,
+                    input,
+                    source.Settings,
+                    Stream: true
+                )
+                {
+                    Task = source.Task,
+                },
+                _hostToken
+            );
+            var execution = services
+                .GetRequiredService<AgentExecutionFacade>()
+                .ExecuteAcceptedAsync(accepted, _hostToken);
+            await AsyncQuestionDelivery.PublishAsync(services, conversationId, card with { Status = "answered" });
+            await execution;
+        }
+        catch (AgwException error) when (error.Code == ErrorCodes.ExecutionBusy.Code)
+        {
+            await turn.SettleQuestionAsync(conversationId, card, delivered: false);
+        }
+        catch (Exception error)
+        {
+            _executionRegistryLogger.LogError(
+                error,
+                "Could not continue returned question {CardId} from turn {TurnId}",
+                card.CardId,
+                turn.TurnId
+            );
         }
     }
 

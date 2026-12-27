@@ -26,6 +26,8 @@ internal static class SteerMessages
         ArgumentNullException.ThrowIfNull(entry);
         var properties = CreateTurnProperties(scope);
         properties[SteerIdKey] = entry.SteerId.ToString("D");
+        if (entry.Input.AsyncQuestion is { } card)
+            properties[AgwMessageClassifier.AsyncQuestionIdKey] = card.CardId;
         return new AgwMessage(
             entry.SteerId.ToString("D"),
             entry.Input.Author,

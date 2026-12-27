@@ -1,6 +1,10 @@
 "use client";
 
-import { getMessageStreamingScopeId, type InteractionResponse } from "@agw/execution-core";
+import {
+  getMessageStreamingScopeId,
+  type AsyncQuestionAnswerInput,
+  type InteractionResponse,
+} from "@agw/execution-core";
 import type { ConversationTurnInputSummary } from "@agw/projects";
 
 import * as React from "react";
@@ -35,6 +39,7 @@ import { HumanGateApproval } from "./human-gate-approval";
 import { WorkflowGateCard } from "./workflow-gate-card";
 import { HumanInteractionPanel } from "./human-interaction-panel";
 import { HumanInteractionQuestionResultView } from "./human-interaction-question-result";
+import { AsyncQuestionCard } from "./async-question-card";
 import { MessageActions } from "./message-actions";
 import type { ChatMessageActionArgs, ExtensionMenuItem } from "./chat-extension-types";
 import { PresentedMessageComponent } from "./presented-message";
@@ -74,6 +79,7 @@ export interface ChatSessionProps {
   checkpointResumeDisabled?: boolean;
   onCheckpointResume?: (occurrenceId: string) => void;
   onHumanResponse?: (response: HumanResponseInput) => void;
+  onAsyncQuestionAnswer?: (input: AsyncQuestionAnswerInput) => Promise<boolean>;
   secretQuestionsByCallId?: Readonly<Record<string, readonly string[]>>;
   /** 消息操作菜单的扩展菜单项。Extension items of the message action menu. */
   messageActions?: readonly ExtensionMenuItem<ChatMessageActionArgs>[];
@@ -102,6 +108,7 @@ export function Conversation({
   checkpointResumeDisabled = false,
   onCheckpointResume,
   onHumanResponse,
+  onAsyncQuestionAnswer,
   secretQuestionsByCallId,
   messageActions,
 }: ChatSessionProps) {
@@ -339,6 +346,7 @@ export function Conversation({
                     checkpointResumeDisabled={checkpointResumeDisabled}
                     onCheckpointResume={onCheckpointResume}
                     onHumanResponse={onHumanResponse}
+                    onAsyncQuestionAnswer={onAsyncQuestionAnswer}
                     secretQuestionsByCallId={secretQuestionsByCallId}
                     messageActions={messageActions}
                   />
@@ -370,6 +378,7 @@ function ConversationItem({
   checkpointResumeDisabled,
   onCheckpointResume,
   onHumanResponse,
+  onAsyncQuestionAnswer,
   secretQuestionsByCallId,
   messageActions,
 }: {
@@ -382,6 +391,7 @@ function ConversationItem({
   checkpointResumeDisabled: boolean;
   onCheckpointResume?: (occurrenceId: string) => void;
   onHumanResponse?: (response: HumanResponseInput) => void;
+  onAsyncQuestionAnswer?: (input: AsyncQuestionAnswerInput) => Promise<boolean>;
   secretQuestionsByCallId?: Readonly<Record<string, readonly string[]>>;
   messageActions?: readonly ExtensionMenuItem<ChatMessageActionArgs>[];
 }) {
@@ -431,6 +441,16 @@ function ConversationItem({
           }
         />
       </div>
+    );
+  }
+
+  if (item.type === "async-question") {
+    return (
+      <AsyncQuestionCard
+        key={JSON.stringify([item.asyncQuestion.sourceTurnId, item.asyncQuestion.cardId])}
+        asyncQuestion={item.asyncQuestion}
+        onAnswer={onAsyncQuestionAnswer}
+      />
     );
   }
 

@@ -15,6 +15,28 @@ namespace Agw.Agents.Tests;
 public class ExecutionCommandRegistrationTests
 {
     [Fact]
+    public void AddExecutionCommands_AsyncQuestionAnswer_RoundTripsOrderedAnswers()
+    {
+        using var services = new ServiceCollection().AddExecutionCommands().BuildServiceProvider();
+        var options = services.GetRequiredService<IOptions<JsonHubProtocolOptions>>().Value.PayloadSerializerOptions;
+        const string json = """
+            {
+              "type":"AnswerAsyncQuestionCommand",
+              "conversationId":"0190c7e9-19f3-7fb5-8c16-21b70989f001",
+              "sourceTurnId":"0190c7e9-19f3-7fb5-8c16-21b70989f002",
+              "cardId":"call_123",
+              "requestId":"0190c7e9-19f3-7fb5-8c16-21b70989f003",
+              "cancelled":false,
+              "answers":["Favorites 和原日期分组都显示","保存在 Server"]
+            }
+            """;
+        var command = JsonSerializer.Deserialize<AgentRunCommand>(json, options);
+        var serialized = JsonSerializer.SerializeToElement(command, options);
+        Assert.Equal("call_123", serialized.GetProperty("cardId").GetString());
+        Assert.Equal("保存在 Server", serialized.GetProperty("answers")[1].GetString());
+    }
+
+    [Fact]
     public async Task AddExecutionCommand_RegistersJsonDiscriminatorAndTypedHandlerTogether()
     {
         var services = new ServiceCollection();

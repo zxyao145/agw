@@ -835,3 +835,81 @@ test("controller scopes the sent user message by the turnId it sends as the turn
   assert.notEqual(user.streamingScopeId, user.messageId);
   await controller.dispose();
 });
+
+test("an async question update received before a history page updates the original card", async () => {
+  const controller = new ConversationController({
+    adapter: { execution: { baseUrl: "https://agw.test", token: null } },
+    projectId: "project-1",
+    target: { id: "agent-1", type: "agent" },
+    sessionSeed: { revision: 1, conversationId: "conversation-1", messages: [] },
+  });
+  const update: AiMessage = {
+    messageId: "update-1",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "async-question-update",
+      conversationId: "conversation-1",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color", options: ["Red", "Blue"] }],
+        status: "answered",
+        answers: ["Red"],
+      },
+    },
+  };
+  controller["receive"](update);
+  controller.hydrate({
+    revision: 2,
+    conversationId: "conversation-1",
+    messages: [
+      {
+        messageId: "card-message",
+        role: "assistant",
+        contents: [{ type: "TextContent", content: "Choose a color." }],
+        additionalProperties: {
+          type: "async-question",
+          asyncQuestion: {
+            cardId: "card-1",
+            sourceTurnId: "turn-1",
+            questions: [{ title: "Color", options: ["Red", "Blue"] }],
+            status: "pending",
+          },
+        },
+      },
+    ],
+  });
+
+  const messages = controller.getSnapshot().rawMessages;
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].messageId, "card-message");
+  assert.deepEqual(messages[0].additionalProperties?.asyncQuestion, {
+    cardId: "card-1",
+    sourceTurnId: "turn-1",
+    questions: [{ title: "Color", options: ["Red", "Blue"] }],
+    status: "answered",
+    answers: ["Red"],
+  });
+
+  controller["receive"]({
+    ...update,
+    messageId: "stale-update",
+    additionalProperties: {
+      ...update.additionalProperties,
+      asyncQuestion: {
+        ...(update.additionalProperties?.asyncQuestion as object),
+        status: "pending",
+      },
+    },
+  });
+  assert.equal(
+    (
+      controller.getSnapshot().rawMessages[0].additionalProperties?.asyncQuestion as
+        | { status: string }
+        | undefined
+    )?.status,
+    "answered",
+  );
+  await controller.dispose();
+});

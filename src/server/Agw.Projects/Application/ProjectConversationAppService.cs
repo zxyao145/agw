@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Agw.Projects.Application.History;
 using Agw.Projects.Application.Persistence;
+using Agw.Projects.Contracts.History;
 using Agw.Projects.Domain.Behaviors;
 using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Contracts.Pagination;
@@ -225,8 +226,23 @@ public class ProjectConversationAppService
             records.Reverse();
         }
 
-        var messages = records.SelectMany(TaskExecutionMapper.ToAiMessages).ToList();
-        var turns = await GetMessageTurnPresentationsAsync(conversation.Id, records, cancellationToken);
+        var turnIds = records.Select(record => record.TurnId).OfType<Guid>().Distinct().ToArray();
+        var turns = await _dbContext
+            .ProjectConversationTurns.AsNoTracking()
+            .Where(turn => turn.ProjectConversationId == conversation.Id && turnIds.Contains(turn.Id))
+            .ToDictionaryAsync(turn => turn.Id, cancellationToken);
+        var cards = AsyncQuestionMessageHydrator.ForTurns(turns.Values);
+        var messages = records
+            .SelectMany(TaskExecutionMapper.ToAiMessages)
+            .Select(message => AsyncQuestionMessageHydrator.Hydrate(message, cards))
+            .ToList();
+        var turnPresentations = await GetMessageTurnPresentationsAsync(
+            conversation.Id,
+            records,
+            turns,
+            cards,
+            cancellationToken
+        );
         var cursorSequence =
             records.Count == 0 ? null
             : query.Direction == ProjectConversationMessageDirection.Newer ? records[^1].ConversationSequence
@@ -236,13 +252,15 @@ public class ProjectConversationAppService
             messages,
             hasMore && cursorSequence.HasValue ? EncodeCursor(cursorSequence.Value) : null,
             hasMore,
-            turns
+            turnPresentations
         );
     }
 
     private async Task<IReadOnlyList<ProjectConversationMessageTurnResponse>> GetMessageTurnPresentationsAsync(
         Guid conversationId,
         IReadOnlyList<ProjectConversationChatHistory> pageRecords,
+        IReadOnlyDictionary<Guid, ProjectConversationTurn> turns,
+        IReadOnlyDictionary<(Guid TurnId, string CardId), AsyncQuestionCard> cards,
         CancellationToken cancellationToken
     )
     {
@@ -250,10 +268,6 @@ public class ProjectConversationAppService
         if (turnIds.Length == 0)
             return [];
 
-        var turns = await _dbContext
-            .ProjectConversationTurns.AsNoTracking()
-            .Where(turn => turn.ProjectConversationId == conversationId && turnIds.Contains(turn.Id))
-            .ToDictionaryAsync(turn => turn.Id, cancellationToken);
         var inputIds = turns.Values.Select(turn => turn.InputMessageId).ToArray();
         var (anchors, resultsWithProcess) = await GetMessageTurnAnchorsAsync(
             conversationId,
@@ -263,7 +277,11 @@ public class ProjectConversationAppService
         );
         var inputs = anchors.Where(record => inputIds.Contains(record.Id)).ToDictionary(record => record.Id);
         var results = anchors
-            .Where(record => record.TurnId.HasValue && record.Purpose == ConversationMessagePurpose.Result)
+            .Where(record =>
+                record.TurnId.HasValue
+                && record.Purpose == ConversationMessagePurpose.Result
+                && !ConversationInputCopyFilter.IsAsyncQuestionAnswer(record)
+            )
             .GroupBy(record => record.TurnId!.Value)
             .ToDictionary(
                 group => group.Key,
@@ -283,6 +301,7 @@ public class ProjectConversationAppService
                                         },
                                     }
                                 )
+                                .Select(message => AsyncQuestionMessageHydrator.Hydrate(message, cards))
                         )
                         .ToList()
             );
@@ -297,9 +316,14 @@ public class ProjectConversationAppService
                 {
                     TurnId = turnId,
                     Status = turn.Status.ToString().ToLowerInvariant(),
-                    Input = inputs.TryGetValue(turn.InputMessageId, out var input)
-                        ? TaskExecutionMapper.ToAiMessages(input).FirstOrDefault()
-                        : null,
+                    Input =
+                        inputs.TryGetValue(turn.InputMessageId, out var input)
+                        && !ConversationInputCopyFilter.IsAsyncQuestionAnswer(input)
+                            ? TaskExecutionMapper
+                                .ToAiMessages(input)
+                                .Select(message => AsyncQuestionMessageHydrator.Hydrate(message, cards))
+                                .FirstOrDefault()
+                            : null,
                     Results = results.GetValueOrDefault(turnId) ?? [],
                     HasProcessMessages = hasProcess.Contains(turnId),
                 };

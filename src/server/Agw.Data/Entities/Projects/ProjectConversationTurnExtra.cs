@@ -8,7 +8,23 @@ public sealed record ProjectConversationTurnExtra
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ProjectConversationTurnAgentflowDependency>? AgentflowDependencies { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ProjectConversationTurnAsyncQuestionCard>? AsyncQuestions { get; init; }
 }
+
+public sealed record ProjectConversationTurnAsyncQuestionCard(
+    string CardId,
+    Guid SourceTurnId,
+    IReadOnlyList<ProjectConversationTurnAsyncQuestion> Questions,
+    string Status = "pending",
+    IReadOnlyList<string>? Answers = null,
+    Guid? RequestId = null,
+    Guid? NextTurnId = null,
+    Guid? DeliveryId = null
+);
+
+public sealed record ProjectConversationTurnAsyncQuestion(string Title, IReadOnlyList<string>? Options);
 
 public sealed record ProjectConversationTurnAgentflowDependency
 {

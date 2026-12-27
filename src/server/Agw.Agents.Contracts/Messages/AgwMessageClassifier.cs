@@ -21,6 +21,8 @@ public static class AgwMessageClassifier
     public const string StreamingScopeIdKey = "streamingScopeId";
     public const string AgentflowRevisionKey = "agentflowRevision";
     public const string InteractionIdKey = "interactionId";
+    public const string AsyncQuestionKey = "asyncQuestion";
+    public const string AsyncQuestionIdKey = "asyncQuestionId";
     public const string HumanAuthorName = "human";
     public const string NodeIdKey = "nodeId";
     public const string NodePathKey = "nodePath";
@@ -57,6 +59,8 @@ public static class AgwMessageClassifier
                 or AgwMessageTypes.StepDiscarded
                 or AgwMessageTypes.InteractionRequest
                 or AgwMessageTypes.InteractionResolved
+                or AgwMessageTypes.AsyncQuestion
+                or AgwMessageTypes.AsyncQuestionUpdate
                 or AgwMessageTypes.SteerDelivered
                 or AgwMessageTypes.SteerReturned
                 or AgwMessageTypes.AgentExecutionStatus

@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Agw.Agents.Execution.Agents.ExternalAgents.ClaudeCode;
+using Agw.Agents.Execution.Context;
+using Agw.Projects.Contracts.History;
 using ClaudeCodeSdk.Types;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -229,7 +231,7 @@ internal sealed class A2AMessageAdapter : ModelMessageAdapter
 /// </summary>
 internal sealed class CodexMessageAdapter : ModelMessageAdapter
 {
-    private readonly HashSet<ItemIdentity> _completedFinalAnswers = [];
+    private readonly HashSet<ItemIdentity> _completedReplies = [];
 
     protected override bool IsExternalEngine => true;
 
@@ -238,26 +240,25 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
         if (update.AdditionalProperties?.GetValueOrDefault("type")?.ToString() is "turn.started" or "turn.completed")
             return null;
 
-        foreach (var (notification, item) in GetFinalAnswers(update.RawRepresentation))
+        foreach (
+            var (identity, text, card) in GetCompletedReplies(update.RawRepresentation, update.AdditionalProperties)
+        )
         {
-            if (string.IsNullOrWhiteSpace(item.Text))
-                continue;
-
-            var identity = new ItemIdentity(
-                notification.ThreadId ?? GetPropertyString(update.AdditionalProperties, "threadId"),
-                notification.TurnId ?? GetPropertyString(update.AdditionalProperties, "turnId"),
-                item.Id
-            );
-            if (!_completedFinalAnswers.Add(identity))
+            if (!_completedReplies.Add(identity))
                 return null;
             var messageProperties = CopyProperties(update.AdditionalProperties);
             SetIdentityProperties(messageProperties, identity);
-            messageProperties[AgwMessageClassifier.TypeKey] = AgwMessageClassifier.ResultType;
-            messageProperties[AgwMessageClassifier.ResultSourceMessageIdKey] = FormatSourceId(identity);
+            if (card != null)
+                SetQuestion(messageProperties, card);
+            else
+            {
+                messageProperties[AgwMessageClassifier.TypeKey] = AgwMessageClassifier.ResultType;
+                messageProperties[AgwMessageClassifier.ResultSourceMessageIdKey] = FormatSourceId(identity);
+            }
             return base.Map(
                 new AgentResponseUpdate(
                     ChatRole.Assistant,
-                    [new TextContent(item.Text) { AdditionalProperties = CreateContentProperties(identity, 0) }]
+                    [new TextContent(text) { AdditionalProperties = CreateContentProperties(identity, 0) }]
                 )
                 {
                     MessageId = update.MessageId,
@@ -277,6 +278,7 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
     public override IReadOnlyList<ChatMessage> MapComplete(IEnumerable<ChatMessage> messages)
     {
         List<ChatMessage> completeMessages = [];
+        HashSet<ItemIdentity> completeAsyncQuestions = [];
         foreach (var source in messages)
         {
             Dictionary<ItemIdentity, ChatMessage> groupsByKey = [];
@@ -309,18 +311,12 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
 
             HashSet<ItemIdentity> completedItems = [];
             Dictionary<ItemIdentity, ChatMessage> resultsByGroupKey = [];
-            foreach (var (notification, item) in GetFinalAnswers(source.RawRepresentation))
+            foreach (
+                var (identity, text, card) in GetCompletedReplies(source.RawRepresentation, source.AdditionalProperties)
+            )
             {
-                if (string.IsNullOrWhiteSpace(item.Text))
-                    continue;
-
-                var identity = new ItemIdentity(
-                    notification.ThreadId ?? GetPropertyString(source.AdditionalProperties, "threadId"),
-                    notification.TurnId ?? GetPropertyString(source.AdditionalProperties, "turnId"),
-                    item.Id
-                );
                 var key = GetGroupKey(identity);
-                if (!completedItems.Add(key))
+                if (!completedItems.Add(key) || (card != null && !completeAsyncQuestions.Add(key)))
                     continue;
                 if (!groupsByKey.TryGetValue(key, out var group))
                 {
@@ -331,8 +327,11 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
 
                 group.AdditionalProperties ??= [];
                 SetIdentityProperties(group.AdditionalProperties, identity);
-                ReplaceFinalText(group, item.Text, identity);
-                resultsByGroupKey[key] = CreateResult(group, item.Text, identity);
+                ReplaceFinalText(group, text, identity);
+                if (card != null)
+                    SetQuestion(group.AdditionalProperties, card);
+                else
+                    resultsByGroupKey[key] = CreateResult(group, text, identity);
             }
 
             foreach (var group in groups)
@@ -354,6 +353,16 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
         );
         var identity = GetIdentity(message, content);
         return identity.ItemId is { Length: > 0 } ? FormatSourceId(identity) : base.GetSourceId(message);
+    }
+
+    private static bool CanCreateAsyncQuestionCard() =>
+        ExecutionScope.Current is not { } scope
+        || scope.Steers != null && !scope.ResultOnly && scope.Context.Node == null;
+
+    private static void SetQuestion(AdditionalPropertiesDictionary properties, AsyncQuestionCard card)
+    {
+        properties[AgwMessageClassifier.TypeKey] = AgwMessageTypes.AsyncQuestion;
+        properties[AgwMessageClassifier.AsyncQuestionKey] = card;
     }
 
     protected override string GetBlockId(
@@ -549,19 +558,47 @@ internal sealed class CodexMessageAdapter : ModelMessageAdapter
         && !string.IsNullOrWhiteSpace(identity.TurnId)
         && !string.IsNullOrWhiteSpace(identity.ItemId);
 
-    private static IEnumerable<(AppServerNotification Notification, AgentMessageThreadItem Item)> GetFinalAnswers(
-        object? rawRepresentation
+    private static IEnumerable<(ItemIdentity Identity, string Text, AsyncQuestionCard? Card)> GetCompletedReplies(
+        object? rawRepresentation,
+        AdditionalPropertiesDictionary? properties
     )
     {
         foreach (var notification in GetNotifications(rawRepresentation))
         {
             if (
-                notification.Method == "item/completed"
-                && notification.Parameters is ItemCompletedNotification { Item: AgentMessageThreadItem item }
+                notification.Method != "item/completed"
+                || notification.Parameters is not ItemCompletedNotification { Item: AgentMessageThreadItem item }
+            )
+                continue;
+            var identity = new ItemIdentity(
+                notification.ThreadId ?? GetPropertyString(properties, "threadId"),
+                notification.TurnId ?? GetPropertyString(properties, "turnId"),
+                item.Id
+            );
+            // 异步提问也可能标记为 final_answer。An asynchronous question can also carry the final_answer phase.
+            if (
+                item.Id.Length > 0
+                && item.Delivery.GetValueOrDefault() is AgentMessageDelivery.Async
+                && item.Questions.GetValueOrDefault() is { Count: > 0 } questions
+                && CanCreateAsyncQuestionCard()
+            )
+            {
+                var card = new AsyncQuestionCard(
+                    item.Id,
+                    Guid.Empty,
+                    questions.Select(q => new AsyncQuestion(q.Title, q.Options.GetValueOrDefault())).ToArray()
+                );
+                var text = string.IsNullOrWhiteSpace(item.Text)
+                    ? string.Join(Environment.NewLine, questions.Select(q => q.Title))
+                    : item.Text;
+                yield return (identity, text, card);
+            }
+            else if (
+                !string.IsNullOrWhiteSpace(item.Text)
                 && item.Phase.GetValueOrDefault()
                     is StringMessagePhase083A0BEF { Value: StringMessagePhaseValue083A0BEF.FinalAnswer }
             )
-                yield return (notification, item);
+                yield return (identity, item.Text, null);
         }
     }
 

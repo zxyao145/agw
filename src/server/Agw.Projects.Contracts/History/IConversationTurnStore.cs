@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Agw.Shared.Diagnostics;
 
 namespace Agw.Projects.Contracts.History;
@@ -77,7 +78,11 @@ public sealed record ConversationTurnSnapshot(
     string? ErrorCode,
     int AgentflowRevision,
     IReadOnlyList<AgentflowDependencyRevisionDto>? AgentflowDependencies
-);
+)
+{
+    [JsonIgnore]
+    public IReadOnlyList<AsyncQuestionCard>? AsyncQuestions { get; init; }
+}
 
 /// <summary>
 /// 对话 Turn 发现的起始位置。The starting position for discovering conversation turns.
@@ -112,6 +117,11 @@ public interface IConversationTurnStore
     );
 
     Task<ConversationTurnSnapshot?> GetAsync(Guid turnId, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<AsyncQuestionCard>> ListAsyncQuestionsAsync(
+        Guid conversationId,
+        CancellationToken cancellationToken
+    );
 
     /// <summary>
     /// 返回 first_sequence 最大的全部 Turn。Returns all turns with the greatest first_sequence.
