@@ -82,6 +82,8 @@ public sealed record BackgroundExecutionRequest
 
     public BackgroundToolPolicy ToolPolicy { get; init; }
 
+    public bool AllowHumanInteraction { get; init; }
+
     public string CorrelationKey { get; init; }
 
     public Guid? ParentEventId { get; init; }

@@ -1,10 +1,35 @@
 using Agw.Agents.Execution.Agents.Middleware.ModelInput;
+using Agw.Agents.Execution.HumanInteraction.Application;
+using Agw.Tools.Impl.Tools.Basic;
 using Microsoft.Extensions.AI;
 
 namespace Agw.Agents.Tests;
 
 public sealed class ToolOrderingChatClientTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetResponseAsync_Unattended_HidesQuestionToolOnlyForThisRequest(bool streaming)
+    {
+        var model = new RecordingModelClient();
+        using var client = new ToolOrderingChatClient(model);
+        var options = new ChatOptions { Tools = [new AskUserQuestionTool().ToAITool()] };
+        ChatMessage[] messages = [new(ChatRole.User, "run")];
+
+        using (ExecutionTestScopes.PushInteractions(null, handler: new UnattendedInteractionHandler()))
+        {
+            await SendAsync(client, messages, options, streaming);
+            options.Tools.Add(Function("lookup"));
+            await SendAsync(client, messages, options, streaming);
+        }
+        await SendAsync(client, messages, options, streaming);
+
+        Assert.Empty(model.Requests[0].ToolNames);
+        Assert.Equal(["lookup"], model.Requests[1].ToolNames);
+        Assert.Equal(["ask_user_question", "lookup"], model.Requests[2].ToolNames);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

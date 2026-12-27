@@ -164,7 +164,7 @@ public sealed partial class EventStagingTests
             CreateBy = "owner",
             Name = "timer.test",
             Kind = EventSourceKind.Timer,
-            CeSource = "/agw/sources/timer-test",
+            CeSource = "agw/sources/timer-test",
             ConfigJson = "{}",
             Enabled = true,
         };

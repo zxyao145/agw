@@ -91,6 +91,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using OpenTelemetry.Trace;
 using Xunit;
 
 namespace Agw.Extensions.Runtime.Tests;
@@ -578,7 +579,7 @@ public sealed class ExtensionRuntimeTests
             Name = "agw.timer.allowed",
             Kind = EventSourceKind.Timer,
             ManagedBy = EventManagedBy.Job,
-            CeSource = "/agw/timer/allowed",
+            CeSource = "agw/timer/allowed",
             ConfigJson = "{}",
         };
         var webhook = new EventSource
@@ -587,7 +588,7 @@ public sealed class ExtensionRuntimeTests
             CreateBy = "source-user",
             Name = "webhook.allowed",
             Kind = EventSourceKind.Webhook,
-            CeSource = "/agw/webhook/allowed",
+            CeSource = "agw/webhook/allowed",
             ConfigJson = "{}",
         };
         db.EventSources.AddRange(timer, webhook);
@@ -632,7 +633,7 @@ public sealed class ExtensionRuntimeTests
     }
 
     [Fact]
-    public async Task UpsertManagedAsync_ForeignExtensionPublisher_ThrowsInvalidParam()
+    public async Task UpsertManagedAsync_AnotherUsersExtensionPublisher_ThrowsEventSourceNotFound()
     {
         await using var host = await ExtensionRuntimeTestHost.CreateAsync();
         await LoadAndActivateAsync(host);
@@ -646,11 +647,12 @@ public sealed class ExtensionRuntimeTests
             Name = "ext.foreign",
             Kind = EventSourceKind.Publisher,
             ManagedBy = EventManagedBy.ForExtension(Guid.CreateVersion7()),
-            CeSource = "/agw/extensions/foreign",
+            CeSource = "agw/extensions/foreign",
             ConfigJson = "{}",
         };
         db.EventSources.Add(source);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        using var subscriber = UserInfoUtil.Push(CreatePrincipal("subscriber-user"));
         await using var lease = await host.Runtime.AcquireCurrentAsync(
             ExtensionId,
             TestContext.Current.CancellationToken
@@ -668,7 +670,7 @@ public sealed class ExtensionRuntimeTests
             InvokeEndpointAsync(host.Runtime, lease, "manage-subscription", request)
         );
 
-        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
+        Assert.Equal(ErrorCodes.EventSourceNotFound.Code, error.Code);
         Assert.Empty(await db.EventSubscriptions.ToArrayAsync(TestContext.Current.CancellationToken));
     }
 
@@ -683,7 +685,7 @@ public sealed class ExtensionRuntimeTests
             Kind = EventSourceKind.Provider,
             ProviderExtensionId = ExtensionId,
             ProviderId = "source",
-            CeSource = $"/agw/sources/{id:N}",
+            CeSource = EventSourceNames.CeSource(id),
             ConfigJson = configJson,
             Enabled = true,
             NextRunAt = TimeProvider.System.GetUtcNow(),
@@ -1527,6 +1529,32 @@ public sealed class ExtensionRuntimeTests
         Assert.True(await runtime.DrainAsync(generation.GenerationId, TimeSpan.FromSeconds(1), CancellationToken.None));
         await runtime.UnloadAsync(generation.GenerationId, TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.Empty(runtime.GetSnapshots());
+    }
+
+    [Fact]
+    public async Task StopAsync_WithEfCoreTracingEnabled_TracesCommandsAndUnloadsDatabaseExtension()
+    {
+        await using var host = await ExtensionRuntimeTestHost.CreateAsync(
+            entryType: "Agw.Extensions.Runtime.Tests.Fixture.DatabaseTestExtension",
+            unloadTimeout: TimeSpan.FromSeconds(5)
+        );
+        int tracedCommands = 0;
+        using var tracing = OpenTelemetry
+            .Sdk.CreateTracerProviderBuilder()
+            .AddEntityFrameworkCoreInstrumentation(options =>
+            {
+                options.EnrichWithIDbCommand = (_, command) =>
+                {
+                    if (command.CommandText.Contains($"zext_{ExtensionId:N}_", StringComparison.Ordinal))
+                        Interlocked.Increment(ref tracedCommands);
+                };
+            })
+            .Build();
+
+        await LoadAndActivateAsync(host);
+        Assert.True(Volatile.Read(ref tracedCommands) > 0);
+        await host.Runtime.StopAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(host.Runtime.GetSnapshots());
     }
 
     [Fact]

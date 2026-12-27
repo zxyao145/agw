@@ -44,7 +44,7 @@ public sealed class CloudEventEnvelopeSerializerTests
         var envelope = new CloudEventEnvelope
         {
             Id = "event-1",
-            Source = "/agw/sources/1",
+            Source = "agw/sources/1",
             Type = "com.example.updated",
             Time = new DateTimeOffset(2026, 11, 8, 9, 31, 0, TimeSpan.Zero),
             Subject = "item-42",
@@ -237,7 +237,7 @@ public sealed class CloudEventEnvelopeSerializerTests
     public void Deserialize_SpecVersion03_ThrowsInvalidParam()
     {
         var bytes = Encoding.UTF8.GetBytes(
-            """{"specversion":"0.3","id":"event-1","source":"/agw/sources/1","type":"com.example.updated"}"""
+            """{"specversion":"0.3","id":"event-1","source":"agw/sources/1","type":"com.example.updated"}"""
         );
 
         var exception = Assert.Throws<AgwException>(() => new CloudEventEnvelopeSerializer().Deserialize(bytes));
@@ -277,7 +277,7 @@ public sealed class CloudEventEnvelopeSerializerTests
     public void Deserialize_InvalidTagsExtension_ThrowsInvalidParam()
     {
         var bytes = Encoding.UTF8.GetBytes(
-            """{"specversion":"1.0","id":"event-1","source":"/agw/sources/1","type":"com.example.updated","tags":"state:open,,owner:agw"}"""
+            """{"specversion":"1.0","id":"event-1","source":"agw/sources/1","type":"com.example.updated","tags":"state:open,,owner:agw"}"""
         );
 
         var exception = Assert.Throws<AgwException>(() => new CloudEventEnvelopeSerializer().Deserialize(bytes));
@@ -374,7 +374,7 @@ public sealed class CloudEventEnvelopeSerializerTests
         new()
         {
             Id = "event-1",
-            Source = "/agw/sources/1",
+            Source = "agw/sources/1",
             Type = "com.example.updated",
             DataContentType = dataContentType,
             Data = data,

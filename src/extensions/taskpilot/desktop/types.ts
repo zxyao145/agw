@@ -8,14 +8,17 @@ export type JsonValue =
 
 export type TaskPilotDataScope = {
   eventPaths: Record<string, string[]>;
-  maximumBytes: number;
 };
 
 export type TaskPilotRetryPolicy = {
   delayMinutes: number[];
-  maximumDelayMinutes: number;
   notificationThreshold: number;
   stopThreshold: number;
+};
+
+export type TaskPilotRuleOptions = {
+  eventSources: Record<string, string>;
+  gitHubConnections: Record<string, string>;
 };
 
 export type TaskPilotRuleSummary = {
@@ -41,14 +44,12 @@ export type TaskPilotRuleDetails = {
   targetId: string | null;
   projectId: string;
   instructions: string;
-  skill: string | null;
   dataScope: TaskPilotDataScope;
   permissionMode: number;
-  askFirst: string[];
+  unattended: boolean;
   groupKey: string;
   maxConcurrency: number;
   sessionPolicy: number;
-  channels: string[];
   notifyPolicy: number;
   emitTypes: string[];
   retry: TaskPilotRetryPolicy;

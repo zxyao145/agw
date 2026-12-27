@@ -108,6 +108,13 @@ internal sealed record TaskPilotEndpoint
         },
         new()
         {
+            Id = "rules-options",
+            Method = "GET",
+            Path = "rules/options",
+            Summary = "List event sources and GitHub connections for rules",
+        },
+        new()
+        {
             Id = "rules-get",
             Method = "GET",
             Path = "rules/get",
@@ -136,6 +143,13 @@ internal sealed record TaskPilotEndpoint
         },
         new()
         {
+            Id = "rules-purge",
+            Method = "POST",
+            Path = "rules/purge",
+            Summary = "Permanently delete a deleted rule, its matters and their history",
+        },
+        new()
+        {
             Id = "rules-pause",
             Method = "POST",
             Path = "rules/pause",
@@ -161,6 +175,13 @@ internal sealed record TaskPilotEndpoint
             Method = "GET",
             Path = "matters/get",
             Summary = "Get a matter",
+        },
+        new()
+        {
+            Id = "matters-delete",
+            Method = "POST",
+            Path = "matters/delete",
+            Summary = "Delete a matter and its history",
         },
         new()
         {

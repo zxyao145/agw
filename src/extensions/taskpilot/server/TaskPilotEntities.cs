@@ -15,6 +15,7 @@ public enum TaskPilotMatterState
     WaitingHuman,
     Paused,
     Stopped,
+    Deleting,
 }
 
 public enum TaskPilotRoundState
@@ -163,21 +164,15 @@ public sealed class TaskPilotRule : TaskPilotOwnedEntity
 
     public string Instructions { get; set; } = string.Empty;
 
-    public string? Skill { get; set; }
-
     public string DataScopeJson { get; set; } = "{}";
 
     public AgentExecutionPermissionMode PermissionMode { get; set; }
-
-    public string AskFirstJson { get; set; } = "[]";
 
     public string GroupKey { get; set; } = string.Empty;
 
     public int MaxConcurrency { get; set; }
 
     public TaskPilotSessionPolicy SessionPolicy { get; set; }
-
-    public string ChannelsJson { get; set; } = "[]";
 
     public TaskPilotNotifyPolicy NotifyPolicy { get; set; }
 

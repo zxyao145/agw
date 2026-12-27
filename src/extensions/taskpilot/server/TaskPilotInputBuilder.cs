@@ -16,6 +16,8 @@ internal sealed record TaskPilotInputBuildResult
 
 internal static class TaskPilotInputBuilder
 {
+    private const int MaximumFactsBytes = 16_000;
+
     public static TaskPilotInputBuildResult Build(
         TaskPilotRuleDetails rule,
         TaskPilotMatter matter,
@@ -84,12 +86,12 @@ internal static class TaskPilotInputBuilder
             ),
         };
         string factsJson = facts.ToJsonString();
-        if (Encoding.UTF8.GetByteCount(factsJson) > rule.DataScope.MaximumBytes)
+        if (Encoding.UTF8.GetByteCount(factsJson) > MaximumFactsBytes)
         {
             return new TaskPilotInputBuildResult
             {
                 Input = null,
-                Error = $"TaskPilot input exceeds the configured {rule.DataScope.MaximumBytes} byte data limit.",
+                Error = $"TaskPilot input exceeds the {MaximumFactsBytes} byte data limit.",
             };
         }
 
@@ -213,15 +215,21 @@ internal static class TaskPilotInputBuilder
 
     private static string BuildPrompt(TaskPilotRuleDetails rule, string factsJson)
     {
-        string askFirst = string.Join("\n", rule.AskFirst);
         string allowedEvents = string.Join("\n", rule.EmitTypes);
+        string interaction = rule.Unattended
+            ? """
+                This run is unattended. Do not call ask_user_question.
+                If a decision is needed, stop before taking action. Put the question in the final taskpilot block using this format.
+                ```taskpilot
+                {"ask":[{"key":"<stable key>","title":"<short title>","text":"<question>"}]}
+                ```
+                """
+            : "You may ask questions in the project conversation. Do not repeat answered questions in the final receipt.";
         return $$"""
             {{rule.Instructions}}
 
-            {{(string.IsNullOrWhiteSpace(rule.Skill) ? string.Empty : $"Skill:\n{rule.Skill}")}}
-
-            Decisions that require asking first:
-            {{askFirst}}
+            Start the final reply with a one-line conclusion.
+            {{interaction}}
 
             Event types allowed for this rule:
             {{allowedEvents}}

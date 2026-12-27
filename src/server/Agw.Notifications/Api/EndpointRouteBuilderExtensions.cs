@@ -10,6 +10,7 @@ using Bens.Results;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Hosting;
 using HttpResult = Microsoft.AspNetCore.Http.IResult;
 
 namespace Agw.Notifications.Api;
@@ -54,31 +55,41 @@ public static class EndpointRouteBuilderExtensions
     private static async Task StreamAsync(
         HttpContext context,
         NotificationStreamHub streamHub,
-        TimeProvider timeProvider
+        TimeProvider timeProvider,
+        IHostApplicationLifetime lifetime
     )
     {
+        // Host 关闭时会等待请求结束，此时 RequestAborted 可能尚未取消。
+        // The host waits for requests to finish before it cancels RequestAborted.
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted,
+            lifetime.ApplicationStopping
+        );
+        var token = cancellation.Token;
         var userId = UserInfoUtil.RequiredUserId;
         var lastEventId = context.Request.Headers["Last-Event-ID"].ToString();
         var connectedAt = timeProvider.GetUtcNow();
         await using var subscription = streamHub.Subscribe(userId, lastEventId, connectedAt);
         context.Response.ContentType = "text/event-stream";
         context.Response.Headers.CacheControl = "no-cache";
-        await context.Response.StartAsync(context.RequestAborted).ConfigureAwait(false);
-        var ready = JsonSerializer.Serialize(new { connectedAt }, JsonOptions);
-        await context
-            .Response.WriteAsync($"event: ready\ndata: {ready}\n\n", context.RequestAborted)
-            .ConfigureAwait(false);
-        await context.Response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
-        await foreach (var delivery in subscription.Reader.ReadAllAsync(context.RequestAborted).ConfigureAwait(false))
+        try
         {
-            var json = JsonSerializer.Serialize(delivery.Notification, JsonOptions);
-            await context
-                .Response.WriteAsync(
-                    $"id: {delivery.EventId}\nevent: notification\ndata: {json}\n\n",
-                    context.RequestAborted
-                )
-                .ConfigureAwait(false);
-            await context.Response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
+            await context.Response.StartAsync(token).ConfigureAwait(false);
+            var ready = JsonSerializer.Serialize(new { connectedAt }, JsonOptions);
+            await context.Response.WriteAsync($"event: ready\ndata: {ready}\n\n", token).ConfigureAwait(false);
+            await context.Response.Body.FlushAsync(token).ConfigureAwait(false);
+            await foreach (var delivery in subscription.Reader.ReadAllAsync(token).ConfigureAwait(false))
+            {
+                var json = JsonSerializer.Serialize(delivery.Notification, JsonOptions);
+                await context
+                    .Response.WriteAsync($"id: {delivery.EventId}\nevent: notification\ndata: {json}\n\n", token)
+                    .ConfigureAwait(false);
+                await context.Response.Body.FlushAsync(token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.ApplicationStopping.IsCancellationRequested)
+        {
+            return;
         }
     }
 

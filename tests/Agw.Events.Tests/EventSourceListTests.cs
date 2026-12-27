@@ -335,7 +335,7 @@ public sealed class EventSourceListTests
             Id = id,
             Name = name,
             Kind = EventSourceKind.Timer,
-            CeSource = $"/agw/sources/{id:N}",
+            CeSource = EventSourceNames.CeSource(id),
             ConfigJson = TimerConfig().GetRawText(),
             DeletedAt = deletedAt,
         };

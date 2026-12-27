@@ -69,9 +69,9 @@ export const SESSION_POLICY_OPTIONS = [
   { value: 0, label: "Continue one conversation per matter" },
   { value: 1, label: "Start a new conversation each round" },
 ] as const;
-export const NOTIFY_POLICY_OPTIONS = [
-  { value: 0, label: "Never" },
-  { value: 1, label: "Only when something needs you" },
+export const ROUND_SUMMARY_OPTIONS = [
+  { value: 0, label: "No summaries" },
+  { value: 1, label: "Only for rounds with new questions or notices" },
   { value: 2, label: "After every round" },
 ] as const;
 

@@ -70,6 +70,11 @@ internal sealed partial class TaskPilotDeliveryCoordinator
                 row => row.RootId == rule.Id && row.MatterKey == key,
                 ct
             );
+            if (matter?.State == TaskPilotMatterState.Deleting)
+                return ExtensionEventHandlerResult.Retry(
+                    TimeSpan.FromSeconds(1),
+                    "The previous matter is being deleted."
+                );
             if (matter is null)
             {
                 matter = new TaskPilotMatter
@@ -128,6 +133,8 @@ internal sealed partial class TaskPilotDeliveryCoordinator
         )
             return ExtensionEventHandlerResult.Succeeded;
         var matter = await db.Matters.SingleAsync(row => row.Id == delivery.RootId, ct);
+        if (matter.State == TaskPilotMatterState.Deleting)
+            return ExtensionEventHandlerResult.Succeeded;
         var rule = await db.Rules.SingleAsync(row => row.Id == matter.RootId, ct);
         if (rule.DeletedAt is not null || !rule.Enabled)
             return ExtensionEventHandlerResult.Succeeded;
@@ -164,17 +171,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
                 var config = await ReadProjectConfigAsync(delivery, pull, ct);
                 progress = await AdvanceReviewAsync(db, context, rule, matter, delivery, input, pull, config, ct);
                 if (progress == AdvanceProgress.Continue)
-                    progress = await AdvanceMergeAsync(
-                        db,
-                        context,
-                        rule,
-                        matter,
-                        delivery,
-                        parentEventId,
-                        pull,
-                        config,
-                        ct
-                    );
+                    progress = await AdvanceMergeAsync(db, context, matter, delivery, parentEventId, pull, config, ct);
                 if (progress == AdvanceProgress.Continue)
                     progress = await AdvanceShipAsync(db, delivery, pull, config, ct);
             }
@@ -276,7 +273,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
         }
         if (merged)
         {
-            delivery.MergeSha = pull.Payload.GetProperty("merge_commit_sha").GetString();
+            delivery.MergeSha ??= await _github.GetMergeCommitShaAsync(pull.Payload, pull.Authorization, ct);
             if (
                 delivery.Stage
                 is not (
@@ -444,7 +441,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
     private async Task<AdvanceProgress> AdvanceMergeAsync(
         TaskPilotDbContext db,
         IExtensionContext context,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotDelivery delivery,
         Guid parentEventId,
@@ -464,7 +460,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
             AdvanceProgress verifyProgress = await AdvancePreMergeVerificationAsync(
                 db,
                 context,
-                rule,
                 matter,
                 delivery,
                 parentEventId,
@@ -528,7 +523,6 @@ internal sealed partial class TaskPilotDeliveryCoordinator
     private async Task<AdvanceProgress> AdvancePreMergeVerificationAsync(
         TaskPilotDbContext db,
         IExtensionContext context,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotDelivery delivery,
         Guid parentEventId,
@@ -551,7 +545,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
         }
         if (pull.Labels.Contains("deliver-attended") && !await IsAttendedApprovedAsync(db, delivery, ct))
         {
-            await AskAttendedAsync(db, context, rule, matter, delivery, parentEventId, ct);
+            await AskAttendedAsync(db, context, matter, delivery, parentEventId, ct);
             return AdvanceProgress.Wait;
         }
 
@@ -612,15 +606,7 @@ internal sealed partial class TaskPilotDeliveryCoordinator
             Transition(db, delivery, DeliveryStage.Preflight, "HeadChanged");
             return AdvanceProgress.Wait;
         }
-        var merged = await _github.GetPullAsync(
-            delivery.Repository,
-            delivery.PullRequestNumber,
-            pull.Authorization,
-            ct
-        );
-        if (!merged.GetProperty("merged").GetBoolean())
-            throw new AgwException(ErrorCodes.InvalidParam, "GitHub did not confirm the merge.");
-        delivery.MergeSha = merged.GetProperty("merge_commit_sha").GetString();
+        delivery.MergeSha = await _github.GetMergeCommitShaAsync(pull.Payload, pull.Authorization, ct);
         Transition(db, delivery, DeliveryStage.ShipWait, "Merged");
         return AdvanceProgress.Continue;
     }

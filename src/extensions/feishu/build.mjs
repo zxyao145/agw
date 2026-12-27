@@ -49,7 +49,7 @@ const manifest = {
     permissions: { events: { publish: [], publishRoot: false } },
   },
   desktop: {
-    apiVersion: 1,
+    apiVersion: 2,
     contributes: {
       mainViews: [
         { id: "settings", title: "Feishu", icon: "MessageSquare", entry: "desktop/index.html" },

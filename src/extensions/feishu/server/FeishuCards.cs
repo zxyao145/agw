@@ -59,18 +59,32 @@ public static class FeishuCards
         {
             for (int index = 0; index < message.Options.Count; index++)
             {
-                NotificationOption option = message.Options[index];
+                elements.Add(AnswerButton(message, message.Options[index].Label, index));
+            }
+            if (message.AllowText)
+            {
+                var submit = AnswerButton(message, "Submit", null);
+                submit["name"] = "submit";
+                submit["form_action_type"] = "submit";
                 elements.Add(
                     new JsonObject
                     {
-                        ["tag"] = "button",
-                        ["text"] = new JsonObject { ["tag"] = "plain_text", ["content"] = option.Label },
-                        ["type"] = message.Recommend == index ? "primary" : "default",
-                        ["value"] = new JsonObject
+                        ["tag"] = "form",
+                        ["name"] = "answer",
+                        ["elements"] = new JsonArray
                         {
-                            ["notificationId"] = message.NotificationId.ToString("D"),
-                            ["dispatchKey"] = message.DispatchKey,
-                            ["option"] = index,
+                            new JsonObject
+                            {
+                                ["tag"] = "input",
+                                ["name"] = "text",
+                                ["required"] = true,
+                                ["placeholder"] = new JsonObject
+                                {
+                                    ["tag"] = "plain_text",
+                                    ["content"] = "Your answer",
+                                },
+                            },
+                            submit,
                         },
                     }
                 );
@@ -103,6 +117,24 @@ public static class FeishuCards
                 ["body"] = new JsonObject { ["direction"] = "vertical", ["elements"] = elements },
             }
         );
+    }
+
+    private static JsonObject AnswerButton(NotificationMessage message, string label, int? option)
+    {
+        var value = new JsonObject
+        {
+            ["notificationId"] = message.NotificationId.ToString("D"),
+            ["dispatchKey"] = message.DispatchKey,
+        };
+        if (option.HasValue)
+            value["option"] = option.Value;
+        return new JsonObject
+        {
+            ["tag"] = "button",
+            ["text"] = new JsonObject { ["tag"] = "plain_text", ["content"] = label },
+            ["type"] = message.Recommend == option ? "primary" : "default",
+            ["behaviors"] = new JsonArray(new JsonObject { ["type"] = "callback", ["value"] = value }),
+        };
     }
 
     public static JsonElement CallbackCard(string title, string message) =>

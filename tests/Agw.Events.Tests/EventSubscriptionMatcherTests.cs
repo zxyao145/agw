@@ -124,21 +124,29 @@ public sealed class EventSubscriptionMatcherTests
     }
 
     [Fact]
-    public void Match_ExtensionSubscriptionWithOtherExtensionSource_DoesNotMatch()
+    public void Match_ExtensionSubscription_MatchesCurrentUsersPublishersAndWebhook()
     {
         var ownExtensionId = Guid.CreateVersion7();
         var subscription = CreateSubscription(
             eventTypes: "[\"com.example.updated\"]",
             managedBy: EventManagedBy.ForExtension(ownExtensionId)
         );
-        var foreignSource = new EventSource
+        var userSource = new EventSource
+        {
+            Id = Guid.CreateVersion7(),
+            CreateBy = "owner",
+            Name = EventUserSources.Custom,
+            Kind = EventSourceKind.Publisher,
+            ManagedBy = EventManagedBy.User,
+        };
+        var otherExtensionSource = new EventSource
         {
             Id = Guid.CreateVersion7(),
             CreateBy = "owner",
             Kind = EventSourceKind.Publisher,
             ManagedBy = EventManagedBy.ForExtension(Guid.CreateVersion7()),
         };
-        var trustedSource = new EventSource
+        var ownSource = new EventSource
         {
             Id = Guid.CreateVersion7(),
             CreateBy = "owner",
@@ -152,25 +160,41 @@ public sealed class EventSubscriptionMatcherTests
             Kind = EventSourceKind.Webhook,
         };
 
-        var foreignMatches = EventSubscriptionMatcher.Match(
-            CreateEvent(foreignSource, "com.example.updated"),
-            foreignSource,
-            [subscription]
-        );
-        var trustedMatches = EventSubscriptionMatcher.Match(
-            CreateEvent(trustedSource, "com.example.updated"),
-            trustedSource,
-            [subscription]
-        );
-        var webhookMatches = EventSubscriptionMatcher.Match(
-            CreateEvent(webhookSource, "com.example.updated"),
-            webhookSource,
-            [subscription]
+        foreach (var source in new[] { userSource, otherExtensionSource, ownSource, webhookSource })
+        {
+            var matches = EventSubscriptionMatcher.Match(
+                CreateEvent(source, "com.example.updated"),
+                source,
+                [subscription]
+            );
+            Assert.Same(subscription, Assert.Single(matches));
+        }
+    }
+
+    [Theory]
+    [InlineData("owner", "other")]
+    [InlineData("other", "owner")]
+    [InlineData("other", "other")]
+    public void Match_ExtensionSubscription_RejectsAnotherUsersSourceOrEvent(string sourceOwner, string eventOwner)
+    {
+        var source = new EventSource
+        {
+            Id = Guid.CreateVersion7(),
+            CreateBy = sourceOwner,
+            Kind = EventSourceKind.Publisher,
+            ManagedBy = EventManagedBy.ForExtension(Guid.CreateVersion7()),
+        };
+        var record = CreateEvent(source, "com.example.updated");
+        record.CreateBy = eventOwner;
+        var managedBy = EventManagedBy.ForExtension(Guid.CreateVersion7());
+        var allSources = CreateSubscription("[\"com.example.updated\"]", managedBy: managedBy);
+        var explicitSource = CreateSubscription(
+            "[\"com.example.updated\"]",
+            sourceIds: [source.Id],
+            managedBy: managedBy
         );
 
-        Assert.Empty(foreignMatches);
-        Assert.Equal(new[] { subscription.Id }, trustedMatches.Select(matched => matched.Id));
-        Assert.Equal(new[] { subscription.Id }, webhookMatches.Select(matched => matched.Id));
+        Assert.Empty(EventSubscriptionMatcher.Match(record, source, [allSources, explicitSource]));
     }
 
     [Theory]
@@ -240,7 +264,7 @@ public sealed class EventSubscriptionMatcherTests
             Id = Guid.CreateVersion7(),
             CreateBy = "owner",
             SourceId = source.Id,
-            CeSource = "/agw/events",
+            CeSource = "agw/events",
             CeId = Guid.CreateVersion7().ToString(),
             Type = type,
         };

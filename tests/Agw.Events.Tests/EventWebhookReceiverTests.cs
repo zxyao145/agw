@@ -130,6 +130,26 @@ public sealed partial class EventStagingTests
     }
 
     [Fact]
+    public async Task ReceiveAsync_SourceContainsOnlySlashes_RejectsEmptySource()
+    {
+        await using var host = await StagingHost.CreateAsync(true);
+        var id = await AddWebhookAsync(host, "cloudevents");
+        await using var scope = host.Services.CreateAsyncScope();
+        var context = Webhook(
+            """{"specversion":"1.0","id":"id","source":"/","type":"example.updated"}""",
+            "application/cloudevents+json"
+        );
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            scope
+                .ServiceProvider.GetRequiredService<IEventWebhookReceiver>()
+                .ReceiveAsync(id, context, TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
+    }
+
+    [Fact]
     public async Task ReceiveAsync_FixedType_ReplacesType()
     {
         await using var host = await StagingHost.CreateAsync(true);
@@ -149,7 +169,7 @@ public sealed partial class EventStagingTests
             .Events.SingleAsync(TestContext.Current.CancellationToken);
         Assert.Equal("demo.ticket.created", record.Type);
         Assert.Equal("external-1", record.CeId);
-        Assert.Equal("/external", record.CeSource);
+        Assert.Equal("external", record.CeSource);
         Assert.Equal("{\"value\":7}", record.CeData);
     }
 
@@ -281,7 +301,7 @@ public sealed partial class EventStagingTests
                 Name = "Webhook",
                 Kind = EventSourceKind.Webhook,
                 Enabled = true,
-                CeSource = $"/agw/sources/{id}",
+                CeSource = EventSourceNames.CeSource(id),
                 SecretJson = JsonSerializer.Serialize("webhook-secret"),
                 ConfigJson = JsonSerializer.Serialize(
                     new

@@ -13,17 +13,19 @@ internal static class FeishuCallbackRules
         Guid notificationId,
         string dispatchKey,
         FeishuMessage? message,
-        FeishuTarget? target
+        FeishuTarget? target,
+        FeishuIdentityBinding? binding = null
     ) =>
         string.Equals(app.AppId, appOpenId, StringComparison.Ordinal)
         && message is not null
-        && target is not null
         && message.RootId == app.Id
         && message.MessageId == messageId
         && message.NotificationId == notificationId
         && string.Equals(message.DispatchKey, dispatchKey, StringComparison.Ordinal)
-        && target.RootId == app.Id
-        && target.Id == message.TargetId;
+        && (
+            target is not null && target.RootId == app.Id && target.Id == message.TargetId
+            || binding is not null && binding.RootId == app.Id && binding.Id == message.TargetId
+        );
 
     public static bool MatchesIdentity(FeishuApp app, string openId, FeishuIdentityBinding? binding) =>
         binding is not null

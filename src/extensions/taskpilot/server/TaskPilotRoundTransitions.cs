@@ -39,8 +39,7 @@ internal static class TaskPilotRoundTransitions
         matter.ConsecutiveFailures++;
         matter.RetryRequestSeq++;
         matter.Version++;
-        TaskPilotRetryPolicy retry =
-            JsonSerializer.Deserialize<TaskPilotRetryPolicy>(rule.RetryJson, jsonOptions) ?? new();
+        TaskPilotRetryPolicy retry = TaskPilotRuleMapping.ReadRetry(rule.RetryJson, jsonOptions);
         matter.State =
             matter.ConsecutiveFailures >= retry.StopThreshold ? TaskPilotMatterState.Stopped
             : matter.State == TaskPilotMatterState.Paused ? TaskPilotMatterState.Paused
@@ -49,13 +48,12 @@ internal static class TaskPilotRoundTransitions
         if (matter.State != TaskPilotMatterState.Stopped)
         {
             int index = Math.Min(matter.ConsecutiveFailures - 1, retry.DelayMinutes.Count - 1);
-            int delayMinutes = Math.Min(retry.DelayMinutes[index], retry.MaximumDelayMinutes);
-            StageRetry(dbContext, jsonOptions, matter, round, now, delayMinutes);
+            StageRetry(dbContext, jsonOptions, matter, round, now, retry.DelayMinutes[index]);
         }
 
         if (matter.ConsecutiveFailures >= retry.NotificationThreshold)
         {
-            await StageFailureNoticeAsync(dbContext, jsonOptions, rule, matter, round, cancellationToken);
+            await StageFailureNoticeAsync(dbContext, jsonOptions, matter, round, cancellationToken);
         }
 
         await ReleaseOccupancyAsync(dbContext, round.Id, cancellationToken);
@@ -186,7 +184,7 @@ internal static class TaskPilotRoundTransitions
         {
             Id = $"{round.Id:D}:retry:{matter.RetryRequestSeq}",
             Type = "taskpilot.round.retry",
-            Source = $"/agw/extensions/{TaskPilotExtension.ExtensionId:D}/rounds/{round.Id:D}",
+            Source = $"{EventSourceNames.ExtensionCeSource(TaskPilotExtension.ExtensionId)}/rounds/{round.Id:D}",
             Time = now,
             Subject = matter.Id.ToString("D"),
             DataContentType = "application/json",
@@ -237,7 +235,7 @@ internal static class TaskPilotRoundTransitions
         {
             Id = $"{round.Id:D}:wake:{matter.Version}",
             Type = "taskpilot.round.retry",
-            Source = $"/agw/extensions/{TaskPilotExtension.ExtensionId:D}/rounds/{round.Id:D}",
+            Source = $"{EventSourceNames.ExtensionCeSource(TaskPilotExtension.ExtensionId)}/rounds/{round.Id:D}",
             Time = now,
             Subject = matter.Id.ToString("D"),
             DataContentType = "application/json",
@@ -271,7 +269,6 @@ internal static class TaskPilotRoundTransitions
     private static async Task StageFailureNoticeAsync(
         TaskPilotDbContext dbContext,
         JsonSerializerOptions jsonOptions,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotRound round,
         CancellationToken cancellationToken
@@ -312,7 +309,6 @@ internal static class TaskPilotRoundTransitions
             [],
             null,
             allowText: false,
-            JsonSerializer.Deserialize<string[]>(rule.ChannelsJson, jsonOptions) ?? [],
             $"card:{card.Id:D}",
             round.HeadEventId
         );

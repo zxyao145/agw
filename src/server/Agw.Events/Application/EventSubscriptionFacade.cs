@@ -47,14 +47,11 @@ public sealed class EventSubscriptionFacade : IEventSubscriptionFacade
         if (request.EventTypes.Count == 0 || request.EventTypes.Any(type => !EventTypePatterns.IsValidPattern(type)))
             throw new AgwException(ErrorCodes.InvalidParam);
         var sourceIds = request.SourceIds.Distinct().ToArray();
-        var sources = await _db
-            .EventSources.Where(source => sourceIds.Contains(source.Id))
-            .ToArrayAsync(cancellationToken);
-        if (sources.Length != sourceIds.Length)
+        if (
+            await _db.EventSources.CountAsync(source => sourceIds.Contains(source.Id), cancellationToken)
+            != sourceIds.Length
+        )
             throw new AgwException(ErrorCodes.EventSourceNotFound);
-        var managedBy = EventManagedBy.ForExtension(extensionId);
-        if (sources.Any(source => !EventSubscriptionMatcher.IsTrustedPublisher(source, managedBy)))
-            throw new AgwException(ErrorCodes.InvalidParam, "Source is outside the extension subscription scope.");
         record ??= Create(extensionId, request.ManagedKey);
         var accepted = new EventSubscriptionBehavior(record).UpsertManaged(
             request.ManagedVersion,

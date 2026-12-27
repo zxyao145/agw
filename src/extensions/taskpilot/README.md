@@ -14,7 +14,7 @@ The build creates `dist/manifest.json`, the Server assembly, and the bundled Des
 
 ## Desktop
 
-Open the TaskPilot main view from the Desktop Extensions panel. The view uses `context.project` and `context.agent` to load project and target selectors. Event source IDs are entered explicitly.
+Open TaskPilot from the Desktop Extensions panel. In Rules, select event sources by name or leave the selection empty to accept all matching sources. Choose an Agent or Agentflow in the same search menu. For PR delivery, select a ready GitHub connection from Integrations.
 
 ## Server API
 

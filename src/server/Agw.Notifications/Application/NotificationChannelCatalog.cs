@@ -8,11 +8,36 @@ public sealed class NotificationChannelCatalog
 {
     private readonly IExtensionGenerationCatalog _generations;
     private readonly IExtensionInvoker _invoker;
+    private readonly IQuestionChannelFacade _questionChannels;
 
-    public NotificationChannelCatalog(IExtensionGenerationCatalog generations, IExtensionInvoker invoker)
+    public NotificationChannelCatalog(
+        IExtensionGenerationCatalog generations,
+        IExtensionInvoker invoker,
+        IQuestionChannelFacade questionChannels
+    )
     {
         _generations = generations;
         _invoker = invoker;
+        _questionChannels = questionChannels;
+    }
+
+    public async Task<IReadOnlyList<string>> GetApprovalChannelKeysAsync(CancellationToken cancellationToken)
+    {
+        var settings = await _questionChannels.GetAsync(cancellationToken);
+        var keys = new List<string> { "desktop" };
+        var active = _generations.GetSnapshots().Where(snapshot => snapshot.State == ExtensionGenerationState.Active);
+        foreach (var channel in settings.Channels.Where(channel => channel.Enabled && channel.Available))
+        {
+            var address = channel.Address;
+            if (
+                active.Any(snapshot =>
+                    snapshot.GenerationId.ExtensionId == address.ExtensionId
+                    && snapshot.NotificationChannels.Any(descriptor => descriptor.Id == address.ChannelId)
+                )
+            )
+                keys.Add($"ext:{address.ExtensionId:D}:{address.ChannelId}:{address.TargetId}");
+        }
+        return keys;
     }
 
     public async Task<IReadOnlyList<NotificationChannelResponse>> ListAsync(

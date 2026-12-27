@@ -6,6 +6,7 @@ using Agw.Events.Contracts;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.Sdk;
 using Agw.Extensions.Sdk.EntityFrameworkCore;
+using Agw.Integrations.Contracts;
 using Agw.Shared.Exceptions;
 using Json.Logic;
 using Json.Path;
@@ -18,6 +19,14 @@ internal sealed class TaskPilotEndpointService
     private readonly TaskPilotDbContext _dbContext;
     private readonly TaskPilotExecutionCoordinator _execution;
     private readonly TimeProvider _timeProvider;
+
+    private IQueryable<TaskPilotMatter> VisibleMatters =>
+        _dbContext.Matters.Where(matter => matter.State != TaskPilotMatterState.Deleting);
+
+    private IQueryable<TaskPilotRound> VisibleRounds =>
+        from round in _dbContext.Rounds
+        join matter in VisibleMatters on round.RootId equals matter.Id
+        select round;
 
     public TaskPilotEndpointService(
         TaskPilotDbContext dbContext,
@@ -71,6 +80,9 @@ internal sealed class TaskPilotEndpointService
         CancellationToken cancellationToken
     )
     {
+        Guid matterId = endpointId is "rounds-list" or "reviews-list" or "deliveries-get"
+            ? RequiredQueryGuid(request, "matterId")
+            : Guid.Empty;
         return endpointId switch
         {
             "rules-list" => JsonResponse(
@@ -79,13 +91,22 @@ internal sealed class TaskPilotEndpointService
                     .ToArray(),
                 context.JsonOptions
             ),
+            "rules-options" => JsonResponse(
+                new TaskPilotRuleOptions(
+                    await context.HostCapabilities.GetRequired<IEventSourceFacade>().ListNamesAsync(cancellationToken),
+                    await context
+                        .HostCapabilities.GetRequired<IConnectionAuthorizationFacade>()
+                        .ListGitHubConnectionsAsync(cancellationToken)
+                ),
+                context.JsonOptions
+            ),
             "rules-get" => await GetRuleAsync(context, request, cancellationToken),
             "matters-list" => await ListMattersAsync(context, request, cancellationToken),
             "matters-get" => await GetMatterAsync(context, request, cancellationToken),
             "rounds-list" => JsonResponse(
                 (
-                    await _dbContext
-                        .Rounds.Where(round => round.RootId == RequiredQueryGuid(request, "matterId"))
+                    await VisibleRounds
+                        .Where(round => round.RootId == matterId)
                         .OrderByDescending(round => round.CreateTime)
                         .ToArrayAsync(cancellationToken)
                 )
@@ -97,7 +118,7 @@ internal sealed class TaskPilotEndpointService
             "reviews-list" => JsonResponse(
                 (
                     await _dbContext
-                        .Reviews.Where(review => review.RootId == RequiredQueryGuid(request, "matterId"))
+                        .Reviews.Where(review => review.RootId == matterId)
                         .OrderBy(review => review.DueAt)
                         .ToArrayAsync(cancellationToken)
                 )
@@ -107,10 +128,13 @@ internal sealed class TaskPilotEndpointService
             ),
             "deliveries-get" => JsonResponse(
                 (
-                    await _dbContext
-                        .Deliveries.Where(delivery => delivery.RootId == RequiredQueryGuid(request, "matterId"))
-                        .OrderByDescending(delivery => delivery.CreateTime)
-                        .ToArrayAsync(cancellationToken)
+                    await (
+                        from delivery in _dbContext.Deliveries
+                        join matter in VisibleMatters on delivery.RootId equals matter.Id
+                        where delivery.RootId == matterId
+                        orderby delivery.CreateTime descending
+                        select delivery
+                    ).ToArrayAsync(cancellationToken)
                 )
                     .Select(ToDeliverySummary)
                     .ToArray(),
@@ -145,6 +169,11 @@ internal sealed class TaskPilotEndpointService
                 ReadBody<TaskPilotVersionRequest>(request, context),
                 cancellationToken
             ),
+            "rules-purge" => await PurgeRuleAsync(
+                context,
+                ReadBody<TaskPilotVersionRequest>(request, context),
+                cancellationToken
+            ),
             "rules-pause" => await SetRulePausedAsync(
                 context,
                 ReadBody<TaskPilotVersionRequest>(request, context),
@@ -155,6 +184,11 @@ internal sealed class TaskPilotEndpointService
                 context,
                 ReadBody<TaskPilotVersionRequest>(request, context),
                 paused: false,
+                cancellationToken
+            ),
+            "matters-delete" => await DeleteMatterAsync(
+                context,
+                ReadBody<TaskPilotVersionRequest>(request, context),
                 cancellationToken
             ),
             "matters-pause" => await SetMatterStateAsync(
@@ -198,7 +232,31 @@ internal sealed class TaskPilotEndpointService
         TaskPilotRule rule =
             await _dbContext.Rules.SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
-        return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+        return await RuleResponseAsync(rule, context, cancellationToken);
+    }
+
+    private async Task<ExtensionEndpointResponse> RuleResponseAsync(
+        TaskPilotRule rule,
+        IExtensionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        // 执行方式随规则版本保存。旧版本默认无人值守。
+        // The rule revision holds the execution mode. Older rules default to unattended runs.
+        var snapshot = await _dbContext
+            .RuleRevisions.Where(row => row.RootId == rule.Id && row.Version <= rule.Version)
+            .OrderByDescending(row => row.Version)
+            .Select(row => row.SnapshotJson)
+            .FirstOrDefaultAsync(cancellationToken);
+        var details = TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions);
+        if (snapshot != null)
+        {
+            var revision =
+                JsonSerializer.Deserialize(snapshot, TaskPilotJsonContext.Default.TaskPilotRuleDetails)
+                ?? throw new AgwException(ErrorCodes.ExtensionPackageInvalid);
+            details = details with { Unattended = revision.Unattended };
+        }
+        return JsonResponse(details, context.JsonOptions);
     }
 
     private async Task<ExtensionEndpointResponse> ListMattersAsync(
@@ -208,7 +266,7 @@ internal sealed class TaskPilotEndpointService
     )
     {
         Guid? ruleId = OptionalQueryGuid(request, "ruleId");
-        IQueryable<TaskPilotMatter> query = _dbContext.Matters;
+        IQueryable<TaskPilotMatter> query = VisibleMatters;
         if (ruleId is { } id)
         {
             query = query.Where(matter => matter.RootId == id);
@@ -235,7 +293,7 @@ internal sealed class TaskPilotEndpointService
     {
         Guid id = RequiredQueryGuid(request, "id");
         TaskPilotMatter matter =
-            await _dbContext.Matters.SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
+            await VisibleMatters.SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
         TaskPilotCard[] cards = await _dbContext
             .Cards.Where(card => card.RootId == id)
@@ -257,7 +315,7 @@ internal sealed class TaskPilotEndpointService
     {
         Guid id = RequiredQueryGuid(request, "id");
         TaskPilotRound round =
-            await _dbContext.Rounds.SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
+            await VisibleRounds.SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
         TaskPilotRoundInput[] inputs = await _dbContext
             .RoundInputs.Where(input => input.RootId == round.Id)
@@ -322,14 +380,11 @@ internal sealed class TaskPilotEndpointService
         rule.TargetId = request.TargetId;
         rule.ProjectId = request.ProjectId;
         rule.Instructions = request.Instructions;
-        rule.Skill = request.Skill;
         rule.DataScopeJson = JsonSerializer.Serialize(request.DataScope, context.JsonOptions);
         rule.PermissionMode = request.PermissionMode;
-        rule.AskFirstJson = JsonSerializer.Serialize(request.AskFirst, context.JsonOptions);
         rule.GroupKey = groupKey;
         rule.MaxConcurrency = request.MaxConcurrency;
         rule.SessionPolicy = request.SessionPolicy;
-        rule.ChannelsJson = JsonSerializer.Serialize(request.Channels, context.JsonOptions);
         rule.NotifyPolicy = request.NotifyPolicy;
         rule.EmitTypesJson = JsonSerializer.Serialize(request.EmitTypes, context.JsonOptions);
         rule.RetryJson = JsonSerializer.Serialize(request.Retry, context.JsonOptions);
@@ -341,7 +396,10 @@ internal sealed class TaskPilotEndpointService
             _dbContext.Rules.Add(rule);
         }
 
-        TaskPilotRuleDetails details = TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions);
+        TaskPilotRuleDetails details = TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions) with
+        {
+            Unattended = rule.Kind == TaskPilotRuleKind.Delivery || request.Unattended,
+        };
         _dbContext.RuleRevisions.Add(
             new TaskPilotRuleRevision
             {
@@ -364,7 +422,7 @@ internal sealed class TaskPilotEndpointService
             context.JsonOptions
         );
         rule.SubscriptionError = null;
-        return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+        return JsonResponse(details with { Rule = TaskPilotRuleMapping.ToSummary(rule) }, context.JsonOptions);
     }
 
     private async Task<ExtensionEndpointResponse> UpdateRuleAsync(
@@ -402,7 +460,7 @@ internal sealed class TaskPilotEndpointService
         EnsureVersion(rule.Version, request.Version);
         if (rule.DeletedAt is not null)
         {
-            return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+            return await RuleResponseAsync(rule, context, cancellationToken);
         }
 
         rule.DeletedAt = _timeProvider.GetUtcNow();
@@ -419,7 +477,48 @@ internal sealed class TaskPilotEndpointService
             context.JsonOptions
         );
         await _execution.CancelRuleRoundsAsync(_dbContext, context, rule, cancellationToken);
-        return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+        return await RuleResponseAsync(rule, context, cancellationToken);
+    }
+
+    private async Task<ExtensionEndpointResponse> PurgeRuleAsync(
+        IExtensionContext context,
+        TaskPilotVersionRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        TaskPilotRule rule =
+            await _dbContext.Rules.SingleOrDefaultAsync(row => row.Id == request.Id, cancellationToken)
+            ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+        EnsureVersion(rule.Version, request.Version);
+        if (rule.DeletedAt is null)
+        {
+            throw new AgwException(
+                ErrorCodes.ExtensionOperationConflict,
+                "Delete the rule before removing it permanently."
+            );
+        }
+
+        var matters = await _dbContext.Matters.Where(row => row.RootId == rule.Id).ToArrayAsync(cancellationToken);
+        foreach (var matter in matters)
+        {
+            // 后台回调仍需访问规则，全部事项清理完成后才能一起提交。
+            // Pending callbacks need the rule. Commit only when every matter can be removed.
+            if (
+                matter.State == TaskPilotMatterState.Deleting
+                || !await _execution.DeleteMatterAsync(_dbContext, context, matter, cancellationToken)
+            )
+            {
+                throw new AgwException(
+                    ErrorCodes.ExtensionOperationConflict,
+                    "A round is still being cancelled or a notification is pending. Try again when it finishes."
+                );
+            }
+        }
+        _dbContext.RuleRevisions.RemoveRange(
+            await _dbContext.RuleRevisions.Where(row => row.RootId == rule.Id).ToArrayAsync(cancellationToken)
+        );
+        _dbContext.Rules.Remove(rule);
+        return JsonResponse(rule.Id, context.JsonOptions);
     }
 
     private async Task<ExtensionEndpointResponse> SetRulePausedAsync(
@@ -448,7 +547,27 @@ internal sealed class TaskPilotEndpointService
             await _execution.StartRunnableAsync(_dbContext, context, cancellationToken);
         }
 
-        return JsonResponse(TaskPilotRuleMapping.ToDetails(rule, context.JsonOptions), context.JsonOptions);
+        return await RuleResponseAsync(rule, context, cancellationToken);
+    }
+
+    private async Task<TaskPilotMatter> RequireMatterAsync(Guid id, long version, CancellationToken cancellationToken)
+    {
+        TaskPilotMatter matter =
+            await VisibleMatters.SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
+            ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+        EnsureVersion(matter.Version, version);
+        return matter;
+    }
+
+    private async Task<ExtensionEndpointResponse> DeleteMatterAsync(
+        IExtensionContext context,
+        TaskPilotVersionRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        TaskPilotMatter matter = await RequireMatterAsync(request.Id, request.Version, cancellationToken);
+        await _execution.DeleteMatterAsync(_dbContext, context, matter, cancellationToken);
+        return JsonResponse(matter.Id, context.JsonOptions);
     }
 
     private async Task<ExtensionEndpointResponse> SetMatterStateAsync(
@@ -458,10 +577,7 @@ internal sealed class TaskPilotEndpointService
         CancellationToken cancellationToken
     )
     {
-        TaskPilotMatter matter =
-            await _dbContext.Matters.SingleOrDefaultAsync(row => row.Id == request.Id, cancellationToken)
-            ?? throw new AgwException(ErrorCodes.ResourceNotFound);
-        EnsureVersion(matter.Version, request.Version);
+        TaskPilotMatter matter = await RequireMatterAsync(request.Id, request.Version, cancellationToken);
         matter.State = state;
         if (state == TaskPilotMatterState.Active)
         {
@@ -479,10 +595,7 @@ internal sealed class TaskPilotEndpointService
         CancellationToken cancellationToken
     )
     {
-        TaskPilotMatter matter =
-            await _dbContext.Matters.SingleOrDefaultAsync(row => row.Id == request.Id, cancellationToken)
-            ?? throw new AgwException(ErrorCodes.ResourceNotFound);
-        EnsureVersion(matter.Version, request.Version);
+        TaskPilotMatter matter = await RequireMatterAsync(request.Id, request.Version, cancellationToken);
         if (matter.State is TaskPilotMatterState.Paused or TaskPilotMatterState.Stopped)
         {
             throw new AgwException(ErrorCodes.InvalidParam);
@@ -543,10 +656,7 @@ internal sealed class TaskPilotEndpointService
         CancellationToken cancellationToken
     )
     {
-        TaskPilotMatter matter =
-            await _dbContext.Matters.SingleOrDefaultAsync(row => row.Id == request.Id, cancellationToken)
-            ?? throw new AgwException(ErrorCodes.ResourceNotFound);
-        EnsureVersion(matter.Version, request.Version);
+        TaskPilotMatter matter = await RequireMatterAsync(request.Id, request.Version, cancellationToken);
         TaskPilotRound? round = request.RoundId is { } roundId
             ? await _dbContext.Rounds.SingleOrDefaultAsync(
                 row => row.Id == roundId && row.RootId == matter.Id,
@@ -792,7 +902,6 @@ internal sealed class TaskPilotEndpointService
             || request.ProjectId == Guid.Empty
             || request.EventTypes.Count == 0 && request.Kind == TaskPilotRuleKind.Agent
             || request.MaxConcurrency is < 1 or > 64
-            || request.DataScope.MaximumBytes is < 1 or > 1_000_000
             || request.EventTypes.Any(string.IsNullOrWhiteSpace)
             || request.EmitTypes.Any(eventType =>
                 string.IsNullOrWhiteSpace(eventType)
@@ -802,8 +911,7 @@ internal sealed class TaskPilotEndpointService
                 || TaskPilotSystemSubscription.SystemTypes.Contains(eventType, StringComparer.Ordinal)
             )
             || request.Retry.DelayMinutes.Count == 0
-            || request.Retry.DelayMinutes.Any(delay => delay <= 0)
-            || request.Retry.MaximumDelayMinutes is < 1 or > 60
+            || request.Retry.DelayMinutes.Any(delay => delay is < 1 or > 60)
             || request.Retry.NotificationThreshold < 1
             || request.Retry.StopThreshold < request.Retry.NotificationThreshold
         )

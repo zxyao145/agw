@@ -5,6 +5,26 @@
 .agw-desktop-toaster [data-sonner-toast][data-styled="true"] {
   padding-block: 5px;
   padding-inline: 10px 30px;
+  /* 在原生视图上方保留 3px 间距。Leave 3px between the toast and a native view. */
+  translate: 0 min(0px, calc(var(--agw-toast-space) - var(--offset-top) - 100% - 3px));
+  max-height: calc(var(--agw-toast-space) - 6px);
+}
+
+.agw-desktop-toaster [data-sonner-toast] [data-content] {
+  /* 扣除两侧间距、边框和内边距。Subtract both margins, borders and padding. */
+  max-height: calc(var(--agw-toast-space) - 18px);
+  overflow: auto;
+  container-type: scroll-state;
+}
+
+@container scroll-state(scrollable: block) {
+  .agw-desktop-toaster
+    [data-sonner-toast][data-visible="true"][data-removed="false"]
+    [data-content]
+    > * {
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+  }
 }
 
 @media (width > 600px) {

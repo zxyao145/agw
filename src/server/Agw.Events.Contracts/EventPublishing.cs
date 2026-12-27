@@ -47,6 +47,8 @@ public sealed record OutboxMessage
 
 public interface IEventSourceFacade
 {
+    Task<IReadOnlyDictionary<Guid, string>> ListNamesAsync(CancellationToken cancellationToken);
+
     Task<EventSourceIdentity?> GetAsync(Guid sourceId, CancellationToken cancellationToken);
 
     Task<Guid> GetBuiltInSourceIdAsync(string name, CancellationToken cancellationToken);

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agw.Agents;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Contracts.Execution;
+using Agw.Agents.Contracts.Messages;
 using Agw.Agents.Execution;
 using Agw.Auth.Contracts;
 using Agw.Auth.Extensions;
@@ -28,6 +29,7 @@ using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Abstractions;
 using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Data.Entities.Events;
+using Agw.Shared.Data.Entities.Integrations;
 using Agw.Shared.Data.Entities.Projects;
 using Agw.Shared.Exceptions;
 using Agw.Skills;
@@ -87,7 +89,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             Assert.Equal(EventSourceKind.Publisher, source.Kind);
             Assert.Equal(EventManagedBy.ForExtension(ExtensionId), source.ManagedBy);
             Assert.Equal("publisher", source.ManagedKey);
-            Assert.Equal($"/agw/extensions/{ExtensionId:D}", source.CeSource);
+            Assert.Equal($"agw/extensions/{ExtensionId:D}", source.CeSource);
             Assert.Equal(source.Id, (await db.Events.SingleAsync(TestContext.Current.CancellationToken)).SourceId);
             Assert.False(staged.Duplicate);
         }
@@ -126,7 +128,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             var source = await db.EventSources.SingleAsync(TestContext.Current.CancellationToken);
             var record = await db.Events.SingleAsync(TestContext.Current.CancellationToken);
             Assert.Equal(source.Id, record.SourceId);
-            Assert.Equal($"/agw/extensions/{ExtensionId:D}", record.CeSource);
+            Assert.Equal($"agw/extensions/{ExtensionId:D}", record.CeSource);
             Assert.Equal(EventManagedBy.ForExtension(ExtensionId), source.ManagedBy);
         }
     }
@@ -150,7 +152,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                     CreateBy = UserId,
                     Name = "ext.taskpilot",
                     Kind = EventSourceKind.Provider,
-                    CeSource = "/agw/sources/provider",
+                    CeSource = "agw/sources/provider",
                     ConfigJson = "{}",
                     Enabled = true,
                 }
@@ -218,21 +220,29 @@ public sealed class TaskPilotRuntimeBehaviorTests
     }
 
     [Fact]
-    public async Task RuleEndpoints_SourceIsOtherExtensionPublisher_RecordsSubscriptionError()
+    public async Task RuleEndpoints_UserCustomAndOtherExtensionPublishers_CreateActiveSubscription()
     {
-        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        var (host, _) = await CreateHostAsync();
         await using (host)
         {
             using var user = PushUser(UserId);
+            var customId = Guid.CreateVersion7();
             var foreignId = Guid.CreateVersion7();
             await using (var scope = host.Services.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
-                db.EventSources.Add(
+                db.EventSources.AddRange(
+                    PublisherSource(
+                        customId,
+                        EventUserSources.Custom,
+                        EventSourceNames.CeSource(customId),
+                        EventManagedBy.User,
+                        EventUserSources.CustomManagedKey
+                    ),
                     PublisherSource(
                         foreignId,
                         "ext.foreign",
-                        "/agw/extensions/foreign",
+                        "agw/extensions/foreign",
                         EventManagedBy.ForExtension(Guid.CreateVersion7()),
                         "publisher"
                     )
@@ -241,10 +251,10 @@ public sealed class TaskPilotRuntimeBehaviorTests
             }
             var request = new TaskPilotRuleWriteRequest
             {
-                Name = "Foreign source rule",
+                Name = "Publisher source rule",
                 Kind = TaskPilotRuleKind.Agent,
-                SourceIds = [foreignId],
-                EventTypes = ["taskpilot.input"],
+                SourceIds = [customId, foreignId],
+                EventTypes = ["github/issue/newly-discovered"],
                 TargetKind = AgentTargetKind.Agent,
                 TargetId = AgentId,
                 ProjectId = ProjectId,
@@ -270,23 +280,146 @@ public sealed class TaskPilotRuntimeBehaviorTests
             Assert.Equal(200, created.StatusCode);
             var ruleId = Assert.IsType<JsonElement>(created.JsonBody).GetProperty("rule").GetProperty("id").GetGuid();
 
-            var error = await WaitForManagedSubscriptionErrorAsync(
+            var subscription = await WaitForManagedSubscriptionAsync(
                 host,
-                generation,
-                ruleId,
-                TestContext.Current.CancellationToken
+                $"rule:{ruleId:D}",
+                1,
+                EventSubscriptionManagedState.Active
             );
-            Assert.Contains("outside the extension subscription scope", error);
-            await using var verification = host.Services.CreateAsyncScope();
-            Assert.False(
-                await verification
-                    .ServiceProvider.GetRequiredService<AgwDbContext>()
-                    .EventSubscriptions.AnyAsync(
-                        row => row.ManagedKey == $"rule:{ruleId:D}",
-                        TestContext.Current.CancellationToken
-                    )
-            );
+            Assert.Equal([customId, foreignId], JsonSerializer.Deserialize<Guid[]>(subscription.SourceIdsJson)!);
         }
+    }
+
+    [Fact]
+    public async Task RuleOptions_OnlyListsCurrentUsersSourcesAndReadyGitHubConnections()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (host, _) = await CreateHostAsync();
+        await using var lifetime = host;
+        using var user = PushUser(UserId);
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+        var github = new Connection
+        {
+            Id = Guid.CreateVersion7(),
+            Alias = "work",
+            DisplayName = "Work GitHub",
+            PluginId = "github",
+            ConnectorId = "github-cloud",
+            AuthSchemeId = "oauth2",
+            Status = ConnectionStatus.Ready,
+        };
+        db.Connections.Add(github);
+        await db.SaveChangesAsync(token);
+
+        async Task<JsonElement> OptionsAsync()
+        {
+            var response = await host.InvokeEndpointAsync(
+                ExtensionId,
+                "rules-options",
+                JsonSerializer.SerializeToElement(
+                    new { method = "GET", query = new Dictionary<string, string[]>() },
+                    JsonOptions
+                ),
+                token
+            );
+            Assert.Equal(200, response.StatusCode);
+            return Assert.IsType<JsonElement>(response.JsonBody);
+        }
+
+        var options = await OptionsAsync();
+        Assert.Equal(
+            "TaskPilot runtime test source",
+            options.GetProperty("eventSources").GetProperty(SourceId.ToString("D")).GetString()
+        );
+        var connection = Assert.Single(options.GetProperty("gitHubConnections").EnumerateObject());
+        Assert.Equal(github.Id.ToString("D"), connection.Name);
+        Assert.Equal(github.DisplayName, connection.Value.GetString());
+        using (PushUser("another-user"))
+        {
+            var other = await OptionsAsync();
+            Assert.False(other.GetProperty("eventSources").TryGetProperty(SourceId.ToString("D"), out _));
+            Assert.Empty(other.GetProperty("gitHubConnections").EnumerateObject());
+        }
+        github.Enabled = false;
+        await db.SaveChangesAsync(token);
+        Assert.Empty((await OptionsAsync()).GetProperty("gitHubConnections").EnumerateObject());
+    }
+
+    [Fact]
+    public async Task GetRule_PreviousLimits_ReturnsEffectiveDelaysAndEventPaths()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (host, generation) = await CreateHostAsync();
+        await using var lifetime = host;
+        using var user = PushUser(UserId);
+        var rule = NewRule();
+        rule.RetryJson =
+            """{"delayMinutes":[2,10,90],"maximumDelayMinutes":10,"notificationThreshold":2,"stopThreshold":4}""";
+        rule.DataScopeJson = """{"eventPaths":{"taskpilot.input":["$.title"]},"maximumBytes":4096}""";
+        await using (var db = CreateDbContext(host, generation))
+        {
+            db.Rules.Add(rule);
+            await db.SaveChangesAsync(token);
+        }
+        var response = await host.InvokeEndpointAsync(
+            ExtensionId,
+            "rules-get",
+            JsonSerializer.SerializeToElement(
+                new { method = "GET", query = new { id = new[] { rule.Id.ToString("D") } } },
+                JsonOptions
+            ),
+            token
+        );
+        var body = Assert.IsType<JsonElement>(response.JsonBody);
+        Assert.True(body.GetProperty("unattended").GetBoolean());
+        var retry = body.GetProperty("retry");
+        Assert.Equal([2, 10, 10], retry.GetProperty("delayMinutes").EnumerateArray().Select(delay => delay.GetInt32()));
+        Assert.Equal(2, retry.GetProperty("notificationThreshold").GetInt32());
+        Assert.Equal(4, retry.GetProperty("stopThreshold").GetInt32());
+        Assert.False(retry.TryGetProperty("maximumDelayMinutes", out _));
+        var dataScope = body.GetProperty("dataScope");
+        Assert.False(dataScope.TryGetProperty("maximumBytes", out _));
+        Assert.Equal("$.title", dataScope.GetProperty("eventPaths").GetProperty("taskpilot.input")[0].GetString());
+    }
+
+    [Fact]
+    public async Task RuleEvent_LegacySnapshotWithHigherLimit_EnforcesSystemInputLimit()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (host, generation) = await CreateHostAsync();
+        await using var lifetime = host;
+        var rule = NewRule();
+        var snapshot = JsonSerializer.SerializeToNode(ToRuleDetails(rule), JsonOptions)!;
+        snapshot["dataScope"] = JsonSerializer.SerializeToNode(
+            new
+            {
+                eventPaths = new Dictionary<string, string[]> { ["taskpilot.input"] = ["$.value"] },
+                maximumBytes = 100_000,
+            }
+        );
+        await using (var db = CreateDbContext(host, generation))
+        {
+            db.Rules.Add(rule);
+            db.RuleRevisions.Add(
+                new TaskPilotRuleRevision
+                {
+                    RootId = rule.Id,
+                    Version = rule.Version,
+                    SnapshotJson = snapshot.ToJsonString(),
+                }
+            );
+            db.UserStates.Add(NewUserState());
+            await db.SaveChangesAsync(token);
+        }
+        var input = NewCloudEvent("taskpilot.input", new { value = new string('a', 16_001) }, "large-event");
+        await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, input), token);
+
+        await using var assertions = CreateDbContext(host, generation);
+        var round = await assertions.Rounds.SingleAsync(token);
+        Assert.Equal(TaskPilotRoundState.Failed, round.State);
+        Assert.Contains("16000", round.Error);
+        Assert.Equal(0, await CountOutboxAsync(host, "SubmitExecution"));
     }
 
     [Fact]
@@ -618,6 +751,24 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 MaxConcurrency = 1,
                 SessionPolicy = TaskPilotSessionPolicy.PerMatter,
             };
+            var invalidDelay = createRequest with { Retry = new TaskPilotRetryPolicy { DelayMinutes = [61] } };
+            var invalid = await Assert.ThrowsAsync<AgwException>(() =>
+                host.InvokeEndpointAsync(
+                    ExtensionId,
+                    "rules-create",
+                    JsonSerializer.SerializeToElement(
+                        new
+                        {
+                            method = "POST",
+                            query = new Dictionary<string, string[]>(),
+                            body = invalidDelay,
+                        },
+                        JsonOptions
+                    ),
+                    TestContext.Current.CancellationToken
+                )
+            );
+            Assert.Equal(ErrorCodes.InvalidParam.Code, invalid.Code);
             ExtensionRuntimeIntegrationResponse created = await host.InvokeEndpointAsync(
                 ExtensionId,
                 "rules-create",
@@ -637,6 +788,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             JsonElement createdBody =
                 created.JsonBody ?? throw new InvalidOperationException("The rule response body is missing.");
             JsonElement createdRule = createdBody.GetProperty("rule");
+            Assert.True(createdBody.GetProperty("unattended").GetBoolean());
             Guid ruleId = Guid.Parse(createdRule.GetProperty("id").GetString()!);
             Assert.Equal(1, createdRule.GetProperty("version").GetInt64());
 
@@ -666,6 +818,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 Id = ruleId,
                 Version = 1,
                 Name = "Updated TaskPilot lifecycle rule",
+                Unattended = false,
                 EventTypes = ["taskpilot.lifecycle.updated"],
             };
             ExtensionRuntimeIntegrationResponse updated = await host.InvokeEndpointAsync(
@@ -684,6 +837,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             );
             Assert.Equal(outerUserId, UserInfoUtil.RequiredUserId);
             Assert.Equal(200, updated.StatusCode);
+            Assert.False(updated.JsonBody!.Value.GetProperty("unattended").GetBoolean());
             JsonElement updatedRule = (
                 updated.JsonBody ?? throw new InvalidOperationException("The rule response body is missing.")
             ).GetProperty("rule");
@@ -728,6 +882,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
             );
             Assert.Equal(outerUserId, UserInfoUtil.RequiredUserId);
             Assert.Equal(200, paused.StatusCode);
+            Assert.False(paused.JsonBody!.Value.GetProperty("unattended").GetBoolean());
             JsonElement pausedRule = (
                 paused.JsonBody ?? throw new InvalidOperationException("The rule response body is missing.")
             ).GetProperty("rule");
@@ -991,6 +1146,405 @@ public sealed class TaskPilotRuntimeBehaviorTests
     }
 
     [Fact]
+    public async Task PurgeRule_DeletedRule_RemovesOnlyItsRevisionsMattersAndHistory()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var rule = NewRule(paused: true);
+            var other = NewRule(paused: true);
+            await using (var db = CreateDbContext(host, generation))
+            {
+                db.UserStates.Add(NewUserState());
+                db.Rules.AddRange(rule, other);
+                foreach (var item in new[] { rule, other })
+                {
+                    db.RuleRevisions.Add(
+                        new TaskPilotRuleRevision
+                        {
+                            RootId = item.Id,
+                            Version = item.Version,
+                            SnapshotJson = JsonSerializer.Serialize(ToRuleDetails(item), JsonOptions),
+                        }
+                    );
+                }
+                await db.SaveChangesAsync(ct);
+            }
+
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, NewRuleEvent("one")), ct);
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, NewRuleEvent("two")), ct);
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(other.Id, NewRuleEvent("one")), ct);
+            var active = await Assert.ThrowsAsync<AgwException>(() => PostRuleAsync(host, "rules-purge", rule.Id, 1));
+            Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, active.Code);
+            await PostRuleAsync(host, "rules-delete", rule.Id, 1);
+            using (PushUser("taskpilot-other-user"))
+            {
+                var foreign = await Assert.ThrowsAsync<AgwException>(() =>
+                    PostRuleAsync(host, "rules-purge", rule.Id, 2)
+                );
+                Assert.Equal(ErrorCodes.ResourceNotFound.Code, foreign.Code);
+            }
+            var stale = await Assert.ThrowsAsync<AgwException>(() => PostRuleAsync(host, "rules-purge", rule.Id, 1));
+            Assert.Equal(ErrorCodes.EventSubscriptionModificationConflict.Code, stale.Code);
+            await using (var db = CreateDbContext(host, generation))
+            {
+                Assert.NotNull((await db.Rules.SingleAsync(row => row.Id == rule.Id, ct)).DeletedAt);
+                Assert.Equal(3, await db.Matters.CountAsync(ct));
+                Assert.Equal(3, await db.RoundInputs.CountAsync(ct));
+            }
+
+            var response = await PostRuleAsync(host, "rules-purge", rule.Id, 2);
+            Assert.Equal(200, response.StatusCode);
+            Assert.Equal(rule.Id, response.JsonBody!.Value.GetGuid());
+            var missing = await Assert.ThrowsAsync<AgwException>(() => PostRuleAsync(host, "rules-purge", rule.Id, 2));
+            Assert.Equal(ErrorCodes.ResourceNotFound.Code, missing.Code);
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, NewRuleEvent("late")), ct);
+            await using var assertions = CreateDbContext(host, generation);
+            Assert.Equal(other.Id, (await assertions.Rules.SingleAsync(ct)).Id);
+            Assert.Equal(other.Id, (await assertions.RuleRevisions.SingleAsync(ct)).RootId);
+            var remaining = await assertions.Matters.SingleAsync(ct);
+            Assert.Equal(other.Id, remaining.RootId);
+            var round = await assertions.Rounds.SingleAsync(ct);
+            Assert.Equal(remaining.Id, round.RootId);
+            Assert.Equal(round.Id, (await assertions.RoundInputs.SingleAsync(ct)).RootId);
+        }
+    }
+
+    [Fact]
+    public async Task PurgeRule_CancellationPending_PreservesHistoryUntilExecutionEnds()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var seeded = await SeedRunningRoundAsync(host, generation);
+            await PostRuleAsync(host, "rules-delete", seeded.RuleId, 1);
+            var busy = await Assert.ThrowsAsync<AgwException>(() =>
+                PostRuleAsync(host, "rules-purge", seeded.RuleId, 2)
+            );
+            Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, busy.Code);
+            await using (var db = CreateDbContext(host, generation))
+            {
+                Assert.Equal(TaskPilotRoundState.Cancelling, (await db.Rounds.SingleAsync(ct)).State);
+                Assert.Equal(seeded.RoundId, (await db.ConcurrencySlots.SingleAsync(ct)).RoundId);
+                Assert.Equal(TaskPilotMatterState.Active, (await db.Matters.SingleAsync(ct)).State);
+            }
+            await host.InvokeEventHandlerAsync(
+                ExtensionId,
+                SystemEventInvocation(UserId, NewExecutionCompletedEvent(seeded, "Finished")),
+                ct
+            );
+            await PostRuleAsync(host, "rules-purge", seeded.RuleId, 2);
+            await using var assertions = CreateDbContext(host, generation);
+            Assert.False(await assertions.Rules.AnyAsync(ct));
+            Assert.False(await assertions.RuleRevisions.AnyAsync(ct));
+            Assert.False(await assertions.Matters.AnyAsync(ct));
+            Assert.False(await assertions.Rounds.AnyAsync(ct));
+            Assert.False(await assertions.RoundAttempts.AnyAsync(ct));
+            Assert.False(await assertions.MatterActivities.AnyAsync(ct));
+            Assert.False(await assertions.ConcurrencySlots.AnyAsync(ct));
+        }
+    }
+
+    private static Task<ExtensionRuntimeIntegrationResponse> PostRuleAsync(
+        ExtensionRuntimeIntegrationHost host,
+        string endpoint,
+        Guid id,
+        long version
+    ) =>
+        host.InvokeEndpointAsync(
+            ExtensionId,
+            endpoint,
+            JsonSerializer.SerializeToElement(
+                new
+                {
+                    method = "POST",
+                    query = new Dictionary<string, string[]>(),
+                    body = new TaskPilotVersionRequest { Id = id, Version = version },
+                },
+                JsonOptions
+            ),
+            TestContext.Current.CancellationToken
+        );
+
+    [Fact]
+    public async Task DeleteMatter_QueuedMatter_RemovesHistoryAndAllowsNewEventsForTheSameKey()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var rule = NewRule(paused: true);
+            await using (var db = CreateDbContext(host, generation))
+            {
+                db.Rules.Add(rule);
+                db.UserStates.Add(NewUserState());
+                await db.SaveChangesAsync(ct);
+            }
+
+            var first = RuleEventInvocation(rule.Id, NewRuleEvent("one"));
+            await host.InvokeEventHandlerAsync(ExtensionId, first, ct);
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, NewRuleEvent("two")), ct);
+            TaskPilotMatter matter;
+            await using (var db = CreateDbContext(host, generation))
+            {
+                matter = await db.Matters.SingleAsync(row => row.MatterKey == "one", ct);
+                Assert.Equal(2, await db.RoundInputs.CountAsync(ct));
+            }
+
+            using (PushUser("taskpilot-other-user"))
+            {
+                var error = await Assert.ThrowsAsync<AgwException>(() =>
+                    DeleteMatterAsync(host, matter.Id, matter.Version)
+                );
+                Assert.Equal(ErrorCodes.ResourceNotFound.Code, error.Code);
+            }
+            var stale = await Assert.ThrowsAsync<AgwException>(() =>
+                DeleteMatterAsync(host, matter.Id, matter.Version + 1)
+            );
+            Assert.Equal(ErrorCodes.EventSubscriptionModificationConflict.Code, stale.Code);
+            var response = await DeleteMatterAsync(host, matter.Id, matter.Version);
+            Assert.Equal(200, response.StatusCode);
+            Assert.Equal(matter.Id, response.JsonBody!.Value.GetGuid());
+            await using (var db = CreateDbContext(host, generation))
+            {
+                Assert.Equal("two", (await db.Matters.SingleAsync(ct)).MatterKey);
+                Assert.Equal((await db.Rounds.SingleAsync(ct)).Id, (await db.RoundInputs.SingleAsync(ct)).RootId);
+                Assert.Null((await db.Rules.SingleAsync(ct)).DeletedAt);
+            }
+
+            await host.InvokeEventHandlerAsync(ExtensionId, first, ct);
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, NewRuleEvent("one")), ct);
+            await using var assertions = CreateDbContext(host, generation);
+            var replacement = await assertions.Matters.SingleAsync(row => row.MatterKey == "one", ct);
+            Assert.NotEqual(matter.Id, replacement.Id);
+            Assert.Equal(2, await assertions.RoundInputs.CountAsync(ct));
+        }
+    }
+
+    [Fact]
+    public async Task DeleteMatter_RunningRound_HidesMatterAndKeepsSlotUntilCompletion()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var seeded = await SeedRunningRoundAsync(host, generation, consecutiveFailures: 1, retryRequestSeq: 1);
+            string matterKey;
+            await using (var db = CreateDbContext(host, generation))
+            {
+                matterKey = (await db.Matters.SingleAsync(ct)).MatterKey;
+                db.Rounds.Add(new TaskPilotRound { RootId = seeded.MatterId, State = TaskPilotRoundState.Queued });
+                await db.SaveChangesAsync(ct);
+            }
+            await DeleteMatterAsync(host, seeded.MatterId, 1);
+            var list = await GetAsync("matters-list", []);
+            Assert.Empty(list.JsonBody!.Value.EnumerateArray());
+            foreach (var endpoint in new[] { "rounds-list", "reviews-list", "deliveries-get" })
+            {
+                var history = await GetAsync(endpoint, new() { ["matterId"] = [seeded.MatterId.ToString()] });
+                Assert.Empty(history.JsonBody!.Value.EnumerateArray());
+            }
+            var hidden = await Assert.ThrowsAsync<AgwException>(() =>
+                GetAsync("rounds-get", new() { ["id"] = [seeded.RoundId.ToString()] })
+            );
+            Assert.Equal(ErrorCodes.ResourceNotFound.Code, hidden.Code);
+            var next = RuleEventInvocation(seeded.RuleId, NewRuleEvent(matterKey));
+            var pending = await host.InvokeEventHandlerAsync(ExtensionId, next, ct);
+            Assert.Equal(ExtensionEventHandlerResultKind.Retry, pending.Kind);
+            var (_, cancellation) = await FindOutboxAsync(host, "CancelSchedule");
+            using var payload = JsonDocument.Parse(cancellation);
+            Assert.Equal($"retry:{seeded.MatterId:D}", payload.RootElement.GetProperty("businessKey").GetString());
+            await host.InvokeEventHandlerAsync(
+                ExtensionId,
+                SystemEventInvocation(UserId, NewRetryEvent(seeded.MatterId, seeded.RoundId, 1)),
+                ct
+            );
+            await using (var db = CreateDbContext(host, generation))
+            {
+                Assert.Equal(
+                    TaskPilotRoundState.Cancelling,
+                    (await db.Rounds.SingleAsync(row => row.Id == seeded.RoundId, ct)).State
+                );
+                Assert.NotNull((await db.RoundAttempts.SingleAsync(ct)).CancelOutboxId);
+                Assert.Equal(seeded.RoundId, (await db.ConcurrencySlots.SingleAsync(ct)).RoundId);
+                Assert.Equal(seeded.RoundId, (await db.MatterActivities.SingleAsync(ct)).RoundId);
+                Assert.False(await db.RoundInputs.AnyAsync(ct));
+            }
+
+            await host.InvokeEventHandlerAsync(
+                ExtensionId,
+                SystemEventInvocation(UserId, NewExecutionCompletedEvent(seeded, "Finished")),
+                ct
+            );
+            await using var assertions = CreateDbContext(host, generation);
+            Assert.False(await assertions.Matters.AnyAsync(ct));
+            Assert.False(await assertions.Rounds.AnyAsync(ct));
+            Assert.False(await assertions.RoundAttempts.AnyAsync(ct));
+            Assert.False(await assertions.ConcurrencySlots.AnyAsync(ct));
+            Assert.False(await assertions.MatterActivities.AnyAsync(ct));
+            Assert.Equal(
+                ExtensionEventHandlerResultKind.Succeeded,
+                (await host.InvokeEventHandlerAsync(ExtensionId, next, ct)).Kind
+            );
+            Assert.NotEqual(seeded.MatterId, (await assertions.Matters.SingleAsync(ct)).Id);
+
+            Task<ExtensionRuntimeIntegrationResponse> GetAsync(string endpoint, Dictionary<string, string[]> query) =>
+                host.InvokeEndpointAsync(
+                    ExtensionId,
+                    endpoint,
+                    JsonSerializer.SerializeToElement(new { method = "GET", query }),
+                    ct
+                );
+        }
+    }
+
+    [Fact]
+    public async Task DeleteMatter_WaitingForAnswer_ClosesNotificationAndCancelsReview()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var seeded = await SeedRunningRoundAsync(host, generation);
+            var receipt = $$"""
+                Waiting for a decision
+                ```taskpilot
+                {
+                  "ask": [{"key": "label", "title": "Which label?", "text": "Enter a label."}],
+                  "later": [{"key": "check", "at": "{{TimeProvider.System.GetUtcNow().AddHours(1):O}}"}]
+                }
+                ```
+                """;
+            await host.InvokeEventHandlerAsync(
+                ExtensionId,
+                SystemEventInvocation(UserId, NewExecutionCompletedEvent(seeded, receipt)),
+                ct
+            );
+            TaskPilotMatter matter;
+            TaskPilotReview review;
+            await using (var db = CreateDbContext(host, generation))
+            {
+                matter = await db.Matters.SingleAsync(ct);
+                Assert.Equal(TaskPilotMatterState.WaitingHuman, matter.State);
+                review = await db.Reviews.SingleAsync(ct);
+            }
+            await DeleteMatterAsync(host, matter.Id, matter.Version);
+
+            var deadline = TimeProvider.System.GetUtcNow().AddSeconds(15);
+            var cancel = $"taskpilot:review:{review.Id:D}:cancel:{review.RequestSeq + 1}";
+            while (
+                await CountOutboxAsync(host, "UpdateNotification") == 0
+                || await ReadOutboxStateAsync(host, cancel) != "Completed"
+            )
+            {
+                if (TimeProvider.System.GetUtcNow() >= deadline)
+                    Assert.Fail("The question or scheduled review was not closed.");
+                await Task.Delay(50, ct);
+            }
+            var (key, payload) = await FindOutboxAsync(host, "UpdateNotification");
+            while (await ReadOutboxStateAsync(host, key) != "Completed")
+            {
+                if (TimeProvider.System.GetUtcNow() >= deadline)
+                    Assert.Fail(await ReadOutboxDiagnosticAsync(host, key));
+                await Task.Delay(50, ct);
+            }
+            var update = JsonSerializer.Deserialize(payload, TaskPilotJsonContext.Default.NotificationUpdate)!;
+            await using var scope = host.Services.CreateAsyncScope();
+            var notifications =
+                scope.ServiceProvider.GetRequiredService<Agw.Notifications.Application.NotificationAppService>();
+            var detail = await notifications.GetAsync(update.NotificationId, ct);
+            Assert.Equal(Agw.Notifications.Contracts.NotificationState.Closed, detail!.State);
+            await using var assertions = CreateDbContext(host, generation);
+            Assert.False(await assertions.Matters.AnyAsync(ct));
+            Assert.False(await assertions.Cards.AnyAsync(ct));
+            Assert.False(await assertions.Reviews.AnyAsync(ct));
+        }
+    }
+
+    [Fact]
+    public async Task DeleteMatter_DeliveryReview_CancelsReviewAndRemovesDeliveryStages()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var seeded = await SeedRunningRoundAsync(host, generation);
+            var delivery = new TaskPilotDelivery
+            {
+                RootId = seeded.MatterId,
+                Repository = "acme/app",
+                PullRequestNumber = 17,
+                ReviewRoundId = seeded.RoundId,
+                Stage = "Review",
+                HeadSha = "a8b4d3275ecf4d20b8f6f4e2c78b1e29f704afcd",
+                Version = 1,
+            };
+            await using (var db = CreateDbContext(host, generation))
+            {
+                (await db.Rules.SingleAsync(ct)).Kind = TaskPilotRuleKind.Delivery;
+                (await db.RoundAttempts.SingleAsync(ct)).Purpose = TaskPilotAttemptPurpose.DeliveryReview;
+                db.Deliveries.Add(delivery);
+                db.DeliveryStages.Add(
+                    new TaskPilotDeliveryStage
+                    {
+                        RootId = delivery.Id,
+                        Stage = "Review",
+                        Result = "Started",
+                        At = TimeProvider.System.GetUtcNow(),
+                    }
+                );
+                await db.SaveChangesAsync(ct);
+            }
+            await DeleteMatterAsync(host, seeded.MatterId, 1);
+            var completion = NewCloudEvent(
+                "agw.execution.completed",
+                new
+                {
+                    caller = $"ext:{ExtensionId:D}",
+                    correlationKey = $"delivery-review:{delivery.Id:D}:{delivery.HeadSha}",
+                    turnId = seeded.TurnId,
+                    state = "Interrupted",
+                }
+            );
+            await host.InvokeEventHandlerAsync(ExtensionId, SystemEventInvocation(UserId, completion), ct);
+            await using var assertions = CreateDbContext(host, generation);
+            Assert.False(await assertions.Matters.AnyAsync(ct));
+            Assert.False(await assertions.Deliveries.AnyAsync(ct));
+            Assert.False(await assertions.DeliveryStages.AnyAsync(ct));
+            Assert.False(await assertions.ConcurrencySlots.AnyAsync(ct));
+            Assert.Equal(1, await CountOutboxAsync(host, "CancelSchedule"));
+        }
+    }
+
+    private static Task<ExtensionRuntimeIntegrationResponse> DeleteMatterAsync(
+        ExtensionRuntimeIntegrationHost host,
+        Guid id,
+        long version
+    ) =>
+        host.InvokeEndpointAsync(
+            ExtensionId,
+            "matters-delete",
+            JsonSerializer.SerializeToElement(
+                new
+                {
+                    method = "POST",
+                    query = new Dictionary<string, string[]>(),
+                    body = new TaskPilotVersionRequest { Id = id, Version = version },
+                },
+                JsonOptions
+            ),
+            TestContext.Current.CancellationToken
+        );
+
+    [Fact]
     public async Task CancelEndpoint_RunningRoundRetainsItsActivityAndConcurrencySlot()
     {
         (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
@@ -1044,13 +1598,20 @@ public sealed class TaskPilotRuntimeBehaviorTests
         }
     }
 
-    [Fact]
-    public async Task RuleEvent_BackgroundExecution_CreatesNativeConversation()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RuleEvent_BackgroundExecution_CreatesNativeConversation(bool unattended)
     {
         var token = TestContext.Current.CancellationToken;
         var (host, generation) = await CreateHostAsync();
         await using var runtimeHost = host;
         var rule = NewRule();
+        var snapshot = JsonSerializer.SerializeToNode(ToRuleDetails(rule), JsonOptions)!.AsObject();
+        if (unattended)
+            snapshot.Remove("unattended");
+        else
+            snapshot["unattended"] = false;
         await using (var db = CreateDbContext(host, generation))
         {
             db.Rules.Add(rule);
@@ -1059,7 +1620,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 {
                     RootId = rule.Id,
                     Version = rule.Version,
-                    SnapshotJson = JsonSerializer.Serialize(ToRuleDetails(rule), JsonOptions),
+                    SnapshotJson = snapshot.ToJsonString(),
                 }
             );
             db.UserStates.Add(NewUserState());
@@ -1072,6 +1633,13 @@ public sealed class TaskPilotRuntimeBehaviorTests
             token
         );
         Assert.Equal(ExtensionEventHandlerResultKind.Succeeded, result.Kind);
+
+        var (_, payload) = await FindOutboxAsync(host, "SubmitExecution");
+        var request = JsonSerializer.Deserialize<BackgroundExecutionRequest>(payload, JsonOptions)!;
+        var prompt = Assert.IsType<AgwTextContent>(Assert.Single(request.Input.Contents)).Content;
+        Assert.Equal(!unattended, request.AllowHumanInteraction);
+        Assert.Equal(unattended, prompt!.Contains("Do not call ask_user_question", StringComparison.Ordinal));
+        Assert.Equal(unattended, prompt.Contains("\"ask\"", StringComparison.Ordinal));
 
         using var user = UserInfoUtil.Push(
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId)], "Test"))
@@ -1397,6 +1965,10 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 Assert.Equal($"taskpilot:retry:{first.MatterId:D}:3", idempotencyKey);
                 using JsonDocument payload = JsonDocument.Parse(payloadJson);
                 Assert.Equal(3, payload.RootElement.GetProperty("requestSeq").GetInt64());
+                Assert.Equal(
+                    $"agw/extensions/{ExtensionId:D}/rounds/{first.LaterRoundId:D}",
+                    payload.RootElement.GetProperty("event").GetProperty("source").GetString()
+                );
             }
 
             CloudEventEnvelope staleRetry = NewRetryEvent(first.MatterId, first.RoundId, requestSeq: 1);
@@ -1476,6 +2048,22 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 Assert.Equal(TaskPilotMatterState.WaitingHuman, matter.State);
             }
 
+            var (notifyKey, payloadJson) = await FindOutboxAsync(host, "Notify");
+            var notification = JsonSerializer.Deserialize(
+                payloadJson,
+                TaskPilotJsonContext.Default.NotificationRequest
+            );
+            Assert.NotNull(notification);
+            Assert.True(notification.UseApprovalChannels);
+            Assert.Empty(notification.ChannelKeys);
+            var deadline = TimeProvider.System.GetUtcNow().AddSeconds(15);
+            while (await ReadOutboxStateAsync(host, notifyKey) != "Completed")
+            {
+                if (TimeProvider.System.GetUtcNow() >= deadline)
+                    Assert.Fail(await ReadOutboxDiagnosticAsync(host, notifyKey));
+                await Task.Delay(TimeSpan.FromMilliseconds(50), TestContext.Current.CancellationToken);
+            }
+
             using IDisposable userScope = UserInfoUtil.Push(
                 new ClaimsPrincipal(
                     new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, UserId)], "TaskPilotRuntimeTest")
@@ -1499,6 +2087,15 @@ public sealed class TaskPilotRuntimeBehaviorTests
             JsonElement body = response.JsonBody ?? throw new InvalidOperationException("The matter body is missing.");
             JsonElement card = Assert.Single(body.GetProperty("cards").EnumerateArray());
             Assert.Equal("Which label?", card.GetProperty("title").GetString());
+            await using var scope = host.Services.CreateAsyncScope();
+            var notifications =
+                scope.ServiceProvider.GetRequiredService<Agw.Notifications.Application.NotificationAppService>();
+            var detail = await notifications.GetAsync(
+                card.GetProperty("notificationId").GetGuid(),
+                TestContext.Current.CancellationToken
+            );
+            Assert.NotNull(detail);
+            Assert.Equal("desktop", Assert.Single(detail.Dispatches).ChannelKey);
             Assert.Equal(
                 ["bug", "feature"],
                 card.GetProperty("options").EnumerateArray().Select(option => option.GetProperty("label").GetString())
@@ -2042,6 +2639,7 @@ public sealed class TaskPilotRuntimeBehaviorTests
                 services.AddExtensionHostCapability<IEventSourceFacade>();
                 services.AddExtensionHostCapability<IEventScheduler>();
                 services.AddExtensionHostCapability<IEventSubscriptionFacade>();
+                services.AddExtensionHostCapability<Agw.Notifications.Contracts.INotificationFacade>();
                 services.AddExtensionHostCapability<IConnectionAuthorizationFacade>();
             },
             hostRole: "Standalone",
@@ -2106,21 +2704,21 @@ public sealed class TaskPilotRuntimeBehaviorTests
             PublisherSource(
                 ExecutionSourceId,
                 EventBuiltInSources.Execution,
-                "/agw/executions",
+                EventBuiltInSources.ExecutionCeSource,
                 EventManagedBy.Agw,
                 EventBuiltInSources.Execution
             ),
             PublisherSource(
                 NotificationSourceId,
                 EventBuiltInSources.Notifications,
-                "/agw/notifications",
+                EventBuiltInSources.NotificationsCeSource,
                 EventManagedBy.Agw,
                 EventBuiltInSources.Notifications
             ),
             PublisherSource(
                 SchedulerSourceId,
                 "ext.taskpilot",
-                $"/agw/extensions/{ExtensionId:D}",
+                EventSourceNames.ExtensionCeSource(ExtensionId),
                 EventManagedBy.ForExtension(ExtensionId),
                 "publisher"
             )
@@ -2536,9 +3134,9 @@ public sealed class TaskPilotRuntimeBehaviorTests
     {
         var (sourceId, source) = cloudEvent.Type switch
         {
-            "agw.execution.completed" => (ExecutionSourceId, "/agw/executions"),
-            "agw.notification.answered" => (NotificationSourceId, "/agw/notifications"),
-            _ => (SchedulerSourceId, $"/agw/schedules/ext:{ExtensionId:D}"),
+            "agw.execution.completed" => (ExecutionSourceId, EventBuiltInSources.ExecutionCeSource),
+            "agw.notification.answered" => (NotificationSourceId, EventBuiltInSources.NotificationsCeSource),
+            _ => (SchedulerSourceId, $"agw/schedules/ext:{ExtensionId:D}"),
         };
         return new()
         {

@@ -94,6 +94,51 @@ public class SummaryChatClientFactoryTests
     }
 
     [Theory]
+    [InlineData(true, "disabled")]
+    [InlineData(false, null)]
+    public async Task GenerateAsync_Anthropic_DisablesThinkingOnlyForCommitMessages(
+        bool commitMessage,
+        string? expectedThinking
+    )
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var server = await AnthropicPromptCachingTests.LocalAnthropicServer.StartAsync(cancellationToken);
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(cancellationToken);
+        await using var dbContext = await CreateDbContextAsync(connection, cancellationToken);
+        var modelProvider = await SeedModelProviderAsync(
+            dbContext,
+            ProviderType.Anthropic,
+            $"{server.Address}/gateway/anthropic",
+            [CreateAuthConfig("test-key")],
+            cancellationToken
+        );
+        await using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        var factory = CreateFactory(dbContext, services.GetRequiredService<IHttpClientFactory>());
+        var generator = new ModelResponseGenerator(factory);
+        var commitGenerator = new RepositoryCommitMessageGenerator(generator);
+
+        await Assert.ThrowsAsync<AnthropicBadRequestException>(() =>
+            commitMessage
+                ? commitGenerator.GenerateAsync(modelProvider.Id, "-Helo\n+Hello", null, cancellationToken)
+                : generator.GenerateAsync(
+                    modelProvider.Id,
+                    [new ChatMessage(ChatRole.User, "Hello")],
+                    new ChatOptions { MaxOutputTokens = 768 },
+                    cancellationToken
+                )
+        );
+
+        using var request = await server.Request.WaitAsync(cancellationToken);
+        var body = request.RootElement;
+        Assert.Equal(768, body.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(
+            expectedThinking,
+            body.TryGetProperty("thinking", out var thinking) ? thinking.GetProperty("type").GetString() : null
+        );
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CreateAsync_OllamaConfiguration_ReturnsOwnedChatClient(bool withApiKey)

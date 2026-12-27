@@ -2334,6 +2334,41 @@ async function viewsAndLayout(): Promise<void> {
   await until(() => main.view.getVisible(), "the retained view to show");
   assert.equal(await evalFrame<string>(main, "window.instance"), instance);
   pass("views follow their slots and retained main views keep their page state");
+
+  await focusHostWindow();
+  await main.focus();
+  await until(() => main.focused(), "the native view to have focus before the toast");
+  await evalFrame(
+    main,
+    `document.body.style.height = "200vh";
+     window.__toastClick = false;
+     document.addEventListener("click", () => window.__toastClick = true, { once: true });
+     true`,
+  );
+  await api(main, `api.ui.notify({ type: "success", message: "Rule saved" });`);
+  const toast = `document.querySelector('[data-sonner-toast][data-mounted="true"][data-visible="true"][data-removed="false"]')`;
+  await untilHost(
+    `${toast}?.textContent.includes("Rule saved") && ${toast}.getAnimations().length === 0`,
+    "the toast to finish appearing",
+  );
+  assert.equal(main.view.getVisible(), true, await overlayState(main));
+  assert.equal(await main.focused(), true);
+  assert.equal(await evalHost<boolean>(snapshotLoaded(main.frameId)), false);
+  const point = { x: 80, y: 40 };
+  await clickFrameAt(main, point);
+  await main.mouse({ type: "mouseWheel", ...point, deltaX: 0, deltaY: -200 });
+  await until(
+    () => evalFrame<boolean>(main, "window.__toastClick && window.scrollY > 0"),
+    "clicking and scrolling in the view while the toast is visible",
+    2_000,
+  );
+  await evalFrame(main, 'document.body.style.removeProperty("height"); true');
+  const bounds = await evalHost<Electron.Rectangle>(`${toast}.getBoundingClientRect().toJSON()`);
+  assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= (await slotBounds(main.frameId)).y);
+  await clickHost("[data-sonner-toast] [data-close-button]");
+  await untilHost(`!document.querySelector('[data-sonner-toast]')`, "the toast to close");
+  assert.equal(main.view.getVisible(), true);
+  pass("toasts keep the native view focused, clickable and scrollable");
 }
 
 /**
@@ -2502,33 +2537,6 @@ async function hostOverlays(): Promise<void> {
   await until(() => main.view.getVisible(), "the main view after the dialog closes");
   const mainSnapshot = `[data-frame-id="${main.frameId}"] img`;
   await untilHost(`!document.querySelector('${mainSnapshot}')`, "the dialog snapshot to go away");
-
-  // 长通知根据正文高度展开。Long toasts grow to fit the message.
-  await api(main, `api.ui.notify({ type: "info", message: "Overlay toast ".repeat(60) });`);
-  await untilHost(
-    `(() => {
-      const toast = document.querySelector('[data-sonner-toast][data-mounted="true"]');
-      return toast && toast.getAnimations().length === 0;
-    })()`,
-    "the toast to finish appearing",
-  );
-  await until(() => !main.view.getVisible(), "the toast to cover the main view");
-  await untilHost(
-    `Boolean(document.querySelector('${mainSnapshot}'))`,
-    "the snapshot behind the toast",
-  );
-  assert.equal(
-    await evalHost<boolean>(`(() => {
-      const content = document.querySelector('[data-sonner-toast] [data-content]');
-      const toast = content.closest('[data-sonner-toast]').getBoundingClientRect();
-      return toast.top === 100 && toast.height > 32 && content.scrollHeight <= content.clientHeight;
-    })()`),
-    true,
-  );
-  await clickHost("[data-sonner-toast] [data-close-button]");
-  await untilHost(`!document.querySelector('[data-sonner-toast]')`, "the toast to close");
-  await until(() => main.view.getVisible(), "the main view after the toast closes");
-  await untilHost(`!document.querySelector('${mainSnapshot}')`, "the toast snapshot to go away");
 
   // 快速打开并关闭菜单 20 次。Open and close a menu 20 times quickly.
   await evalHost(`(async () => {

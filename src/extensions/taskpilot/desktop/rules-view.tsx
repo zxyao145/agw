@@ -6,6 +6,7 @@ import { cx, EmptyState, HowItWorks, StatusDot } from "./components";
 import { RULE_KIND, ruleState } from "./labels";
 import { RuleEditor } from "./rule-editor";
 import type { TaskPilotViewContext } from "./taskpilot-app";
+import type { TaskPilotRuleOptions } from "./types";
 
 type Selection = { kind: "rule"; id: string } | { kind: "new"; request: number } | null;
 
@@ -16,6 +17,21 @@ export function RulesView({
   view: TaskPilotViewContext;
   newRuleRequest: number;
 }) {
+  const { api, revision, showError } = view;
+  const [options, setOptions] = React.useState<TaskPilotRuleOptions | null>(null);
+  React.useEffect(() => {
+    let mounted = true;
+    void api
+      .getRuleOptions()
+      .then((next) => {
+        if (mounted) setOptions(next);
+      })
+      .catch(showError);
+    return () => {
+      mounted = false;
+    };
+  }, [api, revision, showError]);
+
   const [selection, setSelection] = React.useState<Selection>(() =>
     newRuleRequest > 0 ? { kind: "new", request: newRuleRequest } : null,
   );
@@ -103,6 +119,7 @@ export function RulesView({
           <RuleEditor
             key={`new-${effective.request}`}
             view={view}
+            options={options}
             ruleId={null}
             onSaved={(id) => setSelection({ kind: "rule", id })}
             onCancel={() => setSelection(null)}
@@ -111,6 +128,7 @@ export function RulesView({
           <RuleEditor
             key={effective.id}
             view={view}
+            options={options}
             ruleId={effective.id}
             onSaved={(id) => setSelection({ kind: "rule", id })}
             onCancel={() => setSelection(null)}

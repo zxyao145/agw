@@ -130,6 +130,10 @@ internal sealed class AgentExecutionRunner
     )
     {
         new MafPermissionState(scope.Permissions).Register(runtime.Session);
+        // 新 Turn 不能继续等待旧请求。恢复检查点或提交回答时保留原批次。
+        // A new turn cannot answer a previous turn's requests. Keep the batch for checkpoint and answer resumes.
+        if (input.RestoredWait == null && input.ResolvedInteractions is not { Count: > 0 })
+            MafApprovalBatchAgent.DiscardPreviousTurnBatch(runtime.Session, scope.Context.TurnId);
         if (!string.IsNullOrWhiteSpace(input.RequestedMode))
         {
             var factory = _runtimeFactory ?? throw new AgwException(ErrorCodes.AgentExecutionFailed);

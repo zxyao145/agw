@@ -165,6 +165,11 @@ public sealed class EventRecoveryStartupTests
                 using var response = await client.GetAsync($"/api/events/get?id={id:D}", CancellationToken);
                 var cloudEvent = (await ReadDataAsync(response)).GetProperty("cloudEvent");
                 Assert.Equal("1.0", cloudEvent.GetProperty("specversion").GetString());
+                Assert.StartsWith(
+                    "agw/sources/",
+                    cloudEvent.GetProperty("source").GetString(),
+                    StringComparison.Ordinal
+                );
                 Assert.Equal(batch.events[i].type, cloudEvent.GetProperty("type").GetString());
                 Assert.Equal("release", cloudEvent.GetProperty("scope").GetString());
                 Assert.Equal(

@@ -16,7 +16,6 @@ internal static class TaskPilotNotificationService
         IReadOnlyList<NotificationOption> options,
         int? recommend,
         bool allowText,
-        IReadOnlyList<string> channelKeys,
         string correlationKey,
         Guid? parentEventId
     ) =>
@@ -28,7 +27,6 @@ internal static class TaskPilotNotificationService
             options,
             recommend,
             allowText,
-            channelKeys,
             correlationKey,
             parentEventId
         );
@@ -41,7 +39,6 @@ internal static class TaskPilotNotificationService
         IReadOnlyList<NotificationOption> options,
         int? recommend,
         bool allowText,
-        IReadOnlyList<string> channelKeys,
         string correlationKey,
         Guid? parentEventId
     )
@@ -50,7 +47,6 @@ internal static class TaskPilotNotificationService
         ArgumentNullException.ThrowIfNull(jsonOptions);
         ArgumentNullException.ThrowIfNull(card);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(channelKeys);
         ArgumentException.ThrowIfNullOrWhiteSpace(correlationKey);
 
         if (dbContext.Entry(card).State == EntityState.Detached)
@@ -71,7 +67,7 @@ internal static class TaskPilotNotificationService
             Options = options,
             Recommend = recommend,
             AllowText = allowText,
-            ChannelKeys = channelKeys,
+            UseApprovalChannels = true,
             CorrelationKey = correlationKey,
             ParentEventId = parentEventId,
         };
@@ -94,7 +90,8 @@ internal static class TaskPilotNotificationService
     public static Guid? StageUpdateAsync(
         TaskPilotDbContext dbContext,
         JsonSerializerOptions jsonOptions,
-        TaskPilotCard card
+        TaskPilotCard card,
+        string? idempotencyKey = null
     )
     {
         ArgumentNullException.ThrowIfNull(dbContext);
@@ -123,7 +120,7 @@ internal static class TaskPilotNotificationService
         Guid outboxId = ExtensionOutbox.Enqueue(
             dbContext,
             ExtensionOutboxKind.UpdateNotification,
-            UpdateIdempotencyKey(card.Id, expectedVersion + 1),
+            idempotencyKey ?? UpdateIdempotencyKey(card.Id, expectedVersion + 1),
             update,
             jsonOptions
         );

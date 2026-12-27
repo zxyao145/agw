@@ -81,10 +81,10 @@ public sealed class FeishuNotificationChannel : IExtensionNotificationChannel
             };
         }
 
-        FeishuTarget? target = await _db.Targets.SingleOrDefaultAsync(row => row.Id == targetId, cancellationToken);
+        var target = await FeishuDestination.ForNotification(_db, targetId).SingleOrDefaultAsync(cancellationToken);
         FeishuApp? app = target is null
             ? await _db.Apps.SingleOrDefaultAsync(row => row.Id == targetId, cancellationToken)
-            : await _db.Apps.SingleOrDefaultAsync(row => row.Id == target.RootId, cancellationToken);
+            : await _db.Apps.SingleOrDefaultAsync(row => row.Id == target.AppId, cancellationToken);
         if (app is null || !app.Enabled)
             throw new AgwException(ErrorCodes.ExtensionNotFound);
 
@@ -102,7 +102,7 @@ public sealed class FeishuNotificationChannel : IExtensionNotificationChannel
             throw new AgwException(ErrorCodes.ExtensionNotFound);
         FeishuNodeMessage result = await _nodeBridge.SendApplicationMessageAsync(
             _runtimeState.ToNodeApplication(app),
-            target.Kind,
+            target.IsUser ? FeishuTargetKind.User : FeishuTargetKind.Chat,
             target.ReceiveId,
             message,
             cancellationToken
@@ -113,7 +113,7 @@ public sealed class FeishuNotificationChannel : IExtensionNotificationChannel
                 RootId = app.Id,
                 DispatchKey = message.DispatchKey,
                 NotificationId = message.NotificationId,
-                TargetId = target.Id,
+                TargetId = targetId,
                 MessageId = result.MessageId,
                 CardVersion = message.ContentVersion,
             }
@@ -141,11 +141,10 @@ public sealed class FeishuNotificationChannel : IExtensionNotificationChannel
         if (record is null)
             throw new AgwException(ErrorCodes.ExtensionNotFound);
         FeishuApp? app = await _db.Apps.SingleOrDefaultAsync(row => row.Id == record.RootId, cancellationToken);
-        FeishuTarget? target = await _db.Targets.SingleOrDefaultAsync(
-            row => row.Id == record.TargetId && row.RootId == record.RootId,
-            cancellationToken
-        );
-        if (app is null || target is null || app.Mode != FeishuAppMode.App || !app.Enabled)
+        bool targetExists = await FeishuDestination
+            .ForNotification(_db, record.TargetId)
+            .AnyAsync(row => row.AppId == record.RootId, cancellationToken);
+        if (app is null || !targetExists || app.Mode != FeishuAppMode.App || !app.Enabled)
             throw new AgwException(ErrorCodes.ExtensionNotFound);
 
         await _nodeBridge.UpdateApplicationMessageAsync(

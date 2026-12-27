@@ -15,6 +15,7 @@ Architecture rules are maintained in [AGENTS.md](AGENTS.md), [Module Organizatio
 ## UI 组件设计
 
 - 所有可点击的 UI 组件（例如按钮、复选框和链接）都使用 `cursor: pointer`。
+- Toast 显示和消失时必须保留当前输入焦点，页面和扩展视图始终可以点击、滚动和继续输入。Toast 与 Desktop 原生扩展视图重叠时，调整 Toast 的位置，禁止隐藏视图或用截图替代。关闭按钮和操作按钮仍可使用。
 
 ## Tooling
 

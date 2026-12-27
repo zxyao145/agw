@@ -5,6 +5,7 @@ using Bens.Results;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.Extensions.Hosting;
 
 namespace Agw.Files.Api;
 
@@ -36,17 +37,16 @@ public sealed class RepositoryWorkspaceController : ControllerBase
     [HttpGet("watch")]
     [Produces("text/event-stream")]
     [ProducesResponseType(typeof(string), StatusCodes.Status200OK)]
-    public async Task WatchAsync([FromQuery, BindRequired] Guid projectId, CancellationToken ct)
-    {
-        Response.ContentType = "text/event-stream";
-        Response.Headers.CacheControl = "no-store";
-        Response.Headers["X-Accel-Buffering"] = "no";
-        await foreach (var change in _service.WatchAsync(projectId, ct))
-        {
-            await Response.WriteAsync($"data: {change}\n\n", ct);
-            await Response.Body.FlushAsync(ct);
-        }
-    }
+    public Task WatchAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromServices] IHostApplicationLifetime lifetime
+    ) =>
+        WorkspaceWatchStream.WriteAsync(
+            Response,
+            lifetime.ApplicationStopping,
+            ct => _service.WatchAsync(projectId, ct),
+            static change => change
+        );
 
     [HttpGet("tree")]
     [ProducesResponseType(typeof(ApiResult<RepositoryTree>), StatusCodes.Status200OK)]

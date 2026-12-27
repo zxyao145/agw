@@ -1,3 +1,4 @@
+using Agw.Auth.Contracts;
 using Agw.Events.Application.Persistence;
 using Agw.Events.Contracts;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +16,18 @@ public sealed class EventSourceFacade : IEventSourceFacade
         _db = db;
         _publisherSources = publisherSources;
         _caller = caller;
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, string>> ListNamesAsync(CancellationToken cancellationToken)
+    {
+        await _publisherSources.EnsureDefaultSourcesAsync(cancellationToken);
+        var owner = UserInfoUtil.RequiredUserId;
+        return await _db
+            .EventSources.AsNoTracking()
+            .Where(source => source.CreateBy == owner && source.DeletedAt == null)
+            .OrderBy(source => source.Name)
+            .ThenBy(source => source.Id)
+            .ToDictionaryAsync(source => source.Id, source => source.Name, cancellationToken);
     }
 
     public async Task<EventSourceIdentity?> GetAsync(Guid sourceId, CancellationToken cancellationToken)

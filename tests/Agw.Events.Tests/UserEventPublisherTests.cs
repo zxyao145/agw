@@ -125,6 +125,7 @@ public sealed class UserEventPublisherTests
         Assert.Equal(EventManagedBy.User, source.ManagedBy);
         Assert.Empty(source.EventTypes);
         Assert.Equal(source.Id, eventView.SourceId);
+        Assert.Equal($"agw/sources/{source.Id:N}", eventView.CloudEvent.Source);
         Assert.Equal("event-one", eventView.CloudEvent.Id);
         Assert.Equal("demo.created", eventView.CloudEvent.Type);
         Assert.NotNull(eventView.CloudEvent.Time);

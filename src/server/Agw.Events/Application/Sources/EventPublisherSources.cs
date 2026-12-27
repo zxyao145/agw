@@ -87,7 +87,7 @@ public sealed class EventPublisherSources : IEventPublisherSources
             Kind = EventSourceKind.Publisher,
             ManagedBy = managedBy,
             ManagedKey = ExtensionManagedKey,
-            CeSource = $"/agw/extensions/{extensionId:D}",
+            CeSource = EventSourceNames.ExtensionCeSource(extensionId),
             ConfigJson = "{}",
             Enabled = true,
         };

@@ -18,6 +18,20 @@ namespace Agw.Notifications.Tests;
 public sealed class NotificationAppServiceTests
 {
     [Fact]
+    public async Task Create_ApprovalChannelsWithExplicitDestination_RejectsRequest()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = await NotificationTestFixture.CreateAsync(token);
+        using var owner = fixture.PushUser("owner-1");
+        var service = fixture.CreateScope().CreateAppService();
+        var request = QuestionRequest("approval") with { UseApprovalChannels = true, ChannelKeys = ["desktop"] };
+
+        var error = await Assert.ThrowsAsync<AgwException>(() => service.CreateAsync(request, token));
+
+        Assert.Equal(ErrorCodes.InvalidParam.Code, error.Code);
+    }
+
+    [Fact]
     public async Task Create_SameIdempotencyKey_ReturnsExistingNotificationAndDispatch()
     {
         await using var fixture = await NotificationTestFixture.CreateAsync(TestContext.Current.CancellationToken);

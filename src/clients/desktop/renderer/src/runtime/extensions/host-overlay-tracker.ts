@@ -34,13 +34,9 @@ const MODAL_SLOTS: ReadonlySet<string> = new Set([
   "drawer-overlay",
 ]);
 
-const DESKTOP_TOAST_SLOT = "desktop-toast";
 const ACTIVE_DESKTOP_TOAST =
   '.agw-desktop-toaster [data-sonner-toast][data-visible="true"][data-mounted="true"][data-removed="false"]';
-export const OVERLAY_SELECTOR = [
-  ...OVERLAY_SLOTS.map((slot) => `[data-slot="${slot}"]`),
-  ACTIVE_DESKTOP_TOAST,
-].join(",");
+export const OVERLAY_SELECTOR = OVERLAY_SLOTS.map((slot) => `[data-slot="${slot}"]`).join(",");
 
 export type OverlayArea = {
   left: number;
@@ -68,7 +64,7 @@ export function findOpenOverlays(document: Document): OverlayArea[] {
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return [];
     if (view.getComputedStyle(element).visibility === "hidden") return [];
-    const slot = element.dataset.slot ?? DESKTOP_TOAST_SLOT;
+    const slot = element.dataset.slot!;
     return [
       {
         left: rect.left,
@@ -185,8 +181,19 @@ export class HostOverlayTracker {
       ];
     });
     const obscured = computeObscuredFrames(overlays, frames, this.obscureAll);
-    const buttonObscured =
-      this.obscureAll || overlays.some((overlay) => overlay.slot !== DESKTOP_TOAST_SLOT);
+    // 原生视图位于宿主页面上方。移动 Toast，保持视图可交互。
+    // Native views sit above the host page. Move the toast and keep the views interactive.
+    const toast = this.document.querySelector<HTMLElement>(ACTIVE_DESKTOP_TOAST);
+    if (toast) {
+      const rect = toast.getBoundingClientRect();
+      const tops = frames
+        .filter((frame) => rect.left < frame.right && rect.right > frame.left)
+        .map((frame) => frame.top);
+      const space = tops.length ? `${Math.min(...tops)}px` : "";
+      if (toast.style.getPropertyValue("--agw-toast-space") !== space)
+        toast.style.setProperty("--agw-toast-space", space);
+    }
+    const buttonObscured = this.obscureAll || overlays.length > 0;
     const modal = this.obscureAll || overlays.some((overlay) => overlay.modal);
     const key = `${buttonObscured}:${modal}:${[...obscured].sort().join(",")}`;
     if (key !== this.last) {

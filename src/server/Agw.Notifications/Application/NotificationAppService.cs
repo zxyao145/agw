@@ -139,8 +139,13 @@ public sealed class NotificationAppService
                     AllowText = request.AllowText,
                 }
                 : null;
-        var dispatches = request
-            .ChannelKeys.Select(channelKey => new NotificationDispatch
+        var channelKeys = request.UseApprovalChannels
+            ? await (_channelCatalog ?? throw new AgwException(ErrorCodes.ExtensionUnavailable))
+                .GetApprovalChannelKeysAsync(cancellationToken)
+                .ConfigureAwait(false)
+            : request.ChannelKeys;
+        var dispatches = channelKeys
+            .Select(channelKey => new NotificationDispatch
             {
                 Id = Guid.CreateVersion7(),
                 NotificationId = notificationId,
@@ -648,6 +653,7 @@ public sealed class NotificationAppService
             || request.Link?.Length > 2000
             || string.IsNullOrWhiteSpace(request.CorrelationKey)
             || request.CorrelationKey.Length > 200
+            || request.UseApprovalChannels && request.ChannelKeys.Count > 0
             || request.ChannelKeys.Any(string.IsNullOrWhiteSpace)
             || request.ChannelKeys.Any(channel => channel.Length > 400)
             || request.ChannelKeys.Distinct(StringComparer.Ordinal).Count() != request.ChannelKeys.Count

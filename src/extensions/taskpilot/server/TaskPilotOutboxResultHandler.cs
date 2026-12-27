@@ -53,10 +53,8 @@ internal sealed class TaskPilotOutboxResultHandler : IExtensionOutboxResultHandl
                 await HandleCancelExecutionAsync(result, cancellationToken);
                 break;
             case ExtensionOutboxKind.Notify:
-                await HandleNotificationCreateAsync(result, cancellationToken);
-                break;
             case ExtensionOutboxKind.UpdateNotification:
-                await HandleNotificationUpdateAsync(result, cancellationToken);
+                await HandleNotificationAsync(result, cancellationToken);
                 break;
         }
     }
@@ -294,6 +292,14 @@ internal sealed class TaskPilotOutboxResultHandler : IExtensionOutboxResultHandl
         {
             return;
         }
+        if (matter.State == TaskPilotMatterState.Deleting)
+        {
+            round.State = TaskPilotRoundState.Failed;
+            round.Version++;
+            await TaskPilotRoundTransitions.ReleaseOccupancyAsync(_dbContext, round.Id, cancellationToken);
+            await TaskPilotExecutionCoordinator.TryFinishDeletionAsync(_dbContext, matter, cancellationToken);
+            return;
+        }
         TaskPilotRule? rule = await _dbContext.Rules.SingleOrDefaultAsync(
             row => row.Id == matter.RootId,
             cancellationToken
@@ -333,17 +339,38 @@ internal sealed class TaskPilotOutboxResultHandler : IExtensionOutboxResultHandl
         );
     }
 
-    private async Task HandleNotificationCreateAsync(ExtensionOutboxResult result, CancellationToken cancellationToken)
+    private async Task HandleNotificationAsync(ExtensionOutboxResult result, CancellationToken cancellationToken)
     {
-        TaskPilotCard? card = await _dbContext.Cards.SingleOrDefaultAsync(
-            row => row.NotificationOutboxId == result.Id,
-            cancellationToken
-        );
+        TaskPilotCard? card =
+            result.Kind == ExtensionOutboxKind.Notify
+                ? await _dbContext.Cards.SingleOrDefaultAsync(
+                    row => row.NotificationOutboxId == result.Id,
+                    cancellationToken
+                )
+                : await _dbContext.Cards.SingleOrDefaultAsync(
+                    row => row.NotificationUpdateOutboxId == result.Id,
+                    cancellationToken
+                );
         if (card is null)
         {
             return;
         }
 
+        if (result.Kind == ExtensionOutboxKind.Notify)
+            HandleNotificationCreate(card, result);
+        else
+            HandleNotificationUpdate(card, result);
+
+        var deleting = await _dbContext.Matters.SingleOrDefaultAsync(
+            row => row.Id == card.RootId && row.State == TaskPilotMatterState.Deleting,
+            cancellationToken
+        );
+        if (deleting is not null)
+            await TaskPilotExecutionCoordinator.TryFinishDeletionAsync(_dbContext, deleting, cancellationToken);
+    }
+
+    private void HandleNotificationCreate(TaskPilotCard card, ExtensionOutboxResult result)
+    {
         card.NotificationOutboxId = null;
         if (result.State != ExtensionOutboxState.Completed || result.ResultJson is null)
         {
@@ -367,17 +394,8 @@ internal sealed class TaskPilotOutboxResultHandler : IExtensionOutboxResultHandl
         }
     }
 
-    private async Task HandleNotificationUpdateAsync(ExtensionOutboxResult result, CancellationToken cancellationToken)
+    private static void HandleNotificationUpdate(TaskPilotCard card, ExtensionOutboxResult result)
     {
-        TaskPilotCard? card = await _dbContext.Cards.SingleOrDefaultAsync(
-            row => row.NotificationUpdateOutboxId == result.Id,
-            cancellationToken
-        );
-        if (card is null)
-        {
-            return;
-        }
-
         long expectedVersion = card.NotificationUpdateExpectedVersion ?? Math.Max(1, card.NotificationVersion);
         card.NotificationUpdateOutboxId = null;
         card.NotificationUpdateExpectedVersion = null;

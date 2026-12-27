@@ -55,6 +55,8 @@ public sealed record NotificationRequest
 
     public IReadOnlyList<string> ChannelKeys { get; init; } = [];
 
+    public bool UseApprovalChannels { get; init; }
+
     public required string CorrelationKey { get; init; }
 
     public Guid? ParentEventId { get; init; }

@@ -76,7 +76,7 @@ public sealed class BackgroundExecutionCompletionTransactionTests
             .SingleAsync(record => record.CeId == $"{turnId:D}:completed", TestContext.Current.CancellationToken);
         Assert.Equal(AgentExecutionState.Interrupted, persisted.State);
         Assert.Equal("agw.execution.completed", completionEvent.Type);
-        Assert.Equal("/agw/executions", completionEvent.CeSource);
+        Assert.Equal("agw/executions", completionEvent.CeSource);
         Assert.Equal(turnId, completionEvent.ChainId);
         Assert.Single(await db.EventOutbox.AsNoTracking().ToArrayAsync(TestContext.Current.CancellationToken));
     }

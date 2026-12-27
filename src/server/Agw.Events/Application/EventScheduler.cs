@@ -63,7 +63,7 @@ public sealed class EventScheduler : IEventScheduler
             _caller.ValidateType(_caller.RequiredExtension(), request.Event.Type, request.ParentEventId is null);
         else if (request.Event.Type.StartsWith("agw.", StringComparison.Ordinal))
             throw new AgwException(ErrorCodes.EventTypeReserved);
-        _validator.Validate(request.Event with { Id = "template", Source = "/agw/schedules/" + callerKey });
+        _validator.Validate(request.Event with { Id = "template", Source = "agw/schedules/" + callerKey });
         var parent = request.ParentEventId is { } parentId
             ? await _events.GetAsync(parentId, cancellationToken) ?? throw new AgwException(ErrorCodes.ResourceNotFound)
             : null;

@@ -3,19 +3,20 @@ using Agw.Agents.Contracts.Execution;
 
 namespace Agw.Extensions.TaskPilot;
 
+public sealed record TaskPilotRuleOptions(
+    IReadOnlyDictionary<Guid, string> EventSources,
+    IReadOnlyDictionary<Guid, string> GitHubConnections
+);
+
 public sealed record TaskPilotDataScope
 {
     public IReadOnlyDictionary<string, IReadOnlyList<string>> EventPaths { get; init; } =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-
-    public int MaximumBytes { get; init; } = 16000;
 }
 
 public sealed record TaskPilotRetryPolicy
 {
     public IReadOnlyList<int> DelayMinutes { get; init; } = [2, 4, 8, 16, 32];
-
-    public int MaximumDelayMinutes { get; init; } = 60;
 
     public int NotificationThreshold { get; init; } = 3;
 
@@ -50,21 +51,17 @@ public sealed record TaskPilotRuleWriteRequest
 
     public string Instructions { get; init; } = string.Empty;
 
-    public string? Skill { get; init; }
-
     public TaskPilotDataScope DataScope { get; init; } = new();
 
     public AgentExecutionPermissionMode PermissionMode { get; init; }
 
-    public IReadOnlyList<string> AskFirst { get; init; } = [];
+    public bool Unattended { get; set; } = true;
 
     public string? GroupKey { get; init; }
 
     public int MaxConcurrency { get; init; } = 1;
 
     public TaskPilotSessionPolicy SessionPolicy { get; init; }
-
-    public IReadOnlyList<string> Channels { get; init; } = [];
 
     public TaskPilotNotifyPolicy NotifyPolicy { get; init; }
 
@@ -134,21 +131,17 @@ public sealed record TaskPilotRuleDetails
 
     public string Instructions { get; init; } = string.Empty;
 
-    public string? Skill { get; init; }
-
     public TaskPilotDataScope DataScope { get; init; } = new();
 
     public AgentExecutionPermissionMode PermissionMode { get; init; }
 
-    public IReadOnlyList<string> AskFirst { get; init; } = [];
+    public bool Unattended { get; set; } = true;
 
     public string GroupKey { get; init; } = string.Empty;
 
     public int MaxConcurrency { get; init; }
 
     public TaskPilotSessionPolicy SessionPolicy { get; init; }
-
-    public IReadOnlyList<string> Channels { get; init; } = [];
 
     public TaskPilotNotifyPolicy NotifyPolicy { get; init; }
 

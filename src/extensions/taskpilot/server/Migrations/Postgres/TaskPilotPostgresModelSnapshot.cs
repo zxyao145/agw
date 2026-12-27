@@ -1008,16 +1008,6 @@ namespace Agw.Extensions.TaskPilot.Migrations.Postgres
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
-                    b.Property<string>("AskFirstJson")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("ask_first_json");
-
-                    b.Property<string>("ChannelsJson")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("channels_json");
-
                     b.Property<string>("ConditionJson")
                         .IsRequired()
                         .HasColumnType("text")
@@ -1117,10 +1107,6 @@ namespace Agw.Extensions.TaskPilot.Migrations.Postgres
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("session_policy");
-
-                    b.Property<string>("Skill")
-                        .HasColumnType("text")
-                        .HasColumnName("skill");
 
                     b.Property<string>("SourceIdsJson")
                         .IsRequired()

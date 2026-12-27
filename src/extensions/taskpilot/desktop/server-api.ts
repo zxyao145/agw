@@ -11,6 +11,7 @@ import type {
   TaskPilotRoundDetails,
   TaskPilotRoundSummary,
   TaskPilotRuleDetails,
+  TaskPilotRuleOptions,
   TaskPilotRuleSummary,
   TaskPilotRuleWriteRequest,
   TaskPilotVersionRequest,
@@ -24,6 +25,7 @@ export function createTaskPilotApi(extension: ExtensionApi) {
 
   return {
     listRules: () => get<TaskPilotRuleSummary[]>("rules/list"),
+    getRuleOptions: () => get<TaskPilotRuleOptions>("rules/options"),
     getRule: (id: string) => get<TaskPilotRuleDetails>("rules/get", { id }),
     createRule: (request: TaskPilotRuleWriteRequest) =>
       post<TaskPilotRuleWriteRequest, TaskPilotRuleDetails>("rules/create", request),
@@ -31,6 +33,8 @@ export function createTaskPilotApi(extension: ExtensionApi) {
       post<TaskPilotRuleWriteRequest, TaskPilotRuleDetails>("rules/update", request),
     deleteRule: (request: TaskPilotVersionRequest) =>
       post<TaskPilotVersionRequest, TaskPilotRuleDetails>("rules/delete", request),
+    purgeRule: (request: TaskPilotVersionRequest) =>
+      post<TaskPilotVersionRequest, string>("rules/purge", request),
     pauseRule: (request: TaskPilotVersionRequest) =>
       post<TaskPilotVersionRequest, TaskPilotRuleDetails>("rules/pause", request),
     resumeRule: (request: TaskPilotVersionRequest) =>
@@ -38,6 +42,8 @@ export function createTaskPilotApi(extension: ExtensionApi) {
     listMatters: (ruleId?: string) =>
       get<TaskPilotMatterSummary[]>("matters/list", ruleId ? { ruleId } : undefined),
     getMatter: (id: string) => get<TaskPilotMatterDetails>("matters/get", { id }),
+    deleteMatter: (request: TaskPilotVersionRequest) =>
+      post<TaskPilotVersionRequest, string>("matters/delete", request),
     pauseMatter: (request: TaskPilotVersionRequest) =>
       post<TaskPilotVersionRequest, TaskPilotMatterSummary>("matters/pause", request),
     resumeMatter: (request: TaskPilotVersionRequest) =>

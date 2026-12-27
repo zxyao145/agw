@@ -8,8 +8,8 @@ public static class EventBuiltInSources
 {
     public const string Execution = "agw.execution";
     public const string Notifications = "agw.notifications";
-    public const string ExecutionCeSource = "/agw/executions";
-    public const string NotificationsCeSource = "/agw/notifications";
+    public const string ExecutionCeSource = "agw/executions";
+    public const string NotificationsCeSource = "agw/notifications";
     public const string ExecutionCompletedType = "agw.execution.completed";
     public const string NotificationAnsweredType = "agw.notification.answered";
 

@@ -6,7 +6,9 @@ using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Infrastructure.Maf;
+using Agw.Agents.Execution.Inbound.Facades;
 using Agw.Agents.Execution.Turns;
+using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
 using Agw.Tools.HumanInteraction;
 using Microsoft.Agents.AI;
@@ -21,6 +23,24 @@ public sealed class UnattendedAgentExecutionTests : IDisposable
 
     public void Dispose() => _executionScope.Dispose();
 
+    [Theory]
+    [InlineData("ext:taskpilot", AgentTargetKind.Agent, false, HumanInteractionPolicy.Reject)]
+    [InlineData("ext:taskpilot", AgentTargetKind.Agent, true, HumanInteractionPolicy.Allow)]
+    [InlineData("ext:taskpilot", AgentTargetKind.Agentflow, false, HumanInteractionPolicy.Reject)]
+    [InlineData("ext:taskpilot", AgentTargetKind.Agentflow, true, HumanInteractionPolicy.Allow)]
+    [InlineData("delivery:event", AgentTargetKind.Agent, true, HumanInteractionPolicy.Reject)]
+    [InlineData("delivery:event", AgentTargetKind.Agentflow, false, HumanInteractionPolicy.AllowAskUserQuestion)]
+    public void GetHumanInteractionPolicy_OnlyExtensionRunsCanOptIntoInteraction(
+        string caller,
+        AgentTargetKind kind,
+        bool allowHumanInteraction,
+        HumanInteractionPolicy expected
+    )
+    {
+        var execution = new BackgroundExecution { CallerKey = caller, TargetKind = kind };
+        Assert.Equal(expected, BackgroundExecutionFacade.GetHumanInteractionPolicy(execution, allowHumanInteraction));
+    }
+
     [Fact]
     public async Task RunAsync_UnattendedApprovalRequest_FailsExplicitly()
     {
@@ -32,6 +52,42 @@ public sealed class UnattendedAgentExecutionTests : IDisposable
 
         Assert.Equal(ErrorCodes.AgentExecutionFailed.Code, exception.Code);
         Assert.Contains("unattended", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RunAsync_RejectedQuestion_DoesNotLeavePendingApprovalInSession()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var agent = new UnattendedTestAgent(true) { ToolName = "ask_user_question", RequiresInput = true };
+        var session = await agent.CreateSessionAsync(token);
+
+        var error = await Assert.ThrowsAsync<AgwException>(() =>
+            RunUnattendedAsync(agent, AgwPermissionMode.FullAccess, token, session: session)
+        );
+
+        Assert.Contains("ask_user_question", error.Message);
+        Assert.Null(MafApprovalBatchAgent.ReadBatch(session));
+    }
+
+    [Fact]
+    public async Task RunAsync_UnattendedWithPreviousUnansweredQuestion_ProcessesNewInput()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var agent = new UnattendedTestAgent(true) { ToolName = "ask_user_question", RequiresInput = true };
+        var pipeline = new MafApprovalBatchAgent(agent, null, []);
+        var session = await pipeline.CreateSessionAsync(token);
+        await foreach (var _ in pipeline.RunStreamingAsync("ask", session, cancellationToken: token)) { }
+        Assert.NotNull(MafApprovalBatchAgent.ReadBatch(session));
+
+        agent.ApprovalRounds = 0;
+        var messages = await RunUnattendedAsync(agent, AgwPermissionMode.FullAccess, token, session: session);
+
+        Assert.Contains(
+            messages,
+            message => message.Contents.OfType<AgwTextContent>().Any(text => text.Content == "done")
+        );
+        Assert.Null(MafApprovalBatchAgent.ReadBatch(session));
+        Assert.Equal(0, agent.ExecutedTools);
     }
 
     [Fact]
@@ -134,7 +190,8 @@ public sealed class UnattendedAgentExecutionTests : IDisposable
         UnattendedTestAgent agent,
         AgwPermissionMode? permissionMode,
         CancellationToken cancellationToken,
-        IConversationHistoryWriter? history = null
+        IConversationHistoryWriter? history = null,
+        AgentSession? session = null
     )
     {
         var pipeline = new MafApprovalBatchAgent(
@@ -142,7 +199,7 @@ public sealed class UnattendedAgentExecutionTests : IDisposable
             new HumanInteractionContextAccessor(new AgentExecutionContextAccessor()),
             []
         );
-        var session = await pipeline.CreateSessionAsync(cancellationToken);
+        session ??= await pipeline.CreateSessionAsync(cancellationToken);
         await using var runtime = new AgentRuntime(
             NullLogger.Instance,
             pipeline,

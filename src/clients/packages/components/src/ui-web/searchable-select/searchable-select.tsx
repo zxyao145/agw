@@ -36,6 +36,7 @@ type SearchableSelectBaseProps = {
   placeholder: string;
   searchPlaceholder: string;
   required?: boolean;
+  invalid?: boolean;
   disabled?: boolean;
   isLoading?: boolean;
   errorMessage?: string | null;
@@ -164,6 +165,7 @@ export function SearchableSelect(props: SearchableSelectProps) {
             className="w-full justify-between gap-2 overflow-hidden font-normal"
             disabled={disabled}
             aria-label={ariaLabel ?? label}
+            aria-invalid={props.invalid || undefined}
           />
         }
       >

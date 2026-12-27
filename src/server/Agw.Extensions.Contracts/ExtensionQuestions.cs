@@ -63,6 +63,7 @@ public interface IExtensionQuestionChannel
 
 public interface IQuestionChannelFacade
 {
+    Task<QuestionChannelSettings> GetAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<QuestionChannelAddress>> GetEnabledAsync(CancellationToken cancellationToken);
     Task<QuestionDeliveryResult> SendAsync(
         QuestionChannelAddress address,

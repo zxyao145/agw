@@ -104,7 +104,7 @@ test("editing a source without a saved token requires a new Bearer Token", () =>
     name: "http.orders",
     kind: 2,
     managedBy: "user",
-    ceSource: "/agw/sources/source-1",
+    ceSource: "agw/sources/source-1",
     config: {
       eventTypes: ["shop.order.*"],
       request: { url: "https://example.test/orders", auth: { kind: "none" } },
@@ -293,7 +293,7 @@ test("unrepresentable saved interval requires a new selection", () => {
     name: "http.orders",
     kind: 2,
     managedBy: "user",
-    ceSource: "/agw/sources/source-1",
+    ceSource: "agw/sources/source-1",
     config: {
       eventTypes: ["shop.order.*"],
       request: { url: "https://example.test/orders" },
@@ -318,7 +318,7 @@ test("editing unrelated fields preserves commas in saved event types and content
     name: "webhook.orders",
     kind: 1,
     managedBy: "user",
-    ceSource: "/agw/sources/source-1",
+    ceSource: "agw/sources/source-1",
     config: {
       eventTypes: ["shop.order,created"],
       contentTypes: ['application/json; profile="a,b"'],
@@ -359,7 +359,7 @@ test("sourceToForm rejects unsupported saved configuration values", () => {
     name: "http.orders",
     kind: 2,
     managedBy: "user",
-    ceSource: "/agw/sources/source-1",
+    ceSource: "agw/sources/source-1",
     config: {
       eventTypes: ["shop.order.*"],
       request: { url: "https://example.test/orders", method: "DELETE" },
@@ -413,7 +413,7 @@ test("sourceToForm rejects saved pagination and Webhook fields with the wrong ty
     name: "http.orders",
     kind: 2,
     managedBy: "user",
-    ceSource: "/agw/sources/source-1",
+    ceSource: "agw/sources/source-1",
     config: {
       eventTypes: ["shop.order.*"],
       request: { url: "https://example.test/orders" },

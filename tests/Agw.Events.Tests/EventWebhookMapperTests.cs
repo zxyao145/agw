@@ -14,7 +14,7 @@ public sealed class EventWebhookMapperTests
         using var body = JsonDocument.Parse(
             """{"action":"opened","issue":{"number":42,"title":"Login fails","state":"open","html_url":"https://example.test/issues/42","updated_at":"2026-11-08T09:31:00Z"}}"""
         );
-        var source = new EventSource { Id = Guid.CreateVersion7(), CeSource = "/agw/sources/issues" };
+        var source = new EventSource { Id = Guid.CreateVersion7(), CeSource = "agw/sources/issues" };
         var config = new EventWebhookMappingConfig
         {
             Id = Rule("""{"var":"headers.X-GitHub-Delivery"}"""),
@@ -36,7 +36,7 @@ public sealed class EventWebhookMapperTests
 
         Assert.Equal("delivery-42", draft.Id);
         Assert.Equal("com.github.issue.opened", draft.Type);
-        Assert.Equal("/agw/sources/issues", draft.Source);
+        Assert.Equal("agw/sources/issues", draft.Source);
         Assert.Equal("acme/app#42", draft.Subject);
         Assert.Equal(new DateTimeOffset(2026, 11, 8, 9, 31, 0, TimeSpan.Zero), draft.Time);
         Assert.Equal(new[] { "state:open" }, draft.Tags);

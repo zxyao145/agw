@@ -58,7 +58,8 @@ public sealed class EventSourceNamesTests
     {
         var execution = EventBuiltInSources.Get(EventBuiltInSources.Execution);
 
-        Assert.Equal("/agw/executions", execution.CeSource);
+        Assert.Equal("agw/executions", execution.CeSource);
+        Assert.Equal("agw/notifications", EventBuiltInSources.Get(EventBuiltInSources.Notifications).CeSource);
         Assert.Equal(["agw.execution.completed"], execution.EventTypes);
         Assert.Equal(2, EventBuiltInSources.All.Count);
         var error = Assert.Throws<AgwException>(() => EventBuiltInSources.Get("agw.unknown"));

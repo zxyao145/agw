@@ -183,6 +183,10 @@ internal sealed partial class TaskPilotExecutionCoordinator
         matter.Version++;
         await TaskPilotRoundTransitions.ReleaseOccupancyAsync(dbContext, round.Id, cancellationToken);
         TaskPilotTelemetry.RecordRoundTransition(round.State);
+        if (matter.State == TaskPilotMatterState.Deleting)
+        {
+            await TryFinishDeletionAsync(dbContext, matter, cancellationToken);
+        }
         await StartRunnableAsync(dbContext, context, cancellationToken);
     }
 
@@ -419,6 +423,10 @@ internal sealed partial class TaskPilotExecutionCoordinator
         TaskPilotMatter matter =
             await dbContext.Matters.SingleOrDefaultAsync(row => row.Id == card.RootId, cancellationToken)
             ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+        if (matter.State == TaskPilotMatterState.Deleting)
+        {
+            return ExtensionEventHandlerResult.Succeeded;
+        }
         TaskPilotRound askingRound =
             await dbContext.Rounds.SingleOrDefaultAsync(
                 row => row.Id == card.RoundId && row.RootId == matter.Id,
@@ -541,7 +549,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
             row => row.Id == data.MatterId,
             cancellationToken
         );
-        if (matter is null || matter.State == TaskPilotMatterState.Stopped)
+        if (matter is null || matter.State is TaskPilotMatterState.Stopped or TaskPilotMatterState.Deleting)
         {
             return ExtensionEventHandlerResult.Succeeded;
         }
@@ -797,28 +805,17 @@ internal sealed partial class TaskPilotExecutionCoordinator
     )
     {
         JsonSerializerOptions jsonOptions = context.JsonOptions;
-        int attentionCount = await StageAskCardsAsync(
-            dbContext,
-            context,
-            jsonOptions,
-            rule,
-            matter,
-            round,
-            receipt,
-            cancellationToken
-        );
-        attentionCount += StageNoticeCards(dbContext, context, jsonOptions, rule, matter, round, receipt);
+        int attentionCount = await StageAskCardsAsync(dbContext, context, matter, round, receipt, cancellationToken);
+        attentionCount += StageNoticeCards(dbContext, context, matter, round, receipt);
         await ResolveReceiptCardsAsync(dbContext, jsonOptions, matter, receipt, cancellationToken);
         await StageReceiptReviewsAsync(dbContext, context, matter, round, receipt, cancellationToken);
         EnqueueReceiptEvents(dbContext, jsonOptions, rule, round, receipt);
-        StageReceiptSummary(dbContext, context, jsonOptions, rule, matter, round, attentionCount);
+        StageReceiptSummary(dbContext, context, rule, matter, round, attentionCount);
     }
 
     private async Task<int> StageAskCardsAsync(
         TaskPilotDbContext dbContext,
         IExtensionContext context,
-        JsonSerializerOptions jsonOptions,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotRound round,
         TaskPilotReceipt receipt,
@@ -828,7 +825,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
         int attentionCount = 0;
         foreach (TaskPilotReceiptAsk ask in receipt.Ask)
         {
-            if (await StageAskCardAsync(dbContext, context, jsonOptions, rule, matter, round, ask, cancellationToken))
+            if (await StageAskCardAsync(dbContext, context, matter, round, ask, cancellationToken))
                 attentionCount++;
         }
 
@@ -838,8 +835,6 @@ internal sealed partial class TaskPilotExecutionCoordinator
     private async Task<bool> StageAskCardAsync(
         TaskPilotDbContext dbContext,
         IExtensionContext context,
-        JsonSerializerOptions jsonOptions,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotRound round,
         TaskPilotReceiptAsk ask,
@@ -871,7 +866,6 @@ internal sealed partial class TaskPilotExecutionCoordinator
             ask.Options,
             ask.Recommend,
             allowText: ask.Options.Count == 0,
-            DeserializeChannels(rule, jsonOptions),
             $"card:{card.Id:D}",
             round.HeadEventId
         );
@@ -888,8 +882,6 @@ internal sealed partial class TaskPilotExecutionCoordinator
     private int StageNoticeCards(
         TaskPilotDbContext dbContext,
         IExtensionContext context,
-        JsonSerializerOptions jsonOptions,
-        TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotRound round,
         TaskPilotReceipt receipt
@@ -922,7 +914,6 @@ internal sealed partial class TaskPilotExecutionCoordinator
                 [],
                 null,
                 allowText: false,
-                DeserializeChannels(rule, jsonOptions),
                 $"card:{card.Id:D}",
                 round.HeadEventId
             );
@@ -993,7 +984,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
             {
                 Id = $"round:{round.Id:D}:{emitted.Id}",
                 Type = emitted.Type,
-                Source = $"/agw/extensions/{TaskPilotExtension.ExtensionId:D}/rules/{rule.Id:D}",
+                Source = $"{EventSourceNames.ExtensionCeSource(TaskPilotExtension.ExtensionId)}/rules/{rule.Id:D}",
                 Time = _timeProvider.GetUtcNow(),
                 Subject = emitted.Subject,
                 Scope = emitted.Scope,
@@ -1022,7 +1013,6 @@ internal sealed partial class TaskPilotExecutionCoordinator
     private void StageReceiptSummary(
         TaskPilotDbContext dbContext,
         IExtensionContext context,
-        JsonSerializerOptions jsonOptions,
         TaskPilotRule rule,
         TaskPilotMatter matter,
         TaskPilotRound round,
@@ -1056,7 +1046,6 @@ internal sealed partial class TaskPilotExecutionCoordinator
                 [],
                 null,
                 allowText: false,
-                DeserializeChannels(rule, jsonOptions),
                 $"card:{summary.Id:D}",
                 round.HeadEventId
             );
@@ -1179,7 +1168,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
         {
             Id = $"{review.Id:D}:due:{review.RequestSeq}",
             Type = "taskpilot.review.due",
-            Source = $"/agw/extensions/{TaskPilotExtension.ExtensionId:D}/reviews/{review.Id:D}",
+            Source = $"{EventSourceNames.ExtensionCeSource(TaskPilotExtension.ExtensionId)}/reviews/{review.Id:D}",
             Subject = matter.Id.ToString("D"),
             Time = _timeProvider.GetUtcNow(),
             DataContentType = "application/json",
@@ -1311,7 +1300,4 @@ internal sealed partial class TaskPilotExecutionCoordinator
             && item.TryGetInt64(out value)
             && value >= 0;
     }
-
-    private static string[] DeserializeChannels(TaskPilotRule rule, JsonSerializerOptions jsonOptions) =>
-        JsonSerializer.Deserialize<string[]>(rule.ChannelsJson, jsonOptions) ?? [];
 }

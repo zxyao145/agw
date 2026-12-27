@@ -42,9 +42,43 @@ public sealed partial class EventStagingTests
         Assert.Equal(EventSourceKind.Publisher, source.Kind);
         Assert.Equal(EventManagedBy.Agw, source.ManagedBy);
         Assert.Equal(EventBuiltInSources.Execution, source.ManagedKey);
-        Assert.Equal("/agw/executions", source.CeSource);
-        Assert.Equal(source.Id, (await db.Events.SingleAsync(TestContext.Current.CancellationToken)).SourceId);
+        Assert.Equal("agw/executions", source.CeSource);
+        var record = await db.Events.SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(source.Id, record.SourceId);
+        Assert.Equal(source.CeSource, record.CeSource);
         Assert.False(result.Duplicate);
+    }
+
+    [Fact]
+    public async Task StageAsync_LegacySource_NormalizesBeforeCheckingPublisherAndDuplicates()
+    {
+        using var user = PushUser("owner");
+        await using var host = await StagingHost.CreateAsync(true);
+        await using var scope = host.Services.CreateAsyncScope();
+        var staging = scope.ServiceProvider.GetRequiredService<IEventStaging>();
+        var token = TestContext.Current.CancellationToken;
+        var request = new EventStagingRequest
+        {
+            BuiltInSource = EventBuiltInSources.Execution,
+            Event = new CloudEventDraft
+            {
+                Id = "completion-1",
+                Type = "agw.execution.completed",
+                Source = "/agw/executions/turn-1",
+            },
+        };
+
+        var first = await staging.StageAsync(request, token);
+        var retry = await staging.StageAsync(
+            request with
+            {
+                Event = request.Event with { Source = "agw/executions/turn-1" },
+            },
+            token
+        );
+
+        Assert.True(retry.Duplicate);
+        Assert.Equal(first.EventId, retry.EventId);
     }
 
     [Theory]
