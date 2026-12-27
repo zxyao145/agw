@@ -225,6 +225,10 @@ function normalizeNode(node: JSONContent, definitions: MarkdownDefinitions): JSO
     // 代码块、原文块与 front matter 的文字不变，只删除空文字节点。Text of code blocks, raw blocks and front matter
     // stays as is; only empty text nodes are dropped.
     const { content: _content, ...rest } = node;
+    // Tiptap 创建的代码块可能只有 language。Tiptap can create a code block with only a language.
+    if (type === "codeBlock" && node.attrs?.language && !node.attrs.info) {
+      rest.attrs = { ...node.attrs, info: node.attrs.language };
+    }
     const content = node.content?.filter((child) => child.text);
     return content?.length ? { ...rest, content } : rest;
   }

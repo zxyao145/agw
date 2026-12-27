@@ -239,6 +239,17 @@ test("image destinations and titles are written by mdast-util-to-markdown and al
   );
 });
 
+test("code blocks created with only a language keep it when saved and reopened", () => {
+  for (const language of ["plaintext", "yaml"]) {
+    const loaded = openMarkdown("properties:\n");
+    const { editor } = loaded;
+    editor.commands.setCodeBlock({ language });
+    const written = save(loaded);
+    assert.equal(written, `${FENCE}${language}\nproperties:\n${FENCE}\n`);
+    assert.equal(reparse(written, editor).child(0).attrs.language, language);
+  }
+});
+
 test("code blocks switch to a fence when the indented form cannot hold their content or info", () => {
   const source = "Text.\n\n    indented\n\nMore.\n\n    ```\n    not a fence\n";
   const blank = openMarkdown(source);
@@ -551,6 +562,70 @@ test("a file holding only front matter gets a body typed into its empty paragrap
     replaceText(loaded.editor, paragraph.pos, paragraph.node, "Body.");
     assert.equal(save(loaded), expected, JSON.stringify(source));
   }
+});
+
+test("a leading divider stays a divider when another three-dash line is added", () => {
+  const loaded = openMarkdown("---\n\nBefore.\n");
+  const { editor } = loaded;
+  editor.commands.insertContentAt(editor.state.doc.content.size, { type: "horizontalRule" });
+  assert.equal(save(loaded), "***\n\nBefore.\n\n---\n");
+});
+
+test("HTML copied into Mixed keeps Markdown link, image and numbered list content", () => {
+  const loaded = openMarkdown("Before.\n");
+  loaded.editor.commands.setContent(
+    '<ol start="3" type="a"><li><a href="/a" class="link" target="_self" rel="next" title="Page">Page</a></li></ol>' +
+      '<p><img src="a.png" width="100" height="50" title=""><img src="b.png" alt="B" title="Logo"></p>',
+  );
+  assert.equal(save(loaded), '3. [Page](/a "Page")\n\n![](a.png)![B](b.png "Logo")\n');
+});
+
+test("nested lists, dividers and quotes keep their boundaries", () => {
+  for (const html of [
+    "<blockquote><ul><li>a</li></ul><ul><li>b</li></ul></blockquote>",
+    "<ul><li>before<hr><p>after</p></li></ul>",
+    "<ul><li>before<hr></li></ul>",
+    "<ul><li>before<ul><li></li></ul></li></ul>",
+    "<ul><li>before<blockquote>a</blockquote><blockquote>b</blockquote></li></ul>",
+    "<ul><li>before<ol><li>a</li></ol><ol><li>b</li></ol></li></ul>",
+  ]) {
+    const loaded = openMarkdown("Before.\n");
+    loaded.editor.commands.setContent(html);
+    assert.equal(reparse(save(loaded), loaded.editor).textContent, loaded.editor.state.doc.textContent);
+    loaded.editor.destroy();
+  }
+});
+
+test("a single item with only a nested list can become tight after its text is deleted", () => {
+  const loaded = openMarkdown("- before\n\n  - nested\n");
+  const { node, pos } = find(loaded.editor, (child) => child.isText && child.text === "before");
+  loaded.editor.view.dispatch(loaded.editor.state.tr.delete(pos, pos + node.nodeSize));
+  assert.equal(save(loaded), "-\n  - nested\n");
+});
+
+test("table image descriptions keep literal markup, backslashes, pipes and line breaks", () => {
+  const loaded = openMarkdown("| head |\n| --- |\n| body |\n");
+  const { editor } = loaded;
+  const { pos } = find(editor, (node) => node.isTextblock && node.textContent === "body");
+  const alt = "a|b\n[code] \x60 &amp; \\";
+  const image = editor.schema.nodes.image.create({ src: "logo.png", alt });
+  editor.view.dispatch(editor.state.tr.insert(pos + 1, image));
+  const table = reparse(save(loaded), editor).firstChild!;
+  assert.equal(table.child(1).child(0).child(0).firstChild!.attrs.alt, alt);
+});
+
+test("tabs in list text and Windows line endings in pasted code survive a save", () => {
+  const loaded = openMarkdown("Before.\n");
+  loaded.editor.commands.setContent({
+    type: "doc",
+    content: [
+      { type: "bulletList", content: [{ type: "listItem", content: [
+        { type: "paragraph", content: [{ type: "text", text: "a\tb" }] },
+      ] }] },
+      { type: "codeBlock", content: [{ type: "text", text: "x\r\ny" }] },
+    ],
+  });
+  assert.equal(reparse(save(loaded), loaded.editor).textContent, "a\tbx\ny");
 });
 
 test("a document that cannot be written back throws MarkdownRoundTripError with the differing block path and types", () => {
