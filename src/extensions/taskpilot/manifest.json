@@ -14,7 +14,7 @@
     "permissions": { "events": { "publish": ["taskpilot.*"], "publishRoot": true } }
   },
   "desktop": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "contributes": {
       "ribbon": [
         {

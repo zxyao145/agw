@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@agw/extension-sdk/ui";
 import { MessagesSquare, Plus, Search, Send, Trash2, UserRound } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 
 type FeishuAppMode = "Webhook" | "App";
 type TargetKind = "Chat" | "User";
@@ -306,7 +306,7 @@ export function ApplicationForm({
   const [mode, setMode] = useState<FeishuAppMode>(app?.mode ?? "App");
   const firstApp = apps[0];
   return (
-    <form className="grid gap-4" onSubmit={(event) => submitForm(event, onSave)}>
+    <form className="grid gap-4">
       <div className="section-heading">
         <div className="flex flex-wrap items-center gap-2">
           <h2 id="application-heading" className="font-semibold">
@@ -344,7 +344,12 @@ export function ApplicationForm({
           )}
         </div>
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-          <Button type="submit" size="sm" disabled={busy}>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={busy}
+            onClick={(event) => submitForm(event, onSave)}
+          >
             {app ? "Save changes" : "Create application"}
           </Button>
           {app?.mode === "App" && mode === "App" && (
@@ -511,7 +516,7 @@ export function DestinationForm({
   const [kind, setKind] = useState<TargetKind>(userLimitReached ? "Chat" : "User");
   const [chat, setChat] = useState<Chat>({ name: "", receiveId: "" });
   return (
-    <form onSubmit={(event) => submitForm(event, onSave)}>
+    <form>
       <fieldset className="grid min-w-0 gap-2" disabled={busy}>
         {discovered.length > 0 && (
           <Select
@@ -585,7 +590,12 @@ export function DestinationForm({
               onChange={(event) => setChat({ ...chat, receiveId: event.target.value })}
             />
           </div>
-          <Button type="submit" variant="outline" className="min-[460px]:max-md:col-span-2">
+          <Button
+            type="submit"
+            variant="outline"
+            className="min-[460px]:max-md:col-span-2"
+            onClick={(event) => submitForm(event, onSave)}
+          >
             <Plus /> Add destination
           </Button>
         </div>
@@ -598,9 +608,12 @@ export function DestinationForm({
   );
 }
 
-function submitForm(event: FormEvent<HTMLFormElement>, save: (values: FormData) => void) {
+// 沙箱会在 submit 事件前阻止提交，激活提交按钮时主动校验表单。
+// The sandbox blocks submission before the submit event, so validate when the submit button is activated.
+function submitForm(event: MouseEvent<HTMLButtonElement>, save: (values: FormData) => void) {
   event.preventDefault();
-  save(new FormData(event.currentTarget));
+  const form = event.currentTarget.form;
+  if (form?.reportValidity()) save(new FormData(form));
 }
 
 async function request<T>(

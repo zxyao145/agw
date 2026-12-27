@@ -38,7 +38,6 @@ export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
   const context = extension.context;
   const [section, setSection] = React.useState<Section>("matters");
   const [guideOpen, setGuideOpen] = React.useState(false);
-  const [serverName, setServerName] = React.useState(context.get().server.name);
   const [rules, setRules] = React.useState<TaskPilotRuleSummary[]>([]);
   const [matters, setMatters] = React.useState<TaskPilotMatterSummary[]>([]);
   const [projects, setProjects] = React.useState<ContextProject[]>([]);
@@ -62,8 +61,7 @@ export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
   }, [context]);
 
   React.useEffect(() => {
-    const subscription = context.onDidChange((next) => {
-      setServerName(next.server.name);
+    const subscription = context.onDidChange(() => {
       void refreshContextOptions().catch(showError);
     });
     void refreshContextOptions().catch(showError);
@@ -191,7 +189,6 @@ export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
         <div className="flex min-w-0 items-center gap-2">
           <ListTodo className="size-4 shrink-0 text-muted-foreground" />
           <h1 className="text-sm font-semibold">TaskPilot</h1>
-          <span className="truncate text-xs text-muted-foreground">{serverName}</span>
         </div>
         <Tabs value={section} onValueChange={(value) => setSection(value as Section)}>
           <TabsList className="h-8">

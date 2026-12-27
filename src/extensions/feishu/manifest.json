@@ -13,7 +13,7 @@
     "entryType": "Agw.Extensions.Feishu.FeishuExtension"
   },
   "desktop": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "contributes": {
       "mainViews": [
         {

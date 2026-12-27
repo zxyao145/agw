@@ -179,7 +179,9 @@ export function RuleEditor({
       change({ [field]: event.target.value } as Partial<RuleFormState>),
   });
 
-  async function save(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+  // 沙箱会在 submit 事件前阻止提交，点击和按 Enter 都会激活提交按钮。
+  // The sandbox blocks submission before the submit event. Both clicks and Enter activate the submit button.
+  async function save(event: React.MouseEvent<HTMLButtonElement>): Promise<void> {
     event.preventDefault();
     const nextErrors = validateRuleForm(form);
     setErrors(nextErrors);
@@ -270,6 +272,7 @@ export function RuleEditor({
             <Button
               type="submit"
               form={FORM_ID}
+              onClick={(event) => void save(event)}
               size="sm"
               className="h-7 text-xs"
               disabled={view.busy}
@@ -296,12 +299,7 @@ export function RuleEditor({
         </p>
       ) : null}
 
-      <form
-        id={FORM_ID}
-        noValidate
-        onSubmit={(event) => void save(event)}
-        className="relative min-h-0 flex-1 overflow-auto"
-      >
+      <form id={FORM_ID} noValidate className="relative min-h-0 flex-1 overflow-auto">
         <fieldset disabled={deleted} className="grid max-w-3xl gap-4 px-4 py-4">
           <FormSection title="1. Basics" description="Name the rule and choose what it does.">
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
