@@ -6,7 +6,7 @@ namespace Agw.Extensions.TaskPilot;
 
 internal sealed partial class TaskPilotExecutionCoordinator
 {
-    public async Task DeleteMatterAsync(
+    public async Task<bool> DeleteMatterAsync(
         TaskPilotDbContext db,
         IExtensionContext context,
         TaskPilotMatter matter,
@@ -56,7 +56,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
             CancelSchedule($"delivery:{delivery.Id:D}:tick", delivery.Version + 1);
         }
 
-        await TryFinishDeletionAsync(db, matter, ct);
+        return await TryFinishDeletionAsync(db, matter, ct);
 
         void CancelSchedule(string key, long sequence) =>
             ExtensionOutbox.Enqueue(
@@ -68,12 +68,16 @@ internal sealed partial class TaskPilotExecutionCoordinator
             );
     }
 
-    public static async Task TryFinishDeletionAsync(TaskPilotDbContext db, TaskPilotMatter matter, CancellationToken ct)
+    public static async Task<bool> TryFinishDeletionAsync(
+        TaskPilotDbContext db,
+        TaskPilotMatter matter,
+        CancellationToken ct
+    )
     {
         // 保留取消中的执行记录和并发名额，直到执行结束。Keep the round and its slot until cancellation finishes.
         var rounds = await db.Rounds.Where(row => row.RootId == matter.Id).ToArrayAsync(ct);
         if (rounds.Any(round => round.State == TaskPilotRoundState.Cancelling))
-            return;
+            return false;
 
         // 通知创建或更新完成后才能使用正确的版本关闭通知。
         // Wait for the notification ID and current version before closing an open notification.
@@ -84,7 +88,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
                 || (card.State == TaskPilotCardState.Open && card.NotificationUpdateOutboxId != null)
             )
         )
-            return;
+            return false;
         foreach (var card in cards.Where(card => card.State == TaskPilotCardState.Open))
         {
             card.State = TaskPilotCardState.Closed;
@@ -110,5 +114,6 @@ internal sealed partial class TaskPilotExecutionCoordinator
         );
         db.Rounds.RemoveRange(rounds);
         db.Matters.Remove(matter);
+        return true;
     }
 }

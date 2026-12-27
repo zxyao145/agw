@@ -143,6 +143,13 @@ internal sealed record TaskPilotEndpoint
         },
         new()
         {
+            Id = "rules-purge",
+            Method = "POST",
+            Path = "rules/purge",
+            Summary = "Permanently delete a deleted rule, its matters and their history",
+        },
+        new()
+        {
             Id = "rules-pause",
             Method = "POST",
             Path = "rules/pause",

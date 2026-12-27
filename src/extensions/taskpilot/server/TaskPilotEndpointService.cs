@@ -169,6 +169,11 @@ internal sealed class TaskPilotEndpointService
                 ReadBody<TaskPilotVersionRequest>(request, context),
                 cancellationToken
             ),
+            "rules-purge" => await PurgeRuleAsync(
+                context,
+                ReadBody<TaskPilotVersionRequest>(request, context),
+                cancellationToken
+            ),
             "rules-pause" => await SetRulePausedAsync(
                 context,
                 ReadBody<TaskPilotVersionRequest>(request, context),
@@ -473,6 +478,47 @@ internal sealed class TaskPilotEndpointService
         );
         await _execution.CancelRuleRoundsAsync(_dbContext, context, rule, cancellationToken);
         return await RuleResponseAsync(rule, context, cancellationToken);
+    }
+
+    private async Task<ExtensionEndpointResponse> PurgeRuleAsync(
+        IExtensionContext context,
+        TaskPilotVersionRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        TaskPilotRule rule =
+            await _dbContext.Rules.SingleOrDefaultAsync(row => row.Id == request.Id, cancellationToken)
+            ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+        EnsureVersion(rule.Version, request.Version);
+        if (rule.DeletedAt is null)
+        {
+            throw new AgwException(
+                ErrorCodes.ExtensionOperationConflict,
+                "Delete the rule before removing it permanently."
+            );
+        }
+
+        var matters = await _dbContext.Matters.Where(row => row.RootId == rule.Id).ToArrayAsync(cancellationToken);
+        foreach (var matter in matters)
+        {
+            // 后台回调仍需访问规则，全部事项清理完成后才能一起提交。
+            // Pending callbacks need the rule. Commit only when every matter can be removed.
+            if (
+                matter.State == TaskPilotMatterState.Deleting
+                || !await _execution.DeleteMatterAsync(_dbContext, context, matter, cancellationToken)
+            )
+            {
+                throw new AgwException(
+                    ErrorCodes.ExtensionOperationConflict,
+                    "A round is still being cancelled or a notification is pending. Try again when it finishes."
+                );
+            }
+        }
+        _dbContext.RuleRevisions.RemoveRange(
+            await _dbContext.RuleRevisions.Where(row => row.RootId == rule.Id).ToArrayAsync(cancellationToken)
+        );
+        _dbContext.Rules.Remove(rule);
+        return JsonResponse(rule.Id, context.JsonOptions);
     }
 
     private async Task<ExtensionEndpointResponse> SetRulePausedAsync(

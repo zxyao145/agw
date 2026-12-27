@@ -33,6 +33,8 @@ export function createTaskPilotApi(extension: ExtensionApi) {
       post<TaskPilotRuleWriteRequest, TaskPilotRuleDetails>("rules/update", request),
     deleteRule: (request: TaskPilotVersionRequest) =>
       post<TaskPilotVersionRequest, TaskPilotRuleDetails>("rules/delete", request),
+    purgeRule: (request: TaskPilotVersionRequest) =>
+      post<TaskPilotVersionRequest, string>("rules/purge", request),
     pauseRule: (request: TaskPilotVersionRequest) =>
       post<TaskPilotVersionRequest, TaskPilotRuleDetails>("rules/pause", request),
     resumeRule: (request: TaskPilotVersionRequest) =>

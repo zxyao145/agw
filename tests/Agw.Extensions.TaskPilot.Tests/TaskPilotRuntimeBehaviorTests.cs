@@ -1146,6 +1146,131 @@ public sealed class TaskPilotRuntimeBehaviorTests
     }
 
     [Fact]
+    public async Task PurgeRule_DeletedRule_RemovesOnlyItsRevisionsMattersAndHistory()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var rule = NewRule(paused: true);
+            var other = NewRule(paused: true);
+            await using (var db = CreateDbContext(host, generation))
+            {
+                db.UserStates.Add(NewUserState());
+                db.Rules.AddRange(rule, other);
+                foreach (var item in new[] { rule, other })
+                {
+                    db.RuleRevisions.Add(
+                        new TaskPilotRuleRevision
+                        {
+                            RootId = item.Id,
+                            Version = item.Version,
+                            SnapshotJson = JsonSerializer.Serialize(ToRuleDetails(item), JsonOptions),
+                        }
+                    );
+                }
+                await db.SaveChangesAsync(ct);
+            }
+
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, NewRuleEvent("one")), ct);
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, NewRuleEvent("two")), ct);
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(other.Id, NewRuleEvent("one")), ct);
+            var active = await Assert.ThrowsAsync<AgwException>(() => PostRuleAsync(host, "rules-purge", rule.Id, 1));
+            Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, active.Code);
+            await PostRuleAsync(host, "rules-delete", rule.Id, 1);
+            using (PushUser("taskpilot-other-user"))
+            {
+                var foreign = await Assert.ThrowsAsync<AgwException>(() =>
+                    PostRuleAsync(host, "rules-purge", rule.Id, 2)
+                );
+                Assert.Equal(ErrorCodes.ResourceNotFound.Code, foreign.Code);
+            }
+            var stale = await Assert.ThrowsAsync<AgwException>(() => PostRuleAsync(host, "rules-purge", rule.Id, 1));
+            Assert.Equal(ErrorCodes.EventSubscriptionModificationConflict.Code, stale.Code);
+            await using (var db = CreateDbContext(host, generation))
+            {
+                Assert.NotNull((await db.Rules.SingleAsync(row => row.Id == rule.Id, ct)).DeletedAt);
+                Assert.Equal(3, await db.Matters.CountAsync(ct));
+                Assert.Equal(3, await db.RoundInputs.CountAsync(ct));
+            }
+
+            var response = await PostRuleAsync(host, "rules-purge", rule.Id, 2);
+            Assert.Equal(200, response.StatusCode);
+            Assert.Equal(rule.Id, response.JsonBody!.Value.GetGuid());
+            var missing = await Assert.ThrowsAsync<AgwException>(() => PostRuleAsync(host, "rules-purge", rule.Id, 2));
+            Assert.Equal(ErrorCodes.ResourceNotFound.Code, missing.Code);
+            await host.InvokeEventHandlerAsync(ExtensionId, RuleEventInvocation(rule.Id, NewRuleEvent("late")), ct);
+            await using var assertions = CreateDbContext(host, generation);
+            Assert.Equal(other.Id, (await assertions.Rules.SingleAsync(ct)).Id);
+            Assert.Equal(other.Id, (await assertions.RuleRevisions.SingleAsync(ct)).RootId);
+            var remaining = await assertions.Matters.SingleAsync(ct);
+            Assert.Equal(other.Id, remaining.RootId);
+            var round = await assertions.Rounds.SingleAsync(ct);
+            Assert.Equal(remaining.Id, round.RootId);
+            Assert.Equal(round.Id, (await assertions.RoundInputs.SingleAsync(ct)).RootId);
+        }
+    }
+
+    [Fact]
+    public async Task PurgeRule_CancellationPending_PreservesHistoryUntilExecutionEnds()
+    {
+        (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var seeded = await SeedRunningRoundAsync(host, generation);
+            await PostRuleAsync(host, "rules-delete", seeded.RuleId, 1);
+            var busy = await Assert.ThrowsAsync<AgwException>(() =>
+                PostRuleAsync(host, "rules-purge", seeded.RuleId, 2)
+            );
+            Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, busy.Code);
+            await using (var db = CreateDbContext(host, generation))
+            {
+                Assert.Equal(TaskPilotRoundState.Cancelling, (await db.Rounds.SingleAsync(ct)).State);
+                Assert.Equal(seeded.RoundId, (await db.ConcurrencySlots.SingleAsync(ct)).RoundId);
+                Assert.Equal(TaskPilotMatterState.Active, (await db.Matters.SingleAsync(ct)).State);
+            }
+            await host.InvokeEventHandlerAsync(
+                ExtensionId,
+                SystemEventInvocation(UserId, NewExecutionCompletedEvent(seeded, "Finished")),
+                ct
+            );
+            await PostRuleAsync(host, "rules-purge", seeded.RuleId, 2);
+            await using var assertions = CreateDbContext(host, generation);
+            Assert.False(await assertions.Rules.AnyAsync(ct));
+            Assert.False(await assertions.RuleRevisions.AnyAsync(ct));
+            Assert.False(await assertions.Matters.AnyAsync(ct));
+            Assert.False(await assertions.Rounds.AnyAsync(ct));
+            Assert.False(await assertions.RoundAttempts.AnyAsync(ct));
+            Assert.False(await assertions.MatterActivities.AnyAsync(ct));
+            Assert.False(await assertions.ConcurrencySlots.AnyAsync(ct));
+        }
+    }
+
+    private static Task<ExtensionRuntimeIntegrationResponse> PostRuleAsync(
+        ExtensionRuntimeIntegrationHost host,
+        string endpoint,
+        Guid id,
+        long version
+    ) =>
+        host.InvokeEndpointAsync(
+            ExtensionId,
+            endpoint,
+            JsonSerializer.SerializeToElement(
+                new
+                {
+                    method = "POST",
+                    query = new Dictionary<string, string[]>(),
+                    body = new TaskPilotVersionRequest { Id = id, Version = version },
+                },
+                JsonOptions
+            ),
+            TestContext.Current.CancellationToken
+        );
+
+    [Fact]
     public async Task DeleteMatter_QueuedMatter_RemovesHistoryAndAllowsNewEventsForTheSameKey()
     {
         (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();

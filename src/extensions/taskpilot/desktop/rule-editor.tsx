@@ -75,7 +75,7 @@ function numberOptions(options: readonly { value: number; label: string }[]): Op
 
 function subscriptionText(details: TaskPilotRuleDetails): string {
   const rule = details.rule;
-  if (rule.deletedAt) return "Deleted. Its matters and history stay available.";
+  if (rule.deletedAt) return "Its matters and history are still available.";
   if (rule.subscriptionError) return "Not receiving events: the event subscription failed.";
   if (rule.subscriptionPending) return "Connecting to the event center…";
   if (rule.subscriptionId) return "Receiving matching events.";
@@ -222,6 +222,18 @@ export function RuleEditor({
     if (result) setDetails(result);
   }
 
+  async function purgeRule(): Promise<void> {
+    if (!rule?.deletedAt) return;
+    const confirmed = await view.confirm(
+      `Permanently delete “${rule.name}”? This will delete the rule, all its matters and their entire TaskPilot history. This cannot be undone.`,
+      "Delete permanently",
+    );
+    if (confirmed)
+      await view.run("Rule permanently deleted", () =>
+        api.purgeRule({ id: rule.id, version: rule.version }),
+      );
+  }
+
   const state = rule ? ruleState(rule) : null;
 
   return (
@@ -239,7 +251,18 @@ export function RuleEditor({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {dirty ? <span className="text-xs text-muted-foreground">Unsaved changes</span> : null}
-          {rule && !deleted ? (
+          {deleted ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 text-xs text-destructive hover:text-destructive"
+              disabled={view.busy}
+              onClick={() => void purgeRule()}
+            >
+              <Trash2 />
+              Delete permanently
+            </Button>
+          ) : rule ? (
             <>
               <Button
                 variant="outline"
