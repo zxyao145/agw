@@ -3,6 +3,7 @@ import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { get } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { readLocalServerRuntime } from "../runtime/local-server-runtime";
@@ -33,6 +34,23 @@ export function isLocalServerHealthy(baseUrl: string): Promise<boolean> {
       response.resume();
     }).on("error", () => resolve(false));
   });
+}
+
+export async function waitForUpdatedServer(
+  version: string,
+  dataDirectory = getServerDataDirectory(),
+): Promise<void> {
+  const deadline = Date.now() + 110_000;
+  do {
+    const runtime = await readLocalServerRuntime(dataDirectory);
+    if (runtime) {
+      if (runtime.serverVersion.split("+", 1)[0] !== version)
+        throw new Error(`Expected Agw Server ${version}, found ${runtime.serverVersion}.`);
+      if (await isLocalServerHealthy(runtime.baseUrl)) return;
+    }
+    await delay(500);
+  } while (Date.now() < deadline);
+  throw new Error(`Agw Server ${version} did not start after the update.`);
 }
 
 export class DaemonManager {
@@ -67,6 +85,26 @@ export class DaemonManager {
       return;
     }
     throw new Error(`Unsupported desktop platform: ${this.platform}`);
+  }
+
+  // 只停止 Desktop 注册的服务，保留注册信息和用户数据。
+  // Stop only the service registered by Desktop, preserving registration and data.
+  public async stopForUpdate(): Promise<void> {
+    if (this.platform === "darwin") {
+      await execFileAsync("launchctl", [
+        "bootout",
+        `gui/${process.getuid!()}/${LAUNCH_AGENT_LABEL}`,
+      ]);
+    } else if (this.platform === "linux") {
+      await execFileAsync("systemctl", ["--user", "stop", "agw-server.service"]);
+    } else if (this.platform === "win32") {
+      await execFileAsync("schtasks.exe", ["/End", "/TN", "Agw Server"]);
+    }
+    const deadline = Date.now() + 30_000;
+    while (await readLocalServerRuntime()) {
+      if (Date.now() >= deadline) throw new Error("The local Agw Server did not stop.");
+      await delay(200);
+    }
   }
 
   public async uninstall(): Promise<void> {

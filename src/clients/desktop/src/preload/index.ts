@@ -8,6 +8,7 @@ import type {
   DesktopRuntimeState,
   DesktopSettingsUpdate,
   DesktopUpdateCheckResult,
+  DesktopUpdateProgress,
   DesktopNotificationFrame,
   ExtensionEvent,
   ExtensionPortMessage,
@@ -73,6 +74,13 @@ const bridge: AgwDesktopBridge = {
     ipcRenderer.invoke("agw:pack-local-skill", directoryName) as Promise<LocalSkillPackage>,
   checkForUpdates: () =>
     ipcRenderer.invoke("agw:check-for-updates") as Promise<DesktopUpdateCheckResult>,
+  installUpdate: (version) => ipcRenderer.invoke("agw:install-update", version),
+  onUpdateProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: DesktopUpdateProgress) =>
+      listener(progress);
+    ipcRenderer.on("agw:update-progress", handler);
+    return () => ipcRenderer.off("agw:update-progress", handler);
+  },
   waitForLocalDaemon: () => ipcRenderer.invoke("agw:wait-for-local-daemon"),
   markStartup: (stage) => {
     if (reportedStartupStages.has(stage)) return;

@@ -6,6 +6,9 @@ export type DesktopUpdateCheckResult = {
   latestVersion: string;
   publishedAt: string;
   releaseUrl: string;
-  assetName: string | null;
-  downloadUrl: string | null;
+  asset: { name: string; url: string; size: number; digest: string } | null;
 };
+
+export type DesktopUpdateProgress =
+  | { phase: "downloading"; percent: number }
+  | { phase: "installing" | "restarting" };

@@ -14,13 +14,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import type { DesktopUpdateCheckResult } from "@desktop/shared/contracts";
+import type { DesktopUpdateCheckResult, DesktopUpdateProgress } from "@desktop/shared/contracts";
 import { AgwLogo, Badge } from "@agw/components";
 import { Button } from "@agw/components";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@agw/components";
 import { cn, formatLocalDateTime } from "@agw/components";
 import { Label } from "@agw/components";
 import { ServerProfilesPanel } from "./components/server-profiles-panel";
+import { useExtensionRuntime } from "./extensions/extension-host-provider";
 import { useDesktopRuntime } from "./runtime-provider";
 import {
   Dialog,
@@ -113,6 +114,8 @@ const GITHUB_RELEASES_URL = "https://github.com/zxyao145/agw/releases";
 
 function DesktopAboutSection() {
   const desktop = useDesktopRuntime();
+  const extensionHost = useExtensionRuntime()?.host;
+  const [progress, setProgress] = React.useState<DesktopUpdateProgress | null>(null);
   const [uninstallOpen, setUninstallOpen] = React.useState(false);
   const [deleteServerData, setDeleteServerData] = React.useState(false);
   const [updateState, setUpdateState] = React.useState<UpdateCheckState>({ phase: "checking" });
@@ -151,6 +154,25 @@ function DesktopAboutSection() {
     };
   }, [checkForUpdates]);
 
+  const installUpdate = async (version: string) => {
+    const bridge = window.agwDesktop;
+    if (!bridge || progress) return;
+    if (extensionHost?.hasUnsavedChanges()) {
+      toast.error("Save your changes before updating Agw Desktop.");
+      return;
+    }
+    setProgress({ phase: "downloading", percent: 0 });
+    const unsubscribe = bridge.onUpdateProgress(setProgress);
+    try {
+      await bridge.installUpdate(version);
+    } catch (error) {
+      setProgress(null);
+      toast.error(error instanceof Error ? error.message : "Unable to install the update.");
+    } finally {
+      unsubscribe();
+    }
+  };
+
   const openExternal = async (url: string) => {
     try {
       const bridge = window.agwDesktop;
@@ -177,7 +199,8 @@ function DesktopAboutSection() {
         ? "Client"
         : "Loading…";
   const updateResult = updateState.phase === "ready" ? updateState.result : null;
-  const updateDownloadUrl = updateResult?.downloadUrl ?? null;
+  const updateTarget =
+    runtimeState?.packageFlavor === "full" ? "Desktop and the local Server" : "Desktop";
   const UpdateIcon =
     updateState.phase === "checking"
       ? LoaderCircle
@@ -203,10 +226,10 @@ function DesktopAboutSection() {
       ? "Looking for the latest stable release on GitHub."
       : updateState.phase === "error"
         ? updateState.message
-        : updateResult?.status === "available" && !updateDownloadUrl
-          ? `No ${editionLabel} installer is available for ${platformLabel} ${runtimeState?.architecture ?? ""}. Open the release to review the available downloads.`
+        : updateResult?.status === "available" && !updateResult.asset
+          ? `Automatic updates are unavailable for this ${editionLabel} installation on ${platformLabel} ${runtimeState?.architecture ?? ""}.`
           : updateResult?.status === "available"
-            ? `Released ${formatLocalDateTime(updateResult.publishedAt)}. The matching ${editionLabel} package will download in your browser.`
+            ? `Released ${formatLocalDateTime(updateResult.publishedAt)}. ${updateTarget} will update and restart automatically.${runtimeState?.platform === "linux" ? " Linux may ask for administrator approval." : ""}`
             : updateResult?.status === "ahead"
               ? `This is newer than the latest stable release, ${updateResult.latestVersion}. No downgrade is offered.`
               : updateResult
@@ -299,9 +322,9 @@ function DesktopAboutSection() {
                 <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">
                   {updateDescription}
                 </p>
-                {updateResult?.assetName ? (
+                {updateResult?.asset ? (
                   <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
-                    {updateResult.assetName}
+                    {updateResult.asset.name}
                   </p>
                 ) : null}
               </div>
@@ -312,9 +335,13 @@ function DesktopAboutSection() {
                 <Button size="sm" onClick={() => void checkForUpdates()}>
                   <RefreshCw /> Retry
                 </Button>
-              ) : updateResult?.status === "available" && updateDownloadUrl ? (
-                <Button size="sm" onClick={() => void openExternal(updateDownloadUrl)}>
-                  <Download /> Download update
+              ) : updateResult?.status === "available" && updateResult.asset ? (
+                <Button
+                  size="sm"
+                  disabled={!!progress}
+                  onClick={() => void installUpdate(updateResult.latestVersion)}
+                >
+                  <Download /> Update and restart
                 </Button>
               ) : updateResult?.status === "available" ? (
                 <Button size="sm" onClick={() => void openExternal(updateResult.releaseUrl)}>
@@ -330,7 +357,7 @@ function DesktopAboutSection() {
                 >
                   <ExternalLink /> GitHub Releases
                 </Button>
-              ) : updateResult?.status === "available" && updateDownloadUrl ? (
+              ) : updateResult?.status === "available" && updateResult.asset ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -375,6 +402,23 @@ function DesktopAboutSection() {
           </Button>
         </CardContent>
       </Card>
+
+      <Dialog open={!!progress}>
+        <DialogContent size="sm" className="gap-3 p-4" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <LoaderCircle className="size-4 animate-spin" /> Updating {updateTarget}
+            </DialogTitle>
+            <DialogDescription className="tabular-nums" role="status">
+              {progress?.phase === "downloading"
+                ? `Downloading version ${updateResult?.latestVersion}… ${progress.percent}%`
+                : progress?.phase === "installing"
+                  ? "Installing the verified update…"
+                  : "Restarting Agw Desktop…"}
+            </DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={uninstallOpen} onOpenChange={setUninstallOpen}>
         <DialogContent>

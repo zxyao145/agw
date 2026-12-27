@@ -148,6 +148,18 @@ jobs:
             jq -e 'if .status == "Accepted" then . else error("Notarization \(.id) returned \(.status)") end'
           xcrun stapler staple "$dmg"
           xcrun stapler validate "$dmg"
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+          ditto -c -k --keepParent "$app" "${dmg%.dmg}-Update.zip"
+      - name: Bundle Squirrel update for this edition
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $directory = "desktop/out/make/squirrel.windows/${{ matrix.arch }}"
+          $package = @(Get-ChildItem $directory -Filter '*-full.nupkg')
+          if ($package.Count -ne 1) { throw "Expected one Squirrel update package." }
+          $archive = "desktop/release-artifacts/Agw-Desktop-${{ needs.metadata.outputs.version }}-${{ matrix.flavor }}-windows-${{ matrix.arch }}-Update.zip"
+          Compress-Archive -LiteralPath "$directory/RELEASES", $package[0].FullName -CompressionLevel NoCompression -DestinationPath $archive
       - name: Verify installed Windows icons
         if: matrix.platform == 'windows'
         shell: pwsh

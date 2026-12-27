@@ -44,6 +44,9 @@ module.exports = {
       path.resolve(__dirname, "resources", "extensions"),
       path.resolve(__dirname, "resources", "package-flavor.json"),
       path.resolve(__dirname, "assets"),
+      ...(process.platform === "win32" && flavor === "client"
+        ? [path.resolve(__dirname, "scripts", "update-portable.ps1")]
+        : []),
       ...(flavor === "full" ? [path.resolve(__dirname, "resources", "server")] : []),
     ],
     afterCopyExtraResources: [

@@ -82,6 +82,11 @@ import { DesktopSettingsStore, type SecretCodec } from "./settings/settings-stor
 import { WorkspaceTabsFile } from "./settings/workspace-tabs-file";
 import { trayIconFileName } from "./tray-icon";
 import { checkForDesktopUpdate } from "./update/github-release-updater";
+import {
+  hasPendingUpdate,
+  installDesktopUpdate,
+  verifyDesktopUpdate,
+} from "./update/install-update";
 
 const startupStart = performance.now();
 const startupStages = new Set<string>();
@@ -119,6 +124,7 @@ let mainWindow: BrowserWindow | null = null;
 let floatingChatButton: FloatingChatButtonView | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
+let updating = false;
 let activeTaskCount = 0;
 let currentSettings: DesktopSettings;
 let settingsStore: DesktopSettingsStore;
@@ -663,6 +669,10 @@ function createMainWindow(): BrowserWindow {
     markStartup("window-shown");
   });
   window.on("close", (event) => {
+    if (updating && !isQuitting) {
+      event.preventDefault();
+      return;
+    }
     if (!isQuitting && currentSettings.closeBehavior === "minimize-to-tray") {
       event.preventDefault();
       window.hide();
@@ -701,6 +711,7 @@ function rebuildTrayMenu(): void {
       {
         label: "Quit Desktop",
         click: () => {
+          if (updating) return;
           isQuitting = true;
           app.quit();
         },
@@ -834,11 +845,17 @@ async function openSetup(baseUrl: string): Promise<void> {
 
 async function prepareDaemon(): Promise<string | void> {
   markStartup("daemon-start");
+  const updated = app.isPackaged && hasPendingUpdate();
   try {
-    if (packageMetadata.packageFlavor === "full" && (await daemonManager.isServerBundled()))
+    if (
+      packageMetadata.packageFlavor === "full" &&
+      (updated || (await daemonManager.isServerBundled()))
+    )
       await daemonManager.install();
-    if (packageMetadata.packageFlavor === "client") await daemonManager.uninstall();
+    if (packageMetadata.packageFlavor === "client" && !updated) await daemonManager.uninstall();
+    if (updated) await verifyDesktopUpdate(packageMetadata);
   } catch (error) {
+    if (updated) reportMainProcessError("Unable to complete the Desktop update", error);
     console.error("Unable to prepare the Agw Server daemon", error);
     return error instanceof Error ? error.message : String(error);
   } finally {
@@ -894,6 +911,23 @@ function windowsDistribution(): "squirrel" | "portable" {
   return process.platform === "win32" && !existsSync(windowsUpdateExecutablePath())
     ? "portable"
     : "squirrel";
+}
+
+function updateOptions() {
+  return {
+    currentVersion: packageMetadata.appVersion,
+    packageFlavor: packageMetadata.packageFlavor,
+    platform: process.platform,
+    architecture: process.arch,
+    windowsDistribution: windowsDistribution(),
+  };
+}
+
+function assertUpdateReady(): void {
+  if (activeTaskCount > 0)
+    throw new Error("Wait for running tasks to finish before updating Agw Desktop.");
+  if (isQuitting || !mainWindow || mainWindow.isDestroyed())
+    throw new Error("The Desktop window is closing.");
 }
 
 function registerIpc(): void {
@@ -957,13 +991,34 @@ function registerIpc(): void {
   });
   ipcMain.handle("agw:check-for-updates", async (event) => {
     assertTrustedSender(senderUrl(event));
-    return checkForDesktopUpdate((input, init) => net.fetch(input, init), {
-      currentVersion: packageMetadata.appVersion,
-      packageFlavor: packageMetadata.packageFlavor,
-      platform: process.platform,
-      architecture: process.arch,
-      windowsDistribution: windowsDistribution(),
-    });
+    const result = await checkForDesktopUpdate(
+      (input, init) => net.fetch(input, init),
+      updateOptions(),
+    );
+    return app.isPackaged ? result : { ...result, asset: null };
+  });
+  ipcMain.handle("agw:install-update", async (event, version: string) => {
+    assertTrustedSender(senderUrl(event));
+    if (updating) throw new Error("An update is already in progress.");
+    assertUpdateReady();
+    updating = true;
+    try {
+      await daemonPreparation;
+      await installDesktopUpdate(
+        updateOptions(),
+        version,
+        daemonManager,
+        (progress) => mainWindow?.webContents.send("agw:update-progress", progress),
+        assertUpdateReady,
+        () => {
+          isQuitting = true;
+        },
+      );
+    } catch (error) {
+      updating = false;
+      isQuitting = false;
+      throw error;
+    }
   });
   ipcMain.handle("agw:wait-for-local-daemon", async (event) => {
     assertTrustedSender(senderUrl(event));
@@ -1070,6 +1125,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("agw:prepare-uninstall", async (event, request: UninstallRequest) => {
     assertTrustedSender(senderUrl(event));
+    if (updating) throw new Error("An update is in progress.");
     return prepareUninstall(request);
   });
   ipcMain.handle("agw:show-window", async (event) => {
@@ -1082,6 +1138,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("agw:quit-desktop", async (event) => {
     assertTrustedSender(senderUrl(event));
+    if (updating) return;
     if (activeTaskCount > 0) {
       const answer = await dialog.showMessageBox(mainWindow!, {
         type: "warning",
@@ -1113,7 +1170,11 @@ export function integrationTestHooks() {
   };
 }
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (updating && !isQuitting) {
+    event.preventDefault();
+    return;
+  }
   isQuitting = true;
   rendererRecoveryGuard.dispose();
   oidcLogin?.cancelAll();

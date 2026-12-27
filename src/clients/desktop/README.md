@@ -216,17 +216,19 @@ The Release workflow requires signed macOS installers. To verify signing without
 
 Restrict the `macos-signing` GitHub environment to the `main` branch and `v*` tags. Store the Base64-encoded Developer ID Application certificate and private key as `APPLE_CERTIFICATE_BASE64` and its export password as `APPLE_CERTIFICATE_PASSWORD`. Apple notarization uses `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_SPECIFIC_PASSWORD` from the same environment.
 
-Releases contain nine artifacts:
+Releases contain nine installers and six update archives.
 
-- Windows x64: Full and Client Squirrel Setup EXEs, plus a Client portable ZIP
-- macOS x64 and arm64: Full and Client DMGs
+- Windows x64: Full and Client Squirrel Setup EXEs and update ZIPs, plus a Client portable ZIP
+- macOS x64 and arm64: Full and Client DMGs and signed application ZIPs
 - Ubuntu x64: Full and Client DEBs
 
-Artifact names use `Agw-Desktop-{version}-{full|client}-{platform}-{arch}` with `-Setup.exe`, `-Portable.zip`, `.dmg`, or `.deb` as appropriate.
+Artifact names use `Agw-Desktop-{version}-{full|client}-{platform}-{arch}` with `-Setup.exe`, `-Portable.zip`, `-Update.zip`, `.dmg`, or `.deb` as appropriate. The release workflow creates the macOS update ZIP after notarization. Each Windows update ZIP contains its own Squirrel `RELEASES` and full NuGet package.
 
 On relevant pull requests and pushes to `main`, CI runs the Desktop tests and uploads a Linux x64 client installer. The path rules select all eight combinations for packaging, platform-specific checks and shared build dependencies. Run Desktop Build manually to get all installers for a revision. The release workflow uses the full matrix for version tags and manual releases and publishes the files on the matching GitHub Release. [Desktop workflow](../../../.github/workflows/build-desktop.yml) · [Path rules](../../../.github/ci-paths.yml)
 
-Opening About checks GitHub's latest stable Release and offers the artifact matching the current Full/Client flavor, platform, architecture, and Windows installation shape. Downloads open in the default browser and remain user-installed; Desktop does not check in the background, download automatically, or install updates.
+Opening **Settings → About** checks the latest stable GitHub Release for the installed edition, platform, architecture and Windows installation type. Save open files and finish active tasks, then select **Update and restart**. Desktop verifies the download size and SHA-256 digest against the release, installs the update and restarts. Linux uses `pkexec` and `dpkg` and may prompt for administrator approval. Windows portable updates require write access to the application folder.
+
+Full stops its registered local Server before installation. On restart, Desktop starts the bundled Server using the existing data directory and checks its version and health. Remote Servers are managed separately.
 
 ## Close and uninstall behavior
 
