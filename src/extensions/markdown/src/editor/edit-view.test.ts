@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 
 import { outlineItems } from "../test-layout";
 import { createEditHost, fileUri, pressKey, settle, typeText, until } from "./test-edit-host";
@@ -14,10 +14,10 @@ const { TABLE_ACTIONS } = await import("./table-commands");
 
 const host = createEditHost();
 const cleanups: (() => Promise<void>)[] = [];
-after(async () => {
-  for (const cleanup of cleanups) await cleanup();
-  host.close();
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
 });
+after(() => host.close());
 
 async function mount(name: string, text: string | Uint8Array) {
   host.files.set(name, text);
@@ -811,11 +811,6 @@ test("typing in a paragraph of a document with headings commits nothing in React
   assert.equal(commits.count, before);
 });
 
-/** 卸载之前的视图：每个搜索栏都在 window 上监听快捷键。Unmounts earlier views: every find bar listens on window. */
-async function unmountEarlierViews(): Promise<void> {
-  for (const cleanup of cleanups.splice(0)) await cleanup();
-}
-
 /** 测试宿主的平台为 darwin，Mod 为 Meta。The test host's platform is darwin, so Mod is Meta. */
 function keyDown(target: EventTarget, init: KeyboardEventInit): void {
   target.dispatchEvent(
@@ -836,7 +831,6 @@ function findBar(container: Element) {
 }
 
 test("Mod+F opens the find bar with the selected word; Enter, Shift+Enter, F3 and Esc drive it", async () => {
-  await unmountEarlierViews();
   const { document, container } = await mount("find.md", "A cat here.\n\nAnother cat and cat.\n");
   const { editor } = document;
   assert.equal(findBar(container).bar, null);
@@ -874,7 +868,6 @@ test("Mod+F opens the find bar with the selected word; Enter, Shift+Enter, F3 an
 });
 
 test("the replace shortcut opens the replace row; Enter replaces one match and Mod+Enter all of them", async () => {
-  await unmountEarlierViews();
   const { document, container } = await mount("find-replace.md", "cat cat cat\n");
   const { editor } = document;
   await act(async () =>
@@ -906,7 +899,6 @@ test("the replace shortcut opens the replace row; Enter replaces one match and M
 });
 
 test("the options toggle by button and shortcut, an invalid expression shows, and reopening keeps them", async () => {
-  await unmountEarlierViews();
   const { document, container } = await mount("find-options.md", "Cat cat (cat)\n");
   await act(async () => keyDown(window.document.body, { key: "f", code: "KeyF", metaKey: true }));
   let find = findBar(container);
@@ -936,7 +928,6 @@ test("the options toggle by button and shortcut, an invalid expression shows, an
 });
 
 test("typing in the editor with the find bar open commits in React only when the count changes", async () => {
-  await unmountEarlierViews();
   const { document, container, commits } = await mount("find-typing.md", "One cat.\n\nText.\n");
   const { editor } = document;
   await act(async () => keyDown(window.document.body, { key: "f", code: "KeyF", metaKey: true }));
