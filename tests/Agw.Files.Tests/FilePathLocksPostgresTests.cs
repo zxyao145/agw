@@ -1,17 +1,20 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Agw.Files.Infrastructure.Storage;
+using Agw.Infrastructure;
 using Agw.Infrastructure.Configuration;
-using Agw.Infrastructure.Coordination;
 using Agw.Shared.Configuration;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
 using Agw.Shared.Exceptions;
+using Medallion.Threading;
 using Medallion.Threading.Postgres;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace Agw.Files.Tests;
@@ -48,8 +51,8 @@ public sealed class FilePathLocksPostgresTests : IDisposable
         await File.WriteAllTextAsync(Target, Original, Token);
         using var firstSettings = CreateSettings(connectionString, $"agw-files-first-{Guid.CreateVersion7():N}");
         using var secondSettings = CreateSettings(connectionString, $"agw-files-second-{Guid.CreateVersion7():N}");
-        var firstHost = CreateHost(CreateRouter(firstSettings));
-        var secondHost = CreateHost(CreateRouter(secondSettings));
+        var firstHost = CreateHost(firstSettings);
+        var secondHost = CreateHost(secondSettings);
         var expectedSha256 = Sha256(Original);
         var (content, entered, release) = PausedContent("first host");
 
@@ -78,6 +81,72 @@ public sealed class FilePathLocksPostgresTests : IDisposable
     }
 
     [Fact]
+    public async Task WriteAsync_CancellationConnectionUnavailable_CommittedWriteAndNextWriteSucceed()
+    {
+        var connectionString = RequireConnectionString();
+        var applicationName = $"agw-files-release-{Guid.CreateVersion7():N}";
+        var database = new NpgsqlConnectionStringBuilder(connectionString);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var lockConnection = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Host = IPAddress.Loopback.ToString(),
+            Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+        };
+        using var settings = CreateSettings(lockConnection.ConnectionString, applicationName);
+        var host = CreateHost(settings);
+        await File.WriteAllTextAsync(Target, Original, Token);
+        var (content, entered, release) = PausedContent("saved");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var write = host.WriteAsync("notes.md", content, true, false, Sha256(Original), timeout.Token);
+        using var client = await listener.AcceptTcpClientAsync(timeout.Token);
+        using var server = new TcpClient();
+        await server.ConnectAsync(database.Host!, database.Port, timeout.Token);
+        var requests = client.GetStream().CopyToAsync(server.GetStream(), timeout.Token);
+        var responses = server.GetStream().CopyToAsync(client.GetStream(), timeout.Token);
+        try
+        {
+            await entered.Task.WaitAsync(timeout.Token);
+            // 旧版 Host 的会话锁与事务锁必须互斥。The legacy session lock must conflict with the transaction lock.
+            IDistributedLockProvider legacy = new PostgresDistributedSynchronizationProvider(connectionString);
+            var resource = FilePathLock.GetResourceName(PhysicalPaths.ResolveContent(Target));
+            await using var competing = await legacy.TryAcquireLockAsync(
+                $"agw:application:{resource}",
+                cancellationToken: timeout.Token
+            );
+            Assert.Null(competing);
+
+            // 主连接继续转发，阻止 Npgsql 用第二条连接取消监控查询。
+            // Keep the lock connection open but prevent Npgsql from opening its separate cancellation connection.
+            listener.Stop();
+            release.TrySetResult();
+            await write.WaitAsync(timeout.Token);
+            Assert.Equal("saved", await File.ReadAllTextAsync(Target, Token));
+            AssertNoTemporaryFiles();
+        }
+        finally
+        {
+            release.TrySetResult();
+            await timeout.CancelAsync();
+            var relayError = await Record.ExceptionAsync(() => Task.WhenAll(requests, responses));
+            if (relayError != null)
+            {
+                Assert.IsAssignableFrom<OperationCanceledException>(relayError);
+            }
+
+            server.Close();
+        }
+
+        using var nextSettings = CreateSettings(connectionString, $"agw-files-next-{Guid.CreateVersion7():N}");
+        using var next = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        next.CancelAfter(TimeSpan.FromSeconds(5));
+        await CreateHost(nextSettings)
+            .WriteAsync("notes.md", Content("next"), true, false, Sha256("saved"), next.Token);
+        Assert.Equal("next", await File.ReadAllTextAsync(Target, Token));
+    }
+
+    [Fact]
     public async Task WriteAsync_LeaseLostBeforeCommit_StaleHolderFailsAndKeepsNewContent()
     {
         var connectionString = RequireConnectionString();
@@ -85,8 +154,8 @@ public sealed class FilePathLocksPostgresTests : IDisposable
         var staleApplicationName = $"agw-files-stale-{Guid.CreateVersion7():N}";
         using var staleSettings = CreateSettings(connectionString, staleApplicationName);
         using var currentSettings = CreateSettings(connectionString, $"agw-files-current-{Guid.CreateVersion7():N}");
-        var staleHost = CreateHost(CreateRouter(staleSettings));
-        var currentHost = CreateHost(CreateRouter(currentSettings));
+        var staleHost = CreateHost(staleSettings);
+        var currentHost = CreateHost(currentSettings);
         var expectedSha256 = Sha256(Original);
         var (content, entered, release) = PausedContent("stale host");
 
@@ -116,8 +185,8 @@ public sealed class FilePathLocksPostgresTests : IDisposable
         AssertNoTemporaryFiles();
     }
 
-    private LocalFileSystem CreateHost(IApplicationLock applicationLock) =>
-        new(_workspace, new FilePathLocks(applicationLock), NullLogger.Instance);
+    private LocalFileSystem CreateHost(IServiceProvider services) =>
+        new(_workspace, new FilePathLocks(services.GetRequiredService<IApplicationLock>()), NullLogger.Instance);
 
     private void AssertNoTemporaryFiles() =>
         Assert.DoesNotContain(
@@ -181,6 +250,7 @@ public sealed class FilePathLocksPostgresTests : IDisposable
 
     private static ServiceProvider CreateSettings(string connectionString, string applicationName) =>
         new ServiceCollection()
+            .AddInfrastructure(new ConfigurationBuilder().Build())
             .Configure<DatabaseSettings>(settings =>
             {
                 settings.Provider = DatabaseProvider.Postgres;
@@ -190,21 +260,7 @@ public sealed class FilePathLocksPostgresTests : IDisposable
                     Pooling = false,
                 }.ConnectionString;
             })
-            .AddOptions<DistributedLockSettings>()
-            .Services.BuildServiceProvider();
-
-    /// <summary>
-    /// 与生产环境相同的锁提供方：<see cref="PostgresDistributedSynchronizationProvider"/> 使用默认选项。
-    /// The same lock provider as production: <see cref="PostgresDistributedSynchronizationProvider"/> with default
-    /// options.
-    /// </summary>
-    private static ApplicationLockRouter CreateRouter(IServiceProvider settings) =>
-        new(
-            settings.GetRequiredService<IOptionsMonitor<DatabaseSettings>>(),
-            settings.GetRequiredService<IOptionsMonitor<DistributedLockSettings>>(),
-            new InMemoryApplicationLock(),
-            (_, connectionString) => new PostgresDistributedSynchronizationProvider(connectionString)
-        );
+            .BuildServiceProvider();
 
     private static async Task TerminateLockConnectionAsync(
         string connectionString,

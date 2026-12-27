@@ -3,7 +3,15 @@ import { after, test } from "node:test";
 
 import { NodeSelection } from "@tiptap/pm/state";
 
-import { createEditHost, fileUri, pressKey, settle, typeText, until } from "./test-edit-host";
+import {
+  createEditHost,
+  fileUri,
+  paste,
+  pressKey,
+  settle,
+  typeText,
+  until,
+} from "./test-edit-host";
 import { TURN_INTO_ITEMS, turnInto } from "./block-commands";
 import { EditDocument } from "./edit-document";
 import { insertImage, updateImage } from "./image-commands";
@@ -156,6 +164,37 @@ test("every table operation saves, with the column alignment kept", async () => 
       if (action.title === "Delete table") assert.equal(written, "Intro.\n\nEnd.\n");
     }
   }
+});
+
+test("pasting a table expands merged cells without losing or repeating text", async () => {
+  const document = await open("Before.\n");
+  document.editor.commands.selectAll();
+  paste(document.editor, {
+    "text/html":
+      '<table><tbody><tr><th colspan="2">Both</th><th>Last</th></tr>' +
+      '<tr><td rowspan="2">Once</td><td data-colwidth="120">A</td><td>B</td></tr>' +
+      "<tr><td>C</td><td>D</td></tr></tbody></table>",
+  });
+  assert.equal(
+    await save(document),
+    "| Both |  | Last |\n| --- | --- | --- |\n| Once | A | B |\n|  | C | D |\n",
+  );
+});
+
+test("a table cell with a literal backslash and pipe saves twice through the document session", async () => {
+  const document = await open(TABLE);
+  const { editor } = document;
+  const { start, end } = block(document, "1");
+  const code = editor.schema.text("x\\|y", [editor.schema.marks.code.create()]);
+  editor.view.dispatch(editor.state.tr.replaceWith(start, end, code));
+  const written = await save(document);
+  assert.ok(written.includes("| <code data-agw>x&#92;&#124;y</code> | 2 |"));
+  const reopened = await open(written);
+  const cell = block(reopened, "x\\|y");
+  assert.equal(reopened.editor.state.doc.nodeAt(cell.start)?.marks[0].type.name, "code");
+  reopened.editor.commands.setTextSelection(block(reopened, "End.").end);
+  typeText(reopened.editor, " More.");
+  assert.equal(await save(reopened), written.replace("End.", "End. More."));
 });
 
 test("Shift+Enter in a table cell writes <br>", async () => {

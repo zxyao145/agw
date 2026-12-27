@@ -397,6 +397,17 @@ class Composer {
   // When two neighboring outputs are not adjacent in the baseline or at least one is modified, the three boundary
   // rules are checked in order.
   private applyBoundaryRules(written: Output[]): void {
+    // 文首的分隔线与后面的 --- 可能组成 front matter。Two --- lines can turn a leading divider into front matter.
+    const first = written[0];
+    if (
+      first?.node.type.name === "horizontalRule" &&
+      first.text === "---" &&
+      (first.left !== 0 || this.blocks[0].range.from === 0) &&
+      written.some((output, index) => index > 0 && /^---$/m.test(output.text))
+    ) {
+      first.preserved = null;
+      first.text = "***";
+    }
     for (let position = 1; position < written.length; position++) {
       const x = written[position - 1];
       const y = written[position];

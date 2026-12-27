@@ -12,7 +12,7 @@ import { changedBlockRanges, editsTextOutside } from "./changed-ranges";
 // for the whole column. This plugin restores that after inserting rows, deleting the header row or adding a row with
 // Tab.
 
-type CellFix = { pos: number; type: ProseMirrorNode["type"]; align: unknown };
+type CellFix = { pos: number; type: ProseMirrorNode["type"]; align: unknown; insert: boolean };
 
 /** 一个表格需要修改的单元格；`tableStart` 为表格内容的开始位置。The cells of one table to fix; `tableStart` is where
  *  the table's content starts. */
@@ -35,13 +35,32 @@ function tableFixes(table: ProseMirrorNode, tableStart: number): CellFix[] {
     return set.size === 1 ? [...set][0] : values[0];
   });
   const fixes: CellFix[] = [];
+  const seen = new Set<number>();
+  let rowStart = tableStart;
   for (let row = 0; row < map.height; row += 1) {
     const type = row === 0 ? schema.nodes.tableHeader : schema.nodes.tableCell;
+    let pos = rowStart + 1;
     for (const [column, { offset, node }] of cells(row).entries()) {
-      if (node.type !== type || node.attrs.align !== columnAlign[column]) {
-        fixes.push({ pos: tableStart + offset, type, align: columnAlign[column] });
+      // 合并单元格只保留左上角的内容，其余位置补空格子。Keep merged content once, filling its other slots with empty cells.
+      const align = columnAlign[column];
+      if (seen.has(offset)) {
+        fixes.push({ pos, type, align, insert: true });
+        continue;
       }
+      seen.add(offset);
+      const { colspan, rowspan, colwidth } = node.attrs;
+      if (
+        node.type !== type ||
+        node.attrs.align !== align ||
+        colspan !== 1 ||
+        rowspan !== 1 ||
+        colwidth
+      ) {
+        fixes.push({ pos, type, align, insert: false });
+      }
+      pos += node.nodeSize;
     }
+    rowStart += table.child(row).nodeSize;
   }
   return fixes;
 }
@@ -69,8 +88,9 @@ function normalizeTables(
   }
   if (!fixes.length) return null;
   for (const fix of fixes) {
-    const cell = tr.doc.nodeAt(fix.pos)!;
-    tr.setNodeMarkup(fix.pos, fix.type, { ...cell.attrs, align: fix.align });
+    const pos = tr.mapping.map(fix.pos);
+    if (fix.insert) tr.insert(pos, fix.type.createAndFill({ align: fix.align })!);
+    else tr.setNodeMarkup(pos, fix.type, { align: fix.align });
   }
   return tr;
 }

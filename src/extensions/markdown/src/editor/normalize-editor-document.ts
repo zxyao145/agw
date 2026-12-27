@@ -122,11 +122,14 @@ function normalizeInline(
   content: readonly JSONContent[],
   definitions: MarkdownDefinitions,
 ): JSONContent[] {
-  const images = content.flatMap((node) =>
-    node.type === "image" && node.attrs?.reference != null
-      ? normalizeReferenceImage(node, definitions)
-      : [node],
-  );
+  const images = content.flatMap((node) => {
+    if (node.type !== "image") return [node];
+    const image = {
+      ...node,
+      attrs: { ...node.attrs, alt: node.attrs?.alt ?? "", title: node.attrs?.title || null },
+    };
+    return node.attrs?.reference != null ? normalizeReferenceImage(image, definitions) : [image];
+  });
   // 第 4 步：标签没有脚注定义的引用改为文字。Step 4: references whose label has no footnote definition become text.
   const nodes = images.map((node): JSONContent => {
     if (node.type !== "footnoteReference") return node;
@@ -140,7 +143,11 @@ function normalizeInline(
     const node = nodes[index];
     const link = linkMark(node);
     if (!link || link.attrs?.reference == null) {
-      result.push(node);
+      if (link?.attrs?.title === "") {
+        const normalized = { ...link, attrs: { ...link.attrs, title: null } };
+        const marks = node.marks!.map((mark) => (mark === link ? normalized : mark));
+        result.push(withMarks(node, marks));
+      } else result.push(node);
       index++;
       continue;
     }
@@ -175,18 +182,23 @@ function normalizeChildren(node: JSONContent, definitions: MarkdownDefinitions):
   return children.filter((child) => !isDroppedBlock(child));
 }
 
-// 第 6 步：任一列表项含有第二个及以后的 paragraph 或表格时 tight 为 false；只有一个列表项且它只有一个子块时，
-// marked 总是把列表读为紧凑，tight 为 true。
-// Step 6: tight is false when any item holds a second or later paragraph or a table; a list with a single item
-// that has a single child always reads as tight in marked, so tight is true.
+// 需要空行分隔的子块必须使用宽松列表。Blocks that require blank lines must belong to a loose list.
 function listTightness(items: readonly JSONContent[], tight: unknown): boolean {
-  const loose = items.some(
-    (item) =>
-      (item.content ?? []).filter((child) => child.type === "paragraph").length > 1 ||
-      Boolean(item.content?.some((child) => child.type === "table")),
-  );
-  if (loose) return false;
-  if (items.length === 1 && items[0].content?.length === 1) return true;
+  for (const item of items) {
+    const blocks = item.content ?? [];
+    for (const [index, block] of blocks.entries()) {
+      if (block.type === "table" || (index > 0 && block.type === "paragraph")) return false;
+      if (block.type === "blockquote" && blocks[index - 1]?.type === "blockquote") return false;
+      if (block.type === "bulletList" && block.attrs?.marker === "-") {
+        const first = block.content?.[0]?.content?.[0];
+        if (first && isEmptyParagraph(first)) return false;
+      }
+    }
+    // 列表项开头的空 paragraph 不会写入。An empty leading paragraph takes no space in the item.
+    if (items.length === 1 && blocks.filter((block) => !isEmptyParagraph(block)).length <= 1) {
+      return true;
+    }
+  }
   return tight !== false;
 }
 
@@ -222,14 +234,20 @@ function normalizeNode(node: JSONContent, definitions: MarkdownDefinitions): JSO
     };
   }
   if (LITERAL_BLOCKS.has(type)) {
-    // 代码块、原文块与 front matter 的文字不变，只删除空文字节点。Text of code blocks, raw blocks and front matter
-    // stays as is; only empty text nodes are dropped.
+    // 与载入时相同，统一换行并删除空文字节点。Normalize line endings and drop empty text as on load.
     const { content: _content, ...rest } = node;
-    // Tiptap 创建的代码块可能只有 language。Tiptap can create a code block with only a language.
-    if (type === "codeBlock" && node.attrs?.language && !node.attrs.info) {
-      rest.attrs = { ...node.attrs, info: node.attrs.language };
+    // Tiptap 可以单独设置 language，保留 info 中其余参数。Tiptap can set language alone. Keep the remaining info.
+    if (type === "codeBlock" && node.attrs) {
+      const info = String(node.attrs.info ?? "").trim();
+      const first = info.split(/\s/, 1)[0];
+      const language = node.attrs.language || first || null;
+      rest.attrs = { ...node.attrs, language, info: (language ?? "") + info.slice(first.length) };
     }
-    const content = node.content?.filter((child) => child.text);
+    const content = node.content
+      ?.filter((child) => child.text)
+      .map((child) =>
+        child.text?.includes("\r") ? { ...child, text: child.text.replace(/\r\n?/g, "\n") } : child,
+      );
     return content?.length ? { ...rest, content } : rest;
   }
   if (!node.content) return node;

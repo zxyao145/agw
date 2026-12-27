@@ -591,7 +591,10 @@ test("nested lists, dividers and quotes keep their boundaries", () => {
   ]) {
     const loaded = openMarkdown("Before.\n");
     loaded.editor.commands.setContent(html);
-    assert.equal(reparse(save(loaded), loaded.editor).textContent, loaded.editor.state.doc.textContent);
+    assert.equal(
+      reparse(save(loaded), loaded.editor).textContent,
+      loaded.editor.state.doc.textContent,
+    );
     loaded.editor.destroy();
   }
 });
@@ -615,17 +618,57 @@ test("table image descriptions keep literal markup, backslashes, pipes and line 
 });
 
 test("tabs in list text and Windows line endings in pasted code survive a save", () => {
-  const loaded = openMarkdown("Before.\n");
-  loaded.editor.commands.setContent({
-    type: "doc",
-    content: [
-      { type: "bulletList", content: [{ type: "listItem", content: [
-        { type: "paragraph", content: [{ type: "text", text: "a\tb" }] },
-      ] }] },
-      { type: "codeBlock", content: [{ type: "text", text: "x\r\ny" }] },
-    ],
-  });
+  const loaded = openMarkdown("- item\n\n~~~\ncode\n~~~\n");
+  const { editor } = loaded;
+  const code = find(editor, (node) => node.type.name === "codeBlock");
+  replaceText(editor, code.pos, code.node, "x\r\ny");
+  const item = find(editor, (node) => node.type.name === "paragraph");
+  replaceText(editor, item.pos, item.node, "a\tb");
   assert.equal(reparse(save(loaded), loaded.editor).textContent, "a\tbx\ny");
+});
+
+test("list items retain tabs inside inline code and fenced code", () => {
+  const loaded = openMarkdown("- `a b`\n\n  ~~~\n  x y\n  ~~~\n");
+  const { editor } = loaded;
+  const code = find(editor, (node) => node.type.name === "codeBlock");
+  replaceText(editor, code.pos, code.node, "x\ty\n\tindent");
+  const inline = find(editor, (node) => node.isText && node.text === "a b");
+  editor.view.dispatch(editor.state.tr.insertText("\t", inline.pos + 1, inline.pos + 2));
+  const item = reparse(save(loaded), editor).child(0).child(0);
+  assert.equal(item.child(0).textContent, "a\tb");
+  assert.equal(item.child(1).textContent, "x\ty\n\tindent");
+});
+
+test("changing only a code block's language preserves the rest of its info", () => {
+  const loaded = openMarkdown(`${FENCE}js title=example\nexample\n${FENCE}\n`);
+  const { editor } = loaded;
+  editor.view.dispatch(editor.state.tr.setNodeAttribute(0, "language", "ts"));
+  assert.equal(save(loaded), `${FENCE}ts title=example\nexample\n${FENCE}\n`);
+});
+
+test("empty link titles and missing image descriptions have their Markdown defaults", () => {
+  const loaded = openMarkdown("Label\n");
+  const { editor } = loaded;
+  editor.commands.selectAll();
+  editor.commands.setLink({ href: "/page", title: "" });
+  const image = editor.schema.nodes.image.create({ src: "a.png", alt: null, title: "" });
+  editor.view.dispatch(editor.state.tr.insert(6, image));
+  assert.equal(save(loaded), "[Label](/page)![](a.png)\n");
+});
+
+test("link and image attributes keep line breaks and literal entity text", () => {
+  const loaded = openMarkdown("Label\n");
+  const { editor } = loaded;
+  const href = "a\nb?item=one&name=two";
+  const title = "one\n\ntwo &amp;";
+  editor.commands.selectAll();
+  editor.commands.setLink({ href, title });
+  const image = editor.schema.nodes.image.create({ src: href, title, alt: "&amp;" });
+  editor.view.dispatch(editor.state.tr.insert(6, image));
+  const paragraph = reparse(save(loaded), editor).child(0);
+  assert.equal(paragraph.child(0).marks[0].attrs.href, href);
+  assert.equal(paragraph.child(1).attrs.title, title);
+  assert.equal(paragraph.child(1).attrs.alt, "&amp;");
 });
 
 test("a document that cannot be written back throws MarkdownRoundTripError with the differing block path and types", () => {
@@ -820,9 +863,8 @@ function paragraphsWith(count: number, build: (schema: Schema) => ProseMirrorNod
   return loaded;
 }
 
-/** `words` 个 bold 词，后面是链接文字中间含有反引号的行内代码（无法写出）。`words` bold words followed by inline code
- *  holding a backtick in the middle of link text (unwritable). */
-function boldWordsAndUnwritableLink(words: number, word: (index: number) => string) {
+/** 若干 bold 词后面是含有反引号的链接。Bold words followed by inline code inside a link. */
+function boldWordsAndCodeLink(words: number, word: (index: number) => string) {
   return (schema: Schema): ProseMirrorNode[] => {
     const link = schema.marks.link.create({ href: "/u" });
     const nodes: ProseMirrorNode[] = [];
@@ -858,26 +900,23 @@ test("writing inline content without a save's spelling budget throws", () => {
 const sentence = (index: number) => `sentence number ${index} with several plain words in it`;
 const shortWord = (index: number) => `w${index}`;
 
-test("a save stops searching for spellings after the first inline content that has none, and fails quickly", () => {
+test("inline HTML keeps the search bounded and later paragraphs still use Markdown", () => {
   const shapes: [number, number, (index: number) => string][] = [
     [8, 9, shortWord],
     [1, 60, sentence],
   ];
   for (const [count, words, word] of shapes) {
-    const loaded = paragraphsWith(count, boldWordsAndUnwritableLink(words, word));
+    const loaded = paragraphsWith(count, boldWordsAndCodeLink(words, word));
     const budget = createSpellingBudget();
     composeMarkdown(loaded.baseline, loaded.editor.state.doc, budget);
-    assert.equal(budget.stopped, true);
+    assert.equal(budget.stopped, false);
     const start = performance.now();
-    assert.throws(
-      () => writeMarkdown(loaded.baseline, loaded.editor.state.doc),
-      MarkdownRoundTripError,
-    );
+    const text = save(loaded);
     const elapsed = performance.now() - start;
+    assert.equal(text.match(/<code data-agw>/g)?.length, count);
+    assert.equal(text.match(/\*\*/g)?.length, words * count * 2);
     assert.ok(elapsed < 1000, `${count} × ${words} words took ${elapsed.toFixed(0)} ms`);
   }
-  // 后面需要其他写法的 paragraph 不再搜索，按默认写法输出。A later paragraph that needs another spelling is no longer
-  // searched and keeps the default spelling.
   const loaded = openMarkdown("P0.\n\nP1.\n");
   const { editor } = loaded;
   const { schema } = editor;
@@ -892,11 +931,11 @@ test("a save stops searching for spellings after the first inline content that h
     editor.state.tr.replaceWith(
       1,
       1 + editor.state.doc.child(0).content.size,
-      boldWordsAndUnwritableLink(1, shortWord)(schema),
+      boldWordsAndCodeLink(1, shortWord)(schema),
     ),
   );
   const composition = composeMarkdown(loaded.baseline, editor.state.doc, createSpellingBudget());
-  assert.match(composition.text, /\n\n\*\*a\.\*\*~~b~~\n$/);
+  assert.match(composition.text, /\n\n__a\.__~~b~~\n$/);
 });
 
 function boldPhrases(schema: Schema, count: number, phrase: (index: number) => string) {

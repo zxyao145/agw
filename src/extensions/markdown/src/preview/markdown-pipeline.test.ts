@@ -36,6 +36,32 @@ test("raw HTML is shown as text and never rendered", () => {
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });
 
+test("only editor-generated inline HTML is interpreted as formatting", () => {
+  const table = render("| Code |\n| --- |\n| <code data-agw>x&#92;&#124;y</code> |");
+  assert.match(table, /<td><code>x\\\|y<\/code><\/td>/);
+  assert.equal(
+    render("[run <code data-agw>a&#96;b</code> now](/u)"),
+    render("[run `example` now](/u)").replace("example", "a`b"),
+  );
+  assert.equal(
+    render("<strong data-agw><em><del>a&#42;b</del></em></strong>"),
+    "<p><strong><em><del>a*b</del></em></strong></p>",
+  );
+  const escaped = render("<code data-agw>&#60;script&#62;alert(1)&#60;/script&#62;</code>");
+  assert.equal(escaped, "<p><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></p>");
+  for (const raw of [
+    "<code>ordinary</code>",
+    '<code data-agw onclick="run()">x</code>',
+    '<strong data-agw><img src="x"></strong>',
+    '<em data-agw><a href="javascript:run()">x</a></em>',
+    "<del data-agw>unclosed",
+  ]) {
+    const html = render(`Before ${raw} after`);
+    assert.doesNotMatch(html, /<(?:code|strong|em|del|img|a)\b/);
+    assert.ok(html.includes("&lt;"));
+  }
+});
+
 test("GFM tables, task lists, strikethrough and autolinks render", () => {
   const html = render(
     "| a | b |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n- [ ] todo\n\n~~old~~ www.example.com",

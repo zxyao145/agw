@@ -5,10 +5,8 @@ import fc from "fast-check";
 
 import { openMarkdown, readTestInputs, type LoadedEditor } from "./test-editor";
 
-const { editAndSave, isExceptionFailure, operationArbitrary } = await import("./test-random-edits");
-const { composeMarkdown, MarkdownRoundTripError, verifyComposition, writeMarkdown } =
-  await import("./markdown-writer");
-const { createSpellingBudget } = await import("../markdown/markdown-inline");
+const { editAndSave, operationArbitrary } = await import("./test-random-edits");
+const { writeMarkdown } = await import("./markdown-writer");
 
 type Operations = Parameters<typeof editAndSave>[1][number];
 
@@ -18,9 +16,8 @@ function input(name: string): string {
   return inputs.find((candidate) => candidate.name === name)!.source;
 }
 
-test("random edits of every input file, saved up to three times in one editor, pass both verifications except the two documented exceptions", () => {
-  let savedWithException = 0;
-  let failedSafely = 0;
+test("random edits saved up to three times in one editor pass both verifications", () => {
+  let htmlSaves = 0;
   let laterSaves = 0;
   fc.assert(
     fc.property(
@@ -32,23 +29,16 @@ test("random edits of every input file, saved up to three times in one editor, p
       (input, operations, cuts) => {
         const bounds = [0, ...cuts.filter((cut) => cut < operations.length).sort((a, b) => a - b)];
         const rounds = bounds.map((from, index) => operations.slice(from, bounds[index + 1]));
-        for (const [index, { outcome, holdsException }] of editAndSave(
-          input.source,
-          rounds,
-        ).entries()) {
-          if (outcome === "saved" && holdsException) savedWithException++;
-          if (outcome === "failedSafely") failedSafely++;
-          if (index > 0 && outcome === "saved") laterSaves++;
+        for (const [index, text] of editAndSave(input.source, rounds).entries()) {
+          if (text?.includes(" data-agw>")) htmlSaves++;
+          if (index > 0 && text !== undefined) laterSaves++;
         }
       },
     ),
     { numRuns: 300, seed: 20261019 },
   );
   assert.ok(laterSaves > 0, "no later save in one editor wrote anything");
-  // 两条路径都要走到：含有例外写法但能写出的保存，以及按设计失败的保存。Both paths must be reached: saves holding an
-  // exception construct that can be written, and saves that fail as designed.
-  assert.ok(savedWithException > 0, "no save held an exception construct that could be written");
-  assert.ok(failedSafely > 0, "no save failed safely at an exception");
+  assert.ok(htmlSaves > 0, "no edit exercised inline HTML");
 });
 
 // fast-check 缩小后的失败用例。Failing cases shrunk by fast-check.
@@ -157,50 +147,30 @@ function saveSegments(source: string, target: string, segments: Segment[]): stri
   }
 }
 
-function roundTripError(run: () => unknown): InstanceType<typeof MarkdownRoundTripError> {
-  let caught: unknown = null;
-  assert.throws(run, (error) => {
-    caught = error;
-    return error instanceof MarkdownRoundTripError;
-  });
-  return caught as InstanceType<typeof MarkdownRoundTripError>;
+function checkHtmlSave(source: string, target: string, segments: Segment[]): string {
+  const { editor, baseline } = openSegments(source, target, segments);
+  const text = writeMarkdown(baseline, editor.state.doc)!.text;
+  assert.match(text, / data-agw>/);
+  const reopened = openMarkdown(text);
+  try {
+    assert.deepEqual(reopened.editor.getJSON(), editor.getJSON());
+    assert.equal(writeMarkdown(reopened.baseline, reopened.editor.state.doc), null);
+    reopened.editor.commands.insertContentAt(reopened.editor.state.doc.content.size, {
+      type: "paragraph",
+      content: [{ type: "text", text: "After." }],
+    });
+    assert.ok(
+      writeMarkdown(reopened.baseline, reopened.editor.state.doc)!.text.includes(text.trim()),
+    );
+    return text;
+  } finally {
+    editor.destroy();
+    reopened.editor.destroy();
+  }
 }
 
-test("a save failure counts as an exception only when it also fails without a spelling limit", () => {
-  // 能写出的例外写法：读回检查的余量为 0 时只有默认写法，保存失败；余量不限时能保存，因此不按例外接受。
-  // A writable exception construct: with a read-back limit of 0 only the default spelling is checked and the save
-  // fails; without a limit it saves, so the failure is not accepted as an exception.
-  const writable = openSegments("Text.\n", "Text.", [
-    ["x ", ["bold"]],
-    ["a`*b", ["bold", "code"]],
-  ]);
-  const doc = writable.editor.state.doc;
-  const limited = roundTripError(() =>
-    verifyComposition(
-      writable.baseline,
-      doc,
-      composeMarkdown(writable.baseline, doc, createSpellingBudget(0)),
-    ),
-  );
-  assert.equal(isExceptionFailure(writable.baseline, doc, limited), false);
-  writable.editor.destroy();
-  // 没有写法能读回的例外写法按例外接受。An exception construct that no spelling reads back is accepted.
-  const unwritable = openSegments("Text.\n", "Text.", [
-    ["run ", ["link"]],
-    ["a`b", ["link", "code"]],
-    [" now", ["link"]],
-  ]);
-  const failure = roundTripError(() =>
-    writeMarkdown(unwritable.baseline, unwritable.editor.state.doc),
-  );
-  assert.equal(isExceptionFailure(unwritable.baseline, unwritable.editor.state.doc, failure), true);
-  unwritable.editor.destroy();
-});
-
-test("inline code marked cannot read back fails to save without writing anything", () => {
-  // 设计规定的两种例外，见 test-random-edits.ts 的 exceptionTexts。The two exceptions the design allows; see
-  // exceptionTexts in test-random-edits.ts.
-  const unwritable: [string, string, Segment[]][] = [
+test("code containing a backtick or escaped pipe saves and reopens with the same marks", () => {
+  const cases: [string, string, Segment[]][] = [
     // (a) 表格单元格中含有 `\|` 的行内代码。Inline code holding `\|` in a table cell.
     ["| a |\n| --- |\n| c |\n", "c", [["x\\|y", ["code"]]]],
     // (b) 链接文字中间含有反引号的行内代码。Inline code holding a backtick in the middle of link text.
@@ -233,22 +203,29 @@ test("inline code marked cannot read back fails to save without writing anything
         ["a`~b~~", ["strike", "code"]],
       ],
     ],
+    [
+      "- item\n",
+      "item",
+      [
+        ["~ _`", ["link", "bold", "code"]],
+        ["plain item after code", []],
+        ["a`*b", ["link", "bold", "code"]],
+      ],
+    ],
+    [
+      "- [ ] item\n",
+      "item",
+      [
+        ["a`*_b", ["bold", "italic", "code"]],
+        ["tight task one", []],
+        ["_a`", ["bold", "italic", "strike", "code"]],
+      ],
+    ],
   ];
-  for (const [source, target, segments] of unwritable) {
-    assert.throws(
-      () => saveSegments(source, target, segments),
-      MarkdownRoundTripError,
-      JSON.stringify(segments),
-    );
-  }
+  for (const [source, target, segments] of cases) checkHtmlSave(source, target, segments);
 });
 
-test("dense marks around literal *, _ and ~ that no spelling reads back fail to save without writing anything", () => {
-  // 设计规定的第三种例外：一段斜体包住四段 bold 与三段删除线，周围是字面的 `*`、`_`、`~` 与标点，约 9 个交替的标记
-  // 边界；没有任何写法能读回相同的内容，不限写法搜索的量也一样。
-  // The design's third exception: one italic run around four bold runs and three strikethrough runs, with literal
-  // `*`, `_`, `~` and punctuation around about 9 alternating mark boundaries; no spelling reads the same content back,
-  // also without a limit on the spelling search.
+test("dense marks around literal *, _ and ~ use HTML only within the affected run", () => {
   const segments: Segment[] = [
     ["*,a,b", []],
     ["!aa ", ["bold", "italic"]],
@@ -260,23 +237,38 @@ test("dense marks around literal *, _ and ~ that no spelling reads back fail to 
     ["!b_ ", ["bold", "italic", "strike"]],
     ["* !", ["italic"]],
   ];
-  const { editor, baseline } = openSegments("Text.\n", "Text.", segments);
-  const doc = editor.state.doc;
-  // 内容校验在这个 paragraph 中失败。Content verification fails in this paragraph.
-  const inParagraph = (error: unknown) =>
-    error instanceof MarkdownRoundTripError &&
-    error.failure.kind === "content" &&
-    error.failure.path[0] === 0;
-  assert.throws(() => writeMarkdown(baseline, doc), inParagraph);
-  assert.throws(
-    () =>
-      verifyComposition(
-        baseline,
-        doc,
-        composeMarkdown(baseline, doc, createSpellingBudget(Number.POSITIVE_INFINITY)),
-      ),
-    inParagraph,
+  checkHtmlSave("Text.\n", "Text.", segments);
+  const text = checkHtmlSave("Text.\n", "Text.", [
+    ["Before", ["bold"]],
+    [" and ", []],
+    ...segments,
+    [" after ", []],
+    ["end", ["italic"]],
+  ]);
+  assert.ok(text.startsWith("**Before** and "));
+  assert.ok(text.endsWith(" after _end_\n"));
+});
+
+test("ordinary code on both sides of an ambiguous link keeps its Markdown spelling", () => {
+  const text = checkHtmlSave("Text.\n", "Text.", [
+    ["before`1", ["code"]],
+    [" and ", []],
+    ["run ", ["link"]],
+    ["a`b", ["link", "code"]],
+    [" now", ["link"]],
+    [" then ", []],
+    ["after`2", ["code"]],
+  ]);
+  assert.equal(
+    text,
+    "``before`1`` and [run <code data-agw>a&#96;b</code> now](/u) then ``after`2``\n",
   );
+});
+
+test("editing a recovered code span uses Markdown again once it can represent the value", () => {
+  const source = checkHtmlSave("| h |\n| --- |\n| c |\n", "c", [["a\\|b", ["code"]]]);
+  const { editor, baseline } = openSegments(source, "a\\|b", [["a|b", ["code"]]]);
+  assert.equal(writeMarkdown(baseline, editor.state.doc)!.text, "| h |\n| --- |\n| `a\\|b` |\n");
   editor.destroy();
 });
 

@@ -27,6 +27,7 @@ import {
 } from "mdast-util-to-markdown";
 import { classifyCharacter } from "micromark-util-classify-character";
 
+import { inlineHtml } from "./inline-html";
 import { escapeImageAlt, normalizeLinkLabel, startsWithDefinition } from "./markdown-syntax";
 
 // Mixed 输出行内内容（paragraph、标题与表格单元格中的文字、标记与行内节点）：Tiptap 的平铺标记先转为 mdast 的嵌套节点，
@@ -155,10 +156,10 @@ function trimLineEdges(nodes: JSONContent[]): void {
 export function canonicalInlineContent(content: readonly JSONContent[]): JSONContent[] {
   const nodes = content.map((node): JSONContent => {
     if (node.type === "hardBreak") return { type: "hardBreak" };
-    if (isCodeText(node)) return { ...node, text: (node.text ?? "").replaceAll("\n", " ") };
+    if (isCodeText(node)) return { ...node, text: (node.text ?? "").replace(/\r\n?|\n/g, " ") };
     if (node.type !== "text") return withoutMark(node, "code");
-    if (node.marks && !node.marks.length) return withoutMark(node, "");
-    return { ...node };
+    const normalized = { ...node, text: node.text?.replace(/\r\n?/g, "\n") };
+    return node.marks && !node.marks.length ? withoutMark(normalized, "") : normalized;
   });
   trimLineEdges(nodes);
   const merged: JSONContent[] = [];
@@ -199,6 +200,10 @@ function runEnds(nodes: readonly JSONContent[]): Map<MarkJson, number>[] {
   return ends;
 }
 
+function encodeReferences(value: string): string {
+  return value.replace(/&(?=(?:#[\da-fx]+|[a-z][a-z0-9]*);)/gi, "&#x26;");
+}
+
 function container(mark: MarkJson): Container {
   const attrs = mark.attrs ?? {};
   switch (mark.type) {
@@ -213,8 +218,8 @@ function container(mark: MarkJson): Container {
       if (reference == null) {
         return {
           type: "link",
-          url: String(attrs.href ?? ""),
-          title: (attrs.title as string | null | undefined) ?? null,
+          url: encodeReferences(String(attrs.href ?? "")),
+          title: attrs.title ? encodeReferences(String(attrs.title)) : null,
           children: [],
         };
       }
@@ -274,9 +279,9 @@ function leaf(nodes: readonly JSONContent[], index: number, singleLine: boolean)
       }
       return {
         type: "image",
-        url: String(attrs.src ?? ""),
+        url: encodeReferences(String(attrs.src ?? "")),
         alt: String(attrs.alt ?? ""),
-        title: (attrs.title as string | null | undefined) ?? null,
+        title: attrs.title ? encodeReferences(String(attrs.title)) : null,
       };
     }
     case "rawInline":
@@ -391,11 +396,18 @@ function linkReference(
 }
 linkReference.peek = () => "[";
 
+// 图片说明不能改变表格列数或结束链接。Alt text must not split a table cell or terminate a link.
+function imageAlt(alt: string): string {
+  return escapeImageAlt(
+    alt.replace(/[&\\`|\r\n\t]/g, (char) => characterReference(char.charCodeAt(0))),
+  );
+}
+
 // 图片的地址与标题由 mdast-util-to-markdown 输出，说明文字按 marked 的规则输出。An image's destination and title are
 // written by mdast-util-to-markdown, its alt text by marked's rule.
 function image(node: Image, parent: Parents | undefined, state: State, info: Info): string {
   const value = defaultHandlers.image({ ...node, alt: "" }, parent, state, info);
-  return `![${escapeImageAlt(node.alt ?? "")}${value.slice("![".length)}`;
+  return `![${imageAlt(node.alt ?? "")}${value.slice("![".length)}`;
 }
 image.peek = () => "!";
 
@@ -405,7 +417,7 @@ function imageReference(
   _state: State,
   info: Info,
 ): string {
-  const alt = escapeImageAlt(node.alt ?? "");
+  const alt = imageAlt(node.alt ?? "");
   return `![${alt}]${referenceSuffix(alt, node, info)}`;
 }
 imageReference.peek = () => "!";
@@ -421,6 +433,7 @@ footnoteReference.peek = () => "[";
 // A line starting with an inline HTML tag or `<br>` may read as an HTML block; the line gets a leading space written
 // as a character reference, which the canonical form removes.
 function rawHtml(node: RawHtml, _parent: Parents | undefined, _state: State, info: Info): string {
+  if (node.value.includes(" data-agw>") && node.value.includes("</")) return node.value;
   return (/^$|[\r\n]$/.test(info.before) ? "&#x20;" : "") + node.value;
 }
 rawHtml.peek = () => "<";
@@ -545,6 +558,7 @@ function paragraph(node: Paragraph, parent: Parents | undefined, state: State, i
 function text(node: Text, parent: Parents | undefined, state: State, info: Info): string {
   let value = defaultHandlers
     .text(node, parent, state, info)
+    .replaceAll("\t", "&#x9;")
     .replace(/\n(\n+)/g, (_run, rest: string) => `\n${"&#xA;".repeat(rest.length)}`);
   const ending = node.value.slice(-2);
   if (/^\\[^!-/:-@[-`{-~]$/.test(ending) && value.endsWith(ending)) {
@@ -558,7 +572,11 @@ function text(node: Text, parent: Parents | undefined, state: State, info: Info)
 // marked 跳过 `<` 与 `>` 之间的文字寻找强调的结束分隔符（即使它不是 HTML 标签），文字中的 `<` 都转义。
 // marked skips text between `<` and `>` when it looks for an emphasis closing delimiter (even when it is not an HTML
 // tag), so every `<` in text is escaped.
-const UNSAFE: Unsafe[] = [{ character: "<", inConstruct: "phrasing" }];
+const UNSAFE: Unsafe[] = [
+  { character: "<", inConstruct: "phrasing" },
+  { character: "\n", inConstruct: ["titleQuote", "titleApostrophe"] },
+  { character: "\r", inConstruct: ["titleQuote", "titleApostrophe"] },
+];
 
 const OPTIONS: Options = {
   extensions: [gfmToMarkdown()],
@@ -912,16 +930,13 @@ function readInlineBack(
  * 输出行内内容，并选择 bold 与斜体的分隔符字符（`*` 或 `_`）以及含有反引号的行内代码的分隔符长度（spellingChoices）。
  * marked 判断分隔符的规则与 CommonMark 有多处不同（GFM 规则对 `*` 不把 `~` 当作标点、按三的倍数规则跳过两边都可能的
  * 分隔符、寻找强调范围时只跳过不含反引号的行内代码并按长度相同的反引号串配对等），因此先用默认写法输出，用 Mixed 的解析
- * 读回检查；内容不同时用 searchSpelling 从第一处不同开始逐步改变附近节点的写法。找不到时使用默认写法，保存在校验时按
- * 设计失败，本次保存的其余行内内容不再搜索（`budget.stopped`）。
+ * 读回检查。分隔符无法表达时仅对有冲突的代码或连续标记使用行内 HTML，并重新校验。
  * Writes inline content and chooses the delimiter character (`*` or `_`) of bold and italic and the fence length of
  * inline code holding a backtick (spellingChoices). marked classifies delimiters differently from CommonMark in
  * several ways (its GFM rules do not count `~` as punctuation for `*`, it skips delimiters that could open or close by
  * the multiple-of-three rule, and when it looks for emphasis ranges it skips only backtick-free inline code, pairing
  * backtick runs of equal length, and so on), so the default spelling is written first and read back with Mixed's
- * parser; when the content differs, searchSpelling changes the spelling of nearby nodes step by step from the first
- * difference. When nothing is found, the default spelling stays, saving fails verification as designed, and the rest
- * of the save's inline content is not searched (`budget.stopped`).
+ * parser. If delimiter choices fail, try inline HTML for the affected code or adjacent marks and verify again.
  */
 function writeInline(
   block: InlineBlock,
@@ -937,25 +952,73 @@ function writeInline(
   }
   const written = serialize(block, options);
   const choices = spellingChoices(block);
-  if (!choices.length || budget.stopped) return written;
+  const table = block.type === "tableCell";
+  const needsCode = (node: JSONContent) =>
+    isCodeText(node) && (node.text!.includes("`") || (table && node.text!.includes("\\|")));
+  if (budget.stopped || (!choices.length && !content.some(needsCode))) return written;
   const expected = comparableInline(content);
   const definitions = definitionsFor(content);
   // 读回为另一种块时为 -1，任何能读回同一种块的写法都更好。-1 when the read-back is another kind of block, so
   // any spelling that reads back the same kind is better.
+  let matched = -1;
   const reached = (markdown: string) => {
     const actual = readInlineBack(reader, block, markdown, definitions);
-    return actual === null ? -1 : matchingPrefix(expected, comparableInline(actual));
+    const prefix = actual === null ? -1 : matchingPrefix(expected, comparableInline(actual));
+    matched = Math.max(matched, prefix);
+    return prefix;
   };
-  const start = reached(written);
-  if (start === MATCH) return written;
-  const found = searchSpelling(
-    () => serialize(block, options),
-    choices,
-    reached,
-    start,
-    budget.limit,
-  );
-  if (found !== null) return found;
+  const trySpelling = (candidate: InlineBlock, text: string, variants: SpellingChoice[]) => {
+    const start = reached(text);
+    if (start === MATCH) return text;
+    return searchSpelling(
+      () => serialize(candidate, options),
+      variants,
+      reached,
+      start,
+      budget.limit,
+    );
+  };
+  const markdown = trySpelling(block, written, choices);
+  if (markdown !== null) return markdown;
+
+  // 从首处差异开始逐组尝试，已匹配的内容继续使用 Markdown。
+  // Retry one run at a time, leaving the matching prefix in Markdown.
+  const nodes = [...content];
+  const retry = () => {
+    const singleLine = block.type !== "paragraph";
+    const children = encodeTrimmedEdges(toPhrasing(nodes, singleLine), singleLine);
+    const candidate = { ...block, children };
+    return trySpelling(candidate, serialize(candidate, options), spellingChoices(candidate));
+  };
+  const formatted = (node: JSONContent) => node.type === "text" && node.marks?.length;
+  let offset = 0;
+  for (let index = 0; index < content.length;) {
+    const from = index;
+    if (!formatted(content[index])) {
+      offset += content[index++].text?.length ?? 1;
+      continue;
+    }
+    while (index < content.length && formatted(content[index])) {
+      offset += content[index++].text!.length;
+    }
+    // 正好在标记末尾的差异仍可能由结束分隔符引起。A mismatch at the end can still be caused by the closing delimiter.
+    if (offset < matched) continue;
+    const run = content.slice(from, index);
+    const codeConflict = run.some(needsCode);
+    if (codeConflict) {
+      for (const [i, node] of run.entries()) {
+        if (needsCode(node)) nodes[from + i] = inlineHtml(node, true);
+      }
+      const code = retry();
+      if (code !== null) return code;
+      if (offset < matched) continue;
+    }
+    if (run.length > 1 || codeConflict) {
+      for (const [i, node] of run.entries()) nodes[from + i] = inlineHtml(node, false);
+      const html = retry();
+      if (html !== null) return html;
+    }
+  }
   budget.stopped = true;
   return written;
 }

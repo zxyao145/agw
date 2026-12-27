@@ -3,6 +3,7 @@ using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Coordination;
 using Agw.Shared.Exceptions;
 using Medallion.Threading;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Agw.Infrastructure.Coordination;
@@ -13,6 +14,7 @@ public sealed class ApplicationLockRouter : IApplicationLock
     private readonly IOptionsMonitor<DistributedLockSettings> _settings;
     private readonly InMemoryApplicationLock _inMemoryLock;
     private readonly Func<DistributedLockProvider, string, IDistributedLockProvider> _providerFactory;
+    private readonly ILogger<ApplicationLockRouter>? _logger;
     private readonly Lock _distributedLockSync = new();
 
     private DistributedLockProvider? _distributedProvider;
@@ -23,13 +25,15 @@ public sealed class ApplicationLockRouter : IApplicationLock
         IOptionsMonitor<DatabaseSettings> databaseSettings,
         IOptionsMonitor<DistributedLockSettings> settings,
         InMemoryApplicationLock inMemoryLock,
-        Func<DistributedLockProvider, string, IDistributedLockProvider> providerFactory
+        Func<DistributedLockProvider, string, IDistributedLockProvider> providerFactory,
+        ILogger<ApplicationLockRouter>? logger = null
     )
     {
         _databaseSettings = databaseSettings;
         _settings = settings;
         _inMemoryLock = inMemoryLock;
         _providerFactory = providerFactory;
+        _logger = logger;
     }
 
     public async Task<IApplicationLockLease> AcquireAsync(string resourceName, CancellationToken cancellationToken)
@@ -50,11 +54,19 @@ public sealed class ApplicationLockRouter : IApplicationLock
             return new DistributedSynchronizationLease(writeHandle);
         }
 
+        var name = $"agw:application:{resourceName}";
+        if (effectiveSettings.Provider == DistributedLockProvider.Postgres && FilePathLock.IsResourceName(resourceName))
+        {
+            return await PostgresFilePathLease
+                .AcquireAsync(effectiveSettings.ConnectionString!, name, _logger, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         var handle = await GetDistributedLockProvider(
                 effectiveSettings.Provider!.Value,
                 effectiveSettings.ConnectionString!
             )
-            .AcquireLockAsync($"agw:application:{resourceName}", cancellationToken: cancellationToken)
+            .AcquireLockAsync(name, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         return new DistributedSynchronizationLease(handle);
     }

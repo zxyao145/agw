@@ -4,6 +4,7 @@ import {
   Mark,
   Node,
   type AnyExtension,
+  type Attributes,
   type JSONContent,
   type MarkdownParseHelpers,
   type MarkdownRendererHelpers,
@@ -425,15 +426,47 @@ const EditHeading = Heading.extend<HeadingOptions & InlineWriterOptions>({
   },
 });
 
+// 相邻的嵌套列表也需要不同符号。Adjacent nested lists need distinct markers just like top-level lists.
+function renderNestedBlocks(
+  children: JSONContent[],
+  helpers: MarkdownRendererHelpers,
+  start: number,
+  tight: boolean,
+) {
+  let previous: JSONContent | undefined;
+  return children.map((child, index) => {
+    let block = child;
+    if (
+      previous &&
+      previous.type === child.type &&
+      (child.type === "bulletList" || child.type === "orderedList")
+    ) {
+      const key = child.type === "bulletList" ? "marker" : "delimiter";
+      const marker = child.attrs?.[key];
+      if (previous.attrs?.[key] === marker) {
+        const other = key === "marker" ? (marker === "-" ? "*" : "-") : marker === "." ? ")" : ".";
+        block = { ...child, attrs: { ...child.attrs, [key]: other } };
+      }
+    }
+    previous = block;
+    // 紧凑列表中 --- 会成为标题下划线，缩进代码也需要围栏。In tight items --- underlines a heading and indented code needs a fence.
+    if (tight && child.type === "horizontalRule") return "***";
+    if (tight && child.type === "codeBlock") {
+      block = { ...child, attrs: { ...child.attrs, fenced: true } };
+    }
+    return helpers.renderChild!(block, start + index);
+  });
+}
+
 const EditBlockquote = starterKitNode("blockquote").extend({
   parseMarkdown(token: MarkdownToken, helpers: MarkdownParseHelpers) {
     return recordBlock(this.parent?.(token, helpers) as JSONContent);
   },
   // 只含空白的行（例如代码块中的行）保留空白。Whitespace-only lines (such as code lines) keep their whitespace.
   renderMarkdown: (node: MarkdownNodeJson, helpers: MarkdownRendererHelpers) =>
-    (node.content ?? [])
-      .map((child, index) =>
-        helpers.renderChild!(child, index)
+    renderNestedBlocks(node.content ?? [], helpers, 0, false)
+      .map((text) =>
+        text
           .split("\n")
           .map((line) => (line ? `> ${line}` : ">"))
           .join("\n"),
@@ -489,7 +522,8 @@ const EditBulletList = BulletList.extend({
 
 const EditOrderedList = MarkdownOrderedList.extend({
   addAttributes() {
-    return { ...this.parent?.(), delimiter: { default: ".", rendered: false } };
+    const { start, tight }: Attributes = this.parent!();
+    return { start, tight, delimiter: { default: ".", rendered: false } };
   },
   parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) => {
     if (!token.ordered) return [];
@@ -517,23 +551,14 @@ function renderListItemMarkdown(
   const list = (context.meta?.parentAttrs ?? {}) as Record<string, unknown>;
   const prefix =
     context.parentType === "orderedList"
-      ? `${Number(list.start ?? 1) + context.index}${String(list.delimiter ?? ".")}`
+      ? `${Math.min(999_999_999, Number(list.start ?? 1) + context.index)}${String(list.delimiter ?? ".")}`
       : String(list.marker ?? "-");
   const tight = list.tight !== false;
   const [first, ...rest] = node.content ?? [];
   const firstText = renderParagraphMarkdown(first?.content ?? [], budget);
   const checkbox = node.attrs?.checked == null ? "" : node.attrs.checked ? "[x] " : "[ ] ";
   const head = firstText || checkbox ? `${prefix} ${checkbox}${firstText}` : prefix;
-  // 紧凑的列表项中，缩进代码不能紧跟在上一个块之后，改用围栏。
-  // In a tight item an indented code block cannot directly follow the previous block, so it is fenced.
-  const blocks = rest.map((child, index) =>
-    helpers.renderChild!(
-      tight && child.type === "codeBlock"
-        ? { ...child, attrs: { ...child.attrs, fenced: true } }
-        : child,
-      index + 1,
-    ),
-  );
+  const blocks = renderNestedBlocks(rest, helpers, 1, tight);
   const separator = tight ? "\n" : "\n\n";
   // 第一个 paragraph 为空时其余子块从下一行开始：列表项最多以一个空行开始。
   // With an empty first paragraph the other blocks start on the next line: an item starts with at most one blank line.
@@ -646,8 +671,12 @@ const EditImage = Image.configure({ inline: true }).extend<ImageOptions & Inline
     return { ...this.parent!(), spellingBudget: null };
   },
   addAttributes() {
+    // 只导入 Markdown 可以表示的属性。Import only attributes that Markdown can express.
+    const { src }: Attributes = this.parent!();
     return {
-      ...this.parent?.(),
+      src,
+      alt: { default: "" },
+      title: { default: null, parseHTML: (element) => element.getAttribute("title") || null },
       reference: { default: null, rendered: false },
       referenceKind: { default: null, rendered: false },
     };
@@ -689,8 +718,10 @@ const EditCode = starterKitMark("code").extend({
 // document's definitions for display and comparison.
 const EditLink = Link.extend({
   addAttributes() {
+    const { href }: Attributes = this.parent!();
     return {
-      ...this.parent?.(),
+      href,
+      title: { default: null, parseHTML: (element) => element.getAttribute("title") || null },
       reference: { default: null, rendered: false },
       referenceKind: { default: null, rendered: false },
     };
