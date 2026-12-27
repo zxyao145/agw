@@ -372,10 +372,135 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         Assert.Equal(ids.Reverse(), first.Items.Concat(second.Items).Select(item => item.ConversationId));
     }
 
+    [Fact]
+    public async Task SetFavoriteAsync_Sqlite_PreservesActivityAndPagesFavorites()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(token);
+        _databaseFixture.CopySchemaTo(connection, token);
+        await using var db = new AgwDbContext(CreateOptions(connection));
+        await AssertFavoritesAsync(db);
+    }
+
+    [Fact]
+    public async Task SetFavoriteAsync_MissingOrOutsideScope_ReturnsResourceNotFound()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(token);
+        _databaseFixture.CopySchemaTo(connection, token);
+        await using var db = new AgwDbContext(CreateOptions(connection));
+        var service = CreateService(db);
+        var project = CreateProject(Guid.CreateVersion7(), "Project");
+        var other = CreateProject(Guid.CreateVersion7(), "Other");
+        var foreign = CreateProject(Guid.CreateVersion7(), "Foreign");
+        foreign.CreateBy = "another-user";
+        var own = CreateContext(Guid.CreateVersion7(), project.Id, "own", "Own");
+        var inaccessible = CreateContext(Guid.CreateVersion7(), foreign.Id, "foreign", "Foreign");
+        inaccessible.CreateBy = foreign.CreateBy;
+        db.Projects.AddRange(project, other, foreign);
+        db.ProjectConversations.AddRange(own, inaccessible);
+        await db.SaveChangesAsync(token);
+
+        foreach (
+            var (projectId, id) in new[]
+            {
+                (other.Id, own.Id),
+                (foreign.Id, inaccessible.Id),
+                (project.Id, Guid.NewGuid()),
+            }
+        )
+        {
+            var error = await Assert.ThrowsAsync<AgwException>(() =>
+                service.SetFavoriteAsync(new(projectId, id, true), token)
+            );
+            Assert.Equal(ErrorCodes.ResourceNotFound.Code, error.Code);
+        }
+        Assert.False(await db.ProjectConversations.AnyAsync(c => c.FavoritedAt != null, token));
+    }
+
+    private static async Task AssertFavoritesAsync(AgwDbContext db)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var now = new DateTimeOffset(2026, 12, 1, 1, 0, 0, TimeSpan.Zero);
+        var clock = new TestTimeProvider(now);
+        var service = CreateService(db, timeProvider: clock);
+        var projectId = Guid.CreateVersion7();
+        db.Projects.Add(CreateProject(projectId, "Project"));
+        var rows = Enumerable
+            .Range(1, 23)
+            .Select(i =>
+                CreateContext(
+                    Guid.Parse($"00000000-0000-0000-0000-{i:D12}"),
+                    projectId,
+                    $"context-{i}",
+                    $"Conversation {i}"
+                )
+            )
+            .ToArray();
+        for (var i = 0; i < rows.Length; i++)
+        {
+            rows[i].CreateTime = now.AddDays(-30);
+            rows[i].UpdateTime = i == 0 ? null : now.AddDays(-i);
+            rows[i].Generation = 2;
+            rows[i].HistoryRevision = 5;
+        }
+        db.ProjectConversations.AddRange(rows);
+        await db.SaveChangesAsync(token);
+        var history = await service.ListResponsesAsync(projectId, new(), token);
+        Assert.All(history.Items, item => Assert.False(item.IsFavorite));
+        foreach (var row in rows.Skip(1).Take(20))
+            await service.SetFavoriteAsync(new(projectId, row.Id, true), token);
+        clock.SetUtcNow(now.AddMinutes(1));
+        await service.SetFavoriteAsync(new(projectId, rows[0].Id, true), token);
+        clock.SetUtcNow(now.AddMinutes(2));
+        await service.SetFavoriteAsync(new(projectId, rows[1].Id, true), token);
+
+        var query = new ProjectConversationListQuery { FavoritesOnly = true };
+        var first = await service.ListResponsesAsync(projectId, query, token);
+        var second = await service.ListResponsesAsync(projectId, query with { PageIndex = 2 }, token);
+        Assert.Equal(21, first.Total);
+        Assert.Equal(20, first.Items.Count);
+        Assert.All(first.Items, item => Assert.True(item.IsFavorite));
+        Assert.Equal(rows[0].Id, first.Items[0].ConversationId);
+        Assert.Equal(
+            rows.Skip(2).Take(19).Reverse().Select(c => c.Id),
+            first.Items.Skip(1).Select(c => c.ConversationId)
+        );
+        Assert.Equal(rows[1].Id, Assert.Single(second.Items).ConversationId);
+        var updated = await service.ListResponsesAsync(projectId, new(), token);
+        Assert.Equal(history.Items.Select(c => c.ConversationId), updated.Items.Select(c => c.ConversationId));
+        Assert.True(updated.Items[0].IsFavorite);
+        Assert.True((await service.GetResponseAsync(projectId, rows[0].Id, token))!.IsFavorite);
+
+        foreach (var row in rows.Take(2))
+        {
+            var stored = await db.ProjectConversations.AsNoTracking().SingleAsync(c => c.Id == row.Id, token);
+            Assert.Equal(row.Id == rows[0].Id ? now.AddMinutes(1) : now, stored.FavoritedAt);
+            Assert.Equal(row.UpdateTime, stored.UpdateTime);
+            Assert.Equal(2, stored.Generation);
+            Assert.Equal(5, stored.HistoryRevision);
+            await service.SetFavoriteAsync(new(projectId, row.Id, false), token);
+            await service.SetFavoriteAsync(new(projectId, row.Id, false), token);
+            var detail = await service.GetResponseAsync(projectId, row.Id, token);
+            Assert.False(detail!.IsFavorite);
+            Assert.Equal(row.UpdateTime, detail.UpdateTime);
+        }
+        Assert.Equal(19, (await service.ListResponsesAsync(projectId, query, token)).Total);
+    }
+
     public static bool PostgresEnabled => IsolatedTestConnections.Postgres != null;
 
     [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test database.")]
-    public async Task ListResponsesAsync_Postgres_UsesDatabasePagingAndRanksTasksByUtcInstant()
+    public Task ListResponsesAsync_Postgres_UsesDatabasePagingAndRanksTasksByUtcInstant() =>
+        WithPostgresAsync(AssertConversationRankingAsync);
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test database.")]
+    public Task SetFavoriteAsync_Postgres_PreservesActivityAndPagesFavorites() =>
+        WithPostgresAsync((db, _) => AssertFavoritesAsync(db));
+
+    private static async Task WithPostgresAsync(Func<AgwDbContext, CommandCounterInterceptor, Task> test)
     {
         var token = TestContext.Current.CancellationToken;
         var settings = new NpgsqlConnectionStringBuilder(IsolatedTestConnections.Postgres!) { Pooling = false };
@@ -392,7 +517,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
             AgwDbContextOptionsConfigurator.Configure(options, DatabaseProvider.Postgres, settings.ConnectionString);
             await using var db = new AgwDbContext(options.AddInterceptors(counter).Options);
             await db.Database.EnsureCreatedAsync(token);
-            await AssertConversationRankingAsync(db, counter);
+            await test(db, counter);
         }
         finally
         {

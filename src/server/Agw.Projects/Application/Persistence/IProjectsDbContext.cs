@@ -10,6 +10,15 @@ public interface IProjectsDbContext : IModuleDbContext
 
     IQueryable<ProjectConversation> OrderConversationsByActivity(IQueryable<ProjectConversation> conversations);
 
+    IQueryable<ProjectConversation> OrderFavoriteConversations(IQueryable<ProjectConversation> conversations);
+
+    Task<int> SetConversationFavoriteAsync(
+        Guid projectId,
+        Guid conversationId,
+        DateTimeOffset? favoritedAt,
+        CancellationToken cancellationToken
+    );
+
     IQueryable<ConversationListAggregate> ConversationListAggregates(Guid[] conversationIds);
 
     Task<int> SaveConversationChangesAsync(

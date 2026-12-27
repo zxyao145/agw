@@ -735,6 +735,17 @@ public partial class TaskAppServiceTests
             IQueryable<ProjectConversation> conversations
         ) => _dbContext.OrderConversationsByActivity(conversations);
 
+        public IQueryable<ProjectConversation> OrderFavoriteConversations(
+            IQueryable<ProjectConversation> conversations
+        ) => _dbContext.OrderFavoriteConversations(conversations);
+
+        public Task<int> SetConversationFavoriteAsync(
+            Guid projectId,
+            Guid conversationId,
+            DateTimeOffset? favoritedAt,
+            CancellationToken cancellationToken
+        ) => _dbContext.SetConversationFavoriteAsync(projectId, conversationId, favoritedAt, cancellationToken);
+
         public IQueryable<ConversationListAggregate> ConversationListAggregates(Guid[] conversationIds) =>
             _dbContext.ConversationListAggregates(conversationIds);
 

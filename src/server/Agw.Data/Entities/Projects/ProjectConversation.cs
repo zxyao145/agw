@@ -27,6 +27,9 @@ public class ProjectConversation : BaseEntity
 
     public string Title { get; set; } = "Untitled";
 
+    [JsonIgnore]
+    public DateTimeOffset? FavoritedAt { get; set; }
+
     /// <summary>
     /// 创建方：<see cref="ConversationCreators.Host"/> 或创建对话的 Desktop extension 的 id。
     /// The creator: <see cref="ConversationCreators.Host"/> or the id of the Desktop extension that created the conversation.

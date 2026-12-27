@@ -6,6 +6,13 @@ namespace Agw.Infrastructure.Data;
 
 public partial class AgwDbContext
 {
+    public IQueryable<ProjectConversation> OrderFavoriteConversations(IQueryable<ProjectConversation> conversations) =>
+        (
+            Database.IsSqlite()
+                ? conversations.OrderByDescending(c => SqliteUtcTicks.FromTimestamp(c.FavoritedAt!.Value))
+                : conversations.OrderByDescending(c => c.FavoritedAt)
+        ).ThenByDescending(c => c.Id);
+
     public IQueryable<ProjectConversation> OrderConversationsByActivity(IQueryable<ProjectConversation> conversations)
     {
         if (!Database.IsSqlite())

@@ -133,6 +133,20 @@ test("SelectConversationRange_CollapsedDates_SkipsHiddenRowsAndResetsHiddenAncho
   });
 });
 
+test("SelectConversationRange_DuplicateRows_KeepsTheRowAnchorAndCountsEachConversationOnce", () => {
+  const visible = ["favorites:c", "favorites:a", "history:a", "history:b", "history:c"];
+  const selection = selectConversationRange(visible, "favorites:c", "history:c");
+  assert.deepEqual([...selection.selectedIds], ["c", "a", "b"]);
+  assert.deepEqual(retainVisibleSelection(selection, visible.slice(2)), {
+    anchorId: null,
+    selectedIds: new Set(["a", "b", "c"]),
+  });
+  assert.deepEqual(selectConversationRange(visible, "history:a", "history:b"), {
+    anchorId: "history:a",
+    selectedIds: new Set(["a", "b"]),
+  });
+});
+
 test("InsertActiveConversation_SubMillisecondUpdates_UsesIdOnlyForEqualInstants", () => {
   const newer = conversation("1", "2026-12-13T00:00:00.1239000Z");
   const older = conversation("9", "2026-12-13T00:00:00.1231000Z");

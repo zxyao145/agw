@@ -30,6 +30,7 @@ import {
   MoreHorizontal,
   Pencil,
   Puzzle,
+  Star,
   Trash2,
 } from "lucide-react";
 import type { DatedConversation } from "./conversation-date-groups";
@@ -59,9 +60,11 @@ export function DesktopConversationRow({
   selected,
   status,
   isDeleting,
+  isSavingFavorite,
   actions,
   onSelectRange,
   onSelect,
+  onToggleFavorite,
   onRename,
   onDelete,
   onContextTarget,
@@ -72,14 +75,17 @@ export function DesktopConversationRow({
   selected: boolean;
   status?: ConversationActivityStatus | "idle";
   isDeleting: boolean;
+  isSavingFavorite: boolean;
   actions?: readonly ExtensionMenuItem<ConversationItemActionArgs>[];
   onSelectRange: () => void;
   onSelect: (pinned: boolean) => void;
+  onToggleFavorite: () => void;
   onRename: () => void;
   onDelete: () => void;
   onContextTarget: () => void;
 }) {
-  const { title, conversationId, extensionId, updateTime } = conversation;
+  const { title, conversationId, extensionId, updateTime, isFavorite } = conversation;
+  const favoriteLabel = isFavorite ? "Remove from favorites" : "Add to favorites";
   const displayTitle = title || "Untitled";
   const CreatorIcon = extensionId === HOST_EXTENSION_ID ? MessageCircleText : Puzzle;
   const creatorLabel =
@@ -171,6 +177,12 @@ export function DesktopConversationRow({
             <span className="agw-conversation-title" data-selectable-text>
               {displayTitle}
             </span>
+            {isFavorite && (
+              <Star
+                aria-hidden="true"
+                className="size-3.5 shrink-0 fill-current text-muted-foreground group-hover:hidden group-focus-within:hidden"
+              />
+            )}
             {selected && <Check aria-hidden="true" className="size-3.5" />}
             <span
               className="agw-conversation-status flex size-4 shrink-0 items-center justify-center"
@@ -212,6 +224,23 @@ export function DesktopConversationRow({
             className="pointer-events-none h-full w-6 bg-linear-to-r from-transparent to-accent"
           />
           <div className="flex items-center rounded-md bg-accent">
+            {isFavorite !== undefined && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 cursor-pointer text-muted-foreground"
+                    aria-label={favoriteLabel}
+                    disabled={isSavingFavorite}
+                    onClick={onToggleFavorite}
+                  >
+                    <Star className={cn(isFavorite && "fill-current")} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{favoriteLabel}</TooltipContent>
+              </Tooltip>
+            )}
             <Button
               size="icon"
               variant="ghost"

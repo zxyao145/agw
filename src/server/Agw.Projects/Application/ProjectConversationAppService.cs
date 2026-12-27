@@ -67,6 +67,9 @@ public class ProjectConversationAppService
             || !histories.Any(record => record.ConversationId == conversation.Id)
         );
 
+        if (query.FavoritesOnly)
+            conversationsQuery = conversationsQuery.Where(conversation => conversation.FavoritedAt != null);
+
         var total = await conversationsQuery.LongCountAsync(cancellationToken);
         if (total == 0)
         {
@@ -79,8 +82,11 @@ public class ProjectConversationAppService
             return CreateConversationPage([], total, query);
         }
 
+        var ordered = query.FavoritesOnly
+            ? _dbContext.OrderFavoriteConversations(conversationsQuery)
+            : _dbContext.OrderConversationsByActivity(conversationsQuery);
         var conversations = await SelectConversationListRows(
-                _dbContext.OrderConversationsByActivity(conversationsQuery).Skip((int)skip).Take(query.PageSize),
+                ordered.Skip((int)skip).Take(query.PageSize),
                 _dbContext.ProjectConversationTurns
             )
             .ToListAsync(cancellationToken);
@@ -96,6 +102,25 @@ public class ProjectConversationAppService
             .Select(conversation => ToSummaryResponse(conversation, aggregates.GetValueOrDefault(conversation.Id)))
             .ToList();
         return CreateConversationPage(items, total, query);
+    }
+
+    public async Task SetFavoriteAsync(
+        ProjectConversationFavoriteRequest request,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var project = await _projectResolver.ResolveRequiredAsync(request.ProjectId, cancellationToken);
+        if (project == null)
+            throw new AgwException(ErrorCodes.ResourceNotFound);
+
+        var updated = await _dbContext.SetConversationFavoriteAsync(
+            project.Id,
+            request.ConversationId,
+            request.IsFavorite ? _timeProvider.GetUtcNow() : null,
+            cancellationToken
+        );
+        if (updated != 1)
+            throw new AgwException(ErrorCodes.ResourceNotFound);
     }
 
     public async Task<ProjectConversationResponse?> GetResponseAsync(
@@ -115,9 +140,12 @@ public class ProjectConversationAppService
             return null;
         }
 
-        var conversation = await _dbContext.ProjectConversations.SingleOrDefaultAsync(item =>
-            item.ProjectId == project.Id && item.Id == conversationId && item.CreateBy == project.CreateBy
-        );
+        var conversation = await _dbContext
+            .ProjectConversations.AsNoTracking()
+            .SingleOrDefaultAsync(
+                item => item.ProjectId == project.Id && item.Id == conversationId && item.CreateBy == project.CreateBy,
+                cancellationToken
+            );
 
         return conversation == null ? null : await ToResponseAsync(conversation, cancellationToken);
     }
@@ -463,6 +491,7 @@ public class ProjectConversationAppService
                 conversation.Generation,
                 hasAcceptedTurns
             ),
+            conversation.FavoritedAt.HasValue,
             usage,
             resumeState
         );
@@ -567,7 +596,8 @@ public class ProjectConversationAppService
                 conversation.ExtensionId,
                 conversation.Generation,
                 conversation.HasAcceptedTurns
-            )
+            ),
+            conversation.IsFavorite
         );
     }
 
@@ -792,6 +822,7 @@ public class ProjectConversationAppService
             Title = conversation.Title,
             ExtensionId = conversation.ExtensionId,
             HasAcceptedTurns = turns.Any(turn => turn.ProjectConversationId == conversation.Id),
+            IsFavorite = conversation.FavoritedAt.HasValue,
             CreateTime = conversation.CreateTime,
             UpdateTime = conversation.UpdateTime,
         });
@@ -820,6 +851,7 @@ public class ProjectConversationAppService
         public string Title { get; init; } = string.Empty;
         public string ExtensionId { get; init; } = string.Empty;
         public bool HasAcceptedTurns { get; init; }
+        public bool IsFavorite { get; init; }
         public DateTimeOffset CreateTime { get; init; }
         public DateTimeOffset? UpdateTime { get; init; }
     }

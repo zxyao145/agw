@@ -10419,6 +10419,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "favoritesOnly",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -10677,6 +10684,55 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/conversations/favorite": {
+      "put": {
+        "tags": [
+          "ProjectConversations"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectConversationFavoriteRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectConversationFavoriteRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectConversationFavoriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -24977,6 +25033,27 @@
           }
         }
       },
+      "ProjectConversationFavoriteRequest": {
+        "required": [
+          "projectId",
+          "conversationId",
+          "isFavorite"
+        ],
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isFavorite": {
+            "type": "boolean"
+          }
+        }
+      },
       "ProjectConversationImageResponse": {
         "required": [
           "dataUri"
@@ -25082,6 +25159,7 @@
           "errorMessage",
           "extensionId",
           "openToExtensions",
+          "isFavorite",
           "usage",
           "resumeState"
         ],
@@ -25151,6 +25229,9 @@
           "openToExtensions": {
             "type": "boolean"
           },
+          "isFavorite": {
+            "type": "boolean"
+          },
           "usage": {
             "$ref": "#/components/schemas/ProjectConversationUsage"
           },
@@ -25209,7 +25290,8 @@
           "updateTime",
           "errorMessage",
           "extensionId",
-          "openToExtensions"
+          "openToExtensions",
+          "isFavorite"
         ],
         "type": "object",
         "properties": {
@@ -25275,6 +25357,9 @@
             "type": "string"
           },
           "openToExtensions": {
+            "type": "boolean"
+          },
+          "isFavorite": {
             "type": "boolean"
           }
         }

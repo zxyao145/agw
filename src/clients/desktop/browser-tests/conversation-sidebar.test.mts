@@ -8,8 +8,8 @@ import { relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { configureApiRuntime, resetApiRuntime } from "@agw/api";
-import { resolveProjectFilePath } from "@agw/projects-core";
+import { configureApiRuntime, createBearerApiClient, resetApiRuntime } from "@agw/api";
+import { createProjectConversationService, resolveProjectFilePath } from "@agw/projects-core";
 import { startBrowserFixture, type BrowserFixture } from "@agw/test-harness/browser";
 
 const repository = resolve("../../..");
@@ -319,7 +319,8 @@ function requestedPages(page: FixturePage) {
   page.on("request", (request) => {
     const url = new URL(request.url());
     const index = url.searchParams.get("pageIndex");
-    if (index && url.pathname.endsWith("/conversations")) pages.push(index);
+    if (index && url.pathname.endsWith("/conversations") && !url.searchParams.has("favoritesOnly"))
+      pages.push(index);
   });
   return pages;
 }
@@ -647,6 +648,294 @@ test("ConversationSidebar_ThemeClasses_ScaleWithTheInterfaceAndAcceptOverrides",
   assert.equal(await title.evaluate((element) => getComputedStyle(element).fontStyle), "normal");
 });
 
+function conversationRow(page: FixturePage, group: string, title: string) {
+  return page
+    .getByRole("button", { name: group, exact: true })
+    .locator("..")
+    .getByRole("button", { name: title, exact: true });
+}
+
+test("ConversationSidebar_Favorites_TwoClientsRefreshOnFocusAndKeepTheDateRow", async (t) => {
+  const { page, projectId } = await open(t, { withSecondProject: true });
+  const { page: second, errors } = await fixture.newPage();
+  t.after(async () => {
+    await second.close();
+    assert.deepEqual(errors, []);
+  });
+  const devtools = await second.context().newCDPSession(second);
+  await devtools.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Singapore" });
+  await second.goto(page.url());
+  const title = "Yesterday conversation 1";
+  const history = conversationRow(page, "Yesterday", title);
+  const otherHistory = conversationRow(second, "Yesterday", title);
+  await otherHistory.waitFor();
+  await history.focus();
+  await page.keyboard.press("Tab");
+  const add = history.locator("..").getByRole("button", { name: "Add to favorites" });
+  await add.and(page.locator(":focus")).waitFor();
+  await add.press("Space");
+  const favorite = conversationRow(page, "Favorites", title);
+  await favorite.waitFor();
+  assert.notEqual(await favorite.getAttribute("id"), await history.getAttribute("id"));
+  assert.equal(await page.getByLabel("Active tab mode").textContent(), "");
+  assert.equal(await page.getByLabel("Conversations loaded").textContent(), "20");
+  const service = createProjectConversationService(
+    createBearerApiClient({ baseUrl: apiUrl, token }),
+  );
+  const result = await service.getProjectConversations(projectId, { favoritesOnly: true });
+  assert.equal(result.total, 1);
+  assert.equal(
+    (await service.getProjectConversationDetails(projectId, result.items[0]!.conversationId))
+      .isFavorite,
+    true,
+  );
+
+  await second.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const otherFavorite = conversationRow(second, "Favorites", title);
+  await otherFavorite.waitFor();
+  await otherHistory.focus();
+  await otherHistory.locator("..").getByRole("button", { name: "Remove from favorites" }).waitFor();
+  await otherFavorite.focus();
+  await otherFavorite
+    .locator("..")
+    .getByRole("button", { name: "Remove from favorites" })
+    .press("Enter");
+  await otherFavorite.waitFor({ state: "detached" });
+  await otherHistory.and(second.locator(":focus")).waitFor();
+  await page.getByRole("button", { name: "Refresh conversations" }).click();
+  await favorite.waitFor({ state: "detached" });
+  await history.focus();
+  await add.waitFor();
+  await add.click();
+  await favorite.waitFor();
+  await page.getByRole("button", { name: "Switch project" }).click();
+  await page.getByText("No chat history yet").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Favorites", exact: true }).count(), 0);
+});
+
+test("ConversationSidebar_Favorites_OpensOldHistoryAndSharesStatusAndRename", async (t) => {
+  const { page, projectId, historicalId } = await open(t);
+  const service = createProjectConversationService(
+    createBearerApiClient({ baseUrl: apiUrl, token }),
+  );
+  await service.setProjectConversationFavorite(projectId, historicalId, true);
+  await page.reload();
+  const favorite = conversationRow(page, "Favorites", "Historical conversation");
+  const history = conversationRow(page, "2024-02-29", "Historical conversation");
+  await favorite.waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Conversations loaded"]')?.textContent === "21",
+  );
+  assert.equal(await history.count(), 0);
+  await favorite.dblclick();
+  await history.waitFor();
+  assert.equal(await page.getByLabel("Active tab mode").textContent(), "Pinned");
+  assert.equal(await favorite.getAttribute("aria-current"), "true");
+  assert.equal(await history.getAttribute("aria-current"), "true");
+  assert.equal(await page.locator(".agw-conversation-scroll").evaluate((el) => el.scrollTop), 0);
+  await page.getByRole("button", { name: "Start another turn" }).click();
+  await favorite.getByRole("img", { name: "Running" }).waitFor();
+  await history.getByRole("img", { name: "Running" }).waitFor();
+  await history.click();
+  await assertHistoryVisible(history);
+  await history.locator("..").getByRole("button", { name: "Rename conversation" }).click();
+  await page.getByLabel("Conversation title").fill("Renamed favorite");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await conversationRow(page, "Favorites", "Renamed favorite").waitFor();
+  await conversationRow(page, "Today", "Renamed favorite").waitFor();
+});
+
+test("ConversationSidebar_Favorites_PagesIndependentlyAndRetriesFailedRequests", async (t) => {
+  const { page, projectId, historicalId, devtools } = await open(t, { allowBlockedRequests: true });
+  const service = createProjectConversationService(
+    createBearerApiClient({ baseUrl: apiUrl, token }),
+  );
+  const history = await service.getProjectConversations(projectId);
+  await service.setProjectConversationFavorite(projectId, historicalId, true);
+  for (const item of history.items)
+    await service.setProjectConversationFavorite(projectId, item.conversationId, true);
+  const setBlocked = (urls: string[]) => devtools.send("Network.setBlockedURLs", { urls });
+  await setBlocked(["*conversations?*favoritesOnly=true*"]);
+  await page.reload();
+  const retry = page.getByRole("button", { name: "Retry favorites", exact: true });
+  await retry.waitFor();
+  await conversationRow(page, "Today", "Today conversation 1").waitFor();
+  await setBlocked([]);
+  await retry.click();
+  const more = page.getByRole("button", { name: "Load more", exact: true });
+  await more.waitFor();
+  assert.equal(await page.locator('[id*="favorites:"][data-conversation-row]').count(), 20);
+  await setBlocked(["*conversations?*pageIndex=2*favoritesOnly=true*"]);
+  await more.click();
+  const next = page.getByRole("button", { name: "Retry loading more favorites" });
+  await next.waitFor();
+  await setBlocked([]);
+  await next.click();
+  await conversationRow(page, "Favorites", "Historical conversation").waitFor();
+  assert.equal(await page.locator('[id*="history:"][data-conversation-row]').count(), 20);
+  await page.getByRole("button", { name: "Favorites", exact: true }).press("Enter");
+  const scroll = page.locator(".agw-conversation-scroll");
+  await scroll.evaluate((root) => {
+    root.scrollTop = root.scrollHeight;
+  });
+  await conversationRow(page, "Yesterday", "Yesterday conversation 36").waitFor();
+  await scroll.evaluate((root) => {
+    root.scrollTop = root.scrollHeight;
+  });
+  await conversationRow(page, "2024-02-29", "Historical conversation").waitFor();
+  await page.getByRole("button", { name: "Favorites", exact: true }).press("Space");
+  assert.equal(
+    await page.getByRole("button", { name: "Historical conversation", exact: true }).count(),
+    2,
+  );
+  assert.equal(await page.getByLabel("Conversations loaded").textContent(), "45");
+});
+
+test("ConversationSidebar_Favorites_RemovingWhileHistoryLoadsKeepsHistoryAvailable", async (t) => {
+  const { page, projectId, historicalId } = await open(t);
+  const service = createProjectConversationService(
+    createBearerApiClient({ baseUrl: apiUrl, token }),
+  );
+  await service.setProjectConversationFavorite(projectId, historicalId, true);
+  const release = await holdRequests(
+    page,
+    (url) => url.pathname.endsWith("/conversations") && !url.searchParams.has("favoritesOnly"),
+    1,
+  );
+  try {
+    await page.reload();
+    const favorite = conversationRow(page, "Favorites", "Historical conversation");
+    await favorite.focus();
+    await favorite
+      .locator("..")
+      .getByRole("button", { name: "Remove from favorites" })
+      .press("Enter");
+    await favorite.waitFor({ state: "detached" });
+  } finally {
+    release();
+  }
+  await conversationRow(page, "Today", "Today conversation 1").waitFor();
+});
+
+test("ConversationSidebar_Favorites_ProjectChangeDuringWriteIsolatesTheResponse", async (t) => {
+  const { page } = await open(t, { withSecondProject: true });
+  const url = `${apiUrl}/api/projects/conversations/favorite`;
+  const release = await holdRequests(page, (request) => request.href === url, 1);
+  const requested = page.waitForRequest(url);
+  const saved = page.waitForResponse((response) => response.url() === url && response.ok());
+  const changeProject = page.getByRole("button", { name: "Switch project" });
+  const title = "Today conversation 1";
+  try {
+    const history = conversationRow(page, "Today", title);
+    await history.focus();
+    await history.locator("..").getByRole("button", { name: "Add to favorites" }).click();
+    await requested;
+    await changeProject.click();
+    await page.getByText("No chat history yet").waitFor();
+  } finally {
+    release();
+  }
+  await saved;
+  await afterPaint(page);
+  assert.equal(await page.locator("[data-conversation-row]").count(), 0);
+  await changeProject.click();
+  await conversationRow(page, "Favorites", title).waitFor();
+});
+
+test("ConversationSidebar_Favorites_ShiftRangeDeletesEachConversationOnce", async (t) => {
+  const { page } = await open(t);
+  const title = "Today conversation 2";
+  const history = conversationRow(page, "Today", title);
+  await history.focus();
+  await history.locator("..").getByRole("button", { name: "Add to favorites" }).click();
+  const favorite = conversationRow(page, "Favorites", title);
+  await favorite.click();
+  await history.press("Shift+Enter");
+  await page.getByText("2 conversations selected", { exact: true }).waitFor();
+  await favorite.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Delete 2 conversations" }).click();
+  const deleted: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "DELETE") deleted.push(request.url());
+  });
+  await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  await favorite.waitFor({ state: "detached" });
+  await history.waitFor({ state: "detached" });
+  await conversationRow(page, "Today", "Today conversation 3").waitFor();
+  assert.equal(await conversationRow(page, "Today", "Today conversation 1").count(), 0);
+  assert.equal(deleted.length, 2);
+  assert.equal(new Set(deleted).size, 2);
+});
+
+test("ConversationSidebar_Favorites_TabRevealHonorsCollapseAndRemovalRestoresFocus", async (t) => {
+  const { page, projectId, historicalId } = await open(t);
+  const service = createProjectConversationService(
+    createBearerApiClient({ baseUrl: apiUrl, token }),
+  );
+  await service.setProjectConversationFavorite(projectId, historicalId, true);
+  await page.reload();
+  const header = page.getByRole("button", { name: "Favorites", exact: true });
+  const favorite = conversationRow(page, "Favorites", "Historical conversation");
+  const history = conversationRow(page, "2024-02-29", "Historical conversation");
+  const openTab = page.getByRole("button", { name: "Open historical tab" });
+  const newTab = page.getByRole("button", { name: "New conversation", exact: true });
+  await favorite.waitFor();
+  await header.press("Enter");
+  await openTab.click();
+  await history.waitFor();
+  await assertHistoryVisible(history);
+  assert.equal(await header.getAttribute("aria-expanded"), "false");
+  await newTab.click();
+  await header.press("Space");
+  await openTab.click();
+  await favorite.and(page.locator("[aria-current=true]")).waitFor();
+  await newTab.click();
+  await history.waitFor({ state: "detached" });
+  await favorite.focus();
+  await favorite
+    .locator("..")
+    .getByRole("button", { name: "Remove from favorites" })
+    .press("Enter");
+  await header.waitFor({ state: "detached" });
+  await conversationRow(page, "Today", "Today conversation 1")
+    .and(page.locator(":focus"))
+    .waitFor();
+});
+
+test("ConversationSidebar_Favorites_FailedWriteKeepsBothRowsAndDisablesBothStarsWhileSaving", async (t) => {
+  const { page, devtools } = await open(t, { allowBlockedRequests: true });
+  const title = "Today conversation 1";
+  const history = conversationRow(page, "Today", title);
+  await history.focus();
+  await history.locator("..").getByRole("button", { name: "Add to favorites" }).click();
+  const favorite = conversationRow(page, "Favorites", title);
+  await favorite.focus();
+  const remove = favorite.locator("..").getByRole("button", { name: "Remove from favorites" });
+  const url = `${apiUrl}/api/projects/conversations/favorite`;
+  await devtools.send("Network.setBlockedURLs", { urls: [url] });
+  await remove.click();
+  await page.locator('[data-sonner-toast][data-type="error"]').waitFor();
+  await favorite.focus();
+  await remove.waitFor();
+  await devtools.send("Network.setBlockedURLs", { urls: [] });
+  const release = await holdRequests(page, (request) => request.href === url, 1);
+  const pending = page.waitForRequest(url);
+  try {
+    await remove.click();
+    await pending;
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('button[aria-label="Remove from favorites"]:disabled').length ===
+        2,
+    );
+  } finally {
+    release();
+  }
+  await favorite.waitFor({ state: "detached" });
+  await history.and(page.locator(":focus")).waitFor();
+});
+
 test("ConversationSidebar_PagingIntoACollapsedGroup_PausesUntilUserContinues", async (t) => {
   const { page } = await open(t);
   const today = page.getByRole("button", { name: "Today", exact: true });
@@ -936,6 +1225,11 @@ test("ConversationSidebar_MidnightChangesTheLabel_KeepsItsDateGroupCollapsed", a
     },
   });
   const today = page.getByRole("button", { name: "Today", exact: true });
+  const first = conversationRow(page, "Today", "Today conversation 1");
+  await first.focus();
+  await first.locator("..").getByRole("button", { name: "Add to favorites" }).click();
+  const favorites = page.getByRole("button", { name: "Favorites", exact: true });
+  await favorites.press("Enter");
   const contentId = await today.getAttribute("aria-controls");
   assert.ok(contentId);
   await today.click();
@@ -945,6 +1239,8 @@ test("ConversationSidebar_MidnightChangesTheLabel_KeepsItsDateGroupCollapsed", a
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const yesterday = page.getByRole("button", { name: "Yesterday", exact: true });
   await yesterday.waitFor();
+  assert.equal(await favorites.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator(".agw-conversation-date").first().innerText(), "Favorites");
   assert.equal(await yesterday.getAttribute("aria-controls"), contentId);
   assert.equal(await yesterday.getAttribute("aria-expanded"), "false");
   const row = page.getByRole("button", { name: "Today conversation 1", exact: true });
