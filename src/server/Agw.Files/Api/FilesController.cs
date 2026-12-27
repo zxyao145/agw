@@ -8,6 +8,7 @@ using Bens.Results;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.Extensions.Hosting;
 
 namespace Agw.Files.Api;
 
@@ -116,25 +117,18 @@ public class FilesController : ControllerBase
     [HttpGet("watch")]
     [Produces("text/event-stream")]
     [ProducesResponseType(typeof(string), StatusCodes.Status200OK)]
-    public async Task WatchAsync(
+    public Task WatchAsync(
         [FromQuery, BindRequired] Guid projectId,
         [FromQuery] Guid? directoryId,
         [FromServices] IProjectFileWatcher watcher,
-        CancellationToken ct
-    )
-    {
-        await foreach (var change in watcher.WatchAsync(projectId, directoryId, ct))
-        {
-            if (!Response.HasStarted)
-            {
-                Response.ContentType = "text/event-stream";
-                Response.Headers.CacheControl = "no-store";
-                Response.Headers["X-Accel-Buffering"] = "no";
-            }
-            await Response.WriteAsync($"data: {JsonSerializer.Serialize(change, ChangeJson)}\n\n", ct);
-            await Response.Body.FlushAsync(ct);
-        }
-    }
+        [FromServices] IHostApplicationLifetime lifetime
+    ) =>
+        WorkspaceWatchStream.WriteAsync(
+            Response,
+            lifetime.ApplicationStopping,
+            ct => watcher.WatchAsync(projectId, directoryId, ct),
+            static change => JsonSerializer.Serialize(change, ChangeJson)
+        );
 
     /// <summary>
     /// 成功时响应体是图像内容；失败时与其他接口一样返回 ApiResult。

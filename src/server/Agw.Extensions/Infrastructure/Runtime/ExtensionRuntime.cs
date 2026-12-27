@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -9,6 +10,7 @@ using Agw.Shared.Contracts;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace Agw.Extensions.Infrastructure.Runtime;
@@ -821,6 +823,7 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
                     _hostServices.GetRequiredService<IExtensionDatabaseTransactionCoordinator>()
                 );
                 serviceCollection.AddSingleton(_timeProvider);
+                serviceCollection.TryAddSingleton<DiagnosticSource, ExtensionDatabaseDiagnosticListener>();
                 databaseFactory.ConfigureServices(serviceCollection, databaseOptions);
             }
 

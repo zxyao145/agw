@@ -91,6 +91,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using OpenTelemetry.Trace;
 using Xunit;
 
 namespace Agw.Extensions.Runtime.Tests;
@@ -1528,6 +1529,32 @@ public sealed class ExtensionRuntimeTests
         Assert.True(await runtime.DrainAsync(generation.GenerationId, TimeSpan.FromSeconds(1), CancellationToken.None));
         await runtime.UnloadAsync(generation.GenerationId, TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.Empty(runtime.GetSnapshots());
+    }
+
+    [Fact]
+    public async Task StopAsync_WithEfCoreTracingEnabled_TracesCommandsAndUnloadsDatabaseExtension()
+    {
+        await using var host = await ExtensionRuntimeTestHost.CreateAsync(
+            entryType: "Agw.Extensions.Runtime.Tests.Fixture.DatabaseTestExtension",
+            unloadTimeout: TimeSpan.FromSeconds(5)
+        );
+        int tracedCommands = 0;
+        using var tracing = OpenTelemetry
+            .Sdk.CreateTracerProviderBuilder()
+            .AddEntityFrameworkCoreInstrumentation(options =>
+            {
+                options.EnrichWithIDbCommand = (_, command) =>
+                {
+                    if (command.CommandText.Contains($"zext_{ExtensionId:N}_", StringComparison.Ordinal))
+                        Interlocked.Increment(ref tracedCommands);
+                };
+            })
+            .Build();
+
+        await LoadAndActivateAsync(host);
+        Assert.True(Volatile.Read(ref tracedCommands) > 0);
+        await host.Runtime.StopAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(host.Runtime.GetSnapshots());
     }
 
     [Fact]

@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -73,6 +75,85 @@ public sealed class ServerStartupTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(data, "logs")));
         Assert.Contains("Agw Host configured successfully", ReadLogs(logs, "agw-info-*.log"));
         Assert.Contains("Agw Host configured successfully", ReadLogs(logs, "application-standalone-*.log"));
+    }
+
+    [Fact]
+    public async Task Stop_OpenNotificationStream_ClosesStreamAndExitsCleanly()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var data = Path.Combine(_directory, "data");
+        var server = Start(
+            _directory,
+            "serve",
+            $"--AgwDataDir={data}",
+            $"--Setup:AdminPassword={Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24))}"
+        );
+        await server.WaitUntilReadyAsync(Path.Combine(data, "runtime", "server.json"));
+        using var client = server.CreateClient();
+        using var response = await client.GetAsync(
+            "/api/notifications/stream",
+            HttpCompletionOption.ResponseHeadersRead,
+            CancellationToken
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(CancellationToken));
+        Assert.Equal("event: ready", await reader.ReadLineAsync(CancellationToken));
+        Assert.StartsWith("data: ", await reader.ReadLineAsync(CancellationToken));
+        Assert.Equal(string.Empty, await reader.ReadLineAsync(CancellationToken));
+
+        await server.StopAsync().WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
+
+        Assert.Equal(0, server.ExitCode);
+        Assert.Null(await reader.ReadLineAsync(CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("watch")]
+    [InlineData("repositories/watch")]
+    public async Task Stop_OpenWorkspaceWatch_ClosesStreamAndExitsCleanly(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var data = Path.Combine(_directory, "data");
+        var server = Start(
+            _directory,
+            "serve",
+            $"--AgwDataDir={data}",
+            $"--Setup:AdminPassword={Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24))}"
+        );
+        await server.WaitUntilReadyAsync(Path.Combine(data, "runtime", "server.json"));
+        using var client = server.CreateClient();
+        var csrf = await client.GetFromJsonAsync<JsonElement>("/api/auth/antiforgery", CancellationToken);
+        client.DefaultRequestHeaders.Add(
+            "X-CSRF-TOKEN",
+            csrf.GetProperty("data").GetProperty("requestToken").GetString()
+        );
+        var workspace = Directory.CreateDirectory(Path.Combine(_directory, "workspace")).FullName;
+        using var created = await client.PostAsJsonAsync(
+            "/api/projects",
+            new { name = "Watch", workspace },
+            CancellationToken
+        );
+        created.EnsureSuccessStatusCode();
+        var project = await created.Content.ReadFromJsonAsync<JsonElement>(CancellationToken);
+        var projectId = project.GetProperty("data").GetProperty("id").GetGuid();
+        using var response = await client.GetAsync(
+            $"/api/files/{path}?projectId={projectId}",
+            HttpCompletionOption.ResponseHeadersRead,
+            CancellationToken
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(CancellationToken));
+        Assert.Contains("ready", await reader.ReadLineAsync(CancellationToken));
+        Assert.Equal(string.Empty, await reader.ReadLineAsync(CancellationToken));
+
+        await server.StopAsync().WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
+
+        Assert.Equal(0, server.ExitCode);
+        Assert.Null(await reader.ReadLineAsync(CancellationToken));
     }
 
     [Fact]
