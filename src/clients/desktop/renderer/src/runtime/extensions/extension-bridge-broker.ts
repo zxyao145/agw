@@ -98,6 +98,7 @@ export type BrokerExtension = {
 };
 
 export type FrameConnectionInfo = {
+  project?: ContextProject | null;
   instanceId: string;
   extensionId: string;
   origin: ServerExtensionOrigin | null;
@@ -760,11 +761,7 @@ export class ExtensionBridgeBroker {
     context.onConnectionChanged(() => this.repositories.reset());
     let previous = context.snapshot();
     context.subscribe((next) => {
-      if (
-        next.user?.id !== previous.user?.id ||
-        next.project?.id !== previous.project?.id ||
-        next.server.serverId !== previous.server.serverId
-      )
+      if (next.user?.id !== previous.user?.id || next.server.serverId !== previous.server.serverId)
         this.repositories.reset();
       previous = next;
     });
@@ -999,9 +996,17 @@ export class ExtensionBridgeBroker {
 
   private contextFor(connection: FrameConnection): HostContext {
     const extension = this.requireExtension(connection.instanceId);
-    const context = this.serverContextIsCurrent(connection)
-      ? this.options.context.snapshot()
-      : connection.boundContext;
+    const current = this.options.context.snapshot();
+    let context = connection.boundContext;
+    if (this.serverContextIsCurrent(connection)) {
+      context = current;
+      // 后台页面只接收所属项目的选择信息。Keep selection changes local to the owning project.
+      if (connection.project !== undefined) {
+        if (current.project?.id === connection.project?.id) connection.project = current.project;
+        else
+          context = { ...current, project: connection.project, conversation: null, target: null };
+      }
+    }
     return filterContextForPermissions(
       {
         ...context,
@@ -1202,7 +1207,9 @@ export class ExtensionBridgeBroker {
       ) => {
         this.requirePermission(connection, "project.repositories");
         const { projectId, watchId } = params;
-        if (!projectId || projectId !== context.snapshot().project?.id || !isText(watchId, 1, 64))
+        const project =
+          connection.project === undefined ? context.snapshot().project : connection.project;
+        if (!projectId || projectId !== project?.id || !isText(watchId, 1, 64))
           throw invalidArgument("Expected the current project and a watch id.");
         return this.tracked(connection, signal, (requestSignal) =>
           context.request(
@@ -1275,7 +1282,10 @@ export class ExtensionBridgeBroker {
                   throw error;
                 } finally {
                   if (operation !== "generate-commit-message")
-                    this.repositories.invalidate(operation === "set-changes-staged");
+                    this.repositories.invalidate(
+                      operation === "set-changes-staged",
+                      typeof params.projectId === "string" ? params.projectId : undefined,
+                    );
                 }
               }, requestSignal),
             );

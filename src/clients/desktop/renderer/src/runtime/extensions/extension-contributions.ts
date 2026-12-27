@@ -43,7 +43,7 @@ export function extensionViews(installed: InstalledExtension): WorkspaceView[] {
       title: view.title,
       icon: resolveIcon(view.icon, installed.icons),
       entry: view.entry,
-      retainContextWhenHidden: false,
+      retainContextWhenHidden: true,
       priority: "default",
     })),
     ...(manifest.contributes?.mainViews ?? []).map((view): WorkspaceView => ({
@@ -53,7 +53,7 @@ export function extensionViews(installed: InstalledExtension): WorkspaceView[] {
       title: view.title,
       icon: resolveIcon(view.icon, installed.icons),
       entry: view.entry,
-      retainContextWhenHidden: view.retainContextWhenHidden ?? false,
+      retainContextWhenHidden: true,
       priority: "default",
     })),
     ...(manifest.contributes?.fileViewers ?? []).map((viewer): WorkspaceView => ({

@@ -2,7 +2,7 @@ import type { RepositoryEvent, RepositorySnapshot } from "@agw/extension-sdk";
 import { createParser } from "eventsource-parser";
 
 type Listener = (change: RepositoryEvent) => void;
-type Entry = { result: Promise<unknown>; size: number; mutable: boolean };
+type Entry = { projectId: string; result: Promise<unknown>; size: number; mutable: boolean };
 type Session = {
   projectId: string;
   controller: AbortController;
@@ -23,20 +23,28 @@ function cacheKey(operation: string, params: Record<string, unknown>) {
   ]);
 }
 
-/** 一个宿主连接共享一条项目事件流。One project stream per host connection. */
+/** 同一项目共享一条事件流。Views of the same project share one stream. */
 export class RepositoryStore {
-  private session?: Session;
+  private readonly sessions = new Map<string, Session>();
   private readonly entries = new Map<string, Entry>();
   private size = 0;
 
   reset() {
-    this.session?.controller.abort();
-    this.session = undefined;
+    for (const session of this.sessions.values()) session.controller.abort();
+    this.sessions.clear();
     this.invalidate();
   }
 
-  invalidate(filesOnly = false) {
+  private end(session: Session) {
+    if (this.sessions.get(session.projectId) !== session) return;
+    this.sessions.delete(session.projectId);
+    session.controller.abort();
+    this.invalidate(false, session.projectId);
+  }
+
+  invalidate(filesOnly = false, projectId?: string) {
     for (const [key, entry] of this.entries) {
+      if (projectId !== undefined && entry.projectId !== projectId) continue;
       if (!filesOnly || entry.mutable) this.remove(key);
     }
   }
@@ -54,13 +62,18 @@ export class RepositoryStore {
     }
   }
 
-  private rememberSnapshot(projectId: unknown, snapshot: RepositorySnapshot) {
+  private rememberSnapshot(projectId: string, snapshot: RepositorySnapshot) {
     const { repository, branch, branches, tree, changes } = snapshot;
     if (!repository || !branches) return;
     const remember = (operation: string, params: Record<string, unknown>, value: unknown) => {
       const key = cacheKey(operation, { projectId, repository, ...params });
       if (this.entries.has(key)) return;
-      const entry = { result: Promise.resolve(value), size: 0, mutable: operation !== "branches" };
+      const entry = {
+        projectId,
+        result: Promise.resolve(value),
+        size: 0,
+        mutable: operation !== "branches",
+      };
       this.entries.set(key, entry);
       this.save(key, entry, value);
     };
@@ -76,8 +89,10 @@ export class RepositoryStore {
     params: Record<string, unknown>,
     load: (signal?: AbortSignal) => Promise<unknown>,
   ): Promise<unknown> {
-    if (!this.session?.ready || params.projectId !== this.session.projectId) return load();
-    if (params.fresh && operation === "snapshot") this.invalidate();
+    const session =
+      typeof params.projectId === "string" ? this.sessions.get(params.projectId) : undefined;
+    if (!session?.ready) return load();
+    if (params.fresh && operation === "snapshot") this.invalidate(false, session.projectId);
     const key = cacheKey(operation, params);
     if (params.fresh) this.remove(key);
     const cached = this.entries.get(key);
@@ -87,7 +102,8 @@ export class RepositoryStore {
       return cached.result;
     }
     const entry: Entry = {
-      result: load(this.session.controller.signal),
+      projectId: session.projectId,
+      result: load(session.controller.signal),
       size: 0,
       mutable: ["snapshot", "tree", "changes"].includes(operation),
     };
@@ -97,7 +113,7 @@ export class RepositoryStore {
         if (this.entries.get(key) !== entry) return;
         this.save(key, entry, value);
         if (operation === "snapshot")
-          this.rememberSnapshot(params.projectId, value as RepositorySnapshot);
+          this.rememberSnapshot(session.projectId, value as RepositorySnapshot);
       },
       () => {
         if (this.entries.get(key) === entry) this.remove(key);
@@ -113,18 +129,16 @@ export class RepositoryStore {
     open: (signal: AbortSignal) => Promise<Response>,
   ) {
     signal.throwIfAborted();
-    if (this.session?.projectId !== projectId) this.reset();
-    const session = (this.session ??= {
+    const session = this.sessions.get(projectId) ?? {
       projectId,
       controller: new AbortController(),
       listeners: new Set<Listener>(),
       ready: false,
       done: Promise.resolve(),
-    });
+    };
     if (!session.listeners.size) {
-      session.done = this.consume(session, open).finally(() => {
-        if (this.session === session) this.reset();
-      });
+      this.sessions.set(projectId, session);
+      session.done = this.consume(session, open).finally(() => this.end(session));
     }
     session.listeners.add(notify);
     if (session.ready) notify("ready");
@@ -138,7 +152,7 @@ export class RepositoryStore {
     } finally {
       signal.removeEventListener("abort", stop);
       session.listeners.delete(notify);
-      if (!session.listeners.size && this.session === session) this.reset();
+      if (!session.listeners.size) this.end(session);
     }
   }
 
@@ -152,9 +166,9 @@ export class RepositoryStore {
         throw new Error("Repository change stream unavailable.");
       const parser = createParser({
         onEvent: ({ data }) => {
-          if (this.session !== session || data === "heartbeat") return;
+          if (this.sessions.get(session.projectId) !== session || data === "heartbeat") return;
           if (data !== "ready" && data !== "refs" && data !== "files") return;
-          this.invalidate(data === "files");
+          this.invalidate(data === "files", session.projectId);
           session.ready = true;
           for (const listener of session.listeners) listener(data);
         },
