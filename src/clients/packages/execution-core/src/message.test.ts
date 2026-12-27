@@ -661,6 +661,72 @@ test("a replayed Steer user message keeps its text instead of concatenating it",
   );
 });
 
+test("worker takeover replaces partial output even when the new answer differs", () => {
+  const delta = (messageId: string, turnSequence: number, content: string) =>
+    textMessage({
+      messageId,
+      role: "assistant",
+      author: "agent",
+      content,
+      additionalProperties: { turnId: "t", turnSequence, stepIndex: 2 },
+    });
+  const discard = {
+    messageId: "discard",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "agw-step-discarded",
+      turnId: "t",
+      turnSequence: 16,
+      fromSequence: 6,
+      completedSteps: 1,
+    },
+  };
+  const partial = delta("old", 15, "WKR-001 ... WKR-036 | green");
+  const replacement = delta("new", 22, "WKR-001 | revised");
+  const live = mergeStreamingMessages([], [partial]);
+  const resumed = mergeStreamingMessages(live, [discard, replacement]);
+  assert.deepEqual(resumed.map(getMessageTextContent), ["WKR-001 | revised"]);
+  assert.deepEqual(mergeStreamingMessages([], [partial, discard, replacement]), resumed);
+  assert.deepEqual(mergeStreamingMessages(resumed, [discard]), resumed);
+  assert.equal(getMessageTextContent(live[0]), "WKR-001 ... WKR-036 | green");
+});
+
+test("a discard is scoped to the unfinished output and resets batched merge indexes", () => {
+  const row = (id: string, seq: number, role = "assistant", stepIndex = 2, turnId = "turn") =>
+    textMessage({
+      messageId: id,
+      role,
+      author: "agent",
+      content: id,
+      additionalProperties: { turnId, turnSequence: seq, stepIndex },
+    });
+  const kept = [
+    row("other", 10, "assistant", 2, "other"),
+    row("prior", 2),
+    row("done", 7, "assistant", 1),
+    row("input", 9, "user"),
+  ];
+  const discard = {
+    messageId: "discard",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "agw-step-discarded",
+      turnId: "turn",
+      turnSequence: 16,
+      fromSequence: 6,
+      completedSteps: 1,
+    },
+  };
+  const updated = mergeStreamingMessages(
+    [...kept, row("old", 10)],
+    [row("old", 11), row("reasoning", 12), discard, row("old", 17), row("new", 18), row("old", 19)],
+  );
+  assert.deepEqual(updated.slice(0, kept.length), kept);
+  assert.deepEqual(updated.slice(kept.length).map(getMessageTextContent), ["oldold", "new"]);
+});
+
 test("resetTurnForReplay keeps input messages and clears the rest of that turn", () => {
   const input = scopeStreamingMessage(
     textMessage({

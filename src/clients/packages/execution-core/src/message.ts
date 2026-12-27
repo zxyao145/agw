@@ -1,5 +1,5 @@
 import type { ExecutionMessage, ExecutionMessageContent } from "@agw/execution-types";
-import { isSteerUserMessage } from "./protocol";
+import { getTurnPosition, isSteerUserMessage, STEP_DISCARDED_MESSAGE_TYPE } from "./protocol";
 
 const TEXT_CONTENT_TYPES = new Set(["TextContent", "text"]);
 const FUNCTION_RESULT_CONTENT_TYPE = "FunctionResultContent";
@@ -195,11 +195,41 @@ export function mergeStreamingMessages<T extends ExecutionMessage>(
     return messages;
   }
 
-  const updated = [...messages];
+  let updated = [...messages];
   let indexByIdentity: Map<string, number> | undefined;
   const mutableIndexes = new Set<number>();
 
   for (const incoming of incomingMessages) {
+    if (incoming.additionalProperties?.type === STEP_DISCARDED_MESSAGE_TYPE) {
+      const end = getTurnPosition(incoming);
+      const { fromSequence, completedSteps } = incoming.additionalProperties;
+      if (
+        end &&
+        typeof fromSequence === "number" &&
+        Number.isSafeInteger(fromSequence) &&
+        fromSequence > 0 &&
+        typeof completedSteps === "number" &&
+        Number.isSafeInteger(completedSteps) &&
+        completedSteps >= 0
+      ) {
+        // 序号上界保证重复回放撤销事件时不会删除接管后的输出。
+        // The exclusive upper bound protects replacement output when replaying a discard.
+        updated = updated.filter((message) => {
+          const position = getTurnPosition(message);
+          const step = message.additionalProperties?.stepIndex;
+          return (
+            message.role !== "assistant" ||
+            position?.turnId !== end.turnId ||
+            position.turnSequence < fromSequence ||
+            position.turnSequence >= end.turnSequence ||
+            (typeof step === "number" && step > 0 && step <= completedSteps)
+          );
+        });
+        indexByIdentity = undefined;
+        mutableIndexes.clear();
+      }
+      continue;
+    }
     const tailIndex = updated.length - 1;
     const existingIndex =
       tailIndex >= 0 && hasSameStreamingIdentity(updated[tailIndex], incoming)

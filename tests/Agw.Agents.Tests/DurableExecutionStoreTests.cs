@@ -696,6 +696,44 @@ public sealed partial class DurableExecutionStoreTests : IAsyncLifetime
         );
     }
 
+    [Fact]
+    public async Task DurableEventSink_Takeover_DiscardsPriorOutputBeforeReplacementInLiveAndReplay()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var id = (await AcceptAsync()).Request.TurnId;
+        var broadcast = _kit.Broadcasts.GetOrCreate(id, UserId);
+        async Task RunAsync(DurableLease lease, string text)
+        {
+            using var ownership = new CancellationTokenSource();
+            await using var scope = _kit.Services.CreateAsyncScope();
+            await using var sink = new DurableEventSink(
+                _kit.Leases.CreateGuard(lease, ownership),
+                lease,
+                segmentIndex: 0,
+                broadcast,
+                _kit.Services.GetRequiredService<DurableExecutionEventLog>(),
+                new ExecutionEventStreamOptions(),
+                _clock,
+                ownership.Token
+            );
+            await sink.DiscardInterruptedStepAsync(scope.ServiceProvider, token);
+            await sink.WriteAsync(TextDelta(text, text), token);
+        }
+
+        await RunAsync(await ClaimAsync(id), "partial");
+        _clock.Advance(LeaseDuration + TimeSpan.FromSeconds(1));
+        await RunAsync(await ClaimAsync(id, "worker-b"), "replacement");
+
+        var events = await _kit.ReadEventsAsync(id);
+        Assert.Equal([1L, 2L, 3L, 4L], events.Select(e => e.TurnSequence));
+        Assert.Equal("agw-step-discarded", events[2].MessageType);
+        var live = broadcast.ReadAfter(1, out _).Select(e => e.Message).ToArray();
+        Assert.Equal(["partial", "", "replacement"], live.Select(TextOf));
+        Assert.Equal(2L, live[1].AdditionalProperties!["fromSequence"]);
+        Assert.Equal(0, live[1].AdditionalProperties!["completedSteps"]);
+        Assert.Equal(3L, live[1].AdditionalProperties!["turnSequence"]);
+    }
+
     private static AgwMessage TextDelta(string messageId, string text) =>
         new(
             messageId,
