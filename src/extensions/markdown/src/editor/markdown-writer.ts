@@ -362,7 +362,12 @@ class Composer {
     const gaps = entries.slice(1).map((entry, position) => {
       const previous = entries[position];
       if (previous.preserved !== null && entry.preserved === previous.preserved + 1) {
-        return this.source.slice(source![previous.preserved].to, source![entry.preserved].from);
+        const gap = this.source.slice(
+          source![previous.preserved].to,
+          source![entry.preserved].from,
+        );
+        // 紧凑列表只保留原来的第一个换行。Keep only the first original line ending for tight lists.
+        return tight ? gap.slice(0, gap.startsWith("\r\n") ? 2 : 1) : gap;
       }
       return tight ? "\n" : "\n\n";
     });

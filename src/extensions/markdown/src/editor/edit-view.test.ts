@@ -62,6 +62,27 @@ test("the editing area uses the shared Markdown typography in document density",
   assert.equal(editorElement.getAttribute("data-density"), "document");
 });
 
+test("only the focused empty paragraph shows the command hint", async () => {
+  const { document } = await mount("placeholder.md", "");
+  const { editor } = document;
+  const hint = "Type '/' for commands";
+  const hints = () =>
+    [...editor.view.dom.querySelectorAll("p")].map((p) =>
+      p.matches(".is-empty.has-focus") ? p.dataset.placeholder : null,
+    );
+
+  assert.deepEqual(hints(), [null]);
+  await act(async () => {
+    editor.view.focus();
+    pressKey(editor, "Enter");
+  });
+  assert.deepEqual(hints(), [null, hint]);
+  await act(async () => editor.commands.setTextSelection(1));
+  assert.deepEqual(hints(), [hint, null]);
+  await act(async () => editor.view.dom.blur());
+  assert.deepEqual(hints(), [null, null]);
+});
+
 test("the / menu filters by the typed text and is driven by the arrow keys and Enter", async () => {
   const { document } = await mount("slash.md", "First.\n");
   const { editor } = document;

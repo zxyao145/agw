@@ -2,7 +2,14 @@ import type { ExtensionApi } from "@agw/extension-sdk";
 import { Extension, type AnyExtension, type Node } from "@tiptap/core";
 import { ListKeymap } from "@tiptap/extension-list";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import { Dropcursor, Gapcursor, Placeholder, TrailingNode, UndoRedo } from "@tiptap/extensions";
+import {
+  Dropcursor,
+  Focus,
+  Gapcursor,
+  Placeholder,
+  TrailingNode,
+  UndoRedo,
+} from "@tiptap/extensions";
 
 import { canTurnIntoSelection, turnInto } from "./block-commands";
 import { CodeBlockView } from "./code-block-view";
@@ -159,6 +166,7 @@ export function createEditExtensions(context: EditContext): AnyExtension[] {
     // doc 的第一个子节点可以是 frontMatter，结尾补的节点必须明确为 paragraph。The doc may start with frontMatter, so
     // the node added at the end must be named as paragraph.
     TrailingNode.configure({ node: "paragraph" }),
+    Focus,
     Placeholder.configure({
       includeChildren: true,
       placeholder: ({ node }) =>

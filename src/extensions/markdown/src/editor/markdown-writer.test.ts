@@ -470,6 +470,18 @@ test("an indented list compared item by item after another list is written witho
   assert.equal(save(loaded), "- Para.\n\n* aX\n* b\n");
 });
 
+test("tightening a list removes blank lines between preserved items without rewriting them", () => {
+  for (const [source, expected] of [
+    ["1. _a_\n\n7. b\n \n8. c\n", "1. _a_\n7. b\n8. c\n"],
+    ["* a\r\n\r\n* b\r\n", "* a\r\n* b\r\n"],
+  ]) {
+    const loaded = openMarkdown(source);
+    const { editor } = loaded;
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(0, "tight", true));
+    assert.equal(save(loaded), expected);
+  }
+});
+
 test("list items keep the list's start number and looseness when items are deleted", () => {
   const deleteItem = (source: string, text: string) => {
     const loaded = openMarkdown(source);
