@@ -268,17 +268,17 @@ export async function fetchRepositoryRefs(
   api: ExtensionApi,
   projectId: string,
   repository: string,
-  remoteBranch?: string,
+  options: { remoteBranch?: string; skipSender?: boolean } = {},
 ): Promise<RepositoryBranchList> {
   const proxyUrl = await readProxyUrl(api);
   const branches = await api.repositories.fetch({
     projectId,
     repository,
     proxyUrl,
-    ...(remoteBranch && { remoteBranch }),
+    ...(options.remoteBranch && { remoteBranch: options.remoteBranch }),
   });
-  broadcastRefsChanged(api, projectId, repository);
-  return loadLocalBranches(api, projectId, repository, branches);
+  broadcastRefsChanged(api, projectId, repository, { skipSender: options.skipSender });
+  return branches;
 }
 
 export function useRepositoryBranches(
@@ -292,11 +292,12 @@ export function useRepositoryBranches(
   currentRepository.current = repository;
   const generation = useRef(0);
   const loadBranches = useCallback(
-    async (fresh = false) => {
+    async (fresh = false, firstPage?: RepositoryBranchList) => {
       if (!repository) return;
       const request = ++generation.current;
       try {
-        const first = await api.repositories.branches({ projectId, repository, fresh });
+        const first =
+          firstPage ?? (await api.repositories.branches({ projectId, repository, fresh }));
         const branches = await loadLocalBranches(api, projectId, repository, first, fresh);
         if (request === generation.current && currentRepository.current === repository)
           setResult({ repository, branches });
@@ -317,7 +318,7 @@ export function useFetchAndRefresh(
   api: ExtensionApi,
   projectId: string,
   repository: string | undefined,
-  refresh: () => Promise<void>,
+  refresh: (firstPage: RepositoryBranchList) => Promise<void>,
   onError: (message: string) => void,
 ) {
   const [fetching, setFetching] = useState(false);
@@ -326,8 +327,8 @@ export function useFetchAndRefresh(
     setFetching(true);
     onError("");
     try {
-      await fetchRepositoryRefs(api, projectId, repository);
-      await refresh();
+      const firstPage = await fetchRepositoryRefs(api, projectId, repository, { skipSender: true });
+      await refresh(firstPage);
     } catch (caught) {
       onError(errorMessage(caught));
     } finally {

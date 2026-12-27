@@ -295,6 +295,16 @@ public partial class ExecutionCommandHandlerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SetModeAsync_DirectCallWithInvalidMode_ThrowsInvalidParam()
+    {
+        await using var context = CreateContext(CreateTask("mode-context"));
+        var exception = await Assert.ThrowsAsync<Agw.Shared.Exceptions.AgwException>(() =>
+            context.SetModeAsync(Guid.CreateVersion7(), "unknown", TestContext.Current.CancellationToken)
+        );
+        Assert.Equal(Agw.Shared.Exceptions.ErrorCodes.InvalidParam.Code, exception.Code);
+    }
+
+    [Fact]
     public async Task SetPermissionModeCommand_BeforeRuntime_UpdatesSettings()
     {
         await using var context = CreateContext(CreateTask("permission-context"));

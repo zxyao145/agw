@@ -1,6 +1,7 @@
 import type {
   ContextProject,
   ExtensionApi,
+  RepositoryBranchList,
   RepositoryCompare,
   RepositoryCompareCommit,
 } from "@agw/extension-sdk";
@@ -245,8 +246,8 @@ function ComparePage({
   );
 
   const refresh = useCallback(
-    async (fresh = false) => {
-      await Promise.all([loadBranches(fresh), loadCompare(fresh)]);
+    async (fresh = false, firstPage?: RepositoryBranchList) => {
+      await Promise.all([loadBranches(fresh, firstPage), loadCompare(fresh)]);
     },
     [loadBranches, loadCompare],
   );
@@ -386,7 +387,7 @@ function ComparePage({
     api,
     project.id,
     params?.repository,
-    refresh,
+    (firstPage) => refresh(true, firstPage),
     setError,
   );
 

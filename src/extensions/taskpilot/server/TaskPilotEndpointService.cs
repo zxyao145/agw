@@ -16,6 +16,14 @@ namespace Agw.Extensions.TaskPilot;
 
 internal sealed class TaskPilotEndpointService
 {
+    private static readonly TaskPilotRoundState[] ActiveRoundStates =
+    [
+        TaskPilotRoundState.Submitting,
+        TaskPilotRoundState.Running,
+        TaskPilotRoundState.ReceiptRepair,
+        TaskPilotRoundState.Cancelling,
+    ];
+
     private readonly TaskPilotDbContext _dbContext;
     private readonly TaskPilotExecutionCoordinator _execution;
     private readonly TimeProvider _timeProvider;
@@ -273,16 +281,11 @@ internal sealed class TaskPilotEndpointService
         }
 
         TaskPilotMatter[] matters = await query
+            .AsNoTracking()
             .OrderByDescending(matter => matter.UpdateTime ?? matter.CreateTime)
             .Take(100)
             .ToArrayAsync(cancellationToken);
-        var response = new List<TaskPilotMatterSummary>(matters.Length);
-        foreach (TaskPilotMatter matter in matters)
-        {
-            response.Add(await ToMatterSummaryAsync(matter, cancellationToken));
-        }
-
-        return JsonResponse(response.ToArray(), context.JsonOptions);
+        return JsonResponse(await ToMatterSummariesAsync(matters, cancellationToken), context.JsonOptions);
     }
 
     private async Task<ExtensionEndpointResponse> GetMatterAsync(
@@ -499,20 +502,17 @@ internal sealed class TaskPilotEndpointService
         }
 
         var matters = await _dbContext.Matters.Where(row => row.RootId == rule.Id).ToArrayAsync(cancellationToken);
-        foreach (var matter in matters)
+        // 后台回调仍需访问规则，全部事项清理完成后才能一起提交。
+        // Pending callbacks need the rule. Commit only when every matter can be removed.
+        if (
+            matters.Any(matter => matter.State == TaskPilotMatterState.Deleting)
+            || !await _execution.DeleteMattersAsync(_dbContext, context, matters, cancellationToken)
+        )
         {
-            // 后台回调仍需访问规则，全部事项清理完成后才能一起提交。
-            // Pending callbacks need the rule. Commit only when every matter can be removed.
-            if (
-                matter.State == TaskPilotMatterState.Deleting
-                || !await _execution.DeleteMatterAsync(_dbContext, context, matter, cancellationToken)
-            )
-            {
-                throw new AgwException(
-                    ErrorCodes.ExtensionOperationConflict,
-                    "A round is still being cancelled or a notification is pending. Try again when it finishes."
-                );
-            }
+            throw new AgwException(
+                ErrorCodes.ExtensionOperationConflict,
+                "A round is still being cancelled or a notification is pending. Try again when it finishes."
+            );
         }
         _dbContext.RuleRevisions.RemoveRange(
             await _dbContext.RuleRevisions.Where(row => row.RootId == rule.Id).ToArrayAsync(cancellationToken)
@@ -566,7 +566,7 @@ internal sealed class TaskPilotEndpointService
     )
     {
         TaskPilotMatter matter = await RequireMatterAsync(request.Id, request.Version, cancellationToken);
-        await _execution.DeleteMatterAsync(_dbContext, context, matter, cancellationToken);
+        await _execution.DeleteMattersAsync(_dbContext, context, [matter], cancellationToken);
         return JsonResponse(matter.Id, context.JsonOptions);
     }
 
@@ -663,7 +663,7 @@ internal sealed class TaskPilotEndpointService
                 cancellationToken
             )
             : await _dbContext
-                .Rounds.Where(row => row.RootId == matter.Id && IsActiveRound(row.State))
+                .Rounds.Where(row => row.RootId == matter.Id && ActiveRoundStates.Contains(row.State))
                 .OrderByDescending(row => row.CreateTime)
                 .FirstOrDefaultAsync(cancellationToken);
         if (round is null)
@@ -720,26 +720,48 @@ internal sealed class TaskPilotEndpointService
     private async Task<TaskPilotMatterSummary> ToMatterSummaryAsync(
         TaskPilotMatter matter,
         CancellationToken cancellationToken
+    ) => (await ToMatterSummariesAsync([matter], cancellationToken)).Single();
+
+    private async Task<TaskPilotMatterSummary[]> ToMatterSummariesAsync(
+        TaskPilotMatter[] matters,
+        CancellationToken cancellationToken
     )
     {
-        TaskPilotRound[] rounds = await _dbContext
-            .Rounds.Where(round => round.RootId == matter.Id)
+        if (matters.Length == 0)
+            return [];
+        var ids = matters.Select(matter => matter.Id).ToArray();
+        var rounds = await _dbContext
+            .Rounds.Where(round =>
+                ids.Contains(round.RootId)
+                && (round.State == TaskPilotRoundState.Queued || ActiveRoundStates.Contains(round.State))
+            )
             .OrderByDescending(round => round.CreateTime)
+            .Select(round => new
+            {
+                round.RootId,
+                round.Id,
+                round.State,
+            })
             .ToArrayAsync(cancellationToken);
-        return new TaskPilotMatterSummary
-        {
-            Id = matter.Id,
-            RuleId = matter.RootId,
-            MatterKey = matter.MatterKey,
-            Title = matter.Title,
-            Link = matter.Link,
-            State = matter.State,
-            ConversationId = matter.ConversationId,
-            ConsecutiveFailures = matter.ConsecutiveFailures,
-            Version = matter.Version,
-            QueuedRounds = rounds.Count(round => round.State == TaskPilotRoundState.Queued),
-            ActiveRoundId = rounds.FirstOrDefault(round => IsActiveRound(round.State))?.Id,
-        };
+        var byMatter = rounds.ToLookup(round => round.RootId);
+        return matters
+            .Select(matter => new TaskPilotMatterSummary
+            {
+                Id = matter.Id,
+                RuleId = matter.RootId,
+                MatterKey = matter.MatterKey,
+                Title = matter.Title,
+                Link = matter.Link,
+                State = matter.State,
+                ConversationId = matter.ConversationId,
+                ConsecutiveFailures = matter.ConsecutiveFailures,
+                Version = matter.Version,
+                QueuedRounds = byMatter[matter.Id].Count(round => round.State == TaskPilotRoundState.Queued),
+                ActiveRoundId = byMatter[matter.Id]
+                    .FirstOrDefault(round => round.State != TaskPilotRoundState.Queued)
+                    ?.Id,
+            })
+            .ToArray();
     }
 
     private static TaskPilotRoundSummary ToRoundSummary(TaskPilotRound round) =>
@@ -878,13 +900,6 @@ internal sealed class TaskPilotEndpointService
 
         return Guid.TryParse(values[0], out Guid id) ? id : throw new AgwException(ErrorCodes.InvalidParam);
     }
-
-    private static bool IsActiveRound(TaskPilotRoundState state) =>
-        state
-            is TaskPilotRoundState.Submitting
-                or TaskPilotRoundState.Running
-                or TaskPilotRoundState.ReceiptRepair
-                or TaskPilotRoundState.Cancelling;
 
     private static void EnsureVersion(long current, long expected)
     {

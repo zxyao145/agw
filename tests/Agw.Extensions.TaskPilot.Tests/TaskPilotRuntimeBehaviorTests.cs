@@ -1146,6 +1146,44 @@ public sealed class TaskPilotRuntimeBehaviorTests
     }
 
     [Fact]
+    public async Task ListMatters_RuleFilterBeforeLimit_ReturnsOnlyCurrentRoundState()
+    {
+        var (host, generation) = await CreateHostAsync();
+        await using (host)
+        {
+            using var user = PushUser(UserId);
+            var ct = TestContext.Current.CancellationToken;
+            var seeded = await SeedRunningRoundAsync(host, generation);
+            await using (var db = CreateDbContext(host, generation))
+            {
+                var other = NewRule(paused: true);
+                db.Rules.Add(other);
+                for (int index = 0; index < 100; index++)
+                    db.Matters.Add(new TaskPilotMatter { RootId = other.Id, MatterKey = $"other-{index}" });
+                var queued = NewRunningRound(seeded.MatterId, Guid.CreateVersion7());
+                queued.State = TaskPilotRoundState.Queued;
+                var completed = NewRunningRound(seeded.MatterId, Guid.CreateVersion7());
+                completed.State = TaskPilotRoundState.Completed;
+                db.Rounds.AddRange(queued, completed);
+                await db.SaveChangesAsync(ct);
+            }
+
+            var response = await host.InvokeEndpointAsync(
+                ExtensionId,
+                "matters-list",
+                JsonSerializer.SerializeToElement(
+                    new { method = "GET", query = new { ruleId = new[] { seeded.RuleId } } }
+                ),
+                ct
+            );
+            var summary = Assert.Single(response.JsonBody!.Value.Deserialize<TaskPilotMatterSummary[]>(JsonOptions)!);
+            Assert.Equal(seeded.MatterId, summary.Id);
+            Assert.Equal(seeded.RoundId, summary.ActiveRoundId);
+            Assert.Equal(1, summary.QueuedRounds);
+        }
+    }
+
+    [Fact]
     public async Task PurgeRule_DeletedRule_RemovesOnlyItsRevisionsMattersAndHistory()
     {
         (ExtensionRuntimeIntegrationHost host, ExtensionGenerationSnapshot generation) = await CreateHostAsync();

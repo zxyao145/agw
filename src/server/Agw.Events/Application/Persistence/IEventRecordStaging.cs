@@ -6,6 +6,12 @@ namespace Agw.Events.Application.Persistence;
 
 public interface IEventRecordStaging
 {
+    Task<IReadOnlyList<EventPublishResult>> StageUserBatchAsync(
+        EventSource source,
+        IReadOnlyList<CloudEventDraft> drafts,
+        CancellationToken cancellationToken
+    );
+
     Task<EventPublishResult> StageSourceAsync(
         EventSource source,
         CloudEventDraft draft,

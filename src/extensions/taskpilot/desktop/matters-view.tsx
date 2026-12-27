@@ -11,25 +11,21 @@ const ALL_RULES = "all";
 
 export function MattersView({
   view,
+  ruleId,
+  onRuleChange,
   onCreateRule,
 }: {
   view: TaskPilotViewContext;
+  ruleId?: string;
+  onRuleChange: (id: string | undefined) => void;
   onCreateRule: () => void;
 }) {
-  const [ruleFilter, setRuleFilter] = React.useState(ALL_RULES);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const ruleNames = React.useMemo(
     () => new Map(view.rules.map((rule) => [rule.id, rule.name])),
     [view.rules],
   );
-  const filtered = React.useMemo(
-    () =>
-      ruleFilter === ALL_RULES
-        ? view.matters
-        : view.matters.filter((matter) => matter.ruleId === ruleFilter),
-    [ruleFilter, view.matters],
-  );
-  const groups = React.useMemo(() => groupMatters(filtered), [filtered]);
+  const groups = React.useMemo(() => groupMatters(view.matters), [view.matters]);
   const ordered = groups.flatMap((group) => group.matters);
   const selected = ordered.find((matter) => matter.id === selectedId) ?? ordered[0] ?? null;
   const activeRules = view.rules.filter((rule) => !rule.deletedAt);
@@ -38,7 +34,7 @@ export function MattersView({
   const currentId = selected?.id ?? null;
   React.useEffect(() => setSelectedId(currentId), [currentId]);
 
-  if (activeRules.length === 0 && view.matters.length === 0)
+  if (!ruleId && activeRules.length === 0 && view.matters.length === 0)
     return (
       <div className="h-full overflow-auto px-4 py-4">
         <HowItWorks
@@ -59,7 +55,11 @@ export function MattersView({
         className="flex min-h-0 flex-col border-b border-border md:border-r md:border-b-0"
       >
         <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-          <Select value={ruleFilter} onValueChange={setRuleFilter}>
+          <Select
+            disabled={view.busy}
+            value={ruleId ?? ALL_RULES}
+            onValueChange={(value) => onRuleChange(value === ALL_RULES ? undefined : value)}
+          >
             <SelectTrigger size="sm" aria-label="Filter by rule" className="h-7 w-full text-xs">
               <SelectValue />
             </SelectTrigger>

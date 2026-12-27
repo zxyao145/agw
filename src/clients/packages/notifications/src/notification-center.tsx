@@ -236,6 +236,71 @@ function NotificationPanels({ children }: { children: [React.ReactNode, React.Re
   );
 }
 
+const NotificationRows = React.memo(function NotificationRows({
+  items,
+  selectedId,
+  selectedRowRef,
+  onSelect,
+}: {
+  items: NotificationListItem[];
+  selectedId: string | null;
+  selectedRowRef: React.Ref<HTMLButtonElement>;
+  onSelect: (item: NotificationListItem) => void;
+}) {
+  return (
+    <ul className="space-y-1">
+      {items.map((item) => {
+        const selected = item.id === selectedId;
+        const unread = item.readAt === null;
+        const questionItem = isQuestion(item);
+        const Icon = questionItem ? CircleHelp : Bell;
+        const date = parseApiDateTime(item.changedAt);
+        return (
+          <li key={item.id}>
+            <Button
+              ref={selected ? selectedRowRef : undefined}
+              type="button"
+              variant="ghost"
+              className="h-auto w-full cursor-pointer items-start justify-start whitespace-normal px-2 py-2 text-left font-normal hover:bg-muted/60 aria-[current=true]:bg-muted/70"
+              aria-current={selected ? "true" : undefined}
+              aria-label={unread ? `${item.title}, unread` : item.title}
+              onClick={() => onSelect(item)}
+            >
+              <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+                <Icon aria-hidden="true" />
+              </span>
+              <span className="grid min-w-0 flex-1 gap-1">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className={cn("flex-1 truncate", unread ? "font-semibold" : "font-medium")}>
+                    {item.title}
+                  </span>
+                  <time
+                    className="max-w-20 shrink-0 truncate text-xs text-muted-foreground tabular-nums"
+                    dateTime={item.changedAt}
+                    title={formatLocalDateTime(item.changedAt)}
+                  >
+                    {date ? previewDate.format(date) : item.changedAt}
+                  </time>
+                  {unread ? (
+                    <span className="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                  ) : null}
+                </span>
+                <span className="truncate text-xs text-muted-foreground">{item.text}</span>
+                <span className="flex items-center gap-2">
+                  <Badge variant={questionItem ? "default" : "secondary"}>
+                    {questionItem ? "Question" : "Notice"}
+                  </Badge>
+                  <span className="text-xs text-muted-foreground">{stateLabel(item.state)}</span>
+                </span>
+              </span>
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+});
+
 export function NotificationsPage({
   desktopBridge,
   serverId,
@@ -297,7 +362,7 @@ export function NotificationsPage({
     setAnswerText("");
   }, [notification?.id, notification?.version, question?.recommend]);
 
-  const readMutation = useMutation({
+  const { mutate: markRead } = useMutation({
     mutationFn: (notificationId: string) =>
       apiPost("/api/notifications/read", { body: { notificationId } }),
     onSuccess: async (_, notificationId) => {
@@ -332,28 +397,35 @@ export function NotificationsPage({
   });
 
   const search = searchText.trim().toLowerCase();
-  const notifications = notificationsQuery.data ?? [];
-  const items = notifications.filter(
-    (item) =>
-      (!unreadOnly || item.readAt === null || item.id === selectedId) &&
-      (item.title.toLowerCase().includes(search) || item.text.toLowerCase().includes(search)),
-  );
-  if (hasSelection && readingOrder) {
-    items.sort(
-      (left, right) => (readingOrder.get(left.id) ?? -1) - (readingOrder.get(right.id) ?? -1),
+  const notifications = notificationsQuery.data;
+  const { items, selectedIndex } = React.useMemo(() => {
+    const filtered = (notifications ?? []).filter(
+      (item) =>
+        (!unreadOnly || item.readAt === null || item.id === selectedId) &&
+        (!search ||
+          item.title.toLowerCase().includes(search) ||
+          item.text.toLowerCase().includes(search)),
     );
-  }
-  const selectedIndex = items.findIndex((item) => item.id === selectedId);
+    if (selectedId && readingOrder) {
+      filtered.sort(
+        (left, right) => (readingOrder.get(left.id) ?? -1) - (readingOrder.get(right.id) ?? -1),
+      );
+    }
+    return { items: filtered, selectedIndex: filtered.findIndex((item) => item.id === selectedId) };
+  }, [notifications, unreadOnly, selectedId, search, readingOrder]);
   const previousItem = items[selectedIndex - 1];
   const nextItem = selectedIndex >= 0 ? items[selectedIndex + 1] : undefined;
 
-  const selectNotification = (item: NotificationListItem) => {
-    if (!hasSelection || !readingOrder) {
-      setReadingOrder(new Map(notifications.map((entry, index) => [entry.id, index])));
-    }
-    setSelectedId(item.id);
-    if (item.readAt === null) readMutation.mutate(item.id);
-  };
+  const selectNotification = React.useCallback(
+    (item: NotificationListItem) => {
+      if (!hasSelection || !readingOrder) {
+        setReadingOrder(new Map(notifications?.map((entry, index) => [entry.id, index])));
+      }
+      setSelectedId(item.id);
+      if (item.readAt === null) markRead(item.id);
+    },
+    [hasSelection, readingOrder, notifications, markRead],
+  );
 
   const selectInbox = (onlyUnread: boolean) => {
     if (onlyUnread === unreadOnly) return;
@@ -463,68 +535,12 @@ export function NotificationsPage({
                 {search ? "No matching notifications." : "You’re all caught up."}
               </p>
             ) : (
-              <ul className="space-y-1">
-                {items.map((item) => {
-                  const selected = item.id === selectedId;
-                  const unread = item.readAt === null;
-                  const questionItem = isQuestion(item);
-                  const Icon = questionItem ? CircleHelp : Bell;
-                  const date = parseApiDateTime(item.changedAt);
-                  return (
-                    <li key={item.id}>
-                      <Button
-                        ref={selected ? selectedRowRef : undefined}
-                        type="button"
-                        variant="ghost"
-                        className="h-auto w-full items-start justify-start whitespace-normal px-2 py-2 text-left font-normal hover:bg-muted/60 aria-[current=true]:bg-muted/70"
-                        aria-current={selected ? "true" : undefined}
-                        aria-label={unread ? `${item.title}, unread` : item.title}
-                        onClick={() => selectNotification(item)}
-                      >
-                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
-                          <Icon aria-hidden="true" />
-                        </span>
-                        <span className="grid min-w-0 flex-1 gap-1">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <span
-                              className={cn(
-                                "flex-1 truncate",
-                                unread ? "font-semibold" : "font-medium",
-                              )}
-                            >
-                              {item.title}
-                            </span>
-                            <time
-                              className="max-w-20 shrink-0 truncate text-xs text-muted-foreground tabular-nums"
-                              dateTime={item.changedAt}
-                              title={formatLocalDateTime(item.changedAt)}
-                            >
-                              {date ? previewDate.format(date) : item.changedAt}
-                            </time>
-                            {unread ? (
-                              <span
-                                className="size-2 shrink-0 rounded-full bg-primary"
-                                aria-hidden="true"
-                              />
-                            ) : null}
-                          </span>
-                          <span className="truncate text-xs text-muted-foreground">
-                            {item.text}
-                          </span>
-                          <span className="flex items-center gap-2">
-                            <Badge variant={questionItem ? "default" : "secondary"}>
-                              {questionItem ? "Question" : "Notice"}
-                            </Badge>
-                            <span className="text-xs text-muted-foreground">
-                              {stateLabel(item.state)}
-                            </span>
-                          </span>
-                        </span>
-                      </Button>
-                    </li>
-                  );
-                })}
-              </ul>
+              <NotificationRows
+                items={items}
+                selectedId={selectedId}
+                selectedRowRef={selectedRowRef}
+                onSelect={selectNotification}
+              />
             )}
           </div>
         </section>

@@ -720,10 +720,7 @@ internal sealed partial class TaskPilotExecutionCoordinator
         review.DueAt = null;
         review.Version++;
         TaskPilotRoundTransitions.StageCancelSchedule(dbContext, context.JsonOptions, review);
-        TaskPilotMatter? matter = await dbContext.Matters.SingleOrDefaultAsync(
-            row => row.Id == review.RootId,
-            cancellationToken
-        );
+        TaskPilotMatter? matter = await dbContext.Matters.FindAsync([review.RootId], cancellationToken);
         if (matter is not null)
         {
             matter.Version++;

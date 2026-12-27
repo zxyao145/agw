@@ -111,7 +111,6 @@ export function RuleEditor({
       .then((next) => {
         if (!mounted) return;
         setDetails(next);
-        // 有未保存的修改时只更新版本与状态，不覆盖表单。With unsaved edits, only the version and state update.
         if (!dirtyRef.current) setForm(formFromRule(next));
       })
       .catch(showError);
@@ -129,6 +128,7 @@ export function RuleEditor({
 
   const rule = details?.rule ?? null;
   const deleted = Boolean(rule?.deletedAt);
+  const conflict = dirty && rule !== null && rule.version !== form.editing?.version;
   const isAgentRule = form.kind === RULE_KIND.agent;
   const errorCount = Object.keys(errors).length;
   const targets = targetOptions(view.targets);
@@ -187,7 +187,7 @@ export function RuleEditor({
     setErrors(nextErrors);
     if (hasAdvancedError(nextErrors)) setAdvancedOpen(true);
     if (Object.keys(nextErrors).length > 0) return;
-    const request = requestFromRuleForm(form, details);
+    const request = requestFromRuleForm(form);
     const result = details
       ? await view.run("Rule saved", () => api.updateRule(request))
       : await view.run("Rule created", () => api.createRule(request));
@@ -298,7 +298,7 @@ export function RuleEditor({
               onClick={(event) => void save(event)}
               size="sm"
               className="h-7 text-xs"
-              disabled={view.busy}
+              disabled={view.busy || conflict}
             >
               <Save />
               {rule ? "Save" : "Create rule"}
@@ -306,6 +306,28 @@ export function RuleEditor({
           ) : null}
         </div>
       </div>
+      {conflict && details && !deleted ? (
+        <div
+          role="alert"
+          className="flex items-center gap-2 border-b border-border px-4 py-2 text-xs"
+        >
+          This rule changed while you were editing. Copy any edits you want to keep before
+          reloading.
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 cursor-pointer text-xs"
+            onClick={() => {
+              dirtyRef.current = false;
+              setDirty(false);
+              setErrors({});
+              setForm(formFromRule(details));
+            }}
+          >
+            Discard edits and reload
+          </Button>
+        </div>
+      ) : null}
       {rule?.subscriptionError && !deleted ? (
         <p className="flex shrink-0 items-start gap-2 border-b border-border bg-destructive/10 px-4 py-2 text-xs text-destructive">
           <CircleAlert className="mt-px size-3.5 shrink-0" />

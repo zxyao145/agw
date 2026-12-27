@@ -304,8 +304,12 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
 
     public async Task SetModeAsync(SetModeCommand command, CancellationToken cancellationToken)
     {
-        using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
-        await EnsureWritableAsync(Settings?.ExtensionId, cancellationToken);
+        if (command.AgentId == Guid.Empty)
+            throw new AgwException(ErrorCodes.InvalidParam, "SetModeCommand.agentId is required.");
+        var mode = command.Mode?.Trim().ToLowerInvariant();
+        if (mode is not ("plan" or "execute"))
+            throw new AgwException(ErrorCodes.InvalidParam, "SetModeCommand.mode must be either 'plan' or 'execute'.");
+
         var hasAgentflowId = command.AgentflowId.HasValue;
         var hasNodePath = command.NodePath is not null;
         var hasAgentflowRevision = command.AgentflowRevision.HasValue;
@@ -315,8 +319,7 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             throw new AgwException(ErrorCodes.InvalidParam);
         }
         if (
-            command.AgentId == Guid.Empty
-            || (hasAgentflowId && command.AgentflowId == Guid.Empty)
+            command.AgentflowId == Guid.Empty
             || (hasNodePath && string.IsNullOrWhiteSpace(command.NodePath))
             || command.AgentflowRevision is <= 0
         )
@@ -324,7 +327,8 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
             throw new AgwException(ErrorCodes.InvalidParam);
         }
 
-        var mode = command.Mode;
+        using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
+        await EnsureWritableAsync(Settings?.ExtensionId, cancellationToken);
         if (hasAnyNodeField)
         {
             var agentflowId = command.AgentflowId!.Value;
@@ -389,9 +393,6 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
 
     public async Task SetPermissionModeAsync(SetPermissionModeCommand command, CancellationToken cancellationToken)
     {
-        using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
-        await EnsureWritableAsync(Settings?.ExtensionId, cancellationToken);
-
         var hasAgentflowId = command.AgentflowId.HasValue;
         var hasNodePath = command.NodePath is not null;
         var hasAgentId = command.AgentId.HasValue;
@@ -399,7 +400,10 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         var hasAllNodeFields = hasAgentflowId && hasNodePath && hasAgentId;
         if (hasAnyNodeField != hasAllNodeFields)
         {
-            throw new AgwException(ErrorCodes.InvalidParam);
+            throw new AgwException(
+                ErrorCodes.InvalidParam,
+                "AgentflowId, NodePath and AgentId must be provided together."
+            );
         }
 
         if (
@@ -414,9 +418,11 @@ public sealed class ExecutionConnectionContext : IAsyncDisposable
         }
         if (command.PermissionMode.HasValue && !Enum.IsDefined(command.PermissionMode.Value))
         {
-            throw new AgwException(ErrorCodes.InvalidParam);
+            throw new AgwException(ErrorCodes.InvalidParam, "Unknown permission mode.");
         }
 
+        using var userScope = UserInfoUtil.Push(CreateUserPrincipal());
+        await EnsureWritableAsync(Settings?.ExtensionId, cancellationToken);
         var settings = Settings ?? ExecutionSettings.CreateDefault();
         if (hasAllNodeFields)
         {

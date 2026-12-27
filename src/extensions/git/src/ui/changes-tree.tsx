@@ -74,10 +74,6 @@ export function ChangesModeButtons({
   );
 }
 
-export function changeKey(change: Change) {
-  return `${change.status}:${change.path}`;
-}
-
 function rowKey({ node, pathKey }: ChangesTreeRow<Change>) {
   return node.kind === "file" ? `file:${node.file.status}:${pathKey}` : `${node.kind}:${pathKey}`;
 }
