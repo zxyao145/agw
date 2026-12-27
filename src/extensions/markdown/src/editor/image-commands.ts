@@ -16,7 +16,7 @@ export function imageAddress(editor: Editor, image: ProseMirrorNode): string {
   return resolveReference(definitions, String(image.attrs.reference))?.href ?? "";
 }
 
-function canInsertImage(doc: ProseMirrorNode, position: number): boolean {
+export function canInsertImage(doc: ProseMirrorNode, position: number): boolean {
   const $pos = doc.resolve(position);
   return $pos.parent.canReplaceWith($pos.index(), $pos.index(), doc.type.schema.nodes.image);
 }
@@ -32,10 +32,11 @@ function canInsertImage(doc: ProseMirrorNode, position: number): boolean {
 export function mapImageInsertPosition(
   position: number,
   transactions: readonly Transaction[],
+  assoc = 1,
 ): number | null {
   let mapped = position;
   for (const tr of transactions) {
-    const result = tr.mapping.mapResult(mapped);
+    const result = tr.mapping.mapResult(mapped, assoc);
     if (result.deletedAcross) return null;
     mapped = result.pos;
   }

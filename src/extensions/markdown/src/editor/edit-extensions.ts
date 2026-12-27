@@ -179,7 +179,7 @@ export function createEditExtensions(context: EditContext): AnyExtension[] {
     ListKeymap,
     createSlashCommand(context.slashMenu, context.ui),
     EditorInputRules,
-    MarkdownPaste,
+    MarkdownPaste.configure({ api: context.api, fileUri: context.fileUri }),
     MermaidEditing,
     ReferenceDecorations,
     TableNormalization,
