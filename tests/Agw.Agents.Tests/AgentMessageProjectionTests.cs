@@ -232,6 +232,30 @@ public sealed class AgentMessageProjectionTests
     }
 
     [Fact]
+    public void GetPendingMessageIds_RepeatedDeltasAndPartialAcknowledgement_PreservesPendingOrder()
+    {
+        var projection = CreateProjection();
+        var first = Guid.Parse(projection.Append(Message("a")).MessageId!);
+        var initial = projection.GetPendingMessageIds();
+        projection.Append(Message("b"));
+        Assert.Same(initial, projection.GetPendingMessageIds());
+        var second = Guid.Parse(projection.Append(Message("c", messageId: "other")).MessageId!);
+        Assert.Equal([first], initial);
+        Assert.Equal([first, second], projection.GetPendingMessageIds());
+
+        var captured = projection.CapturePending();
+        projection.Append(Message("d", messageId: "other"));
+        projection.Acknowledge(captured);
+        Assert.Equal([second], projection.GetPendingMessageIds());
+        projection.Append(Message("e"));
+        Assert.Equal([first, second], projection.GetPendingMessageIds());
+        projection.Acknowledge(projection.CapturePending());
+        Assert.Empty(projection.GetPendingMessageIds());
+        projection.Complete();
+        Assert.Equal([first, second], projection.GetPendingMessageIds());
+    }
+
+    [Fact]
     public void Acknowledge_EarlierCapture_DoesNotClearNewerChange()
     {
         var projection = CreateProjection();

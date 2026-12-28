@@ -71,17 +71,9 @@ public class ProjectConversationAppService
         if (query.FavoritesOnly)
             conversationsQuery = conversationsQuery.Where(conversation => conversation.FavoritedAt != null);
 
-        var total = await conversationsQuery.LongCountAsync(cancellationToken);
-        if (total == 0)
-        {
-            return CreateConversationPage([], 0, query);
-        }
-
         var skip = (long)(query.PageIndex - 1) * query.PageSize;
-        if (skip >= total || skip > int.MaxValue)
-        {
-            return CreateConversationPage([], total, query);
-        }
+        if (skip > int.MaxValue)
+            return CreateConversationPage([], await conversationsQuery.LongCountAsync(cancellationToken), query);
 
         var ordered = query.FavoritesOnly
             ? _dbContext.OrderFavoriteConversations(conversationsQuery)
@@ -91,6 +83,12 @@ public class ProjectConversationAppService
                 _dbContext.ProjectConversationTurns
             )
             .ToListAsync(cancellationToken);
+        // 只有满页和首页之后的空页无法从当前页推算总数。
+        // Only a full page or an empty page after the first needs a separate count.
+        var total =
+            conversations.Count == query.PageSize || (skip > 0 && conversations.Count == 0)
+                ? await conversationsQuery.LongCountAsync(cancellationToken)
+                : skip + conversations.Count;
         if (conversations.Count == 0)
             return CreateConversationPage([], total, query);
 
@@ -135,7 +133,7 @@ public class ProjectConversationAppService
             return null;
         }
 
-        var project = await _projectResolver.ResolveRequiredAsync(projectId);
+        var project = await _projectResolver.ResolveRequiredAsync(projectId, cancellationToken);
         if (project == null)
         {
             return null;
@@ -477,20 +475,13 @@ public class ProjectConversationAppService
         CancellationToken cancellationToken
     )
     {
-        var recordsQuery = _dbContext
-            .ProjectConversationChatHistories.AsNoTracking()
-            .Where(record => record.ConversationId == conversation.Id);
-        var executionCount = await recordsQuery
-            .Select(record => record.TaskId)
-            .Distinct()
-            .CountAsync(cancellationToken);
-        var messageCount = await recordsQuery.CountAsync(
-            record => record.ConversationPayload != null && record.ConversationSequence != null,
-            cancellationToken
-        );
-        var latestRecord = await GetLatestRecordAsync(recordsQuery, cancellationToken);
+        var history = await _dbContext.ReadConversationDetailHistoryAsync(conversation.Id, cancellationToken);
+        var aggregate = history?.Summary;
         var usage = await GetUsageAsync(conversation, cancellationToken);
-        var resumeState = await GetResumeStateAsync(recordsQuery, cancellationToken);
+        var resumeState =
+            history == null
+                ? null
+                : await GetResumeStateAsync(conversation.Id, history.ResumeMetadata, cancellationToken);
         var hasAcceptedTurns = await _dbContext.ProjectConversationTurns.AnyAsync(
             turn => turn.ProjectConversationId == conversation.Id,
             cancellationToken
@@ -503,12 +494,12 @@ public class ProjectConversationAppService
             conversation.Kind,
             conversation.RelateId,
             conversation.Title,
-            latestRecord?.Status,
-            executionCount,
-            messageCount,
+            aggregate?.Status,
+            aggregate?.ExecutionCount ?? 0,
+            aggregate?.MessageCount ?? 0,
             conversation.CreateTime,
             conversation.UpdateTime,
-            latestRecord?.TaskErrorMessage ?? latestRecord?.Error,
+            aggregate?.ErrorMessage,
             conversation.ExtensionId,
             ProjectConversationBehavior.IsOpenToExtensions(
                 conversation.ExtensionId,
@@ -625,112 +616,52 @@ public class ProjectConversationAppService
         );
     }
 
-    private static async Task<ProjectConversationChatHistory?> GetLatestRecordAsync(
-        IQueryable<ProjectConversationChatHistory> recordsQuery,
+    private async Task<ProjectConversationResumeStateResponse?> GetResumeStateAsync(
+        Guid conversationId,
+        IAsyncEnumerable<Dictionary<string, JsonElement>?> candidates,
         CancellationToken cancellationToken
     )
     {
-        try
+        string? targetType = null;
+        string? targetId = null;
+        string? agentMode = null;
+        await foreach (var metadata in candidates.WithCancellation(cancellationToken))
         {
-            return await recordsQuery
-                .OrderByDescending(record => record.UpdateTime ?? record.CreateTime)
-                .ThenByDescending(record => record.CreateTime)
-                .ThenByDescending(record => record.Id)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-        catch (NotSupportedException exception)
-            when (exception.Message.Contains(
-                    "SQLite does not support expressions of type 'DateTimeOffset'",
-                    StringComparison.Ordinal
-                )
+            if (
+                targetId == null
+                && GetMetadataString(metadata, "targetType") is { } type
+                && GetMetadataString(metadata, "targetId") is { } id
             )
-        {
-            var records = await recordsQuery
+            {
+                targetType = type;
+                targetId = id;
+            }
+            agentMode ??= NormalizeAgentMode(GetMetadataString(metadata, "agentMode"));
+            if (targetId != null && agentMode != null)
+                break;
+        }
+
+        agentMode ??= await GetAgentModeFromPayloadAsync(conversationId, cancellationToken);
+        return targetId == null && agentMode == null
+            ? null
+            : new ProjectConversationResumeStateResponse(targetType, targetId, agentMode);
+    }
+
+    private async Task<string?> GetAgentModeFromPayloadAsync(Guid conversationId, CancellationToken cancellationToken)
+    {
+        await foreach (
+            var record in _dbContext
+                .ProjectConversationChatHistories.AsNoTracking()
+                .Where(record =>
+                    record.ConversationId == conversationId
+                    && record.ConversationPayload != null
+                    && record.ConversationPayload.Contains("\"mode\"")
+                )
+                .OrderByDescending(record => record.ConversationSequence)
                 .Select(record => new ProjectConversationChatHistory
                 {
-                    Id = record.Id,
-                    Status = record.Status,
-                    TaskErrorMessage = record.TaskErrorMessage,
-                    Error = record.Error,
-                    CreateTime = record.CreateTime,
-                    UpdateTime = record.UpdateTime,
+                    ConversationPayload = record.ConversationPayload,
                 })
-                .ToListAsync(cancellationToken);
-
-            return records
-                .OrderByDescending(record => record.UpdateTime ?? record.CreateTime)
-                .ThenByDescending(record => record.CreateTime)
-                .ThenByDescending(record => record.Id)
-                .FirstOrDefault();
-        }
-    }
-
-    private static async Task<ProjectConversationResumeStateResponse?> GetResumeStateAsync(
-        IQueryable<ProjectConversationChatHistory> recordsQuery,
-        CancellationToken cancellationToken
-    )
-    {
-        var (targetType, targetId) = await GetLatestTargetAsync(recordsQuery, cancellationToken);
-        var agentMode = await GetLatestAgentModeAsync(recordsQuery, cancellationToken);
-
-        if (targetType == null && targetId == null && agentMode == null)
-        {
-            return null;
-        }
-
-        return new ProjectConversationResumeStateResponse(targetType, targetId, agentMode);
-    }
-
-    private static async Task<(string? TargetType, string? TargetId)> GetLatestTargetAsync(
-        IQueryable<ProjectConversationChatHistory> recordsQuery,
-        CancellationToken cancellationToken
-    )
-    {
-        await foreach (
-            var metadata in recordsQuery
-                .Where(record => record.Metadata != null)
-                .OrderByDescending(record => record.ConversationSequence)
-                .Select(record => record.Metadata)
-                .AsAsyncEnumerable()
-                .WithCancellation(cancellationToken)
-        )
-        {
-            var targetType = GetMetadataString(metadata, "targetType");
-            var targetId = GetMetadataString(metadata, "targetId");
-            if (targetType != null && targetId != null)
-            {
-                return (targetType, targetId);
-            }
-        }
-
-        return (null, null);
-    }
-
-    private static async Task<string?> GetLatestAgentModeAsync(
-        IQueryable<ProjectConversationChatHistory> recordsQuery,
-        CancellationToken cancellationToken
-    )
-    {
-        await foreach (
-            var metadata in recordsQuery
-                .Where(record => record.Metadata != null)
-                .OrderByDescending(record => record.ConversationSequence)
-                .Select(record => record.Metadata)
-                .AsAsyncEnumerable()
-                .WithCancellation(cancellationToken)
-        )
-        {
-            var mode = NormalizeAgentMode(GetMetadataString(metadata, "agentMode"));
-            if (mode != null)
-            {
-                return mode;
-            }
-        }
-
-        await foreach (
-            var record in recordsQuery
-                .Where(record => record.ConversationPayload != null && record.ConversationPayload.Contains("\"mode\""))
-                .OrderByDescending(record => record.ConversationSequence)
                 .AsAsyncEnumerable()
                 .WithCancellation(cancellationToken)
         )

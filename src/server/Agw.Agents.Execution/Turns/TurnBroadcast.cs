@@ -39,7 +39,7 @@ internal sealed class TurnBroadcast : IExecutionMessageSink
     private bool _changedObserved;
     private volatile bool _isFinished;
     private long _lastSequence;
-    private AgwMessage? _pending;
+    private StreamingMessageMerger? _pending;
     private ITimer? _flushTimer;
     private ExceptionDispatchInfo? _flushFailure;
 
@@ -93,17 +93,14 @@ internal sealed class TurnBroadcast : IExecutionMessageSink
 
             if (_pending != null)
             {
-                if (StreamingMessageMerger.CanMerge(_pending, message))
-                {
-                    _pending = StreamingMessageMerger.Merge(_pending, message);
+                if (_pending.TryMerge(message))
                     return;
-                }
                 await PublishPendingAsync().ConfigureAwait(false);
             }
 
             if (StreamingMessageMerger.CanMerge(message))
             {
-                _pending = StreamingMessageMerger.Own(message);
+                _pending = new StreamingMessageMerger(message);
                 _flushTimer ??= _timeProvider.CreateTimer(
                     static state => ((TurnBroadcast)state!).OnFlushTimer(),
                     this,
@@ -144,7 +141,7 @@ internal sealed class TurnBroadcast : IExecutionMessageSink
 
     private ValueTask PublishPendingAsync()
     {
-        var pending = _pending!;
+        var pending = _pending!.GetMessage();
         _pending = null;
         _flushTimer!.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         return PublishAsync(pending);

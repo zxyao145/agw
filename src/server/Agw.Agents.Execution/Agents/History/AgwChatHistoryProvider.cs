@@ -186,9 +186,10 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
             .ConfigureAwait(false);
         // 本次请求自带的消息（例如受理时已经写入的用户输入）只从请求进入模型，历史中的同一行不再重复。
         // Messages carried by this request (such as the user input written at acceptance) reach the model only through the request, without their history row.
+        var requestMessages = context.RequestMessages as IReadOnlyList<ChatMessage> ?? context.RequestMessages.ToList();
         var requestRows = new Dictionary<Guid, ChatMessage>();
         var acceptedInput = ExecutionScope.Current?.Turn?.InputMessageId;
-        foreach (var message in context.RequestMessages)
+        foreach (var message in requestMessages)
         {
             if (!Guid.TryParse(message.MessageId, out var id) || id == Guid.Empty)
                 continue;
@@ -199,20 +200,26 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
                 requestRows.TryAdd(ConversationHistoryMessageId.ForNodeInput(historyScope, id), message);
         }
         var messages = ReadModelHistory(_recordings.GetValueOrDefault(session), entries, requestRows);
+        return FilterToolHistory(messages, requestMessages);
+    }
 
+    private static List<ChatMessage> FilterToolHistory(
+        List<ChatMessage> messages,
+        IReadOnlyList<ChatMessage> requestMessages
+    )
+    {
         // 旧会话可能残留没有对应响应的工具审批请求，FunctionInvokingChatClient 会在下一轮重放历史时直接抛错。
         // 响应也可能随本轮输入提交，因此合并检查后只过滤仍未答复的请求。
         // Old sessions may keep approval requests without responses, which FunctionInvokingChatClient rejects on replay.
         // A response can arrive with this turn's input, so only requests that stay unanswered after merging are removed.
-        var requestMessages = context.RequestMessages.ToList();
-        var answeredCallIds = messages
-            .Concat(requestMessages)
-            .SelectMany(message => message.Contents)
-            .OfType<ToolApprovalResponseContent>()
-            .Select(content => content.ToolCall)
-            .OfType<FunctionCallContent>()
-            .Select(content => content.CallId)
-            .ToHashSet(StringComparer.Ordinal);
+        var answeredCallIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var message in messages.Concat(requestMessages))
+        {
+            var contents = message.Contents;
+            for (var i = 0; i < contents.Count; i++)
+                if (contents[i] is ToolApprovalResponseContent { ToolCall: FunctionCallContent call })
+                    answeredCallIds.Add(call.CallId);
+        }
         // 本次请求带来的工具结果可能已由输出流先写入历史；这些结果只从请求进入模型，历史中的副本不再重复。
         // Tool results carried by this request may already be in history from the output stream; they reach the model only through the request, without the history copy.
         var requestResultIds = requestMessages
@@ -220,12 +227,27 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
             .OfType<FunctionResultContent>()
             .Select(content => content.CallId)
             .ToHashSet(StringComparer.Ordinal);
-        var answered = messages
-            .Select(message => RemoveUnansweredToolApprovalRequests(message, answeredCallIds))
-            .OfType<ChatMessage>()
-            .Select(message => RemoveResultsCarriedByRequest(message, requestResultIds))
-            .OfType<ChatMessage>()
-            .ToList();
+        var answered = new List<ChatMessage>(messages.Count);
+        foreach (var message in messages)
+        {
+            var filtered = RemoveContents(
+                message,
+                (message.Role, answeredCallIds, requestResultIds),
+                static (content, _, state) =>
+                    content switch
+                    {
+                        ToolApprovalRequestContent
+                        {
+                            ToolCall: FunctionCallContent { InformationalOnly: false } call
+                        } => !state.answeredCallIds.Contains(call.CallId),
+                        FunctionResultContent result when state.Role == ChatRole.Tool =>
+                            state.requestResultIds.Contains(result.CallId),
+                        _ => false,
+                    }
+            );
+            if (filtered != null)
+                answered.Add(filtered);
+        }
         return RemoveIncompleteFunctionCallsAndOrphanedResults(answered, requestMessages);
     }
 
@@ -290,19 +312,29 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
         return copy;
     }
 
-    private static ChatMessage? RemoveResultsCarriedByRequest(ChatMessage message, IReadOnlySet<string> callIds)
+    private static ChatMessage? RemoveContents<TState>(
+        ChatMessage message,
+        TState state,
+        Func<AIContent, int, TState, bool> remove
+    )
     {
-        if (callIds.Count == 0 || message.Role != ChatRole.Tool)
-            return message;
-        var contents = message
-            .Contents.Where(content => content is not FunctionResultContent result || !callIds.Contains(result.CallId))
-            .ToList();
-        if (contents.Count == message.Contents.Count)
-            return message;
+        var contents = message.Contents;
         if (contents.Count == 0)
             return null;
+        List<AIContent>? kept = null;
+        for (var index = 0; index < contents.Count; index++)
+        {
+            if (remove(contents[index], index, state))
+                kept ??= [.. contents.Take(index)];
+            else
+                kept?.Add(contents[index]);
+        }
+        if (kept == null)
+            return message;
+        if (kept.Count == 0)
+            return null;
         var filtered = message.Clone();
-        filtered.Contents = contents;
+        filtered.Contents = kept;
         return filtered;
     }
 
@@ -521,30 +553,6 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
         message.AdditionalProperties?.TryGetValue("type", out var value) == true
         && string.Equals(value?.ToString(), type, StringComparison.Ordinal);
 
-    private static ChatMessage? RemoveUnansweredToolApprovalRequests(
-        ChatMessage message,
-        IReadOnlySet<string> answeredCallIds
-    )
-    {
-        var contents = message
-            .Contents.Where(content =>
-                content
-                    is not ToolApprovalRequestContent
-                    {
-                        ToolCall: FunctionCallContent { InformationalOnly: false } functionCall
-                    }
-                || answeredCallIds.Contains(functionCall.CallId)
-            )
-            .ToList();
-        if (contents.Count == message.Contents.Count)
-            return message;
-        if (contents.Count == 0)
-            return null;
-        var filtered = message.Clone();
-        filtered.Contents = contents;
-        return filtered;
-    }
-
     /// <summary>
     /// 按出现顺序配对每次调用，结果也可以来自下一次模型请求；不成对的调用与结果不进入模型历史。
     /// Pairs individual calls in arrival order, including results in the next model request; unpaired calls and results stay out of model history.
@@ -555,7 +563,7 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
     )
     {
         var pendingCalls = new Dictionary<string, Queue<(int Message, int Content)>>(StringComparer.Ordinal);
-        var pairedContents = new HashSet<(int Message, int Content)>();
+        var unpaired = new HashSet<(int Message, int Content)>();
         foreach (
             var (message, messageIndex) in messages
                 .Concat(followingMessages)
@@ -570,16 +578,20 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
                     if (!pendingCalls.TryGetValue(call.CallId, out var calls))
                         pendingCalls.Add(call.CallId, calls = new());
                     calls.Enqueue(position);
+                    unpaired.Add(position);
                 }
                 else if (
                     message.Role == ChatRole.Tool
                     && message.Contents[contentIndex] is FunctionResultContent response
-                    && pendingCalls.TryGetValue(response.CallId, out var calls)
-                    && calls.TryDequeue(out var callPosition)
                 )
                 {
-                    pairedContents.Add(callPosition);
-                    pairedContents.Add(position);
+                    if (
+                        pendingCalls.TryGetValue(response.CallId, out var calls)
+                        && calls.TryDequeue(out var callPosition)
+                    )
+                        unpaired.Remove(callPosition);
+                    else
+                        unpaired.Add(position);
                 }
             }
         }
@@ -587,25 +599,14 @@ internal sealed class AgwChatHistoryProvider : ChatHistoryProvider
         for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
         {
             var message = messages[messageIndex];
-            var contents = message
-                .Contents.Where(
-                    (content, contentIndex) =>
-                        !(
-                            message.Role == ChatRole.Assistant && content is FunctionCallContent
-                            || message.Role == ChatRole.Tool && content is FunctionResultContent
-                        ) || pairedContents.Contains((messageIndex, contentIndex))
-                )
-                .ToList();
-            if (contents.Count == 0)
-                continue;
-            if (contents.Count == message.Contents.Count)
-            {
+            if (unpaired.Count != 0)
+                message = RemoveContents(
+                    message,
+                    (messageIndex, unpaired),
+                    static (_, index, state) => state.unpaired.Contains((state.messageIndex, index))
+                );
+            if (message is { Contents.Count: > 0 })
                 result.Add(message);
-                continue;
-            }
-            var filtered = message.Clone();
-            filtered.Contents = contents;
-            result.Add(filtered);
         }
         return result;
     }

@@ -48,6 +48,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<MessageIdentity, MessageEntry> _messages = [];
     private readonly Dictionary<MessageIdentity, MessageEntry> _aliases = [];
+    private IReadOnlyList<Guid>? _pendingMessageIds;
     private bool _completed;
 
     internal AgentMessageProjection(ConversationMessageWriteScope scope, TimeProvider timeProvider)
@@ -109,8 +110,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
                 if (IsAsyncQuestion(message))
                 {
                     MergeHeader(entry, message, purpose);
-                    entry.Dirty = true;
-                    entry.Cached = null;
+                    MarkDirty(entry);
                     var cardUpdate = CopyHeader(entry.Header);
                     Stamp(cardUpdate, entry);
                     return cardUpdate;
@@ -148,8 +148,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
                 }
                 output.Contents.Add(content);
             }
-            entry.Dirty = true;
-            entry.Cached = null;
+            MarkDirty(entry);
             Stamp(output, entry);
             return output;
         }
@@ -186,8 +185,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
                 {
                     MergeHeader(entry, message, purpose);
                     ReconcileQuestionText(entry, message, null);
-                    entry.Dirty = true;
-                    entry.Cached = null;
+                    MarkDirty(entry);
                 }
                 return (entry.Cached ??= Snapshot(entry)).Message;
             }
@@ -203,8 +201,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             foreach (var value in message.Contents)
                 entry.Blocks.Add(new MessageContentBlock { Content = CloneContent(value) });
             entry.Completed = true;
-            entry.Dirty = true;
-            entry.Cached = null;
+            MarkDirty(entry);
             return (entry.Cached = Snapshot(entry)).Message;
         }
     }
@@ -225,17 +222,24 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
         {
             _completed = true;
             foreach (var entry in _messages.Values)
-            {
-                entry.Dirty = true;
-                entry.Cached = null;
-            }
+                MarkDirty(entry);
         }
+    }
+
+    private void MarkDirty(MessageEntry entry)
+    {
+        // 同一条待写消息的后续增量只更新内容，消息 Id 和顺序保持不变。
+        // Later deltas of a pending message change its contents while preserving the IDs and their order.
+        if (!entry.Dirty)
+            _pendingMessageIds = null;
+        entry.Dirty = true;
+        entry.Cached = null;
     }
 
     public IReadOnlyList<Guid> GetPendingMessageIds()
     {
         lock (_gate)
-            return _messages.Values.Where(entry => entry.Dirty).Select(entry => entry.Id).ToArray();
+            return _pendingMessageIds ??= [.. _messages.Values.Where(entry => entry.Dirty).Select(entry => entry.Id)];
     }
 
     public IReadOnlyList<ConversationMessageSnapshot> CapturePending()
@@ -254,7 +258,10 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             var captured = snapshots.ToDictionary(snapshot => snapshot.MessageId);
             foreach (var entry in _messages.Values)
                 if (captured.TryGetValue(entry.Id, out var snapshot) && ReferenceEquals(entry.Cached, snapshot))
+                {
                     entry.Dirty = false;
+                    _pendingMessageIds = null;
+                }
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
@@ -10,11 +11,23 @@ namespace Agw.Agents.Execution.Messaging;
 /// appends its body, other content is appended in order, later message and content properties overwrite earlier ones, and CreatedAt keeps the first value.
 /// A client receiving the merged message ends in the same state as receiving each delta in turn.</para>
 /// </summary>
-internal static class StreamingMessageMerger
+internal sealed class StreamingMessageMerger
 {
     private const string BlockIdKey = "blockId";
     private const string ProducerScopeIdKey = "producerScopeId";
     private const string AgentflowInputKey = "agentflowInput";
+    private const int DirectAppendLimit = 32;
+    private AgwMessage _message;
+    private Dictionary<AgwContent, StringBuilder>? _text;
+
+    public StreamingMessageMerger(AgwMessage message)
+    {
+        _message = message with
+        {
+            Contents = message.Contents.ConvertAll(CopyContent),
+            AdditionalProperties = CopyProperties(message.AdditionalProperties),
+        };
+    }
 
     /// <summary>
     /// <para>可以合并的消息：没有消息类型、不是 Result 或 Agentflow 输入快照，内容全部是带正文的文本或推理。</para>
@@ -45,45 +58,26 @@ internal static class StreamingMessageMerger
             StringComparison.Ordinal
         );
 
-    /// <summary>
-    /// <para>复制出由合并方持有的消息：内容对象、内容列表与属性字典都是新的实例，之后的合并只修改副本。</para>
-    /// <para>Copies a message owned by the merger: content objects, the content list and property dictionaries are new instances, so later merges modify only the copy.</para>
-    /// </summary>
-    public static AgwMessage Own(AgwMessage message) =>
-        message with
-        {
-            Contents = message.Contents.ConvertAll(CopyContent),
-            AdditionalProperties = CopyProperties(message.AdditionalProperties),
-        };
+    public bool TryMerge(AgwMessage incoming)
+    {
+        if (!CanMerge(_message, incoming))
+            return false;
+        Merge(incoming);
+        return true;
+    }
 
     /// <summary>
-    /// <para>把 incoming 并入由 Own 得到的 pending，返回合并后的消息；调用方先用 CanMerge(pending, incoming) 判断。</para>
-    /// <para>Merges incoming into a pending message obtained from Own and returns the merged message; callers check CanMerge(pending, incoming) first.</para>
+    /// 合并已经通过 CanMerge 检查的增量。每个内容块在读取时生成完整文本。
+    /// Merges a delta already checked by CanMerge. Each block materializes its text on read.
     /// </summary>
-    public static AgwMessage Merge(AgwMessage pending, AgwMessage incoming)
+    public void Merge(AgwMessage incoming)
     {
+        var pending = _message;
         foreach (var content in incoming.Contents)
         {
             var blockId = ReadString(content.AdditionalProperties, BlockIdKey);
-            var previous =
-                blockId == null
-                    ? pending.Contents.LastOrDefault()
-                    : pending.Contents.Find(item =>
-                        string.Equals(
-                            ReadString(item.AdditionalProperties, BlockIdKey),
-                            blockId,
-                            StringComparison.Ordinal
-                        )
-                    );
-            if (
-                previous != null
-                && string.Equals(
-                    ReadString(previous.AdditionalProperties, BlockIdKey),
-                    blockId,
-                    StringComparison.Ordinal
-                )
-                && TryAppendText(previous, content)
-            )
+            var previous = FindBlock(pending.Contents, blockId);
+            if (previous != null && TryAppendText(previous, content))
             {
                 if (content.AdditionalProperties != null)
                     previous.AdditionalProperties = Overlay(
@@ -100,31 +94,69 @@ internal static class StreamingMessageMerger
         if (incoming.AdditionalProperties != null)
             properties = Overlay(properties, incoming.AdditionalProperties);
         var createdAt = pending.CreatedAt ?? incoming.CreatedAt;
-        return ReferenceEquals(properties, pending.AdditionalProperties) && createdAt == pending.CreatedAt
-            ? pending
-            : pending with
-            {
-                AdditionalProperties = properties,
-                CreatedAt = createdAt,
-            };
+        if (!ReferenceEquals(properties, pending.AdditionalProperties) || createdAt != pending.CreatedAt)
+            _message = pending with { AdditionalProperties = properties, CreatedAt = createdAt };
     }
 
-    private static bool TryAppendText(AgwContent previous, AgwContent incoming)
+    private static AgwContent? FindBlock(List<AgwContent> contents, string? blockId)
+    {
+        if (blockId == null)
+            return ReadString(contents[^1].AdditionalProperties, BlockIdKey) == null ? contents[^1] : null;
+        foreach (var content in contents)
+            if (ReadString(content.AdditionalProperties, BlockIdKey) == blockId)
+                return content;
+        return null;
+    }
+
+    private bool TryAppendText(AgwContent previous, AgwContent incoming)
     {
         switch (previous, incoming)
         {
             case (AgwTextContent { Content: not null } text, AgwTextContent { Content: not null } delta):
-                text.Content += delta.Content;
+                Append(text, text.Content, delta.Content);
                 return true;
             case (
                 AgwTextReasoningContent { Content: not null } reasoning,
                 AgwTextReasoningContent { Content: not null } delta
             ):
-                reasoning.Content += delta.Content;
+                Append(reasoning, reasoning.Content, delta.Content);
                 return true;
             default:
                 return false;
         }
+    }
+
+    private void Append(AgwContent block, string initial, string delta)
+    {
+        // 短回复通常只有一两次追加，直接拼接可以省去缓冲区。
+        // Short replies often have just one or two appends and need no buffer.
+        if (initial.Length < DirectAppendLimit)
+        {
+            SetText(block, initial + delta);
+            return;
+        }
+        _text ??= [];
+        if (!_text.TryGetValue(block, out var text))
+            _text.Add(block, text = new StringBuilder(initial));
+        text.Append(delta);
+    }
+
+    public AgwMessage GetMessage()
+    {
+        if (_text == null)
+            return _message;
+        foreach (var (block, text) in _text)
+            SetText(block, text.ToString());
+        _text = null;
+        return _message;
+    }
+
+    private static void SetText(AgwContent block, string text)
+    {
+        if (block is AgwTextContent content)
+            content.Content = text;
+        else
+            ((AgwTextReasoningContent)block).Content = text;
     }
 
     /// <summary>
@@ -162,16 +194,18 @@ internal static class StreamingMessageMerger
     /// 与客户端 readString 一致：非空白字符串才算有效值；从事件记录读回的值是 JsonElement。
     /// Matches the client's readString: only a non-blank string counts; values read back from the event log are JsonElements.
     /// </summary>
-    private static string? ReadString(AdditionalPropertiesDictionary? properties, string key) =>
-        properties?.TryGetValue(key, out var value) == true
-            ? value switch
-            {
-                string text when !string.IsNullOrWhiteSpace(text) => text,
-                JsonElement { ValueKind: JsonValueKind.String } element
-                    when !string.IsNullOrWhiteSpace(element.GetString()) => element.GetString(),
-                _ => null,
-            }
-            : null;
+    private static string? ReadString(AdditionalPropertiesDictionary? properties, string key)
+    {
+        if (properties?.TryGetValue(key, out var value) != true)
+            return null;
+        var text = value switch
+        {
+            string id => id,
+            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+            _ => null,
+        };
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
 
     private static bool IsTrue(AdditionalPropertiesDictionary? properties, string key) =>
         properties?.TryGetValue(key, out var value) == true

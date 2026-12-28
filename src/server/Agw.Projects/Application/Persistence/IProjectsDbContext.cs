@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agw.Shared.Data.Abstractions;
 using Agw.Shared.Data.Entities.Projects;
 using Microsoft.EntityFrameworkCore;
@@ -20,6 +21,11 @@ public interface IProjectsDbContext : IModuleDbContext
     );
 
     IQueryable<ConversationListAggregate> ConversationListAggregates(Guid[] conversationIds);
+
+    Task<ConversationDetailHistory?> ReadConversationDetailHistoryAsync(
+        Guid conversationId,
+        CancellationToken cancellationToken
+    );
 
     Task<int> SaveConversationChangesAsync(
         Guid conversationId,
@@ -71,4 +77,9 @@ public sealed record ConversationListAggregate(
     int MessageCount,
     TaskExecutionStatus Status,
     string? ErrorMessage
+);
+
+public sealed record ConversationDetailHistory(
+    ConversationListAggregate Summary,
+    IAsyncEnumerable<Dictionary<string, JsonElement>?> ResumeMetadata
 );

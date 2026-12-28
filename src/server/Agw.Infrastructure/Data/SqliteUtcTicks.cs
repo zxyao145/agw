@@ -35,7 +35,8 @@ internal sealed class SqliteUtcTicks : DbConnectionInterceptor
 
     internal static void Register(DbConnection connection)
     {
-        var sqlite = (SqliteConnection)connection;
+        if (connection is not SqliteConnection sqlite)
+            return;
         sqlite.CreateFunction(
             Name,
             (string timestamp) => DateTimeOffset.Parse(timestamp, CultureInfo.InvariantCulture).UtcTicks,
