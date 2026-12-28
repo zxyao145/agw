@@ -864,7 +864,8 @@ function RepositorySidebar({
     setError("");
     const gen = branchesGeneration.current;
     try {
-      const value = await fetchRepositoryRefs(api, project.id, repo.name);
+      const first = await fetchRepositoryRefs(api, project.id, repo.name);
+      const value = await loadLocalBranches(api, project.id, repo.name, first);
       if (gen === branchesGeneration.current) setBranchList(value);
       api.ui.notify({ type: "success", message: `Fetched ${repo.name}.` });
     } catch (caught) {

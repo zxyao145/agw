@@ -38,8 +38,8 @@ export function HumanInteractionQuestionResultView({
       </CollapsibleTrigger>
       <CollapsibleContent className="overflow-hidden">
         <div className="space-y-4 pt-3 pl-6">
-          {result.items.map((item) => (
-            <div key={item.question} className="min-w-0">
+          {result.items.map((item, index) => (
+            <div key={`${item.question}-${index}`} className="min-w-0">
               <p className="text-15 leading-relaxed text-foreground/75">{item.question}</p>
               <p className="mt-1 text-15 leading-relaxed text-muted-foreground/65">
                 {getQuestionAnswerText(item, result.cancelled, secretQuestions)}

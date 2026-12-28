@@ -128,7 +128,7 @@ agentflowTest.describe(() => {
     async ({ page, standaloneHost, requestToken, agentIds }) => {
       await page.setViewportSize({ width: 1728, height: 900 });
       const { origin, root } = standaloneHost;
-      const project = await readApiResult<{ id: string }>(
+      const project = await readApiResult<{ id: string; name: string }>(
         await page.request.post(`${origin}/api/projects`, {
           headers: { "X-CSRF-TOKEN": requestToken },
           data: { name: "Sidebar project", workspace: root },
@@ -159,6 +159,7 @@ agentflowTest.describe(() => {
       );
       await page.goto(`/chat/?projectId=${project.id}`);
       await agentflowsResponse;
+      await expect(page.getByRole("combobox", { name: "Select project" })).toHaveText(project.name);
       const target = page.getByRole("combobox", { name: "Select target" });
       await expect(target).not.toHaveAttribute("data-list-empty", "");
       await target.click();

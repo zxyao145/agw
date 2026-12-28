@@ -30,6 +30,115 @@ public sealed class ProjectConversationTurnBehavior
     /// </summary>
     public bool IsSameAcceptance(Guid conversationId) => _turn.ProjectConversationId == conversationId;
 
+    public ProjectConversationTurnAsyncQuestionCard RegisterAsyncQuestionCard(
+        ProjectConversationTurnAsyncQuestionCard card
+    )
+    {
+        if (card.SourceTurnId != _turn.Id || string.IsNullOrWhiteSpace(card.CardId) || card.Questions.Count == 0)
+            throw new AgwException(ErrorCodes.InvalidParam);
+
+        var cards = _turn.Extra.AsyncQuestions?.ToList() ?? [];
+        var existing = cards.FirstOrDefault(candidate => candidate.CardId == card.CardId);
+        if (existing != null)
+            return existing;
+
+        cards.Add(card);
+        _turn.Extra = _turn.Extra with { AsyncQuestions = cards };
+        return card;
+    }
+
+    public (ProjectConversationTurnAsyncQuestionCard Card, bool Accepted) SubmitAsyncQuestionCard(
+        string cardId,
+        Guid requestId,
+        IReadOnlyList<string>? answers,
+        bool cancelled,
+        Guid? deliveryId
+    )
+    {
+        if (requestId == Guid.Empty)
+            throw new AgwException(ErrorCodes.InvalidParam);
+
+        var (cards, index, card) = FindAsyncQuestionCard(cardId);
+        if (card.RequestId == requestId)
+        {
+            var sameCancellation = cancelled == (card.Status == "cancelled");
+            var sameAnswers = cancelled
+                ? answers == null || answers.Count == 0
+                : answers != null
+                    && card.Answers != null
+                    && answers.SequenceEqual(card.Answers, StringComparer.Ordinal);
+            if (!sameCancellation || !sameAnswers)
+                throw new AgwException(ErrorCodes.InvalidParam);
+            return (card, false);
+        }
+        if (card.Status != "pending")
+            return (card, false);
+        if (cancelled && answers is { Count: > 0 })
+            throw new AgwException(ErrorCodes.InvalidParam);
+        if (
+            !cancelled
+            && (answers == null || answers.Count != card.Questions.Count || answers.Any(string.IsNullOrWhiteSpace))
+        )
+            throw new AgwException(ErrorCodes.InvalidParam);
+        if (!cancelled && (deliveryId == null || deliveryId == Guid.Empty))
+            throw new AgwException(ErrorCodes.InvalidParam);
+
+        var updated = card with
+        {
+            Status = cancelled ? "cancelled" : "sending",
+            Answers = cancelled ? null : answers!.ToArray(),
+            RequestId = requestId,
+            DeliveryId = cancelled ? null : deliveryId,
+            NextTurnId = null,
+        };
+        cards[index] = updated;
+        _turn.Extra = _turn.Extra with { AsyncQuestions = cards };
+        return (updated, true);
+    }
+
+    public ProjectConversationTurnAsyncQuestionCard ReleaseAsyncQuestionCard(string cardId, Guid requestId)
+    {
+        var (cards, index, card) = FindAsyncQuestionCard(cardId);
+        if (card.Status != "sending" || card.RequestId != requestId)
+            return card;
+
+        var updated = card with
+        {
+            Status = "pending",
+            Answers = null,
+            RequestId = null,
+            DeliveryId = null,
+            NextTurnId = null,
+        };
+        cards[index] = updated;
+        _turn.Extra = _turn.Extra with { AsyncQuestions = cards };
+        return updated;
+    }
+
+    public ProjectConversationTurnAsyncQuestionCard MarkAsyncQuestionAnswered(
+        string cardId,
+        Guid requestId,
+        Guid? nextTurnId
+    )
+    {
+        var (cards, index, card) = FindAsyncQuestionCard(cardId);
+        if (card.RequestId != requestId)
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
+        if (card.Status == "answered")
+        {
+            if (card.NextTurnId == nextTurnId)
+                return card;
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
+        }
+        if (card.Status != "sending" || (nextTurnId != null && card.DeliveryId != nextTurnId))
+            throw new AgwException(ErrorCodes.ConversationSessionConflict);
+
+        var updated = card with { Status = "answered", NextTurnId = nextTurnId };
+        cards[index] = updated;
+        _turn.Extra = _turn.Extra with { AsyncQuestions = cards };
+        return updated;
+    }
+
     public bool TryMarkRunning()
     {
         if (_turn.Status != ProjectConversationTurnStatus.Accepted)
@@ -100,6 +209,21 @@ public sealed class ProjectConversationTurnBehavior
     }
 
     private bool IsFinished() => IsTerminal(_turn.Status);
+
+    private (
+        List<ProjectConversationTurnAsyncQuestionCard> Cards,
+        int Index,
+        ProjectConversationTurnAsyncQuestionCard Card
+    ) FindAsyncQuestionCard(string cardId)
+    {
+        if (string.IsNullOrWhiteSpace(cardId))
+            throw new AgwException(ErrorCodes.InvalidParam);
+        var cards = _turn.Extra.AsyncQuestions?.ToList() ?? [];
+        var index = cards.FindIndex(candidate => candidate.CardId == cardId);
+        if (index < 0)
+            throw new AgwException(ErrorCodes.ResourceNotFound);
+        return (cards, index, cards[index]);
+    }
 
     private static bool IsTerminal(ProjectConversationTurnStatus status) =>
         status

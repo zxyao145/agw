@@ -7,6 +7,23 @@ namespace Agw.Infrastructure.Data;
 
 public partial class AgwDbContext
 {
+    public Task<int> SetConversationFavoriteAsync(
+        Guid projectId,
+        Guid conversationId,
+        DateTimeOffset? favoritedAt,
+        CancellationToken cancellationToken
+    ) =>
+        this.OwnedProjectConversations(projectId, UserInfoUtil.RequiredUserId)
+            .Where(conversation => conversation.Id == conversationId)
+            .ExecuteUpdateAsync(
+                setters =>
+                    setters.SetProperty(
+                        conversation => conversation.FavoritedAt,
+                        conversation => favoritedAt.HasValue ? conversation.FavoritedAt ?? favoritedAt : null
+                    ),
+                cancellationToken
+            );
+
     // The conditional root update holds a database row lock through the child writes.
     // Every reset-sensitive write uses its original generation, never a freshly read replacement.
     public Task<int> SaveConversationChangesAsync(

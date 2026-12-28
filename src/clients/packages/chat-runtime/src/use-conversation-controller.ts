@@ -1,5 +1,6 @@
 import * as React from "react";
 export { useWorkSummary } from "./use-work-summary";
+export { useAsyncQuestion } from "./use-async-question";
 
 import {
   ConversationController,

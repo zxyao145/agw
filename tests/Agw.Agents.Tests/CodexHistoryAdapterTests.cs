@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Agw.Agents.Execution.Agents.History;
 using Agw.Projects.Application.History;
+using Agw.Projects.Contracts.History;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OpenAI.CodexSdk.AppServer;
@@ -287,6 +289,198 @@ public sealed class CodexHistoryAdapterTests : IDisposable
     }
 
     [Fact]
+    public async Task RecordAsync_CodexDeserializedAsyncQuestions_PersistsOneQuestionCardWithTurnIdentity()
+    {
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        var sourceTurnId = Guid.CreateVersion7();
+        var recording = fixture.CreateRecording(new CodexMessageAdapter(), turnId: sourceTurnId);
+        var token = TestContext.Current.CancellationToken;
+        var notification = CreateDeserializedAsyncQuestion(
+            "async-question-1",
+            "Please choose how this conversation is saved."
+        );
+
+        await recording.RecordAsync(new AgentResponseUpdate { RawRepresentation = notification }, token);
+        await recording.FinishAsync(completed: true, token);
+
+        var message = Assert.Single(await fixture.ReadMessagesAsync());
+        Assert.Equal(
+            AgwMessageTypes.AsyncQuestion,
+            message.AdditionalProperties![AgwMessageClassifier.TypeKey]?.ToString()
+        );
+        Assert.Equal("Please choose how this conversation is saved.", message.Text);
+        Assert.False(AgwMessageClassifier.IsResult(message));
+
+        var card = Assert
+            .IsType<JsonElement>(message.AdditionalProperties[AgwMessageClassifier.AsyncQuestionKey])
+            .Deserialize<AsyncQuestionCard>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(card);
+        Assert.Equal("async-question-1", card.CardId);
+        Assert.Equal(sourceTurnId, card.SourceTurnId);
+        Assert.Equal("pending", card.Status);
+        Assert.Null(card.Answers);
+        Assert.Collection(
+            card.Questions,
+            question =>
+            {
+                Assert.Equal("收藏后，同一条会话在侧栏里怎么显示？", question.Title);
+                Assert.Equal(["只在 Favorites 显示", "Favorites 和原日期分组都显示"], question.Options);
+            },
+            question =>
+            {
+                Assert.Equal("收藏状态希望保存在哪里？", question.Title);
+                Assert.Equal(["保存在 Server", "仅保存在当前 Desktop"], question.Options);
+            }
+        );
+
+        var forwarded = Assert.Single(recording.Drain());
+        Assert.IsType<AsyncQuestionCard>(forwarded.AdditionalProperties![AgwMessageClassifier.AsyncQuestionKey]);
+    }
+
+    [Fact]
+    public async Task RecordAsync_CodexAsyncQuestionAfterTextDeltas_DoesNotDuplicateText()
+    {
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        var recording = fixture.CreateRecording(new CodexMessageAdapter(), turnId: Guid.CreateVersion7());
+        var token = TestContext.Current.CancellationToken;
+        var finalText = "Please choose how this conversation is saved.";
+
+        await recording.RecordAsync(Update("async-question-1", 0, new TextContent("Please choose ")), token);
+        await recording.RecordAsync(
+            Update("async-question-1", 0, new TextContent("how this conversation is saved.")),
+            token
+        );
+        await recording.RecordAsync(
+            new AgentResponseUpdate
+            {
+                RawRepresentation = CreateDeserializedAsyncQuestion("async-question-1", finalText),
+            },
+            token
+        );
+        await recording.FinishAsync(completed: true, token);
+
+        var message = Assert.Single(await fixture.ReadMessagesAsync());
+        Assert.Equal(
+            AgwMessageTypes.AsyncQuestion,
+            message.AdditionalProperties![AgwMessageClassifier.TypeKey]?.ToString()
+        );
+        Assert.Equal(finalText, message.Text);
+        var updates = recording.Drain().ToArray();
+        Assert.Equal(
+            finalText,
+            string.Concat(
+                updates.SelectMany(update => update.Contents.OfType<TextContent>()).Select(content => content.Text)
+            )
+        );
+        var cardUpdate = Assert.Single(
+            updates,
+            update => AgwMessageClassifier.GetMessageType(update.AdditionalProperties) == AgwMessageTypes.AsyncQuestion
+        );
+        Assert.Empty(cardUpdate.Contents);
+        Assert.IsType<AsyncQuestionCard>(cardUpdate.AdditionalProperties![AgwMessageClassifier.AsyncQuestionKey]);
+    }
+
+    [Fact]
+    public async Task RecordAsync_CodexAsyncQuestionAfterPartialTextDelta_EmitsOnlyTheRemainingText()
+    {
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        var recording = fixture.CreateRecording(new CodexMessageAdapter(), turnId: Guid.CreateVersion7());
+        var token = TestContext.Current.CancellationToken;
+        var finalText = "Please choose how this conversation is saved.";
+
+        await recording.RecordAsync(Update("async-question-1", 0, new TextContent("Please choose ")), token);
+        await recording.RecordAsync(
+            new AgentResponseUpdate
+            {
+                RawRepresentation = CreateDeserializedAsyncQuestion("async-question-1", finalText),
+            },
+            token
+        );
+        await recording.FinishAsync(completed: true, token);
+
+        var message = Assert.Single(await fixture.ReadMessagesAsync());
+        Assert.Equal(finalText, message.Text);
+        var updates = recording.Drain().ToArray();
+        Assert.Equal(
+            finalText,
+            string.Concat(
+                updates.SelectMany(update => update.Contents.OfType<TextContent>()).Select(content => content.Text)
+            )
+        );
+        var cardUpdate = Assert.Single(
+            updates,
+            update => AgwMessageClassifier.GetMessageType(update.AdditionalProperties) == AgwMessageTypes.AsyncQuestion
+        );
+        Assert.Equal(
+            "how this conversation is saved.",
+            Assert.IsType<TextContent>(Assert.Single(cardUpdate.Contents)).Text
+        );
+        Assert.IsType<AsyncQuestionCard>(cardUpdate.AdditionalProperties![AgwMessageClassifier.AsyncQuestionKey]);
+    }
+
+    [Fact]
+    public async Task CalibrateAsync_CodexDeserializedAsyncQuestions_PersistsCardWithoutResult()
+    {
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        var recording = fixture.CreateRecording(new CodexMessageAdapter(), turnId: Guid.CreateVersion7());
+        var token = TestContext.Current.CancellationToken;
+        var finalText = "Please choose how this conversation is saved.";
+        var response = new ChatMessage(ChatRole.Assistant, [Text(finalText, "async-question-1", 0)])
+        {
+            MessageId = "complete-async-question",
+            RawRepresentation = CreateDeserializedAsyncQuestion("async-question-1", finalText),
+        };
+
+        await recording.RecordAsync(Update("async-question-1", 0, new TextContent("Please choose ")), token);
+        await recording.CalibrateAsync([response], null, token);
+        await recording.FinishAsync(completed: true, token);
+
+        var message = Assert.Single(await fixture.ReadMessagesAsync());
+        Assert.Equal(
+            AgwMessageTypes.AsyncQuestion,
+            message.AdditionalProperties![AgwMessageClassifier.TypeKey]?.ToString()
+        );
+        Assert.Equal(finalText, message.Text);
+        Assert.False(AgwMessageClassifier.IsResult(message));
+    }
+
+    [Fact]
+    public async Task RecordAsync_CodexAsyncWithoutQuestions_PersistsRegularResult()
+    {
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        var recording = fixture.CreateRecording(new CodexMessageAdapter());
+        var token = TestContext.Current.CancellationToken;
+        var notification = CreateDeserializedAsyncQuestion("async-answer-1", "The answer is ready.", questions: "[]");
+
+        await recording.RecordAsync(new AgentResponseUpdate { RawRepresentation = notification }, token);
+        await recording.FinishAsync(completed: true, token);
+
+        var result = Assert.Single(await fixture.ReadMessagesAsync());
+        Assert.Equal("result", result.AdditionalProperties!["type"]?.ToString());
+        Assert.Equal("The answer is ready.", result.Text);
+    }
+
+    [Fact]
+    public async Task RecordAsync_CodexAsyncQuestionsWithoutPayloadText_UsesQuestionTitlesAsVisibleText()
+    {
+        await using var fixture = await HistoryTestFixture.CreateAsync();
+        var recording = fixture.CreateRecording(new CodexMessageAdapter(), turnId: Guid.CreateVersion7());
+        var token = TestContext.Current.CancellationToken;
+
+        await recording.RecordAsync(
+            new AgentResponseUpdate { RawRepresentation = CreateDeserializedAsyncQuestion("async-question-1", " ") },
+            token
+        );
+        await recording.FinishAsync(completed: true, token);
+
+        var message = Assert.Single(await fixture.ReadMessagesAsync());
+        Assert.Equal(
+            "收藏后，同一条会话在侧栏里怎么显示？" + Environment.NewLine + "收藏状态希望保存在哪里？",
+            message.Text
+        );
+    }
+
+    [Fact]
     public async Task CalibrateAsync_CodexReasoningIndexesWithRepeatedChunks_PreservesTwoBlocks()
     {
         await using var fixture = await HistoryTestFixture.CreateAsync();
@@ -542,4 +736,50 @@ public sealed class CodexHistoryAdapterTests : IDisposable
             "commentary" => new StringMessagePhase { Value = StringMessagePhaseValue.Commentary },
             _ => throw new ArgumentOutOfRangeException(nameof(phase)),
         };
+
+    private static AppServerNotification CreateDeserializedAsyncQuestion(
+        string itemId,
+        string text,
+        string? questions = null
+    )
+    {
+        var questionItems =
+            questions
+            ?? """
+                [
+                  {
+                    "title": "收藏后，同一条会话在侧栏里怎么显示？",
+                    "options": ["只在 Favorites 显示", "Favorites 和原日期分组都显示"]
+                  },
+                  {
+                    "title": "收藏状态希望保存在哪里？",
+                    "options": ["保存在 Server", "仅保存在当前 Desktop"]
+                  }
+                ]
+                """;
+        var item = AppServerJson.Deserialize<AgentMessageThreadItem>(
+            $$"""
+            {
+              "id": {{JsonSerializer.Serialize(itemId)}},
+              "type": "agentMessage",
+              "delivery": "async",
+              "phase": "final_answer",
+              "questions": {{questionItems}},
+              "text": {{JsonSerializer.Serialize(text)}}
+            }
+            """
+        );
+        return new AppServerNotification(
+            "item/completed",
+            new ItemCompletedNotification
+            {
+                CompletedAtMs = 1,
+                Item = item,
+                ThreadId = ThreadId,
+                TurnId = TurnId,
+            },
+            ThreadId,
+            TurnId
+        );
+    }
 }

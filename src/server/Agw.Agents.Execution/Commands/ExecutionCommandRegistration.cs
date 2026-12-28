@@ -34,6 +34,9 @@ public static class ExecutionCommandRegistrationExtensions
                 nameof(ResumeCheckpointCommand)
             )
             .AddExecutionCommand<HumanResponseCommand, HumanResponseCommandHandler>(nameof(HumanResponseCommand))
+            .AddExecutionCommand<AnswerAsyncQuestionCommand, AnswerAsyncQuestionCommandHandler>(
+                nameof(AnswerAsyncQuestionCommand)
+            )
             .AddExecutionCommand<SteerCommand, SteerCommandHandler>(nameof(SteerCommand));
 
     public static IServiceCollection AddExecutionCommand<TCommand, THandler>(

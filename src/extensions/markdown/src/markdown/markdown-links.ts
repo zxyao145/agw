@@ -94,3 +94,20 @@ export function imageMimeType(uri: string): string | null {
   if (dot < 0) return null;
   return IMAGE_MIME_TYPES.get(name.slice(dot + 1).toLowerCase()) ?? null;
 }
+
+/** 剪贴板图片可能只有 MIME 类型。Clipboard images may have only a MIME type. */
+export function clipboardImageName(file: File): string | null {
+  const name = file.name.split(/[\\/]/u).at(-1)!;
+  const dot = name.lastIndexOf(".");
+  if (dot > 0) {
+    const type = IMAGE_MIME_TYPES.get(name.slice(dot + 1).toLowerCase());
+    if (type && (!file.type || file.type === type)) return name;
+  }
+  for (const [extension, type] of IMAGE_MIME_TYPES) {
+    if (file.type === type) {
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      return `${stem || "image"}.${extension}`;
+    }
+  }
+  return null;
+}

@@ -24,7 +24,7 @@ type GitHubRelease = {
   tag: string;
   version: string;
   publishedAt: string;
-  assetNames: Set<string>;
+  assets: Map<string, { size: number; digest: string }>;
 };
 
 export type DesktopFetcher = (input: string | Request, init?: RequestInit) => Promise<Response>;
@@ -107,16 +107,16 @@ export function resolveDesktopUpdateAssetName(
   const prefix = `Agw-Desktop-${version}-${options.packageFlavor}`;
 
   if (options.platform === "darwin" && ["x64", "arm64"].includes(options.architecture)) {
-    return `${prefix}-macos-${options.architecture}.dmg`;
+    return `${prefix}-macos-${options.architecture}-Update.zip`;
   }
   if (options.platform === "linux" && options.architecture === "x64") {
     return `${prefix}-linux-x64.deb`;
   }
   if (options.platform === "win32" && options.architecture === "x64") {
-    if (options.packageFlavor === "client" && options.windowsDistribution === "portable") {
-      return `${prefix}-windows-x64-Portable.zip`;
+    if (options.windowsDistribution === "portable") {
+      return options.packageFlavor === "client" ? `${prefix}-windows-x64-Portable.zip` : null;
     }
-    return `${prefix}-windows-x64-Setup.exe`;
+    return `${prefix}-windows-x64-Update.zip`;
   }
   return null;
 }
@@ -139,19 +139,27 @@ function parseGitHubRelease(value: unknown): GitHubRelease {
     throw new Error("GitHub returned invalid release data.");
   }
 
-  const assetNames = new Set<string>();
+  const assets: GitHubRelease["assets"] = new Map();
   for (const asset of value.assets) {
     if (!isRecord(asset) || typeof asset.name !== "string") {
       throw new Error("GitHub returned invalid release data.");
     }
-    assetNames.add(asset.name);
+    if (
+      typeof asset.size === "number" &&
+      Number.isSafeInteger(asset.size) &&
+      asset.size > 0 &&
+      typeof asset.digest === "string" &&
+      /^sha256:[0-9a-f]{64}$/u.test(asset.digest)
+    ) {
+      assets.set(asset.name, { size: asset.size, digest: asset.digest });
+    }
   }
 
   return {
     tag: value.tag_name,
     version,
     publishedAt: value.published_at,
-    assetNames,
+    assets,
   };
 }
 
@@ -174,6 +182,7 @@ export async function checkForDesktopUpdate(
   }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
   let response: Response;
+  let releaseBody: unknown;
   try {
     response = await fetcher(GITHUB_API_URL, {
       headers: {
@@ -183,10 +192,12 @@ export async function checkForDesktopUpdate(
       },
       signal: abortController.signal,
     });
+    if (response.ok) releaseBody = await response.json();
   } catch (error) {
     if (timedOut || abortController.signal.aborted) {
       throw new Error("The GitHub update check timed out.");
     }
+    if (error instanceof SyntaxError) throw new Error("GitHub returned invalid release data.");
     throw new Error(
       error instanceof Error
         ? `Unable to check GitHub for updates: ${error.message}`
@@ -200,18 +211,11 @@ export async function checkForDesktopUpdate(
     throw new Error(`GitHub rejected the update check (${response.status}).`);
   }
 
-  let releaseBody: unknown;
-  try {
-    releaseBody = await response.json();
-  } catch {
-    throw new Error("GitHub returned invalid release data.");
-  }
   const release = parseGitHubRelease(releaseBody);
   const status = updateStatus(compareDesktopVersions(options.currentVersion, release.version));
   const expectedAssetName =
     status === "available" ? resolveDesktopUpdateAssetName(release.version, options) : null;
-  const assetName =
-    expectedAssetName && release.assetNames.has(expectedAssetName) ? expectedAssetName : null;
+  const asset = expectedAssetName ? release.assets.get(expectedAssetName) : undefined;
 
   return {
     status,
@@ -219,9 +223,13 @@ export async function checkForDesktopUpdate(
     latestVersion: release.version,
     publishedAt: release.publishedAt,
     releaseUrl: `${GITHUB_RELEASES_URL}/tag/${encodeURIComponent(release.tag)}`,
-    assetName,
-    downloadUrl: assetName
-      ? `${GITHUB_RELEASES_URL}/download/${encodeURIComponent(release.tag)}/${encodeURIComponent(assetName)}`
-      : null,
+    asset:
+      asset && expectedAssetName
+        ? {
+            ...asset,
+            name: expectedAssetName,
+            url: `${GITHUB_RELEASES_URL}/download/${encodeURIComponent(release.tag)}/${encodeURIComponent(expectedAssetName)}`,
+          }
+        : null,
   };
 }

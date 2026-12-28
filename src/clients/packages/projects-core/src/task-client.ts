@@ -76,6 +76,7 @@ export const HOST_EXTENSION_ID = "host";
 export interface ConversationSummary {
   projectId: string;
   conversationId: string;
+  isFavorite?: boolean;
   contextId: string;
   kind: string;
   relateId?: string | null;
@@ -109,6 +110,7 @@ export type ConversationPageOptions = {
   pageIndex?: number;
   pageSize?: 10 | 20 | 50;
   contextId?: string;
+  favoritesOnly?: boolean;
   signal?: AbortSignal;
 };
 
@@ -136,6 +138,7 @@ export type ConversationMessagePage = {
 export type ProjectConversationSummaryResponse = {
   projectId: string;
   conversationId: string;
+  isFavorite?: boolean;
   contextId: string;
   kind: string;
   relateId?: string | null;
@@ -181,6 +184,7 @@ function toConversationSummary(
   return {
     projectId: conversation.projectId,
     conversationId: conversation.conversationId,
+    isFavorite: conversation.isFavorite,
     contextId: conversation.contextId,
     kind: conversation.kind,
     relateId: conversation.relateId ?? null,
@@ -219,6 +223,7 @@ export async function getProjectConversations(
         pageIndex: options.pageIndex ?? 1,
         pageSize: options.pageSize ?? 20,
         contextId: options.contextId,
+        ...(options.favoritesOnly !== undefined && { favoritesOnly: options.favoritesOnly }),
       },
     },
     signal: options.signal,
@@ -276,6 +281,17 @@ export async function getProjectConversationMessages(
     hasMore: response.hasMore,
     turns: response.turns,
   };
+}
+
+export async function setProjectConversationFavorite(
+  projectId: string,
+  conversationId: string,
+  isFavorite: boolean,
+  client: ProjectConversationApiClient = browserClient,
+): Promise<void> {
+  await client.apiPut("/api/projects/conversations/favorite", {
+    body: { projectId, conversationId, isFavorite },
+  });
 }
 
 export async function updateProjectConversationTitle(
@@ -385,6 +401,11 @@ export type ProjectConversationService = {
     conversationId: string,
     options: ConversationMessagePageOptions,
   ): Promise<ConversationMessagePage>;
+  setProjectConversationFavorite(
+    projectId: string,
+    conversationId: string,
+    isFavorite: boolean,
+  ): Promise<void>;
   updateProjectConversationTitle(
     projectId: string,
     conversationId: string,
@@ -405,6 +426,8 @@ export function createProjectConversationService(
       getProjectConversationDetails(projectId, conversationId, client),
     getProjectConversationMessages: (projectId, conversationId, options) =>
       getProjectConversationMessages(projectId, conversationId, options, client),
+    setProjectConversationFavorite: (projectId, conversationId, isFavorite) =>
+      setProjectConversationFavorite(projectId, conversationId, isFavorite, client),
     updateProjectConversationTitle: (projectId, conversationId, title) =>
       updateProjectConversationTitle(projectId, conversationId, title, client),
     deleteProjectConversation: (projectId, conversationId) =>

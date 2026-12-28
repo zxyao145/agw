@@ -8,6 +8,7 @@ import {
   getMessageTextContent,
   mergeStreamingMessage,
   mergeStreamingMessages,
+  isUserTurnMessage,
   resetTurnForReplay,
   replaceStreamingScope,
   scopeMessagesByUserTurn,
@@ -558,6 +559,215 @@ test("replaces one streaming scope without disturbing other turns", () => {
   );
 });
 
+test("async question updates merge into their original card and ignore stale statuses", () => {
+  const card: ExecutionMessage = {
+    messageId: "card-message",
+    role: "assistant",
+    contents: [{ type: "TextContent", content: "Choose a color." }],
+    additionalProperties: {
+      type: "async-question",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color", options: ["Red", "Blue"] }],
+        status: "pending",
+      },
+    },
+  };
+  const update = (status: "pending" | "sending" | "answered" | "cancelled", answers?: string[]) =>
+    ({
+      messageId: `update-${status}`,
+      role: "system",
+      contents: [],
+      additionalProperties: {
+        type: "async-question-update",
+        conversationId: "conversation-1",
+        asyncQuestion: {
+          cardId: "card-1",
+          sourceTurnId: "turn-1",
+          questions: [{ title: "Color", options: ["Red", "Blue"] }],
+          status,
+          ...(answers === undefined ? {} : { answers }),
+        },
+      },
+    }) satisfies ExecutionMessage;
+
+  const merged = mergeStreamingMessages(
+    [card],
+    [update("answered", ["Red"]), update("sending", ["Blue"]), update("pending")],
+  );
+
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].messageId, "card-message");
+  assert.deepEqual(merged[0].additionalProperties?.asyncQuestion, {
+    cardId: "card-1",
+    sourceTurnId: "turn-1",
+    questions: [{ title: "Color", options: ["Red", "Blue"] }],
+    status: "answered",
+    answers: ["Red"],
+  });
+});
+
+test("async question history updates apply when the original card follows in the same page", () => {
+  const card: ExecutionMessage = {
+    messageId: "card-message",
+    role: "assistant",
+    contents: [],
+    additionalProperties: {
+      type: "async-question",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "pending",
+      },
+    },
+  };
+  const update: ExecutionMessage = {
+    messageId: "update-message",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "async-question-update",
+      conversationId: "conversation-1",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "cancelled",
+      },
+    },
+  };
+
+  const merged = mergeStreamingMessages([], [update, card]);
+
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].messageId, "card-message");
+  assert.equal(merged[0].additionalProperties?.asyncQuestion instanceof Object, true);
+  assert.equal(
+    (merged[0].additionalProperties?.asyncQuestion as { status: string } | undefined)?.status,
+    "cancelled",
+  );
+});
+
+test("a pending async question update can release an unaccepted answer", () => {
+  const card: ExecutionMessage = {
+    messageId: "card-message",
+    role: "assistant",
+    contents: [],
+    additionalProperties: {
+      type: "async-question",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "sending",
+        answers: ["Red"],
+      },
+    },
+  };
+  const release: ExecutionMessage = {
+    messageId: "release-message",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "async-question-update",
+      conversationId: "conversation-1",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "pending",
+      },
+    },
+  };
+
+  const merged = mergeStreamingMessages([card], [release]);
+
+  assert.equal(merged[0].messageId, "card-message");
+  assert.deepEqual(merged[0].additionalProperties?.asyncQuestion, {
+    cardId: "card-1",
+    sourceTurnId: "turn-1",
+    questions: [{ title: "Color" }],
+    status: "pending",
+  });
+});
+
+test("an async question card replaces streamed text and ignores later text replay", () => {
+  const streamed = textMessage({
+    messageId: "item-1",
+    role: "assistant",
+    author: "agent",
+    content: "Choose a color.",
+    streamingScopeId: "turn-1",
+  });
+  const card: ExecutionMessage = {
+    messageId: "item-1",
+    role: "assistant",
+    author: "agent",
+    streamingScopeId: "turn-1",
+    contents: [],
+    additionalProperties: {
+      type: "async-question",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "pending",
+      },
+    },
+  };
+  const answer: ExecutionMessage = {
+    messageId: "answer-update",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "async-question-update",
+      conversationId: "conversation-1",
+      asyncQuestion: {
+        cardId: "card-1",
+        sourceTurnId: "turn-1",
+        questions: [{ title: "Color" }],
+        status: "answered",
+        answers: ["Red"],
+      },
+    },
+  };
+
+  const cardMessages = mergeStreamingMessage([streamed], card);
+  const answered = mergeStreamingMessage(cardMessages, answer);
+  const replayedText = mergeStreamingMessage(
+    answered,
+    textMessage({
+      messageId: "item-1",
+      role: "assistant",
+      author: "agent",
+      content: "Choose a color.",
+      streamingScopeId: "turn-1",
+    }),
+  );
+
+  assert.equal(cardMessages.length, 1);
+  assert.deepEqual(cardMessages[0].contents, []);
+  assert.deepEqual(replayedText[0].contents, []);
+  assert.equal(
+    (replayedText[0].additionalProperties?.asyncQuestion as { status: string } | undefined)?.status,
+    "answered",
+  );
+});
+
+test("a linked async question input is excluded from user-turn messages", () => {
+  const linkedInput = textMessage({
+    messageId: "answer-input",
+    role: "user",
+    author: "$agw",
+    content: "Red",
+    additionalProperties: { asyncQuestionId: "card-1" },
+  });
+
+  assert.equal(isUserTurnMessage(linkedInput), false);
+});
+
 test("replaces only the requested scope when message ids repeat", () => {
   const messages = [
     textMessage({
@@ -659,6 +869,72 @@ test("a replayed Steer user message keeps its text instead of concatenating it",
       ["steer-1", "use the other file"],
     ],
   );
+});
+
+test("worker takeover replaces partial output even when the new answer differs", () => {
+  const delta = (messageId: string, turnSequence: number, content: string) =>
+    textMessage({
+      messageId,
+      role: "assistant",
+      author: "agent",
+      content,
+      additionalProperties: { turnId: "t", turnSequence, stepIndex: 2 },
+    });
+  const discard = {
+    messageId: "discard",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "agw-step-discarded",
+      turnId: "t",
+      turnSequence: 16,
+      fromSequence: 6,
+      completedSteps: 1,
+    },
+  };
+  const partial = delta("old", 15, "WKR-001 ... WKR-036 | green");
+  const replacement = delta("new", 22, "WKR-001 | revised");
+  const live = mergeStreamingMessages([], [partial]);
+  const resumed = mergeStreamingMessages(live, [discard, replacement]);
+  assert.deepEqual(resumed.map(getMessageTextContent), ["WKR-001 | revised"]);
+  assert.deepEqual(mergeStreamingMessages([], [partial, discard, replacement]), resumed);
+  assert.deepEqual(mergeStreamingMessages(resumed, [discard]), resumed);
+  assert.equal(getMessageTextContent(live[0]), "WKR-001 ... WKR-036 | green");
+});
+
+test("a discard is scoped to the unfinished output and resets batched merge indexes", () => {
+  const row = (id: string, seq: number, role = "assistant", stepIndex = 2, turnId = "turn") =>
+    textMessage({
+      messageId: id,
+      role,
+      author: "agent",
+      content: id,
+      additionalProperties: { turnId, turnSequence: seq, stepIndex },
+    });
+  const kept = [
+    row("other", 10, "assistant", 2, "other"),
+    row("prior", 2),
+    row("done", 7, "assistant", 1),
+    row("input", 9, "user"),
+  ];
+  const discard = {
+    messageId: "discard",
+    role: "system",
+    contents: [],
+    additionalProperties: {
+      type: "agw-step-discarded",
+      turnId: "turn",
+      turnSequence: 16,
+      fromSequence: 6,
+      completedSteps: 1,
+    },
+  };
+  const updated = mergeStreamingMessages(
+    [...kept, row("old", 10)],
+    [row("old", 11), row("reasoning", 12), discard, row("old", 17), row("new", 18), row("old", 19)],
+  );
+  assert.deepEqual(updated.slice(0, kept.length), kept);
+  assert.deepEqual(updated.slice(kept.length).map(getMessageTextContent), ["oldold", "new"]);
 });
 
 test("resetTurnForReplay keeps input messages and clears the rest of that turn", () => {

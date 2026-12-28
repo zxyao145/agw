@@ -4,6 +4,7 @@ import type { InteractionResponse } from "@agw/execution-types";
 
 import {
   buildHumanResponseCommand,
+  buildAnswerAsyncQuestionCommand,
   buildSetModeCommand,
   buildSetPermissionModeCommand,
   buildExecCommand,
@@ -28,6 +29,28 @@ import {
   TURN_FINISHED_MESSAGE_TYPE,
   TURN_START_MESSAGE_TYPE,
 } from "./protocol";
+
+test("async question answers preserve the conversation-scoped command protocol", () => {
+  assert.deepEqual(
+    buildAnswerAsyncQuestionCommand({
+      conversationId: "conversation-1",
+      sourceTurnId: "turn-1",
+      cardId: "card-1",
+      requestId: "request-1",
+      answers: ["first", "second"],
+      cancelled: false,
+    }),
+    {
+      type: "AnswerAsyncQuestionCommand",
+      conversationId: "conversation-1",
+      sourceTurnId: "turn-1",
+      cardId: "card-1",
+      requestId: "request-1",
+      answers: ["first", "second"],
+      cancelled: false,
+    },
+  );
+});
 
 const flowTurnStart = {
   messageId: "start",

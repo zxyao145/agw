@@ -102,10 +102,7 @@ public sealed class UserEventPublisher : IUserEventPublisher
         await transaction.ExecuteAsync(
             async token =>
             {
-                var staged = new List<EventPublishResult>(drafts.Length);
-                foreach (var draft in drafts)
-                    staged.Add(await records.StageSourceAsync(source, draft, null, token));
-                results = staged;
+                results = await records.StageUserBatchAsync(source, drafts, token);
             },
             cancellationToken
         );

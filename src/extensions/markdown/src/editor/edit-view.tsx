@@ -14,6 +14,7 @@ import type { EditDocument } from "./edit-document";
 import { FormattingMenu } from "./formatting-menu";
 import { ImageInsert, ImageMenu } from "./image-menu";
 import { LinkMenu } from "./link-menu";
+import { insertImageFiles } from "./markdown-paste";
 import { SlashMenu } from "./slash-menu";
 import { TableToolbar } from "./table-toolbar";
 
@@ -34,7 +35,31 @@ export function EditView({ api, editDocument }: { api: ExtensionApi; editDocumen
   const fileUri = () => session.file.uri;
 
   return (
-    <div className="edit-viewer">
+    <div
+      className="edit-viewer"
+      onDragOver={(event) => {
+        if (editor.view.dragging || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(event) => {
+        // 短文档下方的空白在 ProseMirror 外面。Whitespace below short documents is outside ProseMirror.
+        const { files } = event.dataTransfer;
+        if (event.defaultPrevented || !files.length || editor.view.dragging) return;
+        event.preventDefault();
+        if (
+          phase !== "ready" ||
+          !(event.target instanceof HTMLElement) ||
+          !event.target.matches(".edit-scroll, .edit-layout, .edit-column")
+        )
+          return;
+        const bounds = editor.view.dom.getBoundingClientRect();
+        if (event.clientY >= bounds.top && event.clientY < bounds.bottom) return;
+        const position = event.clientY < bounds.top ? 0 : editor.state.doc.content.size;
+        const pending = insertImageFiles(editor, { api, fileUri }, files, position);
+        if (pending) notifyFailure(api, pending);
+      }}
+    >
       {phase === "loading" ? <p className="status">Loading {session.file.name}…</p> : null}
       {phase === "failed" ? (
         <DocumentError

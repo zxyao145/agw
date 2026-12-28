@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
@@ -26,7 +27,11 @@ function releaseResponse(
     draft: false,
     prerelease: false,
     published_at: "2026-07-28T12:06:39Z",
-    assets: assetNames.map((name) => ({ name })),
+    assets: assetNames.map((name) => ({
+      name,
+      size: name.length,
+      digest: `sha256:${createHash("sha256").update(name).digest("hex")}`,
+    })),
     ...overrides,
   });
 }
@@ -54,11 +59,11 @@ test("resolveDesktopUpdateAssetName selects the current package shape", () => {
   }> = [
     {
       options: { platform: "darwin", architecture: "x64", packageFlavor: "full" },
-      expected: "Agw-Desktop-0.2.1-full-macos-x64.dmg",
+      expected: "Agw-Desktop-0.2.1-full-macos-x64-Update.zip",
     },
     {
       options: { platform: "darwin", architecture: "arm64", packageFlavor: "client" },
-      expected: "Agw-Desktop-0.2.1-client-macos-arm64.dmg",
+      expected: "Agw-Desktop-0.2.1-client-macos-arm64-Update.zip",
     },
     {
       options: { platform: "linux", architecture: "x64", packageFlavor: "client" },
@@ -66,7 +71,7 @@ test("resolveDesktopUpdateAssetName selects the current package shape", () => {
     },
     {
       options: { platform: "win32", architecture: "x64", packageFlavor: "full" },
-      expected: "Agw-Desktop-0.2.1-full-windows-x64-Setup.exe",
+      expected: "Agw-Desktop-0.2.1-full-windows-x64-Update.zip",
     },
     {
       options: {
@@ -75,7 +80,16 @@ test("resolveDesktopUpdateAssetName selects the current package shape", () => {
         packageFlavor: "client",
         windowsDistribution: "squirrel",
       },
-      expected: "Agw-Desktop-0.2.1-client-windows-x64-Setup.exe",
+      expected: "Agw-Desktop-0.2.1-client-windows-x64-Update.zip",
+    },
+    {
+      options: {
+        platform: "win32",
+        architecture: "x64",
+        packageFlavor: "full",
+        windowsDistribution: "portable",
+      },
+      expected: null,
     },
     {
       options: {
@@ -105,7 +119,7 @@ test("resolveDesktopUpdateAssetName selects the current package shape", () => {
 });
 
 test("checkForDesktopUpdate returns the matching latest stable release asset", async () => {
-  const assetName = "Agw-Desktop-0.2.1-full-macos-arm64.dmg";
+  const assetName = "Agw-Desktop-0.2.1-full-macos-arm64-Update.zip";
   let requestedUrl = "";
   let requestedInit: RequestInit | undefined;
 
@@ -126,9 +140,12 @@ test("checkForDesktopUpdate returns the matching latest stable release asset", a
     latestVersion: "0.2.1",
     publishedAt: "2026-07-28T12:06:39Z",
     releaseUrl: "https://github.com/zxyao145/agw/releases/tag/v0.2.1",
-    assetName,
-    downloadUrl:
-      "https://github.com/zxyao145/agw/releases/download/v0.2.1/Agw-Desktop-0.2.1-full-macos-arm64.dmg",
+    asset: {
+      name: assetName,
+      size: assetName.length,
+      digest: `sha256:${createHash("sha256").update(assetName).digest("hex")}`,
+      url: "https://github.com/zxyao145/agw/releases/download/v0.2.1/Agw-Desktop-0.2.1-full-macos-arm64-Update.zip",
+    },
   });
 });
 
@@ -171,9 +188,28 @@ test("checkForDesktopUpdate keeps the release page when no compatible asset exis
   );
 
   assert.equal(result.status, "available");
-  assert.equal(result.assetName, null);
-  assert.equal(result.downloadUrl, null);
+  assert.equal(result.asset, null);
   assert.equal(result.releaseUrl, "https://github.com/zxyao145/agw/releases/tag/v0.2.1");
+});
+
+test("checkForDesktopUpdate rejects missing digests, other editions and manual installers", async () => {
+  const name = "Agw-Desktop-0.2.1-full-macos-arm64-Update.zip";
+  const result = await checkForDesktopUpdate(
+    async () =>
+      releaseResponse("0.2.1", [], {
+        assets: [
+          { name, size: 1, digest: null },
+          { name: name.replace("full", "client"), size: 1, digest: `sha256:${"a".repeat(64)}` },
+          {
+            name: name.replace("-Update.zip", ".dmg"),
+            size: 1,
+            digest: `sha256:${"b".repeat(64)}`,
+          },
+        ],
+      }),
+    DEFAULT_OPTIONS,
+  );
+  assert.equal(result.asset, null);
 });
 
 test("checkForDesktopUpdate rejects failed and malformed GitHub responses", async () => {

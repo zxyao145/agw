@@ -38,6 +38,41 @@ public sealed class EventRecordStaging : IEventRecordStaging
         _timeProvider = timeProvider;
     }
 
+    public async Task<IReadOnlyList<EventPublishResult>> StageUserBatchAsync(
+        EventSource source,
+        IReadOnlyList<CloudEventDraft> drafts,
+        CancellationToken cancellationToken
+    )
+    {
+        if (source.CreateBy != UserInfoUtil.RequiredUserId)
+            throw new AgwException(ErrorCodes.EventSourceNotFound);
+
+        var ids = drafts.Select(draft => draft.Id).ToArray();
+        var existing = await _db
+            .Events.Where(row => row.SourceId == source.Id && row.CeSource == source.CeSource && ids.Contains(row.CeId))
+            .Select(row => new { row.CeId, row.Id })
+            .ToDictionaryAsync(row => row.CeId, row => row.Id, cancellationToken);
+
+        // 同批事件共用来源和父事件。仅在首次写入时读取父事件。
+        // User batches share a source and parent. Only new events require a parent lookup.
+        EventRecord? parent = null;
+        var results = new List<EventPublishResult>(drafts.Count);
+        foreach (var draft in drafts)
+        {
+            if (existing.TryGetValue(draft.Id, out var id))
+            {
+                results.Add(Duplicate(source, id));
+                continue;
+            }
+            if (draft.ParentEventId is { } parentId && parent?.Id != parentId)
+                parent = await RequireParentAsync(parentId, cancellationToken);
+            var result = Stage(source, draft, null, draft.ParentEventId.HasValue ? parent : null);
+            existing.Add(draft.Id, result.EventId);
+            results.Add(result);
+        }
+        return results;
+    }
+
     public async Task<EventPublishResult> StageSourceAsync(
         EventSource source,
         CloudEventDraft draft,
@@ -45,8 +80,7 @@ public sealed class EventRecordStaging : IEventRecordStaging
         CancellationToken cancellationToken
     )
     {
-        var owner = UserInfoUtil.RequiredUserId;
-        if (source.CreateBy != owner)
+        if (source.CreateBy != UserInfoUtil.RequiredUserId)
             throw new AgwException(ErrorCodes.EventSourceNotFound);
         var ceSource = draft.Source ?? source.CeSource;
         var duplicate =
@@ -58,14 +92,28 @@ public sealed class EventRecordStaging : IEventRecordStaging
                 cancellationToken
             );
         if (duplicate is not null)
-        {
-            EventTelemetry.Received.Add(1, new("source_kind", source.Kind.ToString()), new("duplicate", true));
-            return new EventPublishResult(duplicate.Id, true);
-        }
-        var parent = draft.ParentEventId is { } parentId
-            ? await _db.Events.SingleOrDefaultAsync(row => row.Id == parentId, cancellationToken)
-                ?? throw new AgwException(ErrorCodes.ResourceNotFound)
-            : null;
+            return Duplicate(source, duplicate.Id);
+        var parent = draft.ParentEventId is { } parentId ? await RequireParentAsync(parentId, cancellationToken) : null;
+        return Stage(source, draft, lineage, parent);
+    }
+
+    private async Task<EventRecord> RequireParentAsync(Guid id, CancellationToken cancellationToken) =>
+        await _db.Events.SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
+        ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+
+    private static EventPublishResult Duplicate(EventSource source, Guid id)
+    {
+        EventTelemetry.Received.Add(1, new("source_kind", source.Kind.ToString()), new("duplicate", true));
+        return new EventPublishResult(id, true);
+    }
+
+    private EventPublishResult Stage(
+        EventSource source,
+        CloudEventDraft draft,
+        EventStagingRequest? lineage,
+        EventRecord? parent
+    )
+    {
         var activityTraceParent = Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity
             ? AgwTelemetry.FormatTraceParent(activity)
             : null;
@@ -73,9 +121,9 @@ public sealed class EventRecordStaging : IEventRecordStaging
         var record = new EventRecord
         {
             Id = id,
-            CreateBy = owner,
+            CreateBy = UserInfoUtil.RequiredUserId,
             SourceId = source.Id,
-            CeSource = ceSource,
+            CeSource = draft.Source ?? source.CeSource,
             CeId = draft.Id,
             Type = draft.Type,
             CeTime = draft.Time,

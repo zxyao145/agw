@@ -3301,6 +3301,10 @@ namespace Agw.Migrations.Sqlite.Migrations
                         .HasDefaultValue("host")
                         .HasColumnName("extension_id");
 
+                    b.Property<DateTimeOffset?>("FavoritedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("favorited_at");
+
                     b.Property<int>("Generation")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAdd()

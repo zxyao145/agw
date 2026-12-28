@@ -362,7 +362,12 @@ class Composer {
     const gaps = entries.slice(1).map((entry, position) => {
       const previous = entries[position];
       if (previous.preserved !== null && entry.preserved === previous.preserved + 1) {
-        return this.source.slice(source![previous.preserved].to, source![entry.preserved].from);
+        const gap = this.source.slice(
+          source![previous.preserved].to,
+          source![entry.preserved].from,
+        );
+        // 紧凑列表只保留原来的第一个换行。Keep only the first original line ending for tight lists.
+        return tight ? gap.slice(0, gap.startsWith("\r\n") ? 2 : 1) : gap;
       }
       return tight ? "\n" : "\n\n";
     });
@@ -392,6 +397,17 @@ class Composer {
   // When two neighboring outputs are not adjacent in the baseline or at least one is modified, the three boundary
   // rules are checked in order.
   private applyBoundaryRules(written: Output[]): void {
+    // 文首的分隔线与后面的 --- 可能组成 front matter。Two --- lines can turn a leading divider into front matter.
+    const first = written[0];
+    if (
+      first?.node.type.name === "horizontalRule" &&
+      first.text === "---" &&
+      (first.left !== 0 || this.blocks[0].range.from === 0) &&
+      written.some((output, index) => index > 0 && /^---$/m.test(output.text))
+    ) {
+      first.preserved = null;
+      first.text = "***";
+    }
     for (let position = 1; position < written.length; position++) {
       const x = written[position - 1];
       const y = written[position];

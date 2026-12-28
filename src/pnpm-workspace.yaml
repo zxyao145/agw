@@ -83,6 +83,7 @@ catalog:
   iso8601-duration: 2.2.0
   ini: 6.0.0
   monaco-editor: 0.57.0
+  parse5: 7.3.0
   playwright: 1.63.0
   postcss: 8.5.28
   postcss-import: 17.0.1
@@ -93,6 +94,7 @@ catalog:
   lucide-react-native: 1.56.0
   marked: 17.0.6
   marked-footnote: 1.4.0
+  mdast-util-from-markdown: 2.0.3
   mdast-util-gfm: 3.1.0
   mdast-util-to-markdown: 2.1.2
   mermaid: 12.0.0

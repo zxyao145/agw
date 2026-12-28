@@ -1,4 +1,5 @@
 import type {
+  AsyncQuestionAnswerInput,
   ConversationSubscription,
   ExecutionStatusEvent,
   HumanResponseCommandInput,
@@ -136,6 +137,13 @@ export class NativeExecutionSession {
 
   public async submitHumanResponse(args: HumanResponseCommandInput): Promise<void> {
     await this.session.submitHumanResponse(args);
+  }
+
+  public async submitAsyncQuestionAnswer(
+    conversationId: string,
+    input: AsyncQuestionAnswerInput,
+  ): Promise<void> {
+    await this.session.submitAsyncQuestionAnswer(conversationId, input);
   }
 
   public async listAgentflowCheckpoints(

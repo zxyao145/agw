@@ -629,9 +629,12 @@ function HistoryPage({
     }
   }, [api, commits.length, graphState, hasMore, head, loadingMore, params, project.id]);
 
-  const refresh = useCallback(async () => {
-    await Promise.all([loadHistory(true), loadBranches(true)]);
-  }, [loadBranches, loadHistory]);
+  const refresh = useCallback(
+    async (firstPage?: RepositoryBranchList) => {
+      await Promise.all([loadHistory(true), loadBranches(true, firstPage)]);
+    },
+    [loadBranches, loadHistory],
+  );
 
   useEffect(() => {
     if (params) localStorage.setItem(`bare-repository:history:diff:${params.repository}`, diffMode);

@@ -2,8 +2,23 @@
 
 import * as React from "react";
 import { ApiError, getApiRuntime, type ApiRuntimeConfig } from "@agw/api";
-import { CancelledError, useInfiniteQuery, useQuery, useQueryClient } from "@agw/components/query";
-import { getProjectConversationDetails, getProjectConversations } from "@agw/projects";
+import { executionSessionManager } from "@agw/chat-runtime";
+import {
+  CancelledError,
+  useInfiniteQuery,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@agw/components/query";
+import {
+  getProjectConversationDetails,
+  getProjectConversations,
+  setProjectConversationFavorite,
+  type ConversationPage,
+  type ConversationSummary,
+} from "@agw/projects";
 import {
   conversationTime,
   insertActiveConversation,
@@ -19,7 +34,49 @@ export function sameConversationRuntime(expected: ApiRuntimeConfig): boolean {
   );
 }
 
-const QUERY_TIMES = { staleTime: 30_000, gcTime: 30 * 60_000 };
+const QUERY_TIMES = {
+  staleTime: 30_000,
+  gcTime: 30 * 60_000,
+  refetchOnMount: "always",
+  refetchOnReconnect: "always",
+} as const;
+
+type FavoriteChange = {
+  conversation: ConversationSummary;
+  runtime: ApiRuntimeConfig;
+};
+
+function useConversationPages(
+  projectId: string,
+  queryKey: readonly string[],
+  favoritesOnly: boolean,
+) {
+  const queryClient = useQueryClient();
+  const runtime = getApiRuntime();
+  return useInfiniteQuery({
+    ...QUERY_TIMES,
+    queryKey,
+    enabled: Boolean(projectId),
+    initialPageParam: 1,
+    queryFn: async ({ pageParam, signal }) => {
+      if (!sameConversationRuntime(runtime)) {
+        void queryClient.cancelQueries({ queryKey, exact: true });
+        throw new CancelledError();
+      }
+      const page = await getProjectConversations(projectId, {
+        pageIndex: pageParam,
+        pageSize: 20,
+        favoritesOnly: favoritesOnly || undefined,
+        signal,
+      });
+      if (signal.aborted || !sameConversationRuntime(runtime)) throw new CancelledError();
+      for (const item of page.items) conversationTime(item);
+      return page;
+    },
+    getNextPageParam: ({ pageIndex, pageSize, total }) =>
+      pageIndex * pageSize < total ? pageIndex + 1 : undefined,
+  });
+}
 
 export function useConversationSidebarQuery({
   projectId,
@@ -35,6 +92,7 @@ export function useConversationSidebarQuery({
   const queryClient = useQueryClient();
   const runtime = getApiRuntime();
   const queryKey = React.useMemo(() => ["project-conversations", projectId] as const, [projectId]);
+  const favoritesKey = React.useMemo(() => [...queryKey, "favorites"] as const, [queryKey]);
   const summaryKey = React.useMemo(
     () => ["project-conversation-summary", projectId] as const,
     [projectId],
@@ -43,27 +101,13 @@ export function useConversationSidebarQuery({
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const detailKey = [...summaryKey, currentConversationId, currentConversationTurnId] as const;
 
-  const conversationsQuery = useInfiniteQuery({
-    ...QUERY_TIMES,
-    queryKey,
-    enabled: Boolean(projectId),
-    initialPageParam: 1,
-    queryFn: async ({ pageParam, signal }) => {
-      if (!sameConversationRuntime(runtime)) {
-        void queryClient.cancelQueries({ queryKey, exact: true });
-        throw new CancelledError();
-      }
-      const page = await getProjectConversations(projectId, {
-        pageIndex: pageParam,
-        pageSize: 20,
-        signal,
-      });
-      for (const item of page.items) conversationTime(item);
-      return page;
-    },
-    getNextPageParam: ({ pageIndex, pageSize, total }) =>
-      pageIndex * pageSize < total ? pageIndex + 1 : undefined,
-  });
+  const conversationsQuery = useConversationPages(projectId, queryKey, false);
+  const favoritesQuery = useConversationPages(projectId, favoritesKey, true);
+  const favoritePages = favoritesQuery.data?.pages;
+  const favorites = React.useMemo(
+    () => mergeConversationPages(favoritePages ?? []).filter((item) => item.isFavorite),
+    [favoritePages],
+  );
   const pages = conversationsQuery.data?.pages;
   const conversations = React.useMemo(() => mergeConversationPages(pages ?? []), [pages]);
   const currentInPages = conversations.find(
@@ -86,6 +130,7 @@ export function useConversationSidebarQuery({
           undefined,
           signal,
         );
+        if (signal.aborted || !sameConversationRuntime(runtime)) throw new CancelledError();
         conversationTime(current);
         return current;
       } catch (error) {
@@ -111,7 +156,7 @@ export function useConversationSidebarQuery({
         queryClient.getQueryCache().find({ queryKey, exact: true })?.isActive();
       const markStale = async () => {
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" }),
+          queryClient.invalidateQueries({ queryKey, refetchType: "none" }),
           queryClient.invalidateQueries({ queryKey: summaryKey, refetchType: "none" }),
         ]);
       };
@@ -130,13 +175,13 @@ export function useConversationSidebarQuery({
           do {
             state.again = false;
             await Promise.all([
-              queryClient.cancelQueries({ queryKey, exact: true }),
+              queryClient.cancelQueries({ queryKey }),
               queryClient.cancelQueries({ queryKey: summaryKey }),
             ]);
             if (!canRefetch()) return markStale();
             await queryClient.invalidateQueries({ queryKey: summaryKey, refetchType: "none" });
             if (!canRefetch()) return markStale();
-            await queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "active" });
+            await queryClient.invalidateQueries({ queryKey, refetchType: "active" });
             if (!canRefetch()) return markStale();
             await queryClient.refetchQueries(
               { queryKey: summaryKey, type: "active" },
@@ -162,6 +207,75 @@ export function useConversationSidebarQuery({
     void refresh();
   }, [refresh, refreshSignal]);
 
+  React.useEffect(() => {
+    const reload = () => void refresh();
+    window.addEventListener("focus", reload);
+    const unsubscribe = executionSessionManager.subscribeReconnected(reload);
+    return () => {
+      window.removeEventListener("focus", reload);
+      unsubscribe();
+    };
+  }, [refresh]);
+
+  const mutationKey = ["favorite-conversation", projectId];
+  const pendingFavorites = useMutationState({
+    filters: { mutationKey, status: "pending" },
+    select: ({ state }) => (state.variables as FavoriteChange).conversation.conversationId,
+  });
+  const favoriteMutation = useMutation({
+    mutationKey,
+    retry: false,
+    networkMode: "always",
+    mutationFn: async ({ conversation, runtime }: FavoriteChange) => {
+      const { conversationId } = conversation;
+      const isFavorite = !conversation.isFavorite;
+      const inScope = () =>
+        sameConversationRuntime(runtime) &&
+        queryClient.getQueryCache().find({ queryKey, exact: true })?.isActive();
+      if (!inScope()) return;
+      await setProjectConversationFavorite(projectId, conversationId, isFavorite);
+      if (!inScope()) return;
+      const currentKey = [...summaryKey, conversationId];
+      await queryClient.cancelQueries({ queryKey: favoritesKey });
+      if (!inScope()) return;
+      queryClient.setQueryData<InfiniteData<ConversationPage>>(
+        queryKey,
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) =>
+                item.conversationId === conversationId ? { ...item, isFavorite } : item,
+              ),
+            })),
+          },
+      );
+      queryClient.setQueriesData<ConversationSummary | null>(
+        { queryKey: currentKey },
+        (item) => item && { ...item, isFavorite },
+      );
+      queryClient.setQueryData<InfiniteData<ConversationPage>>(
+        favoritesKey,
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page, index) => {
+              const items = page.items.filter((item) => item.conversationId !== conversationId);
+              if (index === 0 && isFavorite) items.unshift({ ...conversation, isFavorite });
+              return { ...page, items, total: page.total + (isFavorite ? 1 : -1) };
+            }),
+          },
+      );
+      if (
+        queryClient.isFetching({ queryKey, exact: true }) ||
+        queryClient.isFetching({ queryKey: currentKey })
+      )
+        return refresh(runtime);
+      await queryClient.invalidateQueries({ queryKey: favoritesKey });
+    },
+  });
+
   const { fetchNextPage, hasNextPage, isError, isFetching } = conversationsQuery;
   const loadNextPage = React.useCallback(() => {
     if (
@@ -175,6 +289,10 @@ export function useConversationSidebarQuery({
 
   return {
     conversationsQuery,
+    favoritesQuery,
+    favorites,
+    pendingFavorites,
+    favoriteMutation,
     currentConversationQuery,
     currentConversation: currentInPages ?? supplemental ?? null,
     currentFromDetails: Boolean(supplemental),

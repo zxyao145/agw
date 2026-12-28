@@ -33,13 +33,21 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
+export function TaskPilotApp({
+  extension,
+  visible,
+}: {
+  extension: ExtensionApi;
+  visible: boolean;
+}) {
   const api = React.useMemo(() => createTaskPilotApi(extension), [extension]);
   const context = extension.context;
   const [section, setSection] = React.useState<Section>("matters");
   const [guideOpen, setGuideOpen] = React.useState(false);
   const [rules, setRules] = React.useState<TaskPilotRuleSummary[]>([]);
   const [matters, setMatters] = React.useState<TaskPilotMatterSummary[]>([]);
+  const [ruleId, setRuleId] = React.useState<string>();
+  const listRequest = React.useRef(0);
   const [projects, setProjects] = React.useState<ContextProject[]>([]);
   const [targets, setTargets] = React.useState<ContextTarget[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -68,14 +76,19 @@ export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
     return () => subscription.dispose();
   }, [context, refreshContextOptions, showError]);
 
+  const listMatters = React.useCallback(() => api.listMatters(ruleId), [api, ruleId]);
   const refreshLists = React.useCallback(async () => {
-    const [nextRules, nextMatters] = await Promise.all([api.listRules(), api.listMatters()]);
+    const request = ++listRequest.current;
+    const [nextRules, nextMatters] = await Promise.all([api.listRules(), listMatters()]);
+    if (request !== listRequest.current) return;
     setRules(nextRules);
+    if (ruleId && !nextRules.some((rule) => rule.id === ruleId)) setRuleId(undefined);
     setMatters(nextMatters);
     setRevision((current) => current + 1);
-  }, [api]);
+  }, [api, listMatters, ruleId]);
 
   React.useEffect(() => {
+    if (!visible) return;
     let mounted = true;
     void refreshLists()
       .catch((value: unknown) => {
@@ -87,10 +100,10 @@ export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
     return () => {
       mounted = false;
     };
-  }, [refreshLists, showError]);
+  }, [visible, refreshLists, showError]);
 
   React.useEffect(() => {
-    if (section !== "matters" || loading || refreshing || busy) return;
+    if (!visible || section !== "matters" || loading || refreshing || busy) return;
 
     // 后台轮次会改变事项状态。等待上次请求结束后再查询。
     // Background rounds change matter status. Wait for each request before polling again.
@@ -98,8 +111,9 @@ export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
     let timer = window.setTimeout(poll, 3000);
     async function poll() {
       try {
-        const next = await api.listMatters();
-        if (!cancelled) setMatters(next);
+        const request = listRequest.current;
+        const next = await listMatters();
+        if (!cancelled && request === listRequest.current) setMatters(next);
       } catch (value) {
         if (!cancelled) showError(value);
       } finally {
@@ -110,7 +124,7 @@ export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [api, section, loading, refreshing, busy, showError]);
+  }, [visible, listMatters, section, loading, refreshing, busy, showError]);
 
   const refresh = React.useCallback(async () => {
     setRefreshing(true);
@@ -247,7 +261,17 @@ export function TaskPilotApp({ extension }: { extension: ExtensionApi }) {
             Loading TaskPilot…
           </p>
         ) : section === "matters" ? (
-          <MattersView view={view} onCreateRule={createRule} />
+          <MattersView
+            view={view}
+            ruleId={ruleId}
+            onRuleChange={(id) => {
+              if (id === ruleId) return;
+              setMatters([]);
+              setLoading(true);
+              setRuleId(id);
+            }}
+            onCreateRule={createRule}
+          />
         ) : (
           <RulesView view={view} newRuleRequest={newRuleRequest} />
         )}

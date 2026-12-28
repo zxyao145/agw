@@ -112,7 +112,7 @@ internal sealed class DurableExecutionChangeMonitor : BackgroundService
         {
             foreach (var signal in _turns.Values)
                 signal.Pulse();
-            QueueDiscovery(Guid.Empty);
+            QueueFullReconcile();
         }
         _scheduler?.NotifyWorkAvailable();
     }
@@ -141,11 +141,23 @@ internal sealed class DurableExecutionChangeMonitor : BackgroundService
     {
         if (conversationId == Guid.Empty || _conversations.Count >= MaxPendingConversations)
         {
-            _reconcileAll = true;
-            _conversations.Clear();
+            QueueFullReconcile();
+            return;
         }
         if (!_reconcileAll)
             _conversations.Add(conversationId);
+        SignalDiscovery();
+    }
+
+    private void QueueFullReconcile()
+    {
+        _reconcileAll = true;
+        _conversations.Clear();
+        SignalDiscovery();
+    }
+
+    private void SignalDiscovery()
+    {
         if (_discoveryAvailable.CurrentCount == 0)
             _discoveryAvailable.Release();
     }

@@ -8255,6 +8255,7 @@ export interface paths {
           pageIndex?: number;
           pageSize?: number;
           contextId?: string;
+          favoritesOnly?: boolean;
         };
         header?: never;
         path: {
@@ -8451,6 +8452,49 @@ export interface paths {
         };
       };
     };
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/projects/conversations/favorite": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["ProjectConversationFavoriteRequest"];
+          "text/json": components["schemas"]["ProjectConversationFavoriteRequest"];
+          "application/*+json": components["schemas"]["ProjectConversationFavoriteRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResult"];
+            "application/json": components["schemas"]["ApiResult"];
+            "text/json": components["schemas"]["ApiResult"];
+          };
+        };
+      };
+    };
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -13097,6 +13141,13 @@ export interface components {
       /** Format: uuid */
       connectionId: string;
     };
+    ProjectConversationFavoriteRequest: {
+      /** Format: uuid */
+      projectId: string;
+      /** Format: uuid */
+      conversationId: string;
+      isFavorite: boolean;
+    };
     ProjectConversationImageResponse: {
       dataUri: null | string;
     };
@@ -13137,6 +13188,7 @@ export interface components {
       errorMessage: null | string;
       extensionId: string;
       openToExtensions: boolean;
+      isFavorite: boolean;
       usage: components["schemas"]["ProjectConversationUsage"];
       resumeState: null | components["schemas"]["ProjectConversationResumeStateResponse"];
     };
@@ -13166,6 +13218,7 @@ export interface components {
       errorMessage: null | string;
       extensionId: string;
       openToExtensions: boolean;
+      isFavorite: boolean;
     };
     ProjectConversationTitleUpdateRequest: {
       title: string;

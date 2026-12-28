@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Claims;
 using System.Text.Json;
 using Agw.Auth.Contracts;
@@ -14,6 +15,7 @@ using Agw.Shared.Exceptions;
 using Agw.Testing;
 using Agw.Tests;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -386,6 +388,50 @@ public sealed class UserEventPublisherTests
         Assert.Equal(parent.EventId, childView.CloudEvent.ParentEventId);
         Assert.Equal(parentView.ChainId, childView.ChainId);
         Assert.Equal(parentView.Hops + 1, childView.Hops);
+    }
+
+    [Fact]
+    public async Task PublishAsync_MixedBatch_ReadsExistingEventsAndParentOnce()
+    {
+        var reads = new EventReadCounter();
+        await using var host = await ModuleCompositionTestHost.CreateAsync(
+            outboxEnabled: true,
+            configureServices: services =>
+                services.ConfigureDbContext<AgwDbContext>(options => options.AddInterceptors(reads))
+        );
+        using var user = PushUser("owner");
+        await using var scope = host.Services.CreateAsyncScope();
+        var publisher = scope.ServiceProvider.GetRequiredService<IUserEventPublisher>();
+        var ct = TestContext.Current.CancellationToken;
+        var existing = new UserEventPublishItem { Id = "existing", Type = "demo.created" };
+        var parent = Assert.Single(await publisher.PublishAsync([existing], null, ct));
+        var first = existing with { Id = "first" };
+        var second = existing with { Id = "second" };
+        reads.Count = 0;
+
+        var results = await publisher.PublishAsync([first, existing, second, first], parent.EventId, ct);
+
+        Assert.Equal([false, true, false, true], results.Select(item => item.Duplicate));
+        Assert.Equal(parent.EventId, results[1].EventId);
+        Assert.Equal(results[0].EventId, results[3].EventId);
+        Assert.Equal(2, reads.Count);
+    }
+
+    private sealed class EventReadCounter : DbCommandInterceptor
+    {
+        public int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (command.CommandText.Contains("FROM \"event\"", StringComparison.Ordinal))
+                Count++;
+            return ValueTask.FromResult(result);
+        }
     }
 
     [Fact]

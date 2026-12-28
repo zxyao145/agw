@@ -1,6 +1,5 @@
-using System.Security.Cryptography;
-using System.Text;
 using Agw.Shared.Contracts.Coordination;
+using Agw.Shared.Coordination;
 using Agw.Shared.Exceptions;
 
 namespace Agw.Files.Infrastructure.Storage;
@@ -42,10 +41,7 @@ namespace Agw.Files.Infrastructure.Storage;
 /// </summary>
 public sealed class FilePathLocks
 {
-    private const string ResourcePrefix = "files:path:";
     private const int MaxAcquireAttempts = 5;
-
-    private static readonly bool CaseInsensitivePaths = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
     private readonly IApplicationLock _applicationLock;
 
@@ -145,14 +141,8 @@ public sealed class FilePathLocks
     /// </summary>
     private static string[] ResourceNames(string[] fullPaths, Func<string, string> resolveIdentity) =>
         fullPaths
-            .Select(fullPath => ResourceName(resolveIdentity(fullPath)))
+            .Select(fullPath => FilePathLock.GetResourceName(resolveIdentity(fullPath)))
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();
-
-    private static string ResourceName(string physicalPath)
-    {
-        var identity = CaseInsensitivePaths ? physicalPath.ToLowerInvariant() : physicalPath;
-        return ResourcePrefix + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-    }
 }

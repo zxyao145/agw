@@ -7,6 +7,7 @@ import {
   resetTurnForReplay,
   type ExecutionStatusEvent,
   type InteractionResponse,
+  type AsyncQuestionAnswerInput,
   type TurnPosition,
 } from "@agw/execution-core";
 import { updateNodePermissionModes, type AgentflowNodePermissionMode } from "@agw/execution-core";
@@ -2110,6 +2111,25 @@ export function Chat({
     [notifyExecutionError, removePendingInteraction],
   );
 
+  const submitAsyncQuestionAnswer = React.useCallback(
+    async (input: AsyncQuestionAnswerInput): Promise<boolean> => {
+      if (!persistedConversationId) return false;
+      const generation = executionGenerationRef.current;
+      try {
+        const client = await ensureConfiguredClient(persistedConversationId, generation);
+        if (!client) return false;
+        await client.submitAsyncQuestionAnswer(input);
+        return (
+          generation === executionGenerationRef.current && executionClientRef.current === client
+        );
+      } catch (error) {
+        if (generation === executionGenerationRef.current) notifyExecutionError(error);
+        return false;
+      }
+    },
+    [ensureConfiguredClient, notifyExecutionError, persistedConversationId],
+  );
+
   const clearInFlightRef = React.useRef(false);
   const handleClear = React.useCallback(() => {
     if (clearInFlightRef.current) return;
@@ -2535,6 +2555,7 @@ export function Chat({
                           autoLoadBlockedSummaryKeys={unloadedWorkSummaryKeys}
                           permissionMode={activePermissionMode ?? undefined}
                           onHumanResponse={submitInteractionResponse}
+                          onAsyncQuestionAnswer={submitAsyncQuestionAnswer}
                           secretQuestionsByCallId={secretQuestionsByCallId}
                           showCheckpointResume={target?.type === "agentflow"}
                           checkpointResumeDisabled={checkpointResumeDisabled}

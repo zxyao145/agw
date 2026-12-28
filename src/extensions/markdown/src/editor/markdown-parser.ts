@@ -3,9 +3,14 @@ import { MarkdownManager } from "@tiptap/markdown";
 import { Marked, type marked as globalMarked, type Token } from "marked";
 import markedFootnote from "marked-footnote";
 
+import { inlineHtmlTokenizer } from "../markdown/inline-html";
 import { INLINE_WRITER_EXTENSIONS } from "../markdown/markdown-extensions";
 import { registerMarkdownReader, type SpellingBudget } from "../markdown/markdown-inline";
-import { definitionExtension, editTokenizers } from "../markdown/parse-markdown";
+import {
+  definitionExtension,
+  editTokenizers,
+  preserveListCodeTabs,
+} from "../markdown/parse-markdown";
 import { editorExtensions } from "./editor-extensions";
 
 // marked-footnote 的状态保存在实例中。每份文档独立解析，位置计算共用本次分词。
@@ -16,7 +21,7 @@ function createEditorParser(extensions: AnyExtension[] = editorExtensions): {
   manager: MarkdownManager;
 } {
   const marked = new Marked();
-  marked.use({ tokenizer: editTokenizers, extensions: [definitionExtension] });
+  marked.use({ tokenizer: editTokenizers, extensions: [definitionExtension, inlineHtmlTokenizer] });
   // 选项的类型是全局 marked；MarkdownManager 只使用 Marked 实例同样提供的 Lexer、defaults 与 use。
   // The option is typed as the global marked; MarkdownManager uses only Lexer, defaults and use.
   const manager = new MarkdownManager({
@@ -34,6 +39,7 @@ export function parseEditorMarkdown(
   onTokens?: (tokens: Token[]) => void,
 ): JSONContent {
   const { marked, manager } = createEditorParser();
+  if (body.includes("\t")) preserveListCodeTabs(marked);
   if (onTokens) {
     const record = onTokens;
     marked.Lexer = class<Output, Rendered> extends marked.Lexer<Output, Rendered> {
@@ -52,6 +58,7 @@ registerMarkdownReader(parseEditorMarkdown);
 /** 用与解析相同的配置取得顶层 token。Lexes the top-level tokens with the same configuration as parsing. */
 export function lexEditorMarkdown(body: string): Token[] {
   const { marked } = createEditorParser();
+  if (body.includes("\t")) preserveListCodeTabs(marked);
   return new marked.Lexer(marked.defaults).lex(body);
 }
 

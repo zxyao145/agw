@@ -51,7 +51,7 @@ internal static class AgwMessageUtil
         ArgumentNullException.ThrowIfNull(input.Contents);
         ValidateImageContents(input.Contents);
 
-        return new ChatMessage(ChatRole.User, ConvertToAIContents(input.Contents))
+        var message = new ChatMessage(ChatRole.User, ConvertToAIContents(input.Contents))
         {
             MessageId = string.IsNullOrWhiteSpace(input.MessageId) ? Guid.CreateVersion7().ToString() : input.MessageId,
             AuthorName = string.IsNullOrWhiteSpace(input.Author) ? Constants.DefaultInputAuthor : input.Author,
@@ -60,6 +60,9 @@ internal static class AgwMessageUtil
                 input.CreatedAt ?? (timeProvider ?? TimeProvider.System).GetUtcNow()
             ),
         };
+        if (input.AsyncQuestion is { } card)
+            message.AdditionalProperties![AgwMessageClassifier.AsyncQuestionIdKey] = card.CardId;
+        return message;
     }
 
     public static List<ChatMessage> CreateExecutionInputMessages(

@@ -365,7 +365,8 @@ body {
 }
 
 /* 占位文字。Placeholders. */
-.edit-content :is(p, h1, h2, h3, h4, h5, h6).is-empty::before {
+.edit-content p.is-empty.has-focus::before,
+.edit-content :is(h1, h2, h3, h4, h5, h6).is-empty::before {
   content: attr(data-placeholder);
   float: left;
   height: 0;

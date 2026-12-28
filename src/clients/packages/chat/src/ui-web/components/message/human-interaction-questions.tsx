@@ -18,14 +18,19 @@ import type { HumanInteractionQuestion, HumanInteractionQuestionResponse } from 
 import {
   buildQuestionResponse,
   createQuestionSelections,
+  getHumanInteractionQuestionKey,
   OTHER_OPTION_VALUE,
   type HumanInteractionQuestionSelections,
 } from "./human-interaction-questions-state";
 import { MarkdownView } from "./renders/markdown-renderer";
 
 type HumanInteractionQuestionsProps = {
-  request: PendingInteraction & { questions: HumanInteractionQuestion[] };
+  request: Pick<PendingInteraction, "interactionId" | "prompt"> & {
+    questions: HumanInteractionQuestion[];
+  };
   embedded?: boolean;
+  disabled?: boolean;
+  useQuestionIds?: boolean;
   onSubmit: (response: HumanInteractionQuestionResponse) => void;
   onCancel: () => void;
 };
@@ -33,6 +38,8 @@ type HumanInteractionQuestionsProps = {
 export function HumanInteractionQuestions({
   request,
   embedded = false,
+  disabled = false,
+  useQuestionIds = false,
   onSubmit,
   onCancel,
 }: HumanInteractionQuestionsProps) {
@@ -49,33 +56,35 @@ export function HumanInteractionQuestions({
   }, [request.questions, request.interactionId]);
 
   const response = React.useMemo(
-    () => buildQuestionResponse(request.questions, selections),
-    [request.questions, selections],
+    () => buildQuestionResponse(request.questions, selections, { useQuestionIds }),
+    [request.questions, selections, useQuestionIds],
   );
   const questionIndex = Math.min(activeQuestionIndex, request.questions.length - 1);
   const question = request.questions[questionIndex]!;
-  const selection = selections[question.question] ?? {
+  const questionKey = getHumanInteractionQuestionKey(question);
+  const selection = selections[questionKey] ?? {
     selected: [],
     otherSelected: false,
     otherText: "",
   };
-  const focusedLabel = focusedOptions[question.question] ?? selection.selected[0];
+  const focusedLabel = focusedOptions[questionKey] ?? selection.selected[0];
   const preview = question.options.find((option) => option.label === focusedLabel)?.preview;
   const hasPreview = question.options.some((option) => Boolean(option.preview));
   const singleValue = selection.otherSelected ? OTHER_OPTION_VALUE : selection.selected[0];
   const hasMultipleQuestions = request.questions.length > 1;
 
-  const focusOption = (questionText: string, optionLabel: string) => {
+  const focusOption = (key: string, optionLabel: string) => {
     setFocusedOptions((current) =>
-      current[questionText] === optionLabel ? current : { ...current, [questionText]: optionLabel },
+      current[key] === optionLabel ? current : { ...current, [key]: optionLabel },
     );
   };
 
   const selectSingle = (question: HumanInteractionQuestion, value: string) => {
+    const key = getHumanInteractionQuestionKey(question);
     setSelections((current) => ({
       ...current,
-      [question.question]: {
-        ...current[question.question]!,
+      [key]: {
+        ...current[key]!,
         selected: value === OTHER_OPTION_VALUE ? [] : [value],
         otherSelected: value === OTHER_OPTION_VALUE,
       },
@@ -84,17 +93,18 @@ export function HumanInteractionQuestions({
 
   const toggleMultiple = (question: HumanInteractionQuestion, value: string, checked: boolean) => {
     setSelections((current) => {
-      const selection = current[question.question]!;
+      const key = getHumanInteractionQuestionKey(question);
+      const selection = current[key]!;
       if (value === OTHER_OPTION_VALUE) {
         return {
           ...current,
-          [question.question]: { ...selection, otherSelected: checked },
+          [key]: { ...selection, otherSelected: checked },
         };
       }
 
       return {
         ...current,
-        [question.question]: {
+        [key]: {
           ...selection,
           selected: checked
             ? selection.selected.includes(value)
@@ -107,10 +117,11 @@ export function HumanInteractionQuestions({
   };
 
   const updateOtherText = (question: HumanInteractionQuestion, value: string) => {
+    const key = getHumanInteractionQuestionKey(question);
     setSelections((current) => ({
       ...current,
-      [question.question]: {
-        ...current[question.question]!,
+      [key]: {
+        ...current[key]!,
         otherText: value,
       },
     }));
@@ -121,6 +132,7 @@ export function HumanInteractionQuestions({
       className={cn(
         "pointer-events-auto rounded-xl border bg-gradient-to-br from-background via-background to-muted/35 shadow-lg",
         !embedded && "max-h-[62vh] overflow-auto agw-scrollbar",
+        disabled && "opacity-60",
       )}
     >
       <div
@@ -188,7 +200,7 @@ export function HumanInteractionQuestions({
       </div>
 
       <div className="space-y-5 p-4">
-        <fieldset key={question.question} className="min-w-0 space-y-3">
+        <fieldset key={questionKey} className="min-w-0 space-y-3">
           <legend className="w-full">
             <span className="flex items-center gap-2">
               <span className="font-mono text-2xs tabular-nums text-muted-foreground">
@@ -218,6 +230,7 @@ export function HumanInteractionQuestions({
               className="w-full"
               placeholder="Your answer"
               autoComplete="off"
+              disabled={disabled}
             />
           ) : question.multiSelect ? (
             <div className="grid gap-2">
@@ -226,15 +239,15 @@ export function HumanInteractionQuestions({
                 const id = `${request.interactionId}-${questionIndex}-${optionIndex}`;
                 return (
                   <label
-                    key={option.label}
+                    key={`${option.label}-${optionIndex}`}
                     htmlFor={id}
                     className={`group flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors ${
                       checked
                         ? "border-primary/45 bg-primary/6"
                         : "border-border/80 bg-background hover:border-primary/25 hover:bg-muted/35"
                     }`}
-                    onMouseEnter={() => focusOption(question.question, option.label)}
-                    onFocus={() => focusOption(question.question, option.label)}
+                    onMouseEnter={() => focusOption(questionKey, option.label)}
+                    onFocus={() => focusOption(questionKey, option.label)}
                   >
                     <Checkbox
                       id={id}
@@ -242,6 +255,7 @@ export function HumanInteractionQuestions({
                       onCheckedChange={(value) =>
                         toggleMultiple(question, option.label, value === true)
                       }
+                      disabled={disabled}
                       className="mt-0.5"
                     />
                     <OptionCopy label={option.label} description={option.description} />
@@ -259,6 +273,7 @@ export function HumanInteractionQuestions({
                     toggleMultiple(question, OTHER_OPTION_VALUE, checked)
                   }
                   onValueChange={(value) => updateOtherText(question, value)}
+                  disabled={disabled}
                 />
               ) : null}
             </div>
@@ -266,6 +281,7 @@ export function HumanInteractionQuestions({
             <RadioGroup
               value={singleValue}
               onValueChange={(value) => selectSingle(question, value)}
+              disabled={disabled}
               className="grid gap-2"
             >
               {question.options.map((option, optionIndex) => {
@@ -273,17 +289,22 @@ export function HumanInteractionQuestions({
                 const id = `${request.interactionId}-${questionIndex}-${optionIndex}`;
                 return (
                   <label
-                    key={option.label}
+                    key={`${option.label}-${optionIndex}`}
                     htmlFor={id}
                     className={`group flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors ${
                       checked
                         ? "border-primary/45 bg-primary/6"
                         : "border-border/80 bg-background hover:border-primary/25 hover:bg-muted/35"
                     }`}
-                    onMouseEnter={() => focusOption(question.question, option.label)}
-                    onFocus={() => focusOption(question.question, option.label)}
+                    onMouseEnter={() => focusOption(questionKey, option.label)}
+                    onFocus={() => focusOption(questionKey, option.label)}
                   >
-                    <RadioGroupItem id={id} value={option.label} className="mt-0.5" />
+                    <RadioGroupItem
+                      id={id}
+                      value={option.label}
+                      disabled={disabled}
+                      className="mt-0.5"
+                    />
                     <OptionCopy label={option.label} description={option.description} />
                   </label>
                 );
@@ -297,6 +318,7 @@ export function HumanInteractionQuestions({
                   value={selection.otherText}
                   onCheckedChange={() => selectSingle(question, OTHER_OPTION_VALUE)}
                   onValueChange={(value) => updateOtherText(question, value)}
+                  disabled={disabled}
                 />
               ) : null}
             </RadioGroup>
@@ -340,14 +362,14 @@ export function HumanInteractionQuestions({
           !embedded && "sticky bottom-0",
         )}
       >
-        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onCancel}>
           <X className="h-4 w-4" />
           Cancel
         </Button>
         <Button
           type="button"
           size="sm"
-          disabled={!response}
+          disabled={!response || disabled}
           onClick={() => response && onSubmit(response)}
         >
           <Check className="h-4 w-4" />
@@ -375,6 +397,7 @@ type OtherOptionProps = {
   multiSelect: boolean;
   secret: boolean;
   value: string;
+  disabled: boolean;
   onCheckedChange: (checked: boolean) => void;
   onValueChange: (value: string) => void;
 };
@@ -385,6 +408,7 @@ function OtherOption({
   multiSelect,
   secret,
   value,
+  disabled,
   onCheckedChange,
   onValueChange,
 }: OtherOptionProps) {
@@ -400,10 +424,16 @@ function OtherOption({
             id={id}
             checked={checked}
             onCheckedChange={(next) => onCheckedChange(next === true)}
+            disabled={disabled}
             className="mt-0.5"
           />
         ) : (
-          <RadioGroupItem id={id} value={OTHER_OPTION_VALUE} className="mt-0.5" />
+          <RadioGroupItem
+            id={id}
+            value={OTHER_OPTION_VALUE}
+            disabled={disabled}
+            className="mt-0.5"
+          />
         )}
         <OptionCopy label="Other" description="Provide a different answer" />
       </label>
@@ -416,6 +446,7 @@ function OtherOption({
             type="password"
             value={value}
             onChange={(event) => onValueChange(event.target.value)}
+            disabled={disabled}
             className="mt-2 bg-background text-sm"
             placeholder="Type your answer…"
           />
@@ -424,6 +455,7 @@ function OtherOption({
             autoFocus
             value={value}
             onChange={(event) => onValueChange(event.target.value)}
+            disabled={disabled}
             className="mt-2 min-h-16 resize-none bg-background text-sm"
             placeholder="Type your answer…"
           />

@@ -84,7 +84,11 @@ export type {
   TextEncodingInfo,
   TextEol,
 } from "./text";
-export type { DesktopUpdateCheckResult, DesktopUpdateStatus } from "./update";
+export type {
+  DesktopUpdateCheckResult,
+  DesktopUpdateProgress,
+  DesktopUpdateStatus,
+} from "./update";
 export type {
   JsonValue,
   PersistedChatTab,

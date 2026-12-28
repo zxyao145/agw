@@ -90,7 +90,7 @@ test("project core services use the injected API client", async () => {
   assert.deepEqual(requests, ["/api/projects/{projectId}/conversations", "/api/files/list"]);
 });
 
-test("conversation lists and details carry the creator and the open state", async () => {
+test("conversation lists and details carry the creator, open and favorite states", async () => {
   const conversation = {
     projectId: "project-1",
     contextId: "context-1",
@@ -110,14 +110,16 @@ test("conversation lists and details carry the creator and the open state", asyn
           conversationId: "conversation-1",
           extensionId: "host",
           openToExtensions: true,
+          isFavorite: false,
         },
         {
           ...conversation,
           conversationId: "conversation-2",
           extensionId: "sample",
           openToExtensions: false,
+          isFavorite: true,
         },
-        // 旧版 Server 不返回这两个字段。An older Server returns neither field.
+        // 旧版 Server 省略这些字段。An older Server omits these fields.
         { ...conversation, conversationId: "conversation-3" },
       ],
     },
@@ -126,6 +128,7 @@ test("conversation lists and details carry the creator and the open state", asyn
       conversationId: "conversation-2",
       extensionId: "sample",
       openToExtensions: false,
+      isFavorite: true,
       resumeState: null,
     },
   });
@@ -149,6 +152,34 @@ test("conversation lists and details carry the creator and the open state", asyn
   );
   assert.equal(details.extensionId, "sample");
   assert.equal(details.openToExtensions, false);
+  assert.deepEqual(
+    page.items.map((item) => item.isFavorite),
+    [false, true, undefined],
+  );
+  assert.equal(details.isFavorite, true);
+});
+
+test("conversation favorites send the project, conversation and desired state over HTTP", async () => {
+  const server = await startApiServer({
+    "PUT /api/projects/conversations/favorite": null,
+    "GET /api/projects/project-1/conversations": {
+      items: [],
+      pageIndex: 1,
+      pageSize: 20,
+      total: 0,
+    },
+  });
+  const service = createProjectConversationService(
+    createBearerApiClient({ baseUrl: server.baseUrl, token: "token-1" }),
+  );
+  await service.setProjectConversationFavorite("project-1", "conversation-1", false);
+  assert.deepEqual(server.requests.at(-1)?.body, {
+    projectId: "project-1",
+    conversationId: "conversation-1",
+    isFavorite: false,
+  });
+  await service.getProjectConversations("project-1", { favoritesOnly: true });
+  assert.equal(server.requests.at(-1)?.query.get("favoritesOnly"), "true");
 });
 
 test("project conversation pages forward filters and cancellation", async () => {

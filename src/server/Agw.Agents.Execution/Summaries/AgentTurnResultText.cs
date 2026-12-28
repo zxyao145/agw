@@ -112,6 +112,8 @@ internal static class AgentTurnResultText
         for (var index = messages.Count - 1; index >= 0; index--)
         {
             var message = messages[index];
+            if (AgwMessageClassifier.GetMessageType(message.AdditionalProperties) == AgwMessageTypes.AsyncQuestion)
+                return null;
             if (
                 message.Contents.Any(content =>
                     content

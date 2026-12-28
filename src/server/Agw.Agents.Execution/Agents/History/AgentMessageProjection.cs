@@ -68,6 +68,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     /// </summary>
     internal ChatMessage Append(ChatMessage message, bool newMessage = false, int? stepIndex = null)
     {
+        StampAsyncQuestionCard(message);
         if (string.IsNullOrWhiteSpace(message.MessageId) || message.Contents.Count == 0)
             throw new AgwException(ErrorCodes.InvalidParam);
 
@@ -105,6 +106,15 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             }
             if (entry.Completed)
             {
+                if (IsAsyncQuestion(message))
+                {
+                    MergeHeader(entry, message, purpose);
+                    entry.Dirty = true;
+                    entry.Cached = null;
+                    var cardUpdate = CopyHeader(entry.Header);
+                    Stamp(cardUpdate, entry);
+                    return cardUpdate;
+                }
                 var passthrough = CopyHeader(entry.Header);
                 passthrough.Contents = message.Contents.Select(CloneContent).ToList();
                 Stamp(passthrough, entry);
@@ -113,8 +123,11 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             entry.Streamed = true;
             MergeHeader(entry, message, purpose);
             var output = CopyHeader(entry.Header);
+            var hasStreamedText = IsAsyncQuestion(message) && ReconcileQuestionText(entry, message, output);
             foreach (var value in message.Contents)
             {
+                if (hasStreamedText && value is TextContent)
+                    continue;
                 var content = CloneContent(value);
                 var blockId = content.AdditionalProperties?.GetValueOrDefault("blockId")?.ToString();
                 var text = MessageContentBlock.GetText(content);
@@ -151,6 +164,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     internal ChatMessage Put(ChatMessage message, int? stepIndex = null, bool replaceStreamed = true)
     {
         ArgumentNullException.ThrowIfNull(message);
+        StampAsyncQuestionCard(message);
         if (message.Contents.Count == 0)
             throw new AgwException(ErrorCodes.InvalidParam);
 
@@ -167,7 +181,16 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
                 )
                 : null;
             if (entry is { Streamed: true } && !replaceStreamed)
+            {
+                if (IsAsyncQuestion(message))
+                {
+                    MergeHeader(entry, message, purpose);
+                    ReconcileQuestionText(entry, message, null);
+                    entry.Dirty = true;
+                    entry.Cached = null;
+                }
                 return (entry.Cached ??= Snapshot(entry)).Message;
+            }
             if (entry == null)
             {
                 var entryId = rowId ?? Guid.CreateVersion7();
@@ -255,6 +278,66 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
                 entry.Header.AdditionalProperties[key] = value;
         entry.Header.AdditionalProperties["messagePurpose"] = purpose;
     }
+
+    private static bool ReconcileQuestionText(MessageEntry entry, ChatMessage message, ChatMessage? output)
+    {
+        var firstTextIndex = entry.Blocks.FindIndex(block => block.Content is TextContent);
+        if (firstTextIndex < 0 || message.Contents.OfType<TextContent>().FirstOrDefault() is not { } finalText)
+            return false;
+        if (output != null)
+        {
+            var previous = string.Concat(
+                entry.Blocks.Where(block => block.Content is TextContent).Select(block => block.Text)
+            );
+            if (
+                finalText.Text.Length > previous.Length
+                && finalText.Text.StartsWith(previous, StringComparison.Ordinal)
+            )
+            {
+                var delta = (TextContent)CloneContent(finalText);
+                delta.Text = finalText.Text[previous.Length..];
+                output.Contents.Add(delta);
+            }
+        }
+        for (var index = entry.Blocks.Count - 1; index >= 0; index--)
+            if (entry.Blocks[index].Content is TextContent)
+                entry.Blocks.RemoveAt(index);
+        entry.Blocks.Insert(
+            Math.Min(firstTextIndex, entry.Blocks.Count),
+            new MessageContentBlock { Content = CloneContent(finalText) }
+        );
+        entry.TextBlocks.Clear();
+        foreach (var block in entry.Blocks)
+        {
+            if (
+                MessageContentBlock.GetText(block.Content) != null
+                && block.Content.AdditionalProperties?.GetValueOrDefault("blockId")?.ToString()
+                    is { Length: > 0 } blockId
+            )
+                entry.TextBlocks[blockId] = block;
+        }
+        return true;
+    }
+
+    private void StampAsyncQuestionCard(ChatMessage message)
+    {
+        if (!IsAsyncQuestion(message))
+            return;
+
+        var card = message.AdditionalProperties!.GetValueOrDefault(AgwMessageClassifier.AsyncQuestionKey) switch
+        {
+            AsyncQuestionCard questionCard => questionCard,
+            JsonElement json => json.Deserialize<AsyncQuestionCard>(JsonOptions),
+            _ => null,
+        };
+        if (card == null || _scope.TurnId is not { } turnId)
+            throw new AgwException(ErrorCodes.InvalidParam);
+
+        message.AdditionalProperties![AgwMessageClassifier.AsyncQuestionKey] = card with { SourceTurnId = turnId };
+    }
+
+    private static bool IsAsyncQuestion(ChatMessage message) =>
+        AgwMessageClassifier.GetMessageType(message.AdditionalProperties) == AgwMessageTypes.AsyncQuestion;
 
     private ConversationMessageSnapshot Snapshot(MessageEntry entry)
     {

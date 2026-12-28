@@ -144,6 +144,11 @@ internal sealed class ConversationBroadcastRegistry
         }
     }
 
+    public Task PublishQuestionAsync(string userId, Guid conversationId, AsyncQuestionCard card) =>
+        _broadcasts.TryGetValue(CreateKey(userId, conversationId), out var entry)
+            ? entry.Broadcast.PublishQuestionAsync(card)
+            : Task.CompletedTask;
+
     public Task TurnAcceptedAsync(
         string userId,
         Guid conversationId,

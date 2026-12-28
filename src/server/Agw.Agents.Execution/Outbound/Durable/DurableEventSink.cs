@@ -6,6 +6,7 @@ using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.Messaging.Durable;
 using Agw.Agents.Execution.Persistence.Durable;
 using Agw.Agents.Execution.Turns;
+using Agw.Projects.Contracts.History;
 using Agw.Shared.Contracts.Coordination;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -66,6 +67,31 @@ internal sealed class DurableEventSink : IExecutionMessageSink, IAsyncDisposable
         _onInteractions = onInteractions;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(ownershipLost);
         _timer = _options.WriteIntervalMilliseconds > 0 ? RunTimerAsync() : Task.CompletedTask;
+    }
+
+    // 接管同一段时，先通过普通事件流撤回旧租约未提交到历史的输出，确保实时订阅与回放顺序一致。
+    // On takeover, retract uncommitted output through the same ordered stream for live subscribers and replay.
+    public async Task DiscardInterruptedStepAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (_lease.Epoch <= 1)
+            return;
+        var first = await DurableExecutionEvents
+            .FirstPriorOutputAsync(
+                services.GetRequiredService<IAgentsDbContext>(),
+                _lease,
+                _segmentIndex,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (first == null)
+            return;
+        var turn = await services
+            .GetRequiredService<IConversationTurnStore>()
+            .GetAsync(_lease.TurnId, cancellationToken)
+            .ConfigureAwait(false);
+        if (turn != null)
+            await WriteAsync(TurnMessageFactory.CreateStepDiscarded(first.Value, turn.StepCount), cancellationToken)
+                .ConfigureAwait(false);
     }
 
     public async ValueTask WriteAsync(AgwMessage message, CancellationToken cancellationToken)

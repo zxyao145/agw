@@ -50,6 +50,20 @@ public static class ProjectConversationChatHistoryMetadataFactory
             }
         }
 
+        if (
+            message.Role == ChatRole.User
+            && message.AdditionalProperties?.TryGetValue(
+                Agw.Agents.Contracts.Messages.AgwMessageClassifier.AsyncQuestionIdKey,
+                out var asyncQuestionId
+            ) == true
+            && !string.IsNullOrWhiteSpace(asyncQuestionId?.ToString())
+        )
+        {
+            metadata ??= [];
+            metadata[Agw.Agents.Contracts.Messages.AgwMessageClassifier.AsyncQuestionIdKey] =
+                JsonSerializer.SerializeToElement(asyncQuestionId!.ToString());
+        }
+
         return metadata;
     }
 }

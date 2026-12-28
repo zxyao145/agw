@@ -5,7 +5,7 @@ import {
   type SimpleUserInput,
 } from "@agw/chat-core";
 import * as React from "react";
-import { useWorkSummary } from "@agw/chat-runtime/react";
+import { useAsyncQuestion, useWorkSummary } from "@agw/chat-runtime/react";
 import { Image as ExpoImage } from "expo-image";
 import {
   Check,
@@ -40,9 +40,12 @@ import {
   createAutoScrollState,
   formatWorkedDuration,
   createQuestionSelections,
+  getHumanInteractionQuestionKey,
   normalizeMathDelimiters,
   updateAutoScrollState,
   type ConversationRenderItem,
+  type HumanInteractionQuestionResponse,
+  type HumanInteractionQuestionResult,
   type AgentflowCheckpointAvailability,
   type HumanInteractionQuestion,
   type HumanInteractionQuestionSelections,
@@ -50,7 +53,13 @@ import {
   type PresentedContent,
   type PresentedMessage,
 } from "@agw/chat-core";
-import type { PermissionMode, InteractionResponse, ApprovalScope } from "@agw/execution-core";
+import type {
+  AsyncQuestionAnswerInput,
+  AsyncQuestionCard,
+  PermissionMode,
+  InteractionResponse,
+  ApprovalScope,
+} from "@agw/execution-core";
 
 import {
   getExecutionReconnectProgress,
@@ -78,6 +87,7 @@ export type NativeConversationHistoryProps = {
   checkpointResumeDisabled?: boolean;
   onCheckpointResume?: (occurrenceId: string) => void;
   onHumanResponse?: (response: NativeHumanResponse) => void;
+  onAsyncQuestionAnswer?: (input: AsyncQuestionAnswerInput) => Promise<boolean>;
   secretQuestionsByCallId?: Readonly<Record<string, readonly string[]>>;
   theme?: NativeChatTheme;
 };
@@ -152,6 +162,7 @@ export const NativeConversationHistory = React.forwardRef<
     checkpointResumeDisabled = false,
     onCheckpointResume,
     onHumanResponse,
+    onAsyncQuestionAnswer,
     secretQuestionsByCallId,
     theme = defaultNativeChatTheme,
   },
@@ -254,6 +265,7 @@ export const NativeConversationHistory = React.forwardRef<
                 checkpointResumeDisabled={checkpointResumeDisabled}
                 onCheckpointResume={onCheckpointResume}
                 onHumanResponse={onHumanResponse}
+                onAsyncQuestionAnswer={onAsyncQuestionAnswer}
                 secretQuestionsByCallId={secretQuestionsByCallId}
                 styles={styles}
                 theme={theme}
@@ -284,6 +296,7 @@ function NativeRenderItem({
   checkpointResumeDisabled,
   onCheckpointResume,
   onHumanResponse,
+  onAsyncQuestionAnswer,
   secretQuestionsByCallId,
   styles,
   theme,
@@ -296,6 +309,7 @@ function NativeRenderItem({
   checkpointResumeDisabled: boolean;
   onCheckpointResume?: (occurrenceId: string) => void;
   onHumanResponse?: (response: NativeHumanResponse) => void;
+  onAsyncQuestionAnswer?: (input: AsyncQuestionAnswerInput) => Promise<boolean>;
   secretQuestionsByCallId?: Readonly<Record<string, readonly string[]>>;
   styles: ReturnType<typeof createStyles>;
   theme: NativeChatTheme;
@@ -353,6 +367,16 @@ function NativeRenderItem({
         secretQuestions={
           item.result.callId ? secretQuestionsByCallId?.[item.result.callId] : undefined
         }
+        styles={styles}
+        theme={theme}
+      />
+    );
+  }
+  if (item.type === "async-question") {
+    return (
+      <NativeAsyncQuestionCard
+        asyncQuestion={item.asyncQuestion}
+        onAnswer={onAsyncQuestionAnswer}
         styles={styles}
         theme={theme}
       />
@@ -721,7 +745,7 @@ function NativeQuestionResult({
   styles,
   theme,
 }: {
-  result: Extract<ConversationRenderItem, { type: "human-interaction-result" }>["result"];
+  result: HumanInteractionQuestionResult;
   secretQuestions?: readonly string[];
   styles: ReturnType<typeof createStyles>;
   theme: NativeChatTheme;
@@ -741,8 +765,8 @@ function NativeQuestionResult({
         </Text>
       </Pressable>
       {open
-        ? result.items.map((item) => (
-            <View key={item.question} style={styles.answerRow}>
+        ? result.items.map((item, index) => (
+            <View key={`${item.question}-${index}`} style={styles.answerRow}>
               <Text style={styles.answerQuestion}>{item.question}</Text>
               <Text style={styles.answerText}>
                 {getQuestionAnswerText(item, result.cancelled, secretQuestions ?? [])}
@@ -751,6 +775,25 @@ function NativeQuestionResult({
           ))
         : null}
     </View>
+  );
+}
+
+function NativeAsyncQuestionCard({
+  asyncQuestion,
+  onAnswer,
+  styles,
+  theme,
+}: {
+  asyncQuestion: AsyncQuestionCard;
+  onAnswer?: (input: AsyncQuestionAnswerInput) => Promise<boolean>;
+  styles: ReturnType<typeof createStyles>;
+  theme: NativeChatTheme;
+}) {
+  const { result, form } = useAsyncQuestion(asyncQuestion, onAnswer);
+  return result ? (
+    <NativeQuestionResult result={result} styles={styles} theme={theme} />
+  ) : (
+    <NativeQuestions {...form} styles={styles} theme={theme} />
   );
 }
 
@@ -772,9 +815,22 @@ function NativeHumanInteraction({
   if (request.kind === "user-input" && request.questions) {
     return (
       <NativeQuestions
-        request={request}
-        questions={request.questions}
-        onResponse={onResponse}
+        request={{ ...request, questions: request.questions }}
+        onSubmit={(responseData) =>
+          onResponse?.({
+            kind: "user-input",
+            interactionId: request.interactionId,
+            cancelled: false,
+            responseData,
+          })
+        }
+        onCancel={() =>
+          onResponse?.({
+            kind: "user-input",
+            interactionId: request.interactionId,
+            cancelled: true,
+          })
+        }
         styles={styles}
         theme={theme}
       />
@@ -1024,27 +1080,33 @@ function NativeSimpleInput({
 
 function NativeQuestions({
   request,
-  questions,
-  onResponse,
+  useQuestionIds = false,
+  disabled = false,
+  onSubmit,
+  onCancel,
   styles,
   theme,
 }: {
-  request: PendingInteraction;
-  questions: HumanInteractionQuestion[];
-  onResponse?: (response: NativeHumanResponse) => void;
+  request: { prompt: string; questions: HumanInteractionQuestion[] };
+  useQuestionIds?: boolean;
+  disabled?: boolean;
+  onSubmit: (response: HumanInteractionQuestionResponse) => void;
+  onCancel: () => void;
   styles: ReturnType<typeof createStyles>;
   theme: NativeChatTheme;
 }) {
+  const { questions } = request;
   const [index, setIndex] = React.useState(0);
   const [selections, setSelections] = React.useState<HumanInteractionQuestionSelections>(() =>
     createQuestionSelections(questions),
   );
   const question = questions[index]!;
-  const selection = selections[question.question]!;
-  const response = buildQuestionResponse(questions, selections);
+  const questionKey = getHumanInteractionQuestionKey(question);
+  const selection = selections[questionKey]!;
+  const response = buildQuestionResponse(questions, selections, { useQuestionIds });
   const select = (label: string) => {
     setSelections((current) => {
-      const selected = current[question.question]!;
+      const selected = current[questionKey]!;
       const next = question.multiSelect
         ? selected.selected.includes(label)
           ? selected.selected.filter((item) => item !== label)
@@ -1052,7 +1114,7 @@ function NativeQuestions({
         : [label];
       return {
         ...current,
-        [question.question]: { ...selected, selected: next, otherSelected: false },
+        [questionKey]: { ...selected, selected: next, otherSelected: false },
       };
     });
   };
@@ -1070,20 +1132,26 @@ function NativeQuestions({
           onChangeText={(value) =>
             setSelections((current) => ({
               ...current,
-              [question.question]: { ...selection, otherText: value },
+              [questionKey]: { ...selection, otherText: value },
             }))
           }
+          editable={!disabled}
           placeholder="Your answer"
           style={styles.responseInput}
         />
       ) : (
-        question.options.map((option) => {
+        question.options.map((option, optionIndex) => {
           const selected = selection.selected.includes(option.label);
           return (
             <Pressable
-              key={option.label}
+              key={`${option.label}-${optionIndex}`}
+              disabled={disabled}
               onPress={() => select(option.label)}
-              style={[styles.option, selected && styles.optionSelected]}
+              style={[
+                styles.option,
+                selected && styles.optionSelected,
+                disabled && styles.disabled,
+              ]}
             >
               <View style={[styles.optionDot, selected && styles.optionDotSelected]} />
               <View style={styles.specialCopy}>
@@ -1099,13 +1167,18 @@ function NativeQuestions({
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ selected: selection.otherSelected }}
+            disabled={disabled}
             onPress={() =>
               setSelections((current) => ({
                 ...current,
-                [question.question]: { ...selection, selected: [], otherSelected: true },
+                [questionKey]: { ...selection, selected: [], otherSelected: true },
               }))
             }
-            style={[styles.option, selection.otherSelected && styles.optionSelected]}
+            style={[
+              styles.option,
+              selection.otherSelected && styles.optionSelected,
+              disabled && styles.disabled,
+            ]}
           >
             <View style={[styles.optionDot, selection.otherSelected && styles.optionDotSelected]} />
             <Text style={styles.optionTitle}>Other</Text>
@@ -1118,9 +1191,10 @@ function NativeQuestions({
               onChangeText={(value) =>
                 setSelections((current) => ({
                   ...current,
-                  [question.question]: { ...selection, otherText: value },
+                  [questionKey]: { ...selection, otherText: value },
                 }))
               }
+              editable={!disabled}
               placeholder="Type your answer…"
               style={styles.responseInput}
             />
@@ -1136,6 +1210,7 @@ function NativeQuestions({
             label="Previous"
             icon={ChevronRight}
             secondary
+            disabled={disabled}
             onPress={() => setIndex((current) => current - 1)}
             styles={styles}
             theme={theme}
@@ -1146,6 +1221,7 @@ function NativeQuestions({
             label="Next"
             icon={ChevronRight}
             secondary
+            disabled={disabled}
             onPress={() => setIndex((current) => current + 1)}
             styles={styles}
             theme={theme}
@@ -1157,29 +1233,16 @@ function NativeQuestions({
           label="Cancel"
           icon={X}
           secondary
-          onPress={() =>
-            onResponse?.({
-              kind: "user-input",
-              interactionId: request.interactionId,
-              cancelled: true,
-            })
-          }
+          disabled={disabled}
+          onPress={onCancel}
           styles={styles}
           theme={theme}
         />
         <ActionButton
           label="Submit answers"
           icon={Check}
-          disabled={!response}
-          onPress={() =>
-            response &&
-            onResponse?.({
-              kind: "user-input",
-              interactionId: request.interactionId,
-              cancelled: false,
-              responseData: response,
-            })
-          }
+          disabled={!response || disabled}
+          onPress={() => response && onSubmit(response)}
           styles={styles}
           theme={theme}
         />

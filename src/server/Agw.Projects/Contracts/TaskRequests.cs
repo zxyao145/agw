@@ -16,6 +16,8 @@ public record TaskCreateRequest(
 
 public record ProjectConversationTitleUpdateRequest(string Title);
 
+public sealed record ProjectConversationFavoriteRequest(Guid ProjectId, Guid ConversationId, bool IsFavorite);
+
 public sealed record ProjectConversationListQuery
 {
     [FromQuery(Name = "pageIndex")]
@@ -27,6 +29,9 @@ public sealed record ProjectConversationListQuery
 
     [FromQuery(Name = "contextId")]
     public string? ContextId { get; init; }
+
+    [FromQuery(Name = "favoritesOnly")]
+    public bool FavoritesOnly { get; init; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<ProjectConversationMessageDirection>))]
@@ -66,7 +71,8 @@ public record ProjectConversationSummaryResponse(
     DateTimeOffset? UpdateTime,
     string? ErrorMessage,
     string ExtensionId,
-    bool OpenToExtensions
+    bool OpenToExtensions,
+    bool IsFavorite
 );
 
 public record ProjectConversationResponse(
@@ -84,6 +90,7 @@ public record ProjectConversationResponse(
     string? ErrorMessage,
     string ExtensionId,
     bool OpenToExtensions,
+    bool IsFavorite,
     ProjectConversationUsage Usage,
     ProjectConversationResumeStateResponse? ResumeState
 );

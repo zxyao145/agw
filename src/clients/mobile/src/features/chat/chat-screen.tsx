@@ -37,6 +37,7 @@ export const ChatScreen = React.forwardRef<NativeConversationHistoryHandle>(
         }
         onCheckpointResume={(occurrenceId) => void workspace.resumeCheckpoint(occurrenceId)}
         onHumanResponse={(response) => void workspace.submitHumanResponse(response)}
+        onAsyncQuestionAnswer={(input) => workspace.submitAsyncQuestionAnswer(input)}
       />
     );
   },

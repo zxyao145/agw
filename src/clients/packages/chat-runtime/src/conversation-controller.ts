@@ -23,16 +23,23 @@ import {
   type PendingInteraction,
 } from "@agw/chat-core";
 import {
+  ASYNC_QUESTION_UPDATE_MESSAGE_TYPE,
   getAgentMode,
+  getAsyncQuestionUpdate,
   getLatestAgentMode,
   getMessageStreamingScopeId,
   getTurnPosition,
   getTurnFinishedStatus,
+  hasAsyncQuestionCard,
   isTurnStartMessage,
   isUserTurnMessage,
+  mergeAsyncQuestionCard,
   markTurnMessage,
   mergeStreamingMessage,
+  mergeStreamingMessages,
   scopeStreamingMessage,
+  type AsyncQuestionAnswerInput,
+  type AsyncQuestionCard,
   type AgentMode,
   type PermissionMode,
 } from "@agw/execution-core";
@@ -96,6 +103,7 @@ export class ConversationController {
   private readonly listeners = new Set<Listener>();
   private readonly pendingInteractions = new Map<string, PendingInteraction>();
   private readonly pendingInteractionPositions = new Map<string, TurnPosition | null>();
+  private readonly pendingAsyncQuestionUpdates = new Map<string, AiMessage>();
   private options: ConversationControllerOptions;
   private agentResultFormatsKey: string;
   private state: ConversationControllerState;
@@ -110,7 +118,8 @@ export class ConversationController {
   public constructor(options: ConversationControllerOptions) {
     this.options = options;
     this.agentResultFormatsKey = getAgentResultFormatsKey(options.agentResultFormats);
-    const history = prepareHistory(options.sessionSeed.messages);
+    this.captureAsyncQuestionUpdates(options.sessionSeed.messages);
+    const history = this.prepareHistoryWithAsyncQuestionUpdates(options.sessionSeed.messages);
     this.announcedConversationId = options.sessionSeed.conversationId;
     this.state = {
       conversationId: options.sessionSeed.conversationId,
@@ -147,6 +156,7 @@ export class ConversationController {
     this.options = options;
     if (previousKey !== nextKey) {
       this.clearPendingInteractions();
+      this.pendingAsyncQuestionUpdates.clear();
       void this.disposeSession();
       this.patch({ pendingInteractions: [], checkpointAvailability: [] });
     } else if (formatsChanged) {
@@ -155,13 +165,15 @@ export class ConversationController {
   }
 
   public hydrate(seed: ConversationSessionSeed): void {
+    if (seed.conversationId !== this.state.conversationId) this.pendingAsyncQuestionUpdates.clear();
+    this.captureAsyncQuestionUpdates(seed.messages);
     this.clearPendingInteractions();
     this.activeStreamingScopeId = null;
     this.resumeBuffer = null;
     this.announcedConversationId = seed.conversationId;
     this.patch({
       conversationId: seed.conversationId,
-      rawMessages: prepareHistory(seed.messages),
+      rawMessages: this.prepareHistoryWithAsyncQuestionUpdates(seed.messages),
       usage: seed.usage ?? EMPTY_TOKEN_USAGE,
       pendingInteractions: [],
       checkpointAvailability: [],
@@ -228,6 +240,7 @@ export class ConversationController {
     if (!conversationId || !this.options.projectId) return;
     await this.options.adapter.clearRecords?.(this.options.projectId, conversationId);
     this.clearPendingInteractions();
+    this.pendingAsyncQuestionUpdates.clear();
     this.patch({ rawMessages: [], usage: EMPTY_TOKEN_USAGE, pendingInteractions: [] });
   }
 
@@ -275,6 +288,17 @@ export class ConversationController {
         this.pendingInteractionPositions.delete(response.interactionId);
         this.patch({ pendingInteractions: Array.from(this.pendingInteractions.values()) });
       }
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  public async submitAsyncQuestionAnswer(input: AsyncQuestionAnswerInput): Promise<void> {
+    const conversationId = this.state.conversationId;
+    if (!this.options.projectId || !conversationId) return;
+    try {
+      const session = await this.ensureSession(conversationId);
+      await session.submitAsyncQuestionAnswer(conversationId, input);
     } catch (error) {
       this.fail(error);
     }
@@ -386,6 +410,16 @@ export class ConversationController {
     const usage = getMessageTokenUsage(message);
     if (usage) this.patch({ usage: addTokenUsage(this.state.usage, usage) });
 
+    if (message.additionalProperties?.type === ASYNC_QUESTION_UPDATE_MESSAGE_TYPE) {
+      const question = getAsyncQuestionUpdate(message);
+      if (question) {
+        this.cacheAsyncQuestionUpdate(message, question);
+        const messages = this.applyPendingAsyncQuestionUpdates(this.state.rawMessages);
+        if (messages !== this.state.rawMessages) this.patch({ rawMessages: messages });
+      }
+      return;
+    }
+
     const resolved = getResolvedInteractionId(message);
     if (resolved) {
       this.pendingInteractions.delete(resolved);
@@ -429,8 +463,17 @@ export class ConversationController {
       message,
       getMessageStreamingScopeId(message) ?? this.activeStreamingScopeId ?? message.messageId,
     );
-    if (this.resumeBuffer) this.resumeBuffer = mergeStreamingMessage(this.resumeBuffer, scoped);
-    else this.patch({ rawMessages: mergeStreamingMessage(this.state.rawMessages, scoped) });
+    if (this.resumeBuffer) {
+      this.resumeBuffer = this.applyPendingAsyncQuestionUpdates(
+        mergeStreamingMessage(this.resumeBuffer, scoped),
+      );
+    } else {
+      this.patch({
+        rawMessages: this.applyPendingAsyncQuestionUpdates(
+          mergeStreamingMessage(this.state.rawMessages, scoped),
+        ),
+      });
+    }
 
     if (getAgentflowCheckpointMessage(scoped)) void this.refreshCheckpoints();
   }
@@ -508,6 +551,50 @@ export class ConversationController {
     this.pendingInteractionPositions.clear();
   }
 
+  private captureAsyncQuestionUpdates(messages: readonly AiMessage[]): void {
+    for (const message of messages) {
+      const question = getAsyncQuestionUpdate(message);
+      if (question) this.cacheAsyncQuestionUpdate(message, question);
+    }
+  }
+
+  private cacheAsyncQuestionUpdate(message: AiMessage, question: AsyncQuestionCard): void {
+    const key = getAsyncQuestionKey(question);
+    const previous = this.pendingAsyncQuestionUpdates.get(key);
+    if (!previous) {
+      this.pendingAsyncQuestionUpdates.set(key, message);
+      return;
+    }
+    const previousQuestion = getAsyncQuestionUpdate(previous);
+    if (!previousQuestion) {
+      this.pendingAsyncQuestionUpdates.set(key, message);
+      return;
+    }
+    const merged = mergeAsyncQuestionCard(previousQuestion, question);
+    if (merged === previousQuestion) return;
+    this.pendingAsyncQuestionUpdates.set(key, {
+      ...message,
+      additionalProperties: { ...message.additionalProperties, asyncQuestion: merged },
+    });
+  }
+
+  private prepareHistoryWithAsyncQuestionUpdates(messages: AiMessage[]): AiMessage[] {
+    return this.applyPendingAsyncQuestionUpdates(prepareHistory(messages));
+  }
+
+  private applyPendingAsyncQuestionUpdates(messages: AiMessage[]): AiMessage[] {
+    if (this.pendingAsyncQuestionUpdates.size === 0) return messages;
+    const updates = [...this.pendingAsyncQuestionUpdates.values()];
+    const merged = mergeStreamingMessages(messages, updates);
+    for (const [key, update] of this.pendingAsyncQuestionUpdates) {
+      const question = getAsyncQuestionUpdate(update);
+      if (!question || hasAsyncQuestionCard(merged, question)) {
+        this.pendingAsyncQuestionUpdates.delete(key);
+      }
+    }
+    return merged;
+  }
+
   private fail(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
     this.patch({ error: message, isExecuting: this.session?.hasRunningTurn() ?? false });
@@ -533,4 +620,8 @@ function getAgentResultFormatsKey(
 
 function prepareHistory(messages: AiMessage[]): AiMessage[] {
   return prepareConversationHistory(messages).messages;
+}
+
+function getAsyncQuestionKey(question: Pick<AsyncQuestionCard, "sourceTurnId" | "cardId">): string {
+  return JSON.stringify([question.sourceTurnId, question.cardId]);
 }

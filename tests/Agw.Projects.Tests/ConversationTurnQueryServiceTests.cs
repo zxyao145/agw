@@ -544,6 +544,131 @@ public sealed class ConversationTurnQueryServiceTests : IAsyncLifetime
         return turnId;
     }
 
+    [Fact]
+    public async Task GetMessagesAsync_AsyncQuestionAnswer_HidesAnswerAndHydratesOriginalCard()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var conversationId = Guid.CreateVersion7();
+        var turnId = Guid.CreateVersion7();
+        const string cardId = "async-question-1";
+        var requestId = Guid.CreateVersion7();
+        var nextTurnId = Guid.CreateVersion7();
+        var deliveryId = Guid.CreateVersion7();
+        await using var context = new AgwDbContext(_options);
+        Seed(context, "tester", conversationId, turns: 0);
+        context.ProjectConversationTurns.Add(
+            new ProjectConversationTurn
+            {
+                Id = turnId,
+                ProjectConversationId = conversationId,
+                TargetId = Guid.CreateVersion7(),
+                RuntimeType = AgentRuntimeType.Agent,
+                Status = ProjectConversationTurnStatus.Completed,
+                StartedAt = _started,
+                Extra = new ProjectConversationTurnExtra
+                {
+                    AsyncQuestions =
+                    [
+                        new ProjectConversationTurnAsyncQuestionCard(
+                            cardId,
+                            turnId,
+                            [new ProjectConversationTurnAsyncQuestion("Choose one", ["A", "B"])],
+                            "answered",
+                            ["A"],
+                            requestId,
+                            nextTurnId,
+                            deliveryId
+                        ),
+                    ],
+                },
+            }
+        );
+        var cardMessage = new ChatMessage(ChatRole.Assistant, "Choose one")
+        {
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                ["type"] = "async-question",
+                ["asyncQuestion"] = new AsyncQuestionCard(
+                    cardId,
+                    turnId,
+                    [new AsyncQuestion("Choose one", ["A", "B"])]
+                ),
+            },
+        };
+        var linkedAnswer = new ChatMessage(ChatRole.User, "A")
+        {
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["asyncQuestionId"] = cardId },
+        };
+        var ordinaryUserMessage = new ChatMessage(ChatRole.User, "Ordinary input");
+        var answerRowId = Guid.CreateVersion7();
+        var cardRow = CreateRow(
+            Guid.CreateVersion7(),
+            conversationId,
+            turnId,
+            0,
+            0,
+            ConversationMessagePurpose.Message,
+            cardMessage
+        );
+        var answerRow = CreateRow(
+            answerRowId,
+            conversationId,
+            turnId,
+            1,
+            1,
+            ConversationMessagePurpose.Message,
+            linkedAnswer
+        );
+        answerRow.Metadata = new Dictionary<string, JsonElement>
+        {
+            [AgwMessageClassifier.AsyncQuestionIdKey] = JsonSerializer.SerializeToElement(cardId),
+        };
+        context.ProjectConversationChatHistories.AddRange(
+            cardRow,
+            answerRow,
+            CreateRow(
+                Guid.CreateVersion7(),
+                conversationId,
+                turnId,
+                2,
+                2,
+                ConversationMessagePurpose.Message,
+                ordinaryUserMessage
+            )
+        );
+        await context.SaveChangesAsync(token);
+        var service = new ConversationTurnQueryService(context, _user);
+
+        var response = await service.GetMessagesAsync(
+            new() { ConversationId = conversationId, TurnId = turnId },
+            token
+        );
+
+        Assert.NotNull(response);
+        Assert.Equal(2, response.Items.Count);
+        Assert.DoesNotContain(response.Items, item => item.Message.MessageId == answerRowId.ToString("D"));
+        Assert.Contains(
+            response.Items,
+            item => item.Message.Contents.OfType<AgwTextContent>().Any(content => content.Content == "Ordinary input")
+        );
+        var persistedCard = Assert.Single(
+            response.Items,
+            item => item.Message.AdditionalProperties?.GetValueOrDefault("type")?.ToString() == "async-question"
+        );
+        var hydratedCard = Assert.IsType<AsyncQuestionCard>(
+            persistedCard.Message.AdditionalProperties!["asyncQuestion"]
+        );
+        Assert.Equal("answered", hydratedCard.Status);
+        Assert.Equal(["A"], hydratedCard.Answers);
+        Assert.Equal(requestId, hydratedCard.RequestId);
+        Assert.Equal(nextTurnId, hydratedCard.NextTurnId);
+        Assert.Equal(deliveryId, hydratedCard.DeliveryId);
+        var serializedMessage = JsonSerializer.Serialize(persistedCard.Message, PayloadJsonOptions);
+        Assert.DoesNotContain("\"requestId\"", serializedMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"nextTurnId\"", serializedMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"deliveryId\"", serializedMessage, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// 写入一个对话与若干已完成的 Turn：每个 Turn 有一条用户输入与一条 Agent 回答。
     /// Writes a conversation with completed turns, each with one user input and one Agent answer.

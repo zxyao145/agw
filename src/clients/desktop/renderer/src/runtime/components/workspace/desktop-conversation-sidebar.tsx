@@ -36,8 +36,16 @@ import {
 } from "@agw/projects";
 import { Broom, ChevronRight, Plus, RotateCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { groupConversationsByDate, nextLocalMidnight } from "./conversation-date-groups";
-import { retainVisibleSelection, selectConversationRange } from "./conversation-range-selection";
+import {
+  conversationTime,
+  groupConversationsByDate,
+  nextLocalMidnight,
+} from "./conversation-date-groups";
+import {
+  conversationRowKey,
+  retainVisibleSelection,
+  selectConversationRange,
+} from "./conversation-range-selection";
 import { DesktopConversationRow, deleteConversationLabel } from "./desktop-conversation-row";
 import { DesktopConversationSettings } from "./desktop-conversation-settings";
 import {
@@ -118,6 +126,10 @@ function ScopedConversationSidebar({
       : null;
   const {
     conversationsQuery,
+    favoritesQuery,
+    favorites,
+    pendingFavorites,
+    favoriteMutation,
     currentConversationQuery,
     currentConversation,
     currentFromDetails,
@@ -135,7 +147,27 @@ function ScopedConversationSidebar({
   });
 
   const now = useLocalCalendar();
-  const groups = React.useMemo(() => groupConversationsByDate(displayed, now), [displayed, now]);
+  const groups = React.useMemo(() => {
+    const dates = groupConversationsByDate(displayed, now);
+    if (favorites.length) {
+      dates.unshift({
+        dateKey: "favorites",
+        label: "Favorites",
+        items: favorites.map((conversation) => ({
+          conversation,
+          time: conversationTime(conversation),
+        })),
+      });
+    }
+    return dates;
+  }, [displayed, favorites, now]);
+  const loaded = React.useMemo(() => {
+    const byId = new Map(displayed.map((item) => [item.conversationId, item]));
+    for (const item of favorites) {
+      if (!byId.has(item.conversationId)) byId.set(item.conversationId, item);
+    }
+    return [...byId.values()];
+  }, [displayed, favorites]);
   const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(() => new Set());
   const localSelection = React.useState<ConversationRangeSelection>(() => ({
     anchorId: null,
@@ -145,7 +177,11 @@ function ScopedConversationSidebar({
   const visibleIds = React.useMemo(
     () =>
       groups.flatMap(({ dateKey, items }) =>
-        collapsed.has(dateKey) ? [] : items.map(({ conversation }) => conversation.conversationId),
+        collapsed.has(dateKey)
+          ? []
+          : items.map(({ conversation }) =>
+              conversationRowKey(dateKey, conversation.conversationId),
+            ),
       ),
     [groups, collapsed],
   );
@@ -156,9 +192,10 @@ function ScopedConversationSidebar({
   const newConversationRef = React.useRef<HTMLButtonElement>(null);
   const cancelDeleteRef = React.useRef<HTMLButtonElement>(null);
   const deleteTrigger = React.useRef<HTMLElement | null>(null);
+  const removedFavoriteFocus = React.useRef<string | null>(null);
   // 每组共用一个菜单，在右键或长按事件冒泡到组之前记下目标。
   // Each group shares a menu. Capture the row before right-click or long press reaches the group.
-  const menuTarget = React.useRef<string | null>(null);
+  const menuTarget = React.useRef<{ rowKey: string; conversationId: string } | null>(null);
   const [menuId, setMenuId] = React.useState<string | null>(null);
   const autoLoadPause = React.useRef<"history-reveal" | "collapsed" | null>(null);
   const previousScrollTop = React.useRef(0);
@@ -174,15 +211,17 @@ function ScopedConversationSidebar({
   const pageCount = conversationsQuery.data?.pages.length ?? 0;
   const hasNextPage = conversationsQuery.hasNextPage;
   const activeGroup = currentConversationId
-    ? groups.find(({ items }) =>
-        items.some(({ conversation }) => conversation.conversationId === currentConversationId),
+    ? groups.find(
+        ({ dateKey, items }) =>
+          (dateKey !== "favorites" || !collapsed.has(dateKey)) &&
+          items.some(({ conversation }) => conversation.conversationId === currentConversationId),
       )
     : undefined;
 
-  const reportLoaded = React.useEffectEvent(() => onConversationsLoaded?.(displayed));
+  const reportLoaded = React.useEffectEvent(() => onConversationsLoaded?.(loaded));
   React.useEffect(() => {
-    if (conversationsQuery.data) reportLoaded();
-  }, [conversationsQuery.data, displayed]);
+    if (conversationsQuery.data || favoritesQuery.data) reportLoaded();
+  }, [conversationsQuery.data, favoritesQuery.data, loaded]);
 
   React.useEffect(() => {
     if (conversationsQuery.data)
@@ -197,7 +236,7 @@ function ScopedConversationSidebar({
         follow: null,
       };
     const root = scrollRef.current;
-    if (!root || !activeGroup) return;
+    if (!root || !activeGroup || !currentConversationId || favoritesQuery.isLoading) return;
     const { pending, follow } = reveal.current;
     const pageAdded = follow !== null && pageCount > follow.pageCount;
     if (pageAdded) {
@@ -218,15 +257,18 @@ function ScopedConversationSidebar({
       });
       return;
     }
-    const row = document.getElementById(`${listId}-${currentConversationId}`);
+    const row = document.getElementById(
+      `${listId}-${conversationRowKey(activeGroup.dateKey, currentConversationId)}`,
+    );
     if (row) {
       reveal.current.pending = false;
       // 历史行的自动定位可以把哨兵带入视野，等待用户继续滚动。
       // Revealing a historical row can bring the sentinel into view. Wait for the user to scroll.
-      if (currentFromDetails || pageAdded) autoLoadPause.current = "history-reveal";
+      const isHistory = activeGroup.dateKey !== "favorites";
+      if (isHistory && (currentFromDetails || pageAdded)) autoLoadPause.current = "history-reveal";
       row.scrollIntoView({ behavior: "instant", block: "nearest" });
       previousScrollTop.current = root.scrollTop;
-      if (currentFromDetails && hasNextPage) {
+      if (isHistory && currentFromDetails && hasNextPage) {
         const viewport = root.getBoundingClientRect();
         const bounds = row.getBoundingClientRect();
         reveal.current.follow = {
@@ -243,10 +285,25 @@ function ScopedConversationSidebar({
     collapsed,
     currentConversationId,
     currentFromDetails,
+    favoritesQuery.isLoading,
     hasNextPage,
     listId,
     pageCount,
   ]);
+
+  React.useLayoutEffect(() => {
+    const id = removedFavoriteFocus.current;
+    if (!id || favorites.some((item) => item.conversationId === id)) return;
+    removedFavoriteFocus.current = null;
+    const history = document.getElementById(`${listId}-history:${id}`);
+    if (
+      document.activeElement !== document.body &&
+      !history?.parentElement?.contains(document.activeElement)
+    )
+      return;
+    const adjacent = scrollRef.current?.querySelector<HTMLButtonElement>("[data-conversation-row]");
+    (history ?? adjacent ?? newConversationRef.current)?.focus();
+  }, [favorites, listId]);
 
   const loadingPage = React.useRef<{ pageCount: number; listHeight: number } | null>(null);
   const readListHeight = React.useCallback(() => {
@@ -325,7 +382,9 @@ function ScopedConversationSidebar({
     mutationFn: async ({ runtime, targets }: DeleteConfirmation) => {
       if (!sameConversationRuntime(runtime)) return;
       if (targets === "all") {
-        if (await deleteAllProjectConversations(projectId)) {
+        const cleared = await deleteAllProjectConversations(projectId);
+        if (!sameConversationRuntime(runtime) || !scrollRef.current) return;
+        if (cleared) {
           workspace.handleProjectConversationsCleared(keepDraftOnClear);
           onAllConversationsDeleted();
           toast.success("All chats cleared");
@@ -342,7 +401,9 @@ function ScopedConversationSidebar({
       for (const { conversationId } of targets) {
         if (!sameConversationRuntime(runtime)) break;
         try {
-          if (await deleteProjectConversation(projectId, conversationId)) {
+          const removed = await deleteProjectConversation(projectId, conversationId);
+          if (!sameConversationRuntime(runtime) || !scrollRef.current) return;
+          if (removed) {
             deleted++;
             workspace.handleConversationDeleted(conversationId);
             onConversationDeleted?.(conversationId);
@@ -367,7 +428,9 @@ function ScopedConversationSidebar({
     networkMode: "always",
     mutationFn: async ({ id, title, runtime }: NonNullable<typeof rename>) => {
       if (!sameConversationRuntime(runtime)) return;
-      if (await updateProjectConversationTitle(projectId, id, title)) {
+      const renamed = await updateProjectConversationTitle(projectId, id, title);
+      if (!sameConversationRuntime(runtime) || !scrollRef.current) return;
+      if (renamed) {
         toast.success("Conversation renamed");
         setRename(null);
       } else toast.error("Conversation not found");
@@ -398,7 +461,7 @@ function ScopedConversationSidebar({
             : `${selectedIds.size} conversations selected`}
         </span>
         <div className="agw-conversation-tools agw-toolbar tools">
-          {displayed.length > 0 && (
+          {loaded.length > 0 && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -470,6 +533,13 @@ function ScopedConversationSidebar({
           if (event.deltaY > 0) resumeAutoLoad();
         }}
       >
+        {favoritesQuery.isError && !favoritesQuery.isFetchNextPageError && (
+          <QueryNotice
+            message="Failed to load favorites"
+            retryLabel="Retry favorites"
+            retry={() => void favoritesQuery.refetch()}
+          />
+        )}
         {projectId && conversationsQuery.isPending ? (
           <div className="space-y-2 p-3" aria-label="Loading conversations">
             {Array.from({ length: 5 }, (_, index) => (
@@ -488,9 +558,12 @@ function ScopedConversationSidebar({
         {groups.map(({ dateKey, label, items }) => {
           const contentId = `${listId}-date-${dateKey}`;
           const menuItem = menuId
-            ? items.find(({ conversation }) => conversation.conversationId === menuId)?.conversation
+            ? items.find(
+                ({ conversation }) =>
+                  conversationRowKey(dateKey, conversation.conversationId) === menuId,
+              )?.conversation
             : null;
-          const menuUsesSelection = menuId !== null && selectedIds.has(menuId);
+          const menuUsesSelection = menuItem && selectedIds.has(menuItem.conversationId);
           return (
             <Collapsible
               key={dateKey}
@@ -524,11 +597,11 @@ function ScopedConversationSidebar({
               <CollapsibleContent id={contentId} className="agw-conversation-items mt-1">
                 <ContextMenu
                   onOpenChange={(open) => {
-                    const id = menuTarget.current;
+                    const target = menuTarget.current;
                     menuTarget.current = null;
-                    if (!open || !id) return;
-                    setMenuId(id);
-                    if (!selectedIds.has(id) && selectedIds.size > 0)
+                    if (!open || !target) return;
+                    setMenuId(target.rowKey);
+                    if (!selectedIds.has(target.conversationId) && selectedIds.size > 0)
                       setSelection((current) => ({ ...current, selectedIds: new Set() }));
                   }}
                 >
@@ -536,11 +609,12 @@ function ScopedConversationSidebar({
                     <div>
                       {items.map((item) => {
                         const { conversationId, title } = item.conversation;
-                        const rowId = `${listId}-${conversationId}`;
+                        const rowKey = conversationRowKey(dateKey, conversationId);
+                        const rowId = `${listId}-${rowKey}`;
                         const isSelected = selectedIds.has(conversationId);
                         return (
                           <DesktopConversationRow
-                            key={conversationId}
+                            key={rowKey}
                             item={item}
                             rowId={rowId}
                             active={conversationId === currentConversationId}
@@ -548,17 +622,33 @@ function ScopedConversationSidebar({
                             status={workspace.conversationStatuses.get(conversationId)}
                             actions={itemActions}
                             isDeleting={isDeleting}
+                            isSavingFavorite={pendingFavorites.includes(conversationId)}
+                            onToggleFavorite={() => {
+                              if (
+                                item.conversation.isFavorite &&
+                                (dateKey === "favorites" || favorites.length === 1)
+                              )
+                                removedFavoriteFocus.current = conversationId;
+                              favoriteMutation.mutate(
+                                { conversation: item.conversation, runtime },
+                                {
+                                  onError: () => {
+                                    removedFavoriteFocus.current = null;
+                                  },
+                                },
+                              );
+                            }}
                             onSelectRange={() =>
                               setSelection((current) =>
-                                selectConversationRange(
-                                  visibleIds,
-                                  current.anchorId,
-                                  conversationId,
-                                ),
+                                selectConversationRange(visibleIds, current.anchorId, rowKey),
                               )
                             }
                             onSelect={(pinned) => {
-                              setSelection({ anchorId: conversationId, selectedIds: new Set() });
+                              reveal.current = { id: conversationId, pending: false, follow: null };
+                              document
+                                .getElementById(rowId)
+                                ?.scrollIntoView({ block: "nearest", behavior: "instant" });
+                              setSelection({ anchorId: rowKey, selectedIds: new Set() });
                               onConversationSelect(item.conversation, { pinned });
                             }}
                             onRename={() => setRename({ id: conversationId, title, runtime })}
@@ -569,7 +659,7 @@ function ScopedConversationSidebar({
                               )
                             }
                             onContextTarget={() => {
-                              menuTarget.current = conversationId;
+                              menuTarget.current = { rowKey, conversationId };
                             }}
                           />
                         );
@@ -591,7 +681,7 @@ function ScopedConversationSidebar({
                         disabled={isDeleting}
                         onSelect={() => {
                           const targets = menuUsesSelection
-                            ? displayed.filter((row) => selectedIds.has(row.conversationId))
+                            ? loaded.filter((row) => selectedIds.has(row.conversationId))
                             : [menuItem];
                           openDelete(
                             targets.map(({ conversationId, title }) => ({ conversationId, title })),
@@ -605,6 +695,19 @@ function ScopedConversationSidebar({
                     </ContextMenuContent>
                   )}
                 </ContextMenu>
+                {dateKey === "favorites" && favoritesQuery.hasNextPage && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full cursor-pointer justify-start px-3 text-xs text-muted-foreground"
+                    disabled={favoritesQuery.isFetching}
+                    onClick={() => void favoritesQuery.fetchNextPage({ cancelRefetch: false })}
+                  >
+                    {favoritesQuery.isFetchNextPageError
+                      ? "Retry loading more favorites"
+                      : "Load more"}
+                  </Button>
+                )}
               </CollapsibleContent>
             </Collapsible>
           );

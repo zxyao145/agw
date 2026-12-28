@@ -3308,6 +3308,10 @@ namespace Agw.Migrations.Postgres.Migrations
                         .HasDefaultValue("host")
                         .HasColumnName("extension_id");
 
+                    b.Property<DateTimeOffset?>("FavoritedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("favorited_at");
+
                     b.Property<int>("Generation")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAdd()

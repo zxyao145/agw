@@ -72,6 +72,23 @@ internal sealed class PendingExecutionEvent
 /// </summary>
 internal static class DurableExecutionEvents
 {
+    public static Task<long?> FirstPriorOutputAsync(
+        IAgentsDbContext dbContext,
+        DurableLease lease,
+        int segmentIndex,
+        CancellationToken cancellationToken
+    ) =>
+        dbContext
+            .DurableExecutionEvents.AsNoTracking()
+            .Where(item =>
+                item.TurnId == lease.TurnId
+                && item.SegmentIndex == segmentIndex
+                && item.LeaseEpoch > 0
+                && item.LeaseEpoch < lease.Epoch
+                && item.MessageType == null
+            )
+            .MinAsync(item => (long?)item.TurnSequence, cancellationToken);
+
     /// <summary>
     /// 追加一批事件，返回它们的序号。lookupCommitted 为真时先查询已提交的事件：已经提交的事件 ID 返回原序号，同一 ID 的载荷不同时报冲突；
     /// 第一次提交的批次不可能已经提交，调用方传入假以省去这次查询。

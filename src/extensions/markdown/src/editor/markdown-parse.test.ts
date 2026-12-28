@@ -34,6 +34,26 @@ test("HTML blocks, every link definition and footnote definitions become raw blo
   );
 });
 
+test("ordinary and malformed inline HTML stays literal in Mixed", () => {
+  for (const raw of [
+    "<code>x</code>",
+    "<code data-agw>unclosed",
+    '<strong data-agw><em onclick="f()">text</em></strong>',
+    '<em data-agw><img src="x"></em>',
+    "<del data-agw>a<!-- b -->c</del>",
+  ]) {
+    const [paragraph] = load(`Before ${raw} after`);
+    assert.ok(
+      paragraph.content?.some((node) => node.type === "rawInline"),
+      raw,
+    );
+    assert.ok(
+      paragraph.content?.every((node) => !node.marks?.length),
+      raw,
+    );
+  }
+});
+
 test("inline tags become rawInline nodes and the three <br> spellings become hard breaks", () => {
   const [paragraph] = load('a <span class="x">b</span> c<br>d<br/>e<BR />f');
   assert.deepEqual(

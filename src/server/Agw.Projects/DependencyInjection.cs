@@ -71,6 +71,7 @@ public static class DependencyInjection
             sp.GetRequiredService<ConversationHistoryStore>()
         );
         services.AddScoped<Agw.Projects.Contracts.History.IConversationTurnStore, ConversationTurnStore>();
+        services.AddScoped<Agw.Projects.Contracts.History.IAsyncQuestionStore, AsyncQuestionStore>();
         services.AddScoped<ConversationTurnQueryService>();
         services.AddScoped<ExecutionTraceQueryService>();
         services.AddSingleton<IAgentUsageRecorder, AgentUsageRecorder>();

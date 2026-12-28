@@ -106,7 +106,8 @@ export function mapSourceBlocks(
       items = [];
       let itemPosition = tokenStart;
       for (const item of listItems) {
-        const itemText = withoutTrailingNewlines(item.raw);
+        // 只含空格或制表符的空行也属于项间间隔。Blank lines with spaces or tabs also belong to the gap.
+        const itemText = item.raw.replace(/\n[ \t\n]*$/, "");
         items.push({
           from: normalized.sourceOffset(itemPosition),
           to: normalized.sourceOffset(itemPosition + itemText.length),

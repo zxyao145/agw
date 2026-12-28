@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import test from "node:test";
 
+import { waitForUpdatedServer } from "../../../src/main/daemon/daemon-manager";
 import {
   readLocalServerRuntime,
   watchLocalServerRuntime,
@@ -109,6 +110,9 @@ test("connectServer_DelayedStandaloneStartup_FollowsRuntimePortAndConnects", asy
   assert.equal(typeof connected.info.initialized, "boolean");
   assert.ok(connected.state.localServerRuntime);
   assert.notEqual(connected.state.localServerRuntime.port, address.port);
+  const version = connected.state.localServerRuntime.serverVersion.split("+", 1)[0];
+  await waitForUpdatedServer(version, directory);
+  await assert.rejects(waitForUpdatedServer("999.0.0", directory), /Expected Agw Server/u);
 
   const alreadyRunning = await connectServer(connected.state, runtime, controller.signal);
   assert.deepEqual(alreadyRunning.info, connected.info);

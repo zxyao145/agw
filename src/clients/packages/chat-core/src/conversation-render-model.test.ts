@@ -51,6 +51,91 @@ test("streaming updates reuse presentations of unchanged messages", () => {
   assert.deepEqual(next.items, buildConversationRenderModel(messages, options));
 });
 
+test("async question cards stay in place, use the latest status and hide submitted user messages", () => {
+  const before = message("before", "assistant", "Before the question");
+  const card = message("card-pending", "assistant", "pending card text", {
+    type: "async-question",
+    asyncQuestion: {
+      cardId: "card-1",
+      sourceTurnId: "turn-1",
+      questions: [
+        { title: "Choose a branch", options: ["main", "release"] },
+        { title: "Choose a branch", options: null },
+      ],
+      status: "pending",
+    },
+  });
+  const submittedAnswer = message("answer", "user", "main", { asyncQuestionId: "card-1" });
+  const update = message("card-update", "assistant", "updated card text", {
+    type: "async-question",
+    asyncQuestion: {
+      cardId: "card-1",
+      sourceTurnId: "turn-1",
+      questions: [
+        { title: "Choose a branch", options: ["main", "release"] },
+        { title: "Choose a branch", options: null },
+      ],
+      status: "answered",
+      answers: ["main", "hotfix"],
+    },
+  });
+  const after = message("after", "assistant", "After the question");
+
+  const items = buildConversationRenderModel([before, card, submittedAnswer, update, after]);
+
+  assert.deepEqual(
+    items.map((item) => item.type),
+    ["message", "async-question", "message"],
+  );
+  assert.deepEqual(
+    items.flatMap((item) =>
+      item.type === "message" ? item.message.source.contents.map((content) => content.content) : [],
+    ),
+    ["Before the question", "After the question"],
+  );
+  const asyncQuestion = items[1];
+  assert.equal(asyncQuestion?.type, "async-question");
+  if (asyncQuestion?.type === "async-question") {
+    assert.equal(asyncQuestion.asyncQuestion.status, "answered");
+    assert.deepEqual(
+      asyncQuestion.asyncQuestion.questions.map((question) => question.title),
+      ["Choose a branch", "Choose a branch"],
+    );
+    assert.deepEqual(asyncQuestion.asyncQuestion.answers, ["main", "hotfix"]);
+  }
+});
+
+test("async question cards stay outside completed work summaries", () => {
+  const input = message("input", "user", "Start", { turnId: "turn-1" });
+  const card = message("card", "assistant", "", {
+    type: "async-question",
+    asyncQuestion: {
+      cardId: "card-1",
+      sourceTurnId: "turn-1",
+      questions: [{ title: "Choose a branch", options: ["main", "release"] }],
+      status: "pending",
+    },
+  });
+  const work = message("work", "assistant", "Preparing the change", { turnId: "turn-1" });
+  const result = message("result", "assistant", "Done", {
+    type: "result",
+    turnId: "turn-1",
+    hasPrecedingProcessMessages: true,
+  });
+
+  const items = buildConversationRenderModel([input, card, work, result], {
+    collapseToolRuns: true,
+  });
+
+  const summary = items.find((item) => item.type === "work-summary");
+  assert.ok(summary?.type === "work-summary");
+  assert.equal(
+    summary.items.some((item) => item.type === "async-question"),
+    false,
+  );
+  assert.ok(items.some((item) => item.type === "async-question"));
+});
+
 test("streaming updates reuse completed turns and retain their history and Todo state", () => {
   const input = {
     ...message("input-1", "user", "Start", { turnId: "first" }),

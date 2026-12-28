@@ -12,6 +12,7 @@ import {
   branchRefGroups,
   fetchRepositoryRefs,
   findRemoteBranch,
+  loadLocalBranches,
   remoteBranchName,
   useRemoteBranch,
 } from "./repository-refs";
@@ -321,7 +322,7 @@ export function RebaseDialog({
         void operation.run(
           async () => {
             if (upstream.includes("/") && !branchByName(branches, upstream))
-              await fetchRepositoryRefs(api, projectId, repository, upstream);
+              await fetchRepositoryRefs(api, projectId, repository, { remoteBranch: upstream });
             return api.repositories.rebase({ projectId, repository, target, upstream });
           },
           (update) => updateMessage(`Rebased ${target} onto ${upstream}`, update),
@@ -480,7 +481,7 @@ export function NewBranchDialog({
     setBusy(false);
     saveSidebarSelection(projectId, { repository, branch });
     const message = `Created branch ${branch}.`;
-    broadcastRefsChanged(api, projectId, repository, branch);
+    broadcastRefsChanged(api, projectId, repository, { selectBranch: branch });
     if (onSuccess) onSuccess(message);
     else api.ui.notify({ type: "success", message });
     onClose();
@@ -570,12 +571,10 @@ export function UpdateRemoteDialog({
   const selectedRemote = remote || candidate?.name || "";
 
   async function updateFromRemote() {
-    const fetched = await fetchRepositoryRefs(
-      api,
-      projectId,
-      repository,
-      mode === "rebase" ? selectedRemote : undefined,
-    );
+    const first = await fetchRepositoryRefs(api, projectId, repository, {
+      remoteBranch: mode === "rebase" ? selectedRemote : undefined,
+    });
+    const fetched = await loadLocalBranches(api, projectId, repository, first);
     setBranches(fetched);
     const source =
       selectedRemote ||

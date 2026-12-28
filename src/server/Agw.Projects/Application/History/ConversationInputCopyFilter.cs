@@ -16,9 +16,14 @@ internal static class ConversationInputCopyFilter
         CancellationToken cancellationToken
     )
     {
-        var candidateTurnIds = records.Where(IsCandidate).Select(record => record.TurnId!.Value).Distinct().ToArray();
+        var visibleRecords = records.Where(record => !IsAsyncQuestionAnswer(record)).ToArray();
+        var candidateTurnIds = visibleRecords
+            .Where(IsCandidate)
+            .Select(record => record.TurnId!.Value)
+            .Distinct()
+            .ToArray();
         if (candidateTurnIds.Length == 0)
-            return records.ToList();
+            return visibleRecords.ToList();
 
         var turns = await dbContext
             .ProjectConversationTurns.AsNoTracking()
@@ -26,7 +31,7 @@ internal static class ConversationInputCopyFilter
             .ToListAsync(cancellationToken);
         var inputIds = turns.Select(turn => turn.InputMessageId).Where(id => id != Guid.Empty).Distinct().ToArray();
         if (inputIds.Length == 0)
-            return records.ToList();
+            return visibleRecords.ToList();
 
         var inputs = await dbContext
             .ProjectConversationChatHistories.AsNoTracking()
@@ -36,13 +41,23 @@ internal static class ConversationInputCopyFilter
             .Where(turn => inputs.ContainsKey(turn.InputMessageId))
             .ToDictionary(turn => turn.Id, turn => inputs[turn.InputMessageId]);
 
-        return records
+        return visibleRecords
             .Where(record =>
                 !IsCandidate(record)
                 || !inputByTurn.TryGetValue(record.TurnId!.Value, out var input)
                 || !IsCopy(record, input)
             )
             .ToList();
+    }
+
+    public static bool IsAsyncQuestionAnswer(ProjectConversationChatHistory record)
+    {
+        return record.Metadata?.TryGetValue(
+                Agw.Agents.Contracts.Messages.AgwMessageClassifier.AsyncQuestionIdKey,
+                out var value
+            ) == true
+            && value.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(value.GetString());
     }
 
     private static bool IsCandidate(ProjectConversationChatHistory record) =>

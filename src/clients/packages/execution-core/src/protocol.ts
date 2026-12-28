@@ -19,9 +19,38 @@ export const DEFAULT_AGENT_MODE: AgentMode = "execute";
 export const TURN_START_MESSAGE_TYPE = "agw-turn-start";
 export const TURN_FINISHED_MESSAGE_TYPE = "agw-turn-finished";
 export const STEP_DISCARDED_MESSAGE_TYPE = "agw-step-discarded";
+export const ASYNC_QUESTION_MESSAGE_TYPE = "async-question";
+export const ASYNC_QUESTION_UPDATE_MESSAGE_TYPE = "async-question-update";
 /** Steer 的下发控制消息类型：已送达进入 Turn，或未送达退回。Steer control message types: delivered into the turn, or returned undelivered. */
 export const STEER_DELIVERED_MESSAGE_TYPE = "steer-delivered";
 export const STEER_RETURNED_MESSAGE_TYPE = "steer-returned";
+
+export type AsyncQuestionQuestion = {
+  title: string;
+  options?: string[] | null;
+};
+
+export type AsyncQuestionStatus = "pending" | "sending" | "answered" | "cancelled";
+
+export type AsyncQuestionCard = {
+  cardId: string;
+  sourceTurnId: string;
+  questions: AsyncQuestionQuestion[];
+  status: AsyncQuestionStatus;
+  answers?: string[] | null;
+};
+
+export type AsyncQuestionAnswerInput = {
+  sourceTurnId: string;
+  cardId: string;
+  answers: string[] | null;
+  cancelled: boolean;
+};
+
+export type AnswerAsyncQuestionCommandInput = AsyncQuestionAnswerInput & {
+  conversationId: string;
+  requestId: string;
+};
 
 /** SteerCommand 被 Hub 拒绝时 HubException 的七位错误码。The seven-digit HubException codes a rejected SteerCommand carries. */
 export const STEER_ERROR_CODES = {
@@ -131,6 +160,18 @@ export function buildHumanResponseCommand(input: HumanResponseCommandInput) {
     type: "HumanResponseCommand" as const,
     ...(input.turnId ? { turnId: input.turnId } : {}),
     response: input.response,
+  };
+}
+
+export function buildAnswerAsyncQuestionCommand(input: AnswerAsyncQuestionCommandInput) {
+  return {
+    type: "AnswerAsyncQuestionCommand" as const,
+    conversationId: input.conversationId,
+    sourceTurnId: input.sourceTurnId,
+    cardId: input.cardId,
+    requestId: input.requestId,
+    answers: input.answers,
+    cancelled: input.cancelled,
   };
 }
 

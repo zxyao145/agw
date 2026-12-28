@@ -536,8 +536,9 @@ public sealed class FilesTransferEndpointTests : IDisposable
     public async Task Copy_FolderInAdditionalDirectory_PreservesBinaryFilesAndEmptyFolders()
     {
         Directory.CreateDirectory(Path.Combine(Additional, "docs", "nested", "empty"));
+        Directory.CreateDirectory(Path.Combine(Additional, "docs", "images"));
         byte[] content = [0, 1, 255, 128, 0];
-        var source = Path.Combine(Additional, "docs", "nested", "image.bin");
+        var source = Path.Combine(Additional, "docs", "images", "image.bin");
         await File.WriteAllBytesAsync(source, content, Token);
         await using var app = await StartAsync();
         using var client = app.GetTestClient();
@@ -554,7 +555,7 @@ public sealed class FilesTransferEndpointTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(Additional, "backup", "nested", "empty")));
         Assert.Equal(
             content,
-            await File.ReadAllBytesAsync(Path.Combine(Additional, "backup", "nested", "image.bin"), Token)
+            await File.ReadAllBytesAsync(Path.Combine(Additional, "backup", "images", "image.bin"), Token)
         );
         Assert.Equal(content, await File.ReadAllBytesAsync(source, Token));
         Assert.False(Directory.Exists(Path.Combine(Workspace, "backup")));

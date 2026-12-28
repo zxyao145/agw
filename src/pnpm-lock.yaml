@@ -395,6 +395,9 @@ catalogs:
     marked-footnote:
       specifier: 1.4.0
       version: 1.4.0
+    mdast-util-from-markdown:
+      specifier: 2.0.3
+      version: 2.0.3
     mdast-util-gfm:
       specifier: 3.1.0
       version: 3.1.0
@@ -428,6 +431,9 @@ catalogs:
     oxlint:
       specifier: 1.84.0
       version: 1.84.0
+    parse5:
+      specifier: 7.3.0
+      version: 7.3.0
     playwright:
       specifier: 1.63.0
       version: 1.63.0
@@ -1916,6 +1922,9 @@ importers:
       marked-footnote:
         specifier: 'catalog:'
         version: 1.4.0(marked@17.0.6)
+      mdast-util-from-markdown:
+        specifier: 'catalog:'
+        version: 2.0.3(supports-color@10.2.2)
       mdast-util-gfm:
         specifier: 'catalog:'
         version: 3.1.0(supports-color@10.2.2)
@@ -1931,6 +1940,9 @@ importers:
       micromark-util-decode-string:
         specifier: 'catalog:'
         version: 2.0.1
+      parse5:
+        specifier: 'catalog:'
+        version: 7.3.0
       prosemirror-search:
         specifier: 'catalog:'
         version: 1.1.1

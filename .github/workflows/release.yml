@@ -320,10 +320,15 @@ jobs:
             \) \
               -print0 | sort -z
           )
-          if [[ "${#files[@]}" -ne 9 ]]; then
-            echo "Expected 9 Desktop assets, found ${#files[@]}." >&2
+          if [[ "${#files[@]}" -ne 15 ]]; then
+            echo "Expected 9 Desktop installers and 6 update archives, found ${#files[@]} assets." >&2
             exit 2
           fi
+          for flavor in client full; do
+            for target in macos-arm64 macos-x64 windows-x64; do
+              test -s "artifacts/Agw-Desktop-${RELEASE_TAG#v}-$flavor-$target-Update.zip"
+            done
+          done
 
           tag_options=()
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then

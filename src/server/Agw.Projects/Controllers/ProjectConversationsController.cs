@@ -66,6 +66,17 @@ public class ProjectConversationsController : ControllerBase
             : ErrorCodes.ResourceNotFound.ToApiResult();
     }
 
+    [HttpPut("/api/projects/conversations/favorite")]
+    [ProducesApiResult]
+    public async Task<IActionResult> SetFavoriteAsync(
+        [FromBody] ProjectConversationFavoriteRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        await _projectConversationAppService.SetFavoriteAsync(request, cancellationToken);
+        return ApiResult.Ok();
+    }
+
     [HttpPut("{conversationId}/title")]
     [ProducesApiResult]
     public async Task<IActionResult> UpdateTitleAsync(

@@ -9,6 +9,7 @@ import type {
 } from "./types";
 
 export type RuleFormState = {
+  editing?: { id: string; version: number };
   name: string;
   kind: number;
   enabled: boolean;
@@ -146,6 +147,7 @@ export function formFromRule(details: TaskPilotRuleDetails): RuleFormState {
   const groupKey = details.groupKey === `rule:${details.rule.id}` ? "" : details.groupKey;
   const retry = details.retry;
   return {
+    editing: { id: details.rule.id, version: details.rule.version },
     name: details.rule.name,
     kind: details.rule.kind,
     enabled: details.rule.enabled,
@@ -294,10 +296,7 @@ function optionalJson(value: string): JsonValue | null {
 }
 
 /** 由已通过校验的表单生成请求。Builds the request from a form that passed validation. */
-export function requestFromRuleForm(
-  form: RuleFormState,
-  details: TaskPilotRuleDetails | null,
-): TaskPilotRuleWriteRequest {
+export function requestFromRuleForm(form: RuleFormState): TaskPilotRuleWriteRequest {
   const isAgentRule = form.kind === RULE_KIND.agent;
   const eventPaths: Record<string, string[]> = {};
   if (isAgentRule)
@@ -307,7 +306,7 @@ export function requestFromRuleForm(
     }
 
   return {
-    ...(details ? { id: details.rule.id, version: details.rule.version } : {}),
+    ...form.editing,
     name: form.name.trim(),
     kind: form.kind,
     enabled: form.enabled,

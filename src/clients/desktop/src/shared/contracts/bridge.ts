@@ -4,7 +4,7 @@ import type { ConfirmationAnswer, HostConfirmationRequest } from "./confirmation
 import type { FloatingChatButtonRequest } from "./floating-chat";
 import type { DesktopRuntimeState } from "./runtime";
 import type { DesktopSettingsUpdate } from "./settings";
-import type { DesktopUpdateCheckResult } from "./update";
+import type { DesktopUpdateCheckResult, DesktopUpdateProgress } from "./update";
 import type { ImageContextMenuRequest } from "./image";
 import type { DesktopNotificationFrame } from "./notification";
 import type { DecodedText, EncodedText, EncodeTextOptions, TextEncodingInfo } from "./text";
@@ -78,6 +78,8 @@ export type AgwDesktopBridge = {
   /** 打包一个本机 Skill 用于上传。Packs one local skill for upload. */
   packLocalSkill(directoryName: string): Promise<LocalSkillPackage>;
   checkForUpdates(): Promise<DesktopUpdateCheckResult>;
+  installUpdate(version: string): Promise<void>;
+  onUpdateProgress(listener: (progress: DesktopUpdateProgress) => void): () => void;
   waitForLocalDaemon(): Promise<string | void>;
   markStartup(stage: (typeof rendererStartupStages)[number]): void;
   saveSettings(settings: DesktopSettingsUpdate): Promise<DesktopRuntimeState>;

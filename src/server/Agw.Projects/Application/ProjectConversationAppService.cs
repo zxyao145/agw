@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Agw.Projects.Application.History;
 using Agw.Projects.Application.Persistence;
+using Agw.Projects.Contracts.History;
 using Agw.Projects.Domain.Behaviors;
 using Agw.Shared.Contracts.Conversations;
 using Agw.Shared.Contracts.Pagination;
@@ -67,6 +68,9 @@ public class ProjectConversationAppService
             || !histories.Any(record => record.ConversationId == conversation.Id)
         );
 
+        if (query.FavoritesOnly)
+            conversationsQuery = conversationsQuery.Where(conversation => conversation.FavoritedAt != null);
+
         var total = await conversationsQuery.LongCountAsync(cancellationToken);
         if (total == 0)
         {
@@ -79,8 +83,11 @@ public class ProjectConversationAppService
             return CreateConversationPage([], total, query);
         }
 
+        var ordered = query.FavoritesOnly
+            ? _dbContext.OrderFavoriteConversations(conversationsQuery)
+            : _dbContext.OrderConversationsByActivity(conversationsQuery);
         var conversations = await SelectConversationListRows(
-                _dbContext.OrderConversationsByActivity(conversationsQuery).Skip((int)skip).Take(query.PageSize),
+                ordered.Skip((int)skip).Take(query.PageSize),
                 _dbContext.ProjectConversationTurns
             )
             .ToListAsync(cancellationToken);
@@ -96,6 +103,25 @@ public class ProjectConversationAppService
             .Select(conversation => ToSummaryResponse(conversation, aggregates.GetValueOrDefault(conversation.Id)))
             .ToList();
         return CreateConversationPage(items, total, query);
+    }
+
+    public async Task SetFavoriteAsync(
+        ProjectConversationFavoriteRequest request,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var project = await _projectResolver.ResolveRequiredAsync(request.ProjectId, cancellationToken);
+        if (project == null)
+            throw new AgwException(ErrorCodes.ResourceNotFound);
+
+        var updated = await _dbContext.SetConversationFavoriteAsync(
+            project.Id,
+            request.ConversationId,
+            request.IsFavorite ? _timeProvider.GetUtcNow() : null,
+            cancellationToken
+        );
+        if (updated != 1)
+            throw new AgwException(ErrorCodes.ResourceNotFound);
     }
 
     public async Task<ProjectConversationResponse?> GetResponseAsync(
@@ -115,9 +141,12 @@ public class ProjectConversationAppService
             return null;
         }
 
-        var conversation = await _dbContext.ProjectConversations.SingleOrDefaultAsync(item =>
-            item.ProjectId == project.Id && item.Id == conversationId && item.CreateBy == project.CreateBy
-        );
+        var conversation = await _dbContext
+            .ProjectConversations.AsNoTracking()
+            .SingleOrDefaultAsync(
+                item => item.ProjectId == project.Id && item.Id == conversationId && item.CreateBy == project.CreateBy,
+                cancellationToken
+            );
 
         return conversation == null ? null : await ToResponseAsync(conversation, cancellationToken);
     }
@@ -197,8 +226,23 @@ public class ProjectConversationAppService
             records.Reverse();
         }
 
-        var messages = records.SelectMany(TaskExecutionMapper.ToAiMessages).ToList();
-        var turns = await GetMessageTurnPresentationsAsync(conversation.Id, records, cancellationToken);
+        var turnIds = records.Select(record => record.TurnId).OfType<Guid>().Distinct().ToArray();
+        var turns = await _dbContext
+            .ProjectConversationTurns.AsNoTracking()
+            .Where(turn => turn.ProjectConversationId == conversation.Id && turnIds.Contains(turn.Id))
+            .ToDictionaryAsync(turn => turn.Id, cancellationToken);
+        var cards = AsyncQuestionMessageHydrator.ForTurns(turns.Values);
+        var messages = records
+            .SelectMany(TaskExecutionMapper.ToAiMessages)
+            .Select(message => AsyncQuestionMessageHydrator.Hydrate(message, cards))
+            .ToList();
+        var turnPresentations = await GetMessageTurnPresentationsAsync(
+            conversation.Id,
+            records,
+            turns,
+            cards,
+            cancellationToken
+        );
         var cursorSequence =
             records.Count == 0 ? null
             : query.Direction == ProjectConversationMessageDirection.Newer ? records[^1].ConversationSequence
@@ -208,13 +252,15 @@ public class ProjectConversationAppService
             messages,
             hasMore && cursorSequence.HasValue ? EncodeCursor(cursorSequence.Value) : null,
             hasMore,
-            turns
+            turnPresentations
         );
     }
 
     private async Task<IReadOnlyList<ProjectConversationMessageTurnResponse>> GetMessageTurnPresentationsAsync(
         Guid conversationId,
         IReadOnlyList<ProjectConversationChatHistory> pageRecords,
+        IReadOnlyDictionary<Guid, ProjectConversationTurn> turns,
+        IReadOnlyDictionary<(Guid TurnId, string CardId), AsyncQuestionCard> cards,
         CancellationToken cancellationToken
     )
     {
@@ -222,10 +268,6 @@ public class ProjectConversationAppService
         if (turnIds.Length == 0)
             return [];
 
-        var turns = await _dbContext
-            .ProjectConversationTurns.AsNoTracking()
-            .Where(turn => turn.ProjectConversationId == conversationId && turnIds.Contains(turn.Id))
-            .ToDictionaryAsync(turn => turn.Id, cancellationToken);
         var inputIds = turns.Values.Select(turn => turn.InputMessageId).ToArray();
         var (anchors, resultsWithProcess) = await GetMessageTurnAnchorsAsync(
             conversationId,
@@ -235,7 +277,11 @@ public class ProjectConversationAppService
         );
         var inputs = anchors.Where(record => inputIds.Contains(record.Id)).ToDictionary(record => record.Id);
         var results = anchors
-            .Where(record => record.TurnId.HasValue && record.Purpose == ConversationMessagePurpose.Result)
+            .Where(record =>
+                record.TurnId.HasValue
+                && record.Purpose == ConversationMessagePurpose.Result
+                && !ConversationInputCopyFilter.IsAsyncQuestionAnswer(record)
+            )
             .GroupBy(record => record.TurnId!.Value)
             .ToDictionary(
                 group => group.Key,
@@ -255,6 +301,7 @@ public class ProjectConversationAppService
                                         },
                                     }
                                 )
+                                .Select(message => AsyncQuestionMessageHydrator.Hydrate(message, cards))
                         )
                         .ToList()
             );
@@ -269,9 +316,14 @@ public class ProjectConversationAppService
                 {
                     TurnId = turnId,
                     Status = turn.Status.ToString().ToLowerInvariant(),
-                    Input = inputs.TryGetValue(turn.InputMessageId, out var input)
-                        ? TaskExecutionMapper.ToAiMessages(input).FirstOrDefault()
-                        : null,
+                    Input =
+                        inputs.TryGetValue(turn.InputMessageId, out var input)
+                        && !ConversationInputCopyFilter.IsAsyncQuestionAnswer(input)
+                            ? TaskExecutionMapper
+                                .ToAiMessages(input)
+                                .Select(message => AsyncQuestionMessageHydrator.Hydrate(message, cards))
+                                .FirstOrDefault()
+                            : null,
                     Results = results.GetValueOrDefault(turnId) ?? [],
                     HasProcessMessages = hasProcess.Contains(turnId),
                 };
@@ -463,6 +515,7 @@ public class ProjectConversationAppService
                 conversation.Generation,
                 hasAcceptedTurns
             ),
+            conversation.FavoritedAt.HasValue,
             usage,
             resumeState
         );
@@ -567,7 +620,8 @@ public class ProjectConversationAppService
                 conversation.ExtensionId,
                 conversation.Generation,
                 conversation.HasAcceptedTurns
-            )
+            ),
+            conversation.IsFavorite
         );
     }
 
@@ -792,6 +846,7 @@ public class ProjectConversationAppService
             Title = conversation.Title,
             ExtensionId = conversation.ExtensionId,
             HasAcceptedTurns = turns.Any(turn => turn.ProjectConversationId == conversation.Id),
+            IsFavorite = conversation.FavoritedAt.HasValue,
             CreateTime = conversation.CreateTime,
             UpdateTime = conversation.UpdateTime,
         });
@@ -820,6 +875,7 @@ public class ProjectConversationAppService
         public string Title { get; init; } = string.Empty;
         public string ExtensionId { get; init; } = string.Empty;
         public bool HasAcceptedTurns { get; init; }
+        public bool IsFavorite { get; init; }
         public DateTimeOffset CreateTime { get; init; }
         public DateTimeOffset? UpdateTime { get; init; }
     }

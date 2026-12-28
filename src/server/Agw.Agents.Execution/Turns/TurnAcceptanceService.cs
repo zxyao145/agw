@@ -235,6 +235,7 @@ internal sealed class TurnAcceptanceService
         new()
         {
             RequestedAgentflowRevision = request.RequestedAgentflowRevision,
+            AsyncQuestion = input.AsyncQuestion,
             PinnedSnapshot = request.ResumeCheckpoint?.RevisionSnapshot,
             InProcessCheckpointOccurrenceId = request.ResumeCheckpoint?.OccurrenceId,
             CheckpointMutation = request.ResumeCheckpoint?.Mutation,
@@ -643,6 +644,7 @@ internal sealed class TurnAcceptanceService
             MessageId = Guid.TryParse(input.MessageId, out _) ? input.MessageId : Guid.CreateVersion7().ToString("D"),
             CreatedAt = input.CreatedAt ?? _timeProvider.GetUtcNow(),
             Author = input.Author,
+            AsyncQuestion = input.AsyncQuestion,
             Contents = input.Contents,
         };
 

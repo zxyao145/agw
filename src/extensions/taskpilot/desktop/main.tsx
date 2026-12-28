@@ -7,19 +7,20 @@ import "./styles.css";
 let extension: ExtensionApi | null = null;
 let root: Root | null = null;
 
-function render(): void {
+function render(visible: boolean): void {
   if (!extension) return;
   root ??= createRoot(document.getElementById("root")!);
-  root.render(<TaskPilotApp extension={extension} />);
+  root.render(<TaskPilotApp extension={extension} visible={visible} />);
 }
 
 defineView({
   onLoad(loaded) {
     extension = loaded;
     extension.theme.apply();
-    render();
+    render(false);
   },
-  onShow: render,
+  onShow: () => render(true),
+  onHide: () => render(false),
   onUnload() {
     root?.unmount();
     root = null;

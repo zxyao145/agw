@@ -1035,6 +1035,8 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                     .ConfigureAwait(false);
             }
             await turn.MarkRunningAsync(ownershipLost).ConfigureAwait(false);
+            if (manifest.AgentType == AgentRuntimeType.Agent)
+                await sink.DiscardInterruptedStepAsync(services, ownershipLost).ConfigureAwait(false);
             return manifest.AgentType switch
             {
                 AgentRuntimeType.Agent => await RunAgentSegmentAsync(

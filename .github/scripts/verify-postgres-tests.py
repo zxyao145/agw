@@ -28,6 +28,7 @@ job_tests = (
 )
 file_tests = (
     "WriteAsync_TwoHostsWithSameExpectedSha256_SerializesAndOnlyOneSucceeds",
+    "WriteAsync_CancellationConnectionUnavailable_CommittedWriteAndNextWriteSucceed",
     "WriteAsync_LeaseLostBeforeCommit_StaleHolderFailsAndKeepsNewContent",
 )
 project_tests = (

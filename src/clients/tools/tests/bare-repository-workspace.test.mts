@@ -217,6 +217,29 @@ async function assertMenuInsideViewport(page: Page) {
   assert.equal(bounds.hiddenWidth, 0);
 }
 
+test("History_Fetch_ReusesReturnedBranchPage", async (t) => {
+  const { page, errors, rpcRequests, git, proxyUrl, disconnect } = await openRepository(
+    t,
+    "history",
+  );
+  git("config", "http.proxy", proxyUrl);
+  await page.getByTestId("history-commit").first().waitFor();
+  // 暂停文件通知，单独检查 Fetch 和视图广播。Isolate Fetch and its broadcast from file notifications.
+  disconnect();
+  await page.getByText("Reconnecting. History may be out of date.").waitFor();
+  const fetch = page.getByRole("button", { name: "Fetch", exact: true });
+  rpcRequests.length = 0;
+  await fetch.click();
+  await page.locator('button[aria-label="Fetch"]:enabled').waitFor();
+  assert.ok(rpcRequests.some(({ method }) => method === "repositories.fetch"));
+  assert.ok(rpcRequests.some(({ method, input }) => method === "repositories.log" && input.fresh));
+  assert.deepEqual(
+    rpcRequests.filter(({ method }) => method === "repositories.branches"),
+    [],
+  );
+  assert.deepEqual(errors, []);
+});
+
 test(
   "History_ReshownTab_KeepsReferenceAndCommitUntilExplicitlyOpened",
   { timeout: 20_000 },

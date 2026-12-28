@@ -2,7 +2,14 @@ import type { ExtensionApi } from "@agw/extension-sdk";
 import { Extension, type AnyExtension, type Node } from "@tiptap/core";
 import { ListKeymap } from "@tiptap/extension-list";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import { Dropcursor, Gapcursor, Placeholder, TrailingNode, UndoRedo } from "@tiptap/extensions";
+import {
+  Dropcursor,
+  Focus,
+  Gapcursor,
+  Placeholder,
+  TrailingNode,
+  UndoRedo,
+} from "@tiptap/extensions";
 
 import { canTurnIntoSelection, turnInto } from "./block-commands";
 import { CodeBlockView } from "./code-block-view";
@@ -110,12 +117,36 @@ function withNodeViews(extension: AnyExtension, context: EditContext): AnyExtens
   }
 }
 
-/** `Mod+K`、`Mod+Shift+9` 与 `Mod+点击` 打开链接。`Mod+K`, `Mod+Shift+9` and `Mod+click` to open links. */
 function editShortcuts(context: EditContext): Extension {
   return Extension.create({
     name: "editShortcuts",
     addKeyboardShortcuts() {
+      // 浏览器按排版后的当前行移动光标，包括自动换行。The browser uses the current visual line, including wrapping.
+      const lineBoundary = (action: "move" | "extend", direction: "backward" | "forward") => {
+        const { view } = this.editor;
+        const selection = view.dom.ownerDocument.getSelection();
+        if (!selection?.focusNode || !view.dom.contains(selection.focusNode)) return false;
+        const { anchorNode, anchorOffset } = selection;
+        const { anchor, head } = view.state.selection;
+        const headDirection = head < anchor ? "backward" : "forward";
+        if (action === "extend" && head !== anchor && direction !== headDirection) {
+          // 改变方向时先定位到光标所在行的边界。When reversing, start at the boundary on the caret's line.
+          selection.modify("move", headDirection, "lineboundary");
+        }
+        selection.modify("move", direction, "lineboundary");
+        const { focusNode, focusOffset } = selection;
+        if (action === "extend" && anchorNode) {
+          selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+        }
+        const to = view.posAtDOM(focusNode, focusOffset);
+        const from = action === "extend" ? anchor : to;
+        return this.editor.commands.setTextSelection({ from, to });
+      };
       return {
+        Home: () => lineBoundary("move", "backward"),
+        End: () => lineBoundary("move", "forward"),
+        "Shift-Home": () => lineBoundary("extend", "backward"),
+        "Shift-End": () => lineBoundary("extend", "forward"),
         // 有选中的文字或光标在链接中时打开地址输入框；代码块、rawBlock 与 frontMatter 中没有链接。Opens the address
         // input for selected text or a link around the cursor; code blocks, rawBlock and frontMatter have no links.
         "Mod-k": () => {
@@ -159,6 +190,7 @@ export function createEditExtensions(context: EditContext): AnyExtension[] {
     // doc 的第一个子节点可以是 frontMatter，结尾补的节点必须明确为 paragraph。The doc may start with frontMatter, so
     // the node added at the end must be named as paragraph.
     TrailingNode.configure({ node: "paragraph" }),
+    Focus,
     Placeholder.configure({
       includeChildren: true,
       placeholder: ({ node }) =>
@@ -171,7 +203,7 @@ export function createEditExtensions(context: EditContext): AnyExtension[] {
     ListKeymap,
     createSlashCommand(context.slashMenu, context.ui),
     EditorInputRules,
-    MarkdownPaste,
+    MarkdownPaste.configure({ api: context.api, fileUri: context.fileUri }),
     MermaidEditing,
     ReferenceDecorations,
     TableNormalization,

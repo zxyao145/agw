@@ -1,6 +1,7 @@
 import { MessageContentType, type AiMessage } from "@agw/api";
 import {
   getMessageStreamingScopeId,
+  type AsyncQuestionCard,
   type InteractionRequest,
   type InteractionResponse,
   type InteractionSource,
@@ -36,6 +37,8 @@ export type HumanInteractionQuestionResult = {
   items: HumanInteractionQuestionResultItem[];
   callId?: string;
 };
+
+export { readAsyncQuestionCard as parseAsyncQuestionCard } from "@agw/execution-core";
 
 export function getSecretQuestionNames(questions: readonly HumanInteractionQuestion[]): string[] {
   return questions.filter((question) => question.secret).map((question) => question.question);
@@ -134,6 +137,22 @@ export type HumanInteractionQuestionSelection = {
   otherText: string;
 };
 export type HumanInteractionQuestionSelections = Record<string, HumanInteractionQuestionSelection>;
+
+export function getHumanInteractionQuestionKey(question: HumanInteractionQuestion): string {
+  return question.id ?? question.question;
+}
+
+export function toAsyncQuestionFormQuestions(card: AsyncQuestionCard): HumanInteractionQuestion[] {
+  return card.questions.map((question, index) => ({
+    id: `${card.cardId}:${index}`,
+    question: question.title,
+    header: `Question ${index + 1}`,
+    options: (question.options ?? []).map((label) => ({ label, description: "" })),
+    multiSelect: false,
+    allowOther: true,
+    secret: false,
+  }));
+}
 
 export function parseHumanInteractionQuestions(
   payload: unknown,
@@ -397,25 +416,30 @@ export function createQuestionSelections(
 ): HumanInteractionQuestionSelections {
   return Object.fromEntries(
     questions.map((question) => [
-      question.question,
+      getHumanInteractionQuestionKey(question),
       { selected: [], otherSelected: false, otherText: "" },
     ]),
   );
 }
 
+export type BuildQuestionResponseOptions = { useQuestionIds?: boolean };
+
 export function buildQuestionResponse(
   questions: readonly HumanInteractionQuestion[],
   selections: HumanInteractionQuestionSelections,
+  options: BuildQuestionResponseOptions = {},
 ): HumanInteractionQuestionResponse | null {
   const answers: Record<string, string> = {};
   const annotations: NonNullable<HumanInteractionQuestionResponse["annotations"]> = {};
   for (const question of questions) {
-    const selection = selections[question.question];
+    const selectionKey = getHumanInteractionQuestionKey(question);
+    const selection = selections[selectionKey];
     if (!selection) return null;
+    const answerKey = options.useQuestionIds ? selectionKey : question.question;
     if (question.options.length === 0) {
       const text = selection.otherText.trim();
       if (!text) return null;
-      answers[question.question] = text;
+      answers[answerKey] = text;
       continue;
     }
     const selectedLabels = question.options
@@ -425,12 +449,12 @@ export function buildQuestionResponse(
       question.allowOther && selection.otherSelected ? selection.otherText.trim() : "";
     const values = [...selectedLabels, ...(otherText ? [otherText] : [])];
     if (values.length === 0) return null;
-    answers[question.question] = question.multiSelect ? values.join(", ") : values[0]!;
+    answers[answerKey] = question.multiSelect ? values.join(", ") : values[0]!;
     if (!question.multiSelect && selectedLabels.length === 1) {
       const preview = question.options.find(
         (option) => option.label === selectedLabels[0],
       )?.preview;
-      if (preview) annotations[question.question] = { preview };
+      if (preview) annotations[answerKey] = { preview };
     }
   }
   return {

@@ -138,6 +138,23 @@ public sealed class ConversationTurnStore : IConversationTurnStore
         return turn == null ? null : Map(turn);
     }
 
+    public async Task<IReadOnlyList<AsyncQuestionCard>> ListAsyncQuestionsAsync(
+        Guid conversationId,
+        CancellationToken cancellationToken
+    )
+    {
+        var extras = await _dbContext
+            .ProjectConversationTurns.AsNoTracking()
+            .Where(turn => turn.ProjectConversationId == conversationId && turn.RuntimeType == AgentRuntimeType.Agent)
+            .Select(turn => turn.Extra)
+            .ToListAsync(cancellationToken);
+        return extras
+            .Where(extra => extra.AsyncQuestions != null)
+            .SelectMany(extra => extra.AsyncQuestions!)
+            .Select(AsyncQuestionCardMapper.ToContract)
+            .ToArray();
+    }
+
     public async Task<IReadOnlyList<ConversationTurnSnapshot>> ListLatestAsync(
         Guid conversationId,
         CancellationToken cancellationToken
@@ -392,7 +409,7 @@ public sealed class ConversationTurnStore : IConversationTurnStore
     }
 
     internal static ConversationTurnSnapshot Map(ProjectConversationTurn turn) =>
-        new(
+        new ConversationTurnSnapshot(
             turn.Id,
             turn.ProjectConversationId,
             turn.TaskId,
@@ -410,7 +427,10 @@ public sealed class ConversationTurnStore : IConversationTurnStore
             turn.ErrorCode,
             turn.Extra.AgentflowRevision,
             turn.Extra.AgentflowDependencies?.Select(Map).ToArray()
-        );
+        )
+        {
+            AsyncQuestions = turn.Extra.AsyncQuestions?.Select(AsyncQuestionCardMapper.ToContract).ToArray(),
+        };
 
     private static ProjectConversationTurnAgentflowDependency Map(AgentflowDependencyRevisionDto dependency) =>
         new(

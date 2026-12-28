@@ -49,6 +49,12 @@ internal static class TurnMessageFactory
     public static AgwMessage CreateStarted(TurnEnvelope envelope) =>
         Create(AgwMessageTypes.TurnStart, CreateTurnProperties(envelope));
 
+    public static AgwMessage CreateStepDiscarded(long fromSequence, int completedSteps) =>
+        Create(
+            AgwMessageTypes.StepDiscarded,
+            new AdditionalPropertiesDictionary { ["fromSequence"] = fromSequence, ["completedSteps"] = completedSteps }
+        );
+
     public static AgwMessage CreateFinished(TurnEnvelope envelope, string status, int stepCount, string? errorCode)
     {
         var properties = CreateTurnProperties(envelope);

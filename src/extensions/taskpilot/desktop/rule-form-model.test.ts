@@ -83,7 +83,7 @@ test("formFromRule_AgentRule_RoundTripsToTheSameRequest", () => {
     "$.issue.title\n$['issue']['body','user']",
   );
   assert.deepEqual(validateRuleForm(form), {});
-  assert.deepEqual(requestFromRuleForm(form, details), {
+  assert.deepEqual(requestFromRuleForm(form), {
     id: RULE_ID,
     version: 3,
     name: "Issue triage",
@@ -110,9 +110,19 @@ test("formFromRule_AgentRule_RoundTripsToTheSameRequest", () => {
   });
 });
 
+test("requestFromRuleForm_RefreshedRule_KeepsTheEditedVersion", () => {
+  const details = agentDetails();
+  const draft = { ...formFromRule(details), instructions: "Local edit" };
+  details.rule.version++;
+  const request = requestFromRuleForm(draft);
+  assert.equal(request.version, 3);
+  assert.equal(request.id, RULE_ID);
+  assert.equal(request.instructions, "Local edit");
+});
+
 test("requestFromRuleForm_DefaultsToUnattendedAndAllowsInteractiveRuns", () => {
-  assert.equal(requestFromRuleForm(validForm(), null).unattended, true);
-  assert.equal(requestFromRuleForm(validForm({ unattended: false }), null).unattended, false);
+  assert.equal(requestFromRuleForm(validForm()).unattended, true);
+  assert.equal(requestFromRuleForm(validForm({ unattended: false })).unattended, false);
 });
 
 test("formFromRule_CustomGroupKey_KeepsTheGroupKey", () => {
@@ -120,9 +130,9 @@ test("formFromRule_CustomGroupKey_KeepsTheGroupKey", () => {
 
   const form = formFromRule(details);
   assert.equal(form.shareConcurrency, true);
-  assert.equal(requestFromRuleForm(form, details).groupKey, "github");
+  assert.equal(requestFromRuleForm(form).groupKey, "github");
   assert.ok(validateRuleForm({ ...form, groupKey: " " }).groupKey);
-  assert.equal(requestFromRuleForm({ ...form, shareConcurrency: false }, details).groupKey, null);
+  assert.equal(requestFromRuleForm({ ...form, shareConcurrency: false }).groupKey, null);
 });
 
 test("targetOptions_SameIdInBothGroups_UsesTheSelectedKind", () => {
@@ -141,7 +151,7 @@ test("targetOptions_SameIdInBothGroups_UsesTheSelectedKind", () => {
   assert.notEqual(agent.value, flow.value);
   assert.equal(agent.group, "Agents");
   assert.equal(flow.group, "Agentflows");
-  const request = requestFromRuleForm(validForm(flow), null);
+  const request = requestFromRuleForm(validForm(flow));
   assert.equal(request.targetKind, TARGET_KIND.agentflow);
   assert.equal(request.targetId, TARGET_ID);
 });
@@ -149,14 +159,14 @@ test("targetOptions_SameIdInBothGroups_UsesTheSelectedKind", () => {
 test("requestFromRuleForm_MultipleSourcesAndClear_PreservesTheSelection", () => {
   const sourceIds = [SOURCE_ID, "019a4c17-5f00-7a80-8b3d-2b732f48a206"];
   const form = formFromRule({ ...agentDetails(), sourceIds });
-  assert.deepEqual(requestFromRuleForm(form, null).sourceIds, sourceIds);
-  assert.deepEqual(requestFromRuleForm({ ...form, sourceIds: [] }, null).sourceIds, []);
+  assert.deepEqual(requestFromRuleForm(form).sourceIds, sourceIds);
+  assert.deepEqual(requestFromRuleForm({ ...form, sourceIds: [] }).sourceIds, []);
 });
 
 test("requestFromRuleForm_DefaultRetry_IgnoresHiddenCustomSettings", () => {
   const form = validForm({ retryDelayMinutes: "invalid", retryStopThreshold: "0" });
   assert.deepEqual(validateRuleForm(form), {});
-  const { retry } = requestFromRuleForm(form, null);
+  const { retry } = requestFromRuleForm(form);
   assert.deepEqual(retry, {
     delayMinutes: [2, 4, 8, 16, 32],
     notificationThreshold: 3,
@@ -168,7 +178,7 @@ test("requestFromRuleForm_DefaultRetry_IgnoresHiddenCustomSettings", () => {
 test("validateRuleForm_CustomDelay_RequiresOneToSixtyMinutes", () => {
   const form = validForm({ customRetry: true, retryDelayMinutes: "1, 60" });
   assert.deepEqual(validateRuleForm(form), {});
-  assert.deepEqual(requestFromRuleForm(form, null).retry.delayMinutes, [1, 60]);
+  assert.deepEqual(requestFromRuleForm(form).retry.delayMinutes, [1, 60]);
   for (const retryDelayMinutes of ["", "0", "1, 61", "1.5"]) {
     assert.ok(validateRuleForm({ ...form, retryDelayMinutes }).retryDelayMinutes);
   }
@@ -184,7 +194,7 @@ test("requestFromRuleForm_DataScopePaths_KeepOnlyListedExactTypesWithPaths", () 
   });
 
   assert.deepEqual(exactEventTypes(form.eventTypes), ["github.issue.opened"]);
-  assert.deepEqual(requestFromRuleForm(form, null).dataScope, {
+  assert.deepEqual(requestFromRuleForm(form).dataScope, {
     eventPaths: { "github.issue.opened": ["$.issue.title"] },
   });
 });
@@ -201,7 +211,7 @@ test("requestFromRuleForm_DeliveryRule_WritesDeliveryConfigAndClearsAgentOnlyFie
   });
 
   assert.deepEqual(validateRuleForm(form), {});
-  const request = requestFromRuleForm(form, null);
+  const request = requestFromRuleForm(form);
   assert.deepEqual(request.delivery, {
     connectionId: CONNECTION_ID,
     repository: "acme/app",

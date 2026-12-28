@@ -1,5 +1,12 @@
 import type { ExecutionMessage, ExecutionMessageContent } from "@agw/execution-types";
-import { isSteerUserMessage } from "./protocol";
+import {
+  ASYNC_QUESTION_MESSAGE_TYPE,
+  ASYNC_QUESTION_UPDATE_MESSAGE_TYPE,
+  getTurnPosition,
+  isSteerUserMessage,
+  STEP_DISCARDED_MESSAGE_TYPE,
+  type AsyncQuestionCard,
+} from "./protocol";
 
 const TEXT_CONTENT_TYPES = new Set(["TextContent", "text"]);
 const FUNCTION_RESULT_CONTENT_TYPE = "FunctionResultContent";
@@ -90,8 +97,29 @@ export function isUserTurnMessage(message: ExecutionMessage): boolean {
     message.role === "user" &&
     message.additionalProperties?.agentflowInput !== true &&
     message.additionalProperties?.modelHistoryExcluded !== true &&
+    readString(message.additionalProperties?.asyncQuestionId) === undefined &&
     !message.contents.some((content) => content.type === FUNCTION_RESULT_CONTENT_TYPE)
   );
+}
+
+export function getAsyncQuestionUpdate(message: ExecutionMessage): AsyncQuestionCard | null {
+  if (message.additionalProperties?.type !== ASYNC_QUESTION_UPDATE_MESSAGE_TYPE) return null;
+  return readAsyncQuestionCard(message.additionalProperties.asyncQuestion);
+}
+
+export function hasAsyncQuestionCard(
+  messages: readonly ExecutionMessage[],
+  question: Pick<AsyncQuestionCard, "sourceTurnId" | "cardId">,
+): boolean {
+  return findAsyncQuestionCardIndex(messages, question) >= 0;
+}
+
+export function mergeAsyncQuestionCard(
+  current: AsyncQuestionCard,
+  incoming: AsyncQuestionCard,
+): AsyncQuestionCard {
+  if (isTerminalAsyncQuestionStatus(current.status)) return current;
+  return JSON.stringify(current) === JSON.stringify(incoming) ? current : incoming;
 }
 
 export function appendStreamingContents(
@@ -195,11 +223,51 @@ export function mergeStreamingMessages<T extends ExecutionMessage>(
     return messages;
   }
 
-  const updated = [...messages];
+  const asyncQuestionUpdates = incomingMessages.filter(
+    (message) => message.additionalProperties?.type === ASYNC_QUESTION_UPDATE_MESSAGE_TYPE,
+  );
+  const streamingMessages = incomingMessages.filter(
+    (message) => message.additionalProperties?.type !== ASYNC_QUESTION_UPDATE_MESSAGE_TYPE,
+  );
+  if (streamingMessages.length === 0) {
+    return mergeAsyncQuestionUpdates(messages, asyncQuestionUpdates);
+  }
+
+  let updated = [...messages];
   let indexByIdentity: Map<string, number> | undefined;
   const mutableIndexes = new Set<number>();
 
-  for (const incoming of incomingMessages) {
+  for (const incoming of streamingMessages) {
+    if (incoming.additionalProperties?.type === STEP_DISCARDED_MESSAGE_TYPE) {
+      const end = getTurnPosition(incoming);
+      const { fromSequence, completedSteps } = incoming.additionalProperties;
+      if (
+        end &&
+        typeof fromSequence === "number" &&
+        Number.isSafeInteger(fromSequence) &&
+        fromSequence > 0 &&
+        typeof completedSteps === "number" &&
+        Number.isSafeInteger(completedSteps) &&
+        completedSteps >= 0
+      ) {
+        // 序号上界保证重复回放撤销事件时不会删除接管后的输出。
+        // The exclusive upper bound protects replacement output when replaying a discard.
+        updated = updated.filter((message) => {
+          const position = getTurnPosition(message);
+          const step = message.additionalProperties?.stepIndex;
+          return (
+            message.role !== "assistant" ||
+            position?.turnId !== end.turnId ||
+            position.turnSequence < fromSequence ||
+            position.turnSequence >= end.turnSequence ||
+            (typeof step === "number" && step > 0 && step <= completedSteps)
+          );
+        });
+        indexByIdentity = undefined;
+        mutableIndexes.clear();
+      }
+      continue;
+    }
     const tailIndex = updated.length - 1;
     const existingIndex =
       tailIndex >= 0 && hasSameStreamingIdentity(updated[tailIndex], incoming)
@@ -227,6 +295,15 @@ export function mergeStreamingMessages<T extends ExecutionMessage>(
       continue;
     }
 
+    if (isAsyncQuestionCardMessage(incoming)) {
+      updated[existingIndex] = replaceAsyncQuestionCardMessage(updated[existingIndex], incoming);
+      mutableIndexes.add(existingIndex);
+      continue;
+    }
+    if (isAsyncQuestionCardMessage(updated[existingIndex])) {
+      continue;
+    }
+
     if (!mutableIndexes.has(existingIndex)) {
       updated[existingIndex] = cloneStreamingMessage(updated[existingIndex]);
       mutableIndexes.add(existingIndex);
@@ -234,7 +311,113 @@ export function mergeStreamingMessages<T extends ExecutionMessage>(
     appendStreamingContents(updated[existingIndex], incoming);
   }
 
+  return mergeAsyncQuestionUpdates(updated, asyncQuestionUpdates);
+}
+
+function isAsyncQuestionCardMessage(message: ExecutionMessage): boolean {
+  return message.additionalProperties?.type === ASYNC_QUESTION_MESSAGE_TYPE;
+}
+
+function replaceAsyncQuestionCardMessage<T extends ExecutionMessage>(existing: T, incoming: T): T {
+  const replacement = cloneMessage(incoming);
+  if (!replacement.createdAt && existing.createdAt) replacement.createdAt = existing.createdAt;
+  if (!replacement.streamingScopeId && existing.streamingScopeId) {
+    replacement.streamingScopeId = existing.streamingScopeId;
+  }
+  const current = readAsyncQuestionCard(existing.additionalProperties?.asyncQuestion);
+  const next = readAsyncQuestionCard(incoming.additionalProperties?.asyncQuestion);
+  if (
+    current &&
+    next &&
+    current.sourceTurnId === next.sourceTurnId &&
+    current.cardId === next.cardId
+  ) {
+    const asyncQuestion = mergeAsyncQuestionCard(current, next);
+    if (asyncQuestion !== next) {
+      replacement.additionalProperties = {
+        ...incoming.additionalProperties,
+        asyncQuestion,
+      };
+    }
+  }
+  return replacement;
+}
+
+function mergeAsyncQuestionUpdates<T extends ExecutionMessage>(messages: T[], updates: T[]): T[] {
+  let updated = messages;
+  for (const message of updates) {
+    const incoming = getAsyncQuestionUpdate(message);
+    if (!incoming) continue;
+    const index = findAsyncQuestionCardIndex(updated, incoming);
+    if (index < 0) continue;
+    const existing = updated[index];
+    const current = readAsyncQuestionCard(existing.additionalProperties?.asyncQuestion);
+    if (!current) continue;
+    const asyncQuestion = mergeAsyncQuestionCard(current, incoming);
+    if (asyncQuestion === current) continue;
+    if (updated === messages) updated = [...messages];
+    const replacement = cloneMessage(existing);
+    replacement.additionalProperties = {
+      ...existing.additionalProperties,
+      asyncQuestion,
+    };
+    updated[index] = replacement;
+  }
   return updated;
+}
+
+function findAsyncQuestionCardIndex(
+  messages: readonly ExecutionMessage[],
+  question: Pick<AsyncQuestionCard, "sourceTurnId" | "cardId">,
+): number {
+  return messages.findIndex((message) => {
+    if (message.additionalProperties?.type !== ASYNC_QUESTION_MESSAGE_TYPE) return false;
+    const card = readAsyncQuestionCard(message.additionalProperties.asyncQuestion);
+    return card?.sourceTurnId === question.sourceTurnId && card.cardId === question.cardId;
+  });
+}
+
+export function readAsyncQuestionCard(value: unknown): AsyncQuestionCard | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.cardId !== "string" || value.cardId.length === 0) return null;
+  if (typeof value.sourceTurnId !== "string" || value.sourceTurnId.length === 0) return null;
+  if (
+    value.status !== "pending" &&
+    value.status !== "sending" &&
+    value.status !== "answered" &&
+    value.status !== "cancelled"
+  )
+    return null;
+  if (!Array.isArray(value.questions) || value.questions.length === 0) return null;
+  if (
+    !value.questions.every(
+      (question) =>
+        isRecord(question) &&
+        typeof question.title === "string" &&
+        (question.options === undefined ||
+          question.options === null ||
+          (Array.isArray(question.options) &&
+            question.options.every((option) => typeof option === "string"))),
+    )
+  ) {
+    return null;
+  }
+  if (
+    value.answers !== undefined &&
+    value.answers !== null &&
+    (!Array.isArray(value.answers) || !value.answers.every((answer) => typeof answer === "string"))
+  ) {
+    return null;
+  }
+  return value as AsyncQuestionCard;
+}
+
+function isTerminalAsyncQuestionStatus(status: AsyncQuestionCard["status"]): boolean {
+  return status === "answered" || status === "cancelled";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function mergeStreamingMessagesById<T extends ExecutionMessage>(messages: T[]): T[] {
