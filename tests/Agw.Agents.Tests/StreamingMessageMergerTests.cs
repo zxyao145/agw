@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Agw.Agents.Execution.Messaging;
+using Agw.Agents.Execution.Persistence.Durable;
+using Agw.Shared.Utils;
 using Microsoft.Extensions.AI;
 
 namespace Agw.Agents.Tests;
@@ -15,7 +17,7 @@ public sealed class StreamingMessageMergerTests
     [Fact]
     public void Merge_SameBlockDeltas_AppendsBodyAndOverlaysProperties()
     {
-        var pending = StreamingMessageMerger.Own(
+        var pending = new StreamingMessageMerger(
             Delta("message-1", Text("Hel", "block:0", ("first", "a"))) with
             {
                 CreatedAt = FirstAt,
@@ -26,8 +28,8 @@ public sealed class StreamingMessageMergerTests
             CreatedAt = FirstAt.AddSeconds(1),
         };
 
-        Assert.True(StreamingMessageMerger.CanMerge(pending, incoming));
-        var merged = StreamingMessageMerger.Merge(pending, incoming);
+        Assert.True(pending.TryMerge(incoming));
+        var merged = pending.GetMessage();
 
         var content = Assert.IsType<AgwTextContent>(Assert.Single(merged.Contents));
         Assert.Equal("Hello", content.Content);
@@ -39,7 +41,7 @@ public sealed class StreamingMessageMergerTests
     [Fact]
     public void Merge_OtherBlocksAndKinds_AppendContentsInOrder()
     {
-        var pending = StreamingMessageMerger.Own(Delta("message-1", Reasoning("think", "block:0")));
+        var pending = new StreamingMessageMerger(Delta("message-1", Reasoning("think", "block:0")));
         var incoming = Delta(
             "message-1",
             Reasoning("ing", "block:0"),
@@ -47,7 +49,8 @@ public sealed class StreamingMessageMergerTests
             Text("orphan", "block:0")
         );
 
-        var merged = StreamingMessageMerger.Merge(pending, incoming);
+        Assert.True(pending.TryMerge(incoming));
+        var merged = pending.GetMessage();
 
         Assert.Collection(
             merged.Contents,
@@ -58,11 +61,38 @@ public sealed class StreamingMessageMergerTests
     }
 
     [Fact]
+    public void TryMerge_InterleavedBlocks_PreservesTextAcrossReadsAndFreezesSerializedPayload()
+    {
+        var pending = PendingExecutionEvent.Create(Delta("message", Reasoning("思考", "a"), Text("回答", "b")));
+        var delta = Delta("message", Text("文", "b"), Reasoning("字", "a"));
+        for (var index = 0; index < 256; index++)
+            Assert.True(pending.TryMerge(delta));
+
+        var text = Assert.IsType<AgwTextContent>(pending.Message.Contents[1]);
+        Assert.Equal("回答" + new string('文', 256), text.Content);
+        Assert.True(pending.TryMerge(Delta("message", Reasoning("结束", "a"), Text("完成", "b"))));
+
+        var payload = pending.PayloadJson;
+        Assert.False(pending.TryMerge(delta));
+        Assert.Same(payload, pending.PayloadJson);
+        var message = JsonUtil.Deserialize<AgwMessage>(payload)!;
+        Assert.Equal(
+            "思考" + new string('字', 256) + "结束",
+            Assert.IsType<AgwTextReasoningContent>(message.Contents[0]).Content
+        );
+        Assert.Equal(
+            "回答" + new string('文', 256) + "完成",
+            Assert.IsType<AgwTextContent>(message.Contents[1]).Content
+        );
+    }
+
+    [Fact]
     public void Merge_TextWithoutBlockId_AppendsToTrailingTextWithoutBlockId()
     {
-        var pending = StreamingMessageMerger.Own(Delta("message-1", new AgwTextContent { Content = "a" }));
+        var pending = new StreamingMessageMerger(Delta("message-1", new AgwTextContent { Content = "a" }));
 
-        var merged = StreamingMessageMerger.Merge(pending, Delta("message-1", new AgwTextContent { Content = "b" }));
+        Assert.True(pending.TryMerge(Delta("message-1", new AgwTextContent { Content = "b" })));
+        var merged = pending.GetMessage();
 
         Assert.Equal("ab", Assert.IsType<AgwTextContent>(Assert.Single(merged.Contents)).Content);
     }
@@ -74,13 +104,14 @@ public sealed class StreamingMessageMergerTests
         {
             AdditionalProperties = new AdditionalPropertiesDictionary { ["producerScopeId"] = "p", ["stepIndex"] = 1 },
         };
-        var pending = StreamingMessageMerger.Own(original);
+        var pending = new StreamingMessageMerger(original);
         var incoming = Delta("message-1", Text("b", "block:0")) with
         {
             AdditionalProperties = new AdditionalPropertiesDictionary { ["producerScopeId"] = "p", ["stepIndex"] = 2 },
         };
 
-        var merged = StreamingMessageMerger.Merge(pending, incoming);
+        Assert.True(pending.TryMerge(incoming));
+        var merged = pending.GetMessage();
 
         Assert.Equal(2, merged.AdditionalProperties?["stepIndex"]);
         Assert.Equal(1, original.AdditionalProperties?["stepIndex"]);

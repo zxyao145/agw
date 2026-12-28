@@ -420,10 +420,10 @@ internal sealed class BackgroundExecutionHost : BackgroundService
             if (first == last)
                 return text;
 
-            var merged = StreamingMessageMerger.Own(messages[first]);
+            var merged = new StreamingMessageMerger(messages[first]);
             for (var index = first + 1; index <= last; index++)
-                merged = StreamingMessageMerger.Merge(merged, messages[index]);
-            return LastText(merged);
+                merged.Merge(messages[index]);
+            return LastText(merged.GetMessage());
         }
 
         return null;

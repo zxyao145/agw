@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Security.Claims;
 using System.Text.Json;
 using Agw.Infrastructure.Data;
 using Agw.Projects.Application.Persistence;
@@ -244,7 +245,8 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync(cancellationToken);
 
-        var options = CreateOptions(connection);
+        var counter = new CommandCounterInterceptor();
+        var options = CreateOptions(connection, counter);
         _databaseFixture.CopySchemaTo(connection, cancellationToken);
 
         var projectId = Guid.CreateVersion7();
@@ -272,32 +274,50 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         await using var dbContext = new AgwDbContext(options);
         var service = CreateService(dbContext);
 
+        counter.Reset();
         var firstPage = await service.ListResponsesAsync(
             projectId,
             new ProjectConversationListQuery { PageSize = 10 },
             cancellationToken
         );
+        var fullPageCommands = counter.ReaderCommandCount;
+        counter.Reset();
         var secondPage = await service.ListResponsesAsync(
             projectId,
             new ProjectConversationListQuery { PageIndex = 2, PageSize = 10 },
             cancellationToken
         );
+        Assert.Equal(fullPageCommands - 1, counter.ReaderCommandCount);
+        counter.Reset();
         var filtered = await service.ListResponsesAsync(
             projectId,
             new ProjectConversationListQuery { ContextId = "context-4" },
             cancellationToken
         );
+        Assert.Equal(fullPageCommands - 1, counter.ReaderCommandCount);
 
         var expectedIds = conversationIds.OrderByDescending(id => id).ToList();
         Assert.Equal(12, firstPage.Total);
         Assert.Equal(10, firstPage.Items.Count);
         Assert.Equal(expectedIds.Take(10), firstPage.Items.Select(item => item.ConversationId));
         Assert.Equal(expectedIds.Skip(10), secondPage.Items.Select(item => item.ConversationId));
+        Assert.Equal(12, secondPage.Total);
         Assert.Equal(2, secondPage.PageIndex);
         Assert.Equal(10, secondPage.PageSize);
         var filteredConversation = Assert.Single(filtered.Items);
         Assert.Equal("context-4", filteredConversation.ContextId);
         Assert.Equal(1, filtered.Total);
+
+        foreach (var pageIndex in new[] { 3, int.MaxValue })
+        {
+            var beyond = await service.ListResponsesAsync(
+                projectId,
+                new ProjectConversationListQuery { PageIndex = pageIndex, PageSize = 10 },
+                cancellationToken
+            );
+            Assert.Empty(beyond.Items);
+            Assert.Equal(12, beyond.Total);
+        }
     }
 
     [Fact]
@@ -703,6 +723,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         var service = CreateService(dbContext);
 
         var page = await service.ListResponsesAsync(projectId, new ProjectConversationListQuery(), cancellationToken);
+        var detail = await service.GetResponseAsync(projectId, conversationId, cancellationToken);
         var messages = await service.GetMessagePageAsync(
             projectId,
             conversationId,
@@ -712,6 +733,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
 
         Assert.Empty(page.Items);
         Assert.Equal(0, page.Total);
+        Assert.Null(detail);
         Assert.Null(messages);
     }
 
@@ -943,6 +965,107 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         Assert.Contains(persistedEventContextId, contextsById.Keys);
         Assert.Contains(neverStartedEventContextId, contextsById.Keys);
         Assert.DoesNotContain(emptyEventContextId, contextsById.Keys);
+    }
+
+    [Theory]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(100)]
+    public async Task GetResponseAsync_Sqlite_ReadsLatestRecordAndResumeStateWithBoundedRows(int historyCount)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(token);
+        _databaseFixture.CopySchemaTo(connection, token);
+        var counter = new CommandCounterInterceptor();
+        await using var db = new AgwDbContext(CreateOptions(connection, counter));
+        await AssertConversationDetailAsync(db, counter, historyCount);
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test database.")]
+    public Task GetResponseAsync_Postgres_ReadsLatestRecordAndResumeStateWithBoundedRows() =>
+        WithPostgresAsync((db, counter) => AssertConversationDetailAsync(db, counter, 100));
+
+    private static async Task AssertConversationDetailAsync(
+        AgwDbContext db,
+        CommandCounterInterceptor counter,
+        int historyCount
+    )
+    {
+        var token = TestContext.Current.CancellationToken;
+        var project = CreateProject(Guid.CreateVersion7(), "Project");
+        var chat = CreateContext(Guid.CreateVersion7(), project.Id, "detail", "History");
+        db.Projects.Add(project);
+        db.ProjectConversations.Add(chat);
+        var rows = CreateDetailHistory(chat.Id, db.Database.IsSqlite(), historyCount);
+        db.ProjectConversationChatHistories.AddRange(rows);
+        await db.SaveChangesAsync(token);
+        if (db.Database.IsSqlite())
+        {
+            var sameInstant = UsageNow.ToString(
+                "yyyy-MM-dd HH:mm:ss.fffffffzzz",
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                UPDATE project_conversation_chat_history SET create_time = {sameInstant}, metadata = '  '
+                WHERE id = {rows[1].Id}
+                """,
+                token
+            );
+        }
+        counter.Reset();
+
+        var detail = await CreateService(db).GetResponseAsync(project.Id, chat.Id, token);
+
+        Assert.NotNull(detail);
+        Assert.Equal(2, detail.ExecutionCount);
+        Assert.Equal(historyCount - 2, detail.MessageCount);
+        Assert.Equal(TaskExecutionStatus.Failed, detail.LatestStatus);
+        Assert.Equal("task", detail.ErrorMessage);
+        Assert.Equal(new ProjectConversationResumeStateResponse("agent", "original", "plan"), detail.ResumeState);
+        Assert.InRange(counter.ReadCount, 1, db.Database.IsSqlite() ? 48 : 20);
+
+        using var otherUser = UserInfoUtil.Push(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "other")], "Test"))
+        );
+        Assert.Null(await db.ReadConversationDetailHistoryAsync(chat.Id, token));
+    }
+
+    private static ProjectConversationChatHistory[] CreateDetailHistory(Guid conversationId, bool sqlite, int count)
+    {
+        var taskId = Guid.CreateVersion7();
+        var earlier = UsageNow.AddTicks(sqlite ? -1 : -10);
+        if (sqlite)
+            earlier = earlier.ToOffset(TimeSpan.FromHours(8));
+        var rows = Enumerable
+            .Range(0, count)
+            .Select(i => CreateRecord(conversationId, taskId, i, "message", TaskExecutionStatus.Running, earlier))
+            .ToArray();
+        rows[0].UpdateTime = UsageNow;
+        rows[1].Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        rows[1].CreateTime = UsageNow;
+        rows[1].UpdateTime = null;
+        rows[2].Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        rows[2].CreateTime = UsageNow;
+        rows[2].UpdateTime = null;
+        rows[2].Status = TaskExecutionStatus.Failed;
+        rows[2].Error = "record";
+        rows[2].TaskErrorMessage = "task";
+        rows[3].TaskId = Guid.CreateVersion7();
+        rows[3].ConversationSequence = null;
+        rows[4].ConversationPayload = null;
+        foreach (var row in rows)
+            row.Metadata = new() { ["sourceMessageId"] = JsonSerializer.SerializeToElement(row.Id) };
+        rows[0].Metadata = new()
+        {
+            ["targetType"] = JsonSerializer.SerializeToElement("agent"),
+            ["targetId"] = JsonSerializer.SerializeToElement("original"),
+            ["agentMode"] = JsonSerializer.SerializeToElement("execute"),
+        };
+        rows[^2].Metadata = new() { ["agentMode"] = JsonSerializer.SerializeToElement("plan") };
+        rows[^1].Metadata = new() { ["targetId"] = JsonSerializer.SerializeToElement("incomplete") };
+        return rows;
     }
 
     [Fact]
@@ -2419,6 +2542,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
     private sealed class CommandCounterInterceptor : DbCommandInterceptor
     {
         public int ReaderCommandCount { get; private set; }
+        public int ReadCount { get; private set; }
         public List<string> Commands { get; } = [];
         public int StatusRows { get; private set; }
 
@@ -2428,6 +2552,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
             InterceptionResult result
         )
         {
+            ReadCount += eventData.ReadCount;
             if (command.CommandText.Contains("row_number()", StringComparison.OrdinalIgnoreCase))
                 // 完整读取包含最后一次返回 false 的 Read。A full enumeration includes the final unsuccessful Read.
                 StatusRows += eventData.ReadCount - 1;
@@ -2437,6 +2562,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         public void Reset()
         {
             ReaderCommandCount = 0;
+            ReadCount = 0;
             StatusRows = 0;
             Commands.Clear();
         }

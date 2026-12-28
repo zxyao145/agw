@@ -749,6 +749,11 @@ public partial class TaskAppServiceTests
         public IQueryable<ConversationListAggregate> ConversationListAggregates(Guid[] conversationIds) =>
             _dbContext.ConversationListAggregates(conversationIds);
 
+        public Task<ConversationDetailHistory?> ReadConversationDetailHistoryAsync(
+            Guid conversationId,
+            CancellationToken cancellationToken
+        ) => _dbContext.ReadConversationDetailHistoryAsync(conversationId, cancellationToken);
+
         public Task<int> SaveConversationChangesAsync(
             Guid conversationId,
             int expectedGeneration,

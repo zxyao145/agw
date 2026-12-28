@@ -17,28 +17,32 @@ namespace Agw.Agents.Execution.Persistence.Durable;
 /// </summary>
 internal sealed class PendingExecutionEvent
 {
-    private AgwMessage _message;
+    private readonly AgwMessage? _message;
+    private readonly StreamingMessageMerger? _stream;
     private string? _payloadJson;
 
     public PendingExecutionEvent(Guid eventId, AgwMessage message)
         : this(eventId, message, JsonUtil.Serialize(message)) { }
 
-    private PendingExecutionEvent(Guid eventId, AgwMessage ownedMessage, string? payloadJson)
+    private PendingExecutionEvent(Guid eventId, AgwMessage message, string? payloadJson)
     {
         EventId = eventId;
-        _message = ownedMessage;
+        if (payloadJson == null)
+            _stream = new StreamingMessageMerger(message);
+        else
+            _message = message;
         _payloadJson = payloadJson;
     }
 
     public Guid EventId { get; }
 
-    public AgwMessage Message => _message;
+    public AgwMessage Message => _message ?? _stream!.GetMessage();
 
-    public string PayloadJson => _payloadJson ??= JsonUtil.Serialize(_message);
+    public string PayloadJson => _payloadJson ??= JsonUtil.Serialize(Message);
 
     public static PendingExecutionEvent Create(AgwMessage message) =>
         StreamingMessageMerger.CanMerge(message)
-            ? new(Guid.CreateVersion7(), StreamingMessageMerger.Own(message), payloadJson: null)
+            ? new(Guid.CreateVersion7(), message, payloadJson: null)
             : new(Guid.CreateVersion7(), message);
 
     // 迟到的回执需要问答内容，客户端仍只收到状态。Late receipts need answers, while clients receive only the status.
@@ -57,13 +61,7 @@ internal sealed class PendingExecutionEvent
     /// 载荷尚未固定且属于同一消息时并入 incoming。
     /// Merges incoming while the payload is not yet fixed and it belongs to the same message.
     /// </summary>
-    public bool TryMerge(AgwMessage incoming)
-    {
-        if (_payloadJson != null || !StreamingMessageMerger.CanMerge(_message, incoming))
-            return false;
-        _message = StreamingMessageMerger.Merge(_message, incoming);
-        return true;
-    }
+    public bool TryMerge(AgwMessage incoming) => _payloadJson == null && _stream!.TryMerge(incoming);
 }
 
 /// <summary>

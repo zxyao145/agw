@@ -157,7 +157,7 @@ public partial class AgwDbContext
             is SqliteConnection { State: System.Data.ConnectionState.Open } sqlite
         )
             SqliteUtcTicks.Register(sqlite);
-        optionsBuilder.AddInterceptors(MaterializationInterceptor);
+        optionsBuilder.AddInterceptors(MaterializationInterceptor, SqliteUtcTicks.Instance);
         optionsBuilder.ReplaceService<IMigrationsModelDiffer, NoForeignKeyModelDiffer>();
         base.OnConfiguring(optionsBuilder);
     }

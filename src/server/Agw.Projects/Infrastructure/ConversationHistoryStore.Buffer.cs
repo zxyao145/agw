@@ -139,10 +139,7 @@ public sealed partial class ConversationHistoryStore
             {
                 EnsureActive();
                 StartTimer();
-                foreach (var id in source.GetPendingMessageIds())
-                    RegisterMessage(id);
-                if (!_sources.Any(pending => ReferenceEquals(pending.Source, source)))
-                    _sources.Add(new PendingSource(source, scope));
+                RegisterSource(scope, source);
                 BufferedBytes += changedBytes;
                 await FlushIfFullAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -216,10 +213,17 @@ public sealed partial class ConversationHistoryStore
         private long GetMessageOrder(PendingHistoryRecord record) =>
             _messageOrder.GetValueOrDefault(record.Id, long.MaxValue);
 
-        private void RegisterMessage(Guid id)
+        private void RegisterSource(ConversationMessageWriteScope scope, IConversationMessageSource source)
         {
-            if (!_messageOrder.ContainsKey(id))
-                _messageOrder.Add(id, _nextMessageOrder++);
+            var ids = source.GetPendingMessageIds();
+            for (var i = 0; i < ids.Count; i++)
+                if (_messageOrder.TryAdd(ids[i], _nextMessageOrder))
+                    _nextMessageOrder++;
+
+            foreach (var pending in _sources)
+                if (ReferenceEquals(pending.Source, source))
+                    return;
+            _sources.Add(new PendingSource(source, scope));
         }
 
         private void StartTimer()

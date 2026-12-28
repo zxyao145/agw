@@ -24,6 +24,23 @@ public sealed class ConversationToolPairingTests
     }
 
     [Fact]
+    public void Filter_OverlappingCallsWithSameId_PairsOldestAndKeepsOriginalContents()
+    {
+        var first = new FunctionCallContent("call", "first");
+        var second = new FunctionCallContent("call", "second");
+        var text = new TextContent("working");
+        var calls = new ChatMessage(ChatRole.Assistant, [first, text, second]);
+        var answer = new ChatMessage(ChatRole.Tool, [new FunctionResultContent("call", "answer")]);
+        var empty = new ChatMessage(ChatRole.Assistant, new List<AIContent>());
+
+        var result = Filter([empty, calls], [answer]);
+
+        var kept = Assert.Single(result);
+        Assert.Equal([first, text], kept.Contents);
+        Assert.Equal([first, text, second], calls.Contents);
+    }
+
+    [Fact]
     public void Filter_ResultInFollowingRequest_PreservesMatchingHistoricalCall()
     {
         var call = new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("call", "lookup")]);
