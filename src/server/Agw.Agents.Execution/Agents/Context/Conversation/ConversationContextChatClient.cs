@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Agw.Agents.Execution.Agents.Context.Workspace;
 using Agw.Agents.Execution.Agents.History;
 using Agw.Agents.Execution.Agents.Middleware.History;
 using Agw.Shared.Exceptions;
@@ -23,16 +24,19 @@ internal sealed class ConversationContextChatClient : DelegatingChatClient
     private readonly IReadOnlyList<IConversationContextSource> _contextSources;
     private readonly IReadOnlyList<IContextAttachmentSource> _attachmentSources;
     private readonly AgwChatHistoryProvider? _attachmentHistory;
+    private readonly AgentsMdContext? _agentsMd;
 
     public ConversationContextChatClient(
         IChatClient innerClient,
         IReadOnlyList<IConversationContextSource> contextSources,
         IReadOnlyList<IContextAttachmentSource> attachmentSources,
-        AgwChatHistoryProvider? attachmentHistory
+        AgwChatHistoryProvider? attachmentHistory,
+        AgentsMdContext? agentsMd = null
     )
         : base(innerClient)
     {
         _contextSources = contextSources;
+        _agentsMd = agentsMd;
         _attachmentSources = attachmentSources;
         if (attachmentSources.Count > 0)
             _attachmentHistory =
@@ -49,8 +53,11 @@ internal sealed class ConversationContextChatClient : DelegatingChatClient
         CancellationToken cancellationToken = default
     )
     {
-        var request = await PrepareMessagesAsync(messages, cancellationToken).ConfigureAwait(false);
-        return await base.GetResponseAsync(request, options, cancellationToken).ConfigureAwait(false);
+        var (request, state) = await PrepareMessagesAsync(messages, options, cancellationToken).ConfigureAwait(false);
+        var documentCount = state?.Documents.Count ?? 0;
+        var response = await base.GetResponseAsync(request, options, cancellationToken).ConfigureAwait(false);
+        state?.RecordCalls(response.Messages.SelectMany(message => message.Contents), documentCount);
+        return response;
     }
 
     public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -59,15 +66,20 @@ internal sealed class ConversationContextChatClient : DelegatingChatClient
         [EnumeratorCancellation] CancellationToken cancellationToken = default
     )
     {
-        var request = await PrepareMessagesAsync(messages, cancellationToken).ConfigureAwait(false);
+        var (request, state) = await PrepareMessagesAsync(messages, options, cancellationToken).ConfigureAwait(false);
+        var documentCount = state?.Documents.Count ?? 0;
         await foreach (
             var update in base.GetStreamingResponseAsync(request, options, cancellationToken).ConfigureAwait(false)
         )
+        {
+            state?.RecordCalls(update.Contents, documentCount);
             yield return update;
+        }
     }
 
-    private async ValueTask<List<ChatMessage>> PrepareMessagesAsync(
+    private async ValueTask<(List<ChatMessage>, AgentsMdTurnState?)> PrepareMessagesAsync(
         IEnumerable<ChatMessage> messages,
+        ChatOptions? options,
         CancellationToken cancellationToken
     )
     {
@@ -96,7 +108,11 @@ internal sealed class ConversationContextChatClient : DelegatingChatClient
 
         if (contextText is not null)
             request.Insert(0, new ChatMessage(ChatRole.User, contextText));
-        return request;
+        if (_agentsMd == null)
+            return (request, null);
+        var state = AgentsMdTurnState.GetOrCreate(session);
+        _agentsMd.PrepareRequest(state, request, options);
+        return (request, state);
     }
 
     private async ValueTask<string?> GetContextTextAsync(

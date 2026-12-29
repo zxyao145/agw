@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Agents.Context.Workspace;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -24,6 +25,8 @@ public sealed class ResolvedAgentDefinition
     public required ChatHistoryProvider ChatHistoryProvider { get; init; }
 
     public AIContextProvider? CompactionProvider { get; init; }
+
+    internal AgentsMdContext? AgentsMd { get; init; }
 
     public int? MaxOutputTokens { get; init; }
 

@@ -162,13 +162,18 @@ public static class AgwAgentExtensions
                 loggerFactory.CreateLogger<ModelCallScopeChatClient>()
             ));
         ConfigureHistoryPipeline(chatClientBuilder, definition, loggerFactory);
-        if (capabilities.ConversationContextSources.Count > 0 || capabilities.ContextAttachmentSources.Count > 0)
+        if (
+            definition.AgentsMd != null
+            || capabilities.ConversationContextSources.Count > 0
+            || capabilities.ContextAttachmentSources.Count > 0
+        )
         {
             chatClientBuilder.Use(innerClient => new ConversationContextChatClient(
                 innerClient,
                 capabilities.ConversationContextSources,
                 capabilities.ContextAttachmentSources,
-                history
+                history,
+                definition.AgentsMd
             ));
         }
 
@@ -197,7 +202,8 @@ public static class AgwAgentExtensions
     {
         var toolInvocationExceptionHandler = new ToolInvocationExceptionHandler(
             loggerFactory.CreateLogger<ToolInvocationExceptionHandler>(),
-            definition.CaptureMessageContent
+            definition.CaptureMessageContent,
+            definition.AgentsMd
         );
         builder
             // 将批准绑定到原始调用，保留同一批次中无需审批的调用。
@@ -239,7 +245,21 @@ public static class AgwAgentExtensions
             // Appends the Steer inputs the user submitted while the turn runs to the end of this request, organized and saved to history with the tool results.
             .Use(static innerClient => new SteerInjectionChatClient(innerClient))
             // 将执行期间追加的消息加入本次请求，一起整理并保存到历史。
-            .UseMessageInjection()
+            .UseMessageInjection();
+        // 在加载历史之前识别本轮输入和 Steer 中的文件引用。
+        // Resolve mentions in current inputs and steers before loading conversation history.
+        if (definition.AgentsMd is { } instructions)
+        {
+            chatClientBuilder.Use(
+                async (messages, options, next, token) =>
+                {
+                    var inputs = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
+                    await instructions.DiscoverInputAsync(inputs, token).ConfigureAwait(false);
+                    await next(inputs, options, token).ConfigureAwait(false);
+                }
+            );
+        }
+        chatClientBuilder
             // 保存前先整理消息顺序，让 Tool 调用和对应结果相邻。
             .Use(static innerClient => new FunctionResultOrderingChatClient(innerClient))
             // 每次 Model 请求前加载历史，请求成功后保存新消息，保留 Function Loop 的中间进度。
@@ -285,7 +305,7 @@ public static class AgwAgentExtensions
             );
         }
 
-        ConfigureToolFeedback(agentBuilder, capabilities, modeProvider);
+        ConfigureToolFeedback(agentBuilder, capabilities, modeProvider, definition.AgentsMd != null);
 
         var interactions =
             services.GetService(typeof(HumanInteractionContextAccessor)) as HumanInteractionContextAccessor;
@@ -300,7 +320,8 @@ public static class AgwAgentExtensions
     private static void ConfigureToolFeedback(
         AIAgentBuilder agentBuilder,
         AgentCapabilityComposition capabilities,
-        AgentModeProvider? modeProvider
+        AgentModeProvider? modeProvider,
+        bool hasProjectInstructions
     )
     {
         // 用 GetService 查找 AgwTodoProvider，即使它被其他 Provider 包装也能找到。
@@ -308,7 +329,8 @@ public static class AgwAgentExtensions
             .ContextProviders.Select(static provider => provider.GetService<AgwTodoProvider>())
             .FirstOrDefault(static provider => provider != null);
         if (
-            todoProvider != null
+            hasProjectInstructions
+            || todoProvider != null
             || modeProvider != null
             || capabilities.ToolWarnings.Count > 0
             || capabilities.ToolInvocationWarnings.Count > 0

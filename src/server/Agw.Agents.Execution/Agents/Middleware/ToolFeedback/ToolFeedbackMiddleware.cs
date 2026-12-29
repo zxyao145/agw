@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Agw.Agents.Execution.Agents.Context.Workspace;
 using Agw.Agents.Execution.Agents.Tools;
 using Agw.Tools.Impl.ToolBlocks.Todo;
 using Microsoft.Agents.AI;
@@ -121,6 +122,7 @@ internal sealed class ToolFeedbackMiddleware
                 .RunAsync(inputMessages, session, options, cancellationToken)
                 .ConfigureAwait(false);
             var rewritten = new List<ChatMessage>(prelude);
+            rewritten.AddRange(ProjectWarnings(session));
             foreach (var message in response.Messages)
             {
                 RegisterCalls(message.Contents, state, includeWarnings: true);
@@ -203,6 +205,8 @@ internal sealed class ToolFeedbackMiddleware
                     .ConfigureAwait(false)
             )
             {
+                foreach (var warning in ProjectWarnings(session))
+                    yield return ToolStateSnapshots.ToUpdate(warning);
                 RegisterCalls(update.Contents, state, includeWarnings: true);
                 foreach (var warning in CreateInvocationWarnings(update.Contents, state))
                     yield return ToolStateSnapshots.ToUpdate(warning);
@@ -453,6 +457,17 @@ internal sealed class ToolFeedbackMiddleware
     /// <para>已标记为工具告警的 System 消息。</para>
     /// <para>System message marked as a tool warning.</para>
     /// </returns>
+    private static IEnumerable<ChatMessage> ProjectWarnings(AgentSession? session)
+    {
+        var state = AgentsMdTurnState.Read(session);
+        while (state != null && state.SentWarnings < state.Warnings.Count)
+        {
+            var message = CreateWarning(state.Warnings[state.SentWarnings++]);
+            message.AdditionalProperties!["persistSeparately"] = true;
+            yield return message;
+        }
+    }
+
     private static ChatMessage CreateWarning(string warning) =>
         new(ChatRole.System, [new TextContent(warning)])
         {

@@ -742,6 +742,11 @@ public static class ErrorCodes
         "The Agentflow revision is referenced by an active execution or a resumable checkpoint.",
         HttpStatusCode.Conflict
     );
+    public static readonly ErrorCode ProjectInstructionsReviewRequired = new(
+        409_0041,
+        "File operation not executed. Review the newly loaded AGENTS.md instructions before retrying.",
+        HttpStatusCode.Conflict
+    );
 
     public static readonly ErrorCode FileTooLarge = new(
         413_0001,

@@ -217,6 +217,51 @@ async function assertMenuInsideViewport(page: Page) {
   assert.equal(bounds.hiddenWidth, 0);
 }
 
+test("History_BranchRebased_ReloadsCommitsAndKeepsSelection", { timeout: 20_000 }, async (t) => {
+  const { page, errors, git, older, newer, rpcRequests } = await openRepository(t, "history");
+  const picker = page.getByRole("button", { name: "History reference" });
+  await picker.click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  await page.locator(`[data-commit-id="${newer}"]`).waitFor();
+  const base = page.locator(`[data-commit-id="${git("rev-parse", "A")}"]`);
+  await base.click();
+  rpcRequests.length = 0;
+
+  git("rebase", "--onto", "A", older, "B");
+  const head = git("rev-parse", "B");
+  await page.locator(`[data-commit-id="${head}"]`).waitFor();
+  assert.equal(await page.locator(`[data-commit-id="${newer}"]`).count(), 0);
+  assert.equal(await base.getAttribute("aria-pressed"), "true");
+  assert.equal(await picker.textContent(), "B");
+  assert.equal(rpcRequests.filter(({ method }) => method === "repositories.log").length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("History_BranchRenamedDuringReload_KeepsCommitsForRetry", { timeout: 20_000 }, async (t) => {
+  const { page, errors, git, newer, beforeRequest } = await openRepository(t, "history");
+  const commits = page.getByTestId("history-commit");
+  await commits.first().waitFor();
+  beforeRequest(({ method }) => {
+    if (method !== "repositories.log") return;
+    beforeRequest(undefined);
+    git("branch", "-m", "A", "renamed");
+  });
+  git("branch", "-f", "A", "B");
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await retry.waitFor();
+  assert.equal(await commits.first().getAttribute("data-commit-id"), git("rev-parse", "main"));
+
+  beforeRequest(({ method }) => {
+    if (method !== "repositories.log") return;
+    beforeRequest(undefined);
+    git("branch", "-m", "renamed", "A");
+  });
+  await retry.click();
+  await page.locator(`[data-commit-id="${newer}"]`).waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test("History_Fetch_ReusesReturnedBranchPage", async (t) => {
   const { page, errors, rpcRequests, git, proxyUrl, disconnect } = await openRepository(
     t,

@@ -1,5 +1,6 @@
 using System.ClientModel;
 using Agw.Agents.Execution.Agents.Composition;
+using Agw.Agents.Execution.Agents.Context.Workspace;
 using Agw.Agents.Execution.Agents.Contracts;
 using Agw.Agents.Execution.Agents.ExternalAgents;
 using Agw.Agents.Execution.Agents.History;
@@ -174,6 +175,15 @@ public partial class AgentRuntimeFactory
                     ModelId = model.Name,
                     CaptureMessageContent = _captureMessageContent,
                     ChatHistoryProvider = historyProvider,
+                    AgentsMd = new AgentsMdContext(
+                        new AgentsMdReader(
+                            _fileSystemResolver,
+                            project.Id,
+                            AgentRuntimeFactoryUtil.GetWorkspaceSnapshot(project),
+                            _logger
+                        ),
+                        model.MaxContextWindowTokens - model.MaxOutputTokens
+                    ),
                     CompactionProvider = new CompactionProvider(
                         ContextWindowCompactionPipeline.Create(model.MaxContextWindowTokens, model.MaxOutputTokens),
                         stateKey: $"agw.compaction.{agentDefinition.Id:N}",
