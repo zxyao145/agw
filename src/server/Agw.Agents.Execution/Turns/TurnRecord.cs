@@ -1,3 +1,4 @@
+using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.Steering;
 using Agw.Projects.Contracts.History;
@@ -29,6 +30,8 @@ internal sealed class TurnRecord
     }
 
     public Guid TurnId { get; }
+    public DurableLease? Lease { get; init; }
+    public CancellationToken OwnershipLost { get; init; }
 
     /// <summary>
     /// 受理时已经写入的用户输入行；执行过程不再写入这条消息。

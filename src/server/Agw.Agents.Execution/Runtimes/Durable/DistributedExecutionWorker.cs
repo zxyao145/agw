@@ -36,20 +36,25 @@ internal sealed class DistributedExecutionWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _scheduler.Stopping);
+        using var registration = shutdown.Token.Register(() =>
+            _logger.LogInformation("Distributed execution worker received shutdown.")
+        );
+        var token = shutdown.Token;
         try
         {
             while (!_initializationState.IsInitialized)
             {
-                await DelayAsync(stoppingToken).ConfigureAwait(false);
+                await DelayAsync(token).ConfigureAwait(false);
             }
 
-            while (!stoppingToken.IsCancellationRequested)
+            while (!token.IsCancellationRequested)
             {
-                await ClaimAvailableAsync(stoppingToken).ConfigureAwait(false);
-                await WaitForWorkOrPollAsync(stoppingToken).ConfigureAwait(false);
+                await ClaimAvailableAsync(token).ConfigureAwait(false);
+                await WaitForWorkOrPollAsync(token).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             return;
         }

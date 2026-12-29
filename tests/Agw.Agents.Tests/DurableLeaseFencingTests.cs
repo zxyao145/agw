@@ -22,6 +22,24 @@ namespace Agw.Agents.Tests;
 public sealed partial class DurableExecutionStoreTests
 {
     [Fact]
+    public async Task RunLeasedSegmentAsync_ShutdownBeforeLoad_ReleasesWithoutRetryingCancelledTurns()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var id = await RegisterAsync();
+        var old = await ClaimAsync(id);
+        using var stopped = new CancellationTokenSource();
+        await stopped.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _kit.Coordinator.RunLeasedSegmentAsync(old, stopped.Token)
+        );
+        var next = await ClaimAsync(id, "worker-b");
+        Assert.Equal(old.Epoch + 1, next.Epoch);
+        Assert.True(await _kit.Coordinator.InterruptAsync(id, UserId, reason: null, token));
+        Assert.False(await _kit.Leases.TryReleaseAsync(next, token));
+        Assert.Null(await _kit.Leases.TryClaimAsync(id, "worker-c", LeaseDuration, token));
+    }
+
+    [Fact]
     public async Task AppendAsync_ConcurrentCommits_AssignContiguousSequences()
     {
         // Arrange

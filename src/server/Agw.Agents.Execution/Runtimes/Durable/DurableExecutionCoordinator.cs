@@ -125,15 +125,14 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
     }
 
     /// <summary>
-    /// 受理实例有名额时立即领取执行；排队记录由 Worker 领取。
-    /// The accepting instance claims execution immediately when capacity is available; workers claim queued records.
+    /// 受理后立即唤醒本地 Worker，所有请求按同一优先顺序竞争名额。
+    /// Wake the local worker on acceptance so all requests compete for slots under the same priority policy.
     /// </summary>
-    public async Task<ExecutionReceipt> StartAsync(ExecutionRequest request, CancellationToken cancellationToken)
+    public Task<ExecutionReceipt> StartAsync(ExecutionRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (_scheduler != null)
-            await _scheduler.TryStartAsync(request.TurnId, cancellationToken).ConfigureAwait(false);
-        return new ExecutionReceipt(request.TurnId, Accepted: true);
+        _scheduler?.NotifyWorkAvailable();
+        return Task.FromResult(new ExecutionReceipt(request.TurnId, Accepted: true));
     }
 
     /// <summary>
@@ -849,7 +848,7 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
                 return;
             using var owner = UserInfoUtil.Push(CreateUserPrincipal(snapshot.Manifest.UserId));
             var guard = _leases.CreateGuard(lease, ownership);
-            using var renewalStop = new CancellationTokenSource();
+            using var renewalStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var renewals = Channel.CreateBounded<bool>(1);
             var renewal = RenewLeaseAsync(lease, ownership, renewals.Writer, renewalStop.Token);
             try
@@ -903,8 +902,31 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
         }
         finally
         {
-            _localTurns.TryRemove(new KeyValuePair<Guid, CancellationTokenSource>(lease.TurnId, ownership));
+            try
+            {
+                if (stoppingToken.IsCancellationRequested)
+                    await ReleaseOnShutdownAsync(lease).ConfigureAwait(false);
+            }
+            finally
+            {
+                _localTurns.TryRemove(new KeyValuePair<Guid, CancellationTokenSource>(lease.TurnId, ownership));
+            }
         }
+    }
+
+    // 执行流、用量结算和续租都已退出。停机令牌已取消，单独限制交接时间。
+    // Streaming, usage settlement and renewal have exited. Bound cleanup independently of host cancellation.
+    private async Task ReleaseOnShutdownAsync(DurableLease lease)
+    {
+        using var systemScope = UserInfoUtil.PushSystemScope();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1), _timeProvider);
+        if (await _leases.TryReleaseAsync(lease, timeout.Token).ConfigureAwait(false))
+            _logger.LogInformation(
+                "Worker {WorkerId} released turn {TurnId} epoch {LeaseEpoch} on shutdown.",
+                lease.WorkerId,
+                lease.TurnId,
+                lease.Epoch
+            );
     }
 
     /// <summary>
@@ -994,7 +1016,11 @@ internal sealed class DurableExecutionCoordinator : IExecutionCoordinator
             ownershipLost,
             entries => DispatchQuestions(input.TurnId, manifest.UserId, entries)
         );
-        var turn = new TurnRecord(_scopeFactory, input.TurnId, GetInputMessageId(manifest), guard);
+        var turn = new TurnRecord(_scopeFactory, input.TurnId, GetInputMessageId(manifest), guard)
+        {
+            Lease = lease,
+            OwnershipLost = ownershipLost,
+        };
         var scope = ExecutionScope.Create(
             context,
             task.TaskId,

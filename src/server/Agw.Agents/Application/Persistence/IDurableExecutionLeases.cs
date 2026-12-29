@@ -34,8 +34,15 @@ public interface IDurableExecutionLeases
         TimeSpan leaseDuration,
         int limit,
         IReadOnlyCollection<Guid> excludedTurnIds,
+        int consecutiveTakeovers,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// 停机时仅释放仍由本实例持有的租约，使其他实例可以立即接管。
+    /// On shutdown expire only the lease still held by this worker, making it immediately claimable.
+    /// </summary>
+    Task<bool> TryReleaseAsync(DurableLease lease, CancellationToken cancellationToken);
 
     /// <summary>
     /// 以 WorkerId + LeaseEpoch 与仍然有效的租约为条件续期；返回假表示租约已经失去。

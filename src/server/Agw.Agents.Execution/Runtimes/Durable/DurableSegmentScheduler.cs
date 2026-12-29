@@ -33,6 +33,7 @@ internal sealed class DurableSegmentScheduler
     private readonly TimeSpan _leaseDuration;
     private readonly SemaphoreSlim _slots;
     private readonly SemaphoreSlim _claimGate = new(1, 1);
+    private int _consecutiveTakeovers;
     private readonly Channel<byte> _workAvailable = Channel.CreateBounded<byte>(
         new BoundedChannelOptions(1)
         {
@@ -62,59 +63,12 @@ internal sealed class DurableSegmentScheduler
     }
 
     public int RunningCount => _running.Count;
+    public CancellationToken Stopping => _stopping;
 
     public void NotifyWorkAvailable() => _workAvailable.Writer.TryWrite(0);
 
     public Task WaitForWorkAsync(CancellationToken cancellationToken) =>
         _workAvailable.Reader.ReadAsync(cancellationToken).AsTask();
-
-    /// <summary>
-    /// 本地受理与 Worker 共用名额：预留名额后领取租约，再开始后台执行。
-    /// Local acceptance and workers share capacity: reserve a slot, claim the lease, then start background execution.
-    /// </summary>
-    public async Task<bool> TryStartAsync(Guid turnId, CancellationToken cancellationToken)
-    {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
-        linked.Token.ThrowIfCancellationRequested();
-        if (_slots.CurrentCount == 0)
-            return false;
-        await _claimGate.WaitAsync(linked.Token).ConfigureAwait(false);
-        TaskCompletionSource completion;
-        try
-        {
-            if (!_slots.Wait(0))
-                return false;
-            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!_running.TryAdd(turnId, completion))
-            {
-                _slots.Release();
-                NotifyWorkAvailable();
-                return false;
-            }
-        }
-        finally
-        {
-            _claimGate.Release();
-        }
-
-        var started = false;
-        try
-        {
-            var lease = await _leases
-                .TryClaimAsync(turnId, _identity.Id, _leaseDuration, linked.Token)
-                .ConfigureAwait(false);
-            if (lease == null)
-                return false;
-            Start(lease, completion);
-            started = true;
-            return true;
-        }
-        finally
-        {
-            if (!started)
-                Complete(turnId, completion);
-        }
-    }
 
     /// <summary>
     /// 先预留本地名额，再以一次数据库事务领取可运行记录。
@@ -136,10 +90,25 @@ internal sealed class DurableSegmentScheduler
                 return 0;
 
             var leases = await _leases
-                .TryClaimBatchAsync(_identity.Id, _leaseDuration, reservedSlots, _running.Keys.ToArray(), linked.Token)
+                .TryClaimBatchAsync(
+                    _identity.Id,
+                    _leaseDuration,
+                    reservedSlots,
+                    _running.Keys.ToArray(),
+                    _consecutiveTakeovers,
+                    linked.Token
+                )
                 .ConfigureAwait(false);
             foreach (var lease in leases)
             {
+                _consecutiveTakeovers = lease.IsTakeover ? Math.Min(_consecutiveTakeovers + 1, 3) : 0;
+                _logger.LogInformation(
+                    "Worker {WorkerId} claimed turn {TurnId} epoch {LeaseEpoch}, takeover {IsTakeover}.",
+                    lease.WorkerId,
+                    lease.TurnId,
+                    lease.Epoch,
+                    lease.IsTakeover
+                );
                 var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 if (!_running.TryAdd(lease.TurnId, completion))
                     throw new AgwException(
@@ -201,7 +170,9 @@ internal sealed class DurableSegmentScheduler
     private void Complete(Guid turnId, TaskCompletionSource completion)
     {
         _running.TryRemove(new KeyValuePair<Guid, TaskCompletionSource>(turnId, completion));
-        _slots.Release();
+        var previouslyFree = _slots.Release();
+        if (previouslyFree == 0)
+            _logger.LogInformation("Worker {WorkerId} freed a slot after turn {TurnId}.", _identity.Id, turnId);
         completion.TrySetResult();
         NotifyWorkAvailable();
     }

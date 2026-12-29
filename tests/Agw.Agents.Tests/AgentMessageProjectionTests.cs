@@ -372,7 +372,38 @@ public sealed class AgentMessageProjectionTests
         Assert.Equal(2, projection.ReadMessages().Count);
     }
 
-    internal static AgentMessageProjection CreateProjection() =>
+    [Fact]
+    public void CapturePending_DurableStream_KeepsDraftOutOfPeriodicHistoryUntilComplete()
+    {
+        var projection = CreateProjection(deferStreamingText: true);
+        var committed = projection.Put(Message("done", messageId: "previous"), stepIndex: 1);
+        var live = projection.Append(Message("partial"), stepIndex: 2);
+        var flush = projection.CapturePending();
+        Assert.Equal(committed.MessageId, Assert.Single(flush).Message.MessageId);
+        projection.Acknowledge(flush);
+        Assert.Empty(projection.CapturePending());
+        Assert.Equal("partial", live.Text);
+        projection.Append(Message(" answer"), stepIndex: 2);
+        projection.Complete();
+        var saved = Assert.Single(projection.CapturePending(), row => row.Message.MessageId == live.MessageId);
+        Assert.Equal("partial answer", saved.Message.Text);
+    }
+
+    [Fact]
+    public void CapturePending_DurableStream_KeepsInputAndCalibratedMessagesVisible()
+    {
+        var projection = CreateProjection(deferStreamingText: true);
+        var input = projection.Put(new ChatMessage(ChatRole.User, "prompt") { MessageId = "user" }, stepIndex: 0);
+        var first = projection.Append(Message("par"), stepIndex: 1);
+        Assert.Equal(input.MessageId, Assert.Single(projection.CapturePending()).Message.MessageId);
+        projection.Acknowledge(projection.CapturePending());
+        projection.Put(Message("partial"), stepIndex: 1);
+        var calibrated = Assert.Single(projection.CapturePending());
+        Assert.Equal(first.MessageId, calibrated.Message.MessageId);
+        Assert.Equal("partial", calibrated.Message.Text);
+    }
+
+    internal static AgentMessageProjection CreateProjection(bool deferStreamingText = false) =>
         new(
             new ConversationMessageWriteScope
             {
@@ -381,7 +412,8 @@ public sealed class AgentMessageProjectionTests
                 Generation = 0,
                 ProducerId = Guid.NewGuid(),
             },
-            TimeProvider.System
+            TimeProvider.System,
+            deferStreamingText
         );
 
     private static ChatMessage Message(string text, string blockId = "text", string messageId = "message") =>

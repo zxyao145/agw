@@ -216,7 +216,10 @@ export type ExecutionHubHandlers = {
 };
 
 /** 构建固定使用 WebSocket 的 SignalR 连接参数，并按当前运行环境附加 Bearer Token。 */
-export function buildExecutionHubOptions(runtime: ExecutionRuntimeConfig = executionRuntime) {
+export function buildExecutionHubOptions(
+  runtime: ExecutionRuntimeConfig = executionRuntime,
+  getReconnectState?: () => ExecutionReconnectState | null,
+) {
   const baseUrl = runtime.baseUrl.replace(/\/+$/u, "");
   const options: IHttpConnectionOptions & { WebSocket?: typeof WebSocket } = {
     transport: HttpTransportType.WebSockets,
@@ -225,6 +228,31 @@ export function buildExecutionHubOptions(runtime: ExecutionRuntimeConfig = execu
     ...(runtime.token ? { accessTokenFactory: async () => runtime.token! } : {}),
     ...(runtime.webSocket ? { WebSocket: runtime.webSocket } : {}),
   };
+  const Socket =
+    runtime.webSocket ?? (typeof window === "undefined" ? undefined : window.WebSocket);
+  if (Socket && getReconnectState) {
+    const currentState = getReconnectState;
+    // SignalR 在握手结束后才安排下一次重试。仅限制前两次重连的建连时间。
+    // SignalR waits for the upgrade before retrying. Bound only the first two reconnect handshakes.
+    options.WebSocket = class extends Socket {
+      constructor(...args: ConstructorParameters<typeof WebSocket>) {
+        super(...args);
+        const state = currentState();
+        if (state?.status !== "reconnecting" || state.retryAttempt > 2) return;
+
+        const timeout = setTimeout(() => {
+          if (this.readyState === this.CONNECTING) this.close();
+        }, 1_000);
+        const clear = () => {
+          clearTimeout(timeout);
+          this.removeEventListener("open", clear);
+          this.removeEventListener("close", clear);
+        };
+        this.addEventListener("open", clear);
+        this.addEventListener("close", clear);
+      }
+    };
+  }
   return {
     url: `${baseUrl}/api/hubs/exec`,
     options,
@@ -341,7 +369,7 @@ export class ExecutionSession {
     this.handlers = handlers;
     this.observer = observer;
     this.extensionId = extensionId;
-    const hub = buildExecutionHubOptions(runtime);
+    const hub = buildExecutionHubOptions(runtime, () => this.reconnectState);
     const reconnectPolicy: IRetryPolicy = {
       nextRetryDelayInMilliseconds: (context) => {
         const retryDelayMs = getExecutionReconnectDelay(context.previousRetryCount);

@@ -592,14 +592,14 @@ test("manual reconnect consumes the current attempt and waits on the next after 
       elapsedMilliseconds: 7_000,
       retryReason: new Error("offline"),
     });
-    assert.equal(scheduledDelayMs, 3_300);
+    assert.equal(scheduledDelayMs, 440);
     assert.equal(random.mock.callCount(), 1, "schedule samples jitter once");
     connection.state = HubConnectionState.Reconnecting;
     reconnectingCallback?.();
     assert.deepEqual(reconnectStates.at(-1), {
       status: "reconnecting",
       retryAttempt: 3,
-      retryDelayMs: 3_300,
+      retryDelayMs: 440,
     });
 
     assert.equal(
@@ -656,7 +656,7 @@ test("manual reconnect consumes the current attempt and waits on the next after 
     assert.equal(startCount, 4);
     assert.deepEqual(reconnectStates.slice(-2), [
       { status: "reconnecting", retryAttempt: 1, retryDelayMs: 0 },
-      { status: "reconnecting", retryAttempt: 2, retryDelayMs: 2_200 },
+      { status: "reconnecting", retryAttempt: 2, retryDelayMs: 220 },
     ]);
 
     const restartedAndContinuedCycle = client.retryConnection();
@@ -1049,13 +1049,13 @@ test("execution reconnect uses the configured retry schedule and then stops", as
 
   assert.deepEqual(
     [...executionReconnectDelaysMs],
-    [1_000, 2_000, 3_000, 5_000, 8_000, 13_000, 21_000, 34_000, 55_000, 60_000],
+    [100, 200, 400, 5_000, 8_000, 13_000, 21_000, 34_000, 55_000, 60_000],
   );
   assert.deepEqual(
     Array.from({ length: executionReconnectDelaysMs.length + 1 }, (_, retryCount) =>
       getExecutionReconnectDelay(retryCount),
     ),
-    [1_000, 2_000, 3_000, 5_000, 8_000, 13_000, 21_000, 34_000, 55_000, 60_000, null],
+    [100, 200, 400, 5_000, 8_000, 13_000, 21_000, 34_000, 55_000, 60_000, null],
   );
   assert.equal(
     isExecutionReconnectExhausted({

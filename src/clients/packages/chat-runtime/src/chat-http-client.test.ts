@@ -624,7 +624,8 @@ test("an extension session carries its origin and connects with the given runtim
       ),
     );
     assert.equal(hubs[0]!.url, "https://extension.test/api/hubs/exec");
-    assert.equal(hubs[0]!.connectionOptions.WebSocket, ExtensionWebSocket);
+    const socket = hubs[0]!.connectionOptions.WebSocket;
+    assert.ok(typeof socket === "function" && socket.prototype instanceof ExtensionWebSocket);
   } finally {
     await session.dispose();
   }
