@@ -468,8 +468,8 @@ function HistoryPage({
     branches,
     localBranch ? undefined : params?.ref,
   );
-  const branch = localBranch ?? remoteBranch;
-  const moved = Boolean(branch && head && branch.head !== head);
+  const branchHead = (localBranch ?? remoteBranch)?.head;
+  const movedTo = head && branchHead !== head ? branchHead : undefined;
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [activeCommitId, setActiveCommitId] = useState("");
   const selectionAnchor = useRef("");
@@ -535,6 +535,7 @@ function HistoryPage({
         selectionAnchor.current = params.commit ?? "";
       }
       setLoading(true);
+      setLoadingMore(false);
       setError("");
       try {
         const page = await api.repositories.log({
@@ -589,6 +590,10 @@ function HistoryPage({
   });
 
   useEffect(() => {
+    if (movedTo && loadedHistoryKey.current === historyKey(params)) void loadHistory(true);
+  }, [loadHistory, movedTo, params]);
+
+  useEffect(() => {
     if (!params || !started) return;
     void loadHistory();
     void loadBranches();
@@ -601,7 +606,7 @@ function HistoryPage({
   }, [api, loadBranches, params?.repository, project.id]);
 
   const loadMore = useCallback(async () => {
-    if (!params || !head || !hasMore || loadingMore) return;
+    if (!params || !head || !hasMore || loading || loadingMore) return;
     const generation = historyGeneration.current;
     const requestKey = historyKey(params);
     setLoadingMore(true);
@@ -627,7 +632,7 @@ function HistoryPage({
       if (generation === historyGeneration.current && historyKey(paramsRef.current) === requestKey)
         setLoadingMore(false);
     }
-  }, [api, commits.length, graphState, hasMore, head, loadingMore, params, project.id]);
+  }, [api, commits.length, graphState, hasMore, head, loading, loadingMore, params, project.id]);
 
   const refresh = useCallback(
     async (firstPage?: RepositoryBranchList) => {
@@ -1642,13 +1647,6 @@ function HistoryPage({
       )}
       {offline && (
         <InlineAlert tone="warning">Reconnecting. History may be out of date.</InlineAlert>
-      )}
-      {moved && (
-        <InlineAlert tone="warning" title={`${params.ref} has moved.`}>
-          <Button size="sm" onClick={() => void refresh()}>
-            Reload
-          </Button>
-        </InlineAlert>
       )}
       <SplitPane
         id={`history:${params.repository}`}
