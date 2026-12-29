@@ -94,6 +94,18 @@ public sealed class PostgresDurableExecutionChangeSourceTests
                 new DurableExecutionChange(DurableExecutionChangeKind.EventsCommitted, turnId),
                 await notifications.Reader.ReadAsync(token)
             );
+
+            var duration = TimeSpan.FromSeconds(30);
+            var lease = Assert.IsType<DurableLease>(await kit.Leases.TryClaimAsync(turnId, "a", duration, token));
+            Assert.False(await kit.Leases.TryReleaseAsync(lease with { WorkerId = "other" }, token));
+            Assert.True(await kit.Leases.TryReleaseAsync(lease, token));
+            Assert.Equal(
+                new DurableExecutionChange(DurableExecutionChangeKind.WorkAvailable),
+                await notifications.Reader.ReadAsync(token)
+            );
+            var next = Assert.IsType<DurableLease>(await kit.Leases.TryClaimAsync(turnId, "a", duration, token));
+            Assert.False(await kit.Leases.TryReleaseAsync(lease, token));
+            Assert.True(await kit.Leases.RenewAsync(next, duration, token));
         }
         finally
         {

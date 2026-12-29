@@ -113,12 +113,14 @@ internal sealed class AgentExecutionRunner
 
     private void LogExecutionState(ExecutionScope scope, AgentRuntime runtime, string status) =>
         _logger.LogInformation(
-            "Execution {ExecutionId} on turn {TurnId} at node {NodePath} for engine {Engine} entered {ExecutionStatus}.",
+            "Execution {ExecutionId} on turn {TurnId} at node {NodePath} for engine {Engine} entered {ExecutionStatus}. Worker {WorkerId} epoch {LeaseEpoch}.",
             scope.ExecutionId,
             scope.Context.TurnId,
             scope.Context.Node?.NodePath,
             runtime.EngineKind,
-            status
+            status,
+            scope.Turn?.Lease?.WorkerId,
+            scope.Turn?.Lease?.Epoch
         );
 
     private async IAsyncEnumerable<AgwMessage> ExecuteAsync(

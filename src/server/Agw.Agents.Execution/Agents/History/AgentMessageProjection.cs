@@ -49,10 +49,16 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     private readonly Dictionary<MessageIdentity, MessageEntry> _messages = [];
     private readonly Dictionary<MessageIdentity, MessageEntry> _aliases = [];
     private bool _completed;
+    private bool _deferStreamingText;
 
-    internal AgentMessageProjection(ConversationMessageWriteScope scope, TimeProvider timeProvider)
+    internal AgentMessageProjection(
+        ConversationMessageWriteScope scope,
+        TimeProvider timeProvider,
+        bool deferStreamingText = false
+    )
     {
         _scope = scope;
+        _deferStreamingText = deferStreamingText;
         _producerId = scope.ProducerId.ToString("D");
         _turnId = scope.TurnId?.ToString("D");
         _timeProvider = timeProvider;
@@ -219,10 +225,13 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             return _messages.Values.Select(entry => Clone((entry.Cached ??= Snapshot(entry)).Message)).ToArray();
     }
 
-    internal void Complete()
+    internal void Complete(bool successful = true)
     {
         lock (_gate)
         {
+            _deferStreamingText = false;
+            if (!successful)
+                return;
             _completed = true;
             foreach (var entry in _messages.Values)
             {
@@ -242,10 +251,20 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
     {
         lock (_gate)
             return _messages
-                .Values.Where(entry => entry.Dirty)
+                .Values.Where(entry => entry.Dirty && !IsDraft(entry))
                 .Select(entry => entry.Cached ??= Snapshot(entry))
                 .ToArray();
     }
+
+    // 未完成的正文已经写入可回放的事件流。提前写入历史会让接管后的回复与旧片段并存。
+    // Unfinished text is replayable from the event stream. A periodic history flush would retain it beside the replacement.
+    private bool IsDraft(MessageEntry entry) =>
+        _deferStreamingText
+        && entry.Streamed
+        && !entry.Completed
+        && entry.Header.Role == ChatRole.Assistant
+        && !IsAsyncQuestion(entry.Header)
+        && entry.Blocks.All(block => block.Content is TextContent or TextReasoningContent);
 
     public void Acknowledge(IReadOnlyList<ConversationMessageSnapshot> snapshots)
     {

@@ -370,6 +370,75 @@ public sealed class DurableDistributedStoreTests : IDisposable
         }
     }
 
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    [Trait("Category", "Postgres")]
+    public async Task TryReleaseAsync_RacingRenewalAndRelease_CannotResurrectOldOwner()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var first = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!
+        );
+        await using var peer = first.CreatePeer();
+        var duration = TimeSpan.FromSeconds(30);
+        var id = await AcceptQueuedAsync(first);
+        var old = await ClaimAsync(first, id, "first", duration);
+        var renew = first.Leases.RenewAsync(old, duration, token);
+        var releases = await Task.WhenAll(
+            first.Leases.TryReleaseAsync(old, token),
+            peer.Leases.TryReleaseAsync(old, token)
+        );
+        await renew;
+        Assert.Single(releases, released => released);
+        Assert.False(await first.Leases.RenewAsync(old, duration, token));
+        using var lost = new CancellationTokenSource();
+        var guard = first.Leases.CreateGuard(old, lost);
+        var conflict = await Assert.ThrowsAsync<AgwException>(() =>
+            guard.RunAsync((_, _) => Task.FromResult(true), token)
+        );
+        Assert.Equal(ErrorCodes.DurableExecutionConflict.Code, conflict.Code);
+        Assert.True(lost.IsCancellationRequested);
+        var next = await ClaimAsync(peer, id, "second", duration);
+        Assert.Equal(old.Epoch + 1, next.Epoch);
+        Assert.False(await first.Leases.TryReleaseAsync(old, token));
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    [Trait("Category", "Postgres")]
+    public async Task RunLeasedSegmentAsync_Shutdown_ReleasesOnlyAfterStreamExits()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var client = new UsageReportingChatClient();
+        await using var first = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!,
+            new ExecutionRuntimeOptions(),
+            services => DurableUsageTestServices.Add(services, client)
+        );
+        await using var peer = first.CreatePeer();
+        var agent = Guid.CreateVersion7();
+        await DurableUsageTestServices.SeedAgentAsync(first, agent);
+        var id = await AcceptQueuedAsync(first, await first.SeedConversationAsync(), agent);
+        var duration = TimeSpan.FromSeconds(30);
+        var old = await ClaimAsync(first, id, "worker-a", duration);
+        using var stop = new CancellationTokenSource();
+        var running = first.Coordinator.RunLeasedSegmentAsync(old, stop.Token);
+        try
+        {
+            await client.UsageReported.WaitAsync(TimeSpan.FromSeconds(30), token);
+            await stop.CancelAsync();
+            Assert.Null(await peer.Leases.TryClaimAsync(id, "worker-b", duration, token));
+        }
+        finally
+        {
+            client.ReleaseExit();
+        }
+        await running.WaitAsync(TimeSpan.FromSeconds(5), token);
+        var next = await ClaimAsync(peer, id, "worker-b", duration);
+        Assert.Equal(old.Epoch + 1, next.Epoch);
+        Assert.False(await first.Leases.RenewAsync(old, duration, token));
+        Assert.True(await peer.Leases.RenewAsync(next, duration, token));
+        Assert.Equal(DurableExecutionStatus.Running, (await peer.ReadExecutionAsync(id)).Status);
+    }
+
     [Fact(
         SkipUnless = nameof(PostgresEnabled),
         Skip = "Configure an isolated PostgreSQL server with CREATE DATABASE permission in .scratch/postgres-tests.json or AGW_TEST_POSTGRES_CONNECTION_STRING."

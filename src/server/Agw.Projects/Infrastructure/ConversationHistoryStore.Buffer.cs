@@ -189,6 +189,8 @@ public sealed partial class ConversationHistoryStore
             {
                 await _stop.CancelAsync().ConfigureAwait(false);
                 await _timer.ConfigureAwait(false);
+                if (_ownershipLost.IsCancellationRequested && executionFailure is OperationCanceledException)
+                    return;
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30), Store._timeProvider);
                 await FlushAsync(timeout.Token).ConfigureAwait(false);
             }

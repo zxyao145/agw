@@ -41,7 +41,7 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
                 || item.Status == DurableExecutionStatus.Resuming
                 || item.Status == DurableExecutionStatus.Running && item.LeaseExpiresAt <= now
             )
-            .OrderBy(item => item.Status == DurableExecutionStatus.Running ? 1 : 0)
+            .OrderBy(item => item.Status == DurableExecutionStatus.Running ? 0 : 1)
             .ThenBy(item => item.Id)
             .Select(item => item.Id)
             .Take(limit)
@@ -101,6 +101,7 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
         TimeSpan leaseDuration,
         int limit,
         IReadOnlyCollection<Guid> excludedTurnIds,
+        int consecutiveTakeovers,
         CancellationToken cancellationToken
     )
     {
@@ -128,9 +129,11 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
         var now = await DatabaseClock.GetUtcNowAsync(dbContext, _timeProvider, cancellationToken).ConfigureAwait(false);
         var expiresAt = now + leaseDuration;
         await using var command = dbContext.Database.GetDbConnection().CreateCommand();
+        // 每四个竞争名额中给普通任务一次机会。行号在锁定候选之后计算，空队列不占名额。
+        // Interleave one ready turn per three takeovers. Rank locked candidates only; empty queues cost no slots.
         command.CommandText = """
             WITH ready AS MATERIALIZED (
-                SELECT id, 0 AS priority
+                SELECT id
                 FROM durable_execution
                 WHERE scope_backfilled = TRUE
                   AND project_id IS NOT NULL
@@ -141,7 +144,7 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
                 LIMIT @limit
                 FOR UPDATE SKIP LOCKED
             ), expired AS MATERIALIZED (
-                SELECT id, 1 AS priority
+                SELECT id
                 FROM durable_execution
                 WHERE scope_backfilled = TRUE
                   AND project_id IS NOT NULL
@@ -150,12 +153,17 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
                   AND lease_expires_at <= @now
                   AND id <> ALL(@excludedTurnIds)
                 ORDER BY id
-                LIMIT (@limit - (SELECT count(*) FROM ready))
+                LIMIT @limit
                 FOR UPDATE SKIP LOCKED
-            ), candidates AS MATERIALIZED (
-                SELECT id, priority FROM ready
+            ), ranked AS (
+                SELECT id, FALSE AS takeover, 4 * row_number() OVER (ORDER BY id) - 1 AS priority FROM ready
                 UNION ALL
-                SELECT id, priority FROM expired
+                SELECT id, TRUE, position + position / 3
+                FROM (
+                    SELECT id, row_number() OVER (ORDER BY id) - 1 + @streak AS position FROM expired
+                ) AS interrupted
+            ), candidates AS MATERIALIZED (
+                SELECT id, takeover, priority FROM ranked ORDER BY priority LIMIT @limit
             ), claimed AS (
                 UPDATE durable_execution AS execution
                 SET status = 1,
@@ -168,7 +176,7 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
                 WHERE execution.id = candidates.id
                 RETURNING execution.id, execution.lease_epoch
             )
-            SELECT claimed.id, claimed.lease_epoch
+            SELECT claimed.id, claimed.lease_epoch, candidates.takeover
             FROM claimed
             JOIN candidates USING (id)
             ORDER BY candidates.priority, candidates.id
@@ -178,13 +186,19 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
         AddParameter(command, "expiresAt", expiresAt);
         AddParameter(command, "workerId", workerId);
         AddParameter(command, "limit", limit);
+        AddParameter(command, "streak", Math.Clamp(consecutiveTakeovers, 0, 3));
         AddParameter(command, "excludedTurnIds", excludedTurnIds.ToArray());
 
         var leases = new List<DurableLease>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                leases.Add(new DurableLease(reader.GetGuid(0), workerId, reader.GetInt64(1)));
+                leases.Add(
+                    new DurableLease(reader.GetGuid(0), workerId, reader.GetInt64(1))
+                    {
+                        IsTakeover = reader.GetBoolean(2),
+                    }
+                );
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return leases;
@@ -203,6 +217,34 @@ public sealed class DurableExecutionLeases : IDurableExecutionLeases
                     cancellationToken
                 )
                 .ConfigureAwait(false) == 1;
+    }
+
+    public async Task<bool> TryReleaseAsync(DurableLease lease, CancellationToken cancellationToken)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var now = await DatabaseClock.GetUtcNowAsync(db, _timeProvider, cancellationToken).ConfigureAwait(false);
+        var count = await Held(db, lease, now)
+            .ExecuteUpdateAsync(
+                setters =>
+                    setters
+                        .SetProperty(item => item.WorkerId, (string?)null)
+                        .SetProperty(item => item.LeaseExpiresAt, now),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (count == 0)
+            return false;
+
+        // 过期的 Running 可以直接领取。现有触发器不会因租约更新而唤醒其他实例。
+        // Expired Running rows are claimable. The existing trigger ignores lease-only updates.
+        if (db.Database.IsNpgsql())
+            await db
+                .Database.ExecuteSqlRawAsync("SELECT pg_notify('agw_durable_ready', '')", cancellationToken)
+                .ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     public IExecutionWriteGuard CreateGuard(DurableLease lease, CancellationTokenSource ownershipLost) =>
