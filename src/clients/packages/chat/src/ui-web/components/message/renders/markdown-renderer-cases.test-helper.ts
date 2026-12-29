@@ -31,6 +31,14 @@ export function registerMarkdownRendererCases(
     assert.ok(screen.getByText("plain"));
   });
 
+  test("Mermaid source stays literal outside conversation content", () => {
+    const source = "flowchart LR\n  A --> B";
+    const view = renderMarkdown(["~~~Mermaid title=x", source, "~~~"].join("\n"));
+    assert.equal(view.container.querySelector("pre code")?.textContent, source + "\n");
+    assert.equal(view.container.querySelector("iframe, img, [role=status]"), null);
+    assert.ok(screen.getByRole("button", { name: "Copy code" }));
+  });
+
   test("code blocks start wrapped and toggle wrapping on request", () => {
     const view = renderMarkdown([FENCE + "sh", "echo hello", FENCE].join("\n"));
     const body = view.container.querySelector("pre.msg-content-md-code-block-body");

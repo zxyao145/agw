@@ -150,7 +150,7 @@ function CodeBlockNode({ node, children }: NodeComponentProps) {
   const code = (node.content ?? []).map((child) => child.text ?? "").join("");
   return h(
     MarkdownCodeBlock,
-    { code, language },
+    { code, language, mermaidClosed: node.attrs.mermaidClosed },
     h(
       "code",
       { className: `msg-content-md-code language-${language}` },

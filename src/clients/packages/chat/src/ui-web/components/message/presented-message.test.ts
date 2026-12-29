@@ -87,6 +87,26 @@ test("markdown content renders through the shared Markdown renderer", () => {
   assert.ok(screen.getByRole("heading", { name: "Review complete", level: 1 }));
 });
 
+test("Mermaid is enabled in message text, plan and expanded reasoning, excluding tools", () => {
+  const markdown = "~~~mermaid\n" + "x".repeat(50_001) + "\n~~~";
+  const contents: PresentedContent[] = [
+    { type: "markdown", sourceType: "TextContent", markdown },
+    { type: "markdown", sourceType: "FunctionCallContent", markdown },
+    { type: "markdown", sourceType: "FunctionResultContent", markdown },
+    { type: "plan", markdown, leadingMarkdown: "", trailingMarkdown: "", isClosed: true },
+    { type: "reasoning", markdown: "Reasoning\n\n" + markdown, preview: "Reasoning" },
+  ];
+  const view = renderMessage(presented(contents));
+  assert.equal(getMessageCopyText(contents.slice(0, 1)), markdown);
+  const warning = "Mermaid diagrams support up to 50,000 characters";
+  assert.equal(screen.getAllByText(warning).length, 2);
+  assert.equal(view.container.querySelectorAll("pre code").length, 4);
+  fireEvent.click(screen.getByRole("button", { name: "Expand reasoning" }));
+  assert.equal(screen.getAllByText(warning).length, 3);
+  assert.equal(view.container.querySelectorAll("pre code").length, 5);
+  assert.equal(view.container.querySelector("iframe"), null);
+});
+
 test("plain content renders as literal text", () => {
   renderMessage(presented([{ type: "plain", text: "# not a heading", sourceType: "TextContent" }]));
 

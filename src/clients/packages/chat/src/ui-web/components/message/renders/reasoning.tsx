@@ -29,7 +29,7 @@ const Reasoning = ({ node }: { node: MessageNode }) => {
         </Button>
 
         <div className="flex flex-1 flex-col">
-          <MarkdownView markdown={expanded ? node.content : preview} />
+          <MarkdownView markdown={expanded ? node.content : preview} mermaid={expanded} />
         </div>
       </div>
     </div>
