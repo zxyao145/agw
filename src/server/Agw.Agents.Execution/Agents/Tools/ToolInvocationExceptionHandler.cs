@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agw.Agents.Execution.Agents.Context.Workspace;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Diagnostics;
 using Agw.Shared.Diagnostics;
@@ -18,8 +19,15 @@ internal sealed class ToolInvocationExceptionHandler
     private readonly ILogger<ToolInvocationExceptionHandler> _logger;
     private readonly bool _captureMessageContent;
 
-    public ToolInvocationExceptionHandler(ILogger<ToolInvocationExceptionHandler> logger, bool captureMessageContent)
+    private readonly AgentsMdContext? _agentsMd;
+
+    public ToolInvocationExceptionHandler(
+        ILogger<ToolInvocationExceptionHandler> logger,
+        bool captureMessageContent,
+        AgentsMdContext? agentsMd = null
+    )
     {
+        _agentsMd = agentsMd;
         _logger = logger;
         _captureMessageContent = captureMessageContent;
     }
@@ -51,7 +59,14 @@ internal sealed class ToolInvocationExceptionHandler
 
         try
         {
-            var result = await context.Function.InvokeAsync(context.Arguments, cancellationToken).ConfigureAwait(false);
+            var result =
+                _agentsMd != null && await _agentsMd.ShouldDeferAsync(context, cancellationToken)
+                    ? new ToolExecutionErrorResult(
+                        true,
+                        ErrorCodes.ProjectInstructionsReviewRequired.Code,
+                        ErrorCodes.ProjectInstructionsReviewRequired.Message
+                    )
+                    : await context.Function.InvokeAsync(context.Arguments, cancellationToken).ConfigureAwait(false);
             if (activity != null && _captureMessageContent)
                 activity.SetTag(AgwTelemetry.Attributes.ToolCallResult, GenAIMessageSerializer.SerializeValue(result));
             return result;

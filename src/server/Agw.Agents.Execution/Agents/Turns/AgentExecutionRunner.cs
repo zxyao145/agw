@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Agw.Agents.Execution.Agentflows.Messaging;
+using Agw.Agents.Execution.Agents.Context.Workspace;
 using Agw.Agents.Execution.Agents.Contracts;
 using Agw.Agents.Execution.Agents.Runtime;
 using Agw.Agents.Execution.Agents.Sessions;
@@ -157,6 +158,8 @@ internal sealed class AgentExecutionRunner
         {
             var batch = RestoreInteractionBatch(scope, checkpoint);
             MafApprovalBatchAgent.RebindBatch(runtime.Session, checkpoint.PendingInteractions[0].ExecutionId, batch);
+            if (AgentsMdTurnState.Read(runtime.Session) is { } state && state.TurnId == checkpoint.TurnId)
+                state.TurnId = scope.Context.TurnId;
             await scope
                 .Interactions.RegisterBatchAsync(batch, scope.Permissions.Current, cancellationToken)
                 .ConfigureAwait(false);

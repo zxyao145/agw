@@ -1,3 +1,4 @@
+using Agw.Agents.Execution.Agents.Context.Workspace;
 using Agw.Shared.Tooling;
 using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
@@ -58,7 +59,9 @@ internal static class ContextWindowCompactionPipeline
                 CompactionTriggers.TokensBelow((int)(toolEvictionTokens * ToolEvictionTargetRatio) + 1)
             ),
             new HistoryTruncationCompactionStrategy(
-                CompactionTriggers.TokensExceed((int)(inputBudgetTokens * TruncationThreshold)),
+                index =>
+                    index.IncludedTokenCount > (int)(inputBudgetTokens * TruncationThreshold)
+                    || index.IncludedTokenCount + AgentsMdContext.ReservedTokens() > inputBudgetTokens,
                 CompactionTriggers.TokensBelow((int)(toolEvictionTokens * TruncationTargetRatio) + 1)
             )
         );

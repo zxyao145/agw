@@ -343,7 +343,10 @@ public class AgentRuntimeFactorySystemCompositionTests
             Assert.NotNull(aiAgent);
             var recordingAgent = aiAgent!.GetService<Agw.Agents.Execution.Agents.History.HistoryRecordingAgent>();
             Assert.NotNull(recordingAgent);
-            Assert.Equal(includeUserMemory, aiAgent.GetService<ConversationContextChatClient>() != null);
+            var requestContext = Assert.IsType<ConversationContextChatClient>(
+                aiAgent.GetService<ConversationContextChatClient>()
+            );
+            Assert.NotNull(FindInObjectGraph<AgentsMdContext>(requestContext));
             var agentOptions = FindInObjectGraph<ChatClientAgentOptions>(aiAgent!);
             var chatOptions = Assert.IsType<ChatOptions>(agentOptions.ChatOptions);
             Assert.Equal("You are a helpful agent.", chatOptions.Instructions);

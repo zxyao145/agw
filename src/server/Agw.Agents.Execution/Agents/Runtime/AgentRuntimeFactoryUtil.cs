@@ -16,16 +16,7 @@ public static class AgentRuntimeFactoryUtil
     /// </summary>
     public static ProjectWorkspaceSnapshot ApplyWorkspaceSnapshot(Project project)
     {
-        var workspace =
-            ExecutionContextSlot.GetWorkspaceSnapshot(project.Id)
-            ?? ProjectWorkspacePaths.CreateSnapshot(
-                project.Id,
-                project.Workspace,
-                project.AdditionalDirectories.Select(directory => new ProjectWorkspaceDirectory(
-                    directory.Id,
-                    directory.Path
-                ))
-            );
+        var workspace = GetWorkspaceSnapshot(project);
         project.Workspace = workspace.Workspace;
         project.AdditionalDirectories = workspace
             .AdditionalDirectories.Select(directory => new ProjectDirectory
@@ -37,6 +28,17 @@ public static class AgentRuntimeFactoryUtil
 
         return workspace;
     }
+
+    internal static ProjectWorkspaceSnapshot GetWorkspaceSnapshot(Project project) =>
+        ExecutionContextSlot.GetWorkspaceSnapshot(project.Id)
+        ?? ProjectWorkspacePaths.CreateSnapshot(
+            project.Id,
+            project.Workspace,
+            project.AdditionalDirectories.Select(directory => new ProjectWorkspaceDirectory(
+                directory.Id,
+                directory.Path
+            ))
+        );
 
     internal static async Task ValidateWorkspaceAsync(
         IProjectWorkspaceAccess workspaceAccess,
