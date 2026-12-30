@@ -30,8 +30,8 @@ public sealed class DurableSchedulerTests
     [InlineData(4)]
     public async Task Postgres_ConcurrentStarts_ReserveCapacityBeforeLeasesAndReleaseOnFailure(int limit)
     {
-        // 准备真实数据库行锁，让领取操作等待。
-        // Arrange real database row locks that keep lease claims waiting.
+        // 表锁阻止领取事务提交，单独的行锁会被 SKIP LOCKED 跳过。
+        // Block the claim with a table lock because SKIP LOCKED skips individual row locks.
         var token = TestContext.Current.CancellationToken;
         using var owner = TurnPersistenceTestKit.EnterUser();
         var options = new ExecutionRuntimeOptions
@@ -51,24 +51,21 @@ public sealed class DurableSchedulerTests
             new DurableWorkerIdentity(),
             Options.Create(options)
         );
-        var requests = new List<ExecutionRequest>();
         for (var index = 0; index < limit + 2; index++)
-            requests.Add(await AcceptAsync(kit, index));
+            await AcceptAsync(kit, index);
 
         await using var locked = kit.CreateContext();
         await using var transaction = await locked.Database.BeginTransactionAsync(token);
-        await locked.DurableExecutions.ExecuteUpdateAsync(
-            setters => setters.SetProperty(record => record.LeaseEpoch, record => record.LeaseEpoch),
-            token
-        );
-
-        // 同一本地入口与 Worker 使用的调度方法并发领取。
-        // Act through the shared local and worker scheduling entry.
-        var starts = requests.Select(request => scheduler.TryStartAsync(request.TurnId, token)).ToArray();
+        await locked.Database.ExecuteSqlRawAsync("LOCK TABLE durable_execution IN SHARE MODE", token);
+        using var system = UserInfoUtil.PushSystemScope();
+        var first = scheduler.TryStartAvailableAsync(limit, token);
         try
         {
-            Assert.Equal(limit, scheduler.RunningCount);
-            Assert.All(await Task.WhenAll(starts.Skip(limit)), started => Assert.False(started));
+            Assert.False(first.IsCompleted);
+            Assert.Equal(
+                0,
+                await scheduler.TryStartAvailableAsync(limit, token).WaitAsync(TimeSpan.FromSeconds(5), token)
+            );
             await using var observer = kit.CreateContext();
             Assert.All(
                 await observer.DurableExecutions.ToArrayAsync(token),
@@ -83,15 +80,15 @@ public sealed class DurableSchedulerTests
         finally
         {
             await transaction.CommitAsync(token);
-            await Task.WhenAll(starts).WaitAsync(TimeSpan.FromSeconds(15), token);
+            await first.WaitAsync(TimeSpan.FromSeconds(15), token);
             await scheduler.WaitAllAsync().WaitAsync(TimeSpan.FromSeconds(15), token);
         }
 
         // 此环境没有模型运行服务，执行失败后名额必须释放。
         // Assert execution releases capacity when model runtime services are unavailable.
         Assert.Equal(0, scheduler.RunningCount);
-        Assert.All(await Task.WhenAll(starts.Take(limit)), started => Assert.True(started));
-        Assert.True(await scheduler.TryStartAsync(requests[^1].TurnId, token));
+        Assert.Equal(limit, await first);
+        Assert.Equal(1, await scheduler.TryStartAvailableAsync(1, token));
         await scheduler.WaitAllAsync().WaitAsync(TimeSpan.FromSeconds(15), token);
         Assert.Equal(0, scheduler.RunningCount);
     }
@@ -140,19 +137,20 @@ public sealed class DurableSchedulerTests
         }
 
         var unscoped = await Assert.ThrowsAsync<AgwException>(() =>
-            kit.Leases.TryClaimBatchAsync("worker-without-system-scope", TimeSpan.FromMinutes(2), 1, [], token)
+            kit.Leases.TryClaimBatchAsync("worker-without-system-scope", TimeSpan.FromMinutes(2), 1, [], 0, token)
         );
         Assert.Equal(ErrorCodes.AuthenticationRequired.Code, unscoped.Code);
         var firstBatch = await ClaimBatchAsync(kit, "worker-a", 4, token);
 
-        // 确认 Queued 与 Resuming 按 ID 排在一起，过期 Running 补足名额。
-        // Assert Queued and Resuming share ID order, then expired Running fills the remaining slot.
-        Assert.Equal(new[] { ids[0], ids[1], ids[2], ids[3] }, firstBatch.Select(lease => lease.TurnId));
-        Assert.Equal(4L, Assert.Single(firstBatch.Where(lease => lease.TurnId == ids[3])).Epoch);
+        // 先接管过期任务，再按 ID 领取 Queued 和 Resuming。
+        // Reclaim expired work first, then claim Queued and Resuming in ID order.
+        Assert.Equal(new[] { ids[3], ids[4], ids[0], ids[1] }, firstBatch.Select(lease => lease.TurnId));
+        Assert.Equal(4L, Assert.Single(firstBatch, lease => lease.TurnId == ids[3]).Epoch);
         await using (var context = kit.CreateContext())
         {
+            var claimedIds = firstBatch.Select(lease => lease.TurnId).ToArray();
             var claimed = await context
-                .DurableExecutions.Where(record => ids.Take(4).Contains(record.Id))
+                .DurableExecutions.Where(record => claimedIds.Contains(record.Id))
                 .ToListAsync(token);
             Assert.All(claimed, record => Assert.NotEqual(stateVersions[record.Id], record.StateVersion));
             Assert.Equal(
@@ -194,10 +192,7 @@ public sealed class DurableSchedulerTests
         Assert.Equal(6, competingLeases.Select(lease => lease.TurnId).Distinct().Count());
         foreach (var batch in competingBatches)
         {
-            var priorities = batch
-                .Select(lease => lease.TurnId == ids[4] ? (Priority: 2, lease.TurnId) : (Priority: 1, lease.TurnId))
-                .ToArray();
-            Assert.Equal(priorities.OrderBy(item => item.Priority).ThenBy(item => item.TurnId), priorities);
+            Assert.Equal(batch.OrderBy(lease => lease.TurnId), batch);
         }
 
         // 回收一份旧租约后，旧 LeaseEpoch 的写入必须被拒绝。
@@ -222,6 +217,85 @@ public sealed class DurableSchedulerTests
         );
         Assert.Equal(ErrorCodes.DurableExecutionConflict.Code, exception.Code);
         Assert.True(ownershipLost.IsCancellationRequested);
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    public async Task TryStartAvailableAsync_OneSlotAcrossBatches_AdmitsReadyTurnAfterThreeTakeovers()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var owner = TurnPersistenceTestKit.EnterUser();
+        await using var kit = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!
+        );
+        using var host = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder().Build();
+        var scheduler = new DurableSegmentScheduler(
+            kit.Services,
+            host.Services.GetRequiredService<IHostApplicationLifetime>(),
+            NullLogger<DurableSegmentScheduler>.Instance,
+            kit.Leases,
+            new DurableWorkerIdentity(),
+            Options.Create(
+                new ExecutionRuntimeOptions
+                {
+                    Distributed = new DistributedExecutionOptions { MaxConcurrentExecutions = 1 },
+                }
+            )
+        );
+        var ready = await AcceptAsync(kit, 0);
+        var interrupted = new List<Guid>();
+        for (var i = 1; i <= 5; i++)
+        {
+            var id = (await AcceptAsync(kit, i)).TurnId;
+            var lease = Assert.IsType<DurableLease>(
+                await kit.Leases.TryClaimAsync(id, "old", TimeSpan.FromSeconds(30), token)
+            );
+            Assert.True(await kit.Leases.TryReleaseAsync(lease, token));
+            Assert.False(await kit.Leases.TryReleaseAsync(lease, token));
+            interrupted.Add(id);
+        }
+        using var system = UserInfoUtil.PushSystemScope();
+        for (var i = 1; i <= 6; i++)
+        {
+            Assert.Equal(1, await scheduler.TryStartAvailableAsync(1, token));
+            await scheduler.WaitAllAsync().WaitAsync(TimeSpan.FromSeconds(15), token);
+            await using var db = kit.CreateContext();
+            Assert.Equal(
+                i >= 4 ? 1L : 0L,
+                await db.DurableExecutions.Where(x => x.Id == ready.TurnId).Select(x => x.LeaseEpoch).SingleAsync(token)
+            );
+            Assert.Equal(
+                i >= 4 ? i - 1 : i,
+                await db.DurableExecutions.CountAsync(x => interrupted.Contains(x.Id) && x.LeaseEpoch == 2, token)
+            );
+        }
+    }
+
+    [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test server.")]
+    public async Task TryClaimBatchAsync_MixedBacklog_ContinuesRotationAndFillsRemainingSlots()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var owner = TurnPersistenceTestKit.EnterUser();
+        await using var kit = await TurnPersistenceTestKit.CreatePostgresAsync(
+            DurableTestConnections.PostgresConnectionString!
+        );
+        var duration = TimeSpan.FromSeconds(30);
+        for (var i = 0; i < 9; i++)
+        {
+            var request = await AcceptAsync(kit, i);
+            if (i < 2)
+                continue;
+            var prior = Assert.IsType<DurableLease>(
+                await kit.Leases.TryClaimAsync(request.TurnId, "previous", duration, token)
+            );
+            Assert.True(await kit.Leases.TryReleaseAsync(prior, token));
+        }
+
+        // 上一批已连续接管两次，这一批第 2 和第 6 个名额应分配给普通任务。
+        // Two prior takeovers make the second and sixth slots in this batch due for ordinary work.
+        using var system = UserInfoUtil.PushSystemScope();
+        var batch = await kit.Leases.TryClaimBatchAsync("next", duration, 9, [], 2, token);
+        Assert.Equal([true, false, true, true, true, false, true, true, true], batch.Select(x => x.IsTakeover));
+        Assert.Equal(9, batch.Select(x => x.TurnId).Distinct().Count());
     }
 
     private static async Task<ExecutionRequest> AcceptAsync(TurnPersistenceTestKit kit, int index, Guid? turnId = null)
@@ -282,7 +356,14 @@ public sealed class DurableSchedulerTests
     {
         using var systemScope = UserInfoUtil.PushSystemScope();
         return await kit
-            .Leases.TryClaimBatchAsync(workerId, TimeSpan.FromMinutes(2), limit, Array.Empty<Guid>(), cancellationToken)
+            .Leases.TryClaimBatchAsync(
+                workerId,
+                TimeSpan.FromMinutes(2),
+                limit,
+                Array.Empty<Guid>(),
+                0,
+                cancellationToken
+            )
             .ConfigureAwait(false);
     }
 }

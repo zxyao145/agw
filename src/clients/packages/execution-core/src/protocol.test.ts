@@ -475,7 +475,7 @@ test("shared reconnect delays stop after ten attempts and add independent jitter
   const random = t.mock.method(Math, "random", () => 0);
   assert.deepEqual(
     [...executionReconnectDelaysMs],
-    [1_000, 2_000, 3_000, 5_000, 8_000, 13_000, 21_000, 34_000, 55_000, 60_000],
+    [100, 200, 400, 5_000, 8_000, 13_000, 21_000, 34_000, 55_000, 60_000],
   );
   for (const [index, baseMs] of executionReconnectDelaysMs.entries()) {
     random.mock.mockImplementation(() => 0);

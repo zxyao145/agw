@@ -63,7 +63,7 @@ export const STEER_ERROR_CODES = {
 
 /** SignalR 断线后的基础重试间隔；数组耗尽后结束自动重试。 */
 export const executionReconnectDelaysMs = [
-  1_000, 2_000, 3_000, 5_000, 8_000, 13_000, 21_000, 34_000, 55_000, 60_000,
+  100, 200, 400, 5_000, 8_000, 13_000, 21_000, 34_000, 55_000, 60_000,
 ] as const;
 
 export const executionSilentReconnectAttempts = 5;
