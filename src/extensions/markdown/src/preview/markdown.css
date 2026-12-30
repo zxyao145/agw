@@ -166,6 +166,17 @@ body {
   font-variant: tabular-nums;
 }
 
+.markdown-body .table-scroll {
+  overflow-x: auto;
+}
+
+.markdown-body .table-scroll > table {
+  display: table;
+  max-width: none;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+
 .markdown-body tr {
   background: var(--background);
 }

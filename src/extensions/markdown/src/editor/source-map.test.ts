@@ -96,6 +96,23 @@ test("the parser exposes the original table and footnote tokens once per documen
   assert.equal(source.slice(from, to), "| a | b |\r\n| --- | --- |\r\n| `x|y` | 1 |");
 });
 
+test("a width comment and its table occupy one source range including original line endings", () => {
+  const table =
+    "<!-- agw:table-widths [250,400] -->\r\n| x | y |\r\n| --- | --- |\r\n| `a|b` | c |";
+  const source = `Intro.\r\n\r\n${table}\r\n\r\nEnd.\r\n`;
+  const { baseline } = openMarkdown(source);
+  assert.equal(baseline.blocks.length, 3);
+  const { from, to } = baseline.blocks[1].range;
+  assert.equal(source.slice(from, to), table);
+  const node = baseline.doc.child(1);
+  assert.equal(node.type.name, "table");
+  node.forEach((row) => {
+    assert.deepEqual(row.child(0).attrs.colwidth, [250]);
+    assert.deepEqual(row.child(1).attrs.colwidth, [400]);
+  });
+  assert.equal(writeMarkdown(baseline, baseline.doc), null);
+});
+
 test("the baseline maps every block of the loaded document to its source range", () => {
   for (const { name, source } of readTestInputs()) {
     const { baseline } = openMarkdown(source);

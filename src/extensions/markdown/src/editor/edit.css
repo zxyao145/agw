@@ -344,11 +344,31 @@ body {
 
 /* 表格。Tables. */
 .edit-content .tableWrapper {
+  position: relative;
   overflow-x: auto;
+}
+
+.edit-content .tableWrapper.column-resize {
+  cursor: col-resize;
+}
+
+.edit-content .tableWrapper.column-resize::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--column-edge) - 2px);
+  width: 2px;
+  background: var(--foreground);
+  pointer-events: none;
 }
 
 .edit-content table {
   margin: 0;
+}
+
+.edit-content table.fixed-columns {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
 }
 
 .edit-content :is(th, td) {

@@ -29,7 +29,7 @@ import {
 } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 
-import { footnoteId, footnoteRefId } from "../markdown/markdown-extensions";
+import { footnoteId, footnoteRefId, tableWidths } from "../markdown/markdown-extensions";
 import { normalizeMarkdownDocument } from "../markdown/normalize-document";
 import { parseMarkdown } from "../markdown/parse-markdown";
 import { isMermaidLanguage } from "../shared/mermaid-render";
@@ -269,12 +269,15 @@ function TableNode({ node, children }: NodeComponentProps) {
   const rows = childList(children);
   const hasHead = Boolean(node.content?.[0]?.content?.every((cell) => cell.type === "tableHeader"));
   const body = hasHead ? rows.slice(1) : rows;
-  return h(
+  const widths = tableWidths(node.content?.[0]?.content);
+  const table = h(
     "table",
-    null,
+    widths ? { style: { width: widths.reduce((sum, width) => sum + width, 0) } } : null,
+    widths ? h("colgroup", null, ...widths.map((width) => h("col", { style: { width } }))) : null,
     hasHead ? h("thead", null, rows[0]) : null,
     body.length > 0 ? h("tbody", null, ...body) : null,
   );
+  return widths ? h("div", { className: "table-scroll" }, table) : table;
 }
 
 function TableRowNode({ children }: NodeComponentProps) {

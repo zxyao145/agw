@@ -160,6 +160,19 @@ function hasTableDelimiter(src: string): boolean {
 }
 
 const tableTokenizer = Table.config.markdownTokenizer as MarkdownTokenizer;
+const TABLE_WIDTHS = /^<!-- agw:table-widths (\[[1-9]\d{0,5}(?:,[ \t]*[1-9]\d{0,5})*\]) -->\n/;
+
+export function tableWidths(
+  cells: readonly { attrs?: Record<string, unknown> }[] = [],
+): number[] | null {
+  const widths: number[] = [];
+  for (const cell of cells) {
+    const width = (cell.attrs?.colwidth as number[] | null)?.[0];
+    if (!width || !Number.isInteger(width) || width < 1 || width > 999_999) return null;
+    widths.push(width);
+  }
+  return widths.length ? widths : null;
+}
 
 // 原 start 与 tokenize 每次都处理剩余全文，耗时随文本长度按平方增长（tiptap issue #8458）；修复发布后删除这两个替换。
 // The original start and tokenize process the whole remaining text on every call, growing quadratically
@@ -170,12 +183,31 @@ const MarkdownTable = Table.extend({
     start: (src: string) =>
       hasTableDelimiter(src) && src.slice(0, src.indexOf("\n")).includes("|") ? 0 : -1,
     tokenize: (src, tokens, helper) => {
-      if (!hasTableDelimiter(src)) return undefined;
+      const prefix = TABLE_WIDTHS.exec(src);
+      const body = prefix ? src.slice(prefix[0].length) : src;
+      if (!hasTableDelimiter(body)) return undefined;
       // marked 用这条规则决定表格范围，原 tokenize 只处理当前这一张表格。
       // marked bounds a table with this rule, so the original tokenize handles this table only.
-      const match = Lexer.rules.block.gfm.table.exec(src);
-      return match ? tableTokenizer.tokenize(match[0], tokens, helper) : undefined;
+      const match = Lexer.rules.block.gfm.table.exec(body);
+      if (!match) return undefined;
+      if (!prefix) return tableTokenizer.tokenize(match[0], tokens, helper);
+      // 注释和表格共用一个原文区间。Keep the comment and table in one source range.
+      const [table] = helper.blockTokens(match[0]);
+      const widths = JSON.parse(prefix[1]) as number[];
+      if (table?.type !== "table" || table.header.length !== widths.length) return undefined;
+      return { ...table, raw: prefix[0] + table.raw, widths };
     },
+  },
+  parseMarkdown(token: MarkdownToken, helpers: MarkdownParseHelpers) {
+    const table = this.parent!(token, helpers) as JSONContent;
+    if (token.widths) {
+      for (const row of table.content!) {
+        row.content!.forEach((cell, column) => {
+          cell.attrs = { ...cell.attrs, colwidth: [token.widths[column]] };
+        });
+      }
+    }
+    return table;
   },
 });
 
@@ -644,7 +676,9 @@ function renderTableMarkdown(node: MarkdownNodeJson, budget: SpellingBudget): st
   const delimiter = `${(rows[0]?.content ?? [])
     .map((cell) => `| ${TABLE_ALIGN_DELIMITERS[String(cell.attrs?.align)] ?? "---"} `)
     .join("")}|`;
-  return [renderRow(rows[0]), delimiter, ...rows.slice(1).map(renderRow)].join("\n");
+  const widths = tableWidths(rows[0]?.content);
+  const prefix = widths ? `<!-- agw:table-widths ${JSON.stringify(widths)} -->\n` : "";
+  return prefix + [renderRow(rows[0]), delimiter, ...rows.slice(1).map(renderRow)].join("\n");
 }
 
 const EditTable = MarkdownTable.extend<TableOptions & InlineWriterOptions>({

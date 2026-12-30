@@ -141,6 +141,43 @@ test("task lists mark the list and the task items as remark-gfm does", () => {
   );
 });
 
+test("width comments size only the following table and preserve column alignment", () => {
+  const table = "| a | b |\n| :--- | ---: |\n| 1 | 2 |";
+  const html = render(`<!-- agw:table-widths [250,400] -->\n${table}\n\n${table}`);
+  const root = JSDOM.fragment(html);
+  const [fixed, auto] = root.querySelectorAll("table");
+  assert.doesNotMatch(html, /agw:table-widths/);
+  assert.equal(fixed.style.width, "650px");
+  assert.deepEqual(
+    Array.from(fixed.querySelectorAll("col"), (col) => col.style.width),
+    ["250px", "400px"],
+  );
+  assert.equal(fixed.rows[1].cells[1].style.textAlign, "right");
+  assert.equal(auto.querySelector("colgroup"), null);
+  assert.equal(auto.style.width, "");
+});
+
+test("unrelated, invalid and detached width comments remain literal text", () => {
+  const table = "| a | b |\n| --- | --- |";
+  for (const comment of [
+    "<!-- agw:table-widths [120] -->",
+    "<!-- agw:table-widths [1,-2] -->",
+    "<!-- agw:table-widths [0,2] -->",
+    "<!-- agw:table-widths [12.5,20] -->",
+    "<!-- agw:table-widths [one,2] -->",
+    "<!-- agw:table-widths [120,240] -->\n",
+    "<!-- example agw:table-widths [120,240] -->",
+  ]) {
+    const html = render(`${comment}\n${table}`);
+    assert.match(html, /agw:table-widths/);
+    assert.doesNotMatch(html, /<colgroup>/);
+    assert.match(html, /<table>/);
+  }
+  const code = render(`${FENCE}\n<!-- agw:table-widths [120,240] -->\n${table}\n${FENCE}`);
+  assert.match(code, /agw:table-widths/);
+  assert.doesNotMatch(code, /<table/);
+});
+
 test("tables split the head row, align cells and keep cell text bare", () => {
   assert.equal(
     render("| a | b |\n| :- | -: |\n| 1 | 2 |"),
