@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
 import { createEditHost, fileUri, settle, typeText, until } from "./test-edit-host";
+import { trackEditLocation } from "./edit-chat-location";
 import { EditDocument } from "./edit-document";
 
 const host = createEditHost();
@@ -52,6 +53,32 @@ function replaceBlockText(document: EditDocument, type: string, text: string): v
   const { from, to } = range as { from: number; to: number };
   editor.view.dispatch(editor.state.tr.insertText(text, from, to));
 }
+
+test("Mixed tracks selections across unsaved edits and clears them on file switches", async () => {
+  const document = await open("location.md", "# Title\n\nSome **text**.");
+  const updates: Record<string, string>[] = [];
+  const listener = trackEditLocation(document, (value) => updates.push(value));
+  const end = endOf(document, "Some text.") - 1;
+  document.editor.commands.setTextSelection({ from: end - 4, to: end });
+  assert.deepEqual(updates.at(-1), {
+    selectionStartLine: "3",
+    selectionEndLine: "3",
+    selectedText: "text",
+  });
+  document.editor.commands.insertContent("words");
+  assert.deepEqual(updates.at(-1), {});
+  document.editor.commands.setTextSelection({ from: end - 4, to: end + 1 });
+  assert.equal(updates.at(-1)?.selectedText, "words");
+  await document.session.save();
+  host.writes.length = 0;
+  host.files.set("other-location.md", "Other file");
+  await document.show({ uri: fileUri("other-location.md"), name: "other-location.md" });
+  assert.deepEqual(updates.at(-1), {});
+  listener.dispose();
+  const count = updates.length;
+  document.editor.commands.selectAll();
+  assert.equal(updates.length, count);
+});
 
 test("saving without edits writes nothing, also when a trailing paragraph was added after a final code block", async () => {
   const source = "# Title\n\nSome *text*.\n\n```ts\nconst a = 1;\n```\n";

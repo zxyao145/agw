@@ -1,6 +1,7 @@
 import type { ExtensionApi, FileViewerFile } from "@agw/extension-sdk";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import type { ChatLocation } from "../editor/floating-chat-context";
 import type { RecentMarkdown } from "../markdown/recent-markdown";
 import { DocumentError } from "../shared/document-error";
 import { FindBar, type FindBarMemory } from "../shared/find-bar";
@@ -8,11 +9,12 @@ import type { Platform } from "../shared/find-query";
 import { OutlinePanel, useActiveHeading } from "../shared/outline-panel";
 import { MarkdownContext, markdownComponents } from "./markdown-components";
 import { indexRenderedHeadings, renderMarkdown } from "./markdown-pipeline";
+import { trackPreviewLocation } from "./preview-chat-location";
 import { PreviewSearch } from "./preview-search";
 
 type DocumentState =
   | { status: "loading" }
-  | { status: "loaded"; rendered: ReturnType<typeof renderMarkdown> }
+  | { status: "loaded"; text: string; rendered: ReturnType<typeof renderMarkdown> }
   | { status: "error"; error: unknown };
 
 /**
@@ -27,12 +29,14 @@ export function MarkdownDocument({
   shown,
   findMemory,
   recent,
+  onLocation,
 }: {
   api: ExtensionApi;
   file: FileViewerFile;
   shown: number;
   findMemory: FindBarMemory;
   recent?: RecentMarkdown<ReturnType<typeof renderMarkdown>>;
+  onLocation?: (location: ChatLocation) => void;
 }) {
   const [state, setState] = useState<DocumentState>({ status: "loading" });
   // 用户为这个文件选择的编码，null 时识别编码；每次选择都是新的对象，再次选择同一个编码也重新读取。
@@ -71,7 +75,7 @@ export function MarkdownDocument({
           const rendered = recent
             ? recent.read(file.uri, text, `${sha256}:${encoding}`, render, () => text.length * 10)
             : render();
-          setState({ status: "loaded", rendered });
+          setState({ status: "loaded", text, rendered });
         }
       },
       (error: unknown) => {
@@ -103,6 +107,9 @@ export function MarkdownDocument({
   return (
     <MarkdownContext value={context}>
       <MarkdownDocumentLayout
+        source={state.text}
+        shown={shown}
+        onLocation={onLocation}
         rendered={state.rendered}
         findMemory={findMemory}
         platform={api.context.get().app.platform}
@@ -112,16 +119,26 @@ export function MarkdownDocument({
 }
 
 function MarkdownDocumentLayout({
+  source,
+  shown,
+  onLocation,
   rendered,
   findMemory,
   platform,
 }: {
+  source: string;
+  shown: number;
+  onLocation?: (location: ChatLocation) => void;
   rendered: ReturnType<typeof renderMarkdown>;
   findMemory: FindBarMemory;
   platform: Platform;
 }) {
   const { element, outline: headings } = rendered;
   const [documentColumn, setDocumentColumn] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (documentColumn && onLocation)
+      return trackPreviewLocation(documentColumn, source, onLocation);
+  }, [documentColumn, source, shown, onLocation]);
   const [search, setSearch] = useState<PreviewSearch | null>(null);
   useEffect(() => {
     if (!documentColumn) return;
