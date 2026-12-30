@@ -380,7 +380,9 @@ function LinkMark({ mark, children }: MarkComponentProps) {
 const markMapping: RendererOptions["markMapping"] = {
   bold: ({ children }) => h("strong", null, ...childList(children)),
   italic: ({ children }) => h("em", null, ...childList(children)),
+  underline: ({ children }) => h("u", null, ...childList(children)),
   strike: ({ children }) => h("del", null, ...childList(children)),
+  highlight: ({ children }) => h("mark", null, ...childList(children)),
   code: ({ children }) => h("code", null, ...childList(children)),
   link: LinkMark,
 };

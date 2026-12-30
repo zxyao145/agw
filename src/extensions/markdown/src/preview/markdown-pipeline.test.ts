@@ -58,6 +58,8 @@ test("raw HTML is shown as text and never rendered", () => {
 });
 
 test("only editor-generated inline HTML is interpreted as formatting", () => {
+  assert.equal(render("<u data-agw>按顺序</u>"), "<p><u>按顺序</u></p>");
+  assert.equal(render("<mark data-agw>重点</mark>"), "<p><mark>重点</mark></p>");
   const table = render("| Code |\n| --- |\n| <code data-agw>x&#92;&#124;y</code> |");
   assert.match(table, /<td><code>x\\\|y<\/code><\/td>/);
   assert.equal(

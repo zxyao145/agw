@@ -5,6 +5,8 @@ import { parseFragment } from "parse5";
 // 仅识别编辑器写出的单个文字节点。链接和图片继续使用 Markdown。
 // Recognize only a single text run written by the editor. Links and images stay in Markdown.
 const formats = [
+  { mark: "highlight", tag: "mark", token: "highlight" },
+  { mark: "underline", tag: "u", token: "underline" },
   { mark: "bold", tag: "strong", token: "strong" },
   { mark: "italic", tag: "em", token: "em" },
   { mark: "strike", tag: "del", token: "del" },

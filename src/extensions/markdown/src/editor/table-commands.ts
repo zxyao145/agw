@@ -1,14 +1,13 @@
 import {
+  createReactComponent,
   IconAlignCenter,
   IconAlignLeft,
   IconAlignRight,
   IconColumnInsertLeft,
   IconColumnInsertRight,
-  IconColumnRemove,
   IconColumns,
   IconRowInsertBottom,
   IconRowInsertTop,
-  IconRowRemove,
   IconTrash,
   type TablerIcon,
 } from "@tabler/icons-react";
@@ -75,6 +74,16 @@ function alignColumn(editor: Editor, align: TableAlign): boolean {
   }
   return false;
 }
+
+const deleteMark = { d: "M9.5 9.5l5 5M14.5 9.5l-5 5", key: "x" };
+const IconRowRemove = createReactComponent("outline", "row-remove", "RowRemove", [
+  ["rect", { x: "2", y: "6", width: "20", height: "12", rx: "2", key: "row" }],
+  ["path", deleteMark],
+]);
+const IconColumnRemove = createReactComponent("outline", "column-remove", "ColumnRemove", [
+  ["rect", { x: "6", y: "2", width: "12", height: "20", rx: "2", key: "column" }],
+  ["path", deleteMark],
+]);
 
 export const TABLE_ACTIONS: readonly {
   readonly title: string;

@@ -1,0 +1,8 @@
+.agw-prose mark {
+  background-color: color-mix(in srgb, Mark 32%, transparent);
+  color: inherit;
+}
+
+.agw-prose mark code {
+  background-color: transparent;
+}

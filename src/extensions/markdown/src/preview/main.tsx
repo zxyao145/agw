@@ -15,6 +15,7 @@ import "../shared/document-error.css";
 import "../shared/find-bar.css";
 import "../shared/mermaid-diagram.css";
 import "../shared/outline.css";
+import "../shared/text-highlight.css";
 import "../shared/tooltip.css";
 import "./markdown.css";
 

@@ -355,13 +355,22 @@ test("the formatting toolbar keeps the selection and updates the block icon afte
   const buttons = [...toolbar.querySelectorAll("button")];
   assert.deepEqual(
     buttons.map((item) => item.getAttribute("aria-label")),
-    ["Bold", "Italic", "Strikethrough", "Inline code", "Link", "Turn into"],
+    [
+      "Bold",
+      "Italic",
+      "Underline",
+      "Strikethrough",
+      "Highlight",
+      "Inline code",
+      "Link",
+      "Turn into",
+    ],
   );
   for (const item of buttons) {
     assert.equal(item.textContent, "");
     assert.ok(item.querySelector('svg[aria-hidden="true"]'));
   }
-  const [bold, , , , link, turnInto] = buttons;
+  const [bold, , underline, , highlight, , link, turnInto] = buttons;
   assert.ok(turnInto.querySelector(".lucide-type"));
   assert.ok(turnInto.querySelector(".lucide-chevron-down"));
   await act(async () => {
@@ -373,6 +382,20 @@ test("the formatting toolbar keeps the selection and updates the block icon afte
   assert.equal(window.document.querySelector(".tooltip")?.textContent, "Bold");
   await act(async () => bold.click());
   assert.equal(bold.getAttribute("aria-pressed"), "true");
+  assert.equal(editor.isActive("bold"), true);
+  await act(async () => underline.click());
+  assert.equal(underline.getAttribute("aria-pressed"), "true");
+  assert.equal(editor.view.dom.querySelector("u")?.textContent, "Select");
+  await act(async () => highlight.click());
+  assert.equal(highlight.getAttribute("aria-pressed"), "true");
+  assert.equal(editor.view.dom.querySelector("mark")?.textContent, "Select");
+  await act(async () => highlight.click());
+  assert.equal(highlight.getAttribute("aria-pressed"), "false");
+  assert.equal(editor.view.dom.querySelector("mark"), null);
+  assert.equal(editor.isActive("underline"), true);
+  await act(async () => underline.click());
+  assert.equal(underline.getAttribute("aria-pressed"), "false");
+  assert.equal(editor.view.dom.querySelector("u"), null);
   assert.equal(editor.isActive("bold"), true);
   assert.equal(editor.state.selection.from, 1);
   assert.equal(editor.state.selection.to, 7);

@@ -120,9 +120,15 @@ function isCodeText(node: JSONContent): boolean {
   return node.type === "text" && Boolean(node.marks?.some((mark) => mark.type === "code"));
 }
 
-function withoutMark(node: JSONContent, type: string): JSONContent {
+function needsInlineHtml(node: JSONContent): boolean {
+  return Boolean(
+    node.marks?.some((mark) => mark.type === "underline" || mark.type === "highlight"),
+  );
+}
+
+function withoutMarks(node: JSONContent, ...types: string[]): JSONContent {
   const { marks: previous, ...rest } = node;
-  const marks = previous?.filter((mark) => mark.type !== type) ?? [];
+  const marks = previous?.filter((mark) => !types.includes(mark.type)) ?? [];
   return marks.length ? { ...rest, marks } : rest;
 }
 
@@ -161,20 +167,20 @@ function trimLineEdges(nodes: JSONContent[]): void {
 
 /**
  * 行内内容的规范形式（设计 5.4 第 1 步）：删除每一行开头与结尾的空格与制表符；hardBreak 没有标记，行内代码中的换行
- * 为空格，图片等行内节点没有行内代码标记（这三种差别在 Markdown 中没有写法，marked 也不会读出）；删除空文字节点，
+ * 为空格，图片等行内节点没有行内代码、下划线或高亮标记。删除空文字节点，
  * 合并标记相同的相邻文字节点。
  * The canonical form of inline content (design section 5.4 step 1): spaces and tabs at the start and end of every
  * line are removed; hardBreak carries no marks, newlines inside inline code are spaces, and images and other inline
- * nodes carry no code mark (Markdown cannot write these differences and marked never reads them); empty text nodes
- * are dropped and adjacent text nodes with equal marks merge.
+ * nodes carry no code, underline or highlight marks. Empty text nodes are dropped and adjacent text nodes with equal
+ * marks merge.
  */
 export function canonicalInlineContent(content: readonly JSONContent[]): JSONContent[] {
   const nodes = content.map((node): JSONContent => {
     if (node.type === "hardBreak") return { type: "hardBreak" };
     if (isCodeText(node)) return { ...node, text: (node.text ?? "").replace(/\r\n?|\n/g, " ") };
-    if (node.type !== "text") return withoutMark(node, "code");
+    if (node.type !== "text") return withoutMarks(node, "code", "underline", "highlight");
     const normalized = { ...node, text: node.text?.replace(/\r\n?/g, "\n") };
-    return node.marks && !node.marks.length ? withoutMark(normalized, "") : normalized;
+    return node.marks && !node.marks.length ? withoutMarks(normalized) : normalized;
   });
   trimLineEdges(nodes);
   const merged: JSONContent[] = [];
@@ -321,7 +327,8 @@ function leaf(nodes: readonly JSONContent[], index: number, singleLine: boolean)
  * Flat marks become nested mdast nodes: marks opening together are ordered by where their runs end, the later one
  * outside; closing an outer mark closes the inner ones first, and inner marks still in effect reopen afterwards.
  */
-function toPhrasing(content: readonly JSONContent[], singleLine: boolean): PhrasingContent[] {
+function toPhrasing(nodes: readonly JSONContent[], singleLine: boolean): PhrasingContent[] {
+  const content = nodes.map((node) => (needsInlineHtml(node) ? inlineHtml(node, false) : node));
   const ends = runEnds(content);
   const root: PhrasingContent[] = [];
   const stack: { mark: MarkJson; children: PhrasingContent[] }[] = [];
@@ -986,7 +993,9 @@ function writeInline(
   const choices = spellingChoices(block);
   const table = block.type === "tableCell";
   const needsCode = (node: JSONContent) =>
-    isCodeText(node) && (node.text!.includes("`") || (table && node.text!.includes("\\|")));
+    isCodeText(node) &&
+    !needsInlineHtml(node) &&
+    (node.text!.includes("`") || (table && node.text!.includes("\\|")));
   if (budget.stopped || (!choices.length && !content.some(needsCode))) return written;
   const expected = comparableInline(content);
   const definitions = definitionsFor(content);

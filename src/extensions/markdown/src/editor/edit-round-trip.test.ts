@@ -322,6 +322,40 @@ test("resizing a linked image preserves its source, supports undo and survives r
   assert.equal(saved()!.width, 320);
 });
 
+test("underlining text preserves other marks and literal plus signs through save and reopen", async () => {
+  const original = "C++ and C++ 按**顺序**。\n";
+  const document = await open(original);
+  const selection = { from: 13, to: 16 };
+  document.editor.chain().setTextSelection(selection).toggleUnderline().run();
+  const reopened = await open(await save(document));
+  const { editor } = reopened;
+  assert.equal(editor.state.doc.textContent, "C++ and C++ 按顺序。");
+  editor.commands.setTextSelection(selection);
+  assert.equal(editor.isActive("underline"), true);
+  editor.commands.toggleUnderline();
+  assert.equal(await save(reopened), original);
+});
+
+test("highlights save and reopen with underline and can be removed independently", async () => {
+  const document = await open("按顺序阅读。\n");
+  const selection = { from: 1, to: 4 };
+  document.editor
+    .chain()
+    .setTextSelection(selection)
+    .toggleUnderline()
+    .toggleMark("highlight")
+    .run();
+  const written = await save(document);
+  assert.equal(written, "<mark data-agw><u>按顺序</u></mark>阅读。\n");
+  const reopened = await open(written);
+  const { editor } = reopened;
+  editor.commands.setTextSelection(selection);
+  assert.ok(editor.isActive("highlight"));
+  assert.ok(editor.isActive("underline"));
+  editor.commands.toggleMark("highlight");
+  assert.equal(await save(reopened), "<u data-agw>按顺序</u>阅读。\n");
+});
+
 test("links and images are added, edited and removed", async () => {
   const document = await open("Some words here.\n");
   const { editor } = document;

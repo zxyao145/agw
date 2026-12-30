@@ -314,6 +314,13 @@ export function footnoteRefId(label: string, index: number): string {
   return `fnref-${footnoteId(label)}${index > 0 ? `-${index + 1}` : ""}`;
 }
 
+const MarkdownHighlight = Mark.create({
+  name: "highlight",
+  parseHTML: () => [{ tag: "mark" }],
+  renderHTML: () => ["mark", 0],
+  parseMarkdown: markParse("highlight"),
+});
+
 export const markdownExtensions: AnyExtension[] = [
   StarterKit.configure({
     // `++text++` 会把 `C++ and C++` 识别为下划线。`++text++` would turn `C++ and C++` into an underline.
@@ -333,6 +340,8 @@ export const markdownExtensions: AnyExtension[] = [
   }),
   MarkdownParagraph,
   LiteralHtmlBlock,
+  Extension.create({ name: "underline", parseMarkdown: markParse("underline") }),
+  MarkdownHighlight,
   MarkdownHeading,
   MarkdownBulletList,
   MarkdownOrderedList,
@@ -389,7 +398,6 @@ const editStarterKitExtensions = new Map(
       orderedList: false,
       listItem: false,
       link: false,
-      underline: false,
       listKeymap: false,
       dropcursor: false,
       gapcursor: false,
@@ -751,6 +759,11 @@ function markParse(type: string) {
 
 const EditBold = starterKitMark("bold").extend({ parseMarkdown: markParse("bold") });
 const EditItalic = starterKitMark("italic").extend({ parseMarkdown: markParse("italic") });
+const EditUnderline = starterKitMark("underline").extend({
+  // 只识别编辑器写出的下划线，保留 C++ 等文字。Only recognize editor-written underlines, preserving text like C++.
+  markdownTokenizer: null as unknown as undefined,
+  parseMarkdown: markParse("underline"),
+});
 const EditStrike = starterKitMark("strike").extend({ parseMarkdown: markParse("strike") });
 
 // 行内代码可以与 bold、链接等标记同时存在（`**`x`**`、`` [`x`](u) ``），只排除自身。
@@ -812,7 +825,9 @@ export const editMarkdownExtensions: AnyExtension[] = [
   FileReference,
   EditBold,
   EditItalic,
+  EditUnderline,
   EditStrike,
+  MarkdownHighlight,
   EditCode,
   EditLink,
 ];
