@@ -4,13 +4,48 @@ import * as Lark from "@larksuiteoapi/node-sdk";
 import { createCallbackChannel, createEventDispatcher } from "./feishu-event-dispatcher.mjs";
 import { createWebhookPayload } from "./feishu-webhook.mjs";
 
-const logger = {
-  error() {
-    process.stderr.write("Feishu SDK operation failed\n");
-  },
-};
+function createSdkLogger(appSecret) {
+  const secrets = [
+    JSON.stringify(appSecret).slice(1, -1),
+    encodeURIComponent(appSecret),
+    appSecret,
+  ];
+  const logged = new WeakSet();
 
-const jsonOptions = { loggerLevel: Lark.LoggerLevel.error, logger };
+  function redact(value) {
+    if (typeof value !== "string") return undefined;
+    for (const secret of secrets) {
+      if (secret) value = value.replaceAll(secret, "[REDACTED]");
+    }
+    return value;
+  }
+
+  return {
+    error(...args) {
+      const parts = args.flat(2);
+      const [error] = parts;
+      // SDK 可能先记录再抛出同一异常。The SDK may log an error before rethrowing it.
+      if (error instanceof Error) {
+        if (logged.has(error)) return;
+        logged.add(error);
+      }
+      const response = error?.response;
+      const code = response?.data?.code ?? error?.code;
+      const message =
+        response?.data?.msg ??
+        error?.msg ??
+        error?.message ??
+        parts.filter((part) => typeof part === "string").join(" ");
+      const details = {
+        status: typeof response?.status === "number" ? response.status : undefined,
+        code: typeof code === "number" ? code : redact(code),
+        message: redact(message),
+      };
+      process.stderr.write(`Feishu SDK operation failed ${JSON.stringify(details)}\n`);
+    },
+  };
+}
+
 let sessionMode = "one-shot";
 const clients = new Map();
 let activeCallbackChannel;
@@ -19,24 +54,23 @@ function send(value) {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
-function createClient(app) {
-  return new Lark.Client({
-    appId: app.appId,
-    appSecret: app.appSecret,
-    appType: Lark.AppType.SelfBuild,
-    domain: app.openDomain,
-    ...jsonOptions,
-  });
-}
-
 function getClient(app) {
   const cacheKey = `${app.openDomain}\0${app.appId}`;
   const credentialHash = createHash("sha256").update(app.appSecret).digest("hex");
   const cached = clients.get(cacheKey);
-  if (cached?.credentialHash === credentialHash) return cached.client;
-  const client = createClient(app);
-  clients.set(cacheKey, { credentialHash, client });
-  return client;
+  if (cached?.credentialHash === credentialHash) return cached;
+  const logger = createSdkLogger(app.appSecret);
+  const client = new Lark.Client({
+    appId: app.appId,
+    appSecret: app.appSecret,
+    appType: Lark.AppType.SelfBuild,
+    domain: app.openDomain,
+    loggerLevel: Lark.LoggerLevel.error,
+    logger,
+  });
+  const entry = { credentialHash, client, logger };
+  clients.set(cacheKey, entry);
+  return entry;
 }
 
 function makeUuid(value) {
@@ -47,9 +81,16 @@ function makeUuid(value) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-async function request(client, method, url, data, params) {
-  const response = await client.request({ method, url, data, params });
+async function request({ client, logger }, method, url, data, params) {
+  let response;
+  try {
+    response = await client.request({ method, url, data, params });
+  } catch (error) {
+    logger.error(error);
+    throw error;
+  }
   if (response.code !== 0) {
+    logger.error(response);
     throw new Error("Feishu API rejected the request.");
   }
   return response;
@@ -177,6 +218,10 @@ async function sendWebhook({ webhookUrl, webhookSecret, message, dispatchKey }) 
 
 function startWebSocket({ appRecordId, app }) {
   sessionMode = "websocket";
+  const jsonOptions = {
+    loggerLevel: Lark.LoggerLevel.error,
+    logger: createSdkLogger(app.appSecret),
+  };
   const callbackChannel = createCallbackChannel(send);
   const eventDispatcher = createEventDispatcher({
     appRecordId,
@@ -202,7 +247,8 @@ function startWebSocket({ appRecordId, app }) {
     onReconnecting: () => sendConnectionStatus("reconnecting"),
     onReconnected: () => sendConnectionStatus("connected"),
   });
-  void wsClient.start({ eventDispatcher }).catch(() => {
+  void wsClient.start({ eventDispatcher }).catch((error) => {
+    jsonOptions.logger.error(error);
     sendConnectionStatus("failed");
     send({ type: "error" });
   });
