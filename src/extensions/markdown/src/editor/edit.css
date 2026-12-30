@@ -320,8 +320,44 @@ body {
   text-decoration: wavy underline;
 }
 
-.edit-content .edit-image img {
+.edit-content .edit-image:has(img) {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
   vertical-align: bottom;
+}
+
+.edit-content .edit-image img {
+  display: block;
+  height: auto;
+}
+
+.edit-content .image-resizer {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  display: grid;
+  width: 16px;
+  height: min(48px, 100%);
+  transform: translateY(-50%);
+  place-items: center;
+  visibility: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.edit-content .image-resizer::after {
+  content: "";
+  width: 4px;
+  height: 66%;
+  border: 1px solid var(--background);
+  border-radius: 4px;
+  background: var(--foreground);
+}
+
+.edit-content [contenteditable="true"] .edit-image:hover .image-resizer,
+.edit-content .image-resizer.resizing {
+  visibility: visible;
 }
 
 .edit-content .edit-image.ProseMirror-selectednode {

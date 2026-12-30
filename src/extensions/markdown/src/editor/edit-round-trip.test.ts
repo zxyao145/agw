@@ -295,6 +295,33 @@ test("toggling a task item and adding an empty task item save", async () => {
   assert.equal(await save(document), "- [ ] one\n- [x] two\n- \\[ ]\n");
 });
 
+test("resizing a linked image preserves its source, supports undo and survives reopening", async () => {
+  host.files.set(
+    "images/logo.svg",
+    new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"/>'),
+  );
+  const source = '[![Logo](images/logo.svg "Detail")](/about)\n';
+  const document = await open(source);
+  const { editor } = document;
+  await until(() => !!editor.view.dom.querySelector(".edit-image img"), "image to load");
+  const image = editor.view.dom.querySelector<HTMLImageElement>(".edit-image img")!;
+  const url = image.src;
+  editor.view.dispatch(editor.state.tr.setNodeAttribute(1, "width", 320));
+  assert.equal(editor.state.doc.nodeAt(1)?.attrs.width, 320);
+  assert.equal(image.width, 320);
+  assert.equal(image.src, url);
+  assert.equal(image.hasAttribute("height"), false);
+  editor.commands.undo();
+  assert.equal(image.hasAttribute("width"), false);
+  editor.commands.redo();
+  const written = await save(document);
+  assert.equal(written, '[![Logo](images/logo.svg "Detail"){width=320px}](/about)\n');
+  const reopened = await open(written);
+  const saved = () => reopened.editor.view.dom.querySelector<HTMLImageElement>(".edit-image img");
+  await until(() => !!saved(), "saved image to load");
+  assert.equal(saved()!.width, 320);
+});
+
 test("links and images are added, edited and removed", async () => {
   const document = await open("Some words here.\n");
   const { editor } = document;

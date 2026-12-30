@@ -115,8 +115,8 @@ function withNodeViews(extension: AnyExtension, context: EditContext): AnyExtens
     case "image":
       return (extension as Node).extend({
         addNodeView() {
-          return ({ node, decorations }) =>
-            new ImageView(node, decorations, context.api, context.fileUri);
+          return ({ node, decorations, view, getPos }) =>
+            new ImageView(node, decorations, context.api, context.fileUri, view, getPos);
         },
       });
     default:

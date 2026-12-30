@@ -227,6 +227,25 @@ test("a reference image whose definition is deleted reads its alt as inline Mark
   }
 });
 
+test("resized reference images keep their spelling and width in tables", () => {
+  for (const image of ["![x][logo]", "![logo][]", "![logo]"]) {
+    const loaded = openMarkdown(`| Logo |\n| --- |\n| ${image} |\n\n[logo]: logo.png\n`);
+    const { editor } = loaded;
+    const { pos } = find(editor, (node) => node.type.name === "image");
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, "width", 180));
+    const written = save(loaded);
+    assert.ok(written.includes(`${image}{width=180px}`));
+    assert.equal(reparse(written, editor).nodeAt(pos)?.attrs.width, 180);
+  }
+});
+
+test("literal width text after an image stays text on save", () => {
+  const loaded = openMarkdown("![logo](logo.png)\n");
+  const { editor } = loaded;
+  editor.view.dispatch(editor.state.tr.insertText("{width=320px}", 2));
+  assert.equal(save(loaded), "![logo](logo.png)\\{width=320px}\n");
+});
+
 test("image destinations and titles are written by mdast-util-to-markdown and alt text by marked's rule", () => {
   const image = (attrs: Record<string, unknown>): JSONContent => ({ type: "image", attrs });
   assert.equal(

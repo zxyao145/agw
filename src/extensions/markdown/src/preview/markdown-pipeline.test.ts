@@ -93,6 +93,15 @@ test("Mermaid code blocks stay code blocks without a mermaid component and go to
   );
 });
 
+test("only valid image width suffixes set preview widths and height stays automatic", () => {
+  const html = render(
+    '![a](a.png "A"){width=240px} ![b][logo]{width=80px} ![c](c.png){width=0px}\n\n[logo]: b.png',
+  );
+  assert.match(html, /<img src="a\.png" alt="a" title="A" width="240"\/>/);
+  assert.match(html, /<img src="b\.png" alt="b" width="80"\/>/);
+  assert.match(html, /<img src="c\.png" alt="c"\/>\{width=0px\}/);
+});
+
 test("image sources stay unchanged while unsafe link URLs are removed", () => {
   const html = render(
     "![logo](../images/logo.png) ![dot](data:image/png;base64,AAAA) [x](javascript:alert(1))",

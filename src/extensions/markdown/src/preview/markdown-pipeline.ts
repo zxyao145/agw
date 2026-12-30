@@ -35,7 +35,7 @@ import { parseMarkdown } from "../markdown/parse-markdown";
 import { isMermaidLanguage } from "../shared/mermaid-render";
 import { isOutlineLevel, outlineLabel, type OutlineHeading } from "../shared/outline";
 
-export type MarkdownImageProps = { src?: string; alt?: string; title?: string };
+export type MarkdownImageProps = { src?: string; alt?: string; title?: string; width?: number };
 
 /** Mermaid 代码块：`source` 为源码，`children` 为源码的代码块。A Mermaid code block: `source` is the source and
  *  `children` the source's code block. */
@@ -262,6 +262,7 @@ function ImageNode({ node }: NodeComponentProps) {
     src: node.attrs?.src ?? undefined,
     alt: node.attrs?.alt ?? undefined,
     title: node.attrs?.title ?? undefined,
+    width: node.attrs?.width ?? undefined,
   });
 }
 

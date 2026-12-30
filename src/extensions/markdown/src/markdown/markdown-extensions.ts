@@ -49,6 +49,20 @@ const MarkdownParagraph = Paragraph.extend({
     helpers.createNode("paragraph", undefined, helpers.parseInline(token.tokens ?? [])),
 });
 
+const MarkdownImage = Image.configure({ inline: true }).extend({
+  parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) => {
+    const reference = (token.reference as string | undefined) ?? null;
+    return helpers.createNode("image", {
+      src: reference === null ? token.href : null,
+      title: reference === null ? token.title : null,
+      alt: token.text,
+      width: token.width ?? null,
+      reference,
+      referenceKind: reference === null ? null : token.referenceKind,
+    });
+  },
+});
+
 // HTML 块显示为一个 paragraph 中的原文。token 保持 html 类型：marked 会把后续 paragraph 合并进类型为 paragraph 的前一个 token。
 // An HTML block shows as its source text in one paragraph. The token stays an html token: marked merges a following
 // paragraph into a preceding paragraph-typed token.
@@ -327,7 +341,7 @@ export const markdownExtensions: AnyExtension[] = [
   TableRow,
   TableHeader,
   TableCell,
-  Image.configure({ inline: true }),
+  MarkdownImage,
   FootnoteReference,
   FootnoteDefinition,
   Footnotes,
@@ -700,7 +714,7 @@ const EditTableHeader = TableHeader.extend({ content: "paragraph" });
 // 与链接相同：reference 与 referenceKind 是写法属性；引用式图片的 src 与 title 为 null，显示与对比时由文档中的定义解析。
 // As for links: reference and referenceKind are syntax attributes; a reference image's src and title are null and
 // are resolved from the document's definitions for display and comparison.
-const EditImage = Image.configure({ inline: true }).extend<ImageOptions & InlineWriterOptions>({
+const EditImage = MarkdownImage.extend<ImageOptions & InlineWriterOptions>({
   addOptions() {
     return { ...this.parent!(), spellingBudget: null };
   },
@@ -711,19 +725,17 @@ const EditImage = Image.configure({ inline: true }).extend<ImageOptions & Inline
       src,
       alt: { default: "" },
       title: { default: null, parseHTML: (element) => element.getAttribute("title") || null },
+      width: {
+        default: null,
+        parseHTML: (element) => {
+          const width = element.dataset.imageWidth;
+          return width && /^[1-9]\d{0,5}$/.test(width) ? Number(width) : null;
+        },
+        renderHTML: ({ width }) => (width ? { "data-image-width": width } : {}),
+      },
       reference: { default: null, rendered: false },
       referenceKind: { default: null, rendered: false },
     };
-  },
-  parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) => {
-    const reference = (token.reference as string | undefined) ?? null;
-    return helpers.createNode("image", {
-      src: reference === null ? token.href : null,
-      title: reference === null ? token.title : null,
-      alt: token.text,
-      reference,
-      referenceKind: reference === null ? null : token.referenceKind,
-    });
   },
   renderMarkdown(node: MarkdownNodeJson) {
     return renderParagraphMarkdown([node], budgetOf(this.options));

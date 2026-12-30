@@ -64,6 +64,16 @@ function decodeReferences(value: string): string {
   return value.includes("&") ? decodeString(value.replaceAll("\\", "\\\\")) : value;
 }
 
+// 只在 marked 已识别的图片之后读取宽度。Read width only immediately after a marked image token.
+function readImage(token: Tokens.Image & { width?: number }, src: string): void {
+  token.text = decodeReferences(token.text);
+  const size = /^\{width=([1-9]\d{0,5})px\}/.exec(src.slice(token.raw.length));
+  if (size) {
+    token.raw += size[0];
+    token.width = Number(size[1]);
+  }
+}
+
 // 行内 HTML 标签原样显示为文字：escape token 不经过 MarkdownManager 的 HTML 解析与实体解码。
 // 普通文字的实体引用用 remark 使用的 decodeString 解码，再作为 escape token 交给 MarkdownManager。
 // HTML 块保留为 html token，由 LiteralHtmlBlock 处理。
@@ -76,7 +86,12 @@ const literalHtmlTokenizer = {
     if (!token) return token;
     token.href = decodeReferences(token.href);
     if (token.title) token.title = decodeReferences(token.title);
-    if (token.type === "image") token.text = decodeReferences(token.text);
+    if (token.type === "image") readImage(token, src);
+    return token;
+  },
+  reflink(this: Tokenizer, src: string, links: Links) {
+    const token = Tokenizer.prototype.reflink.call(this, src, links);
+    if (token?.type === "image") readImage(token, src);
     return token;
   },
   tag(this: Tokenizer, src: string) {
@@ -112,9 +127,8 @@ export const editTokenizers = {
   },
   inlineText: literalHtmlTokenizer.inlineText,
   reflink(this: Tokenizer, src: string, links: Links) {
-    const token = Tokenizer.prototype.reflink.call(this, src, links);
+    const token = literalHtmlTokenizer.reflink.call(this, src, links);
     if (token?.type !== "link" && token?.type !== "image") return token;
-    if (token.type === "image") token.text = decodeReferences(token.text);
     // 与原实现相同的顺序：先完整写法，再 collapsed 与 shortcut。The same order as the original: full first.
     const full = Lexer.rules.inline.gfm.reflink.exec(src);
     const nolink = full ? null : Lexer.rules.inline.gfm.nolink.exec(src);
