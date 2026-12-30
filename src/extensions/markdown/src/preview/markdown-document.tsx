@@ -26,6 +26,7 @@ type DocumentState =
 export function MarkdownDocument({
   api,
   file,
+  fragment,
   shown,
   findMemory,
   recent,
@@ -33,6 +34,7 @@ export function MarkdownDocument({
 }: {
   api: ExtensionApi;
   file: FileViewerFile;
+  fragment?: string;
   shown: number;
   findMemory: FindBarMemory;
   recent?: RecentMarkdown<ReturnType<typeof renderMarkdown>>;
@@ -46,6 +48,9 @@ export function MarkdownDocument({
   const context = useMemo(() => ({ api, fileUri: file.uri }), [api, file.uri]);
   const version = useRef<string | undefined>(undefined);
   const [revision, setRevision] = useState(0);
+  // 重新显示时旧正文仍在页面中，等本次读取确认版本后再定位。
+  // The previous content stays visible until this show confirms the document version.
+  const [readyShow, setReadyShow] = useState<number>();
   useEffect(() => {
     const subscription = api.documents?.onDidChangeCurrent?.(() =>
       setRevision((value) => value + 1),
@@ -108,6 +113,7 @@ export function MarkdownDocument({
     <MarkdownContext value={context}>
       <MarkdownDocumentLayout
         source={state.text}
+        fragment={readyShow === shown ? fragment : undefined}
         shown={shown}
         onLocation={onLocation}
         rendered={state.rendered}
@@ -120,6 +126,7 @@ export function MarkdownDocument({
 
 function MarkdownDocumentLayout({
   source,
+  fragment,
   shown,
   onLocation,
   rendered,
@@ -127,6 +134,7 @@ function MarkdownDocumentLayout({
   platform,
 }: {
   source: string;
+  fragment?: string;
   shown: number;
   onLocation?: (location: ChatLocation) => void;
   rendered: ReturnType<typeof renderMarkdown>;
@@ -150,6 +158,10 @@ function MarkdownDocumentLayout({
   useLayoutEffect(() => {
     if (documentColumn) headingElementsById.current = indexRenderedHeadings(documentColumn);
   }, [documentColumn, headings]);
+  useLayoutEffect(() => {
+    if (documentColumn && fragment)
+      headingElementsById.current.get(fragment)?.scrollIntoView({ block: "start" });
+  }, [documentColumn, fragment, shown]);
   const { listRef, pin } = useActiveHeading({
     scroller: window,
     documentColumn,

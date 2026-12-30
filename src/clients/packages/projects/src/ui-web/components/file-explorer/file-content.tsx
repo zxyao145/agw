@@ -36,6 +36,8 @@ export type FileViewerOption = {
   id: string;
   title: string;
   icon?: React.ReactNode;
+  /** 本次链接的锚点由这个查看器处理。This viewer can handle the current link fragment. */
+  hasFragment?: boolean;
   /** 有未保存修改。Has unsaved changes. */
   unsaved: boolean;
   /**
@@ -259,14 +261,17 @@ export default function FileContent({
   const viewers = showDiff || !renderFileViewer ? [] : fileViewers;
   const currentChoice = choice?.file === selectedFile ? choice : null;
   const reveal = editableSource?.reveal;
-  React.useLayoutEffect(() => {
-    if (reveal) {
-      setChoice({ file: selectedFile, viewerId: SOURCE_VIEWER_ID, previousViewerId: null });
-    }
-  }, [reveal, selectedFile]);
-  const chosen = reveal
+  const preferred = currentChoice?.viewerId ?? defaultFileViewerId;
+  const fragmentViewers = viewers.filter((viewer) => viewer.hasFragment);
+  const requested = reveal
     ? SOURCE_VIEWER_ID
-    : (currentChoice?.viewerId ?? defaultFileViewerId ?? null);
+    : (fragmentViewers.find((viewer) => viewer.id === preferred) ?? fragmentViewers[0])?.id;
+  React.useLayoutEffect(() => {
+    if (requested) {
+      setChoice({ file: selectedFile, viewerId: requested, previousViewerId: null });
+    }
+  }, [requested, selectedFile]);
+  const chosen = requested ?? preferred;
   const activeViewerId =
     viewers.length === 0
       ? SOURCE_VIEWER_ID

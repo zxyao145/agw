@@ -494,6 +494,8 @@ export interface FileViewerFile {
 /** 文件查看器 `onLoad` 与 `onShow` 的参数。The `onLoad` and `onShow` params of a file viewer. */
 export interface FileViewerParams {
   file: FileViewerFile;
+  /** 本次打开请求的目标锚点，不含 #。The decoded fragment of this open request, without the #. */
+  fragment?: string;
 }
 
 export interface ViewDefinition {

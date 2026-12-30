@@ -44,12 +44,8 @@ function parseFileUri(fileUri: string): { url: URL; rootPath: string } {
   return { url, rootPath: `/${projectId}/${directoryKey}/` };
 }
 
-/**
- * 按当前文件所在目录解析相对地址，去掉查询与片段。地址带 scheme、以 `//` 开头或超出根目录时返回 null。
- * Resolves a relative reference against the current file's directory, dropping the query and fragment. Returns
- * null when the reference has a scheme, starts with `//`, or leaves the root directory.
- */
-export function resolveRelativeUri(fileUri: string, reference: string): string | null {
+/** 文件地址和跳转锚点分开解析。Keep the navigation fragment separate from the file URI. */
+function resolveRelativeReference(fileUri: string, reference: string) {
   const { url: base, rootPath } = parseFileUri(fileUri);
   if (schemeOf(reference) !== null || reference.startsWith("//")) return null;
   const resolved = new URL(reference, base);
@@ -61,7 +57,12 @@ export function resolveRelativeUri(fileUri: string, reference: string): string |
   ) {
     return null;
   }
-  return `${resolved.protocol}//${resolved.host}${resolved.pathname}`;
+  return { uri: `${resolved.protocol}//${resolved.host}${resolved.pathname}`, hash: resolved.hash };
+}
+
+/** 读取文件时去掉查询与片段。File reads exclude the query and fragment. */
+export function resolveRelativeUri(fileUri: string, reference: string): string | null {
+  return resolveRelativeReference(fileUri, reference)?.uri ?? null;
 }
 
 /** 分类链接的点击行为。Classifies what clicking a link does. */
@@ -74,8 +75,11 @@ export function classifyLink(fileUri: string, href: string): LinkTarget {
       ? { kind: "external", url: href }
       : { kind: "ignored" };
   }
-  const uri = resolveRelativeUri(fileUri, href);
-  return uri === null ? { kind: "ignored" } : { kind: "file", uri };
+  const target = resolveRelativeReference(fileUri, href);
+  if (!target) return { kind: "ignored" };
+  const { uri, hash } = target;
+  if (hash && uri === fileUri) return { kind: "anchor", id: decodeURIComponent(hash.slice(1)) };
+  return { kind: "file", uri: hash && /\.(?:md|markdown)$/i.test(uri) ? uri + hash : uri };
 }
 
 /** 分类图片来源。Classifies an image source. */

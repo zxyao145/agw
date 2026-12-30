@@ -1,6 +1,6 @@
-import type { ExtensionApi } from "@agw/extension-sdk";
+import type { ExtensionApi, FileViewerParams } from "@agw/extension-sdk";
 import { EditorContent } from "@tiptap/react";
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Root } from "react-dom/client";
 
 import { DocumentError } from "../shared/document-error";
@@ -11,7 +11,7 @@ import type { Platform } from "../shared/find-query";
 import { OutlinePanel, useActiveHeading } from "../shared/outline-panel";
 import { BlockHandle } from "./block-handle";
 import type { EditDocument } from "./edit-document";
-import { focusHeading } from "./edit-outline";
+import { focusHeading, headingPosition } from "./edit-outline";
 import { FileMenu } from "./file-menu";
 import { FormattingMenu } from "./formatting-menu";
 import { ImageInsert, ImageMenu } from "./image-menu";
@@ -27,7 +27,15 @@ import { TableToolbar } from "./table-toolbar";
  * The host shows the save status after the file name, and the encoding and Save in the More menu of its file header
  * (header-items.ts). A loading session shows "Loading" and a Failed one the explanation panel.
  */
-export function EditView({ api, editDocument }: { api: ExtensionApi; editDocument: EditDocument }) {
+export function EditView({
+  api,
+  editDocument,
+  target,
+}: {
+  api: ExtensionApi;
+  editDocument: EditDocument;
+  target?: FileViewerParams;
+}) {
   const { editor, session, ui } = editDocument;
   // 只在读取中、失败与可以编辑之间变化时重新渲染，未保存状态不触发渲染。Renders again only between loading, failed and
   // editable; the unsaved state triggers no render.
@@ -35,6 +43,19 @@ export function EditView({ api, editDocument }: { api: ExtensionApi; editDocumen
     state === "loading" || state === "failed" ? state : "ready",
   );
   const fileUri = () => session.file.uri;
+  const handledTarget = useRef<FileViewerParams | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (
+      phase !== "ready" ||
+      !target?.fragment ||
+      target === handledTarget.current ||
+      target.file.uri !== session.file.uri
+    )
+      return;
+    handledTarget.current = target;
+    const position = headingPosition(editor.state.doc, target.fragment);
+    if (position !== null) focusHeading(editor, position);
+  }, [editor, phase, session, target]);
 
   return (
     <div

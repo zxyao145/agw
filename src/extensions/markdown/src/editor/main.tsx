@@ -37,7 +37,10 @@ const gate = createSettingsGate(root, async (api, settings, params) => {
     const document = editDocument;
     // 预读可能已经完成。让 EditorContent 在空文档上安装节点视图，随后只渲染一次正文。
     // Install node views on the empty document before a prefetched read can populate it.
-    flushSync(() => root.render(<EditView api={api} editDocument={document} />));
+    let pendingShow: FileViewerParams | null = null;
+    const render = (target: FileViewerParams) =>
+      root.render(<EditView api={api} editDocument={document} target={target} />);
+    flushSync(() => render(params as FileViewerParams));
     const location = trackEditLocation(document, floatingChat.update);
     const font = fontSize;
     const headers = headerItems;
@@ -45,13 +48,20 @@ const gate = createSettingsGate(root, async (api, settings, params) => {
       canSwitchFile: () => document.session.state === "clean" && !document.editor.view.composing,
       // 每次显示都交给文档会话：同一个文件刷新，另一个文件切换。Every show goes to the session: refresh or switch.
       async show(next) {
-        const nextFile = (next as FileViewerParams).file;
-        floatingChat.show(nextFile);
-        await document.show(nextFile);
+        const target = next as FileViewerParams;
+        pendingShow = target;
+        floatingChat.show(target.file);
+        await document.show(target.file);
+        if (pendingShow !== target) return;
+        render(target);
         location.onSelection();
       },
-      hide: floatingChat.hide,
+      hide() {
+        pendingShow = null;
+        return floatingChat.hide();
+      },
       async dispose() {
+        pendingShow = null;
         location.dispose();
         font.dispose();
         headers.dispose();

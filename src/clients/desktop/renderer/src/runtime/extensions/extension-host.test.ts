@@ -471,6 +471,42 @@ test("openExplorerSource reuses the matching diff tab and pins the source in its
   assert.equal(tab.diffFileView, true);
 });
 
+test("openFile reveals a heading in a reused diff tab and updates the visible viewer", async () => {
+  host.context.setConnection(
+    { profileId: "local", baseUrl: "http://localhost", token: null },
+    { id: "local", name: "Local", kind: "local", serverId: null },
+  );
+  host.context.setSelection(host.context.connectionKey!, {
+    project: { id: PROJECT, name: "A", description: null, directories: [] },
+    conversation: null,
+    target: null,
+  });
+  const file = fileNamed("b.md");
+  const id = fileTab("b.md");
+  const key = fileViewerInstanceKey(id, VIEWER_ID);
+  const target = await showLoaded(key, file);
+  target.release();
+  host.tabs.setFileView(id, { diffScope: "staged", diffFileView: false });
+  host.tabs.activate(viewerTab);
+  await until(() => hooks(target.page).includes("view.onHide"), "the target to hide");
+  const { page } = await showLoaded(VIEWER, fileNamed("notes.md"));
+  const { workspace } = await page.api;
+  await workspace.openFile(`${file.uri}#${encodeURIComponent("中文-1")}`);
+  const group = host.tabs.getSnapshot().group!;
+  assert.equal(group.activeTabId, id);
+  const tab = group.tabs.find((entry) => entry.id === id);
+  assert.ok(tab?.kind === "file" && tab.path === "b.md" && tab.diffScope === null);
+  acquire(key);
+  await until(() => hooks(target.page).includes("view.onShow"), "the new heading");
+  assert.deepEqual(target.page.calls.at(-1)?.params, { params: { file, fragment: "中文-1" } });
+
+  await workspace.openFile(`${file.uri}#section`);
+  await until(() => target.page.calls.length === 4, "the second heading");
+  assert.deepEqual(target.page.calls.at(-1)?.params, { params: { file, fragment: "section" } });
+  assert.equal(host.getSnapshot().pendingFileFragment, undefined);
+  host.context.setConnection(null, null);
+});
+
 test("openFile waits for its Project group and opens the tab with dirty files retained", async () => {
   const { page } = await showLoaded(VIEWER, fileNamed("notes.md"));
   await reportUnsaved(page, true);

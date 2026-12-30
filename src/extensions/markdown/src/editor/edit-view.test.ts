@@ -615,6 +615,23 @@ test("Mod+K and the link popover add, open, edit and remove links", async () => 
   );
 });
 
+test("Mixed opens a relative Markdown link with its heading without editing the document", async () => {
+  const { document } = await mount("a.md", "[Jump](b.md#section)\n");
+  await act(async () => {
+    document.editor.view.focus();
+    document.editor.commands.setTextSelection(2);
+  });
+  await waitForPopovers();
+  const count = host.opened.length;
+  await act(async () => button(window.document.querySelector(".link-menu")!, "Open").click());
+  await until(() => host.opened.length > count, "the linked file");
+  assert.deepEqual(host.opened.at(-1), {
+    method: "workspace.openFile",
+    target: fileUri("b.md#section"),
+  });
+  assert.equal(document.session.state, "clean");
+});
+
 test("Open on a # reference returns to the start of Mixed without editing the document", async () => {
   const { document, container } = await mount("top.md", "Start\n\n[Back][top]\n\n[top]: #\n");
   const { editor } = document;

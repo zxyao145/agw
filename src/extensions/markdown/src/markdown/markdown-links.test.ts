@@ -68,10 +68,37 @@ test("classifyLink opens relative files inside the root", () => {
   assert.deepEqual(classifyLink(FILE, "../readme.md"), { kind: "file", uri: `${ROOT}readme.md` });
   assert.deepEqual(classifyLink(FILE, "other.md#section"), {
     kind: "file",
-    uri: `${ROOT}docs/other.md`,
+    uri: `${ROOT}docs/other.md#section`,
   });
+  assert.deepEqual(classifyLink(FILE, "./guide.md#section"), { kind: "anchor", id: "section" });
   assert.deepEqual(classifyLink(FILE, "../../outside.md"), { kind: "ignored" });
   assert.deepEqual(classifyLink(FILE, "//other-server/a.md"), { kind: "ignored" });
+});
+
+test("a heading stays separate from the file name, query and image source", () => {
+  const heading = encodeURIComponent("中文-标题-1");
+  const href = `../notes%231.md?raw=1#${heading}`;
+  assert.deepEqual(classifyLink(FILE, href), {
+    kind: "file",
+    uri: `${ROOT}notes%231.md#${heading}`,
+  });
+  assert.deepEqual(classifyLink(FILE, `./guide.md#${heading}`), {
+    kind: "anchor",
+    id: "中文-标题-1",
+  });
+  assert.deepEqual(classifyLink(FILE, "../../outside.md#section"), { kind: "ignored" });
+  assert.deepEqual(classifyLink(FILE, "b.MARKDOWN#section"), {
+    kind: "file",
+    uri: `${ROOT}docs/b.MARKDOWN#section`,
+  });
+  assert.deepEqual(classifyLink(FILE, "notes.txt#section"), {
+    kind: "file",
+    uri: `${ROOT}docs/notes.txt`,
+  });
+  assert.deepEqual(classifyImage(FILE, "logo.png#section"), {
+    kind: "file",
+    uri: `${ROOT}docs/logo.png`,
+  });
 });
 
 test("classifyLink sends only http and https links to the browser", () => {

@@ -42,6 +42,7 @@ type HostFile = { text: string } | { code: string; windows1252?: string };
 
 const files = new Map<string, HostFile>();
 const reads: { uri: string; encoding: string | null }[] = [];
+const opened: string[] = [];
 // 设置后，下一次读取等它完成再回复。When set, the next read waits for it before replying.
 let gate: Promise<void> | null = null;
 
@@ -53,6 +54,10 @@ function textDocument(text: string): TextDocument {
 const previewImages: PreviewImage[] = [];
 
 const host = connectTestHost(async (method, params) => {
+  if (method === "workspace.openFile") {
+    opened.push((params as { uri: string }).uri);
+    return undefined;
+  }
   if (method === "fs.listTextEncodings") return ENCODINGS;
   if (method === "ui.previewImage") {
     previewImages.push(params as PreviewImage);
@@ -75,6 +80,7 @@ const host = connectTestHost(async (method, params) => {
 after(() => host.close());
 beforeEach(() => {
   reads.length = 0;
+  opened.length = 0;
   gate = null;
 });
 
@@ -85,7 +91,7 @@ function viewerFile(name: string) {
 type Viewer = {
   container: HTMLElement;
   /** 像 `main.tsx` 一样显示文件：URI 作为 key，`shown` 每次加 1。Shows a file as `main.tsx` does. */
-  show(name: string): Promise<void>;
+  show(name: string, fragment?: string): Promise<void>;
   unmount(): Promise<void>;
 };
 
@@ -97,12 +103,13 @@ function mountViewer(): Viewer {
   const findMemory = createFindBarMemory();
   return {
     container,
-    async show(name) {
+    async show(name, fragment) {
       shown += 1;
       const element = createElement(MarkdownDocument, {
         key: name,
         api: host.api,
         file: viewerFile(name),
+        fragment,
         shown,
         findMemory,
       });
@@ -165,6 +172,24 @@ test("a document with level 1-4 headings shows the outline beside the article", 
       assert.equal(item.getAttribute("type"), "button");
       assert.equal(item.getAttribute("title"), item.textContent);
     }
+  } finally {
+    await viewer.unmount();
+  }
+});
+
+test("Preview opens a Markdown link with its heading and reads only the file if it is missing", async () => {
+  files.set(`${ROOT}a.md`, { text: "[x](b.md#section)" });
+  files.set(`${ROOT}b.md`, { text: "# Other\n" });
+  const viewer = mountViewer();
+  try {
+    await viewer.show("a.md");
+    await until(viewer, () => paragraph(viewer) === "x", "the link");
+    viewer.container.querySelector<HTMLAnchorElement>("article a")!.click();
+    await until(viewer, () => opened.length > 0, "the linked file");
+    assert.deepEqual(opened, [`${ROOT}b.md#section`]);
+    await viewer.show("b.md", "section");
+    await until(viewer, () => heading(viewer) === "Other", "the target document");
+    assert.equal(reads.at(-1)?.uri, `${ROOT}b.md`);
   } finally {
     await viewer.unmount();
   }

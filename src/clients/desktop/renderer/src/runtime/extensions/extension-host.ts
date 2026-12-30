@@ -51,6 +51,7 @@ import {
   CloudAccessGrants,
   CloudFileSystem,
   type FileWriteLocation,
+  formatCloudUri,
   parseCloudUri,
 } from "./cloud-file-system";
 import { ContextService } from "./context-service";
@@ -144,6 +145,7 @@ export type ExtensionHostSnapshot = {
   /** 有未保存修改的文件查看器。File viewers with unsaved changes. */
   unsavedInstanceKeys: readonly string[];
   unsavedSourceTabIds: readonly string[];
+  pendingFileFragment?: { uri: string; extensionId: string; fragment: string };
   /** 各个查看器实例的保存状态。Save status by viewer instance. */
   saveStatuses: Readonly<Record<string, DocumentSaveStatus>>;
   /** 各个查看器实例的文件标题栏条目。File header items by viewer instance. */
@@ -411,6 +413,7 @@ export class ExtensionHost {
   private documentListener: ((event: DocumentChange) => void) | null = null;
   /** 各个查看器实例显示的文件。The file shown by each viewer instance. */
   private readonly fileViewerFiles = new Map<string, FileViewerFile>();
+  private pendingFileFragment: ExtensionHostSnapshot["pendingFileFragment"];
   /** 报告了未保存修改的 frame。Frames that reported unsaved changes. */
   private readonly unsavedFrames = new Set<string>();
   private readonly unsavedSources = new Map<string, string>();
@@ -558,7 +561,18 @@ export class ExtensionHost {
     const workspaceChanged = () => {
       const workspace = this.workspaceState();
       const previous = this.context.snapshot().workspace;
-      const nextTabId = activeTabOf(this.tabs.getSnapshot().group)?.id;
+      const { group, scope } = this.tabs.getSnapshot();
+      const nextTab = activeTabOf(group);
+      const nextTabId = nextTab?.id;
+      if (
+        this.pendingFileFragment &&
+        (!scope ||
+          nextTab?.kind !== "file" ||
+          this.pendingFileFragment.uri !== formatCloudUri({ ...scope, ...nextTab }))
+      ) {
+        this.pendingFileFragment = undefined;
+        this.publish();
+      }
       if (
         activeTabId !== nextTabId ||
         workspace.sidebarVisible !== previous.sidebarVisible ||
@@ -2465,9 +2479,19 @@ export class ExtensionHost {
     if (tabId !== null && !tab) return;
     const file = this.fileViewerFiles.get(instanceKey);
     if (view.location === "file" && !file) return;
+    // 锚点只交给本次打开的查看器，文件的读取和保存始终使用原 URI。
+    // Consume the fragment once and keep the document URI unchanged for reads and saves.
+    const fragment =
+      file && this.pendingFileFragment?.uri === file.uri
+        ? this.pendingFileFragment.fragment
+        : undefined;
+    if (fragment) {
+      this.pendingFileFragment = undefined;
+      this.publish();
+    }
     const params: unknown =
       view.location === "file"
-        ? ({ file } satisfies Partial<FileViewerParams>)
+        ? ({ file, ...(fragment ? { fragment } : {}) } satisfies Partial<FileViewerParams>)
         : tab?.kind === "extension"
           ? tab.params
           : (this.layout.getSnapshot().openRequests[viewId]?.params ?? {});
@@ -2483,7 +2507,7 @@ export class ExtensionHost {
       // 文件查看器从隐藏变为显示时收到 onShow；释放计时器被取消时 frame 一直显示，不重复发送。
       // File viewers get onShow when they go from hidden to shown; after a canceled release timer the frame stayed
       // shown, so nothing is sent again.
-      if (existing.loaded && (existing.kind !== "fileViewer" || !wasShown))
+      if (fragment || (existing.loaded && (existing.kind !== "fileViewer" || !wasShown)))
         this.reopenView(instanceKey, params);
       return;
     }
@@ -3226,13 +3250,32 @@ export class ExtensionHost {
         `The tab group for this file is unavailable (${extensionId}).`,
       );
     const diffScope = options.diffScope ?? null;
+    const hash = new URL(uri).hash;
+    const target =
+      hash && !diffScope
+        ? {
+            uri: formatCloudUri(location),
+            extensionId,
+            fragment: decodeURIComponent(hash.slice(1)),
+          }
+        : undefined;
+    this.pendingFileFragment = target;
     this.tabs.openFile(
       { directoryId: location.directoryId, path: location.path, diffScope },
       {
         preview: options.preview ?? false,
-        replaceDiffView: diffScope !== null,
+        replaceDiffView: diffScope !== null || !!target,
       },
     );
+    if (target !== this.snapshot.pendingFileFragment) this.publish();
+    // 已显示的查看器不会再次挂载。An already visible viewer will not acquire the view again.
+    if (target && this.pendingFileFragment === target) {
+      for (const [instanceKey, hold] of this.instanceHolds) {
+        if (this.fileViewerFiles.get(instanceKey)?.uri !== target.uri) continue;
+        await this.showView(instanceKey, hold.viewId);
+        break;
+      }
+    }
   }
 
   private currentProjectScope(): TabGroupScope | null {
@@ -3446,6 +3489,7 @@ export class ExtensionHost {
         [...this.instanceErrors].map(([key, error]) => [key, error.failure]),
       ),
       unsavedSourceTabIds: [...this.unsavedSources.keys()],
+      pendingFileFragment: this.pendingFileFragment,
       unsavedInstanceKeys: [...this.unsavedFrames].flatMap((frameId) => {
         const frame = this.frames.get(frameId);
         return frame && !frame.closing ? [frame.instanceKey] : [];

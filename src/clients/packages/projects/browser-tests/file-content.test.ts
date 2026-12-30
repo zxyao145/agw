@@ -501,6 +501,30 @@ test("FileContent_DefaultViewerIdIsSource_SelectsSourceInitially", async (t) => 
   done();
 });
 
+test("FileContent_FragmentOpensViewerWithoutChangingSourceDefault", async (t) => {
+  const { page, done } = await open(t, {
+    selectedFile: "b.md",
+    viewers: [{ ...VIEWERS[0], hasFragment: true }, VIEWERS[1]],
+    defaultFileViewerId: "source",
+    handlers: ["onSetDefaultFileViewer"],
+  });
+  assert.equal(await selectedTab(page), VIEWERS[0].id);
+  assert.deepEqual(await calls(page), []);
+  await render(page, { selectedFile: "c.md", viewers: VIEWERS, defaultFileViewerId: "source" });
+  assert.equal(await selectedTab(page), "source");
+  done();
+});
+
+test("FileContent_FragmentKeepsThePreferredViewerWhenItHandlesHeadings", async (t) => {
+  const { page, done } = await open(t, {
+    selectedFile: "b.md",
+    viewers: VIEWERS.map((viewer) => ({ ...viewer, hasFragment: true })),
+    defaultFileViewerId: VIEWERS[1].id,
+  });
+  assert.equal(await selectedTab(page), VIEWERS[1].id);
+  done();
+});
+
 test("FileContent_MoreMenu_SourceSelectedCanBecomeDefault", async (t) => {
   const { page, done } = await open(t, {
     selectedFile: "Dockerfile",

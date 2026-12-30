@@ -99,6 +99,7 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
   );
   const instanceKeyOf = (viewerId: string) => fileViewerInstanceKey(tab.id, viewerId);
   const matching = file ? host.registry.fileViewersFor(name, fileViewerDefaults) : [];
+  const target = props.active ? snapshot.pendingFileFragment : undefined;
   const fileViewers: ChatFilePaneProps["fileViewers"] = matching.map((view) => {
     const instanceKey = instanceKeyOf(view.id);
     const items = snapshot.fileHeaderItems[instanceKey] ?? [];
@@ -106,6 +107,7 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
     return {
       id: view.id,
       title: view.title,
+      hasFragment: target?.uri === file?.uri && target?.extensionId === view.extensionId,
       icon: <WorkspaceIconView icon={view.icon} />,
       unsaved: snapshot.unsavedInstanceKeys.includes(instanceKey),
       saveStatus: snapshot.saveStatuses[instanceKey] ?? null,

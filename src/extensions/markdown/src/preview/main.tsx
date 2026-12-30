@@ -35,13 +35,14 @@ const gate = createSettingsGate(root, (api, settings, params) => {
    * Shows the file from the host and reads it again, same file included; a new URI remounts.
    */
   const render = (next: unknown) => {
-    const { file } = next as FileViewerParams;
+    const { file, fragment } = next as FileViewerParams;
     shown += 1;
     root.render(
       <MarkdownDocument
         key={file.uri}
         api={api}
         file={file}
+        fragment={fragment}
         shown={shown}
         findMemory={findMemory}
         recent={recent}
