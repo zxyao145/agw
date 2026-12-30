@@ -14,7 +14,7 @@ const HIDDEN_CLASS = "is-hidden";
 const BUTTON_SIZE = 16;
 
 /** 鼠标在这些位置时，按钮显示在所在行。Mouse targets whose line shows the button. */
-const LINE_TARGETS = new Set([
+export const LINE_TARGETS = new Set([
   monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN,
   monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS,
   monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS,

@@ -81,8 +81,8 @@ export default function CodeDiffViewerImpl({ filePath, original, modified }: Cod
   useHostAppearanceUpdates(hostRef, (font) => parts?.editor.updateOptions(font));
   useTextSync(parts?.original.editor ?? null, parts?.originalModel ?? null, original.text);
   useTextSync(parts?.modified.editor ?? null, parts?.modifiedModel ?? null, modified.text);
-  const originalPortals = useCodeViewSide(parts?.original ?? null, original);
-  const modifiedPortals = useCodeViewSide(parts?.modified ?? null, modified);
+  const originalPortals = useCodeViewSide(parts?.original ?? null, original, parts?.modified);
+  const modifiedPortals = useCodeViewSide(parts?.modified ?? null, modified, parts?.original);
 
   return (
     <>
