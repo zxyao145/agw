@@ -130,6 +130,32 @@ test("the @ menu distinguishes same-named files and inserts the keyboard or mous
   );
 });
 
+test("[[ offers notes and headings, then # narrows the menu to the current note", async () => {
+  const { document } = await mount("guide.md", "See\n\n## 安装指南\n\n###### More\n");
+  const { editor, fileMenu } = document;
+  const menu = () => window.document.querySelector(".file-menu");
+  act(() => {
+    editor.commands.setTextSelection(4);
+    typeText(editor, "[[");
+  });
+  assert.equal(menu()?.getAttribute("aria-label"), "Notes and headings");
+  await act(async () => {
+    typeText(editor, "#安装");
+    await until(() => fileMenu.getSnapshot()?.items.length === 1, "a matching heading");
+  });
+  assert.equal(menu()?.getAttribute("aria-label"), "Headings");
+  const option = menu()!.querySelector<HTMLElement>('[role="option"]')!;
+  assert.equal(option.title, "#安装指南");
+  assert.equal(option.querySelector(".file-menu-directory")?.textContent, "This note · H2");
+  await act(async () => {
+    option.click();
+    await document.session.save();
+    await settle();
+  });
+  assert.equal(menu(), null);
+  assert.equal(host.writes.at(-1)?.text, "See[[#安装指南]]\n\n## 安装指南\n\n###### More\n");
+});
+
 test("the / menu filters by the typed text and is driven by the arrow keys and Enter", async () => {
   const { document } = await mount("slash.md", "First.\n");
   const { editor } = document;
@@ -148,6 +174,7 @@ test("the / menu filters by the typed text and is driven by the arrow keys and E
     "Numbered list",
     "To-do list",
     "Quote",
+    "Callout",
     "Code block",
     "Table",
     "Divider",
@@ -209,7 +236,8 @@ test("the / menu shows leading icons and clicking a filtered icon runs its comma
   });
   const menu = window.document.querySelector(".slash-menu")!;
   const options = menu.querySelectorAll("[role=option]");
-  assert.equal(options.length, 13);
+  assert.equal(options.length, 14);
+  assert.ok(menu.querySelector(".lucide-info"));
   for (const option of options) {
     assert.ok(option.firstElementChild?.matches('svg[width="16"][aria-hidden="true"]'));
   }
@@ -403,7 +431,8 @@ test("the formatting toolbar keeps the selection and updates the block icon afte
   await act(async () => turnInto.click());
   assert.equal(turnInto.getAttribute("aria-expanded"), "true");
   const items = toolbar.querySelectorAll('[role="menuitem"]');
-  assert.equal(items.length, 9);
+  assert.equal(items.length, 10);
+  assert.ok(button(toolbar, "Callout").querySelector(".lucide-info"));
   for (const item of items) assert.ok(item.firstElementChild?.matches('svg[aria-hidden="true"]'));
   const heading = button(toolbar, "Heading 2");
   assert.ok(heading.querySelector(".lucide-heading-2"));

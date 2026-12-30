@@ -6,6 +6,7 @@ import {
   IconColumnInsertLeft,
   IconColumnInsertRight,
   IconColumns,
+  IconListCheck,
   IconRowInsertBottom,
   IconRowInsertTop,
   IconTrash,
@@ -15,6 +16,7 @@ import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { addColumn, selectedRect, TableMap } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
+import { isTodoColumn } from "../markdown/markdown-extensions";
 
 // 表格工具条的操作（设计 5.7），工具条按 icon 显示按钮，title 是 tooltip 与无障碍名称。插入行之后的单元格类型与对齐方式由
 // table-normalization 补齐。
@@ -75,6 +77,23 @@ function alignColumn(editor: Editor, align: TableAlign): boolean {
   return false;
 }
 
+/** 切换当前列的 Todo 状态。Toggles Todo state for the current column. */
+function toggleTodoColumn(editor: Editor): boolean {
+  const rect = selectedRect(editor.state);
+  const column = rect.left;
+  const allTodo = isTodoColumn(rect, column);
+  const tr = editor.state.tr;
+  for (let row = 1; row < rect.map.height; row += 1) {
+    const offset = rect.map.map[row * rect.map.width + column];
+    const cell = rect.table.nodeAt(offset)!;
+    if (allTodo || cell.attrs.checked == null) {
+      tr.setNodeAttribute(rect.tableStart + offset, "checked", allTodo ? null : false);
+    }
+  }
+  if (tr.docChanged) editor.view.dispatch(tr);
+  return true;
+}
+
 const deleteMark = { d: "M9.5 9.5l5 5M14.5 9.5l-5 5", key: "x" };
 const IconRowRemove = createReactComponent("outline", "row-remove", "RowRemove", [
   ["rect", { x: "2", y: "6", width: "20", height: "12", rx: "2", key: "row" }],
@@ -123,6 +142,7 @@ export const TABLE_ACTIONS: readonly {
     run: (editor) => alignColumn(editor, "center"),
   },
   { title: "Align right", icon: IconAlignRight, run: (editor) => alignColumn(editor, "right") },
+  { title: "To-do column", icon: IconListCheck, run: toggleTodoColumn },
   {
     title: "Reset column widths",
     icon: IconColumns,

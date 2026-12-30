@@ -114,6 +114,7 @@ function permissionBody(document: Document, view: PermissionApprovalView): HTMLE
     for (const host of view.hostPermissions) {
       const item = element(document, "li");
       item.append(element(document, "code", undefined, host.pattern));
+      if (host.anyHttps) item.append(element(document, "span", undefined, " Any HTTPS address"));
       if (host.unencrypted)
         item.append(element(document, "span", "warning", " Unencrypted connection"));
       list.append(item);

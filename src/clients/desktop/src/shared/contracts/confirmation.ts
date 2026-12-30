@@ -53,7 +53,7 @@ export type PermissionApprovalView = {
   /** 安装的版本低于已经安装的版本。The version being installed is older than the installed one. */
   downgrade: boolean;
   permissions: { name: ExtensionPermission; description: string; highRisk: boolean }[];
-  hostPermissions: { pattern: string; unencrypted: boolean }[];
+  hostPermissions: { pattern: string; unencrypted: boolean; anyHttps?: boolean }[];
   /** 读取数据的权限与网络访问同时声明。Data-reading permissions are declared together with network access. */
   sendsData: boolean;
   /** 声明了 `execution`。Declares `execution`. */

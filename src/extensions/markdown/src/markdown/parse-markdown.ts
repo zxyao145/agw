@@ -16,6 +16,8 @@ import type { Code, InlineCode, Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { decodeString } from "micromark-util-decode-string";
 
+import { createCalloutTokenizer } from "./callout";
+import { createHighlightTokenizer } from "./highlight";
 import { inlineHtmlTokenizer } from "./inline-html";
 import { markdownExtensions } from "./markdown-extensions";
 
@@ -26,7 +28,8 @@ export function preserveListCodeTabs(marked: Marked): void {
     override lex(source: string) {
       const tokens = super.lex(source);
       for (const token of tokens) {
-        if (token.type !== "list" && token.type !== "blockquote") continue;
+        if (token.type !== "list" && token.type !== "blockquote" && token.type !== "callout")
+          continue;
         if (!token.raw.includes("\t")) continue;
         const code: (Tokens.Code | Tokens.Codespan)[] = [];
         marked.walkTokens([token], (child) => {
@@ -176,7 +179,10 @@ export const definitionExtension: TokenizerExtension = {
 export function parseMarkdown(markdown: string): JSONContent {
   const marked = new Marked();
   if (markdown.includes("\t")) preserveListCodeTabs(marked);
-  marked.use({ tokenizer: literalHtmlTokenizer, extensions: [inlineHtmlTokenizer] });
+  marked.use({
+    tokenizer: literalHtmlTokenizer,
+    extensions: [inlineHtmlTokenizer, createCalloutTokenizer(), createHighlightTokenizer()],
+  });
   // 选项的类型是全局 marked；MarkdownManager 只使用 Marked 实例同样提供的 Lexer、defaults 与 use。
   // The option is typed as the global marked; MarkdownManager uses only Lexer, defaults and use, which a Marked instance has.
   const manager = new MarkdownManager({

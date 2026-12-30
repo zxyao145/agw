@@ -20,6 +20,29 @@ function render(markdown: string): string {
 
 const FENCE = "```";
 
+test("Preview starts with the first real heading after YAML front matter", () => {
+  const source =
+    "---\ncreated: 2026-12-27 14:33\ntags: []\n---\n\n  \n\n# 物模型白皮书\n\n## 术语解释";
+  for (const text of [source, "\uFEFF" + source.replaceAll("\n", "\r\n")]) {
+    const { element, outline } = renderMarkdown(text);
+    assert.equal(
+      renderToStaticMarkup(element),
+      '<h1 id="物模型白皮书">物模型白皮书</h1><h2 id="术语解释">术语解释</h2>',
+    );
+    assert.deepEqual(outline, [
+      { level: 1, label: "物模型白皮书", id: "物模型白皮书" },
+      { level: 2, label: "术语解释", id: "术语解释" },
+    ]);
+  }
+});
+
+test("Preview keeps the body readable during YAML edits and preserves Markdown separators", () => {
+  assert.equal(render("---\ntags: [\n---\n# Body\n"), '<h1 id="body">Body</h1>');
+  assert.equal(render("---\ntags: []\n---"), "");
+  assert.equal(render("---\n\n# Body"), '<hr/><h1 id="body">Body</h1>');
+  assert.equal(render("Intro\n\n---\n\nTitle\n---"), '<p>Intro</p><hr/><h2 id="title">Title</h2>');
+});
+
 test("relative file references link to the named file and keep code and escaped text literal", () => {
   const path = "../资料/A #1?.md";
   const html = render("See [[" + path + "]] and [[./note.txt]]");
@@ -38,6 +61,19 @@ test("relative file references link to the named file and keep code and escaped 
   assert.equal(
     render("[[./label.md]](./target.md)"),
     '<p><a href="./target.md">[./label.md]</a></p>',
+  );
+});
+
+test("heading references render links to local and other note anchors", () => {
+  const html = render("[[#Getting Started!]] [[../notes/A #1.md#中文 API]] [[./A.md%23B.md]]");
+  const links = [...JSDOM.fragment(html).querySelectorAll("a")];
+  assert.deepEqual(
+    links.map((link) => [link.textContent, link.getAttribute("href")]),
+    [
+      ["#Getting Started!", "#getting-started"],
+      ["A #1.md#中文 API", "../notes/A%20%231.md#" + encodeURIComponent("中文-api")],
+      ["A.md#B.md", "./A.md%23B.md"],
+    ],
   );
 });
 
@@ -246,14 +282,31 @@ function outline(markdown: string) {
   return renderMarkdown(markdown).outline;
 }
 
-test("the outline lists the level 1-4 headings in document order", () => {
+test("the outline lists all six heading levels in document order", () => {
   assert.deepEqual(outline("# A\n\n## B\n\n### C\n\n#### D\n\n##### E\n\n###### F\n\n## G"), [
     { level: 1, label: "A", id: "a" },
     { level: 2, label: "B", id: "b" },
     { level: 3, label: "C", id: "c" },
     { level: 4, label: "D", id: "d" },
+    { level: 5, label: "E", id: "e" },
+    { level: 6, label: "F", id: "f" },
     { level: 2, label: "G", id: "g" },
   ]);
+});
+
+test("the outline includes documents with only level 5 and 6 headings", () => {
+  assert.deepEqual(outline("##### E\n\n###### F"), [
+    { level: 5, label: "E", id: "e" },
+    { level: 6, label: "F", id: "f" },
+  ]);
+});
+
+test("highlight markup renders nested inline formatting and leaves comparison operators alone", () => {
+  const html = render("A ==highlight== and ==strong **text**==; if a == b, a === b, and `==`.");
+  assert.match(html, /<mark>highlight<\/mark>/);
+  assert.match(html, /<mark>strong <\/mark>/);
+  assert.match(html, /<mark><strong>text<\/strong><\/mark>/);
+  assert.match(html, /if a == b, a === b, and <code>==<\/code>/);
 });
 
 test("setext headings and headings in blockquotes and list items are outline items", () => {

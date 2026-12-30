@@ -141,6 +141,7 @@ export function createEditHost(): EditHost {
       case "fs.readFile": {
         const name = nameOf(String(values.uri));
         const bytes = files.get(name);
+        if (typeof bytes === "string") return new TextEncoder().encode(bytes);
         if (!(bytes instanceof Uint8Array))
           throw createExtensionError("ENOENT", `${name} does not exist.`);
         // RPC 会转移返回的 ArrayBuffer，文件还需要支持再次读取。
@@ -184,7 +185,7 @@ export function createEditHost(): EditHost {
         throw new Error(`Unexpected RPC ${method}`);
     }
   });
-  return Object.assign(testHost, host);
+  return Object.assign(host, testHost);
 }
 
 /**

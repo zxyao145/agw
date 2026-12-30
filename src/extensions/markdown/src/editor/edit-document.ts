@@ -12,6 +12,7 @@ import { createEditExtensions } from "./edit-extensions";
 import { EditOutline } from "./edit-outline";
 import { EditSearch } from "./edit-search";
 import { EditUi } from "./edit-ui";
+import type { FileSuggestion } from "./file-suggestions";
 import { loadMarkdown, type LoadedMarkdown, type MarkdownBaseline } from "./markdown-loader";
 import { composeMarkdown, MarkdownRoundTripError, writeMarkdown } from "./markdown-writer";
 import type { SlashItem } from "./slash-items";
@@ -102,7 +103,7 @@ export class EditDocument {
   public readonly session: DocumentSession;
   public readonly ui = new EditUi();
   public readonly slashMenu = new SuggestionMenuStore<SlashItem>();
-  public readonly fileMenu = new SuggestionMenuStore<string>();
+  public readonly fileMenu = new SuggestionMenuStore<FileSuggestion>();
   /** 文档快照到它在磁盘上的 Markdown 基线：载入的文档与每个序列化过的快照。Document snapshots to their Markdown
    *  baseline on disk: the loaded document and every serialized snapshot. */
   private readonly baselines = new WeakMap<ProseMirrorNode, MarkdownBaseline>();

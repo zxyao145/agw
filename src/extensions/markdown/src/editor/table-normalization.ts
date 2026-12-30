@@ -16,7 +16,7 @@ import { changedBlockRanges, editsTextOutside } from "./changed-ranges";
 type CellFix = {
   pos: number;
   type: ProseMirrorNode["type"];
-  attrs: { align: unknown; colwidth: number[] | null };
+  attrs: { align: unknown; colwidth: number[] | null; checked: boolean | null };
   insert: boolean;
 };
 
@@ -56,7 +56,8 @@ function tableFixes(table: ProseMirrorNode, tableStart: number): CellFix[] {
       // 合并单元格只保留左上角的内容，其余位置补空格子。Keep merged content once, filling its other slots with empty cells.
       const align = columnAlign[column];
       const width = widths?.[column];
-      const attrs = { align, colwidth: width ? [width] : null };
+      const checked = row === 0 ? null : node.attrs.checked;
+      const attrs = { align, colwidth: width ? [width] : null, checked };
       if (seen.has(offset)) {
         fixes.push({ pos, type, attrs, insert: true });
         continue;
@@ -65,6 +66,7 @@ function tableFixes(table: ProseMirrorNode, tableStart: number): CellFix[] {
       const { colspan, rowspan, colwidth } = node.attrs;
       if (
         node.type !== type ||
+        node.attrs.checked !== checked ||
         node.attrs.align !== align ||
         colspan !== 1 ||
         rowspan !== 1 ||

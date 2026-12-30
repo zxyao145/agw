@@ -37,7 +37,11 @@ export function permissionApprovalView(
     })),
     hostPermissions: hosts.map((pattern) => {
       const parsed = parseHostPermission(pattern);
-      return { pattern, unencrypted: parsed !== null && isUnencryptedHostPermission(parsed) };
+      return {
+        pattern,
+        unencrypted: parsed !== null && isUnencryptedHostPermission(parsed),
+        ...(parsed?.host === "*" ? { anyHttps: true } : {}),
+      };
     }),
     sendsData: hosts.length > 0 && permissions.some((name) => READ_PERMISSIONS.includes(name)),
     runsAgents: permissions.includes("execution"),

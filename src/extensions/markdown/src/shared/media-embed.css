@@ -1,0 +1,54 @@
+/* Preview 与 Mixed 共用的媒体布局与占位文字。Shared media layout and placeholder text for Preview and Mixed. */
+.media-embed {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.media-embed :is(img, video) {
+  display: block;
+  height: auto;
+  max-width: 100%;
+}
+
+.media-embed audio {
+  max-width: min(100%, 480px);
+}
+
+.image-placeholder {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.85em;
+  color: var(--muted-foreground);
+  vertical-align: middle;
+}
+
+.image-placeholder-alt {
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.image-placeholder-marker {
+  flex-shrink: 0;
+  padding: 0 4px;
+  font-size: 0.85em;
+  font-weight: 600;
+  background: var(--muted);
+  border-radius: 4px;
+}
+
+.image-placeholder button {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+  color: var(--foreground);
+  background: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}

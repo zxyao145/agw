@@ -5,6 +5,7 @@ import {
   Node,
   type AnyExtension,
   type Attributes,
+  type CommandProps,
   type JSONContent,
   type MarkdownParseHelpers,
   type MarkdownRendererHelpers,
@@ -14,6 +15,7 @@ import {
 } from "@tiptap/core";
 import { CodeBlock } from "@tiptap/extension-code-block";
 import { Heading, type HeadingOptions } from "@tiptap/extension-heading";
+import Highlight from "@tiptap/extension-highlight";
 import { Image, type ImageOptions } from "@tiptap/extension-image";
 import { Link } from "@tiptap/extension-link";
 import { BulletList, ListItem, OrderedList, type ListItemOptions } from "@tiptap/extension-list";
@@ -25,10 +27,13 @@ import {
   TableRow,
   type TableOptions,
 } from "@tiptap/extension-table";
+import { addRow, isInTable, selectedRect, TableMap } from "@tiptap/pm/tables";
 import { StarterKit } from "@tiptap/starter-kit";
 import { Lexer } from "marked";
 
+import { calloutBackspace, calloutEnter } from "../editor/callout-commands";
 import { codeHighlight } from "../editor/code-highlight";
+import { Callout, CalloutTitle } from "./callout";
 import { FileReference } from "./file-reference";
 import { recordBlock } from "./markdown-blocks";
 import {
@@ -176,6 +181,19 @@ function hasTableDelimiter(src: string): boolean {
 
 const tableTokenizer = Table.config.markdownTokenizer as MarkdownTokenizer;
 const TABLE_WIDTHS = /^<!-- agw:table-widths (\[[1-9]\d{0,5}(?:,[ \t]*[1-9]\d{0,5})*\]) -->\n/;
+const TODO_CELL_PATTERN = /^\[([ xX])\](?:[ \t]|$)/;
+
+const MarkdownTableCell = TableCell.extend({
+  addAttributes() {
+    return { ...this.parent?.(), checked: { default: null } };
+  },
+});
+
+const MarkdownTableHeader = TableHeader.extend({
+  addAttributes() {
+    return { ...this.parent?.(), checked: { default: null } };
+  },
+});
 
 export function tableWidths(
   cells: readonly { attrs?: Record<string, unknown> }[] = [],
@@ -215,6 +233,34 @@ const MarkdownTable = Table.extend({
   },
   parseMarkdown(token: MarkdownToken, helpers: MarkdownParseHelpers) {
     const table = this.parent!(token, helpers) as JSONContent;
+    const tokenRows = token.rows as { text: string; tokens?: { type?: string }[] }[][] | undefined;
+    for (const [rowIndex, tokenRow] of (tokenRows ?? []).entries()) {
+      const row = table.content?.[rowIndex + 1];
+      if (!row) continue;
+      for (const [column, tokenCell] of tokenRow.entries()) {
+        const match = TODO_CELL_PATTERN.exec(tokenCell.text);
+        const cell = row.content?.[column];
+        if (!match || tokenCell.tokens?.[0]?.type === "link" || !cell) continue;
+        const paragraph = cell.content?.[0];
+        if (paragraph?.type !== "paragraph") continue;
+        let remaining = match[0].length;
+        const content: JSONContent[] = [];
+        for (const node of paragraph.content ?? []) {
+          if (remaining === 0 || node.type !== "text") {
+            content.push(node);
+            continue;
+          }
+          const removed = Math.min(remaining, node.text?.length ?? 0);
+          remaining -= removed;
+          const text = node.text?.slice(removed);
+          if (text) content.push({ ...node, text });
+        }
+        if (remaining > 0)
+          throw new Error("The Todo marker was not present in its parsed table cell.");
+        cell.attrs = { ...cell.attrs, checked: match[1].toLowerCase() === "x" };
+        paragraph.content = content;
+      }
+    }
     if (token.widths) {
       for (const row of table.content!) {
         row.content!.forEach((cell, column) => {
@@ -314,10 +360,10 @@ export function footnoteRefId(label: string, index: number): string {
   return `fnref-${footnoteId(label)}${index > 0 ? `-${index + 1}` : ""}`;
 }
 
-const MarkdownHighlight = Mark.create({
-  name: "highlight",
-  parseHTML: () => [{ tag: "mark" }],
-  renderHTML: () => ["mark", 0],
+const MarkdownHighlight = Highlight.extend({
+  markdownTokenizer: null as unknown as undefined,
+  addInputRules: () => [],
+  addPasteRules: () => [],
   parseMarkdown: markParse("highlight"),
 });
 
@@ -340,6 +386,8 @@ export const markdownExtensions: AnyExtension[] = [
   }),
   MarkdownParagraph,
   LiteralHtmlBlock,
+  CalloutTitle,
+  Callout,
   Extension.create({ name: "underline", parseMarkdown: markParse("underline") }),
   MarkdownHighlight,
   MarkdownHeading,
@@ -349,8 +397,8 @@ export const markdownExtensions: AnyExtension[] = [
   FencedCodeBlock,
   MarkdownTable,
   TableRow,
-  TableHeader,
-  TableCell,
+  MarkdownTableHeader,
+  MarkdownTableCell,
   MarkdownImage,
   FileReference,
   FootnoteReference,
@@ -429,6 +477,7 @@ export const INLINE_WRITER_EXTENSIONS: ReadonlySet<string> = new Set([
   "paragraph",
   "heading",
   "listItem",
+  "callout",
   "table",
   "image",
 ]);
@@ -514,6 +563,32 @@ function renderNestedBlocks(
   });
 }
 
+function renderCalloutMarkdown(
+  node: MarkdownNodeJson,
+  helpers: MarkdownRendererHelpers,
+  budget: SpellingBudget,
+): string {
+  const [title, ...body] = node.content ?? [];
+  const titleText = renderParagraphMarkdown(title?.content ?? [], budget).replace(/\r?\n/g, "<br>");
+  const kind = String(node.attrs?.kind ?? "note");
+  const fold = String(node.attrs?.fold ?? "");
+  const heading = `[!${kind}]${fold}${titleText ? ` ${titleText}` : ""}`;
+  const blocks = body.map((child, index) =>
+    index === 0 && child.type === "codeBlock"
+      ? { ...child, attrs: { ...child.attrs, fenced: true } }
+      : child,
+  );
+  const rendered = renderNestedBlocks(blocks, helpers, 1, false).map((text, index) =>
+    index === 0 && body[0]?.type === "horizontalRule" ? "***" : text,
+  );
+  const quoted = rendered
+    .join("\n\n")
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  return quoted ? `> ${heading}\n${quoted}` : `> ${heading}`;
+}
+
 const EditBlockquote = starterKitNode("blockquote").extend({
   parseMarkdown(token: MarkdownToken, helpers: MarkdownParseHelpers) {
     return recordBlock(this.parent?.(token, helpers) as JSONContent);
@@ -528,6 +603,24 @@ const EditBlockquote = starterKitNode("blockquote").extend({
           .join("\n"),
       )
       .join("\n>\n"),
+});
+
+const EditCallout = Callout.extend<InlineWriterOptions>({
+  addOptions() {
+    return { spellingBudget: null };
+  },
+  addKeyboardShortcuts() {
+    return {
+      Enter: () => calloutEnter(this.editor),
+      Backspace: () => calloutBackspace(this.editor),
+    };
+  },
+  parseMarkdown(token: MarkdownToken, helpers: MarkdownParseHelpers) {
+    return recordBlock(this.parent?.(token, helpers) as JSONContent);
+  },
+  renderMarkdown(node: MarkdownNodeJson, helpers: MarkdownRendererHelpers) {
+    return renderCalloutMarkdown(node, helpers, budgetOf(this.options));
+  },
 });
 
 const EditHorizontalRule = starterKitNode("horizontalRule").extend({
@@ -695,7 +788,16 @@ function renderTableMarkdown(node: MarkdownNodeJson, budget: SpellingBudget): st
   const rows = node.content ?? [];
   const renderRow = (row: JSONContent) =>
     `${(row.content ?? [])
-      .map((cell) => `| ${renderTableCellMarkdown(cell.content?.[0]?.content ?? [], budget)} `)
+      .map((cell) => {
+        const content = renderTableCellMarkdown(cell.content?.[0]?.content ?? [], budget);
+        const checkbox =
+          cell.type === "tableCell" && cell.attrs?.checked != null
+            ? cell.attrs.checked
+              ? "[x]"
+              : "[ ]"
+            : "";
+        return `| ${checkbox}${checkbox && content ? " " : ""}${content} `;
+      })
       .join("")}|`;
   const delimiter = `${(rows[0]?.content ?? [])
     .map((cell) => `| ${TABLE_ALIGN_DELIMITERS[String(cell.attrs?.align)] ?? "---"} `)
@@ -705,9 +807,52 @@ function renderTableMarkdown(node: MarkdownNodeJson, budget: SpellingBudget): st
   return prefix + [renderRow(rows[0]), delimiter, ...rows.slice(1).map(renderRow)].join("\n");
 }
 
+export function isTodoColumn({ map, table }: ReturnType<typeof selectedRect>, column: number) {
+  for (let row = 1; row < map.height; row++) {
+    if (table.nodeAt(map.map[row * map.width + column])!.attrs.checked == null) return false;
+  }
+  return map.height > 1;
+}
+
+// 插入前按正文判断 Todo 列，新增行沿用表头中的宽度和对齐方式。
+// Determine Todo columns before insertion and inherit the header's widths and alignment.
+function insertRow(before: boolean) {
+  return () =>
+    ({ state, dispatch, tr }: CommandProps) => {
+      if (!isInTable(state)) return false;
+      if (!dispatch) return true;
+      const rect = selectedRect(state);
+      const row = before ? rect.top : rect.bottom;
+      addRow(tr, rect, row);
+      const table = tr.doc.nodeAt(rect.tableStart - 1)!;
+      const map = TableMap.get(table);
+      for (let column = 0; column < map.width; column++) {
+        const pos = rect.tableStart + map.map[row * map.width + column];
+        const { align, colwidth } = rect.table.nodeAt(rect.map.map[column])!.attrs;
+        const todo = isTodoColumn(rect, column);
+        tr.setNodeMarkup(pos, undefined, {
+          ...tr.doc.nodeAt(pos)!.attrs,
+          align,
+          colwidth,
+          checked: row > 0 && todo ? false : null,
+        });
+        if (row === 0 && todo)
+          tr.setNodeAttribute(rect.tableStart + map.map[map.width + column], "checked", false);
+      }
+      return true;
+    };
+}
+
 const EditTable = MarkdownTable.extend<TableOptions & InlineWriterOptions>({
   addOptions() {
     return { ...this.parent!(), spellingBudget: null };
+  },
+  addCommands() {
+    return {
+      ...this.parent!(),
+      addRowBefore: insertRow(true),
+      addRowAfter: insertRow(false),
+    };
   },
   parseMarkdown(token: MarkdownToken, helpers: MarkdownParseHelpers) {
     return recordBlock(this.parent?.(token, helpers) as JSONContent);
@@ -718,8 +863,8 @@ const EditTable = MarkdownTable.extend<TableOptions & InlineWriterOptions>({
 });
 
 // 单元格的内容为一个 paragraph。A cell holds exactly one paragraph.
-const EditTableCell = TableCell.extend({ content: "paragraph" });
-const EditTableHeader = TableHeader.extend({ content: "paragraph" });
+const EditTableCell = MarkdownTableCell.extend({ content: "paragraph" });
+const EditTableHeader = MarkdownTableHeader.extend({ content: "paragraph" });
 
 // 与链接相同：reference 与 referenceKind 是写法属性；引用式图片的 src 与 title 为 null，显示与对比时由文档中的定义解析。
 // As for links: reference and referenceKind are syntax attributes; a reference image's src and title are null and
@@ -808,6 +953,8 @@ export const editMarkdownExtensions: AnyExtension[] = [
   EditParagraph,
   EditHeading,
   EditBlockquote,
+  CalloutTitle,
+  EditCallout,
   EditHorizontalRule,
   EditBulletList,
   EditOrderedList,

@@ -6,7 +6,12 @@ import {
   extensionManifestJsonSchema,
   manifestPackagePaths,
 } from "./extension-manifest";
-import { matchesConnectTarget, parseHostPermission } from "./extension-host-permissions";
+import {
+  matchesConnectTarget,
+  matchesHostPermissionHttpUrl,
+  parseHostPermission,
+  toCspSource,
+} from "./extension-host-permissions";
 
 const APP_VERSION = "0.5.0";
 const EXTENSION_ID = "01a173b5-526c-74d8-864c-1effa3c5a7ce";
@@ -508,7 +513,31 @@ test("sidebar views, main views and file viewers cannot share an id", () => {
   );
 });
 
-test("host permissions accept origins and reject paths, bare wildcards and IP wildcards", () => {
+test("only HTTPS allows a wildcard host and the port still limits CONNECT", () => {
+  for (const [pattern, ports] of [
+    ["https://*", [443]],
+    ["https://*:8443", [8443]],
+    ["https://*:*", [443, 8443, 80]],
+  ] as const) {
+    const permission = parseHostPermission(pattern)!;
+    assert.equal(permission.host, "*");
+    assert.equal(toCspSource(permission), pattern);
+    for (const port of [443, 8443, 80]) {
+      const allowed = ports.some((value) => value === port);
+      assert.equal(matchesConnectTarget([permission], "cdn.example.org", port), allowed);
+      assert.equal(
+        matchesHostPermissionHttpUrl([permission], `https://example.org:${port}/a`),
+        allowed,
+      );
+      assert.equal(
+        matchesHostPermissionHttpUrl([permission], `http://example.org:${port}/a`),
+        false,
+      );
+    }
+  }
+});
+
+test("host permissions accept origins and reject paths, unsafe schemes and IP wildcards", () => {
   for (const value of [
     "https://api.example.com",
     "http://localhost:3000",
@@ -516,6 +545,9 @@ test("host permissions accept origins and reject paths, bare wildcards and IP wi
     "ws://127.0.0.1:*",
     "https://intranet",
     "https://api.example.com:8443",
+    "https://*",
+    "https://*:8443",
+    "https://*:*",
   ]) {
     assert.deepEqual(
       errorCodes(withChange((manifest) => (manifest.hostPermissions = [value]))),
@@ -527,7 +559,10 @@ test("host permissions accept origins and reject paths, bare wildcards and IP wi
     "https://api.example.com/path",
     "https://api.example.com/",
     "*",
-    "https://*",
+    "http://*",
+    "http://*:*",
+    "ws://*:8443",
+    "wss://*",
     "https://*.com",
     "https://*.1.2.3",
     "https://*.127.0.0.1",

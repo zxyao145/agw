@@ -15,6 +15,28 @@ const IMAGE_MIME_TYPES = new Map([
   ["webp", "image/webp"],
   ["avif", "image/avif"],
 ]);
+const MEDIA_TYPES = new Map<string, { type: MediaType; mimeType: string }>();
+for (const [extension, mimeType] of IMAGE_MIME_TYPES) {
+  MEDIA_TYPES.set(extension, { type: "image", mimeType });
+}
+for (const [extension, type, mimeType] of [
+  ["mp3", "audio", "audio/mpeg"],
+  ["m4a", "audio", "audio/mp4"],
+  ["aac", "audio", "audio/aac"],
+  ["wav", "audio", "audio/wav"],
+  ["ogg", "audio", "audio/ogg"],
+  ["oga", "audio", "audio/ogg"],
+  ["opus", "audio", "audio/ogg"],
+  ["flac", "audio", "audio/flac"],
+  ["mp4", "video", "video/mp4"],
+  ["m4v", "video", "video/mp4"],
+  ["webm", "video", "video/webm"],
+  ["ogv", "video", "video/ogg"],
+  ["mov", "video", "video/quicktime"],
+  ["pdf", "pdf", "application/pdf"],
+] as const) {
+  MEDIA_TYPES.set(extension, { type, mimeType });
+}
 
 export type LinkTarget =
   | { kind: "anchor"; id: string }
@@ -22,10 +44,16 @@ export type LinkTarget =
   | { kind: "external"; url: string }
   | { kind: "ignored" };
 
-export type ImageSource =
-  | { kind: "data"; src: string }
-  | { kind: "file"; uri: string }
-  | { kind: "external" };
+export type MediaType = "image" | "audio" | "video" | "pdf";
+
+export type MediaClassification = {
+  type: MediaType;
+  source: "data" | "file" | "remote" | "blocked";
+  address: string;
+  fragment: string;
+  mimeType: string;
+  reason?: "empty" | "http" | "outside" | "protocol" | "data";
+};
 
 function schemeOf(reference: string): string | null {
   return SCHEME_PATTERN.exec(reference)?.[0].toLowerCase() ?? null;
@@ -82,21 +110,71 @@ export function classifyLink(fileUri: string, href: string): LinkTarget {
   return { kind: "file", uri: hash && /\.(?:md|markdown)$/i.test(uri) ? uri + hash : uri };
 }
 
-/** 分类图片来源。Classifies an image source. */
-export function classifyImage(fileUri: string, src: string): ImageSource {
-  const scheme = schemeOf(src);
-  if (scheme === "data:") return { kind: "data", src };
-  if (scheme !== null || src === "") return { kind: "external" };
-  const uri = resolveRelativeUri(fileUri, src);
-  return uri === null ? { kind: "external" } : { kind: "file", uri };
+function extensionMediaType(address: string): { type: MediaType; mimeType: string } {
+  const pathname = URL.canParse(address, "https://agw.invalid/")
+    ? new URL(address, "https://agw.invalid/").pathname
+    : address.split(/[?#]/u, 1)[0];
+  const name = pathname.split("/").at(-1) ?? "";
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  return (extension ? MEDIA_TYPES.get(extension) : null) ?? { type: "image", mimeType: "" };
 }
 
-/** 按扩展名返回图片的 MIME 类型；未知时为 null。Returns the image MIME type by extension, or null when unknown. */
-export function imageMimeType(uri: string): string | null {
-  const name = new URL(uri).pathname.split("/").at(-1) ?? "";
-  const dot = name.lastIndexOf(".");
-  if (dot < 0) return null;
-  return IMAGE_MIME_TYPES.get(name.slice(dot + 1).toLowerCase()) ?? null;
+function mediaTypeFromMime(mimeType: string): { type: MediaType; mimeType: string } | null {
+  const mime = mimeType.trim().toLowerCase().split(";", 1)[0];
+  if (mime.startsWith("image/")) return { type: "image", mimeType: mime };
+  if (mime.startsWith("audio/")) return { type: "audio", mimeType: mime };
+  if (mime.startsWith("video/")) return { type: "video", mimeType: mime };
+  if (mime === "application/pdf") return { type: "pdf", mimeType: mime };
+  return null;
+}
+
+/** 按协议、扩展名与 Project 边界分类媒体地址。Classifies a media address by scheme, extension and project boundary. */
+export function classifyMedia(fileUri: string, src: string): MediaClassification {
+  const fallback = extensionMediaType(src);
+  const scheme = schemeOf(src);
+  if (src === "") {
+    return { ...fallback, source: "blocked", address: src, fragment: "", reason: "empty" };
+  }
+  if (scheme === "data:") {
+    const mime = /^data:([^;,]*)(?:[;,]|$)/iu.exec(src)?.[1] ?? "";
+    const type = mediaTypeFromMime(mime);
+    return type && type.type !== "pdf"
+      ? { ...type, source: "data", address: src, fragment: "" }
+      : { ...fallback, source: "blocked", address: src, fragment: "", reason: "data" };
+  }
+  if (/^https:\/\//iu.test(src) && URL.canParse(src)) {
+    const url = new URL(src);
+    return {
+      ...extensionMediaType(url.pathname),
+      source: "remote",
+      address: `${url.origin}${url.pathname}${url.search}`,
+      fragment: url.hash,
+    };
+  }
+  if (scheme === "http:" && URL.canParse(src)) {
+    const url = new URL(src);
+    return {
+      ...extensionMediaType(url.pathname),
+      source: "blocked",
+      address: src,
+      fragment: url.hash,
+      reason: "http",
+    };
+  }
+  if (scheme !== null || src.startsWith("//")) {
+    return { ...fallback, source: "blocked", address: src, fragment: "", reason: "protocol" };
+  }
+  const resolved = resolveRelativeReference(fileUri, src);
+  if (!resolved) {
+    return { ...fallback, source: "blocked", address: src, fragment: "", reason: "outside" };
+  }
+  return {
+    ...extensionMediaType(resolved.uri),
+    source: "file",
+    address: resolved.uri,
+    fragment: resolved.hash,
+  };
 }
 
 /** 剪贴板图片可能只有 MIME 类型。Clipboard images may have only a MIME type. */
@@ -112,6 +190,29 @@ export function clipboardImageName(file: File): string | null {
       const stem = dot > 0 ? name.slice(0, dot) : name;
       return `${stem || "image"}.${extension}`;
     }
+  }
+  return null;
+}
+
+/** 剪贴板中的受支持媒体文件名。A supported media filename from the clipboard. */
+export function clipboardMediaName(file: File): string | null {
+  const image = clipboardImageName(file);
+  if (image !== null) return image;
+  const name = file.name.split(/[\\/]/u).at(-1)!;
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  const media = MEDIA_TYPES.get(extension);
+  if (
+    media &&
+    media.type !== "image" &&
+    (!file.type ||
+      file.type.toLowerCase() === "application/octet-stream" ||
+      file.type.toLowerCase() === media.mimeType)
+  )
+    return name;
+  for (const [candidate, entry] of MEDIA_TYPES) {
+    if (entry.type !== "image" && file.type.toLowerCase() === entry.mimeType)
+      return `${(dot > 0 ? name.slice(0, dot) : name) || entry.type}.${candidate}`;
   }
   return null;
 }

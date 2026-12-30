@@ -49,7 +49,8 @@ import {
 // Raw inline HTML (rawInline and `<br>`) uses the custom rawHtml node: mdast-util-to-markdown turns a line ending
 // before an mdast html node into a space, which would change hard breaks and soft line breaks.
 type RawHtml = { type: "rawHtml"; value: string };
-type FileReference = { type: "fileReference"; path: string };
+type FileReference = { type: "fileReference"; value: string };
+type Highlight = { type: "highlight"; children: PhrasingContent[] };
 
 // 行内内容开头或结尾的一个空白字符，写为字符引用（见 encodeTrimmedEdges）。One whitespace character at the start or
 // end of inline content, written as a character reference (see encodeTrimmedEdges).
@@ -61,11 +62,13 @@ type Marker = "*" | "_";
 declare module "mdast" {
   interface PhrasingContentMap {
     fileReference: FileReference;
+    highlight: Highlight;
     rawHtml: RawHtml;
     trimmedSpace: TrimmedSpace;
   }
   interface RootContentMap {
     fileReference: FileReference;
+    highlight: Highlight;
     rawHtml: RawHtml;
     trimmedSpace: TrimmedSpace;
   }
@@ -93,7 +96,7 @@ type MarkJson = { type: string; attrs?: Record<string, unknown> };
 type Container = Extract<PhrasingContent, { children: PhrasingContent[] }>;
 
 // 嵌套顺序相同时的外层优先级：链接最外层。Outer-first order for ties: link outermost.
-const MARK_RANK: Record<string, number> = { link: 0, bold: 1, italic: 2, strike: 3 };
+const MARK_RANK: Record<string, number> = { link: 0, highlight: 1, bold: 2, italic: 3, strike: 4 };
 
 function attrsEqual(
   a: Record<string, unknown> | undefined,
@@ -121,9 +124,7 @@ function isCodeText(node: JSONContent): boolean {
 }
 
 function needsInlineHtml(node: JSONContent): boolean {
-  return Boolean(
-    node.marks?.some((mark) => mark.type === "underline" || mark.type === "highlight"),
-  );
+  return Boolean(node.marks?.some((mark) => mark.type === "underline"));
 }
 
 function withoutMarks(node: JSONContent, ...types: string[]): JSONContent {
@@ -234,6 +235,8 @@ function container(mark: MarkJson): Container {
       return { type: "emphasis", children: [] };
     case "strike":
       return { type: "delete", children: [] };
+    case "highlight":
+      return { type: "highlight", children: [] };
     case "link": {
       const reference = attrs.reference as string | null | undefined;
       if (reference == null) {
@@ -309,7 +312,10 @@ function leaf(nodes: readonly JSONContent[], index: number, singleLine: boolean)
       };
     }
     case "fileReference":
-      return { type: "fileReference", path: String(attrs.path) };
+      return {
+        type: "fileReference",
+        value: fileReferenceSource(String(attrs.path), attrs.heading as string | null),
+      };
     case "rawInline":
       return { type: "rawHtml", value: String(attrs.raw ?? "") };
     case "footnoteReference": {
@@ -457,7 +463,7 @@ function footnoteReference(node: FootnoteReference): string {
 footnoteReference.peek = () => "[";
 
 function fileReference(node: FileReference): string {
-  return fileReferenceSource(node.path);
+  return node.value;
 }
 fileReference.peek = () => "[";
 
@@ -592,6 +598,14 @@ function text(node: Text, parent: Parents | undefined, state: State, info: Info)
     .text(node, parent, state, info)
     .replaceAll("\t", "&#x9;")
     .replace(/\n(\n+)/g, (_run, rest: string) => `\n${"&#xA;".repeat(rest.length)}`);
+  // 文字中的等号可能相邻，或与高亮分隔符相邻。Keep literal equals separate from highlight delimiters.
+  value = value.replace(/\\[\\=]|=+/gu, (run, index: number, whole: string) => {
+    if (run[0] === "\\") return run;
+    const before = whole[index - 1] ?? info.before.at(-1) ?? "";
+    const after = whole[index + run.length] ?? info.after[0] ?? "";
+    if (run.length === 1 && before !== "=" && after !== "=") return run;
+    return /\s/u.test(before) && /\s/u.test(after) ? run : "\\=".repeat(run.length);
+  });
   const ending = node.value.slice(-2);
   if (/^\\[^!-/:-@[-`{-~]$/.test(ending) && value.endsWith(ending)) {
     value = `${value.slice(0, -2)}\\${ending}`;
@@ -600,6 +614,55 @@ function text(node: Text, parent: Parents | undefined, state: State, info: Info)
   if (value.endsWith("\n") && /^[\r\n]/.test(info.after)) value = `${value.slice(0, -1)}&#xA;`;
   return value;
 }
+
+function encodeHighlightEdge(children: PhrasingContent[], leading: boolean): PhrasingContent[] {
+  const result = [...children];
+  const index = leading ? 0 : result.length - 1;
+  const node = result[index];
+  if (!node) return result;
+  if (node.type === "text") {
+    const character = leading ? node.value.charAt(0) : node.value.charAt(node.value.length - 1);
+    if (!/\s/u.test(character)) return result;
+    const rest = leading
+      ? node.value.length > 1
+        ? [{ type: "text" as const, value: node.value.slice(1) }]
+        : []
+      : node.value.length > 1
+        ? [{ type: "text" as const, value: node.value.slice(0, -1) }]
+        : [];
+    const edge = { type: "trimmedSpace" as const, value: character };
+    result.splice(index, 1, ...(leading ? [edge, ...rest] : [...rest, edge]));
+    return result;
+  }
+  if ("children" in node) {
+    result[index] = {
+      ...node,
+      children: encodeHighlightEdge(node.children, leading),
+    } as PhrasingContent;
+  }
+  return result;
+}
+
+function highlight(
+  node: Highlight,
+  _parent: Parents | undefined,
+  state: State,
+  info: Info,
+): string {
+  const tracker = state.createTracker(info);
+  const before = tracker.move("==");
+  const content = encodeHighlightEdge(encodeHighlightEdge(node.children, true), false);
+  const between = tracker.move(
+    state.containerPhrasing({ ...node, children: content } as unknown as Parents, {
+      ...tracker.current(),
+      before,
+      after: "==",
+    }),
+  );
+  const after = tracker.move("==");
+  return before + between + after;
+}
+highlight.peek = () => "=";
 
 // marked 跳过 `<` 与 `>` 之间的文字寻找强调的结束分隔符（即使它不是 HTML 标签），文字中的 `<` 都转义。
 // marked skips text between `<` and `>` when it looks for an emphasis closing delimiter (even when it is not an HTML
@@ -618,6 +681,7 @@ const OPTIONS: Options = {
     emphasis: emphasis as Handle,
     fileReference: fileReference as Handle,
     footnoteReference: footnoteReference as Handle,
+    highlight: highlight as Handle,
     image: image as Handle,
     imageReference: imageReference as Handle,
     inlineCode: inlineCode as Handle,
@@ -627,7 +691,7 @@ const OPTIONS: Options = {
     strong: strong as Handle,
     text: text as Handle,
     trimmedSpace: trimmedSpace as Handle,
-  },
+  } as Options["handlers"],
   unsafe: UNSAFE,
 };
 const SETEXT_OPTIONS: Options = { ...OPTIONS, setext: true };
@@ -894,7 +958,10 @@ function comparableInline(content: readonly JSONContent[]): ComparableNode[] {
         };
       }
       case "fileReference":
-        return { key: JSON.stringify(["fileReference", attrs.path, marks]), text: null };
+        return {
+          key: JSON.stringify(["fileReference", attrs.path, attrs.heading, marks]),
+          text: null,
+        };
       case "rawInline":
         return { key: JSON.stringify(["rawInline", attrs.raw, marks]), text: null };
       case "footnoteReference":

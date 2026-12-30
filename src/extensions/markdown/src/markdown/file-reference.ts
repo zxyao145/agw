@@ -4,26 +4,38 @@ import {
   type MarkdownParseHelpers,
   type MarkdownToken,
 } from "@tiptap/core";
+import { slug } from "github-slugger";
 
-const reference = /\[\[(\.{1,2}\/[^\r\n[\]\\|]+)\]\]/;
+const reference = /\[\[((?:\.{1,2}\/|#)[^\r\n[\]\\|]+)\]\]/;
 const atStart = new RegExp("^" + reference.source + "(?!\\()");
-export const fileReferenceInput = new RegExp(reference.source + "$");
+export const fileReferenceInput = new RegExp("(?<!\\\\)" + reference.source + "$");
 
-export function fileReferenceName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
+export function fileReferenceName(path: string, heading?: string | null): string {
+  return path.slice(path.lastIndexOf("/") + 1) + (heading ? "#" + heading : "");
 }
 
-export function fileReferenceHref(path: string): string {
-  return path.split("/").map(encodeURIComponent).join("/");
+export function fileReferenceHref(path: string, heading?: string | null): string {
+  const href = path.split("/").map(encodeURIComponent).join("/");
+  return heading ? href + "#" + encodeURIComponent(slug(heading)) : href;
 }
 
-// 路径使用原文件名，保留方括号和表格分隔符的转义。Keep filenames readable and escape brackets and table separators.
-export function fileReferenceSource(path: string): string {
-  return "[[" + path.replace(/[%[\]|\t\r\n]/g, encodeURIComponent) + "]]";
+// 只有笔记扩展名之后的 # 分隔标题。Only a # after a note extension separates the heading from a path.
+const headingSeparator = /(?:^|(?<=\.md|\.markdown))#(?=.)/i;
+
+export function fileReferenceSource(path: string, heading?: string | null): string {
+  const escape = (part: string) => part.replace(/[%[\]|\t\r\n]/g, encodeURIComponent);
+  const file = escape(path).replace(/(?<=\.md|\.markdown)#/gi, "%23");
+  return "[[" + file + (heading ? "#" + escape(heading) : "") + "]]";
 }
 
-export function readFileReferencePath(value: string): string {
-  return value.replace(/%(?:25|5B|5D|7C|09|0A|0D)/gi, decodeURIComponent);
+export function readFileReference(value: string) {
+  const split = value.search(headingSeparator);
+  const path = split < 0 ? value : value.slice(0, split);
+  const decode = (part: string) => part.replace(/%(?:25|5B|5D|7C|09|0A|0D)/gi, decodeURIComponent);
+  return {
+    path: decode(path.replace(/(?<=\.md|\.markdown)%23/gi, "#")),
+    heading: split < 0 ? null : decode(value.slice(split + 1)),
+  };
 }
 
 export const FileReference = Node.create({
@@ -31,22 +43,36 @@ export const FileReference = Node.create({
   group: "inline",
   inline: true,
   atom: true,
-  addAttributes: () => ({ path: { default: "", rendered: false } }),
+  addAttributes: () => ({
+    path: { default: "", rendered: false },
+    heading: { default: null, rendered: false },
+  }),
   parseHTML: () => [
     {
       tag: "span[data-file-reference]",
       getAttrs: (element) => {
         const path = element.getAttribute("data-file-reference")!;
-        return /^\.{1,2}\//.test(path) ? { path } : false;
+        const heading = element.getAttribute("data-heading");
+        return /^\.{1,2}\//.test(path) || (!path && heading) ? { path, heading } : false;
       },
     },
   ],
-  renderHTML: ({ node }) => [
+  renderHTML: ({
+    node: {
+      attrs: { path, heading },
+    },
+  }) => [
     "span",
-    { "data-file-reference": node.attrs.path, title: node.attrs.path, role: "link", tabindex: 0 },
-    fileReferenceName(node.attrs.path),
+    {
+      "data-file-reference": path,
+      "data-heading": heading,
+      title: path + (heading ? "#" + heading : ""),
+      role: "link",
+      tabindex: 0,
+    },
+    fileReferenceName(path, heading),
   ],
-  renderText: ({ node }) => fileReferenceSource(node.attrs.path),
+  renderText: ({ node }) => fileReferenceSource(node.attrs.path, node.attrs.heading),
   markdownTokenizer: {
     name: "fileReference",
     level: "inline",
@@ -54,11 +80,11 @@ export const FileReference = Node.create({
     tokenize(src) {
       const match = atStart.exec(src);
       if (match) {
-        return { type: "fileReference", raw: match[0], path: readFileReferencePath(match[1]) };
+        return { type: "fileReference", raw: match[0], ...readFileReference(match[1]) };
       }
     },
   },
   parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) =>
-    helpers.createNode("fileReference", { path: token.path }),
-  renderMarkdown: (node: JSONContent) => fileReferenceSource(node.attrs!.path),
+    helpers.createNode("fileReference", { path: token.path, heading: token.heading }),
+  renderMarkdown: (node: JSONContent) => fileReferenceSource(node.attrs!.path, node.attrs!.heading),
 });

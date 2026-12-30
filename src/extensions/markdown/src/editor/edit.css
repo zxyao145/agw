@@ -337,16 +337,30 @@ body {
   text-decoration: wavy underline;
 }
 
-.edit-content .edit-image:has(img) {
+.edit-content .edit-image:has(img, video, .pdf-view) {
   position: relative;
   display: inline-block;
   max-width: 100%;
   vertical-align: bottom;
 }
 
-.edit-content .edit-image img {
+.edit-content .edit-image:has(.pdf-view) {
+  display: block;
+}
+
+.edit-content .edit-image :is(img, video) {
   display: block;
   height: auto;
+  max-width: 100%;
+}
+
+.edit-content .edit-image audio {
+  display: block;
+  max-width: min(100%, 480px);
+}
+
+.edit-content .edit-image:not(:has(> .media-embed > :is(img, video))) .image-resizer {
+  display: none;
 }
 
 .edit-content .image-resizer {
@@ -379,20 +393,6 @@ body {
 
 .edit-content .edit-image.ProseMirror-selectednode {
   outline: 2px solid var(--ring);
-}
-
-.edit-content .image-placeholder {
-  display: inline-flex;
-  gap: 0.5em;
-  padding: 0.1em 0.5em;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  font-size: 0.875em;
-  color: var(--muted-foreground);
-}
-
-.edit-content .image-placeholder-alt {
-  color: var(--foreground);
 }
 
 /* 表格。Tables. */
@@ -510,6 +510,8 @@ body {
 }
 
 .file-menu-label {
+  display: flex;
+  justify-content: space-between;
   font-size: 0.875em;
   font-weight: 500;
 }

@@ -3,7 +3,7 @@ import { Extension, type Editor, type EditorEvents } from "@tiptap/core";
 import { Fragment, Slice, type Schema } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 
-import { clipboardImageName, resolveRelativeUri } from "../markdown/markdown-links";
+import { clipboardMediaName, resolveRelativeUri } from "../markdown/markdown-links";
 import { errorCode, notifyFailure } from "../shared/errors";
 import { canInsertImage, mapImageInsertPosition } from "./image-commands";
 import { parseEditorMarkdown } from "./markdown-parser";
@@ -23,9 +23,9 @@ export function parseMarkdownSlice(text: string, schema: Schema): Slice {
 }
 
 type PasteOptions = { api: ExtensionApi; fileUri(): string };
-type ImageFile = { file: File; name: string };
+type MediaFile = { file: File; name: string };
 
-async function saveImage(fs: FileSystemApi, fileUri: string, { file, name }: ImageFile) {
+async function saveMedia(fs: FileSystemApi, fileUri: string, { file, name }: MediaFile) {
   const documentName = decodeURIComponent(new URL(fileUri).pathname.split("/").at(-1)!);
   const stem = documentName.replace(/\.(?:md|markdown)$/iu, "");
   if (!stem || stem === "." || stem === "..") throw new Error("Invalid Markdown file name.");
@@ -61,9 +61,9 @@ export function insertImageFiles(
     dropPosition === undefined ? editor.state.selection : Selection.near(doc.resolve(dropPosition));
   if (dropPosition !== undefined && !selection.empty) return null;
   if (!canInsertImage(doc, selection.from) || !canInsertImage(doc, selection.to)) return null;
-  const images: ImageFile[] = [];
+  const images: MediaFile[] = [];
   for (const file of files) {
-    const name = clipboardImageName(file);
+    const name = clipboardMediaName(file);
     if (name) images.push({ file, name });
   }
   if (!images.length) return null;
@@ -74,7 +74,7 @@ export function insertImageFiles(
   return insertImages(editor, options, images);
 }
 
-async function insertImages(editor: Editor, options: PasteOptions, images: ImageFile[]) {
+async function insertImages(editor: Editor, options: PasteOptions, images: MediaFile[]) {
   const uri = options.fileUri();
   const original = editor.state.selection;
   let doc = editor.state.doc;
@@ -92,7 +92,7 @@ async function insertImages(editor: Editor, options: PasteOptions, images: Image
   const nodes = [];
   try {
     for (const image of images) {
-      const src = await saveImage(options.api.fs, uri, image);
+      const src = await saveMedia(options.api.fs, uri, image);
       if (editor.isDestroyed || options.fileUri() !== uri || editor.state.doc !== doc) return;
       if (from === null || to === null) return;
       nodes.push(editor.schema.nodes.image.create({ src, alt: "" }));

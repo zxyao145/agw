@@ -1,17 +1,13 @@
 import type { ExtensionApi } from "@agw/extension-sdk";
+import { NodeSelection } from "@tiptap/pm/state";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Decoration, EditorView, NodeView } from "@tiptap/pm/view";
 
-import { createImageObjectUrl } from "../markdown/image-source";
-import { classifyImage } from "../markdown/markdown-links";
-import { errorMessage } from "../shared/errors";
+import { MediaEmbed } from "../shared/media-embed";
 import { referenceSource } from "./reference-decorations";
 
-// 图片的 node view（设计 5.7）：显示规则与 Preview 相同。相对路径经 `fs.readFile` 生成 Blob URL，`data:` 地址直接显示，
-// 其他地址显示 alt 与 "External image"。引用式图片的地址来自当前文档的定义（引用装饰）。不使用 React。
-// The image node view (design section 5.7), with Preview's display rules: relative paths become Blob URLs through
-// `fs.readFile`, `data:` addresses show directly, other addresses show the alt text and "External image". A reference
-// image's address comes from the document's current definitions (the reference decorations). No React.
+// 图片语法的 node view 将媒体交给 MediaEmbed，自身处理选中、宽度与引用地址装饰。
+// The image-syntax node view delegates media to MediaEmbed and handles selection, width and reference decorations.
 
 /** 显示的内容；`base` 为解析相对地址时所在的文件。What is shown; `base` is the file relative addresses resolve against. */
 type Shown = { base: string; src: string | null; alt: string; title: string | null };
@@ -26,9 +22,8 @@ export class ImageView implements NodeView {
   public readonly dom: HTMLSpanElement;
   private node: ProseMirrorNode;
   private shown: Shown | null = null;
-  private loading: AbortController | null = null;
-  private observer?: IntersectionObserver;
-  private objectUrl: string | null = null;
+  private embed: MediaEmbed | null = null;
+  private resizeHandle: HTMLSpanElement | null = null;
 
   public constructor(
     node: ProseMirrorNode,
@@ -41,6 +36,17 @@ export class ImageView implements NodeView {
     this.node = node;
     this.dom = document.createElement("span");
     this.dom.className = "edit-image";
+    // 让播放控件与 PDF 文本层处理拖动。Leave drags to media controls and PDF text selection.
+    this.dom.addEventListener(
+      "pointerdown",
+      (event) => {
+        const target = event.target;
+        if (target instanceof this.dom.ownerDocument.defaultView!.Element) {
+          this.dom.draggable = !target.closest("audio, video, button, .pdf-view, .image-resizer");
+        }
+      },
+      true,
+    );
     this.show(node, decorations);
   }
 
@@ -48,16 +54,22 @@ export class ImageView implements NodeView {
     if (node.type !== this.node.type) return false;
     const widthChanged = node.attrs.width !== this.node.attrs.width;
     this.node = node;
-    if (widthChanged) {
-      const image = this.dom.querySelector("img");
-      if (image) this.setWidth(image);
-    }
+    if (widthChanged) this.embed?.setWidth(node.attrs.width as number | null);
     this.show(node, decorations);
     return true;
   }
 
+  public stopEvent(event: Event): boolean {
+    return this.embed?.dom.contains(event.target as Node) ?? false;
+  }
+
+  public ignoreMutation(): boolean {
+    return true;
+  }
+
   public destroy(): void {
-    this.release();
+    this.embed?.destroy();
+    this.embed = null;
   }
 
   private show(node: ProseMirrorNode, decorations: readonly Decoration[]): void {
@@ -77,82 +89,64 @@ export class ImageView implements NodeView {
       return;
     }
     this.shown = next;
-    this.release();
-    if (next.src === null) {
-      this.placeholder(next, "Missing link definition");
-      return;
-    }
-    const source = classifyImage(next.base, next.src);
-    if (source.kind === "data") this.image(source.src, next);
-    else if (source.kind === "external") this.placeholder(next, "External image", next.src);
-    else this.load(source.uri, next);
-  }
-
-  private load(uri: string, shown: Shown): void {
-    this.placeholder(shown, "Loading image");
-    if (typeof IntersectionObserver === "undefined") return this.fetch(uri, shown);
-    this.observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting) || this.shown !== shown) return;
-        this.observer?.disconnect();
-        this.fetch(uri, shown);
-      },
-      { rootMargin: "100% 0px" },
-    );
-    this.observer.observe(this.dom);
-  }
-
-  private fetch(uri: string, shown: Shown): void {
-    const controller = new AbortController();
-    this.loading = controller;
-    createImageObjectUrl(this.api.fs, uri, controller.signal).then(
-      (url) => {
-        // 图片已经换掉或视图已经销毁时直接释放。Revoke at once when the image changed or the view is gone.
-        if (controller.signal.aborted) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        this.objectUrl = url;
-        this.image(url, shown);
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        this.placeholder(shown, "Image unavailable", errorMessage(error));
-      },
-    );
-  }
-
-  private image(src: string, shown: Shown): void {
-    const image = document.createElement("img");
-    image.src = src;
-    image.alt = shown.alt;
-    if (shown.title !== null) image.title = shown.title;
-    this.setWidth(image);
-    const handle = document.createElement("span");
-    handle.className = "image-resizer";
-    handle.title = "Drag to resize image";
-    handle.onpointerdown = (event) => this.resize(event, handle, image);
-    handle.onclick = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
+    const options = {
+      api: this.api,
+      fileUri: next.base,
+      src: next.src,
+      alt: next.alt,
+      title: next.title,
+      width: this.node.attrs.width as number | null,
+      onClick: (event: MouseEvent) => this.select(event),
     };
-    this.dom.replaceChildren(image, handle);
+    if (this.embed === null) this.embed = new MediaEmbed(options);
+    else this.embed.update(options);
+    this.renderResizeHandle();
   }
 
-  private setWidth(image: HTMLImageElement): void {
-    if (this.node.attrs.width === null) image.removeAttribute("width");
-    else image.width = this.node.attrs.width;
+  private renderResizeHandle(): void {
+    if (this.resizeHandle === null) {
+      const handle = document.createElement("span");
+      handle.className = "image-resizer";
+      handle.title = "Drag to resize media";
+      handle.onpointerdown = (event) => {
+        const media = this.embed?.element;
+        if (media?.tagName === "IMG" || media?.tagName === "VIDEO") {
+          this.resize(event, handle, media as HTMLImageElement | HTMLVideoElement);
+        }
+      };
+      handle.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      this.resizeHandle = handle;
+    }
+    this.dom.replaceChildren(this.embed!.dom, this.resizeHandle);
   }
 
-  private resize(event: PointerEvent, handle: HTMLElement, image: HTMLImageElement): void {
+  private select(event: MouseEvent): void {
+    const ElementType = document.defaultView?.Element;
+    if (ElementType && event.target instanceof ElementType && event.target.closest("button"))
+      return;
+    const position = this.getPos();
+    if (position === undefined) return;
+    const selection = NodeSelection.create(this.view.state.doc, position);
+    if (!selection.eq(this.view.state.selection)) {
+      this.view.dispatch(this.view.state.tr.setSelection(selection));
+    }
+  }
+
+  private resize(
+    event: PointerEvent,
+    handle: HTMLElement,
+    image: HTMLImageElement | HTMLVideoElement,
+  ): void {
     if (event.button !== 0 || !event.isPrimary || !this.view.editable) return;
     event.preventDefault();
     event.stopPropagation();
     const start = image.width;
     handle.setPointerCapture(event.pointerId);
     handle.classList.add("resizing");
-    // 拖动时只调整显示宽度，松开时将实际宽度记为一次编辑。
-    // Preview in the DOM during the drag and commit the displayed width as one edit on release.
+    // 拖动时预览宽度，松开时将结果记为一次编辑。Preview width during the drag and commit it once on release.
     handle.onpointermove = (move) => {
       if (move.pointerId !== event.pointerId) return;
       image.width = Math.max(Math.min(24, start), Math.round(start + move.clientX - event.clientX));
@@ -162,7 +156,7 @@ export class ImageView implements NodeView {
       handle.onpointermove = handle.onpointerup = handle.onlostpointercapture = null;
       handle.classList.remove("resizing");
       const width = image.width;
-      this.setWidth(image);
+      this.embed?.setWidth(this.node.attrs.width as number | null);
       if (end.type !== "pointerup" || width === start || !this.view.editable) return;
       const pos = this.getPos();
       if (pos !== undefined) {
@@ -170,30 +164,5 @@ export class ImageView implements NodeView {
       }
     };
     handle.onpointerup = handle.onlostpointercapture = finish;
-  }
-
-  private placeholder(shown: Shown, marker: string, title?: string): void {
-    const placeholder = document.createElement("span");
-    placeholder.className = "image-placeholder";
-    if (title !== undefined) placeholder.title = title;
-    if (shown.alt) {
-      const alt = document.createElement("span");
-      alt.className = "image-placeholder-alt";
-      alt.textContent = shown.alt;
-      placeholder.append(alt);
-    }
-    const label = document.createElement("span");
-    label.className = "image-placeholder-marker";
-    label.textContent = marker;
-    placeholder.append(label);
-    this.dom.replaceChildren(placeholder);
-  }
-
-  private release(): void {
-    this.observer?.disconnect();
-    this.loading?.abort();
-    this.loading = null;
-    if (this.objectUrl !== null) URL.revokeObjectURL(this.objectUrl);
-    this.objectUrl = null;
   }
 }

@@ -564,6 +564,30 @@ test("openFile waits for its Project group and opens the tab with dirty files re
   );
 });
 
+test("file viewers receive a link fragment once, separate from the document URI", async () => {
+  host.context.setConnection(
+    { profileId: "local", baseUrl: "http://localhost", token: null },
+    { id: "local", name: "Local", kind: "local", serverId: null },
+  );
+  host.context.setSelection(host.context.connectionKey!, {
+    project: { id: PROJECT, name: "Notes", description: null, directories: [] },
+    conversation: null,
+    target: null,
+  });
+  const source = await showLoaded(VIEWER, fileNamed("notes.md"));
+  const api = await source.page.api;
+  const file = fileNamed("outline.md");
+  await api.workspace.openFile(file.uri + "#" + encodeURIComponent("使用说明"));
+  const { page, release } = await showLoaded(OUTLINE, file);
+  assert.deepEqual(page.calls[0].params, { params: { file, fragment: "使用说明" } });
+  release();
+  await until(() => hooks(page).includes("view.onHide"), "viewer to hide");
+  acquire(OUTLINE);
+  await until(() => hooks(page).includes("view.onShow"), "viewer to return");
+  assert.deepEqual(page.calls.at(-1)?.params, { params: { file } });
+  host.context.setConnection(null, null);
+});
+
 test("a loaded file viewer gets onShow when it is shown again after being hidden, and only then", async () => {
   const file = fileNamed("notes.md");
   const { page, release } = await showLoaded(VIEWER, file);

@@ -1,17 +1,19 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
+import type { Level } from "@tiptap/extension-heading";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import GithubSlugger from "github-slugger";
 
 import { fileReferenceName } from "../markdown/file-reference";
-import { isOutlineLevel, outlineLabel, sameOutline, type OutlineHeading } from "../shared/outline";
+import { outlineLabel, sameOutline, type OutlineHeading } from "../shared/outline";
 import { editsTextOutside } from "./changed-ranges";
 
 /** 锚点包含全部六级标题，按 Preview 的顺序编号。Anchors include all six levels, numbered in Preview order. */
-export function headingPosition(doc: ProseMirrorNode, id: string): number | null {
+export function documentHeadings(doc: ProseMirrorNode) {
   const slugger = new GithubSlugger();
   const footnotes = new Map<string, number>();
   function leafText(node: ProseMirrorNode): string {
-    if (node.type.name === "fileReference") return fileReferenceName(node.attrs.path);
+    if (node.type.name === "fileReference")
+      return fileReferenceName(node.attrs.path, node.attrs.heading);
     if (node.type.name === "rawInline") return String(node.attrs.raw);
     if (node.type.name !== "footnoteReference") return "";
     const label = String(node.attrs.label);
@@ -19,15 +21,19 @@ export function headingPosition(doc: ProseMirrorNode, id: string): number | null
     return String(footnotes.get(label));
   }
 
-  let position: number | null = null;
+  const headings: { id: string; label: string; level: number; pos: number }[] = [];
   doc.descendants((node, pos) => {
-    if (position !== null) return false;
     if (node.type.name === "footnoteReference") leafText(node);
     if (node.type.name !== "heading") return true;
-    if (slugger.slug(node.textBetween(0, node.content.size, "", leafText)) === id) position = pos;
+    const label = node.textBetween(0, node.content.size, "", leafText);
+    headings.push({ id: slugger.slug(label), label, level: node.attrs.level, pos });
     return false;
   });
-  return position;
+  return headings;
+}
+
+export function headingPosition(doc: ProseMirrorNode, id: string): number | null {
+  return documentHeadings(doc).find((heading) => heading.id === id)?.pos ?? null;
 }
 
 export function focusHeading(editor: Editor, pos: number): void {
@@ -112,11 +118,11 @@ export class EditOutline {
       if (node.type.name !== "heading") {
         return node.type.name !== "table" && !node.isTextblock && !node.isAtom;
       }
-      const level = node.attrs.level;
-      if (!isOutlineLevel(level)) return false;
+      const level = node.attrs.level as Level;
       const label = outlineLabel(
         node.textBetween(0, node.content.size, "", (leaf) => {
-          if (leaf.type.name === "fileReference") return fileReferenceName(leaf.attrs.path);
+          if (leaf.type.name === "fileReference")
+            return fileReferenceName(leaf.attrs.path, leaf.attrs.heading);
           return leaf.type.name === "rawInline" ? String(leaf.attrs.raw) : " ";
         }),
       );

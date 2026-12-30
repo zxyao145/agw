@@ -1,5 +1,5 @@
 .agw-prose mark {
-  background-color: color-mix(in srgb, Mark 32%, transparent);
+  background-color: color-mix(in srgb, var(--color-yellow-400) 35%, transparent);
   color: inherit;
 }
 

@@ -29,6 +29,8 @@ test("readDevelopmentPackageMetadata_TaggedCheckout_ReturnsTagVersion", async (c
     packageFlavor: "full",
     appVersion: "1.2.3",
   });
+  assert.equal(readDevelopmentPackageMetadata(repository, "full", "1.2.4").appVersion, "1.2.4");
+  assert.equal(readDevelopmentPackageMetadata(repository, "full", "1.2.2").appVersion, "1.2.3");
 });
 
 test("readDevelopmentPackageMetadata_PrereleaseCheckout_ReturnsPrereleaseVersion", async (context) => {

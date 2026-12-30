@@ -171,6 +171,14 @@
   --outline-depth: 3;
 }
 
+.outline-item[data-depth="4"] {
+  --outline-depth: 4;
+}
+
+.outline-item[data-depth="5"] {
+  --outline-depth: 5;
+}
+
 .outline-item:hover {
   background: var(--accent);
   color: var(--foreground);

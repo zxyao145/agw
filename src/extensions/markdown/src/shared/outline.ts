@@ -1,11 +1,7 @@
-const OUTLINE_LEVELS = [1, 2, 3, 4] as const;
+import type { Level } from "@tiptap/extension-heading";
 
 /** 大纲中的标题。A heading in the outline. */
-export type OutlineHeading = { level: (typeof OUTLINE_LEVELS)[number]; label: string };
-
-export function isOutlineLevel(level: unknown): level is OutlineHeading["level"] {
-  return OUTLINE_LEVELS.some((allowedLevel) => allowedLevel === level);
-}
+export type OutlineHeading = { level: Level; label: string };
 
 /** 合并连续空白并去掉首尾空白。Collapses runs of whitespace and trims. */
 export function outlineLabel(text: string): string {

@@ -4,6 +4,8 @@ import { Marked, type marked as globalMarked, type Token } from "marked";
 import markedFootnote from "marked-footnote";
 
 import { inlineHtmlTokenizer } from "../markdown/inline-html";
+import { createCalloutTokenizer } from "../markdown/callout";
+import { createHighlightTokenizer } from "../markdown/highlight";
 import { INLINE_WRITER_EXTENSIONS } from "../markdown/markdown-extensions";
 import { registerMarkdownReader, type SpellingBudget } from "../markdown/markdown-inline";
 import {
@@ -21,7 +23,15 @@ function createEditorParser(extensions: AnyExtension[] = editorExtensions): {
   manager: MarkdownManager;
 } {
   const marked = new Marked();
-  marked.use({ tokenizer: editTokenizers, extensions: [definitionExtension, inlineHtmlTokenizer] });
+  marked.use({
+    tokenizer: editTokenizers,
+    extensions: [
+      definitionExtension,
+      inlineHtmlTokenizer,
+      createCalloutTokenizer(),
+      createHighlightTokenizer(),
+    ],
+  });
   // 选项的类型是全局 marked；MarkdownManager 只使用 Marked 实例同样提供的 Lexer、defaults 与 use。
   // The option is typed as the global marked; MarkdownManager uses only Lexer, defaults and use.
   const manager = new MarkdownManager({

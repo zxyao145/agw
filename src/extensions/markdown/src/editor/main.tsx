@@ -15,11 +15,14 @@ import { publishHeaderItems } from "./header-items";
 import "../shared/document-error.css";
 import "../shared/editor-chrome.css";
 import "../shared/find-bar.css";
+import "../shared/callout.css";
+import "../shared/media-embed.css";
 import "../shared/mermaid-diagram.css";
 import "../shared/outline.css";
 import "../shared/text-highlight.css";
 import "../shared/tooltip.css";
 import "./edit.css";
+import "./todo-cells.css";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("The #root element is missing.");

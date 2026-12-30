@@ -3,13 +3,15 @@
   "id": "01a173b5-526c-74d8-864c-2fa2035185e4",
   "name": "markdown",
   "displayName": "Markdown",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Renders Markdown files in the Files view.",
   "author": "Agw",
   "targets": 2,
   "files": {},
   "desktop": {
     "apiVersion": 2,
+    "minHostVersion": "0.6.6",
+    "hostPermissions": ["https://*:*"],
     "icon": "icon.svg",
     "contributes": {
       "fileViewers": [

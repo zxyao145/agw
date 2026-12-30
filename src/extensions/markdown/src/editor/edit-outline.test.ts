@@ -44,7 +44,7 @@ function count(document: EditDocument) {
   return { calls, unsubscribe };
 }
 
-test("the outline lists level 1-4 headings, nested ones included, each at its heading node", async () => {
+test("the outline lists level 1-6 headings, nested ones included, each at its heading node", async () => {
   const document = await open(
     "levels.md",
     "# A\n\n## B\n\n### C\n\n#### D\n\n##### E\n\n###### F\n\n> ## Quoted\n\n- item\n\n  ### Listed\n\n" +
@@ -55,6 +55,8 @@ test("the outline lists level 1-4 headings, nested ones included, each at its he
     { level: 2, label: "B" },
     { level: 3, label: "C" },
     { level: 4, label: "D" },
+    { level: 5, label: "E" },
+    { level: 6, label: "F" },
     { level: 2, label: "Quoted" },
     { level: 3, label: "Listed" },
     { level: 2, label: "Setext" },
@@ -114,12 +116,15 @@ test("editing text, creating a heading, changing its level and deleting it each 
   assert.equal(calls.count, 2);
 
   editor.chain().setTextSelection(endOf(document, "First part")).setHeading({ level: 5 }).run();
-  assert.deepEqual(document.outline.headings, [{ level: 3, label: "Body." }]);
+  assert.deepEqual(document.outline.headings, [
+    { level: 5, label: "First part" },
+    { level: 3, label: "Body." },
+  ]);
   assert.equal(calls.count, 3);
 
   const at = document.outline.position(0);
   editor.view.dispatch(editor.state.tr.delete(at, at + editor.state.doc.nodeAt(at)!.nodeSize));
-  assert.deepEqual(document.outline.headings, []);
+  assert.deepEqual(document.outline.headings, [{ level: 3, label: "Body." }]);
   assert.equal(calls.count, 4);
   unsubscribe();
 });
@@ -160,14 +165,15 @@ test("anchors match GitHub heading ids across levels and follow unsaved edits", 
   );
   const { editor } = document;
   const position = (id: string) => headingPosition(editor.state.doc, id);
-  assert.equal(position("中文-api"), 0);
+  assert.equal(position("中文-api"), document.outline.position(0));
   assert.equal(editor.state.doc.nodeAt(position("中文-api-1")!)?.attrs.level, 6);
-  assert.equal(position("中文-api-2"), document.outline.position(0));
+  assert.equal(position("中文-api-2"), document.outline.position(2));
   assert.equal(position("example"), null);
 
   editor.view.dispatch(editor.state.tr.insertText("New ", 1));
-  assert.equal(position("new-中文-api"), 0);
-  assert.equal(position("中文-api-1"), document.outline.position(0));
+  assert.equal(position("new-中文-api"), document.outline.position(0));
+  assert.equal(position("中文-api"), document.outline.position(1));
+  assert.equal(position("中文-api-1"), document.outline.position(2));
   assert.equal(position("中文-api-2"), null);
 });
 

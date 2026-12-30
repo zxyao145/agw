@@ -4876,6 +4876,88 @@ async function selectPreview(): Promise<void> {
   await selectViewer(MARKDOWN_VIEWER);
 }
 
+/** 用 Electron 创建可播放的短片和两页 PDF。Generate a playable clip and two PDF pages in Electron. */
+async function markdownMedia(): Promise<void> {
+  const fixture = new BrowserWindow({
+    show: false,
+    webPreferences: { backgroundThrottling: false },
+  });
+  try {
+    const html = '<p style="break-after:page">First text</p><p>Second text</p>';
+    await fixture.loadURL("data:text/html;charset=UTF-8," + encodeURIComponent(html));
+    await writeFile(projectPath("notes/document.pdf"), await fixture.webContents.printToPDF({}));
+    const bytes: ArrayBuffer = await fixture.webContents.executeJavaScript(`(async () => {
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      const stream = canvas.captureStream(15);
+      const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8" });
+      const data = new Promise(resolve => recorder.ondataavailable = e => resolve(e.data.arrayBuffer()));
+      recorder.start();
+      for (let i = 0; i < 18; i++) {
+        ctx.fillRect(i * 10, 0, 10, 30);
+        await new Promise(resolve => setTimeout(resolve, 70));
+      }
+      recorder.stop();
+      stream.getTracks().forEach(track => track.stop());
+      return data;
+    })()`);
+    await writeFile(projectPath("notes/clip.webm"), new Uint8Array(bytes));
+  } finally {
+    fixture.destroy();
+  }
+  const logStart = consoleMessages.length;
+  await openFileInTree("notes/media.md");
+  const mixed = await mixedShowing(
+    'Boolean(document.querySelector(".ProseMirror video"))',
+    "media.md",
+  );
+  const check = async (frame: FrameHandle) => {
+    await until(
+      () =>
+        evalFrame<boolean>(
+          frame,
+          `(() => {
+      const video = document.querySelector(".media-embed video");
+      return video?.readyState >= 1 && video.controls && video.paused
+        && document.querySelector(".pdf-page-label")?.textContent === "2 / 2"
+        && document.querySelector(".pdf-view .textLayer") !== null;
+    })()`,
+        ),
+      "WebM metadata, PDF page fragment and text layer",
+      30_000,
+    );
+    await clickInFrame(
+      frame,
+      'document.querySelector(".pdf-view [aria-label=\\"Previous page\\"]")',
+    );
+    await until(
+      () =>
+        evalFrame<boolean>(
+          frame,
+          'document.querySelector(".pdf-page-label")?.textContent === "1 / 2"',
+        ),
+      "the previous PDF page",
+    );
+    assert.ok(
+      await evalFrame<boolean>(
+        frame,
+        'Boolean(document.querySelector(".media-embed[data-media-type=audio] button") && !document.querySelector(".media-embed audio"))',
+      ),
+    );
+  };
+  await check(mixed);
+  await selectPreview();
+  const preview = await untilViewerFrame(EXTENSION_IDS.markdown, "preview");
+  await check(preview);
+  assert.equal(
+    consoleMessages
+      .slice(logStart)
+      .some(({ message }) => /violates.*Content Security Policy/iu.test(message)),
+    false,
+  );
+  pass("Mixed and Preview decode a WebM, open a two-page PDF and defer external audio");
+}
+
 async function textEditorPreview(): Promise<void> {
   await openFileInTree("guide.md");
   await selectPreview();
@@ -4903,7 +4985,8 @@ async function textEditorPreview(): Promise<void> {
         cellParagraphs: article.querySelectorAll("table td p").length,
         footnoteReference: Boolean(article.querySelector('sup a[data-footnote-ref][href="#user-content-fn-note"]')),
         footnote: Boolean(article.querySelector("section.footnotes li#user-content-fn-note")),
-        tasks: article.querySelectorAll("li.task-list-item input[disabled]").length,
+        tasks: article.querySelectorAll("li.task-list-item input:enabled").length,
+        highlighted: article.querySelector("details.callout[open] mark")?.textContent,
         boldElements: article.querySelectorAll("b").length,
         rawHtmlText: article.textContent.includes("<b>raw</b>"),
       };
@@ -4916,12 +4999,35 @@ async function textEditorPreview(): Promise<void> {
     footnoteReference: true,
     footnote: true,
     tasks: 2,
+    highlighted: "Highlighted text",
     boldElements: 0,
     rawHtmlText: true,
   });
   pass(
     "the Markdown extension's Preview renders heading ids, footnotes, task lists, and raw HTML as text",
   );
+  const originalGuide = await readFile(projectPath("guide.md"), "utf8");
+  const guideCheckbox = 'document.querySelector("article td input[type=checkbox]")';
+  const taskCheckbox = 'document.querySelector("article li.task-list-item input")';
+  await clickInFrame(firstPreview, guideCheckbox);
+  const tableChecked = originalGuide.replace("[ ] alpha", "[x] alpha");
+  await untilFileText(projectPath("guide.md"), tableChecked, "the table checkbox in Preview");
+  await clickInFrame(firstPreview, taskCheckbox);
+  await untilFileText(
+    projectPath("guide.md"),
+    tableChecked.replace("[x] done", "[ ] done"),
+    "the list checkbox in Preview",
+  );
+  await selectViewer(MIXED_VIEWER);
+  await mixedShowing(
+    'document.querySelector(".ProseMirror td input")?.checked === true && document.querySelector(".ProseMirror li.task-item input")?.checked === false',
+    "the two Preview edits in Mixed",
+  );
+  await selectPreview();
+  await clickInFrame(firstPreview, taskCheckbox);
+  await untilFileText(projectPath("guide.md"), tableChecked, "the restored task");
+  await clickInFrame(firstPreview, guideCheckbox);
+  await untilFileText(projectPath("guide.md"), originalGuide, "the restored table");
 
   // 文件标题行右侧只有切换按钮与 "More"；"More" 菜单中的 "Reload view" 用新的 frame 重新加载查看器。
   // The file title row's right side holds only the switch and "More"; "Reload view" in the "More" menu reloads the
@@ -6085,6 +6191,21 @@ async function sharedMarkdownDraft(): Promise<void> {
       ),
     "the unsaved Mixed edit in Preview",
   );
+  await clickInFrame(preview, 'document.querySelector("article li.task-list-item input")');
+  await selectViewer("source");
+  await untilHost(SOURCE_UNSAVED, "the existing draft after a Preview edit");
+  await focusSourceEditor();
+  pressHostKey("z", [MOD]);
+  await selectViewer(MARKDOWN_VIEWER);
+  await until(
+    () =>
+      evalFrame<boolean>(
+        preview,
+        'document.querySelector("article li.task-list-item input")?.checked === false && document.querySelector("article").textContent.includes("From Mixed.")',
+      ),
+    "only the Preview edit undone",
+  );
+  assert.equal(await readFile(path, "utf8"), original);
   await selectViewer("source");
   await untilHost(
     `${SOURCE_UNSAVED} && ${sourceIncludes("From Mixed.")}`,
@@ -6244,8 +6365,8 @@ async function textEditorMarkdown(): Promise<void> {
       typed: true,
       href: "https://example.com/first-v2",
       openTask: true,
-      taskDisabled: true,
-      taskHasPointer: false,
+      taskDisabled: false,
+      taskHasPointer: true,
     },
   );
   pass("Preview shows the content saved in Mixed, with the link pointing to the new address");
@@ -6867,6 +6988,8 @@ const OUTLINE_EXPECTED = [
   ["Install", "1"],
   ["Requirements", "2"],
   ["Versions", "3"],
+  ["Level five", "4"],
+  ["Level six", "5"],
   ["中文 标题", "1"],
   ["Usage", "1"],
   ["Options", "2"],
@@ -6958,7 +7081,18 @@ async function markdownOutline(): Promise<void> {
     undefined,
     () => outlineLayoutState(preview, "preview"),
   );
-  pass("Preview lists levels 1–4 and shows the outline beside the document");
+  pass("Preview lists all six heading levels beside the document");
+  await clickInFrame(preview, 'document.querySelector("#install [data-heading-toggle]")');
+  assert.equal(await evalFrame(preview, 'document.getElementById("level-six").hidden'), true);
+  await clickInFrame(preview, outlineItem("Level six"), [], { scroll: false });
+  await until(
+    () =>
+      evalFrame<boolean>(
+        preview,
+        `!document.getElementById("level-six").hidden && ${CURRENT_OUTLINE_ITEM} === "Level six"`,
+      ),
+    "outline expands hidden ancestors",
+  );
   await checkPreviewOutlineJumps(preview);
   await checkPreviewOutlineScroll(preview);
   await checkPreviewOutlineHeight(preview);
@@ -10276,7 +10410,7 @@ async function themeBeforeRestart(): Promise<void> {
 }
 
 const TEXT_EDITOR_SETTINGS_FILE = join(storage(EXTENSION_IDS.markdown), "settings.json");
-const TEXT_EDITOR_DEFAULTS = { schemaVersion: 2, documentFontSize: null };
+const TEXT_EDITOR_DEFAULTS = { schemaVersion: 3, documentFontSize: null, loadExternalImages: true };
 const DOCUMENT_SIZE_SELECT = "text-editor-document-font-size";
 
 /** 在设置页 frame 中按文字或 aria-label 找按钮的表达式。Expression for a button in the settings page frame, by text or aria-label. */
@@ -10343,7 +10477,7 @@ async function chooseInSettings(frame: FrameHandle, id: string, value: string): 
 }
 
 async function untilTextEditorSettings(
-  expected: { schemaVersion: number; documentFontSize: number | null },
+  expected: { schemaVersion: number; documentFontSize: number | null; loadExternalImages: boolean },
   label: string,
 ): Promise<void> {
   await until(
@@ -10355,10 +10489,10 @@ async function untilTextEditorSettings(
 }
 
 /**
- * Markdown 设置：设置页只有文档字号，选择写入 settings.json，新打开的 Mixed 与 Preview 使用选择的字号，Source 的字号
+ * Markdown 设置：设置页提供文档字号和图片加载选项，选择写入 settings.json，新打开的 Mixed 与 Preview 使用选择的字号，Source 的字号
  * 不受影响；Reset 恢复跟随；设置文件不合法时查看器显示错误，设置页只有 Reset all 可用；最后保存文档字号 20 与 Appearance
  * {18, 15}，供重新启动后检查。
- * Markdown settings: the settings page has only the document size, choices are written to settings.json, Mixed and
+ * Markdown settings: the page saves document size and external image preferences to settings.json. Mixed and
  * Preview opened afterwards use the chosen size while Source's size stays, Reset returns to following, an invalid
  * settings file makes the viewers show the error and leaves only Reset all working on the settings page; document size
  * 20 and Appearance {18, 15} stay saved for the check after the restart.
@@ -10391,26 +10525,32 @@ async function textEditorSettings(): Promise<void> {
       return {
         document: select(${JSON.stringify(DOCUMENT_SIZE_SELECT)}).value,
         documentText: select(${JSON.stringify(DOCUMENT_SIZE_SELECT)}).selectedOptions[0].textContent,
-        labels: [...document.querySelectorAll("label")].map((label) => label.textContent),
+        labels: [...document.querySelectorAll("label")].map((label) => label.textContent.trim()),
       };
     })()`,
   );
   assert.deepEqual(state, {
     document: "follow",
     documentText: "Follow base size (16 px)",
-    labels: ["Document font size"],
+    labels: ["Document font size", "Load external images automatically"],
   });
   assert.equal(
     existsSync(TEXT_EDITOR_SETTINGS_FILE),
     false,
     "no settings file before the first change",
   );
-  pass("the Markdown settings page shows only Document font size, following the base size");
+  await clickInFrame(page, 'document.querySelector("input[type=checkbox]")');
+  await untilTextEditorSettings(
+    { ...TEXT_EDITOR_DEFAULTS, loadExternalImages: false },
+    "external images disabled",
+  );
+  await clickInFrame(page, 'document.querySelector("input[type=checkbox]")');
+  await untilTextEditorSettings(TEXT_EDITOR_DEFAULTS, "external images enabled");
 
   // 文档字号 20 只作用于 Mixed 与 Preview。Document size 20 applies to Mixed and Preview only.
   await chooseInSettings(page, DOCUMENT_SIZE_SELECT, "20");
   await untilTextEditorSettings(
-    { schemaVersion: 2, documentFontSize: 20 },
+    { ...TEXT_EDITOR_DEFAULTS, documentFontSize: 20 },
     "document size 20 in settings.json",
   );
   await backToTestProjectChat();
@@ -10432,7 +10572,7 @@ async function textEditorSettings(): Promise<void> {
   page = await openTextEditorSettings();
   await chooseInSettings(page, DOCUMENT_SIZE_SELECT, "24");
   await untilTextEditorSettings(
-    { schemaVersion: 2, documentFontSize: 24 },
+    { ...TEXT_EDITOR_DEFAULTS, documentFontSize: 24 },
     "document size 24 in settings.json",
   );
   await clickInFrame(page, settingsButton("Reset all"));
@@ -10494,7 +10634,7 @@ async function textEditorSettings(): Promise<void> {
   page = await openTextEditorSettings();
   await chooseInSettings(page, DOCUMENT_SIZE_SELECT, "20");
   await untilTextEditorSettings(
-    { schemaVersion: 2, documentFontSize: 20 },
+    { ...TEXT_EDITOR_DEFAULTS, documentFontSize: 20 },
     "document size 20 in settings.json",
   );
   await saveAppearance(
@@ -10748,7 +10888,7 @@ async function mixedInteractions(): Promise<void> {
   await evalFrame(mixed, `${addressInput}.focus(); true`);
   await typeIn(mixed, "https://example.com/later.png");
   await pressKey(mixed, "Enter");
-  const laterImage = `document.querySelector('.ProseMirror .edit-image .image-placeholder[title="https://example.com/later.png"]')`;
+  const laterImage = `document.querySelector('.ProseMirror .edit-image .media-embed')`;
   await until(
     () => evalFrame<boolean>(mixed, `!${addressInput} && Boolean(${laterImage})`),
     "the inserted image",
@@ -12896,7 +13036,7 @@ async function restartPhase(): Promise<void> {
   // reset) and from the base size 18 saved before the restart; the defaults are restored at the end for the
   // performance phase.
   assert.deepEqual(await readJson<unknown>(TEXT_EDITOR_SETTINGS_FILE), {
-    schemaVersion: 2,
+    ...TEXT_EDITOR_DEFAULTS,
     documentFontSize: 20,
   });
   const restored = await openedViewSizes();
@@ -13558,6 +13698,7 @@ async function run(): Promise<void> {
     await monacoDiffAndComments();
     await imageViewer();
     await excalidrawEditor();
+    await markdownMedia();
     await textEditorPreview();
     await textEditorMarkdown();
     await mixedEncodingInfo();
@@ -13752,6 +13893,7 @@ async function run(): Promise<void> {
   await connectionChanges();
   await filesView();
   await monacoDiffAndComments();
+  await markdownMedia();
   await textEditorPreview();
   await viewerOrderAndDefaults();
   await textEditorMarkdown();

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildExtensionCsp } from "./extension-csp";
+import { buildExtensionCsp, buildRestrictedExtensionCsp } from "./extension-csp";
 
 function directives(csp: string): Map<string, string> {
   return new Map(
@@ -27,6 +27,16 @@ test("without host permissions only the extension itself is allowed and frames a
   assert.equal(csp.get("base-uri"), "'self'");
   assert.equal(csp.get("object-src"), "'none'");
   assert.equal(csp.get("frame-ancestors"), "'none'");
+});
+
+test("HTTPS wildcard grants do not change the restricted viewer's CSP", () => {
+  const csp = directives(buildExtensionCsp(["https://*:*"]));
+  assert.equal(csp.get("connect-src"), "'self' https://*:*");
+  const restricted = directives(buildRestrictedExtensionCsp("agw-desktop://app"));
+  assert.equal(restricted.get("connect-src"), "'self'");
+  assert.equal(restricted.get("media-src"), "'self' data: blob:");
+  assert.equal(restricted.get("worker-src"), "'none'");
+  assert.equal(restricted.get("frame-src"), "'none'");
 });
 
 test("approved hosts, including WebSocket origins and wildcard subdomains, extend the source lists", () => {

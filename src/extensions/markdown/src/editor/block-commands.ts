@@ -16,6 +16,7 @@ export type BlockType =
   | "orderedList"
   | "taskList"
   | "blockquote"
+  | "callout"
   | "codeBlock";
 
 export const TURN_INTO_ITEMS: readonly { readonly title: string; readonly type: BlockType }[] = [
@@ -27,6 +28,7 @@ export const TURN_INTO_ITEMS: readonly { readonly title: string; readonly type: 
   { title: "Numbered list", type: "orderedList" },
   { title: "To-do list", type: "taskList" },
   { title: "Quote", type: "blockquote" },
+  { title: "Callout", type: "callout" },
   { title: "Code block", type: "codeBlock" },
 ];
 
@@ -138,6 +140,21 @@ export function turnInto(editor: Editor, type: BlockType): void {
     return;
   }
   unwrap(editor);
+  if (type === "callout") {
+    const { state } = editor;
+    const { $from } = state.selection;
+    const block = $from.parent;
+    if (!block.isTextblock || block.type.name === "calloutTitle") return;
+    const position = $from.before();
+    const title = state.schema.nodes.calloutTitle.create();
+    const callout = state.schema.nodes.callout.create({ kind: "note", fold: "" }, [title, block]);
+    const tr = state.tr.replaceWith(position, position + block.nodeSize, callout);
+    tr.setSelection(
+      TextSelection.create(tr.doc, position + title.nodeSize + 2 + $from.parentOffset),
+    );
+    editor.view.dispatch(tr.scrollIntoView());
+    return;
+  }
   const level = HEADING_LEVELS[type];
   if (level !== undefined) editor.commands.setHeading({ level });
   else if (type === "codeBlock") editor.commands.setCodeBlock();
@@ -163,7 +180,12 @@ export function inTableCell(state: EditorState): boolean {
 /** 选区所在的块可以使用 Turn into：表格单元格中不能。Whether Turn into applies to the selected block; not in table
  *  cells. */
 export function canTurnIntoSelection(state: EditorState): boolean {
-  return !inTableCell(state);
+  if (inTableCell(state)) return false;
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    if ($from.node(depth).type.name === "calloutTitle") return false;
+  }
+  return true;
 }
 
 /** 块菜单可以对这个节点使用 Turn into；front matter 不能。Whether the block menu offers Turn into for this node; not

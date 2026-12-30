@@ -173,14 +173,15 @@ type ActiveHeadingOptions = {
   documentColumn: HTMLElement | null;
   headingElement(index: number): HTMLElement | null;
   headings: readonly OutlineHeading[];
+  visible?: readonly number[];
 };
 
 export function useActiveHeading(options: ActiveHeadingOptions) {
-  const { scroller, documentColumn, headingElement, headings } = options;
-  const headingCount = headings.length;
+  const { scroller, documentColumn, headingElement, headings, visible } = options;
+  const headingCount = visible?.length ?? headings.length;
   const listRef = useRef<HTMLOListElement>(null);
   const activeItem = useRef<Element | null>(null);
-  const pinnedScrollTop = useRef<number | null>(null);
+  const pinned = useRef<{ index: number; top: number } | null>(null);
   const readHeadingElement = useRef(headingElement);
   useLayoutEffect(() => {
     readHeadingElement.current = headingElement;
@@ -203,15 +204,22 @@ export function useActiveHeading(options: ActiveHeadingOptions) {
   const measure = useCallback(() => {
     if (!scroller || !documentColumn) return;
     const viewport = scrollElement(scroller);
-    if (pinnedScrollTop.current === viewport.scrollTop) return;
-    pinnedScrollTop.current = null;
-    showActive(measureActiveHeading(scroller, viewport, headingCount, readHeadingElement.current));
-  }, [documentColumn, headingCount, scroller, showActive]);
+    if (pinned.current?.top === viewport.scrollTop) return;
+    pinned.current = null;
+    const index = measureActiveHeading(scroller, viewport, headingCount, (i) =>
+      readHeadingElement.current(visible?.[i] ?? i),
+    );
+    showActive(index === null ? null : (visible?.[index] ?? index));
+  }, [documentColumn, headingCount, scroller, showActive, visible]);
 
   useLayoutEffect(() => {
-    pinnedScrollTop.current = null;
+    pinned.current = null;
+  }, [headings]);
+
+  useLayoutEffect(() => {
+    if (visible && pinned.current && !visible.includes(pinned.current.index)) pinned.current = null;
     measure();
-  }, [headings, measure]);
+  }, [headings, measure, visible]);
 
   useEffect(() => {
     if (!scroller || !documentColumn) return;
@@ -222,7 +230,7 @@ export function useActiveHeading(options: ActiveHeadingOptions) {
     listRef,
     pin(index: number): void {
       if (!scroller) throw new Error("Cannot pin a heading without a scroll area.");
-      pinnedScrollTop.current = scrollElement(scroller).scrollTop;
+      pinned.current = { index, top: scrollElement(scroller).scrollTop };
       showActive(index);
     },
   };

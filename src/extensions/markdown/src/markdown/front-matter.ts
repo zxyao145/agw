@@ -1,6 +1,15 @@
 import { VFile } from "vfile";
 import { matter } from "vfile-matter";
 
+// Preview 只需要正文边界。编辑 YAML 期间也可以预览正文，Mixed 在写回时校验 YAML。
+// Preview needs only the body boundary, even during YAML edits. Mixed validates YAML on write.
+export function previewSource(source: string) {
+  const file = new VFile(source.startsWith("\uFEFF") ? source.slice(1) : source);
+  matter(file, { strip: true, yaml: { logLevel: "silent" } });
+  const body = String(file);
+  return { body, offset: source.length - body.length };
+}
+
 export class FrontMatterError extends Error {
   constructor(message: string, options: ErrorOptions) {
     super(`Front matter isn't valid YAML: ${message}`, options);

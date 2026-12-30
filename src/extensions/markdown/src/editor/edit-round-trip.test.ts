@@ -3,6 +3,7 @@ import { after, test } from "node:test";
 
 import { NodeSelection } from "@tiptap/pm/state";
 import { selectedRect } from "@tiptap/pm/tables";
+import { act } from "react";
 
 import {
   createEditHost,
@@ -27,7 +28,9 @@ import { setTableWidths, TABLE_ACTIONS } from "./table-commands";
 const host = createEditHost();
 const opened: EditDocument[] = [];
 after(async () => {
-  for (const document of opened) document.dispose();
+  act(() => {
+    for (const document of opened) document.dispose();
+  });
   await settle();
   host.close();
 });
@@ -72,6 +75,7 @@ const SLASH_OUTPUT: Record<string, string> = {
   "Numbered list": "Before.\n\n1. typed\n\nAfter.\n",
   "To-do list": "Before.\n\n- [ ] typed\n\nAfter.\n",
   Quote: "Before.\n\n> typed\n\nAfter.\n",
+  Callout: "Before.\n\n> [!note]\n> typed\n\nAfter.\n",
   "Code block": "Before.\n\n```\ntyped\n```\n\nAfter.\n",
   Table: "Before.\n\n|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n\nAfter.\n",
   Divider: "Before.\n\n---\n\nAfter.\n",
@@ -93,7 +97,7 @@ test("every / menu item saves", async () => {
     const { from } = editor.state.selection;
     const imageRequests: number[] = [];
     const subscription = ui.onImageInsert((position) => imageRequests.push(position));
-    item.run(editor, { from: from - 1, to: from }, ui);
+    act(() => item.run(editor, { from: from - 1, to: from }, ui));
     subscription.dispose();
     if (item.title === "Image") {
       assert.equal(imageRequests.length, 1);
@@ -114,6 +118,7 @@ const TURN_INTO_OUTPUT: Record<string, string> = {
   "Numbered list": "Para.\n\n1. Turn me.\n\nEnd.\n",
   "To-do list": "Para.\n\n- [ ] Turn me.\n\nEnd.\n",
   Quote: "Para.\n\n> Turn me.\n\nEnd.\n",
+  Callout: "Para.\n\n> [!note]\n> Turn me.\n\nEnd.\n",
   "Code block": "Para.\n\n```\nTurn me.\n```\n\nEnd.\n",
 };
 
@@ -129,6 +134,7 @@ const TURN_INTO_FROM_ITEM: Record<string, string> = {
   "Numbered list": "1. one\n2. two\n3. three\n",
   "To-do list": "- one\n- [ ] two\n- three\n",
   Quote: "- one\n\n> two\n\n- three\n",
+  Callout: "- one\n\n> [!note]\n> two\n\n- three\n",
   "Code block": "- one\n\n```\ntwo\n```\n\n- three\n",
 };
 
@@ -140,17 +146,209 @@ test("every Turn into item saves, from a paragraph and from a list item", async 
   for (const item of TURN_INTO_ITEMS) {
     const fromParagraph = await open("Para.\n\nTurn me.\n\nEnd.\n");
     fromParagraph.editor.commands.setTextSelection(block(fromParagraph, "Turn me.").start + 2);
-    turnInto(fromParagraph.editor, item.type);
+    act(() => turnInto(fromParagraph.editor, item.type));
     assert.equal(await save(fromParagraph), TURN_INTO_OUTPUT[item.title], item.title);
 
     const fromItem = await open("- one\n- two\n- three\n");
     fromItem.editor.commands.setTextSelection(block(fromItem, "two").start + 1);
-    turnInto(fromItem.editor, item.type);
+    act(() => turnInto(fromItem.editor, item.type));
     assert.equal(await save(fromItem), TURN_INTO_FROM_ITEM[item.title], item.title);
   }
 });
 
 const TABLE = "Intro.\n\n| a | b |\n| :--- | ---: |\n| 1 | 2 |\n\nEnd.\n";
+
+function tableCells(document: EditDocument) {
+  const cells: { pos: number; type: string; text: string; checked: boolean | null }[] = [];
+  document.editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+      cells.push({
+        pos,
+        type: node.type.name,
+        text: node.textContent,
+        checked: node.attrs.checked as boolean | null,
+      });
+    }
+  });
+  return cells;
+}
+
+test("table Todo parsing recognizes only a leading plain marker", async () => {
+  const document = await open(
+    "| Done | Empty | Escaped | Code |\n| --- | --- | --- | --- |\n" +
+      "| [X] done | [ ] | \\[x] | `[x]` |\n",
+  );
+  const cells = tableCells(document);
+  assert.deepEqual(
+    cells.slice(0, 4).map(({ checked }) => checked),
+    [null, null, null, null],
+  );
+  assert.deepEqual(
+    cells.slice(4).map(({ checked, text }) => [checked, text]),
+    [
+      [true, "done"],
+      [false, ""],
+      [null, "[x]"],
+      [null, "[x]"],
+    ],
+  );
+  const reference = await open("| Link |\n| --- |\n| [x] |\n\n[x]: /target\n");
+  assert.deepEqual(
+    tableCells(reference)
+      .slice(1)
+      .map(({ checked, text }) => [checked, text]),
+    [[null, "x"]],
+  );
+});
+
+test("table Todo column toggles, inherits into added rows, and writes markers", async () => {
+  const source = "| Done | Item |\n| --- | --- |\n| [x] done | first |\n| [ ] wait | second |\n";
+  const document = await open(source);
+  const { editor } = document;
+  editor.commands.setTextSelection(block(document, "first").start);
+  const toggleColumn = TABLE_ACTIONS.find((action) => action.title === "To-do column")!;
+  assert.ok(toggleColumn.run(editor));
+  assert.deepEqual(
+    tableCells(document)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [true, false, false, false],
+  );
+  assert.ok(toggleColumn.run(editor));
+  assert.deepEqual(
+    tableCells(document)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [true, null, false, null],
+  );
+
+  editor.commands.addRowAfter();
+  assert.deepEqual(
+    tableCells(document)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [true, null, false, null, false, null],
+  );
+  editor.commands.setTextSelection(block(document, "second").start);
+  editor.commands.addRowBefore();
+  assert.deepEqual(
+    tableCells(document)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [true, null, false, null, false, null, false, null],
+  );
+  const written = await save(document);
+  assert.equal(
+    written,
+    "| Done | Item |\n| --- | --- |\n| [x] done | first |\n| [ ] |  |\n| [ ] |  |\n| [ ] wait | second |\n",
+  );
+  const reopened = await open(written);
+  assert.deepEqual(
+    tableCells(reopened)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [true, null, false, null, false, null, false, null],
+  );
+});
+
+test("inserting rows and resizing a mixed column leaves ordinary cells unmarked", async () => {
+  const source = "| Done | Item |\n| --- | --- |\n| [x] kept | first |\n| pending | second |\n";
+  const document = await open(source);
+  const { editor } = document;
+  editor.commands.setTextSelection(block(document, "pending").start);
+  assert.ok(editor.commands.addRowBefore());
+  setTableWidths(editor.view, 0, [160, 200]);
+  assert.deepEqual(
+    tableCells(document)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [true, null, null, null, null, null],
+  );
+  const text = await save(document);
+  assert.equal(text.match(/\[x\]|\[ \]/gu)?.length, 1);
+});
+
+test("To-do column conversion preserves checked cells in a mixed column", async () => {
+  const document = await open(
+    "| Done | Item |\n| --- | --- |\n| [x] kept | first |\n| pending | second |\n",
+  );
+  const { editor } = document;
+  editor.commands.setTextSelection(block(document, "pending").start);
+  const toggleColumn = TABLE_ACTIONS.find((action) => action.title === "To-do column")!;
+  assert.ok(toggleColumn.run(editor));
+  assert.deepEqual(
+    tableCells(document)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [true, null, false, null],
+  );
+  assert.ok(toggleColumn.run(editor));
+  assert.deepEqual(
+    tableCells(document)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [null, null, null, null],
+  );
+});
+
+test("Tab adds unchecked cells in a Todo column and the widget preserves selection", async () => {
+  const document = await open("| Done | Item |\n| --- | --- |\n| [ ] one | last |\n");
+  const { editor } = document;
+  editor.commands.setTextSelection(block(document, "last").end);
+  const selection = editor.state.selection.from;
+  editor.view.dom.querySelector<HTMLInputElement>("input.todo-cell-checkbox")!.click();
+  assert.equal(editor.state.selection.from, selection);
+  assert.equal(tableCells(document)[2].checked, true);
+
+  pressKey(editor, "Tab");
+  assert.deepEqual(
+    tableCells(document)
+      .slice(2)
+      .map(({ checked }) => checked),
+    [true, null, false, null],
+  );
+  assert.equal(
+    await save(document),
+    "| Done | Item |\n| --- | --- |\n| [x] one | last |\n| [ ] |  |\n",
+  );
+});
+
+test("a Todo table cell can be created from text and cleared with Backspace", async () => {
+  const document = await open("| Done | Item |\n| --- | --- |\n|  | one |\n|  | two |\n");
+  const { editor } = document;
+  const firstCell = tableCells(document)[2];
+  editor.commands.setTextSelection(firstCell.pos + 2);
+  typeText(editor, "[x] ");
+  assert.equal(tableCells(document)[2].checked, true);
+  assert.equal(tableCells(document)[2].text, "");
+  const secondCell = tableCells(document)[4];
+  editor.commands.setTextSelection(secondCell.pos + 2);
+  typeText(editor, "[ ] ");
+  assert.equal(tableCells(document)[4].checked, false);
+
+  editor.commands.setTextSelection(firstCell.pos + 2);
+  pressKey(editor, "Backspace");
+  assert.equal(tableCells(document)[2].checked, null);
+  assert.equal(await save(document), "| Done | Item |\n| --- | --- |\n|  | one |\n| [ ] | two |\n");
+});
+
+test("deleting the table header clears Todo state from the replacement header", async () => {
+  const document = await open(
+    "| Done | Item |\n| --- | --- |\n| [x] first | one |\n| [ ] second | two |\n",
+  );
+  const { editor } = document;
+  editor.commands.setTextSelection(block(document, "Done").start);
+  assert.ok(editor.commands.deleteRow());
+  assert.deepEqual(
+    tableCells(document).map(({ type, checked }) => [type, checked]),
+    [
+      ["tableHeader", null],
+      ["tableHeader", null],
+      ["tableCell", false],
+      ["tableCell", null],
+    ],
+  );
+});
 
 test("column widths save, reopen, undo and reset as a single edit per operation", async () => {
   const document = await open(TABLE);
@@ -282,6 +480,15 @@ test("Shift+Enter in a table cell writes <br>", async () => {
     await save(document),
     "Intro.\n\n| a | b |\n| :--- | ---: |\n| 1<br>x | 2 |\n\nEnd.\n",
   );
+});
+
+test("task shortcuts in an empty paragraph save as Markdown task items", async () => {
+  const document = await open("");
+  const { editor } = document;
+  typeText(editor, "[] first");
+  pressKey(editor, "Enter");
+  typeText(editor, "[x] second");
+  assert.equal(await save(document), "- [ ] first\n- [x] second");
 });
 
 test("toggling a task item and adding an empty task item save", async () => {

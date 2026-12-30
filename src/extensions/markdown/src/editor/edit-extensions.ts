@@ -13,6 +13,7 @@ import {
 
 import { fileReferenceHref } from "../markdown/file-reference";
 import { canTurnIntoSelection, turnInto } from "./block-commands";
+import { CalloutView } from "./callout-view";
 import { CodeBlockView } from "./code-block-view";
 import { syntax } from "./code-highlight";
 import { codeLanguages } from "./code-languages";
@@ -21,7 +22,7 @@ import type { EditUi } from "./edit-ui";
 import { editorExtensions } from "./editor-extensions";
 import { EditorInputRules } from "./editor-input-rules";
 import { FootnoteReference, FrontMatter, RawBlock } from "./editor-nodes";
-import { createFileSuggestions } from "./file-suggestions";
+import { createFileSuggestions, type FileSuggestion } from "./file-suggestions";
 import { ImageView } from "./image-view";
 import { currentLink, linkAt, openLink } from "./link-commands";
 import { ListItemView } from "./list-item-view";
@@ -34,6 +35,7 @@ import type { SlashItem } from "./slash-items";
 import type { SuggestionMenuStore } from "./suggestion-menu";
 import { TableNormalization } from "./table-normalization";
 import { EditTableView } from "./table-view";
+import { TodoCells } from "./todo-cells";
 
 // Mixed 编辑器的扩展：Task 11 的 schema、解析与输出（editorExtensions），其中代码块、列表项、图片与原文块换成带 node view
 // 的扩展；再加上只用于编辑的扩展（设计 5.7 与 Tiptap 选型）。node 的 schema 不变，载入与写回使用同一个 schema。
@@ -46,7 +48,7 @@ export type EditContext = {
   readonly api: ExtensionApi;
   readonly ui: EditUi;
   readonly slashMenu: SuggestionMenuStore<SlashItem>;
-  readonly fileMenu: SuggestionMenuStore<string>;
+  readonly fileMenu: SuggestionMenuStore<FileSuggestion>;
   /** 当前文件的 URI；切换文件后随之改变。The current file's URI; it changes with a file switch. */
   fileUri(): string;
 };
@@ -81,6 +83,12 @@ function withNodeViews(extension: AnyExtension, context: EditContext): AnyExtens
       return (extension as Node).extend({
         addNodeView() {
           return ({ node, view, getPos }) => new EditTableView(node, view, getPos);
+        },
+      });
+    case "callout":
+      return (extension as Node).extend({
+        addNodeView() {
+          return ({ node, editor, getPos }) => new CalloutView(node, editor, getPos);
         },
       });
     case "codeBlock":
@@ -177,10 +185,12 @@ function editShortcuts(context: EditContext): Extension {
     },
     addProseMirrorPlugins() {
       const followReference = (event: MouseEvent | KeyboardEvent) => {
-        const path = event.target instanceof HTMLElement && event.target.dataset.fileReference;
-        if (!path) return false;
+        if (!(event.target instanceof HTMLElement)) return false;
+        const { fileReference, heading } = event.target.dataset;
+        if (fileReference === undefined) return false;
         event.preventDefault();
-        return openLink(this.editor, context.api, context.fileUri(), fileReferenceHref(path));
+        const href = fileReferenceHref(fileReference, heading);
+        return openLink(this.editor, context.api, context.fileUri(), href);
       };
       return [
         new Plugin({
@@ -245,6 +255,7 @@ export function createEditExtensions(context: EditContext): AnyExtension[] {
     MermaidEditing,
     ReferenceDecorations,
     TableNormalization,
+    TodoCells,
     EditSearchExtension,
     editShortcuts(context),
   ];

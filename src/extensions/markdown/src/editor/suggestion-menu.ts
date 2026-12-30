@@ -22,7 +22,7 @@ export class SuggestionMenuStore<T> {
 
   public readonly getSnapshot = (): MenuState<T> | null => this.state;
 
-  public readonly render: SuggestionOptions<T, T>["render"] = () => {
+  public readonly render: NonNullable<SuggestionOptions<T, T>["render"]> = () => {
     let unmount: (() => void) | undefined;
     return {
       onStart: (props) => {
