@@ -45,6 +45,13 @@ const gate = createSettingsGate(root, async (api, settings, params) => {
     const font = fontSize;
     const headers = headerItems;
     return {
+      async flushDraft() {
+        if (document.editor.view.composing) {
+          document.editor.view.dom.blur();
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
+        await document.session.flushDraft?.();
+      },
       canSwitchFile: () => document.session.state === "clean" && !document.editor.view.composing,
       // 每次显示都交给文档会话：同一个文件刷新，另一个文件切换。Every show goes to the session: refresh or switch.
       async show(next) {
@@ -79,9 +86,10 @@ const gate = createSettingsGate(root, async (api, settings, params) => {
 });
 
 defineView({
+  flushDraft: gate.flushDraft,
   canSwitchFile: gate.canSwitchFile,
   async onLoad(api, params) {
-    api.documents.prepareCurrent?.((params as FileViewerParams).file.uri);
+    if (!api.documents.draft) api.documents.prepareCurrent?.((params as FileViewerParams).file.uri);
     api.theme.apply();
     applyHighlightTheme(api);
     applyWorkspaceBackdrop(api);

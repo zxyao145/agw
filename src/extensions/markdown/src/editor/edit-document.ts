@@ -1,10 +1,12 @@
 import type { DocumentSession, ExtensionApi } from "@agw/extension-sdk";
 import { Editor } from "@tiptap/core";
+import { undoDepth } from "@tiptap/pm/history";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { RecentMarkdown } from "../markdown/recent-markdown";
+import { notifyFailure } from "../shared/errors";
 import { inTableCell } from "./block-commands";
 import { createEditExtensions } from "./edit-extensions";
 import { EditOutline } from "./edit-outline";
@@ -109,10 +111,17 @@ export class EditDocument {
   private readonly recent = new RecentMarkdown<LoadedMarkdown>();
 
   public constructor(api: ExtensionApi, file: DocumentFile) {
+    const history = api.documents.draft
+      ? (direction: "undo" | "redo") => {
+          notifyFailure(api, this.session.history!(direction));
+          return true;
+        }
+      : undefined;
     this.editor = new Editor({
       element: document.createElement("div"),
       extensions: createEditExtensions({
         api,
+        history,
         ui: this.ui,
         slashMenu: this.slashMenu,
         fileMenu: this.fileMenu,
@@ -125,7 +134,18 @@ export class EditDocument {
           "data-density": "document",
           "data-long-document": String(doc.childCount >= LONG_DOCUMENT_BLOCKS),
         }),
-        handleDOMEvents: { beforeinput: insertBlockText },
+        handleDOMEvents: {
+          beforeinput: (view, event) => {
+            if (
+              history &&
+              (event.inputType === "historyUndo" || event.inputType === "historyRedo")
+            ) {
+              event.preventDefault();
+              return history(event.inputType === "historyUndo" ? "undo" : "redo");
+            }
+            return insertBlockText(view, event);
+          },
+        },
       },
       enableContentCheck: true,
       onContentError: ({ error }) => {
@@ -134,10 +154,8 @@ export class EditDocument {
     });
     this.outline = new EditOutline(this.editor);
     this.search = new EditSearch(this.editor);
-    let doc = this.editor.state.doc;
-    this.editor.on("transaction", () => {
-      if (this.editor.state.doc === doc) return;
-      doc = this.editor.state.doc;
+    this.editor.on("transaction", ({ transaction, appendedTransactions }) => {
+      if (!transaction.docChanged && !appendedTransactions.some((tr) => tr.docChanged)) return;
       this.edits += 1;
       this.session.edited();
     });
@@ -145,6 +163,7 @@ export class EditDocument {
       file,
       current: true,
       adapter: {
+        historyGroup: () => undoDepth(this.editor.state),
         load: (content) => this.load(content.text, `${content.sha256}:${content.encoding}`),
         snapshot: () => this.editor.state.doc,
         composing: () => this.editor.view.composing,

@@ -98,7 +98,12 @@ async function handleHostRequest(
     }
     case "view.onLoad":
       await view?.onLoad?.(api(), (params as { params: unknown }).params);
+      if (view?.flushDraft && api().documents.draft)
+        return { canSwitchFile: !!view.canSwitchFile, flushDraft: true };
       return view?.canSwitchFile ? { canSwitchFile: true } : null;
+    case "view.flushDraft":
+      await view?.flushDraft?.();
+      return null;
     case "view.prepareSwitch":
       if (!view?.canSwitchFile?.()) return false;
       switching = (params as { request: number }).request;

@@ -15,6 +15,7 @@ import type {
   HostContext,
   TextDocumentAdapter,
 } from "../api";
+import { openDraftSession } from "./draft-session";
 import {
   ExtensionError as ExtensionErrorClass,
   fromExtensionErrorData,
@@ -137,6 +138,8 @@ export function openTextDocument<Snapshot>(
   options: SessionOptions & { adapter: TextDocumentAdapter<Snapshot>; current?: boolean },
 ): DocumentSession {
   const { adapter } = options;
+  if (options.current && adapter.historyGroup && api.documents.draft)
+    return openDraftSession(api, host, options, api.documents.draft, adapter.historyGroup);
   return openDocumentSession<Snapshot>(
     extensionPlatform(api),
     host,

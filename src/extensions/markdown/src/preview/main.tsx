@@ -68,7 +68,7 @@ const gate = createSettingsGate(root, (api, settings, params) => {
 defineView({
   canSwitchFile: () => true,
   async onLoad(api, params) {
-    api.documents.prepareCurrent?.((params as FileViewerParams).file.uri);
+    if (!api.documents.draft) api.documents.prepareCurrent?.((params as FileViewerParams).file.uri);
     api.theme.apply();
     applyHighlightTheme(api);
     applyWorkspaceBackdrop(api);

@@ -26,6 +26,8 @@ import {
   type ContextTarget,
   createExtensionError,
   type DocumentSaveStatus,
+  type DraftAction,
+  type DraftSnapshot,
   type ExtensionFrameKind,
   type ExtensionManifest,
   type ExtensionPermission,
@@ -98,6 +100,7 @@ export type BrokerExtension = {
 };
 
 export type FrameConnectionInfo = {
+  sharedDraft?: boolean;
   project?: ContextProject | null;
   instanceId: string;
   extensionId: string;
@@ -164,6 +167,7 @@ export type ExtensionBridgeBrokerOptions = {
   layout: BrokerWorkspaceLayout;
   cloud: CloudFileSystem;
   documents?: ProjectDocumentStore;
+  draft?(frameId: string, pageId: string, uri: string, action: DraftAction): Promise<DraftSnapshot>;
   execution: ExecutionService;
   a2a: A2AService;
   /** `chat.observe` 订阅的通信入口。The traffic entry point `chat.observe` subscribes to. */
@@ -801,6 +805,7 @@ export class ExtensionBridgeBroker {
     });
     this.connections.set(info.frameId, connection);
     const welcome: ExtensionWelcome = {
+      ...(info.sharedDraft && this.options.draft ? { sharedDraft: true } : {}),
       ...(info.kind === "fileViewer" && this.options.documents ? { currentDocument: true } : {}),
       frame: { frameId: info.frameId, kind: info.kind, viewId: info.viewId, params: info.params },
       manifest: extension.manifest,
@@ -1495,6 +1500,36 @@ export class ExtensionBridgeBroker {
           params.query.trim(),
           AbortSignal.any([signal, bound.controller.signal]),
         );
+      },
+      "documents.draft": async (connection, params: { uri: string; action: DraftAction }) => {
+        const bound = connection.document;
+        const { draft, documents } = this.options;
+        if (
+          !connection.sharedDraft ||
+          !draft ||
+          !documents ||
+          !bound ||
+          bound.epoch !== documents.epoch ||
+          params.uri !== bound.uri
+        )
+          throw frameClosing();
+        const { action } = params;
+        const access = this.cloudAccess(connection);
+        cloud.checkAccess(access, bound.uri, "read");
+        if (action.type !== "read") {
+          if (!bound.visible && action.type !== "edit") throw frameClosing();
+          cloud.checkAccess(access, bound.uri, "write");
+        }
+        if (bound.visible) documents.observe(connection.frameId, bound.uri);
+        const result = await draft(connection.frameId, connection.pageId, bound.uri, action);
+        if (
+          connection.document !== bound ||
+          bound.epoch !== documents.epoch ||
+          this.connections.get(connection.frameId) !== connection
+        )
+          throw frameClosing();
+        cloud.checkAccess(this.cloudAccess(connection), bound.uri, "read");
+        return result;
       },
       "documents.readCurrent": async (connection, params: DocumentRead, signal) => {
         const bound = connection.document;

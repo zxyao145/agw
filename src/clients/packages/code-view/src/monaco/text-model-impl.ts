@@ -61,6 +61,38 @@ export class CodeTextModelImpl implements CodeTextModel {
     this.switching = true;
   }
 
+  public edit(text: string): void {
+    const model = this.requireModel();
+    const before = model.getValue();
+    const after = text.replace(/\r\n?|\n/gu, model.getEOL());
+    if (before === after) return;
+
+    // 只将变化范围放入历史，边界避开 CRLF 和代理对。
+    // Keep only the changed range in history, respecting CRLF and surrogate pairs.
+    let start = 0;
+    const limit = Math.min(before.length, after.length);
+    while (start < limit && before[start] === after[start]) start++;
+    if (start && /[\r\uD800-\uDBFF]/u.test(before[start - 1])) start--;
+    let tail = 0;
+    while (tail < limit - start && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
+    if (tail && /[\n\uDC00-\uDFFF]/u.test(before[before.length - tail])) tail--;
+    const range = monaco.Range.fromPositions(
+      model.getPositionAt(start),
+      model.getPositionAt(before.length - tail),
+    );
+    model.pushStackElement();
+    model.pushEditOperations(
+      null,
+      [{ range, text: after.slice(start, after.length - tail) }],
+      () => null,
+    );
+    model.pushStackElement();
+  }
+
+  public async history(action: "undo" | "redo"): Promise<void> {
+    await this.requireModel()[action]();
+  }
+
   public snapshot(): number {
     return this.requireModel().getAlternativeVersionId();
   }

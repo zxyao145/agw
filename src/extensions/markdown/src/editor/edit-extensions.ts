@@ -42,6 +42,7 @@ import { EditTableView } from "./table-view";
 // the Tiptap choices). Node schemas stay the same, so loading and writing use the same schema.
 
 export type EditContext = {
+  history?(direction: "undo" | "redo"): boolean;
   readonly api: ExtensionApi;
   readonly ui: EditUi;
   readonly slashMenu: SuggestionMenuStore<SlashItem>;
@@ -204,9 +205,23 @@ function editShortcuts(context: EditContext): Extension {
 }
 
 export function createEditExtensions(context: EditContext): AnyExtension[] {
+  const history = context.history;
   return [
     ...editorExtensions.map((extension) => withNodeViews(extension, context)),
-    UndoRedo,
+    history
+      ? UndoRedo.extend({
+          addCommands: () => ({
+            undo:
+              () =>
+              ({ dispatch }) =>
+                !dispatch || history("undo"),
+            redo:
+              () =>
+              ({ dispatch }) =>
+                !dispatch || history("redo"),
+          }),
+        })
+      : UndoRedo,
     Dropcursor,
     Gapcursor,
     // doc 的第一个子节点可以是 frontMatter，结尾补的节点必须明确为 paragraph。The doc may start with frontMatter, so

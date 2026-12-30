@@ -2,6 +2,8 @@ import type {
   ChatEvent,
   DirectoryEntry,
   Disposable,
+  DraftAction,
+  DraftSnapshot,
   ExecutionCloseReason,
   ExecutionMessage,
   ExecutionSessionApi,
@@ -255,6 +257,12 @@ export function createExtensionApi(
     documents: {
       suggestFiles: (uri, query, options) =>
         call("documents.suggestFiles", { uri, query }, options?.signal),
+      ...(welcome.sharedDraft
+        ? {
+            draft: (uri: string, action: DraftAction) =>
+              call<DraftSnapshot>("documents.draft", { uri, action }),
+          }
+        : {}),
       ...(welcome.currentDocument
         ? {
             prepareCurrent: (uri) => {

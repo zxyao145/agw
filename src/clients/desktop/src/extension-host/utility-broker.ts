@@ -13,6 +13,7 @@ import {
 } from "@agw/execution-core";
 import {
   createExtensionError,
+  type DraftSnapshot,
   RpcEndpoint,
   type ExecutionCloseReason,
   type HostContext,
@@ -275,6 +276,7 @@ export class UtilityExtensionBroker {
       openMainView: (id: string, params: JsonValue, options: OpenMainViewOptions) =>
         this.requestWorkbench<void>("layout.openMainView", [id, params, options]),
     };
+    const drafts = this.documentPort;
     this.broker = new RendererExtensionBridgeBroker({
       bridge: () => bridge,
       codec: () => bridge,
@@ -283,6 +285,10 @@ export class UtilityExtensionBroker {
       layout,
       cloud,
       documents: this.documents,
+      draft:
+        drafts &&
+        ((frameId, pageId, uri, action) =>
+          drafts.request<DraftSnapshot>("documents.draft", [frameId, pageId, uri, action])),
       execution,
       a2a: new ExtensionA2AService(this.context),
       chat: this.chatSource(),

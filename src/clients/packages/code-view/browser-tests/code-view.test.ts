@@ -84,6 +84,47 @@ function calls(page: Page) {
   return page.evaluate(() => window.fixture.calls);
 }
 
+test("CodeTextModel_InterleavedEdits_ShareUndoAndRedo", async (t) => {
+  const original = "# 标题\r\n";
+  const { page, done } = await open(t, {}, { name: "note.md", text: original, eol: "\r\n" });
+  const saved = await page.evaluate(() => window.fixture.text.snapshot());
+  await page.evaluate(() => window.fixture.text.edit("# 新标题\n"));
+  await page.evaluate(async () => {
+    const editor = await window.fixture.editor();
+    editor.setPosition({ lineNumber: 2, column: 1 });
+    editor.trigger("keyboard", "type", { text: "正文" });
+  });
+  const second = "# 新标题\r\n正文";
+  assert.equal(await modelValue(page), second);
+  const detachedUndo = await page.evaluate(async () => {
+    const editor = await window.fixture.editor();
+    const model = editor.getModel();
+    editor.setModel(null);
+    window.fixture.text.edit("# 新标题\n正文！");
+    const edited = window.fixture.text.value();
+    await window.fixture.text.history("undo");
+    editor.setModel(model);
+    return edited;
+  });
+  assert.equal(detachedUndo, second + "！");
+  const history = (action: "undo" | "redo") =>
+    page.evaluate((direction) => window.fixture.text.history(direction), action);
+  assert.equal(await modelValue(page), second);
+  await page.evaluate(async () => (await window.fixture.editor()).trigger("keyboard", "undo", {}));
+  assert.equal(await modelValue(page), "# 新标题\r\n");
+  await history("undo");
+  assert.equal(await page.evaluate((id) => window.fixture.text.matches(id), saved), true);
+  await history("redo");
+  await history("redo");
+  await history("redo");
+  assert.equal(await modelValue(page), second + "！");
+  await history("undo");
+  await page.evaluate(() => window.fixture.text.edit("换个内容"));
+  await history("redo");
+  assert.equal(await modelValue(page), "换个内容");
+  done();
+});
+
 test("CodeViewer_FileLocation_FollowsHoverSelectionAndModelSwitches", async (t) => {
   const { page, done } = await open(t, {}, { name: "first.ts", text: "abc\ndef\nghi", eol: "\n" });
   const location = () => page.evaluate(() => window.fixture.location);

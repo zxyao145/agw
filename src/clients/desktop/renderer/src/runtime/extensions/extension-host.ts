@@ -22,6 +22,7 @@ import type {
 import {
   createExtensionError,
   type DocumentSaveStatus,
+  type DraftAction,
   type ExecutionCloseReason,
   type ExtensionAction,
   type ExtensionFrameKind,
@@ -241,6 +242,8 @@ function deferred(): Deferred {
 }
 
 type HostFrame = {
+  sharedDraft?: boolean;
+  flushDraft?: boolean;
   project?: HostContext["project"];
   tabKey?: string;
   canSwitchFile?: boolean;
@@ -630,6 +633,35 @@ export class ExtensionHost {
       refreshConversations: (projectId: string) => this.refreshConversations?.(projectId),
       fileWritten: (location: FileWriteLocation) => this.fileWriteListener?.(location),
       "documents.changed": (event: DocumentChange) => this.documentListener?.(event),
+      "documents.draft": async (
+        frameId: string,
+        pageId: string,
+        uri: string,
+        action: DraftAction,
+      ) => {
+        const frame = this.frames.get(frameId);
+        const file = frame && this.fileViewerFiles.get(frame.instanceKey);
+        if (
+          !frame?.tabId ||
+          frame.pageId !== pageId ||
+          frame.closing ||
+          file?.uri !== uri ||
+          (!frame.shown && action.type === "edit" && !this.unsavedFrames.has(frameId))
+        )
+          throw createExtensionError("ERR_FRAME_GONE", "The file viewer is no longer open.");
+        const document = await this.openSourceDocument(frame.tabId, file);
+        if (
+          frame.pageId !== pageId ||
+          frame.closing ||
+          this.fileViewerFiles.get(frame.instanceKey) !== file
+        )
+          throw createExtensionError("ERR_FRAME_GONE", "The file viewer changed.");
+        if (!frame.sharedDraft) {
+          frame.sharedDraft = true;
+          this.publish();
+        }
+        return document.draft(file, action);
+      },
       insertComposerText: (text: string) => {
         const composer = this.composers.at(-1);
         if (!composer)
@@ -1366,7 +1398,7 @@ export class ExtensionHost {
       !previous.diffScope &&
       !file.diffScope &&
       !onlyDiff &&
-      !this.sourceDocuments.get(previous.id)
+      !this.sourceDocuments.hasUnsaved(previous.id)
     ) {
       const frames = [...this.instanceFrames.values()].filter(
         (frame) => frame.tabId === previous.id,
@@ -1383,7 +1415,8 @@ export class ExtensionHost {
         frame.viewId === viewer?.id &&
         fileViewerDefault(defaults, filename) !== "source" &&
         this.records.get(frame.instanceId)?.installed.source === "bundled" &&
-        frame.canSwitchFile
+        frame.canSwitchFile &&
+        (!this.sourceDocuments.get(previous.id) || frame.sharedDraft)
       ) {
         const page = frame.pageId;
         const prepare = this.workbench.request<boolean>(
@@ -1399,6 +1432,7 @@ export class ExtensionHost {
           frame.pageId === page &&
           !frame.closing &&
           !this.unsavedFrames.has(frame.frameId) &&
+          !this.sourceDocuments.hasUnsaved(previous.id) &&
           this.tabs.reuseFilePreview(previous, file)
         ) {
           if (pinned) this.tabs.pin(previous.id);
@@ -1487,7 +1521,7 @@ export class ExtensionHost {
       if (id !== null && ids.has(id)) this.instanceErrors.delete(key);
     }
     for (const id of ids) {
-      if (!keepUnsaved || !this.unsavedSources.has(id))
+      if (!keepUnsaved || (!this.unsavedSources.has(id) && !this.hasPendingInput(id)))
         this.sourceDocuments.release(id, keepUnsaved);
       if (!keepUnsaved) this.unsavedSources.delete(id);
       if (!retained.has(id) && !this.unsavedSources.has(id)) this.tabScopes.delete(id);
@@ -1513,6 +1547,43 @@ export class ExtensionHost {
 
   public hasUnsavedChanges(): boolean {
     return this.unsavedFrames.size > 0 || this.unsavedSources.size > 0;
+  }
+
+  public openSourceDocument(tabId: string, file: FileViewerFile) {
+    return this.sourceDocuments.open(tabId, file, {
+      readFile: (uri) => this.readHostFile(uri),
+      readDocument: (request, signal) => this.readDocument(request, signal),
+      saveDocument: (request, unconfirmed) => this.saveDocument(request, unconfirmed),
+      codec: () => this.textCodec(),
+      showMessageBox: (request, signal) => this.showHostMessageBox(request, signal),
+      notifyError: (message) => toast.error(message),
+      setUnsaved: (name) => this.setSourceUnsaved(tabId, name),
+      pendingInput: () => this.hasPendingInput(tabId),
+      platform: this.context.snapshot().app.platform,
+    });
+  }
+
+  private hasPendingInput(tabId: string): boolean {
+    return [...this.unsavedFrames].some((id) => {
+      const frame = this.frames.get(id);
+      return frame?.tabId === tabId && frame.sharedDraft;
+    });
+  }
+
+  public sharesDraft(instanceKey: string): boolean {
+    return this.instanceFrames.get(instanceKey)?.sharedDraft === true;
+  }
+
+  public async flushDraft(instanceKey: string): Promise<boolean> {
+    const frame = this.instanceFrames.get(instanceKey);
+    if (!frame?.flushDraft || !frame.loaded || frame.closing) return true;
+    try {
+      await this.workbench.request("call", frame.frameId, "view.flushDraft", {});
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      return false;
+    }
   }
 
   /**
@@ -1559,7 +1630,19 @@ export class ExtensionHost {
   public confirmDiscardUnsaved(
     scope?: { tabIds: readonly string[] } | { instanceKeys: readonly string[] },
   ): Promise<boolean> {
-    const items: UnsavedFileItem[] = [...this.unsavedFrames].flatMap((frameId) => {
+    const unsaved = new Set(this.unsavedFrames);
+    const sharedTabs = new Set<string>();
+    for (const frame of this.instanceFrames.values()) {
+      if (!frame.tabId || frame.closing || !frame.sharedDraft || !frame.flushDraft) continue;
+      if (
+        this.unsavedSources.has(frame.tabId) &&
+        (frame.shown || (scope && "instanceKeys" in scope))
+      ) {
+        unsaved.add(frame.frameId);
+      }
+      if (unsaved.has(frame.frameId)) sharedTabs.add(frame.tabId);
+    }
+    const items: UnsavedFileItem[] = [...unsaved].flatMap((frameId) => {
       const frame = this.frames.get(frameId);
       const view = frame?.viewId ? this.registry.view(frame.viewId) : undefined;
       if (
@@ -1585,6 +1668,7 @@ export class ExtensionHost {
     });
     for (const [tabId, fileName] of this.unsavedSources) {
       if (scope && (!("tabIds" in scope) || !scope.tabIds.includes(tabId))) continue;
+      if (sharedTabs.has(tabId)) continue;
       items.push({
         fileName,
         viewerTitle: "Source",
@@ -1769,6 +1853,13 @@ export class ExtensionHost {
     this.instanceErrors.delete(instanceKey);
     const frame = this.instanceFrames.get(instanceKey);
     if (frame) await this.closeFrame(frame, "frame-unloaded", false);
+    if (
+      frame?.sharedDraft &&
+      frame.flushDraft &&
+      frame.tabId &&
+      this.sourceDocuments.hasUnsaved(frame.tabId)
+    )
+      this.sourceDocuments.release(frame.tabId, false);
     this.publish();
     const hold = this.instanceHolds.get(instanceKey);
     if (hold) await this.showView(instanceKey, hold.viewId);
@@ -1782,6 +1873,17 @@ export class ExtensionHost {
   public reloadFileViewerDocument(instanceKey: string): void {
     const frame = this.instanceFrames.get(instanceKey);
     if (frame?.kind !== "fileViewer" || !frame.loaded || frame.closing !== null) return;
+    if (frame.sharedDraft && frame.tabId && !frame.flushDraft) {
+      const file = this.fileViewerFiles.get(instanceKey);
+      const document = this.sourceDocuments.get(frame.tabId);
+      if (file && document) {
+        void document.draft(file, { type: "reload" }).then(
+          () => this.reopenView(instanceKey, { file }),
+          (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
+        );
+      }
+      return;
+    }
     this.sendToWorkbench("emit", frame.frameId, frame.pageId, "documents.reloadRequested", null);
   }
 
@@ -2562,13 +2664,12 @@ export class ExtensionHost {
   private async loadView(frame: HostFrame): Promise<void> {
     try {
       const loadedParams = frame.params;
-      const capabilities = await this.workbench.request<{ canSwitchFile?: boolean } | null>(
-        "call",
-        frame.frameId,
-        "view.onLoad",
-        { params: loadedParams },
-      );
+      const capabilities = await this.workbench.request<{
+        canSwitchFile?: boolean;
+        flushDraft?: boolean;
+      } | null>("call", frame.frameId, "view.onLoad", { params: loadedParams });
       frame.canSwitchFile = capabilities?.canSwitchFile === true;
+      frame.flushDraft = capabilities?.flushDraft === true;
       if (frame.closing) return;
       frame.loaded = true;
       if (frame.tabToolbarItems?.length) this.publish();
@@ -2669,6 +2770,9 @@ export class ExtensionHost {
     frame.pageId = message.pageId;
     try {
       const info: FrameConnectionInfo = {
+        sharedDraft:
+          frame.kind === "fileViewer" &&
+          this.records.get(frame.instanceId)?.activeInstalled.source === "bundled",
         instanceId: frame.instanceId,
         extensionId: frame.manifestId,
         origin: message.origin,

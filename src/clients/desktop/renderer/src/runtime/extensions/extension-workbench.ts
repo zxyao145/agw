@@ -39,6 +39,11 @@ export class ExtensionWorkbench {
           maxBulkBytes: MAX_TRUSTED_EXTENSION_RPC_BULK_BYTES,
         }),
         {
+          request: (method, args, signal) => {
+            if (method !== "documents.draft")
+              throw createExtensionError("ERR_UNKNOWN_METHOD", "Unknown document request.");
+            return this.enqueue(method, args, signal);
+          },
           event: (name, data) => {
             if (name !== "documents.unconfirmed") return;
             const { uri, sha256 } = data as { uri: string; sha256: string };

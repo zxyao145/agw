@@ -8,12 +8,18 @@ type Entry = {
 
 export class SourceDocuments {
   private readonly entries = new Map<string, Entry>();
+  private readonly listeners = new Set<() => void>();
 
   public constructor(private readonly onOpen?: (tabId: string) => void) {}
 
   public get(tabId: string): SourceDocument | null {
     return this.entries.get(tabId)?.document ?? null;
   }
+
+  public readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
 
   public open(
     tabId: string,
@@ -31,8 +37,10 @@ export class SourceDocuments {
       },
     }).then(
       (document) => {
-        if (this.entries.get(tabId) === entry) entry.document = document;
-        else document.dispose();
+        if (this.entries.get(tabId) === entry) {
+          entry.document = document;
+          for (const listener of this.listeners) listener();
+        } else document.dispose();
         return document;
       },
       (error: unknown) => {
@@ -51,6 +59,7 @@ export class SourceDocuments {
     if (keepUnsaved && this.hasUnsaved(tabId)) return;
     entry.document?.dispose();
     this.entries.delete(tabId);
+    for (const listener of this.listeners) listener();
   }
 
   public hasUnsaved(tabId: string): boolean {

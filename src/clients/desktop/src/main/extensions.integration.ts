@@ -6068,6 +6068,61 @@ async function viewerOrderAndDefaults(): Promise<void> {
   );
 }
 
+async function sharedMarkdownDraft(): Promise<void> {
+  const path = projectPath("notes/edit.md");
+  const original = await readFile(path, "utf8");
+  await selectViewer(MIXED_VIEWER);
+  const mixed = await mixedShowing(`Boolean(${mixedBlock("Second paragraph", "p")})`, "edit.md");
+  await placeCaret(mixed, mixedBlock("Second paragraph", "p"));
+  await typeIn(mixed, " From Mixed.");
+  await selectViewer(MARKDOWN_VIEWER);
+  const preview = await untilViewerFrame(EXTENSION_IDS.markdown, "preview");
+  await until(
+    () =>
+      evalFrame<boolean>(
+        preview,
+        'document.querySelector("article.markdown-body")?.textContent.includes("From Mixed.")',
+      ),
+    "the unsaved Mixed edit in Preview",
+  );
+  await selectViewer("source");
+  await untilHost(
+    `${SOURCE_UNSAVED} && ${sourceIncludes("From Mixed.")}`,
+    "the unsaved Mixed edit in Source",
+  );
+  await focusSourceEditor();
+  moveSourceCursor("start");
+  await typeInSource("Source draft\n\n");
+  await untilHost(sourceIncludes("Source draft"), "the Source edit");
+  await selectViewer(MIXED_VIEWER);
+  const inMixed = (predicate: string, label: string) =>
+    until(() => evalFrame<boolean>(mixed, predicate), label);
+  await inMixed(`Boolean(${mixedBlock("Source draft")})`, "the unsaved Source edit in Mixed");
+  await placeCaret(mixed, mixedBlock("Source draft"));
+  await pressKey(mixed, "z", [MOD]);
+  await inMixed(
+    `!${mixedBlock("Source draft")} && Boolean(${mixedBlock("From Mixed.")})`,
+    "only the Source edit undone",
+  );
+  await selectViewer("source");
+  await untilHost(SOURCE_FOCUSED, "the Source editor after undo");
+  await focusSourceEditor();
+  pressHostKey("z", [MOD]);
+  await untilHost(savedIn("source"), "undo back to the saved document");
+  pressHostKey("z", [MOD, "shift"]);
+  await untilHost(sourceIncludes("From Mixed."), "redo the Mixed edit from Source");
+  await selectViewer(MIXED_VIEWER);
+  await inMixed(`Boolean(${mixedBlock("From Mixed.")})`, "the redone text");
+  await placeCaret(mixed, mixedBlock("From Mixed."));
+  await pressKey(mixed, "z", [MOD, "shift"]);
+  await inMixed(`Boolean(${mixedBlock("Source draft")})`, "redo the Source edit from Mixed");
+  assert.equal(await readFile(path, "utf8"), original);
+  await pressKey(mixed, "z", [MOD]);
+  await pressKey(mixed, "z", [MOD]);
+  await untilHost(savedIn(MIXED_VIEWER), "the original document after both undo steps");
+  pass("Mixed, Preview and Source share a draft and preserve individual undo and redo steps");
+}
+
 async function textEditorMarkdown(): Promise<void> {
   const path = projectPath("notes/edit.md");
   const original = await readFile(path, "utf8");
@@ -13598,6 +13653,7 @@ async function run(): Promise<void> {
     const current = await serviceState();
     assert.equal(current.hub.files.downloads - original.hub.files.downloads, 1);
     pass("A → B → A reuses the Mixed page and shares saved content with Preview and Source");
+    await sharedMarkdownDraft();
     await concurrentEditors();
     await switchDuringComposition();
     await largeSourceDecorations();

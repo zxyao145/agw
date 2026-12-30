@@ -33,6 +33,7 @@ export type FileViewerSaveStatus = "saved" | "unsaved" | "saving" | "changed-on-
 
 /** 匹配当前文件的查看器（Desktop extension 提供）。A viewer matching the current file (provided by Desktop extensions). */
 export type FileViewerOption = {
+  flushDraft?(): Promise<boolean>;
   id: string;
   title: string;
   icon?: React.ReactNode;
@@ -285,12 +286,18 @@ export default function FileContent({
       : viewers.some((viewer) => viewer.id === previousViewerId)
         ? previousViewerId
         : (viewers[0]?.id ?? null);
-  const choose = (viewerId: string) =>
+  const switchRequest = React.useRef(0);
+  const choose = async (viewerId: string) => {
+    const request = ++switchRequest.current;
+    const active = viewers.find((viewer) => viewer.id === activeViewerId);
+    if (viewerId !== activeViewerId && active?.flushDraft && !(await active.flushDraft())) return;
+    if (request !== switchRequest.current) return;
     setChoice({
       file: selectedFile,
       viewerId,
       previousViewerId: activeViewerId === SOURCE_VIEWER_ID ? previousViewerId : activeViewerId,
     });
+  };
   // 修改默认查看器不切换正在显示的查看器。Changing the default keeps the viewer being shown.
   const setDefaultFileViewer = (viewerId: string | null) => {
     choose(activeViewerId);
