@@ -15,6 +15,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { StarterKit } from "@tiptap/starter-kit";
 import { Lexer } from "marked";
+import { isClosedFence } from "../components/message/renders/markdown-fence";
 
 // 只用于解析 Markdown 的 Tiptap 扩展；渲染由 markdown-node-mapping 完成。
 // Tiptap extensions used only to parse Markdown; markdown-node-mapping renders the result.
@@ -105,17 +106,26 @@ const MarkdownListItem = ListItem.extend({
 
 const FencedCodeBlock = CodeBlock.extend({
   addAttributes() {
-    return { ...this.parent?.(), fenced: { default: true, rendered: false } };
+    return {
+      ...this.parent?.(),
+      fenced: { default: true, rendered: false },
+      mermaidClosed: { default: false, rendered: false },
+    };
   },
-  parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) =>
-    helpers.createNode(
+  parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) => {
+    const language = (token.lang ?? "").split(/\s/, 1)[0] || null;
+    return helpers.createNode(
       "codeBlock",
       {
-        language: (token.lang ?? "").split(/\s/, 1)[0] || null,
+        language,
         fenced: token.codeBlockStyle !== "indented",
+        ...(language?.toLowerCase() === "mermaid" && {
+          mermaidClosed: isClosedFence(token.raw ?? ""),
+        }),
       },
       token.text ? [helpers.createTextNode(token.text)] : [],
-    ),
+    );
+  },
 });
 
 const TABLE_DELIMITER_PATTERN = /^[ \t|:]*-[ \t|:-]*$/;

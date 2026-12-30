@@ -2,6 +2,7 @@
 
 import React from "react";
 import MdCard from "./md-card";
+import { MermaidEnabledContext } from "./markdown-elements";
 
 export type MarkdownRendererProps = { markdown: string };
 
@@ -20,11 +21,16 @@ export function MarkdownRendererProvider({
   );
 }
 
-export function MarkdownView({ markdown }: MarkdownRendererProps) {
+export function MarkdownView({
+  markdown,
+  mermaid = false,
+}: MarkdownRendererProps & { mermaid?: boolean }) {
   const Renderer = React.useContext(MarkdownRendererContext);
   return (
     <div className="agw-prose" data-density="compact">
-      <Renderer markdown={markdown} />
+      <MermaidEnabledContext.Provider value={mermaid}>
+        <Renderer markdown={markdown} />
+      </MermaidEnabledContext.Provider>
     </div>
   );
 }

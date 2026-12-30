@@ -1,10 +1,11 @@
 "use client";
 
 import { Button } from "@agw/components";
-import { Check, Copy, ExternalLink, FileText, WrapText } from "lucide-react";
+import { Check, CodeXml, Copy, ExternalLink, FileText, Network, WrapText } from "lucide-react";
 import React from "react";
 import { toast } from "sonner";
 import { ConversationImage } from "../conversation-image";
+import { useMermaidDiagram, type Diagram } from "./mermaid-render";
 
 // Markdown 渲染实现共用的显示部件。Display parts shared by the Markdown renderers.
 
@@ -38,11 +39,30 @@ export function isHttpLink(href: string | undefined): href is string {
   }
 }
 
+export const MermaidEnabledContext = React.createContext(false);
+
+type CodeBlockProps = React.PropsWithChildren<{ code: string; language: string }>;
+
 export function MarkdownCodeBlock({
-  code,
-  language,
-  children,
-}: React.PropsWithChildren<{ code: string; language: string }>) {
+  mermaidClosed,
+  ...props
+}: CodeBlockProps & { mermaidClosed?: boolean }) {
+  const enabled = React.useContext(MermaidEnabledContext);
+  if (enabled && mermaidClosed && props.language.toLowerCase() === "mermaid" && props.code.trim()) {
+    return <MermaidBlock key={props.code} {...props} />;
+  }
+  return <CodeBlock {...props} />;
+}
+
+function MermaidBlock(props: CodeBlockProps) {
+  const diagram = useMermaidDiagram(props.code);
+  return <CodeBlock {...props} diagram={diagram} />;
+}
+
+function CodeBlock({ code, language, children, diagram }: CodeBlockProps & { diagram?: Diagram }) {
+  const [showSource, setShowSource] = React.useState(false);
+  const image = diagram?.image;
+  const toggleLabel = showSource ? "Show diagram" : "Show source";
   const resetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isWrapped, setIsWrapped] = React.useState(true);
   const [copied, setCopied] = React.useState(false);
@@ -76,23 +96,39 @@ export function MarkdownCodeBlock({
       <div className="msg-content-md-code-header">
         <span className="min-w-0 truncate font-medium">{language}</span>
         <div className="flex shrink-0 items-center gap-0.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className={
-              "size-6 rounded-md hover:bg-black/5 hover:text-(--agw-code-block-button-hover) dark:hover:bg-white/10" +
-              (isWrapped
-                ? " bg-black/5 text-(--agw-code-block-button-hover) dark:bg-white/10"
-                : " text-(--agw-code-block-button)")
-            }
-            aria-label={wrapLabel}
-            aria-pressed={isWrapped}
-            title={wrapLabel}
-            onClick={() => setIsWrapped((current) => !current)}
-          >
-            <WrapText className="size-3.5" aria-hidden="true" />
-          </Button>
+          {diagram && !image && !diagram.error && <span role="status">Rendering diagram…</span>}
+          {image && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-6"
+              aria-label={toggleLabel}
+              title={toggleLabel}
+              onClick={() => setShowSource((current) => !current)}
+            >
+              {showSource ? <Network aria-hidden="true" /> : <CodeXml aria-hidden="true" />}
+            </Button>
+          )}
+          {(!image || showSource) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className={
+                "size-6 rounded-md hover:bg-black/5 hover:text-(--agw-code-block-button-hover) dark:hover:bg-white/10" +
+                (isWrapped
+                  ? " bg-black/5 text-(--agw-code-block-button-hover) dark:bg-white/10"
+                  : " text-(--agw-code-block-button)")
+              }
+              aria-label={wrapLabel}
+              aria-pressed={isWrapped}
+              title={wrapLabel}
+              onClick={() => setIsWrapped((current) => !current)}
+            >
+              <WrapText className="size-3.5" aria-hidden="true" />
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -111,9 +147,24 @@ export function MarkdownCodeBlock({
           </Button>
         </div>
       </div>
-      <pre className="msg-content-md-code-block-body agw-scrollbar" data-wrap={isWrapped}>
-        {children}
-      </pre>
+      {diagram?.error && (
+        <div role="status" className="px-3 pt-2 text-xs text-destructive">
+          {diagram.error}
+        </div>
+      )}
+      {image && !showSource ? (
+        <div className="flex justify-center bg-background">
+          <ConversationImage
+            {...image}
+            name="mermaid-diagram.svg"
+            className="max-h-none rounded-none border-0 shadow-none"
+          />
+        </div>
+      ) : (
+        <pre className="msg-content-md-code-block-body agw-scrollbar" data-wrap={isWrapped}>
+          {children}
+        </pre>
+      )}
     </div>
   );
 }
