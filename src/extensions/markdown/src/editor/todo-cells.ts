@@ -17,7 +17,7 @@ function decorations(doc: Parameters<typeof DecorationSet.create>[0]): Decoratio
           const checkbox = view.dom.ownerDocument.createElement("input");
           checkbox.type = "checkbox";
           checkbox.checked = checked;
-          checkbox.className = "todo-cell-checkbox";
+          checkbox.className = "todo-checkbox todo-cell-checkbox";
           checkbox.dataset.todoCellPos = String(pos);
           checkbox.setAttribute("aria-label", "Toggle to-do item");
           checkbox.contentEditable = "false";

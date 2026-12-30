@@ -134,17 +134,40 @@ body {
   font-weight: 600;
 }
 
-/* 任务列表。Task lists. */
+/* 任务列表与表格待办。Task lists and table to-do cells. */
 .markdown-body .task-list-item {
   list-style-type: none;
 }
 
-.markdown-body .task-list-item input[type="checkbox"] {
-  margin: 0 0.2em 0.25em -1.4em;
+.markdown-body .task-list-item + .task-list-item {
+  margin-top: calc(var(--agw-prose-size) * 0.35);
 }
 
-.markdown-body input[type="checkbox"]:enabled {
-  cursor: pointer;
+.markdown-body .task-list-item > input[type="checkbox"],
+.markdown-body .task-list-item > p:first-child > input[type="checkbox"] {
+  margin: 0 0.35em 0 -1.5em;
+  vertical-align: -0.15em;
+}
+
+.markdown-body td > input[type="checkbox"] {
+  margin: 0 0.35em 0 0;
+  vertical-align: -0.15em;
+}
+
+.markdown-body .task-list-item > p:first-child:has(> input[type="checkbox"]:checked),
+.markdown-body .task-list-item:has(> input[type="checkbox"]:checked):not(:has(> ul, > ol)),
+.markdown-body td:has(> input[type="checkbox"]:checked) {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+}
+
+.markdown-body .task-list-item:has(> input[type="checkbox"]:checked) {
+  color: var(--muted-foreground);
+}
+
+.markdown-body .task-list-item:has(> input[type="checkbox"]:checked) > :is(ul, ol) {
+  color: var(--foreground);
 }
 
 /* 代码。Code. */

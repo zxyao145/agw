@@ -133,6 +133,7 @@ export const markdownComponents: MarkdownComponents = {
     return (
       <Input
         type="checkbox"
+        className="todo-checkbox"
         aria-label={`Task ${index + 1}`}
         checked={checked}
         onChange={() => toggleTask(index)}

@@ -22,6 +22,7 @@ test("Preview shows callout aliases, rich titles, nested tasks and the default f
   assert.equal(details.dataset.calloutKind, "tip");
   assert.equal(details.dataset.calloutColor, "green");
   assert.equal(details.querySelector(".callout-title")?.textContent, "Quick note");
+  assert.ok(details.querySelector(".callout-summary .callout-fold"));
   assert.equal(details.querySelectorAll(".callout-content input[type=checkbox]").length, 2);
   assert.equal(
     (details.querySelectorAll("input[type=checkbox]")[0] as HTMLInputElement).checked,
@@ -39,6 +40,7 @@ test("expanded callouts use details and callouts without body blocks use a div",
   const empty = render("> [!warning]-").querySelector(".callout");
   assert.equal(empty?.tagName, "DIV");
   assert.equal(empty?.querySelector(".callout-title")?.textContent, "Warning");
+  assert.equal(empty?.querySelector(".callout-fold"), null);
 });
 
 test("a user's details state survives rendering the same file again", async () => {

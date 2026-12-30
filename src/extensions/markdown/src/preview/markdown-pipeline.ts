@@ -13,6 +13,7 @@ import {
 import GithubSlugger from "github-slugger";
 import { toJsxRuntime, type Jsx } from "hast-util-to-jsx-runtime";
 import { common, createLowlight } from "lowlight";
+import { ChevronRight } from "lucide-react";
 import type { Level } from "@tiptap/extension-heading";
 import {
   createContext,
@@ -189,10 +190,16 @@ function CalloutNode({ node, children }: NodeComponentProps) {
   const data = { "data-callout-kind": kind.toLowerCase(), "data-callout-color": definition.color };
   const body = content.slice(1);
   if (fold && body.length) {
+    const foldIcon = h(ChevronRight, {
+      className: "callout-fold",
+      size: 16,
+      strokeWidth: 2,
+      "aria-hidden": true,
+    });
     return h(
       "details",
       { className: "callout", ...data, open: fold === "+" },
-      h("summary", { className: "callout-summary" }, icon, title),
+      h("summary", { className: "callout-summary" }, icon, title, foldIcon),
       h("div", { className: "callout-content" }, ...body),
     );
   }

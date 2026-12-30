@@ -16,6 +16,7 @@ import "../shared/document-error.css";
 import "../shared/editor-chrome.css";
 import "../shared/find-bar.css";
 import "../shared/callout.css";
+import "../shared/todo.css";
 import "../shared/media-embed.css";
 import "../shared/mermaid-diagram.css";
 import "../shared/outline.css";

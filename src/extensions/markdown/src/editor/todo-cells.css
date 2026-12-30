@@ -1,7 +1,11 @@
 .todo-cell-checkbox {
-  width: 1em;
-  height: 1em;
-  margin: 0 0.35em 0 0;
-  vertical-align: -0.1em;
-  cursor: pointer;
+  margin: 0 0.45em 0 0;
+  vertical-align: -0.15em;
+}
+
+.edit-content td:has(> p > input.todo-cell-checkbox:checked) > p {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+  transition: color 120ms ease;
 }

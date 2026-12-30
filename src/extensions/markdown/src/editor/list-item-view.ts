@@ -24,6 +24,7 @@ export class ListItemView implements NodeView {
     label.contentEditable = "false";
     this.checkbox = document.createElement("input");
     this.checkbox.type = "checkbox";
+    this.checkbox.className = "todo-checkbox";
     // 点击复选框不移动编辑器的选区。Clicking the checkbox does not move the editor selection.
     this.checkbox.addEventListener("mousedown", (event) => event.preventDefault());
     // click 时 checked 已经切换。`checked` has already toggled when click fires.

@@ -179,28 +179,26 @@ body {
 /* 列表与任务项。Lists and task items. */
 .edit-content li.task-item {
   display: flex;
-  gap: 0.4em;
+  align-items: flex-start;
+  gap: 0.55em;
   list-style: none;
-  margin-left: -1.4em;
+  margin-left: -1.5em;
+}
+
+.edit-content li.task-item + li.task-item {
+  margin-top: calc(var(--agw-prose-size) * 0.35);
 }
 
 .edit-content .task-checkbox {
-  display: flex;
+  display: inline-flex;
   flex: none;
   align-items: center;
+  justify-content: center;
   height: calc(1em * var(--agw-prose-line-height));
   user-select: none;
 }
 
-.edit-content .task-checkbox input {
-  width: 1em;
-  height: 1em;
-  margin: 0;
-  accent-color: var(--sidebar-primary);
-}
-
-.edit-content .task-checkbox:has(> input:enabled),
-.edit-content .task-checkbox > input:enabled {
+.edit-content .task-checkbox:has(> input:enabled) {
   cursor: pointer;
 }
 
@@ -212,6 +210,8 @@ body {
 .edit-content li.task-item[data-checked="true"] > .task-content > p {
   color: var(--muted-foreground);
   text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+  transition: color 120ms ease;
 }
 
 /* node view 的外间距取块间距，容器中第一个与最后一个块不留外间距。

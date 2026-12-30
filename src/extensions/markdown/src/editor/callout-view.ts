@@ -34,6 +34,7 @@ export class CalloutView implements NodeView {
     this.select = document.createElement("select");
     this.select.className = "callout-type-select";
     this.select.setAttribute("aria-label", "Callout type");
+    this.select.title = "Change callout type";
     this.select.contentEditable = "false";
     for (const kind of CALLOUT_OPTIONS) {
       const option = document.createElement("option");
