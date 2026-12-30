@@ -527,6 +527,22 @@ test("Mod+K and the link popover add, open, edit and remove links", async () => 
   );
 });
 
+test("Open on a # reference returns to the start of Mixed without editing the document", async () => {
+  const { document, container } = await mount("top.md", "Start\n\n[Back][top]\n\n[top]: #\n");
+  const { editor } = document;
+  const scroller = container.querySelector<HTMLElement>(".edit-scroll")!;
+  await act(async () => {
+    editor.view.focus();
+    editor.commands.setTextSelection(1 + "Start".length + 2 + 1);
+  });
+  await waitForPopovers();
+  scroller.scrollTop = 200;
+  await act(async () => button(window.document.querySelector(".link-menu")!, "Open").click());
+  assert.equal(scroller.scrollTop, 0);
+  assert.equal(editor.state.selection.from, 1);
+  assert.equal(document.session.state, "clean");
+});
+
 test("applying the address a reference link resolves to keeps its reference spelling", async () => {
   const { document } = await mount(
     "keep-reference.md",

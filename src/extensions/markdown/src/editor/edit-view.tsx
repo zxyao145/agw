@@ -11,6 +11,7 @@ import type { Platform } from "../shared/find-query";
 import { OutlinePanel, useActiveHeading } from "../shared/outline-panel";
 import { BlockHandle } from "./block-handle";
 import type { EditDocument } from "./edit-document";
+import { focusHeading } from "./edit-outline";
 import { FormattingMenu } from "./formatting-menu";
 import { ImageInsert, ImageMenu } from "./image-menu";
 import { LinkMenu } from "./link-menu";
@@ -119,9 +120,7 @@ function EditDocumentLayout({
   });
 
   function selectHeading(index: number): void {
-    const pos = outline.position(index);
-    editor.commands.focus(pos + 1, { scrollIntoView: false });
-    (editor.view.nodeDOM(pos) as HTMLElement).scrollIntoView({ block: "start" });
+    focusHeading(editor, outline.position(index));
     pin(index);
   }
 

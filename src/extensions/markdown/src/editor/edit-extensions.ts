@@ -171,7 +171,7 @@ function editShortcuts(context: EditContext): Extension {
               if (event.button !== 0 || !modHeld(context.api, event)) return false;
               const link = linkAt(view.state, pos);
               if (!link) return false;
-              if (link.href) openLink(context.api, context.fileUri(), link.href);
+              if (link.href) openLink(this.editor, context.api, context.fileUri(), link.href);
               return true;
             },
           },

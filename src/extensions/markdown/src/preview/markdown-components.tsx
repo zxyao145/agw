@@ -34,8 +34,10 @@ function MarkdownLink({ href, ...props }: ComponentPropsWithoutRef<"a">) {
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     const target = classifyLink(fileUri, href ?? "");
-    if (target.kind === "anchor") document.getElementById(target.id)?.scrollIntoView();
-    else if (target.kind === "file") notifyFailure(api, api.workspace.openFile(target.uri));
+    if (target.kind === "anchor") {
+      if (target.id === "") document.documentElement.scrollTop = 0;
+      else document.getElementById(target.id)?.scrollIntoView();
+    } else if (target.kind === "file") notifyFailure(api, api.workspace.openFile(target.uri));
     else if (target.kind === "external") notifyFailure(api, api.ui.openExternal(target.url));
   };
   return <a {...props} href={href} onClick={open} />;
