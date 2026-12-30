@@ -84,6 +84,52 @@ test("only the focused empty paragraph shows the command hint", async () => {
   assert.deepEqual(hints(), [null, null]);
 });
 
+test("the @ menu distinguishes same-named files and inserts the keyboard or mouse selection", async () => {
+  const { document } = await mount("work/index.md", "");
+  const { editor, fileMenu } = document;
+  const menu = () => window.document.querySelector(".file-menu");
+  const items = ["work/Task List.md", "notes/active/Task List.md"];
+  function showFiles() {
+    const { query, choose } = fileMenu.getSnapshot()!;
+    fileMenu.show({ query, items, command: choose, loading: false });
+  }
+  act(() => {
+    typeText(editor, "@");
+    showFiles();
+  });
+  assert.equal(menu()?.getAttribute("aria-label"), "Recent files");
+  assert.deepEqual(
+    [...menu()!.querySelectorAll(".file-menu-directory")].map((entry) => entry.textContent),
+    ["work", "notes / active"],
+  );
+  act(() => {
+    pressKey(editor, "ArrowDown");
+  });
+  assert.equal(menu()?.querySelector('[aria-selected="true"]')?.getAttribute("title"), items[1]);
+  act(() => {
+    pressKey(editor, "Enter");
+  });
+  assert.equal(menu(), null);
+  assert.equal(editor.state.doc.firstChild!.firstChild!.attrs.path, "../notes/active/Task List.md");
+  act(() => {
+    typeText(editor, " @Task List");
+    showFiles();
+  });
+  assert.equal(fileMenu.getSnapshot()?.query, "Task List");
+  assert.equal(menu()?.getAttribute("aria-label"), "Link to file");
+  act(() => menu()!.querySelector<HTMLElement>('[role="option"]')!.click());
+  assert.equal(menu(), null);
+  assert.equal(editor.state.doc.firstChild!.lastChild!.attrs.path, "./Task List.md");
+  await act(async () => {
+    await document.session.save();
+    await settle();
+  });
+  assert.equal(
+    host.writes.at(-1)?.text.trim(),
+    "[[../notes/active/Task List.md]] [[./Task List.md]]",
+  );
+});
+
 test("the / menu filters by the typed text and is driven by the arrow keys and Enter", async () => {
   const { document } = await mount("slash.md", "First.\n");
   const { editor } = document;

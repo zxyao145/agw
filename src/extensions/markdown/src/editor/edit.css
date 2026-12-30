@@ -132,6 +132,23 @@ body {
   cursor: text;
 }
 
+.edit-content :is(.file-query, [data-file-reference]) {
+  border-radius: var(--radius-sm);
+  padding-inline: 0.2em;
+  background: var(--muted);
+}
+
+.edit-content [data-file-reference] {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--muted-foreground);
+  text-underline-offset: 0.2em;
+}
+
+.edit-content [data-file-reference]:hover {
+  background: var(--accent);
+}
+
 /* 任务项与表格单元格中的 paragraph 不加块间距。Paragraphs in task items and table cells carry no block gap. */
 .edit-content :is(.task-content, th, td) > p {
   margin-block: 0;
@@ -436,6 +453,7 @@ body {
 
 /* 菜单与浮层。Menus and popovers. */
 .slash-menu,
+.file-menu,
 .formatting-menu,
 .link-menu,
 .image-menu,
@@ -454,7 +472,8 @@ body {
   font-size: 0.875em;
 }
 
-.slash-menu {
+.slash-menu,
+.file-menu {
   flex-direction: column;
   align-items: stretch;
   gap: 0;
@@ -463,16 +482,58 @@ body {
   overflow-y: auto;
 }
 
-.slash-menu-item {
+.slash-menu-item,
+.file-menu-item {
   padding: 4px 8px;
   border-radius: var(--radius-sm);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.slash-menu-item[aria-selected="true"] {
+.slash-menu-item[aria-selected="true"],
+.file-menu-item[aria-selected="true"] {
   background: var(--accent);
   color: var(--accent-foreground);
+}
+
+.file-menu {
+  width: min(340px, calc(100vw - 12px));
+  min-width: 0;
+  max-height: min(320px, 45vh);
+  overscroll-behavior: contain;
+}
+
+.file-menu-label,
+.file-menu-status {
+  padding: 6px 8px;
+  color: var(--muted-foreground);
+}
+
+.file-menu-label {
+  font-size: 0.875em;
+  font-weight: 500;
+}
+
+.file-menu-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  line-height: 1.45;
+}
+
+.file-menu-item svg {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+
+.file-menu-item > div > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-menu-directory {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
 }
 
 .image-insert {

@@ -29,6 +29,7 @@ import { StarterKit } from "@tiptap/starter-kit";
 import { Lexer } from "marked";
 
 import { codeHighlight } from "../editor/code-highlight";
+import { FileReference } from "./file-reference";
 import { recordBlock } from "./markdown-blocks";
 import {
   renderHeadingMarkdown,
@@ -342,6 +343,7 @@ export const markdownExtensions: AnyExtension[] = [
   TableHeader,
   TableCell,
   MarkdownImage,
+  FileReference,
   FootnoteReference,
   FootnoteDefinition,
   Footnotes,
@@ -807,6 +809,7 @@ export const editMarkdownExtensions: AnyExtension[] = [
   EditTableHeader,
   EditTableCell,
   EditImage,
+  FileReference,
   EditBold,
   EditItalic,
   EditStrike,

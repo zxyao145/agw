@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { ApiError, apiStream } from "@agw/api";
+import { ApiError, apiGet, apiStream } from "@agw/api";
 import { createExtensionError } from "@agw/extension-sdk";
 import { createParser } from "eventsource-parser";
 
@@ -62,6 +62,7 @@ export class ProjectDocumentStore {
   private readonly changedDuringWrite = new Set<string>();
   private readonly watchers = new Map<string, Watch>();
   private readonly roots = new Map<string, string>();
+  private recentFiles: CloudLocation[] = [];
   private readonly unsubscribe: (() => void)[];
   private generation = 0;
   private lifetime = new AbortController();
@@ -114,6 +115,7 @@ export class ProjectDocumentStore {
     for (const read of this.reads.values()) read.controller.abort(connectionChangedError());
     this.watchers.clear();
     this.roots.clear();
+    this.recentFiles = [];
     this.cache.clear();
     this.reads.clear();
     this.writes.clear();
@@ -147,6 +149,14 @@ export class ProjectDocumentStore {
   public observe(owner: string, uri: string | null) {
     if (uri) {
       const location = this.authorize({ kind: "host" }, uri, "read", this.generation);
+      if (owner === "visible") {
+        this.recentFiles = [
+          location,
+          ...this.recentFiles.filter(
+            (file) => file.directoryId !== location.directoryId || file.path !== location.path,
+          ),
+        ].slice(0, 50);
+      }
       const root = rootOf(location);
       this.roots.set(owner, root);
       if (!this.watchers.has(root)) {
@@ -161,6 +171,30 @@ export class ProjectDocumentStore {
       this.watchers.delete(root);
       this.invalidate({ ...parseCloudUri(root), type: "resync" }, false);
     }
+  }
+
+  public async suggestFiles(access: CloudAccess, uri: string, query: string, signal: AbortSignal) {
+    const generation = this.generation;
+    const { projectId, directoryId, path } = this.authorize(access, uri, "read", generation);
+    if (!query) {
+      return this.recentFiles
+        .filter((file) => file.directoryId === directoryId && file.path !== path)
+        .map((file) => file.path);
+    }
+    const result = await this.context.request(
+      (requestSignal) =>
+        apiGet("/api/files/search", {
+          params: {
+            query: { projectId, directoryId: directoryId ?? undefined, keyword: query, limit: 100 },
+          },
+          signal: requestSignal,
+        }),
+      AbortSignal.any([signal, this.lifetime.signal]),
+    );
+    this.authorize(access, uri, "read", generation);
+    return (result?.results ?? [])
+      .filter((entry) => entry.type === "file" && entry.relativePath !== path)
+      .map((entry) => entry.relativePath);
   }
 
   private async watch(root: CloudLocation, watch: Watch) {

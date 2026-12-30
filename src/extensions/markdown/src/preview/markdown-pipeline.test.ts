@@ -20,6 +20,27 @@ function render(markdown: string): string {
 
 const FENCE = "```";
 
+test("relative file references link to the named file and keep code and escaped text literal", () => {
+  const path = "../资料/A #1?.md";
+  const html = render("See [[" + path + "]] and [[./note.txt]]");
+  const links = [...JSDOM.fragment(html).querySelectorAll("a")];
+  assert.deepEqual(
+    links.map((link) => [link.textContent, link.getAttribute("href")]),
+    [
+      ["A #1?.md", "../" + encodeURIComponent("资料") + "/A%20%231%3F.md"],
+      ["note.txt", "./note.txt"],
+    ],
+  );
+  assert.doesNotMatch(
+    render("`[[./inline.md]]` \\[[./literal.md]] [[unrelated]]\n\n```\n[[./code.md]]\n```"),
+    /<a /,
+  );
+  assert.equal(
+    render("[[./label.md]](./target.md)"),
+    '<p><a href="./target.md">[./label.md]</a></p>',
+  );
+});
+
 test("headings get GitHub-style ids", () => {
   const html = render(
     "# Hello World\n\n## Hello World\n\n### 中文 标题\n\n#### API: `get()` & more!",

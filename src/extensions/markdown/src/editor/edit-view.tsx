@@ -12,6 +12,7 @@ import { OutlinePanel, useActiveHeading } from "../shared/outline-panel";
 import { BlockHandle } from "./block-handle";
 import type { EditDocument } from "./edit-document";
 import { focusHeading } from "./edit-outline";
+import { FileMenu } from "./file-menu";
 import { FormattingMenu } from "./formatting-menu";
 import { ImageInsert, ImageMenu } from "./image-menu";
 import { LinkMenu } from "./link-menu";
@@ -83,6 +84,7 @@ export function EditView({ api, editDocument }: { api: ExtensionApi; editDocumen
       <ImageMenu editor={editor} />
       <ImageInsert editor={editor} ui={ui} />
       <SlashMenu store={editDocument.slashMenu} />
+      <FileMenu store={editDocument.fileMenu} />
     </div>
   );
 }

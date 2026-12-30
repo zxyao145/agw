@@ -253,6 +253,8 @@ export function createExtensionApi(
       showMessageBox: (options) => call("dialog.showMessageBox", options),
     },
     documents: {
+      suggestFiles: (uri, query, options) =>
+        call("documents.suggestFiles", { uri, query }, options?.signal),
       ...(welcome.currentDocument
         ? {
             prepareCurrent: (uri) => {

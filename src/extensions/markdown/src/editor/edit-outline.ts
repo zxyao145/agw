@@ -2,6 +2,7 @@ import type { Editor, EditorEvents } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import GithubSlugger from "github-slugger";
 
+import { fileReferenceName } from "../markdown/file-reference";
 import { isOutlineLevel, outlineLabel, sameOutline, type OutlineHeading } from "../shared/outline";
 import { editsTextOutside } from "./changed-ranges";
 
@@ -10,6 +11,7 @@ export function headingPosition(doc: ProseMirrorNode, id: string): number | null
   const slugger = new GithubSlugger();
   const footnotes = new Map<string, number>();
   function leafText(node: ProseMirrorNode): string {
+    if (node.type.name === "fileReference") return fileReferenceName(node.attrs.path);
     if (node.type.name === "rawInline") return String(node.attrs.raw);
     if (node.type.name !== "footnoteReference") return "";
     const label = String(node.attrs.label);
@@ -113,9 +115,10 @@ export class EditOutline {
       const level = node.attrs.level;
       if (!isOutlineLevel(level)) return false;
       const label = outlineLabel(
-        node.textBetween(0, node.content.size, "", (leaf) =>
-          leaf.type.name === "rawInline" ? String(leaf.attrs.raw) : " ",
-        ),
+        node.textBetween(0, node.content.size, "", (leaf) => {
+          if (leaf.type.name === "fileReference") return fileReferenceName(leaf.attrs.path);
+          return leaf.type.name === "rawInline" ? String(leaf.attrs.raw) : " ";
+        }),
       );
       if (label) {
         headings.push({ level, label });

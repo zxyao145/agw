@@ -11,6 +11,7 @@ import {
   UndoRedo,
 } from "@tiptap/extensions";
 
+import { fileReferenceHref } from "../markdown/file-reference";
 import { canTurnIntoSelection, turnInto } from "./block-commands";
 import { CodeBlockView } from "./code-block-view";
 import { syntax } from "./code-highlight";
@@ -20,6 +21,7 @@ import type { EditUi } from "./edit-ui";
 import { editorExtensions } from "./editor-extensions";
 import { EditorInputRules } from "./editor-input-rules";
 import { FootnoteReference, FrontMatter, RawBlock } from "./editor-nodes";
+import { createFileSuggestions } from "./file-suggestions";
 import { ImageView } from "./image-view";
 import { currentLink, linkAt, openLink } from "./link-commands";
 import { ListItemView } from "./list-item-view";
@@ -27,7 +29,9 @@ import { MarkdownPaste } from "./markdown-paste";
 import { MermaidEditing } from "./mermaid-editing";
 import { RawBlockView } from "./raw-block-view";
 import { ReferenceDecorations } from "./reference-decorations";
-import { createSlashCommand, type SlashMenuStore } from "./slash-command";
+import { createSlashCommand } from "./slash-command";
+import type { SlashItem } from "./slash-items";
+import type { SuggestionMenuStore } from "./suggestion-menu";
 import { TableNormalization } from "./table-normalization";
 import { EditTableView } from "./table-view";
 
@@ -40,7 +44,8 @@ import { EditTableView } from "./table-view";
 export type EditContext = {
   readonly api: ExtensionApi;
   readonly ui: EditUi;
-  readonly slashMenu: SlashMenuStore;
+  readonly slashMenu: SuggestionMenuStore<SlashItem>;
+  readonly fileMenu: SuggestionMenuStore<string>;
   /** 当前文件的 URI；切换文件后随之改变。The current file's URI; it changes with a file switch. */
   fileUri(): string;
 };
@@ -170,10 +175,20 @@ function editShortcuts(context: EditContext): Extension {
       };
     },
     addProseMirrorPlugins() {
+      const followReference = (event: MouseEvent | KeyboardEvent) => {
+        const path = event.target instanceof HTMLElement && event.target.dataset.fileReference;
+        if (!path) return false;
+        event.preventDefault();
+        return openLink(this.editor, context.api, context.fileUri(), fileReferenceHref(path));
+      };
       return [
         new Plugin({
           key: new PluginKey("openLinkOnModClick"),
           props: {
+            handleDOMEvents: {
+              click: (_view, event) => event.button === 0 && followReference(event),
+              keydown: (_view, event) => event.key === "Enter" && followReference(event),
+            },
             handleClick: (view, pos, event) => {
               if (event.button !== 0 || !modHeld(context.api, event)) return false;
               const link = linkAt(view.state, pos);
@@ -209,6 +224,7 @@ export function createEditExtensions(context: EditContext): AnyExtension[] {
     }),
     ListKeymap,
     createSlashCommand(context.slashMenu, context.ui),
+    createFileSuggestions(context),
     EditorInputRules,
     MarkdownPaste.configure({ api: context.api, fileUri: context.fileUri }),
     MermaidEditing,

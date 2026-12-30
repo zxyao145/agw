@@ -201,6 +201,21 @@ try {
     assert.ok(store.statistics.files <= 64 && store.statistics.bytes <= 64 * 1024 * 1024);
   }
   assert.equal(store.statistics.files, 64);
+  for (const path of [files[0], files[1], files[0], file]) store.observe("visible", uri(path));
+  const suggest = (query: string) =>
+    store.suggestFiles(access, uri(file), query, AbortSignal.timeout(5000));
+  assert.deepEqual(await suggest(""), [files[0], files[1]]);
+  assert.deepEqual(await suggest("budget-73.txt"), [files[73]]);
+  assert.deepEqual(await suggest("shared.txt"), []);
+  await assert.rejects(
+    store.suggestFiles(
+      { kind: "extension", extensionId: "restricted", permissions: [] },
+      uri(file),
+      "",
+      AbortSignal.timeout(5000),
+    ),
+    { code: "ERR_PERMISSION_DENIED" },
+  );
   const large = "x".repeat(1024 * 1024);
   for (const name of files.slice(0, 24)) {
     await writeFile(join(projectDirectory, name), large);
@@ -223,6 +238,7 @@ try {
   context.setServerId(context.connectionKey!, null);
   await assert.rejects(displaced, { code: "ERR_CONNECTION_CHANGED" });
   assert.equal(store.statistics.files, 0);
+  assert.deepEqual(await suggest(""), []);
   console.log(
     "PASS resolving the Server ID keeps the first read, losing the known ID invalidates it",
   );

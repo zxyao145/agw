@@ -62,6 +62,20 @@ function differingRange(before: string, after: string): { from: number; to: numb
   return { from: prefix, to: before.length - suffix };
 }
 
+test("edited paragraphs preserve file references, formatting and escaped filename characters", () => {
+  const source = "**[[../资料/设计 文档.md]]** [[./a%5B1%5D%7Cb%25.md]]\n";
+  const loaded = openMarkdown(source);
+  const { editor } = loaded;
+  const paragraph = editor.state.doc.firstChild!;
+  assert.equal(paragraph.firstChild!.type.name, "fileReference");
+  assert.equal(paragraph.lastChild!.attrs.path, "./a[1]|b%.md");
+  editor.commands.insertContentAt(1 + paragraph.content.size, "!");
+  const saved = save(loaded);
+  assert.equal(saved, source.trimEnd() + "!\n");
+  assert.ok(reparse(saved, editor).eq(editor.state.doc));
+  editor.destroy();
+});
+
 test("saving an unmodified document writes nothing", () => {
   for (const { name, source } of readTestInputs()) {
     const { editor, baseline } = openMarkdown(source);

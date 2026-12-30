@@ -267,6 +267,12 @@ export interface ExtensionApi {
    * for editors in file viewers.
    */
   readonly documents: {
+    /**
+     * 文件查看器按关键词搜索当前项目目录中的文件，空字符串返回最近打开的文件。路径相对于项目目录，需要 fs.cloud.read。
+     * File viewers search the current project directory, or list recently opened files with an empty query.
+     * Returns paths relative to the project directory. Requires fs.cloud.read.
+     */
+    suggestFiles(uri: string, query: string, options?: { signal?: AbortSignal }): Promise<string[]>;
     prepareCurrent?(uri: string): void;
     readCurrent?(
       uri: string,

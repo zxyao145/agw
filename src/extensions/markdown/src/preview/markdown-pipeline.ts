@@ -29,6 +29,7 @@ import {
 } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 
+import { fileReferenceHref, fileReferenceName } from "../markdown/file-reference";
 import { footnoteId, footnoteRefId, tableWidths } from "../markdown/markdown-extensions";
 import { normalizeMarkdownDocument } from "../markdown/normalize-document";
 import { parseMarkdown } from "../markdown/parse-markdown";
@@ -337,6 +338,12 @@ function FootnoteItemNode({ node, children }: NodeComponentProps) {
   );
 }
 
+function FileReferenceNode({ node }: NodeComponentProps) {
+  const { a = "a" } = use(ComponentsContext);
+  const path = String(node.attrs!.path);
+  return h(a, { href: fileReferenceHref(path), title: path }, fileReferenceName(path));
+}
+
 const nodeMapping: RendererOptions["nodeMapping"] = {
   doc: DocNode,
   text: TextNode,
@@ -350,6 +357,7 @@ const nodeMapping: RendererOptions["nodeMapping"] = {
   horizontalRule: HorizontalRuleNode,
   hardBreak: HardBreakNode,
   image: ImageNode,
+  fileReference: FileReferenceNode,
   table: TableNode,
   tableRow: TableRowNode,
   tableHeader: TableHeaderNode,
@@ -386,6 +394,7 @@ const renderMarkdownJson = TiptapStaticRenderer<ReactNode, JSONMarkType, JSONNod
 
 function headingText(node: JSONContent): string {
   if (node.type === "text") return node.text ?? "";
+  if (node.type === "fileReference") return fileReferenceName(node.attrs!.path);
   if (node.type === "footnoteReference") return String(node.attrs?.number ?? "");
   return (node.content ?? []).map(headingText).join("");
 }
@@ -406,6 +415,7 @@ export type PreviewOutlineHeading = OutlineHeading & { id: string };
 
 function outlineText(node: JSONContent): string {
   if (node.type === "text") return node.text ?? "";
+  if (node.type === "fileReference") return fileReferenceName(node.attrs!.path);
   return node.content ? node.content.map(outlineText).join("") : " ";
 }
 

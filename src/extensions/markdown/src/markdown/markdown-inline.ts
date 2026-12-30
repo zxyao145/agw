@@ -27,6 +27,7 @@ import {
 } from "mdast-util-to-markdown";
 import { classifyCharacter } from "micromark-util-classify-character";
 
+import { fileReferenceSource } from "./file-reference";
 import { inlineHtml } from "./inline-html";
 import {
   escapeImageAlt,
@@ -48,6 +49,7 @@ import {
 // Raw inline HTML (rawInline and `<br>`) uses the custom rawHtml node: mdast-util-to-markdown turns a line ending
 // before an mdast html node into a space, which would change hard breaks and soft line breaks.
 type RawHtml = { type: "rawHtml"; value: string };
+type FileReference = { type: "fileReference"; path: string };
 
 // 行内内容开头或结尾的一个空白字符，写为字符引用（见 encodeTrimmedEdges）。One whitespace character at the start or
 // end of inline content, written as a character reference (see encodeTrimmedEdges).
@@ -58,10 +60,12 @@ type Marker = "*" | "_";
 
 declare module "mdast" {
   interface PhrasingContentMap {
+    fileReference: FileReference;
     rawHtml: RawHtml;
     trimmedSpace: TrimmedSpace;
   }
   interface RootContentMap {
+    fileReference: FileReference;
     rawHtml: RawHtml;
     trimmedSpace: TrimmedSpace;
   }
@@ -298,6 +302,8 @@ function leaf(nodes: readonly JSONContent[], index: number, singleLine: boolean)
         title: attrs.title ? encodeReferences(String(attrs.title)) : null,
       };
     }
+    case "fileReference":
+      return { type: "fileReference", path: String(attrs.path) };
     case "rawInline":
       return { type: "rawHtml", value: String(attrs.raw ?? "") };
     case "footnoteReference": {
@@ -442,6 +448,11 @@ function footnoteReference(node: FootnoteReference): string {
   return `[^${node.label ?? node.identifier}]`;
 }
 footnoteReference.peek = () => "[";
+
+function fileReference(node: FileReference): string {
+  return fileReferenceSource(node.path);
+}
+fileReference.peek = () => "[";
 
 // 以行内 HTML 标签或 `<br>` 开始的行可能被读作 HTML 块；行首加一个写为字符引用的空格，它在规范形式中被删除。
 // A line starting with an inline HTML tag or `<br>` may read as an HTML block; the line gets a leading space written
@@ -598,6 +609,7 @@ const OPTIONS: Options = {
   handlers: {
     delete: strikethrough as Handle,
     emphasis: emphasis as Handle,
+    fileReference: fileReference as Handle,
     footnoteReference: footnoteReference as Handle,
     image: image as Handle,
     imageReference: imageReference as Handle,
@@ -874,6 +886,8 @@ function comparableInline(content: readonly JSONContent[]): ComparableNode[] {
           text: null,
         };
       }
+      case "fileReference":
+        return { key: JSON.stringify(["fileReference", attrs.path, marks]), text: null };
       case "rawInline":
         return { key: JSON.stringify(["rawInline", attrs.raw, marks]), text: null };
       case "footnoteReference":

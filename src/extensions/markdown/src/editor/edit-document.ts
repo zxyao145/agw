@@ -12,7 +12,8 @@ import { EditSearch } from "./edit-search";
 import { EditUi } from "./edit-ui";
 import { loadMarkdown, type LoadedMarkdown, type MarkdownBaseline } from "./markdown-loader";
 import { composeMarkdown, MarkdownRoundTripError, writeMarkdown } from "./markdown-writer";
-import { SlashMenuStore } from "./slash-command";
+import type { SlashItem } from "./slash-items";
+import { SuggestionMenuStore } from "./suggestion-menu";
 
 // Mixed 打开的文档（设计 5.7 "文档会话的接入"）：Tiptap 编辑器与它的文档会话。快照为 `editor.state.doc`，未修改的子树
 // 共用节点对象，`matches` 用 `Node.eq` 对比；载入执行 5.1 节并清空撤销历史；序列化为 5.6 节的写回。
@@ -98,7 +99,8 @@ export class EditDocument {
   public readonly search: EditSearch;
   public readonly session: DocumentSession;
   public readonly ui = new EditUi();
-  public readonly slashMenu = new SlashMenuStore();
+  public readonly slashMenu = new SuggestionMenuStore<SlashItem>();
+  public readonly fileMenu = new SuggestionMenuStore<string>();
   /** 文档快照到它在磁盘上的 Markdown 基线：载入的文档与每个序列化过的快照。Document snapshots to their Markdown
    *  baseline on disk: the loaded document and every serialized snapshot. */
   private readonly baselines = new WeakMap<ProseMirrorNode, MarkdownBaseline>();
@@ -113,6 +115,7 @@ export class EditDocument {
         api,
         ui: this.ui,
         slashMenu: this.slashMenu,
+        fileMenu: this.fileMenu,
         fileUri: () => this.session.file.uri,
       }),
       // 共用的 Markdown 排版，document 密度。The shared Markdown typography in document density.

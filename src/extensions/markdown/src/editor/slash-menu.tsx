@@ -2,14 +2,15 @@ import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { BlockIcon } from "./menu-parts";
-import type { SlashMenuStore } from "./slash-command";
+import type { SlashItem } from "./slash-items";
+import type { SuggestionMenuStore } from "./suggestion-menu";
 
 /**
- * `/` 命令菜单的列表，渲染在 SlashMenuStore 的元素中（suggestion 插件负责放置与定位）；没有匹配项时不显示。
- * The `/` command menu list, rendered into SlashMenuStore's element (the suggestion plugin mounts and positions it);
+ * `/` 命令菜单的列表，渲染在 SuggestionMenuStore 的元素中（suggestion 插件负责放置与定位）；没有匹配项时不显示。
+ * The `/` command menu list, rendered into SuggestionMenuStore's element (the suggestion plugin mounts and positions it);
  * nothing shows without matches.
  */
-export function SlashMenu({ store }: { store: SlashMenuStore }) {
+export function SlashMenu({ store }: { store: SuggestionMenuStore<SlashItem> }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   if (state === null || state.items.length === 0) return null;
   return createPortal(

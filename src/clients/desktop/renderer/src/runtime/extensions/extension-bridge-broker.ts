@@ -1478,6 +1478,24 @@ export class ExtensionBridgeBroker {
         );
         return null;
       },
+      "documents.suggestFiles": async (
+        connection,
+        params: { uri: string; query: string },
+        signal,
+      ) => {
+        this.requirePermission(connection, "fs.cloud.read");
+        const bound = connection.document;
+        const store = this.options.documents;
+        if (!store || !bound?.visible || bound.epoch !== store.epoch || params.uri !== bound.uri)
+          throw frameClosing();
+        if (!isText(params.query, 0, 256)) throw invalidArgument("Invalid file query.");
+        return store.suggestFiles(
+          this.cloudAccess(connection),
+          bound.uri,
+          params.query.trim(),
+          AbortSignal.any([signal, bound.controller.signal]),
+        );
+      },
       "documents.readCurrent": async (connection, params: DocumentRead, signal) => {
         const bound = connection.document;
         const store = this.options.documents;

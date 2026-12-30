@@ -15,6 +15,7 @@ import {
 import { canDuplicate, canTurnInto, canTurnIntoSelection } from "./block-commands";
 import { codeLanguages } from "./code-languages";
 import { EditDocument } from "./edit-document";
+import { relativeFilePath } from "./file-suggestions";
 import { applyLink, removeLink } from "./link-commands";
 import { filterSlashItems } from "./slash-items";
 
@@ -93,6 +94,66 @@ test("typing [^label] becomes a footnote reference only when the document define
   });
   assert.deepEqual(references, ["note"]);
   assert.equal(paragraph.textContent, "Text here.  [^missing]");
+});
+
+test("@ searches from the trigger, inserts a relative reference and leaves the cursor after it", async () => {
+  const document = await open("参考结尾\n");
+  const { editor, fileMenu } = document;
+  editor.commands.setTextSelection(3);
+  typeText(editor, "@");
+  assert.equal(fileMenu.getSnapshot()?.query, "");
+  typeText(editor, "防重放");
+  assert.equal(fileMenu.getSnapshot()?.query, "防重放");
+  fileMenu.getSnapshot()!.choose("笔记/防重放.md");
+  assert.equal(fileMenu.getSnapshot(), null);
+  typeText(editor, "，");
+  const link = editor.view.dom.querySelector<HTMLElement>("[data-file-reference]")!;
+  assert.equal(link.textContent, "防重放.md");
+  assert.equal(link.title, "./笔记/防重放.md");
+  await document.session.save();
+  assert.equal(host.writes.at(-1)!.text, "参考[[./笔记/防重放.md]]，结尾\n");
+  link.click();
+  await until(() => host.opened.length > 0, "file to open");
+  assert.deepEqual(host.opened.at(-1), {
+    method: "workspace.openFile",
+    target: fileUri(encodeURI("笔记/防重放.md")),
+  });
+});
+
+test("@ leaves email addresses, inline code, links and code blocks alone and Escape keeps text", async () => {
+  const document = await open("name\n\n`inline`\n\n[link](./site.md)\n\n```\nblock\n```\n");
+  for (const text of ["name", "inline", "link", "block"]) {
+    document.editor.commands.setTextSelection(startOf(document, text) + 2);
+    typeText(document.editor, "@");
+    assert.equal(document.fileMenu.getSnapshot(), null, text);
+  }
+  document.editor.commands.setTextSelection(1);
+  typeText(document.editor, "@note");
+  assert.equal(document.fileMenu.getSnapshot()?.query, "note");
+  pressKey(document.editor, "Escape");
+  assert.equal(document.fileMenu.getSnapshot(), null);
+  assert.equal(document.editor.state.doc.firstChild!.textContent, "@notena@me");
+});
+
+test("typed and pasted file references survive saving with spaces, punctuation and parent paths", async () => {
+  const document = await open("Start\n");
+  const { editor } = document;
+  editor.commands.setTextSelection(6);
+  typeText(editor, " [[./A #1.md]] ");
+  paste(editor, { "text/plain": "[[../notes/进度.txt]]" });
+  assert.deepEqual(
+    [...editor.view.dom.querySelectorAll("[data-file-reference]")].map((link) => link.textContent),
+    ["A #1.md", "进度.txt"],
+  );
+  await document.session.save();
+  assert.equal(host.writes.at(-1)!.text, "Start [[./A #1.md]] [[../notes/进度.txt]]\n");
+});
+
+test("file suggestions use the current file's directory, including encoded names", () => {
+  const uri = fileUri(encodeURI("知识库/team/note.md"));
+  assert.equal(relativeFilePath(uri, "知识库/team/file.md"), "./file.md");
+  assert.equal(relativeFilePath(uri, "知识库/assets/file.txt"), "../assets/file.txt");
+  assert.equal(relativeFilePath(uri, "other/file.md"), "../../other/file.md");
 });
 
 test("pasting only text/plain inserts parsed Markdown, and inside a code block inserts the raw text", async () => {

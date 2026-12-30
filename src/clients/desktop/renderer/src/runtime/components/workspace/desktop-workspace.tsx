@@ -514,8 +514,6 @@ function DesktopWorkspaceSidebar({
     registry.views.get(BUILT_IN_VIEWS.conversations)!;
   const treeDirectory = project.selectedDirectory?.id ?? null;
   const treeProject = project.selectedProjectId;
-  const visiblePath = activeTab?.kind === "file" && !activeTab.diffScope ? activeTab.path : null;
-  const fileDirectory = activeTab?.kind === "file" ? activeTab.directoryId : null;
   React.useEffect(() => {
     const root =
       treeProject && sidebarView.id === BUILT_IN_VIEWS.files
@@ -524,24 +522,6 @@ function DesktopWorkspaceSidebar({
     host.observeDocuments("tree", root);
     return () => host.observeDocuments("tree", null);
   }, [host, serverId, sidebarView.id, treeDirectory, treeProject]);
-  React.useEffect(() => {
-    if (!treeProject || !visiblePath) return;
-    const uri = formatCloudUri({
-      serverId,
-      projectId: treeProject,
-      directoryId: fileDirectory,
-      path: visiblePath,
-    });
-    host.observeDocuments("visible", uri);
-    const refresh = () => host.refreshDocument(uri);
-    const interval = window.setInterval(refresh, 60000);
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener("focus", refresh);
-      host.observeDocuments("visible", null);
-    };
-  }, [host, serverId, treeProject, visiblePath, fileDirectory]);
   const conversation = useConversationSidebar({
     host,
     getGroup,
@@ -601,6 +581,26 @@ function useWorkspaceLayout({
   usePruneWorkspaceTabs(desktopBridge, serverId, project);
   useFollowActiveFile(project, activeTab);
   useWorkspaceProjectBindings(host, tracker, project);
+  const visiblePath = activeTab?.kind === "file" && !activeTab.diffScope ? activeTab.path : null;
+  const fileDirectory = activeTab?.kind === "file" ? activeTab.directoryId : null;
+  React.useEffect(() => {
+    if (!selectedProjectId || !visiblePath) return;
+    const uri = formatCloudUri({
+      serverId,
+      projectId: selectedProjectId,
+      directoryId: fileDirectory,
+      path: visiblePath,
+    });
+    host.observeDocuments("visible", uri);
+    const refresh = () => host.refreshDocument(uri);
+    const interval = window.setInterval(refresh, 60000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      host.observeDocuments("visible", null);
+    };
+  }, [host, serverId, selectedProjectId, visiblePath, fileDirectory]);
   const fileViewerDefaults = useFileViewerDefaults(desktopBridge);
   const registry = useStore(host.registry.subscribe, host.registry.getSnapshot);
   const [sourceTarget, setSourceTarget] = React.useState<MainWorkspaceProps["sourceTarget"]>();

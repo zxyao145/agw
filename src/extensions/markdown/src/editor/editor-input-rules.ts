@@ -1,5 +1,6 @@
 import { Extension, InputRule } from "@tiptap/core";
 
+import { fileReferenceInput, readFileReferencePath } from "../markdown/file-reference";
 import { markdownDefinitionsKey } from "./markdown-definitions";
 
 // 输入规则（设计 5.7）：列表项开头输入 `[ ] ` 或 `[x] ` 时转换为任务项；输入 `[^label]` 并且文档中已有同名的脚注定义块
@@ -15,6 +16,26 @@ export const EditorInputRules = Extension.create({
   addInputRules() {
     const { editor } = this;
     return [
+      new InputRule({
+        find: fileReferenceInput,
+        handler: ({ state, range, match }) => {
+          const { doc, schema, tr } = state;
+          if (
+            doc.rangeHasMark(range.from, range.to, schema.marks.code) ||
+            doc.rangeHasMark(range.from, range.to, schema.marks.link)
+          )
+            return null;
+          tr.replaceWith(
+            range.from,
+            range.to,
+            schema.nodes.fileReference.create(
+              { path: readFileReferencePath(match[1]) },
+              null,
+              doc.nodeAt(range.from)!.marks,
+            ),
+          );
+        },
+      }),
       new InputRule({
         find: TASK_PATTERN,
         handler: ({ state, range, match }) => {
