@@ -82,7 +82,6 @@ export function EditView({ api, editDocument }: { api: ExtensionApi; editDocumen
       <LinkMenu api={api} editor={editor} ui={ui} fileUri={fileUri} />
       <ImageMenu editor={editor} />
       <ImageInsert editor={editor} ui={ui} />
-      <TableToolbar editor={editor} />
       <SlashMenu store={editDocument.slashMenu} />
     </div>
   );
@@ -133,6 +132,7 @@ function EditDocumentLayout({
         </div>
         <OutlinePanel headings={headings} listRef={listRef} onSelect={selectHeading} />
       </div>
+      {scroller && <TableToolbar editor={editor} scroller={scroller} />}
     </div>
   );
 }

@@ -1,48 +1,57 @@
 import type { Editor } from "@tiptap/core";
-import type { EditorState } from "@tiptap/pm/state";
+import { cellAround, CellSelection } from "@tiptap/pm/tables";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { Tooltip } from "radix-ui";
-import { useCallback, type ComponentProps } from "react";
+import { useCallback, useMemo, type ComponentProps } from "react";
 
+import { inTableCell } from "./block-commands";
+import { currentLink } from "./link-commands";
 import { hasFocus, MenuButton } from "./menu-parts";
 import { TABLE_ACTIONS } from "./table-commands";
 
-// 表格工具条（设计 5.7）：光标在表格中时显示在表格上方，每个操作是一个图标按钮，悬停时 tooltip 显示操作名称。
-// The table toolbar (design section 5.7): shown above the table while the cursor is in it; each operation is an icon
-// button whose tooltip shows the operation's name on hover.
-
-/** 选区所在表格的位置；不在表格中时为 null。The position of the table around the selection, or null. */
-function tablePosition(state: EditorState): number | null {
-  const { $from } = state.selection;
-  for (let depth = $from.depth; depth > 0; depth -= 1) {
-    if ($from.node(depth).type.name === "table") return $from.before(depth);
-  }
-  return null;
+/** 工具条跟随光标或多选的当前单元格。Follow the caret or the head cell of a cell selection. */
+export function tableToolbarCell(editor: Editor): HTMLElement | null {
+  const { selection } = editor.state;
+  const cell =
+    selection instanceof CellSelection ? selection.$headCell : cellAround(selection.$from);
+  return cell ? (editor.view.nodeDOM(cell.pos) as HTMLElement) : null;
 }
 
 // BubbleMenu 的 options、shouldShow 或 getReferencedVirtualElement 换了对象时会派发一个事务，所以它们只创建一次。
 // BubbleMenu dispatches a transaction whenever options, shouldShow or getReferencedVirtualElement is a new object, so
 // they are created once.
-const OPTIONS: ComponentProps<typeof BubbleMenu>["options"] = {
-  placement: "top-start",
-  flip: false,
-};
 const shouldShow: ComponentProps<typeof BubbleMenu>["shouldShow"] = ({ view, state, element }) =>
-  tablePosition(state) !== null && hasFocus(view, element);
+  (state.selection.empty || state.selection instanceof CellSelection) &&
+  inTableCell(state) &&
+  !currentLink(state) &&
+  hasFocus(view, element);
 
-export function TableToolbar({ editor }: { editor: Editor }) {
+export function TableToolbar({ editor, scroller }: { editor: Editor; scroller: HTMLElement }) {
   const referencedElement = useCallback(() => {
-    const position = tablePosition(editor.state);
-    if (position === null) return null;
-    const table = editor.view.nodeDOM(position) as HTMLElement | null;
-    if (!table) return null;
-    return { getBoundingClientRect: () => table.getBoundingClientRect() };
-  }, [editor]);
+    const cell = tableToolbarCell(editor);
+    // 单元格占据大半个编辑区时，使用 BubbleMenu 默认的光标位置。
+    // Use BubbleMenu's caret position when a cell takes up most of the viewport.
+    if (cell && editor.state.selection.empty && cell.offsetHeight > scroller.clientHeight / 2)
+      return null;
+    return cell;
+  }, [editor, scroller]);
+  const options = useMemo<ComponentProps<typeof BubbleMenu>["options"]>(
+    () => ({
+      placement: "top-start",
+      offset: 4,
+      flip: { padding: 8, crossAxis: false },
+      shift: { padding: 4 },
+      hide: true,
+      scrollTarget: scroller,
+    }),
+    [scroller],
+  );
   return (
     <BubbleMenu
       editor={editor}
       className="table-toolbar"
-      options={OPTIONS}
+      options={options}
+      resizeDelay={0}
       shouldShow={shouldShow}
       getReferencedVirtualElement={referencedElement}
     >

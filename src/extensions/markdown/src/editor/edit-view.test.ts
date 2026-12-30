@@ -11,6 +11,7 @@ const { createRoot } = await import("react-dom/client");
 const { EditDocument } = await import("./edit-document");
 const { EditView, unmountEditView } = await import("./edit-view");
 const { TABLE_ACTIONS } = await import("./table-commands");
+const { tableToolbarCell } = await import("./table-toolbar");
 
 const host = createEditHost();
 const cleanups: (() => Promise<void>)[] = [];
@@ -253,6 +254,47 @@ test("the table toolbar shows icon buttons whose tooltips name the operations", 
   });
   assert.equal(window.document.querySelector(".tooltip"), null);
   assert.equal(editor.state.doc.child(0).childCount, 3);
+});
+
+test("the table toolbar follows the active cell and gives way to the text selection menu", async () => {
+  const rows = Array.from({ length: 60 }, (_, i) => `| row ${i} | value ${i} |`);
+  const { document } = await mount(
+    "long-table.md",
+    ["| key | value |", "| --- | --- |", ...rows, "", "After."].join("\n"),
+  );
+  const { editor } = document;
+  const table = editor.view.dom.querySelector("table")!;
+  const header = table.rows[0].cells[0];
+  const last = table.rows[60].cells[1];
+  const start = editor.view.posAtDOM(last.querySelector("p")!, 0);
+  await act(async () => {
+    editor.view.focus();
+    editor.commands.setTextSelection(editor.view.posAtDOM(header.querySelector("p")!, 0));
+  });
+  assert.equal(tableToolbarCell(editor), header);
+  await act(async () => editor.commands.setTextSelection(start));
+  assert.equal(tableToolbarCell(editor), last);
+  assert.ok(window.document.querySelector(".table-toolbar"));
+
+  await act(async () => editor.commands.setTextSelection({ from: start, to: start + 5 }));
+  await waitForPopovers();
+  assert.ok(window.document.querySelector(".formatting-menu"));
+  assert.equal(window.document.querySelector(".table-toolbar"), null);
+
+  await act(async () =>
+    editor.commands.setCellSelection({
+      anchorCell: editor.view.posAtDOM(table.rows[59], 0),
+      headCell: editor.view.posAtDOM(table.rows[60], 1),
+    }),
+  );
+  await waitForPopovers();
+  assert.equal(tableToolbarCell(editor), last);
+  assert.ok(window.document.querySelector(".table-toolbar"));
+  assert.equal(window.document.querySelector(".formatting-menu"), null);
+
+  await act(async () => editor.commands.setTextSelection(editor.state.doc.content.size - 1));
+  assert.equal(tableToolbarCell(editor), null);
+  assert.equal(window.document.querySelector(".table-toolbar"), null);
 });
 
 test("the formatting toolbar keeps the selection and updates the block icon after Turn into", async () => {
