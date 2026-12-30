@@ -28,7 +28,12 @@ import {
 import { classifyCharacter } from "micromark-util-classify-character";
 
 import { inlineHtml } from "./inline-html";
-import { escapeImageAlt, normalizeLinkLabel, startsWithDefinition } from "./markdown-syntax";
+import {
+  escapeImageAlt,
+  imageWidthSuffix,
+  normalizeLinkLabel,
+  startsWithDefinition,
+} from "./markdown-syntax";
 
 // Mixed 输出行内内容（paragraph、标题与表格单元格中的文字、标记与行内节点）：Tiptap 的平铺标记先转为 mdast 的嵌套节点，
 // 再由 mdast-util-to-markdown（带 GFM 扩展）输出。marked 与 CommonMark 不同的地方由它的 handlers 与 unsafe 选项处理；
@@ -71,6 +76,12 @@ declare module "mdast" {
   }
   interface DeleteData {
     marker?: "~~" | "~";
+  }
+  interface ImageData {
+    width?: number | null;
+  }
+  interface ImageReferenceData {
+    width?: number | null;
   }
 }
 
@@ -268,9 +279,11 @@ function leaf(nodes: readonly JSONContent[], index: number, singleLine: boolean)
         : { type: "break" };
     case "image": {
       const reference = attrs.reference as string | null | undefined;
+      const data = { width: attrs.width as number | null };
       if (reference != null) {
         return {
           type: "imageReference",
+          data,
           identifier: normalizeLinkLabel(reference),
           label: reference,
           referenceType: attrs.referenceKind as ImageReference["referenceType"],
@@ -279,6 +292,7 @@ function leaf(nodes: readonly JSONContent[], index: number, singleLine: boolean)
       }
       return {
         type: "image",
+        data,
         url: encodeReferences(String(attrs.src ?? "")),
         alt: String(attrs.alt ?? ""),
         title: attrs.title ? encodeReferences(String(attrs.title)) : null,
@@ -407,7 +421,7 @@ function imageAlt(alt: string): string {
 // written by mdast-util-to-markdown, its alt text by marked's rule.
 function image(node: Image, parent: Parents | undefined, state: State, info: Info): string {
   const value = defaultHandlers.image({ ...node, alt: "" }, parent, state, info);
-  return `![${imageAlt(node.alt ?? "")}${value.slice("![".length)}`;
+  return `![${imageAlt(node.alt ?? "")}${value.slice("![".length)}${imageWidthSuffix(node.data?.width)}`;
 }
 image.peek = () => "!";
 
@@ -418,7 +432,7 @@ function imageReference(
   info: Info,
 ): string {
   const alt = imageAlt(node.alt ?? "");
-  return `![${alt}]${referenceSuffix(alt, node, info)}`;
+  return `![${alt}]${referenceSuffix(alt, node, info)}${imageWidthSuffix(node.data?.width)}`;
 }
 imageReference.peek = () => "!";
 
@@ -574,6 +588,7 @@ function text(node: Text, parent: Parents | undefined, state: State, info: Info)
 // tag), so every `<` in text is escaped.
 const UNSAFE: Unsafe[] = [
   { character: "<", inConstruct: "phrasing" },
+  { character: "{", before: "[)\\]]", after: "width=", inConstruct: "phrasing" },
   { character: "\n", inConstruct: ["titleQuote", "titleApostrophe"] },
   { character: "\r", inConstruct: ["titleQuote", "titleApostrophe"] },
 ];
@@ -854,7 +869,10 @@ function comparableInline(content: readonly JSONContent[]): ComparableNode[] {
           attrs.reference != null
             ? referenceKey(attrs.reference)
             : [attrs.src ?? null, attrs.title ?? null];
-        return { key: JSON.stringify(["image", target, attrs.alt || "", marks]), text: null };
+        return {
+          key: JSON.stringify(["image", target, attrs.alt || "", attrs.width, marks]),
+          text: null,
+        };
       }
       case "rawInline":
         return { key: JSON.stringify(["rawInline", attrs.raw, marks]), text: null };

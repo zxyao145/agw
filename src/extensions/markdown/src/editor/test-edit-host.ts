@@ -143,7 +143,9 @@ export function createEditHost(): EditHost {
         const bytes = files.get(name);
         if (!(bytes instanceof Uint8Array))
           throw createExtensionError("ENOENT", `${name} does not exist.`);
-        return bytes;
+        // RPC 会转移返回的 ArrayBuffer，文件还需要支持再次读取。
+        // RPC transfers the returned ArrayBuffer. Keep the file available for subsequent reads.
+        return bytes.slice();
       }
       case "fs.listTextEncodings":
         return [

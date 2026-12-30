@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
 import { EditDocument } from "./edit-document";
+import { headingPosition } from "./edit-outline";
 import { createEditHost, fileUri, settle, typeText, until } from "./test-edit-host";
 
 const host = createEditHost();
@@ -150,6 +151,35 @@ test("headings with the same text are separate items at their own positions", as
   const [first, second] = positions(document);
   assert.ok(first! < second!);
   assert.equal(document.editor.state.doc.nodeAt(second!)?.type.name, "heading");
+});
+
+test("anchors match GitHub heading ids across levels and follow unsaved edits", async () => {
+  const document = await open(
+    "anchors.md",
+    "##### **中文** `API`!\n\n> ###### 中文 API\n\n~~~\n# Example\n~~~\n\n## 中文 API\n",
+  );
+  const { editor } = document;
+  const position = (id: string) => headingPosition(editor.state.doc, id);
+  assert.equal(position("中文-api"), 0);
+  assert.equal(editor.state.doc.nodeAt(position("中文-api-1")!)?.attrs.level, 6);
+  assert.equal(position("中文-api-2"), document.outline.position(0));
+  assert.equal(position("example"), null);
+
+  editor.view.dispatch(editor.state.tr.insertText("New ", 1));
+  assert.equal(position("new-中文-api"), 0);
+  assert.equal(position("中文-api-1"), document.outline.position(0));
+  assert.equal(position("中文-api-2"), null);
+});
+
+test("heading anchors use literal inline HTML and number footnotes in order of reference", async () => {
+  const document = await open(
+    "inline-anchor.md",
+    "See[^a].\n\n## Use <kbd>Tab</kbd>[^b][^a]\n\n[^b]: Second\n\n[^a]: First\n",
+  );
+  assert.equal(
+    headingPosition(document.editor.state.doc, "use-kbdtabkbd21"),
+    document.outline.position(0),
+  );
 });
 
 test("an empty heading is not an item until text is typed in it", async () => {

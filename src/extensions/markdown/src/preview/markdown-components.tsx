@@ -34,8 +34,10 @@ function MarkdownLink({ href, ...props }: ComponentPropsWithoutRef<"a">) {
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     const target = classifyLink(fileUri, href ?? "");
-    if (target.kind === "anchor") document.getElementById(target.id)?.scrollIntoView();
-    else if (target.kind === "file") notifyFailure(api, api.workspace.openFile(target.uri));
+    if (target.kind === "anchor") {
+      if (target.id === "") document.documentElement.scrollTop = 0;
+      else document.getElementById(target.id)?.scrollIntoView();
+    } else if (target.kind === "file") notifyFailure(api, api.workspace.openFile(target.uri));
     else if (target.kind === "external") notifyFailure(api, api.ui.openExternal(target.url));
   };
   return <a {...props} href={href} onClick={open} />;
@@ -64,7 +66,7 @@ type CloudImageState =
   | { status: "error"; message: string };
 
 /** 读取云端图片并用 Blob URL 显示。Reads a cloud image and shows it through a Blob URL. */
-function CloudImage({ uri, alt, title }: { uri: string; alt?: string; title?: string }) {
+function CloudImage({ uri, alt, title, width }: { uri: string } & MarkdownImageProps) {
   const { api } = useMarkdownContext();
   const [state, setState] = useState<CloudImageState>({ status: "loading" });
   const placeholder = useRef<HTMLSpanElement>(null);
@@ -107,7 +109,9 @@ function CloudImage({ uri, alt, title }: { uri: string; alt?: string; title?: st
     };
   }, [api, uri, visible]);
 
-  if (state.status === "loaded") return <img src={state.url} alt={alt} title={title} />;
+  if (state.status === "loaded") {
+    return <img src={state.url} alt={alt} title={title} width={width} />;
+  }
   if (state.status === "error") {
     return <ImagePlaceholder alt={alt} marker="Image unavailable" title={state.message} />;
   }
@@ -118,15 +122,15 @@ function CloudImage({ uri, alt, title }: { uri: string; alt?: string; title?: st
   );
 }
 
-function MarkdownImage({ src, alt, title }: MarkdownImageProps) {
+function MarkdownImage({ src, alt, title, width }: MarkdownImageProps) {
   const { fileUri } = useMarkdownContext();
   const raw = src ?? "";
   const source = classifyImage(fileUri, raw);
-  if (source.kind === "data") return <img src={source.src} alt={alt} title={title} />;
+  if (source.kind === "data") return <img src={source.src} alt={alt} title={title} width={width} />;
   if (source.kind === "external") {
     return <ImagePlaceholder alt={alt} marker="External image" title={raw} />;
   }
-  return <CloudImage key={source.uri} uri={source.uri} alt={alt} title={title} />;
+  return <CloudImage key={source.uri} uri={source.uri} alt={alt} title={title} width={width} />;
 }
 
 /**

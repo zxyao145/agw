@@ -22,6 +22,10 @@ export function escapeImageAlt(alt: string): string {
   return alt.replace(/[[\]]/g, "\\$&");
 }
 
+export function imageWidthSuffix(width: unknown): string {
+  return typeof width === "number" ? `{width=${width}px}` : "";
+}
+
 /** 去掉 token 原文末尾的换行。Strips the trailing newlines of a token's raw text. */
 export function withoutTrailingNewlines(raw: string): string {
   return raw.replace(TRAILING_NEWLINES, "");

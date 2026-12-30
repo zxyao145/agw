@@ -3,6 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { TableMap } from "@tiptap/pm/tables";
 
+import { tableWidths } from "../markdown/markdown-extensions";
 import { changedBlockRanges, editsTextOutside } from "./changed-ranges";
 
 // 表格保持 Markdown 能写出的形状：第一行是标题行（tableHeader），其余行是 tableCell；同一列的单元格对齐方式相同，因为
@@ -12,7 +13,12 @@ import { changedBlockRanges, editsTextOutside } from "./changed-ranges";
 // for the whole column. This plugin restores that after inserting rows, deleting the header row or adding a row with
 // Tab.
 
-type CellFix = { pos: number; type: ProseMirrorNode["type"]; align: unknown; insert: boolean };
+type CellFix = {
+  pos: number;
+  type: ProseMirrorNode["type"];
+  attrs: { align: unknown; colwidth: number[] | null };
+  insert: boolean;
+};
 
 /** 一个表格需要修改的单元格；`tableStart` 为表格内容的开始位置。The cells of one table to fix; `tableStart` is where
  *  the table's content starts. */
@@ -34,6 +40,12 @@ function tableFixes(table: ProseMirrorNode, tableStart: number): CellFix[] {
     // New cells have no alignment: they take the others' alignment when that is uniform, otherwise the header row's.
     return set.size === 1 ? [...set][0] : values[0];
   });
+  // 新增行可能位于表头之前，从已有的完整行继承宽度。A new first row inherits widths from an existing complete row.
+  let widths: number[] | null = null;
+  for (const row of table.content.content) {
+    if (row.childCount === map.width) widths = tableWidths(row.content.content);
+    if (widths) break;
+  }
   const fixes: CellFix[] = [];
   const seen = new Set<number>();
   let rowStart = tableStart;
@@ -43,8 +55,10 @@ function tableFixes(table: ProseMirrorNode, tableStart: number): CellFix[] {
     for (const [column, { offset, node }] of cells(row).entries()) {
       // 合并单元格只保留左上角的内容，其余位置补空格子。Keep merged content once, filling its other slots with empty cells.
       const align = columnAlign[column];
+      const width = widths?.[column];
+      const attrs = { align, colwidth: width ? [width] : null };
       if (seen.has(offset)) {
-        fixes.push({ pos, type, align, insert: true });
+        fixes.push({ pos, type, attrs, insert: true });
         continue;
       }
       seen.add(offset);
@@ -54,9 +68,9 @@ function tableFixes(table: ProseMirrorNode, tableStart: number): CellFix[] {
         node.attrs.align !== align ||
         colspan !== 1 ||
         rowspan !== 1 ||
-        colwidth
+        colwidth?.[0] !== width
       ) {
-        fixes.push({ pos, type, align, insert: false });
+        fixes.push({ pos, type, attrs, insert: false });
       }
       pos += node.nodeSize;
     }
@@ -89,8 +103,8 @@ function normalizeTables(
   if (!fixes.length) return null;
   for (const fix of fixes) {
     const pos = tr.mapping.map(fix.pos);
-    if (fix.insert) tr.insert(pos, fix.type.createAndFill({ align: fix.align })!);
-    else tr.setNodeMarkup(pos, fix.type, { align: fix.align });
+    if (fix.insert) tr.insert(pos, fix.type.createAndFill(fix.attrs)!);
+    else tr.setNodeMarkup(pos, fix.type, fix.attrs);
   }
   return tr;
 }

@@ -170,6 +170,20 @@ test("a document with level 1-4 headings shows the outline beside the article", 
   }
 });
 
+test("a # link returns to the top of Preview", async () => {
+  files.set(`${ROOT}top.md`, { text: "Start\n\n[Back](#)\n" });
+  const viewer = mountViewer();
+  try {
+    await viewer.show("top.md");
+    await until(viewer, () => paragraph(viewer) === "Start", "the document");
+    document.documentElement.scrollTop = 200;
+    viewer.container.querySelector<HTMLAnchorElement>('a[href="#"]')!.click();
+    assert.equal(document.documentElement.scrollTop, 0);
+  } finally {
+    await viewer.unmount();
+  }
+});
+
 test("an outline can show a heading whose GitHub slug is empty", async () => {
   files.set(`${ROOT}punctuation.md`, { text: "## !!!\n" });
   const viewer = mountViewer();

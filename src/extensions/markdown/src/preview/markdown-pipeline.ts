@@ -29,13 +29,13 @@ import {
 } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 
-import { footnoteId, footnoteRefId } from "../markdown/markdown-extensions";
+import { footnoteId, footnoteRefId, tableWidths } from "../markdown/markdown-extensions";
 import { normalizeMarkdownDocument } from "../markdown/normalize-document";
 import { parseMarkdown } from "../markdown/parse-markdown";
 import { isMermaidLanguage } from "../shared/mermaid-render";
 import { isOutlineLevel, outlineLabel, type OutlineHeading } from "../shared/outline";
 
-export type MarkdownImageProps = { src?: string; alt?: string; title?: string };
+export type MarkdownImageProps = { src?: string; alt?: string; title?: string; width?: number };
 
 /** Mermaid 代码块：`source` 为源码，`children` 为源码的代码块。A Mermaid code block: `source` is the source and
  *  `children` the source's code block. */
@@ -262,6 +262,7 @@ function ImageNode({ node }: NodeComponentProps) {
     src: node.attrs?.src ?? undefined,
     alt: node.attrs?.alt ?? undefined,
     title: node.attrs?.title ?? undefined,
+    width: node.attrs?.width ?? undefined,
   });
 }
 
@@ -269,12 +270,15 @@ function TableNode({ node, children }: NodeComponentProps) {
   const rows = childList(children);
   const hasHead = Boolean(node.content?.[0]?.content?.every((cell) => cell.type === "tableHeader"));
   const body = hasHead ? rows.slice(1) : rows;
-  return h(
+  const widths = tableWidths(node.content?.[0]?.content);
+  const table = h(
     "table",
-    null,
+    widths ? { style: { width: widths.reduce((sum, width) => sum + width, 0) } } : null,
+    widths ? h("colgroup", null, ...widths.map((width) => h("col", { style: { width } }))) : null,
     hasHead ? h("thead", null, rows[0]) : null,
     body.length > 0 ? h("tbody", null, ...body) : null,
   );
+  return widths ? h("div", { className: "table-scroll" }, table) : table;
 }
 
 function TableRowNode({ children }: NodeComponentProps) {

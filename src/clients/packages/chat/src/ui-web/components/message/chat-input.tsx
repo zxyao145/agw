@@ -410,11 +410,11 @@ export function ChatInput({
             {contextEntries.length > 0 ? (
               <details className="rounded-lg bg-muted px-3 py-2">
                 <summary className="cursor-pointer text-sm font-medium">Message context</summary>
-                <dl className="mt-2 space-y-1 text-xs">
+                <dl className="agw-scrollbar mt-2 max-h-40 space-y-1 overflow-auto text-xs">
                   {contextEntries.map(([key, value]) => (
                     <div key={key} className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
                       <dt className="font-medium text-muted-foreground">{key}</dt>
-                      <dd className="min-w-0 break-all">{value}</dd>
+                      <dd className="min-w-0 break-all whitespace-pre-wrap">{value}</dd>
                     </div>
                   ))}
                 </dl>

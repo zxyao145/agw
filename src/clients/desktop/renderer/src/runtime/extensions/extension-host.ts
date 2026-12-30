@@ -925,6 +925,23 @@ export class ExtensionHost {
     this.publish();
   }
 
+  public hasFloatingChat(instanceKey: string): boolean {
+    const frame = this.instanceFrames.get(instanceKey);
+    return (
+      !!frame?.pageId &&
+      this.floatingChatContexts.has(this.floatingChatOwnerKey(frame.frameId, frame.pageId))
+    );
+  }
+
+  public updateSourceFloatingChatLocation(context: Record<string, string>): void {
+    if (!this.sourceFloatingChatContext) return;
+    this.sourceFloatingChatContext = context;
+    if (this.floatingChat?.open && this.floatingChat.ownerFrameId === null) {
+      this.floatingChat = { ...this.floatingChat, context };
+      this.publish();
+    }
+  }
+
   public setSourceFloatingChatContext(context: Record<string, string>): void {
     this.sourceFloatingChatContext = normalizeFloatingChatContext(context);
     const state = this.floatingChat;
@@ -1110,10 +1127,10 @@ export class ExtensionHost {
     const normalized = normalizeFloatingChatContext(context);
     this.floatingChatContexts.set(ownerKey, normalized);
     this.floatingChatContextScopes.set(ownerKey, this.currentFloatingChatScope());
-    if (this.isFloatingChatOwner(owner.frameId, owner.pageId)) {
-      this.floatingChat = { ...this.floatingChat!, context: normalized };
+    if (this.floatingChat?.open && this.isFloatingChatOwner(owner.frameId, owner.pageId)) {
+      this.floatingChat = { ...this.floatingChat, context: normalized };
+      this.publish();
     }
-    this.publish();
   }
 
   private openExtensionFloatingChat(owner: SessionOwner, context: Record<string, string>): void {

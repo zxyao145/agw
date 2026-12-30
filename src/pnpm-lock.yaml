@@ -1102,6 +1102,12 @@ importers:
       marked-footnote:
         specifier: 'catalog:'
         version: 1.4.0(marked@17.0.6)
+      mdast-util-from-markdown:
+        specifier: 'catalog:'
+        version: 2.0.3(supports-color@10.2.2)
+      mermaid:
+        specifier: 'catalog:'
+        version: 12.0.0
       micromark-util-decode-string:
         specifier: 'catalog:'
         version: 2.0.1

@@ -84,6 +84,65 @@ function calls(page: Page) {
   return page.evaluate(() => window.fixture.calls);
 }
 
+test("CodeViewer_FileLocation_FollowsHoverSelectionAndModelSwitches", async (t) => {
+  const { page, done } = await open(t, {}, { name: "first.ts", text: "abc\ndef\nghi", eol: "\n" });
+  const location = () => page.evaluate(() => window.fixture.location);
+  const line = (number: number) =>
+    page.locator(`${SOURCE} .line-numbers`).getByText(String(number), { exact: true });
+  await line(2).hover();
+  await until(location, "the hovered line");
+  assert.deepEqual(await location(), { lineNumber: 2, lineText: "def" });
+  await page.evaluate(async () => {
+    const editor = await window.fixture.editor();
+    editor.setSelection({ startLineNumber: 1, startColumn: 2, endLineNumber: 2, endColumn: 3 });
+  });
+  await line(3).hover();
+  assert.deepEqual(await location(), {
+    selectionStartLine: 1,
+    selectionEndLine: 2,
+    selectedText: "bc\nde",
+  });
+  await page.evaluate(async () => {
+    const editor = await window.fixture.editor();
+    editor.setPosition({ lineNumber: 1, column: 1 });
+  });
+  assert.deepEqual(await location(), { lineNumber: 1, lineText: "abc" });
+  await load(page, "xyz", "\n", "second.ts");
+  await until(async () => (await location()) === null, "the previous location to clear");
+  await line(1).hover();
+  assert.deepEqual(await until(location, "the new line"), { lineNumber: 1, lineText: "xyz" });
+  done();
+});
+
+test("CodeDiffViewer_FileLocation_IdentifiesTheHoveredSide", async (t) => {
+  const { page, done } = await open(t, {
+    mode: "diff",
+    original: "before\nnext",
+    modified: "after\nnext",
+  });
+  for (const [side, label, text] of [
+    ["original", "Before", "before"],
+    ["modified", "After", "after"],
+    ["original", "Before", "before"],
+  ]) {
+    await page.locator(`[data-code-view="diff"] .editor.${side} .line-numbers`).first().hover();
+    const location = await until(async () => {
+      const value = await page.evaluate(() => window.fixture.location);
+      return value?.diffSide === label && value;
+    }, label);
+    assert.deepEqual(location, { diffSide: label, lineNumber: 1, lineText: text });
+  }
+  await page.locator(".editor.modified .view-lines").getByText("after", { exact: true }).dblclick();
+  await page.locator(".editor.original .line-numbers").getByText("2", { exact: true }).hover();
+  assert.deepEqual(await page.evaluate(() => window.fixture.location), {
+    diffSide: "After",
+    selectionStartLine: 1,
+    selectionEndLine: 1,
+    selectedText: "after",
+  });
+  done();
+});
+
 function statusText(page: Page) {
   return page.locator(STATUS_BAR).evaluate((element) => element.textContent ?? "");
 }

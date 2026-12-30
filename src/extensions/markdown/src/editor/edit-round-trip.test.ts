@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
 import { NodeSelection } from "@tiptap/pm/state";
+import { selectedRect } from "@tiptap/pm/tables";
 
 import {
   createEditHost,
@@ -17,7 +18,7 @@ import { EditDocument } from "./edit-document";
 import { insertImage, updateImage } from "./image-commands";
 import { applyLink, removeLink } from "./link-commands";
 import { SLASH_ITEMS } from "./slash-items";
-import { TABLE_ACTIONS } from "./table-commands";
+import { setTableWidths, TABLE_ACTIONS } from "./table-commands";
 
 // 往返（设计第 1058 行）：编辑器能产生的每种结构执行后保存，两项校验都通过（会话保存成功，没有错误通知）。
 // Round trips (design line 1058): every structure the editor can produce is saved with both verifications passing
@@ -151,6 +152,81 @@ test("every Turn into item saves, from a paragraph and from a list item", async 
 
 const TABLE = "Intro.\n\n| a | b |\n| :--- | ---: |\n| 1 | 2 |\n\nEnd.\n";
 
+test("column widths save, reopen, undo and reset as a single edit per operation", async () => {
+  const document = await open(TABLE);
+  const { editor } = document;
+  const pos = editor.state.doc.firstChild!.nodeSize;
+  const sized = TABLE.replace("| a", "<!-- agw:table-widths [250,400] -->\n| a");
+  setTableWidths(editor.view, pos, [250, 400]);
+  assert.equal(await save(document), sized);
+  assert.ok(editor.commands.undo());
+  assert.equal(await save(document), TABLE);
+  assert.ok(editor.commands.redo());
+  assert.equal(await save(document), sized);
+
+  const reopened = await open(sized);
+  const table = reopened.editor.view.dom.querySelector("table")!;
+  assert.equal(table.style.width, "650px");
+  assert.deepEqual(
+    Array.from(table.querySelectorAll("col"), (col) => col.style.width),
+    ["250px", "400px"],
+  );
+  setTableWidths(reopened.editor.view, pos, [275, 400]);
+  assert.equal(await save(reopened), sized.replace("[250,400]", "[275,400]"));
+  reopened.editor.commands.setTextSelection(block(reopened, "2").end);
+  TABLE_ACTIONS.find((action) => action.title === "Reset column widths")!.run(reopened.editor);
+  assert.equal(await save(reopened), TABLE);
+  assert.equal(table.style.width, "");
+  assert.ok(Array.from(table.querySelectorAll("col")).every((col) => !col.style.width));
+  assert.ok(reopened.editor.commands.undo());
+  assert.equal(await save(reopened), sized.replace("[250,400]", "[275,400]"));
+});
+
+test("table operations keep widths with their columns", async () => {
+  const sized = TABLE.replace("| a", "<!-- agw:table-widths [120,300] -->\n| a");
+  for (const [title, cell, expected] of [
+    ["Insert row above", "a", "[120,300]"],
+    ["Insert row below", "1", "[120,300]"],
+    ["Delete row", "a", "[120,300]"],
+    ["Align right", "1", "[120,300]"],
+    ["Insert column left", "b", "[120,300,300]"],
+    ["Insert column right", "1", "[120,120,300]"],
+    ["Delete column", "1", "[300]"],
+    ["Delete table", "1", null],
+  ] as const) {
+    const document = await open(sized);
+    const { editor } = document;
+    editor.commands.setTextSelection(block(document, cell).end);
+    assert.ok(TABLE_ACTIONS.find((action) => action.title === title)!.run(editor));
+    const text = await save(document);
+    if (expected) assert.equal(text.split("\n")[2], `<!-- agw:table-widths ${expected} -->`, title);
+    else assert.equal(text, "Intro.\n\nEnd.\n");
+  }
+});
+
+test("widths follow nested tables through save and reopen without changing a second table", async () => {
+  for (const [before, indent] of [
+    ["", "> "],
+    ["- Item\n\n", "  "],
+  ]) {
+    const table = ["| a | b |", "| :--- | ---: |", "| 1 | 2 |"];
+    const second = "\n\n<!-- agw:table-widths [110, 220] -->\n|C|D|\n|---|---|\n";
+    const source = before + table.map((line) => indent + line).join("\n") + second;
+    const document = await open(source);
+    const { editor } = document;
+    editor.commands.setTextSelection(block(document, "a").start);
+    setTableWidths(editor.view, selectedRect(editor.state).tableStart - 1, [200, 350]);
+    const written = await save(document);
+    assert.ok(
+      written.includes(indent + "<!-- agw:table-widths [200,350] -->\n" + indent + "| a |"),
+      written,
+    );
+    assert.ok(written.endsWith(second));
+    const reopened = await open(written);
+    assert.equal(reopened.editor.view.dom.querySelector("table")!.style.width, "550px");
+  }
+});
+
 test("every table operation saves, with the column alignment kept", async () => {
   for (const action of TABLE_ACTIONS) {
     for (const cell of ["a", "1"]) {
@@ -217,6 +293,33 @@ test("toggling a task item and adding an empty task item save", async () => {
   pressKey(document.editor, "Enter");
   // 空任务项按规范化第 3 步写成文字 `[ ]`。An empty task item is written as the text `[ ]` (normalization step 3).
   assert.equal(await save(document), "- [ ] one\n- [x] two\n- \\[ ]\n");
+});
+
+test("resizing a linked image preserves its source, supports undo and survives reopening", async () => {
+  host.files.set(
+    "images/logo.svg",
+    new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"/>'),
+  );
+  const source = '[![Logo](images/logo.svg "Detail")](/about)\n';
+  const document = await open(source);
+  const { editor } = document;
+  await until(() => !!editor.view.dom.querySelector(".edit-image img"), "image to load");
+  const image = editor.view.dom.querySelector<HTMLImageElement>(".edit-image img")!;
+  const url = image.src;
+  editor.view.dispatch(editor.state.tr.setNodeAttribute(1, "width", 320));
+  assert.equal(editor.state.doc.nodeAt(1)?.attrs.width, 320);
+  assert.equal(image.width, 320);
+  assert.equal(image.src, url);
+  assert.equal(image.hasAttribute("height"), false);
+  editor.commands.undo();
+  assert.equal(image.hasAttribute("width"), false);
+  editor.commands.redo();
+  const written = await save(document);
+  assert.equal(written, '[![Logo](images/logo.svg "Detail"){width=320px}](/about)\n');
+  const reopened = await open(written);
+  const saved = () => reopened.editor.view.dom.querySelector<HTMLImageElement>(".edit-image img");
+  await until(() => !!saved(), "saved image to load");
+  assert.equal(saved()!.width, 320);
 });
 
 test("links and images are added, edited and removed", async () => {

@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 
 import { canonicalInlineContent, marksEqual } from "../markdown/markdown-inline";
-import { escapeImageAlt } from "../markdown/markdown-syntax";
+import { escapeImageAlt, imageWidthSuffix } from "../markdown/markdown-syntax";
 import {
   jsonDefinitions,
   resolveReference,
@@ -98,7 +98,8 @@ function normalizeReferenceImage(
   if (definition) {
     return [{ ...node, attrs: { ...node.attrs, src: definition.href, title: definition.title } }];
   }
-  const source = `![${escapeImageAlt(String(node.attrs?.alt ?? ""))}]${referenceSuffix(node.attrs)}`;
+  const alt = escapeImageAlt(String(node.attrs?.alt ?? ""));
+  const source = `![${alt}]${referenceSuffix(node.attrs)}${imageWidthSuffix(node.attrs?.width)}`;
   const otherDefinitions = [
     ...[...definitions.links.keys()].map((label) => `[${label}]: /x`),
     ...[...definitions.footnotes].map((label) => `[^${label}]: x`),

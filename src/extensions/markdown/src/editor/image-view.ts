@@ -1,6 +1,6 @@
 import type { ExtensionApi } from "@agw/extension-sdk";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import type { Decoration, NodeView } from "@tiptap/pm/view";
+import type { Decoration, EditorView, NodeView } from "@tiptap/pm/view";
 
 import { createImageObjectUrl } from "../markdown/image-source";
 import { classifyImage } from "../markdown/markdown-links";
@@ -35,6 +35,8 @@ export class ImageView implements NodeView {
     decorations: readonly Decoration[],
     private readonly api: ExtensionApi,
     private readonly fileUri: () => string,
+    private readonly view: EditorView,
+    private readonly getPos: () => number | undefined,
   ) {
     this.node = node;
     this.dom = document.createElement("span");
@@ -44,7 +46,12 @@ export class ImageView implements NodeView {
 
   public update(node: ProseMirrorNode, decorations: readonly Decoration[]): boolean {
     if (node.type !== this.node.type) return false;
+    const widthChanged = node.attrs.width !== this.node.attrs.width;
     this.node = node;
+    if (widthChanged) {
+      const image = this.dom.querySelector("img");
+      if (image) this.setWidth(image);
+    }
     this.show(node, decorations);
     return true;
   }
@@ -120,7 +127,49 @@ export class ImageView implements NodeView {
     image.src = src;
     image.alt = shown.alt;
     if (shown.title !== null) image.title = shown.title;
-    this.dom.replaceChildren(image);
+    this.setWidth(image);
+    const handle = document.createElement("span");
+    handle.className = "image-resizer";
+    handle.title = "Drag to resize image";
+    handle.onpointerdown = (event) => this.resize(event, handle, image);
+    handle.onclick = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    this.dom.replaceChildren(image, handle);
+  }
+
+  private setWidth(image: HTMLImageElement): void {
+    if (this.node.attrs.width === null) image.removeAttribute("width");
+    else image.width = this.node.attrs.width;
+  }
+
+  private resize(event: PointerEvent, handle: HTMLElement, image: HTMLImageElement): void {
+    if (event.button !== 0 || !event.isPrimary || !this.view.editable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const start = image.width;
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add("resizing");
+    // 拖动时只调整显示宽度，松开时将实际宽度记为一次编辑。
+    // Preview in the DOM during the drag and commit the displayed width as one edit on release.
+    handle.onpointermove = (move) => {
+      if (move.pointerId !== event.pointerId) return;
+      image.width = Math.max(Math.min(24, start), Math.round(start + move.clientX - event.clientX));
+    };
+    const finish = (end: PointerEvent) => {
+      if (end.pointerId !== event.pointerId) return;
+      handle.onpointermove = handle.onpointerup = handle.onlostpointercapture = null;
+      handle.classList.remove("resizing");
+      const width = image.width;
+      this.setWidth(image);
+      if (end.type !== "pointerup" || width === start || !this.view.editable) return;
+      const pos = this.getPos();
+      if (pos !== undefined) {
+        this.view.dispatch(this.view.state.tr.setNodeAttribute(pos, "width", width));
+      }
+    };
+    handle.onpointerup = handle.onlostpointercapture = finish;
   }
 
   private placeholder(shown: Shown, marker: string, title?: string): void {

@@ -159,7 +159,7 @@ public sealed partial class ExecutionWorkspaceProvisioningTests : IDisposable
         var turnId = await fixture.AcceptAsync();
 
         // Act
-        await fixture.RunSegmentAsync(turnId);
+        await fixture.RunSegmentAsync();
         var waiting = await fixture.ReadAsync(turnId);
         Assert.True(
             waiting.Status == DurableExecutionStatus.WaitingForHuman,
@@ -170,7 +170,7 @@ public sealed partial class ExecutionWorkspaceProvisioningTests : IDisposable
         Directory.Move(workspace, workspace + "-backup");
         Directory.Move(additional, additional + "-backup");
         await fixture.ApproveAsync(turnId, Assert.Single(waiting.GetUnansweredInteractions()).InteractionId);
-        await fixture.RunSegmentAsync(turnId);
+        await fixture.RunSegmentAsync();
         var completed = await fixture.ReadAsync(turnId);
 
         // Assert
@@ -513,9 +513,10 @@ public sealed partial class ExecutionWorkspaceProvisioningTests : IDisposable
             return accepted.Request.TurnId;
         }
 
-        public async Task RunSegmentAsync(Guid turnId)
+        public async Task RunSegmentAsync()
         {
-            Assert.True(await _scheduler.TryStartAsync(turnId, TestContext.Current.CancellationToken));
+            using (UserInfoUtil.PushSystemScope())
+                Assert.Equal(1, await _scheduler.TryStartAvailableAsync(1, TestContext.Current.CancellationToken));
             await _scheduler.WaitAllAsync().WaitAsync(TimeSpan.FromMinutes(3), TestContext.Current.CancellationToken);
         }
 

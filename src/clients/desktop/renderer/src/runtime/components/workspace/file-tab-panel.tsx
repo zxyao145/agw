@@ -8,6 +8,7 @@ import {
   useExecutionPlatform,
   type ChatFilePaneProps,
 } from "@agw/chat";
+import { CodeViewLocationContext, type CodeViewLocation } from "@agw/code-view";
 import type { FileViewerFile } from "@agw/extension-sdk";
 
 import { formatCloudUri } from "../../extensions/cloud-file-system";
@@ -22,7 +23,7 @@ import { ExtensionView, ExtensionViewInfo, reloadExtensionView } from "./extensi
 import { TabToolbar } from "./tab-toolbar";
 import { WorkspaceIconView } from "./workspace-icon";
 
-function SourceFloatingChatContext({
+function FileFloatingChatContext({
   host,
   context,
 }: {
@@ -54,19 +55,19 @@ function useFileLocation({ directoryId, path }: FileTab) {
   const directory = projectDirectories.find((item) => item.id === directoryId);
   const name = fileBaseName(path);
   return React.useMemo(() => {
-    if (!selectedProjectId || !directory) return { name, file: null, sourceChatContext: null };
+    if (!selectedProjectId || !directory) return { name, file: null, fileChatContext: null };
     const file: FileViewerFile = {
       name,
       projectId: selectedProjectId,
       uri: formatCloudUri({ serverId, projectId: selectedProjectId, directoryId, path }),
     };
-    const sourceChatContext: Record<string, string> = {
+    const fileChatContext: Record<string, string> = {
       projectId: selectedProjectId,
       ...(directory.id ? { directoryId: directory.id } : {}),
       ...(directory.name ? { directoryName: directory.name } : {}),
       projectRelativePath: path,
     };
-    return { name, file, sourceChatContext };
+    return { name, file, fileChatContext };
   }, [selectedProjectId, directory, name, serverId, directoryId, path]);
 }
 
@@ -132,8 +133,7 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
 }
 
 function fileViewerControls(
-  { host, layout, snapshot, active }: FileTabPanelProps,
-  file: FileViewerFile | null,
+  props: FileTabPanelProps & ReturnType<typeof useFileLocation>,
   { viewFor, instanceKeyOf }: ReturnType<typeof useFileViewers>,
 ): Pick<
   ChatFilePaneProps,
@@ -144,20 +144,26 @@ function fileViewerControls(
   | "onSelectFileViewerItem"
   | "onRestoreFileViewerFocus"
 > {
+  const { host, layout, snapshot, active, file, fileChatContext } = props;
   const renderFileViewer: ChatFilePaneProps["renderFileViewer"] = (viewerId) => {
     const view = viewFor(viewerId);
+    const instanceKey = instanceKeyOf(viewerId);
     return view && file ? (
-      <ExtensionView
-        key={viewerId}
-        host={host}
-        layout={layout}
-        snapshot={snapshot}
-        view={view}
-        active={active}
-        instanceKey={instanceKeyOf(viewerId)}
-        openRequest={undefined}
-        file={file}
-      />
+      <React.Fragment key={instanceKey}>
+        {active && fileChatContext && !host.hasFloatingChat(instanceKey) ? (
+          <FileFloatingChatContext host={host} context={fileChatContext} />
+        ) : null}
+        <ExtensionView
+          host={host}
+          layout={layout}
+          snapshot={snapshot}
+          view={view}
+          active={active}
+          instanceKey={instanceKey}
+          openRequest={undefined}
+          file={file}
+        />
+      </React.Fragment>
     ) : null;
   };
   return {
@@ -189,14 +195,22 @@ function FileTabContent(props: FileTabPanelProps & ReturnType<typeof useFileLoca
     onSetDefaultFileViewer,
     file,
     name,
-    sourceChatContext,
+    fileChatContext,
   } = props;
   const editableSource = useFileTabSource(host, tab, file);
   const viewers = useFileViewers(props, file, name);
-  return (
+  const reportLocation = React.useCallback(
+    (location: CodeViewLocation | null) => {
+      if (!fileChatContext) return;
+      const fields = Object.entries(location ?? {}).map(([key, value]) => [key, String(value)]);
+      host.updateSourceFloatingChatLocation({ ...fileChatContext, ...Object.fromEntries(fields) });
+    },
+    [host, fileChatContext],
+  );
+  const pane = (
     <ChatFilePane
       fileViewers={viewers.fileViewers}
-      {...fileViewerControls(props, file, viewers)}
+      {...fileViewerControls(props, viewers)}
       defaultFileViewerId={fileViewerDefault(fileViewerDefaults, name)}
       onSetDefaultFileViewer={
         onSetDefaultFileViewer && ((viewerId) => onSetDefaultFileViewer(name, viewerId))
@@ -208,11 +222,14 @@ function FileTabContent(props: FileTabPanelProps & ReturnType<typeof useFileLoca
         reveal: props.reveal,
       }}
       renderSourceAccessory={() =>
-        active && sourceChatContext ? (
-          <SourceFloatingChatContext host={host} context={sourceChatContext} />
+        active && fileChatContext ? (
+          <FileFloatingChatContext host={host} context={fileChatContext} />
         ) : null
       }
     />
+  );
+  return (
+    <CodeViewLocationContext value={active ? reportLocation : null}>{pane}</CodeViewLocationContext>
   );
 }
 

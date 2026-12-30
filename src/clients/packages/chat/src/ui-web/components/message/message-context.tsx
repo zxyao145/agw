@@ -7,6 +7,12 @@ const fieldLabels = new Map([
   ["projectId", "Project ID"],
   ["directoryName", "Directory Name"],
   ["directoryId", "Directory ID"],
+  ["lineNumber", "Line"],
+  ["lineText", "Line text"],
+  ["selectionStartLine", "Start line"],
+  ["selectionEndLine", "End line"],
+  ["selectedText", "Selected text"],
+  ["diffSide", "Diff side"],
 ]);
 
 async function copyPath(path: string) {

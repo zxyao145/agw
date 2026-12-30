@@ -281,6 +281,10 @@ internal sealed class HistoryRecordingAgent : DelegatingAIAgent
     {
         try
         {
+            // 退出租约时只清理本地记录，不再将旧实例的半条回复排入历史。
+            // On lease loss only clean up locally; never enqueue the old worker's partial answer.
+            if (ExecutionScope.Current?.Turn?.OwnershipLost.IsCancellationRequested == true)
+                return;
             await PersistStagedInputAsync(recording, CancellationToken.None).ConfigureAwait(false);
             await recording.FinishAsync(completed, CancellationToken.None).ConfigureAwait(false);
         }

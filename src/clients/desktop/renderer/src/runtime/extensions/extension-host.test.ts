@@ -564,6 +564,29 @@ test("Source registers the window Chat button with the current file context", ()
   assert.equal(host.getSnapshot().floatingChatButton, null);
 });
 
+test("Source opens with the last location and clears it when switching files", () => {
+  const file = { projectRelativePath: "first.md" };
+  const line = { ...file, lineNumber: "4", lineText: "first line" };
+  host.setSourceFloatingChatContext(file);
+  host.updateSourceFloatingChatLocation(line);
+  host.openFloatingChatButton("source");
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, line);
+  const selected = {
+    ...file,
+    selectedText: "first",
+    selectionStartLine: "4",
+    selectionEndLine: "4",
+  };
+  host.updateSourceFloatingChatLocation(selected);
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, selected);
+  host.closeSourceFloatingChat();
+  const second = { projectRelativePath: "second.md" };
+  host.setSourceFloatingChatContext(second);
+  host.openFloatingChatButton("source");
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, second);
+  host.closeSourceFloatingChat();
+});
+
 test("full workspace views keep the Source chat after its component unmounts", async () => {
   host.tabs.activate(viewerTab);
   const context = { projectRelativePath: "notes.md" };
@@ -643,12 +666,15 @@ test("floating Chat handles survive retained-view hide and keep registrations pe
   const file = fileNamed("notes.md");
   const viewer = await showLoaded(VIEWER, file);
   const outline = await showLoaded(OUTLINE, file);
+  assert.equal(host.hasFloatingChat(VIEWER), false);
   const viewerChat = await (
     await viewer.page.api
   ).chat.createFloatingChat({
     context: { projectRelativePath: "viewer.md" },
   });
   const viewerOwner = host.getSnapshot().floatingChatButton?.owner;
+  assert.equal(host.hasFloatingChat(VIEWER), true);
+  assert.equal(host.hasFloatingChat(OUTLINE), false);
   assert.ok(viewerOwner);
   const outlineChat = await (
     await outline.page.api
@@ -668,6 +694,7 @@ test("floating Chat handles survive retained-view hide and keep registrations pe
   assert.equal(host.getSnapshot().floatingChat?.open, true);
   await viewerChat.close();
   await viewerChat.dispose();
+  assert.equal(host.hasFloatingChat(VIEWER), false);
   await outlineChat.setContext({ projectRelativePath: "outline-still-available.md" });
   await outlineChat.dispose();
   assert.equal(host.getSnapshot().floatingChatButton, null);

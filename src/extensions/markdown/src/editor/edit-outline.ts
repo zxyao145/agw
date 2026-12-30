@@ -1,8 +1,37 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import GithubSlugger from "github-slugger";
 
 import { isOutlineLevel, outlineLabel, sameOutline, type OutlineHeading } from "../shared/outline";
 import { editsTextOutside } from "./changed-ranges";
+
+/** 锚点包含全部六级标题，按 Preview 的顺序编号。Anchors include all six levels, numbered in Preview order. */
+export function headingPosition(doc: ProseMirrorNode, id: string): number | null {
+  const slugger = new GithubSlugger();
+  const footnotes = new Map<string, number>();
+  function leafText(node: ProseMirrorNode): string {
+    if (node.type.name === "rawInline") return String(node.attrs.raw);
+    if (node.type.name !== "footnoteReference") return "";
+    const label = String(node.attrs.label);
+    if (!footnotes.has(label)) footnotes.set(label, footnotes.size + 1);
+    return String(footnotes.get(label));
+  }
+
+  let position: number | null = null;
+  doc.descendants((node, pos) => {
+    if (position !== null) return false;
+    if (node.type.name === "footnoteReference") leafText(node);
+    if (node.type.name !== "heading") return true;
+    if (slugger.slug(node.textBetween(0, node.content.size, "", leafText)) === id) position = pos;
+    return false;
+  });
+  return position;
+}
+
+export function focusHeading(editor: Editor, pos: number): void {
+  editor.commands.focus(pos + 1, { scrollIntoView: false });
+  (editor.view.nodeDOM(pos) as HTMLElement).scrollIntoView({ block: "start" });
+}
 
 export class EditOutline {
   private document: ProseMirrorNode | undefined;

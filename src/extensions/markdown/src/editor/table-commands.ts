@@ -5,6 +5,7 @@ import {
   IconColumnInsertLeft,
   IconColumnInsertRight,
   IconColumnRemove,
+  IconColumns,
   IconRowInsertBottom,
   IconRowInsertTop,
   IconRowRemove,
@@ -12,7 +13,9 @@ import {
   type TablerIcon,
 } from "@tabler/icons-react";
 import type { Editor } from "@tiptap/core";
-import { TableMap } from "@tiptap/pm/tables";
+import { closeHistory } from "@tiptap/pm/history";
+import { addColumn, selectedRect, TableMap } from "@tiptap/pm/tables";
+import type { EditorView } from "@tiptap/pm/view";
 
 // 表格工具条的操作（设计 5.7），工具条按 icon 显示按钮，title 是 tooltip 与无障碍名称。插入行之后的单元格类型与对齐方式由
 // table-normalization 补齐。
@@ -20,6 +23,36 @@ import { TableMap } from "@tiptap/pm/tables";
 // and accessible name. table-normalization fixes cell types and alignment after rows are inserted.
 
 export type TableAlign = "left" | "center" | "right";
+
+/** 整次拖动或恢复只产生一次编辑。Commit a resize or reset as one edit. */
+export function setTableWidths(view: EditorView, pos: number, widths: number[] | null): void {
+  const { tr } = view.state;
+  const table = tr.doc.nodeAt(pos)!;
+  table.forEach((row, rowOffset) => {
+    row.forEach((cell, cellOffset, column) => {
+      const width = widths?.[column];
+      if (cell.attrs.colwidth?.[0] === width) return;
+      tr.setNodeAttribute(pos + 2 + rowOffset + cellOffset, "colwidth", width ? [width] : null);
+    });
+  });
+  if (tr.docChanged) view.dispatch(closeHistory(tr));
+}
+
+function insertColumn(editor: Editor, before: boolean): boolean {
+  const rect = selectedRect(editor.state);
+  const column = before ? rect.left : rect.right;
+  const width = rect.table.firstChild!.child(before ? column : column - 1).attrs.colwidth;
+  const tr = addColumn(editor.state.tr, rect, column);
+  if (width) {
+    const table = tr.doc.nodeAt(rect.tableStart - 1)!;
+    const map = TableMap.get(table);
+    for (let row = 0; row < map.height; row++) {
+      tr.setNodeAttribute(rect.tableStart + map.map[row * map.width + column], "colwidth", width);
+    }
+  }
+  editor.view.dispatch(tr);
+  return true;
+}
 
 /** 把光标所在列的全部单元格设为 `align`。Sets every cell of the cursor's column to `align`. */
 function alignColumn(editor: Editor, align: TableAlign): boolean {
@@ -61,12 +94,12 @@ export const TABLE_ACTIONS: readonly {
   {
     title: "Insert column left",
     icon: IconColumnInsertLeft,
-    run: (editor) => editor.commands.addColumnBefore(),
+    run: (editor) => insertColumn(editor, true),
   },
   {
     title: "Insert column right",
     icon: IconColumnInsertRight,
-    run: (editor) => editor.commands.addColumnAfter(),
+    run: (editor) => insertColumn(editor, false),
   },
   { title: "Delete row", icon: IconRowRemove, run: (editor) => editor.commands.deleteRow() },
   {
@@ -81,5 +114,13 @@ export const TABLE_ACTIONS: readonly {
     run: (editor) => alignColumn(editor, "center"),
   },
   { title: "Align right", icon: IconAlignRight, run: (editor) => alignColumn(editor, "right") },
+  {
+    title: "Reset column widths",
+    icon: IconColumns,
+    run: (editor) => {
+      setTableWidths(editor.view, selectedRect(editor.state).tableStart - 1, null);
+      return true;
+    },
+  },
   { title: "Delete table", icon: IconTrash, run: (editor) => editor.commands.deleteTable() },
 ];

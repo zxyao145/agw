@@ -45,7 +45,7 @@ export default function PlanCard({
     <>
       {leadingMarkdown ? (
         <div className="msg-content mb-4">
-          <MarkdownView markdown={leadingMarkdown} />
+          <MarkdownView markdown={leadingMarkdown} mermaid />
         </div>
       ) : null}
       <section
@@ -79,12 +79,12 @@ export default function PlanCard({
           className="msg-content pt-3 pb-5 sm:pt-4 sm:pb-6"
           style={{ "--agw-prose-font-size": "var(--text-15)" } as React.CSSProperties}
         >
-          <MarkdownView markdown={markdown} />
+          <MarkdownView markdown={markdown} mermaid />
         </div>
       </section>
       {trailingMarkdown ? (
         <div className="msg-content mt-4">
-          <MarkdownView markdown={trailingMarkdown} />
+          <MarkdownView markdown={trailingMarkdown} mermaid />
         </div>
       ) : null}
     </>

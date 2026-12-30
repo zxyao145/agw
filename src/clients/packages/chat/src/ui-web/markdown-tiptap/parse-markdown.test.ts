@@ -102,6 +102,19 @@ test("fenced code blocks keep their language, fence style and content", () => {
   }
 });
 
+test("Mermaid rendering starts only at the matching closing fence", () => {
+  const source = "flowchart LR\nA-->B";
+  for (const [input, closed] of [
+    ["~~~Mermaid title=x\n" + source, false],
+    ["~~~Mermaid title=x\n" + source + "\n~~~~  ", true],
+    [FENCE + "`mermaid\n" + source + "\n" + FENCE, false],
+    [FENCE + "mermaid\n" + source + "\n" + FENCE + " more", false],
+    [FENCE + "mermaid\r\n" + source + "\r\n" + FENCE, true],
+  ] as const) {
+    assert.equal(blocks(input)[0].attrs?.mermaidClosed, closed, input);
+  }
+});
+
 test("indented code is not fenced and fenced indentation survives normalization", () => {
   const [, indented] = blocks("text\n\n    const answer = 42;");
   assert.deepEqual(indented.attrs, { language: null, fenced: false });

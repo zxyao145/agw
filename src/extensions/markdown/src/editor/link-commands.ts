@@ -4,11 +4,12 @@ import type { EditorState } from "@tiptap/pm/state";
 
 import { classifyLink } from "../markdown/markdown-links";
 import { notifyFailure } from "../shared/errors";
+import { focusHeading, headingPosition } from "./edit-outline";
 import { markdownDefinitionsKey, resolveReference } from "./markdown-definitions";
 
-// 链接的命令（设计 5.7）：Apply 设置地址（引用式链接改为普通链接），Remove 去掉链接，Open 打开文件或外部地址。
+// 链接的命令（设计 5.7）：Apply 设置地址（引用式链接改为普通链接），Remove 去掉链接，Open 跳转到链接目标。
 // Link commands (design section 5.7): Apply sets the address (a reference link becomes a plain link), Remove drops
-// the link, Open opens a project file or an external address.
+// the link, Open follows the link.
 
 export type CurrentLink = {
   readonly from: number;
@@ -73,15 +74,24 @@ export function removeLink(editor: Editor): boolean {
   return editor.chain().extendMarkRange("link").unsetLink().run();
 }
 
-/**
- * 打开链接：相对路径调用 `workspace.openFile`，`http`、`https` 调用 `ui.openExternal`，其他地址不响应（规则与
- * markdown-links.ts 相同）。返回是否打开。
- * Opens a link: relative paths call `workspace.openFile`, `http` and `https` call `ui.openExternal`, other addresses
- * do nothing (the rules of markdown-links.ts). Returns whether it opened.
- */
-export function openLink(api: ExtensionApi, fileUri: string, href: string): boolean {
+/** 跳转到当前文档的锚点或打开链接。Follows an anchor in the current document or opens a link. */
+export function openLink(
+  editor: Editor,
+  api: ExtensionApi,
+  fileUri: string,
+  href: string,
+): boolean {
   const target = classifyLink(fileUri, href);
-  if (target.kind === "file") notifyFailure(api, api.workspace.openFile(target.uri));
+  if (target.kind === "anchor") {
+    if (target.id === "") {
+      editor.commands.focus("start", { scrollIntoView: false });
+      editor.view.dom.closest(".edit-scroll")!.scrollTop = 0;
+      return true;
+    }
+    const pos = headingPosition(editor.state.doc, target.id);
+    if (pos === null) return false;
+    focusHeading(editor, pos);
+  } else if (target.kind === "file") notifyFailure(api, api.workspace.openFile(target.uri));
   else if (target.kind === "external") notifyFailure(api, api.ui.openExternal(target.url));
   else return false;
   return true;

@@ -80,7 +80,7 @@ export function LinkMenu({
           <MenuButton
             label="Open"
             disabled={!link.href}
-            onClick={() => openLink(api, fileUri(), link.href!)}
+            onClick={() => openLink(editor, api, fileUri(), link.href!)}
           />
           <MenuButton label="Edit" onClick={() => setEditing(true)} />
           <MenuButton

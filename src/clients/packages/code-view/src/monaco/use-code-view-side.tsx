@@ -1,8 +1,9 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 
-import type { CodeViewSideProps } from "../types";
-import { LineActionController } from "./line-zone-action";
+import { CodeViewLocationContext } from "../source-editor-scope";
+import type { CodeDiffSide, CodeViewSideProps } from "../types";
+import { LINE_TARGETS, LineActionController } from "./line-zone-action";
 import { LineZoneLayer } from "./line-zones";
 import type { monaco } from "./setup";
 
@@ -61,15 +62,71 @@ function sameContainers(
   return true;
 }
 
+function useCodeViewLocation(
+  side: EditorSide | null,
+  diffSide: string | undefined,
+  opposite: EditorSide | undefined,
+) {
+  const report = React.useContext(CodeViewLocationContext);
+  React.useEffect(() => {
+    if (!side || !report) return;
+    const { editor } = side;
+    const model = editor.getModel();
+    if (!model) return;
+    const source = diffSide === undefined ? {} : { diffSide };
+    let hovered: number | undefined;
+    const update = () => {
+      const selection = editor.getSelection();
+      if (!selection || editor.getModel() !== model) return;
+      if (!selection.isEmpty()) {
+        report({
+          ...source,
+          selectionStartLine: selection.startLineNumber,
+          selectionEndLine: selection.endLineNumber,
+          selectedText: model.getValueInRange(selection),
+        });
+      } else {
+        const lineNumber = hovered ?? selection.positionLineNumber;
+        report({ ...source, lineNumber, lineText: model.getLineContent(lineNumber) });
+      }
+    };
+    const onChange = () => {
+      hovered = undefined;
+      update();
+    };
+    if (editor.getSelection()?.isEmpty() === false) update();
+    const listeners = [
+      editor.onMouseMove(({ target }) => {
+        const line = target.position?.lineNumber;
+        if (!line || line === hovered || !LINE_TARGETS.has(target.type)) return;
+        if (opposite?.editor.getSelection()?.isEmpty() === false) return;
+        hovered = line;
+        if (editor.getSelection()?.isEmpty()) update();
+      }),
+      editor.onMouseLeave(() => {
+        hovered = undefined;
+      }),
+      editor.onDidChangeCursorSelection(onChange),
+      editor.onDidChangeModelContent(onChange),
+    ];
+    return () => {
+      for (const listener of listeners) listener.dispose();
+      report(null);
+    };
+  }, [side, report, diffSide, opposite]);
+}
+
 /**
  * 让一个编辑器显示 `props` 的行区域、行操作与整行标记；返回渲染行区域内容的 portal。
  * Makes one editor show the line zones, line action and marks of `props`; returns the portals of the zone content.
  */
 export function useCodeViewSide(
   side: EditorSide | null,
-  props: CodeViewSideProps,
+  props: CodeViewSideProps | CodeDiffSide,
+  opposite?: EditorSide,
 ): React.ReactNode {
   const [containers, setContainers] = React.useState(NO_CONTAINERS);
+  useCodeViewLocation(side, "label" in props ? props.label : undefined, opposite);
 
   React.useLayoutEffect(() => {
     if (side === null) return;

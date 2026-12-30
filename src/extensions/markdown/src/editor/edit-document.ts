@@ -11,7 +11,7 @@ import { EditOutline } from "./edit-outline";
 import { EditSearch } from "./edit-search";
 import { EditUi } from "./edit-ui";
 import { loadMarkdown, type LoadedMarkdown, type MarkdownBaseline } from "./markdown-loader";
-import { MarkdownRoundTripError, writeMarkdown } from "./markdown-writer";
+import { composeMarkdown, MarkdownRoundTripError, writeMarkdown } from "./markdown-writer";
 import { SlashMenuStore } from "./slash-command";
 
 // Mixed 打开的文档（设计 5.7 "文档会话的接入"）：Tiptap 编辑器与它的文档会话。快照为 `editor.state.doc`，未修改的子树
@@ -102,6 +102,7 @@ export class EditDocument {
   /** 文档快照到它在磁盘上的 Markdown 基线：载入的文档与每个序列化过的快照。Document snapshots to their Markdown
    *  baseline on disk: the loaded document and every serialized snapshot. */
   private readonly baselines = new WeakMap<ProseMirrorNode, MarkdownBaseline>();
+  private latestBaseline: MarkdownBaseline | null = null;
   private edits = 0;
   private readonly recent = new RecentMarkdown<LoadedMarkdown>();
 
@@ -167,6 +168,15 @@ export class EditDocument {
     return this.session.show(file);
   }
 
+  public currentMarkdown(): MarkdownBaseline | null {
+    const { doc } = this.editor.state;
+    const saved = this.baselines.get(doc);
+    if (saved) return saved;
+    if (!this.latestBaseline) return null;
+    const { text, blocks } = composeMarkdown(this.latestBaseline, doc);
+    return { source: text, doc, blocks };
+  }
+
   public dispose(): void {
     this.session.dispose();
     this.outline.dispose();
@@ -190,7 +200,8 @@ export class EditDocument {
     const { doc } = state.apply(load);
     this.editor.view.updateState(EditorState.create({ doc, plugins: state.plugins }));
     this.search.restore();
-    this.baselines.set(this.editor.state.doc, editorBaseline(loaded, this.editor.state.doc));
+    this.latestBaseline = editorBaseline(loaded, this.editor.state.doc);
+    this.baselines.set(this.editor.state.doc, this.latestBaseline);
   }
 
   private serialize(snapshot: ProseMirrorNode, baseline: ProseMirrorNode): string {
@@ -210,6 +221,7 @@ export class EditDocument {
     // encoding): the baseline's source is written.
     const written = result ?? { text: markdown.source, baseline: { ...markdown, doc: snapshot } };
     this.baselines.set(snapshot, written.baseline);
+    this.latestBaseline = written.baseline;
     return written.text;
   }
 }

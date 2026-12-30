@@ -12,9 +12,11 @@ import { createRoot } from "react-dom/client";
 import {
   CodeDiffViewer,
   CodeViewAppearanceProvider,
+  CodeViewLocationContext,
   CodeViewer,
   type CodeEol,
   type CodeTextModel,
+  type CodeViewLocation,
   type LineZone,
   remapLine,
 } from "../../src/index";
@@ -50,6 +52,7 @@ declare global {
       reattachAndCheckLongLines(): Promise<boolean>;
       showOverlays(): Promise<void>;
       calls: unknown[][];
+      location: CodeViewLocation | null;
       /** 编辑器提供的格式化函数；没有时为 null。The editor's format function, or null. */
       format: (() => void) | null;
       text: {
@@ -103,6 +106,7 @@ function requireModel(): CodeTextModel {
 
 window.fixture = {
   calls: [],
+  location: null,
   format: null,
   set: update,
   async editor() {
@@ -193,6 +197,10 @@ function sideProps(side: string, zoneLines: readonly number[], current: FixtureS
   };
 }
 
+function reportLocation(location: CodeViewLocation | null) {
+  window.fixture.location = location;
+}
+
 function App() {
   const current = useFixtureState();
   let body: React.ReactNode;
@@ -258,7 +266,7 @@ function App() {
           className={`${current.card ? "card " : ""}flex min-h-0 flex-1 flex-col`}
           style={{ width: current.width ?? undefined }}
         >
-          {body}
+          <CodeViewLocationContext value={reportLocation}>{body}</CodeViewLocationContext>
         </div>
       </div>
     </CodeViewAppearanceProvider>

@@ -53,7 +53,12 @@ internal sealed class HistoryRecording
         _normalizedContextId = ContextIdUtil.NormalizeContextId(scope.ContextId);
         _store = store;
         _adapter = adapter;
-        _projection = new AgentMessageProjection(scope, timeProvider);
+        _projection = new AgentMessageProjection(
+            scope,
+            timeProvider,
+            deferStreamingText: ExecutionScope.Current
+                is { Turn.Lease: not null, Context.Node: null, Context.RuntimeType: AgentRuntimeType.Agent }
+        );
         _agentName = string.IsNullOrWhiteSpace(agentName) ? null : agentName.Trim();
         Transient = transient;
         _structuredResult = structuredResult;
@@ -237,8 +242,7 @@ internal sealed class HistoryRecording
 
     internal async ValueTask FinishAsync(bool completed, CancellationToken cancellationToken)
     {
-        if (completed && !_failed)
-            _projection.Complete();
+        _projection.Complete(completed && !_failed);
         await ScheduleAsync(1, cancellationToken).ConfigureAwait(false);
     }
 

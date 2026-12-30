@@ -1,6 +1,7 @@
 import { defineView, type FileViewerParams } from "@agw/extension-sdk";
 import { createRoot } from "react-dom/client";
 
+import { createMarkdownChat } from "../editor/floating-chat-context";
 import { RecentMarkdown } from "../markdown/recent-markdown";
 import { applyDocumentFontSize } from "../shared/apply-font-sizes";
 import { createFindBarMemory } from "../shared/find-bar";
@@ -23,6 +24,7 @@ const root = createRoot(container);
 
 const gate = createSettingsGate(root, (api, settings, params) => {
   const fontSize = applyDocumentFontSize(api, settings);
+  const floatingChat = createMarkdownChat(api, (params as FileViewerParams).file);
   // 打开与每次 show 都加 1，文档随之重新读取。Incremented by the open and every show, so the document reads again.
   let shown = 0;
   // 切换文件后搜索栏由此恢复。The find bar restores from this after a file switch.
@@ -43,15 +45,21 @@ const gate = createSettingsGate(root, (api, settings, params) => {
         shown={shown}
         findMemory={findMemory}
         recent={recent}
+        onLocation={floatingChat.update}
       />,
     );
   };
   render(params);
   return {
-    show: render,
-    dispose() {
+    show(next) {
+      floatingChat.show((next as FileViewerParams).file);
+      render(next);
+    },
+    hide: floatingChat.hide,
+    async dispose() {
       fontSize.dispose();
       root.unmount();
+      await floatingChat.dispose();
     },
   };
 });

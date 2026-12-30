@@ -41,6 +41,8 @@
     "katex": "0.18.7",
     "marked": "catalog:",
     "marked-footnote": "catalog:",
+    "mdast-util-from-markdown": "catalog:",
+    "mermaid": "catalog:",
     "micromark-util-decode-string": "catalog:",
     "react-markdown": "catalog:",
     "rehype-katex": "7.0.1",
