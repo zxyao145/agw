@@ -2136,6 +2136,9 @@ async function bundledDefaults(): Promise<void> {
       EXTENSION_IDS.imageViewer,
       EXTENSION_IDS.softTheme,
       EXTENSION_IDS.mountainPaperTheme,
+      EXTENSION_IDS.turrellHaloTheme,
+      EXTENSION_IDS.urushiMakieTheme,
+      EXTENSION_IDS.svalbardFjordTheme,
     ].sort(),
   );
   await untilStatus(EXTENSION_IDS.imageViewer, "Active");
@@ -8530,6 +8533,9 @@ async function appearanceSettings(): Promise<void> {
 const SOFT_THEME = `${EXTENSION_IDS.softTheme}:soft`;
 const WARM_THEME = `${EXTENSION_IDS.warmMinimalismTheme}:warm-minimalism`;
 const MOUNTAIN_PAPER_THEME = `${EXTENSION_IDS.mountainPaperTheme}:mountain-paper`;
+const TURRELL_HALO_THEME = `${EXTENSION_IDS.turrellHaloTheme}:turrell-halo`;
+const URUSHI_MAKIE_THEME = `${EXTENSION_IDS.urushiMakieTheme}:urushi-makie`;
+const SVALBARD_FJORD_THEME = `${EXTENSION_IDS.svalbardFjordTheme}:svalbard-fjord`;
 const CONTRAST_THEME = `${EXTENSION_IDS.contrastTheme}:contrast`;
 const RING_THEME = `${EXTENSION_IDS.contrastTheme}:ring`;
 const THEME_SELECT = `document.getElementById("appearance-theme")`;
@@ -8739,6 +8745,9 @@ async function themeSelection(): Promise<void> {
     EXTENSION_IDS.softTheme,
     EXTENSION_IDS.warmMinimalismTheme,
     EXTENSION_IDS.mountainPaperTheme,
+    EXTENSION_IDS.svalbardFjordTheme,
+    EXTENSION_IDS.turrellHaloTheme,
+    EXTENSION_IDS.urushiMakieTheme,
   ]);
   assert.equal(
     await evalHost<string>(
@@ -8842,7 +8851,10 @@ async function themeSelection(): Promise<void> {
       [RING_THEME, "Ring only"],
       [SOFT_THEME, "Soft"],
       [WARM_THEME, "Warm Minimalism"],
-      [MOUNTAIN_PAPER_THEME, "暖纸山居 (CSS)"],
+      [MOUNTAIN_PAPER_THEME, "暖纸山居"],
+      [TURRELL_HALO_THEME, "浮光掠影"],
+      [URUSHI_MAKIE_THEME, "漆器莳绘"],
+      [SVALBARD_FJORD_THEME, "极昼冰川"],
     ],
   );
   pass("a theme extension installed from a folder lists its themes in the select once enabled");

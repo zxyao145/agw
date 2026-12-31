@@ -570,17 +570,22 @@ test("FilesSidebar_CreateRevealAndSearch_UsesRealProjectFilesAndPreservesSelecti
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await checkColors();
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await page.addStyleTag({
-    path: resolve("../../extensions/mountain-paper-theme/themes/mountain-paper.css"),
-  });
-  await page.evaluate(() => document.documentElement.setAttribute("data-extension-theme", ""));
-  assert.equal(
-    await treeItem("guide.md")
-      .locator(".agw-file-name")
-      .evaluate((node) => getComputedStyle(node).fontSize),
-    "13px",
-  );
-  await checkColors();
+  const bundledCssThemes = ["mountain-paper", "turrell-halo", "urushi-makie", "svalbard-fjord"];
+  for (const [index, theme] of bundledCssThemes.entries()) {
+    const tag = await page.addStyleTag({
+      path: resolve(`../../extensions/${theme}-theme/themes/${theme}.css`),
+    });
+    await page.evaluate(() => document.documentElement.setAttribute("data-extension-theme", ""));
+    assert.equal(
+      await treeItem("guide.md")
+        .locator(".agw-file-name")
+        .evaluate((node) => getComputedStyle(node).fontSize),
+      "13px",
+    );
+    await checkColors();
+    if (index < bundledCssThemes.length - 1)
+      await tag.evaluate((node) => node.parentNode?.removeChild(node));
+  }
   await page.getByRole("combobox", { name: "Project directory" }).click();
   await page.getByRole("option", { name: /extra-/ }).click();
   await treeItem("extra.txt").waitFor();

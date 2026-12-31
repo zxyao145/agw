@@ -379,6 +379,21 @@ test("the bundled mountain paper theme loads from its manifest", async () => {
   assert.equal(entry.themes[0]?.title, "暖纸山居");
 });
 
+test("the bundled CSS themes load from their manifests", async () => {
+  for (const [slug, id, title] of [
+    ["turrell-halo-theme", "turrell-halo", "浮光掠影"],
+    ["urushi-makie-theme", "urushi-makie", "漆器莳绘"],
+    ["svalbard-fjord-theme", "svalbard-fjord", "极昼冰川"],
+  ] as const) {
+    const directory = join(process.cwd(), `../../extensions/${slug}`);
+    const entry = await readExtensionDirectory(directory, APP_VERSION, null);
+    assert.deepEqual(entry.errors, [], slug);
+    assert.equal(entry.themes[0]?.format, "css", slug);
+    assert.equal(entry.themes[0]?.id, id, slug);
+    assert.equal(entry.themes[0]?.title, title, slug);
+  }
+});
+
 const CSS_THEME_MANIFEST = {
   ...THEME_MANIFEST,
   contributes: { themes: [{ id: "paper", title: "Paper", path: "themes/paper.css" }] },

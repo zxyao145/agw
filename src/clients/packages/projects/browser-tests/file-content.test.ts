@@ -193,10 +193,17 @@ test("FileContent_ViewSwitch_KeepsSegmentsStableAndFitsNarrowPanes", async (t) =
   assert.ok(initial.every(({ width }) => Math.abs(width - initial[0].width) < 1));
   await selectTab(page, VIEWERS[0].id);
   assert.deepEqual(await layout(), initial);
-  for (const theme of ["default", "mountain-paper"]) {
-    if (theme === "mountain-paper") {
-      await page.addStyleTag({
-        path: resolve("../../../extensions/mountain-paper-theme/themes/mountain-paper.css"),
+  for (const theme of [
+    "default",
+    "mountain-paper",
+    "turrell-halo",
+    "urushi-makie",
+    "svalbard-fjord",
+  ]) {
+    let tag: Awaited<ReturnType<typeof page.addStyleTag>> | null = null;
+    if (theme !== "default") {
+      tag = await page.addStyleTag({
+        path: resolve(`../../../extensions/${theme}-theme/themes/${theme}.css`),
       });
     }
     for (const dark of [false, true]) {
@@ -213,6 +220,7 @@ test("FileContent_ViewSwitch_KeepsSegmentsStableAndFitsNarrowPanes", async (t) =
       ]);
       assert.notEqual(colors[0], colors[1], theme);
     }
+    await tag?.evaluate((node) => node.parentNode?.removeChild(node));
   }
   await page.locator(".agw-file-content").evaluate((node) => {
     (node as HTMLElement).style.width = "340px";

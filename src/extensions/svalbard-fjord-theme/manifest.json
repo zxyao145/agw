@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "id": "01a2cc65-c8b0-7610-bb75-e5b969d58137",
+  "name": "极昼冰川",
+  "version": "1.0.0",
+  "description": "Faceted Arctic fjord geometric backdrops with floating glacier-quartz and polar-night slate cards.",
+  "author": "Agw",
+  "contributes": {
+    "themes": [{ "id": "svalbard-fjord", "title": "极昼冰川", "path": "themes/svalbard-fjord.css" }]
+  }
+}

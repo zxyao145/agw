@@ -1,0 +1,271 @@
+/* 漆器莳绘：桑皮和纸与吕色黑漆表面，配暗金莳绘边线、正统朱砂印色与赤月水影空对话景致。
+   Urushi Maki-e: Mulberry washi and Ro-iro black lacquer surfaces with Kinpaku gold-leaf lines, cinnabar accents and a crimson moon horizon. */
+:root {
+  --agw-sidebar-layout: unified;
+  --radius: 0.5625rem;
+  --agw-font-sans:
+    "Instrument Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", ui-sans-serif,
+    system-ui, -apple-system, sans-serif;
+  --agw-font-mono: "JetBrains Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+
+  --background: #f8f4ec;
+  --foreground: #1e1916;
+  --popover: #fdfbf6;
+  --primary: #a82420;
+  --primary-foreground: #fff9f8;
+  --secondary: #e7dfd0;
+  --muted: #ede5d6;
+  --muted-foreground: #665b52;
+  --accent: #e5dbc9;
+  --destructive: #b82925;
+  --border: #dfd5c5;
+  --input: #cfc2ae;
+  --ring: #a6782e;
+  --sidebar-accent: #fbf8f2;
+  --agw-prose-link: #991f1b;
+  --agw-user-message: #f1e8dc;
+  --agw-code-block: #f1ebe0;
+  --agw-code-block-border: #dcd1bf;
+  --agw-prose-code-background: #ece3d4;
+  --agw-server-online-halo: #2e855a;
+
+  --urushi-gold: #9e7530;
+  --urushi-sun: #b82c26;
+  --urushi-ink: #473b32;
+
+  --chart-1: #a82420;
+  --chart-2: #9e7530;
+  --chart-3: #2d6e5e;
+  --chart-4: #385a7c;
+  --chart-5: #7a4b6e;
+
+  --agw-image-backdrop: rgb(14 11 10 / 96%);
+  --agw-image-toolbar: #1d1714;
+  --agw-image-toolbar-foreground: #f2eae0;
+  --agw-image-toolbar-border: #382d20;
+  --agw-image-toolbar-hover: #2d241a;
+  --agw-image-toolbar-focus: #d8b26e;
+  --agw-image-toolbar-shadow: rgb(0 0 0 / 28%);
+
+  --color-amber-700: #8f6218;
+  --color-amber-500: #b8842c;
+  --color-amber-400: #d8b26e;
+  --color-red-700: #a82420;
+  --color-red-400: #e35b54;
+
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --sidebar: var(--muted);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --agw-sidebar-muted-foreground: var(--muted-foreground);
+  --agw-user-message-foreground: var(--foreground);
+  --agw-code-block-foreground: var(--foreground);
+  --agw-code-block-muted: var(--muted-foreground);
+  --agw-code-block-button: var(--muted-foreground);
+  --agw-code-block-button-hover: var(--foreground);
+  --agw-status-running: var(--primary);
+  --agw-agentflow-edge: var(--urushi-gold);
+}
+
+:root.dark {
+  --background: #14110f;
+  --foreground: #f2eae0;
+  --popover: #1c1714;
+  --primary: #e35b54;
+  --primary-foreground: #1f0908;
+  --secondary: #1e1815;
+  --muted: #0b0908;
+  --muted-foreground: #a89b8e;
+  --accent: #251d18;
+  --destructive: #eb665e;
+  --border: #33291d;
+  --input: #463827;
+  --ring: #d8b26e;
+  --sidebar-accent: #1c1714;
+  --agw-prose-link: #e5be78;
+  --agw-user-message: #221a16;
+  --agw-code-block: #0b0908;
+  --agw-code-block-border: #2e251a;
+  --agw-prose-code-background: #1e1815;
+  --agw-server-online-halo: #47ad7a;
+
+  --urushi-gold: #d8b26e;
+  --urushi-sun: #e04f47;
+  --urushi-ink: #d4c0a3;
+
+  --chart-1: #e35b54;
+  --chart-2: #d8b26e;
+  --chart-3: #58b89d;
+  --chart-4: #709ec9;
+  --chart-5: #c48ab5;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--primary) 22%, transparent);
+}
+
+.agw-titlebar {
+  background: var(--muted);
+  backdrop-filter: none;
+}
+
+.agw-workspace-layout:has(.agw-left-sidebar) .agw-ribbon {
+  border-right-width: 0;
+}
+
+.agw-project-tab-list {
+  background: color-mix(in oklab, var(--foreground) 4%, var(--muted));
+}
+
+.agw-project-tab.is-active {
+  background: var(--background);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--color-black) 8%, transparent),
+    inset 0 0 0 1px color-mix(in oklab, var(--urushi-gold) 36%, var(--border));
+}
+
+/* 选中侧栏图标采用金箔与朱漆镶嵌标记。
+   Active Ribbon item carries a Kinpaku gold-leaf and cinnabar lacquer inlay marker. */
+.agw-ribbon-item.is-active {
+  background: var(--sidebar-accent);
+  color: var(--primary);
+  box-shadow:
+    inset 2px 0 0 var(--urushi-gold),
+    0 1px 2px color-mix(in oklab, var(--color-black) 8%, transparent);
+}
+
+.agw-workspace-toolbar {
+  background: color-mix(in oklab, var(--muted) 45%, var(--background));
+}
+
+.agw-workspace-tab.is-active {
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--urushi-gold) 32%, var(--border));
+}
+
+.agw-file-explorer {
+  --agw-file-folder: #9e6b24;
+  --agw-file-document: #355e82;
+  --agw-file-data: #b05225;
+  --agw-file-code: #236e5d;
+  --agw-file-style: #6e488c;
+  --agw-file-media: #a82c3a;
+  --agw-file-test: #2e7544;
+  --agw-file-book: #4b548f;
+}
+
+.dark .agw-file-explorer {
+  --agw-file-folder: #dfb974;
+  --agw-file-document: #7eaad1;
+  --agw-file-data: #e89568;
+  --agw-file-code: #65bfa8;
+  --agw-file-style: #b898d9;
+  --agw-file-media: #e8727e;
+  --agw-file-test: #72c48a;
+  --agw-file-book: #9ba3db;
+}
+
+.agw-msg-user {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--urushi-gold) 26%, var(--border));
+}
+
+.msg-content-md-code-block {
+  border: 1px solid var(--agw-code-block-border);
+  box-shadow: none;
+}
+
+.agw-chat-input {
+  background: var(--popover);
+  border-color: var(--input);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--color-black) 7%, transparent);
+}
+
+.agw-chat-input:focus-within {
+  border-color: var(--urushi-gold);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--urushi-gold) 18%, transparent);
+}
+
+/* 空对话赤月金波景致：朱砂圆月、金雾光晕与漆黑层峦水影。
+   Empty-chat crimson moon vignette: cinnabar moon disc, golden mist halo and layered lacquer mountain reflections. */
+.agw-chat-column[data-empty] {
+  --lacquer-sun: color-mix(in oklab, var(--urushi-sun) 66%, transparent);
+  --lacquer-gold: color-mix(in oklab, var(--urushi-gold) 26%, transparent);
+  --lacquer-ridge: color-mix(in oklab, var(--urushi-ink) 20%, transparent);
+  background:
+    radial-gradient(circle at 64% 34%, var(--lacquer-sun) 0 11%, transparent 11.4%) center top /
+      min(94%, 26rem) min(12vw, 7rem) no-repeat,
+    radial-gradient(circle at 64% 34%, var(--lacquer-gold) 0 21%, transparent 46%) center top /
+      min(94%, 26rem) min(12vw, 7rem) no-repeat,
+    radial-gradient(30% 1.8% at 64% 92%, var(--lacquer-gold) 0 72%, transparent 100%) center top /
+      min(94%, 26rem) min(12vw, 7rem) no-repeat,
+    radial-gradient(18% 1.4% at 64% 97%, var(--lacquer-sun) 0 65%, transparent 100%) center top /
+      min(94%, 26rem) min(12vw, 7rem) no-repeat;
+}
+
+.agw-chat-column[data-empty]::before,
+.agw-chat-column[data-empty]::after {
+  content: "";
+  order: -1;
+  pointer-events: none;
+  flex: none;
+  align-self: center;
+  width: min(94%, 26rem);
+  height: min(12vw, 7rem);
+  background: var(--lacquer-ridge);
+  clip-path: polygon(
+    0 86%,
+    11% 71%,
+    19% 74%,
+    32% 44%,
+    40% 56%,
+    47% 52%,
+    58% 72%,
+    71% 76%,
+    82% 58%,
+    89% 66%,
+    100% 82%,
+    100% 86%
+  );
+}
+
+.agw-chat-column[data-empty]::after {
+  margin-top: max(-12vw, -7rem);
+  background: color-mix(in oklab, var(--urushi-ink) 54%, transparent);
+  clip-path: polygon(
+    4% 88%,
+    14% 78%,
+    22% 80%,
+    25% 79%,
+    25% 68%,
+    22% 67%,
+    21% 65%,
+    33% 65%,
+    32% 67%,
+    29% 68%,
+    29% 79%,
+    35% 81%,
+    44% 86%,
+    96% 86%,
+    96% 88%
+  );
+}
+
+@media (max-height: 480px) {
+  .agw-chat-column[data-empty] {
+    background: none;
+  }
+
+  .agw-chat-column[data-empty]::before,
+  .agw-chat-column[data-empty]::after {
+    content: none;
+  }
+}

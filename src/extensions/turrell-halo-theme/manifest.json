@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "id": "01a2cc65-c89c-7f7b-a068-27ac3bd9a37e",
+  "name": "浮光掠影",
+  "version": "1.0.0",
+  "description": "Geometric twilight light-field backdrops with floating museum alabaster and obsidian cards.",
+  "author": "Agw",
+  "contributes": {
+    "themes": [{ "id": "turrell-halo", "title": "浮光掠影", "path": "themes/turrell-halo.css" }]
+  }
+}

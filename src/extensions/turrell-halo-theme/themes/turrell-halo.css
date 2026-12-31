@@ -1,0 +1,265 @@
+/* 浮光掠影：几何暮光与天青光场背板，托起悬浮圆角画廊卡片与穹顶天窗空对话构图。
+   Turrell Halo: Geometric dusk and cerulean light-field backdrops with floating gallery cards and a skyspace portal vignette. */
+:root {
+  --agw-sidebar-layout: unified;
+  --radius: 0.75rem;
+  --agw-font-sans:
+    "Instrument Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", ui-sans-serif,
+    system-ui, -apple-system, sans-serif;
+  --agw-font-mono: "JetBrains Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+
+  --background: #f8f4ee;
+  --foreground: #1a1817;
+  --card: #fffdf9;
+  --card-foreground: #1a1817;
+  --popover: #ffffff;
+  --popover-foreground: #1a1817;
+  --primary: #c44527;
+  --primary-foreground: #fffaf8;
+  --secondary: #ece4da;
+  --secondary-foreground: #1a1817;
+  --muted: #ede6dc;
+  --muted-foreground: #665e58;
+  --accent: #f6e7df;
+  --accent-foreground: #1a1817;
+  --destructive: #c4302b;
+  --border: #e3dad0;
+  --input: #d6cabd;
+  --ring: #d45637;
+
+  --sidebar: #f0e9e0;
+  --sidebar-foreground: #1a1817;
+  --sidebar-primary: #c44527;
+  --sidebar-primary-foreground: #fffaf8;
+  --sidebar-accent: #fffdf9;
+  --sidebar-accent-foreground: #1a1817;
+  --sidebar-border: #e1d8cd;
+  --sidebar-ring: #d45637;
+  --agw-sidebar-muted-foreground: #665e58;
+
+  --agw-prose-link: #b33b1e;
+  --agw-user-message: #f8ede6;
+  --agw-user-message-foreground: #1a1817;
+  --agw-code-block: #f5f0e9;
+  --agw-code-block-foreground: #1a1817;
+  --agw-code-block-muted: #665e58;
+  --agw-code-block-border: #e2d8cc;
+  --agw-code-block-button: #665e58;
+  --agw-code-block-button-hover: #1a1817;
+  --agw-prose-code-background: #f2ece3;
+
+  --agw-status-running: #c44527;
+  --agw-server-online-halo: #2b9a66;
+  --agw-agentflow-edge: #786e66;
+  --halo-warm: #d95a38;
+  --halo-cool: #5c8ec7;
+  --halo-beam: #5c514a;
+
+  --chart-1: #c44527;
+  --chart-2: #4a7fb8;
+  --chart-3: #2b9a66;
+  --chart-4: #d99b38;
+  --chart-5: #9e5a8c;
+
+  --agw-image-backdrop: rgb(17 16 20 / 95%);
+  --agw-image-toolbar: #212028;
+  --agw-image-toolbar-foreground: #f2ede8;
+  --agw-image-toolbar-border: #363542;
+  --agw-image-toolbar-hover: #2f2e3a;
+  --agw-image-toolbar-focus: #f07d5e;
+  --agw-image-toolbar-shadow: rgb(0 0 0 / 26%);
+
+  --agw-workspace-backdrop:
+    radial-gradient(36vmax 24vmax at 88% 98%, rgb(226 95 52 / 26%), transparent 72%),
+    radial-gradient(34vmax 24vmax at 12% 8%, rgb(102 146 196 / 22%), transparent 70%),
+    radial-gradient(circle 21vmax at 78% 16%, rgb(252 217 189 / 78%) 0% 99%, transparent 100%),
+    linear-gradient(126deg, rgb(226 217 206 / 86%) 0% 23%, transparent 23.2%),
+    linear-gradient(58deg, transparent 0% 67%, rgb(210 220 231 / 76%) 67.2% 84%, transparent 84.2%);
+}
+
+:root.dark {
+  --background: #14141b;
+  --foreground: #f1ede8;
+  --card: #181820;
+  --card-foreground: #f1ede8;
+  --popover: #20202b;
+  --popover-foreground: #f1ede8;
+  --primary: #f07d5e;
+  --primary-foreground: #1f0e09;
+  --secondary: #22222d;
+  --secondary-foreground: #f1ede8;
+  --muted: #0f0f14;
+  --muted-foreground: #a39d98;
+  --accent: #2b2226;
+  --accent-foreground: #f1ede8;
+  --destructive: #f06560;
+  --border: #2a2a36;
+  --input: #383847;
+  --ring: #f07d5e;
+
+  --sidebar: #101015;
+  --sidebar-foreground: #f1ede8;
+  --sidebar-primary: #f07d5e;
+  --sidebar-primary-foreground: #1f0e09;
+  --sidebar-accent: #1d1d27;
+  --sidebar-accent-foreground: #f1ede8;
+  --sidebar-border: #23232e;
+  --sidebar-ring: #f07d5e;
+  --agw-sidebar-muted-foreground: #9c9691;
+
+  --agw-prose-link: #f5967d;
+  --agw-user-message: #272025;
+  --agw-user-message-foreground: #f1ede8;
+  --agw-code-block: #111116;
+  --agw-code-block-foreground: #f1ede8;
+  --agw-code-block-muted: #a39d98;
+  --agw-code-block-border: #292935;
+  --agw-code-block-button: #a39d98;
+  --agw-code-block-button-hover: #ffffff;
+  --agw-prose-code-background: #121218;
+
+  --agw-status-running: #f07d5e;
+  --agw-server-online-halo: #47b881;
+  --agw-agentflow-edge: #9b9590;
+  --halo-warm: #f07d5e;
+  --halo-cool: #608fd6;
+  --halo-beam: #cfc6be;
+
+  --chart-1: #f07d5e;
+  --chart-2: #6fa3e0;
+  --chart-3: #47b881;
+  --chart-4: #eab85c;
+  --chart-5: #c986b8;
+
+  --agw-workspace-backdrop:
+    radial-gradient(36vmax 24vmax at 88% 98%, rgb(240 125 94 / 22%), transparent 72%),
+    radial-gradient(34vmax 26vmax at 12% 8%, rgb(68 108 182 / 25%), transparent 72%),
+    radial-gradient(circle 21vmax at 78% 16%, rgb(56 37 45 / 74%) 0% 99%, transparent 100%),
+    linear-gradient(126deg, rgb(22 22 31 / 90%) 0% 23%, transparent 23.2%),
+    linear-gradient(58deg, transparent 0% 67%, rgb(27 33 48 / 84%) 67.2% 84%, transparent 84.2%);
+}
+
+::selection {
+  background: color-mix(in oklab, var(--primary) 22%, transparent);
+}
+
+.agw-titlebar {
+  background: var(--sidebar);
+  backdrop-filter: none;
+}
+
+.agw-workspace-layout:has(.agw-left-sidebar) .agw-ribbon {
+  border-right-width: 0;
+}
+
+.agw-project-tab-list {
+  background: color-mix(in oklab, var(--sidebar-foreground) 5%, var(--sidebar));
+}
+
+.agw-project-tab.is-active {
+  background: var(--sidebar-accent);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--color-black) 7%, transparent),
+    inset 0 0 0 1px var(--sidebar-border);
+}
+
+.agw-ribbon-item.is-active {
+  background: var(--sidebar-accent);
+  color: var(--primary);
+  box-shadow:
+    inset 2px 0 0 var(--primary),
+    0 1px 2px color-mix(in oklab, var(--color-black) 7%, transparent);
+}
+
+.agw-file-explorer {
+  --agw-file-folder: #c4582e;
+  --agw-file-document: #3b6ea5;
+  --agw-file-data: #b56c1b;
+  --agw-file-code: #1f7d6e;
+  --agw-file-style: #7652a8;
+  --agw-file-media: #b0466e;
+  --agw-file-test: #2b824c;
+  --agw-file-book: #4f58a6;
+}
+
+.dark .agw-file-explorer {
+  --agw-file-folder: #f28c66;
+  --agw-file-document: #7eb2eb;
+  --agw-file-data: #ecb065;
+  --agw-file-code: #65cbb9;
+  --agw-file-style: #bfa0eb;
+  --agw-file-media: #e88db0;
+  --agw-file-test: #6fca91;
+  --agw-file-book: #9ea6eb;
+}
+
+.agw-msg-user {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 18%, var(--border));
+}
+
+.msg-content-md-code-block {
+  border: 1px solid var(--agw-code-block-border);
+  box-shadow: none;
+}
+
+.agw-chat-input {
+  background: var(--popover);
+  border-color: var(--input);
+  border-radius: var(--radius-xl);
+}
+
+.agw-chat-input:focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 16%, transparent);
+}
+
+/* 空对话天窗光场构图：保留悬浮卡片底色，上方绘制双色光晕与几何门廊。
+   Empty-chat skyspace vignette: keeps the floating card fill while layering a dual-tone light aperture and portal frame. */
+.agw-chat-column[data-empty] {
+  padding-top: 1.25rem;
+  background-image:
+    radial-gradient(
+      circle at 50% 44%,
+      color-mix(in oklab, var(--halo-warm) 32%, transparent) 0 14%,
+      transparent 42%
+    ),
+    radial-gradient(
+      46% 38% at 50% 56%,
+      color-mix(in oklab, var(--halo-cool) 24%, transparent) 0 32%,
+      transparent 74%
+    );
+  background-position: center 1.25rem;
+  background-size: min(92%, 24rem) min(12vw, 6.75rem);
+  background-repeat: no-repeat;
+}
+
+.agw-chat-column[data-empty]::before,
+.agw-chat-column[data-empty]::after {
+  content: "";
+  order: -1;
+  pointer-events: none;
+  flex: none;
+  align-self: center;
+  width: min(92%, 24rem);
+  height: min(12vw, 6.75rem);
+  background: color-mix(in oklab, var(--halo-beam) 14%, transparent);
+  clip-path: polygon(14% 92%, 28% 22%, 72% 22%, 86% 92%, 74% 92%, 65% 36%, 35% 36%, 26% 92%);
+}
+
+.agw-chat-column[data-empty]::after {
+  margin-top: max(-12vw, -6.75rem);
+  background: color-mix(in oklab, var(--halo-warm) 46%, transparent);
+  clip-path: polygon(8% 92%, 92% 92%, 92% 94%, 8% 94%);
+}
+
+@media (max-height: 480px) {
+  .agw-chat-column[data-empty] {
+    padding-top: 0;
+    background-image: none;
+  }
+
+  .agw-chat-column[data-empty]::before,
+  .agw-chat-column[data-empty]::after {
+    content: none;
+  }
+}

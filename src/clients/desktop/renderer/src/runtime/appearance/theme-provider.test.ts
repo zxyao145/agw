@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import test, { after, afterEach, before } from "node:test";
 import { renderToString } from "react-dom/server";
 
@@ -591,4 +593,62 @@ test("the next-frame read publishes computed variables again after class changes
   await environment.waitFor(() =>
     assert.equal(current?.publishedTheme?.theme.tokens["--agw-prose-link"], "#654321"),
   );
+});
+
+test("the bundled Turrell Halo, Urushi Maki-e and Svalbard Fjord CSS themes resolve light and dark tokens and clean up", async () => {
+  const cases = [
+    {
+      slug: "turrell-halo",
+      backdrop: true,
+      lightBg: "#f8f4ee",
+      lightPrimary: "#c44527",
+      darkBg: "#14141b",
+      darkPrimary: "#f07d5e",
+    },
+    {
+      slug: "urushi-makie",
+      backdrop: false,
+      lightBg: "#f8f4ec",
+      lightPrimary: "#a82420",
+      darkBg: "#14110f",
+      darkPrimary: "#e35b54",
+    },
+    {
+      slug: "svalbard-fjord",
+      backdrop: true,
+      lightBg: "#f3f7fa",
+      lightPrimary: "#0d6075",
+      darkBg: "#0e161e",
+      darkPrimary: "#6cd2db",
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const css = await readFile(
+      resolve(process.cwd(), `../../extensions/${item.slug}-theme/themes/${item.slug}.css`),
+      "utf8",
+    );
+    const host = await startedHost(() => [cssThemeExtension(css)]);
+    const { save } = recordingSave();
+    const selected = appearance({ theme: "soft-theme:paper" });
+    const view = renderTheme({ appearance: selected, host }, save);
+    await environment.waitFor(() =>
+      assert.equal(current?.publishedTheme?.theme.tokens["--background"], item.lightBg, item.slug),
+    );
+    assert.equal(current?.publishedTheme?.theme.tokens["--primary"], item.lightPrimary, item.slug);
+    assert.equal(root().hasAttribute("data-workspace-backdrop"), item.backdrop, item.slug);
+
+    view.rerender({ appearance: { ...selected, mode: "dark" } });
+    await environment.waitFor(() =>
+      assert.equal(current?.publishedTheme?.theme.tokens["--background"], item.darkBg, item.slug),
+    );
+    assert.equal(current?.publishedTheme?.theme.tokens["--primary"], item.darkPrimary, item.slug);
+    assert.equal(root().hasAttribute("data-workspace-backdrop"), item.backdrop, item.slug);
+
+    view.rerender({ appearance: appearance() });
+    await environment.waitFor(() => assert.ok(!root().hasAttribute("data-workspace-backdrop")));
+    assert.equal(document.head.querySelector("style[data-agw-theme]"), null, item.slug);
+    assert.ok(!root().hasAttribute("data-extension-theme"), item.slug);
+    view.unmount();
+  }
 });
