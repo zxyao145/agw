@@ -236,6 +236,7 @@ public class ProjectConversationAppService
             .ToList();
         var turnPresentations = await GetMessageTurnPresentationsAsync(
             conversation.Id,
+            turnIds,
             records,
             turns,
             cards,
@@ -256,13 +257,13 @@ public class ProjectConversationAppService
 
     private async Task<IReadOnlyList<ProjectConversationMessageTurnResponse>> GetMessageTurnPresentationsAsync(
         Guid conversationId,
+        Guid[] turnIds,
         IReadOnlyList<ProjectConversationChatHistory> pageRecords,
         IReadOnlyDictionary<Guid, ProjectConversationTurn> turns,
         IReadOnlyDictionary<(Guid TurnId, string CardId), AsyncQuestionCard> cards,
         CancellationToken cancellationToken
     )
     {
-        var turnIds = pageRecords.Select(record => record.TurnId).OfType<Guid>().Distinct().ToArray();
         if (turnIds.Length == 0)
             return [];
 
@@ -303,7 +304,15 @@ public class ProjectConversationAppService
                         )
                         .ToList()
             );
-        var hasProcess = await GetProcessTurnIdsAsync(conversationId, turnIds, cancellationToken);
+        var hasProcess = pageRecords
+            .Where(record => record.TurnId.HasValue && record.Purpose == ConversationMessagePurpose.Message)
+            .Select(record => record.TurnId!.Value)
+            .ToHashSet();
+        var turnIdsWithoutPageMessages = turnIds.Where(turnId => !hasProcess.Contains(turnId)).ToArray();
+        if (turnIdsWithoutPageMessages.Length > 0)
+            hasProcess.UnionWith(
+                await GetProcessTurnIdsAsync(conversationId, turnIdsWithoutPageMessages, cancellationToken)
+            );
 
         return turnIds
             .Where(turns.ContainsKey)

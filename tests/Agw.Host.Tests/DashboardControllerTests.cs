@@ -17,11 +17,12 @@ namespace Agw.Host.Tests;
 
 public class DashboardControllerTests : IDisposable
 {
-    private readonly IDisposable _userScope = UserInfoUtil.Push(
-        new ClaimsPrincipal(
-            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "tester")], authenticationType: "Test")
-        )
-    );
+    private readonly IDisposable _userScope = SignIn("tester");
+
+    private static IDisposable SignIn(string userId) =>
+        UserInfoUtil.Push(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId)], "Test"))
+        );
 
     public void Dispose() => _userScope.Dispose();
 
@@ -42,7 +43,7 @@ public class DashboardControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task GetStats_MultipleAgentUsages_SumsAllTokenUsage()
+    public async Task GetStats_MultipleAgentUsages_SumsEachCounterForCurrentUser()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var host = await ModuleCompositionTestHost.CreateAsync();
@@ -51,9 +52,16 @@ public class DashboardControllerTests : IDisposable
         var projectId = Guid.CreateVersion7();
         dbContext.AgentUsages.AddRange(
             CreateAgentUsage(projectId, "context-1", 10, 20, 30),
-            CreateAgentUsage(projectId, "context-2", 5, 7, 12)
+            CreateAgentUsage(projectId, "context-2", 5, 7, 13)
         );
         await dbContext.SaveChangesAsync(cancellationToken);
+        using (SignIn("other"))
+        {
+            await using var otherScope = host.Services.CreateAsyncScope();
+            var otherDb = otherScope.ServiceProvider.GetRequiredService<AgwDbContext>();
+            otherDb.AgentUsages.Add(CreateAgentUsage(Guid.CreateVersion7(), "other-context", 100, 200, 300));
+            await otherDb.SaveChangesAsync(cancellationToken);
+        }
         var controller = CreateController(scope.ServiceProvider);
 
         var result = await controller.GetStats(cancellationToken);
@@ -61,7 +69,7 @@ public class DashboardControllerTests : IDisposable
         var stats = ReadStats(result);
         Assert.Equal(15L, ReadLongProperty(stats, "UsageInputTokenCount"));
         Assert.Equal(27L, ReadLongProperty(stats, "UsageOutputTokenCount"));
-        Assert.Equal(42L, ReadLongProperty(stats, "UsageTotalTokenCount"));
+        Assert.Equal(43L, ReadLongProperty(stats, "UsageTotalTokenCount"));
     }
 
     [Fact]
@@ -133,13 +141,7 @@ public class DashboardControllerTests : IDisposable
         var deletedJob = await eventJobs.CreateAsync(CreateJobDefinition("deleted-job", projectId), cancellationToken);
         await eventJobs.DeleteAsync(deletedJob.Id, cancellationToken);
 
-        using (
-            UserInfoUtil.Push(
-                new ClaimsPrincipal(
-                    new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "other")], authenticationType: "Test")
-                )
-            )
-        )
+        using (SignIn("other"))
         {
             await using var otherScope = host.Services.CreateAsyncScope();
             var otherServices = otherScope.ServiceProvider;
@@ -191,7 +193,7 @@ public class DashboardControllerTests : IDisposable
             ProjectId = projectId,
             ContextId = contextId,
             AgentName = "planner",
-            UserId = "tester",
+            UserId = UserInfoUtil.RequiredUserId,
             RecordedAt = TimeProvider.System.GetUtcNow(),
             InputTokenCount = inputTokenCount,
             OutputTokenCount = outputTokenCount,

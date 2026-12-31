@@ -29,6 +29,7 @@ catalog:
   "@tiptap/extension-drag-handle-react": 3.32.0
   "@tiptap/extension-floating-menu": 3.32.0
   "@tiptap/extension-heading": 3.32.0
+  "@tiptap/extension-highlight": 3.32.0
   "@tiptap/extension-image": 3.32.0
   "@tiptap/extension-link": 3.32.0
   "@tiptap/extension-list": 3.32.0
@@ -98,6 +99,7 @@ catalog:
   mdast-util-gfm: 3.1.0
   mdast-util-to-markdown: 2.1.2
   mermaid: 12.0.0
+  micromark-extension-gfm: 3.0.0
   micromark-util-classify-character: 2.0.1
   micromark-util-decode-string: 2.0.1
   mime-types: 3.0.2
@@ -105,6 +107,7 @@ catalog:
   next-themes: 0.4.6
   oxfmt: 0.69.0
   oxlint: 1.84.0
+  pdfjs-dist: 6.5.438
   prettier: 3.9.10
   radix-ui: 1.6.7
   react: 19.3.0

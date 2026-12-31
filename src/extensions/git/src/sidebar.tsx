@@ -400,6 +400,11 @@ function RepositorySidebar({
   const [tree, setTree] = useState<ReadonlyMap<string, RepositoryTreeEntry[]>>(new Map());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [checkout, setCheckout] = useState<string | null>(null);
+  const changeMenu = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => changeMenu.current?.abort(),
+    [project.id, repo?.name, branch, checkout, tab],
+  );
   const [confirmedChanges, setChanges] = useState<RepositoryChange[]>([]);
   const changes = useMemo(
     () => previewStaging(confirmedChanges, pending),
@@ -1657,6 +1662,28 @@ function RepositorySidebar({
                           )
                         }
                         onCollapsedChange={setCollapsedChanges}
+                        onMenu={({ node }, anchor) => {
+                          if (busy || checkout === null) return;
+                          changeMenu.current?.abort();
+                          const controller = new AbortController();
+                          changeMenu.current = controller;
+                          void api.ui
+                            .showRepositoryChangeMenu(
+                              {
+                                anchor,
+                                projectId: project.id,
+                                repository: repo.name,
+                                branch,
+                                checkout,
+                                path: changesNodePath(node),
+                                directory: node.kind === "directory",
+                              },
+                              { signal: controller.signal },
+                            )
+                            .catch((error: unknown) => {
+                              if (!controller.signal.aborted) notifyOperationError(error);
+                            });
+                        }}
                         onOpen={(change, row) => void openFile(change.path, false, row.group)}
                         onPin={(change, row) => void openFile(change.path, true, row.group)}
                       />

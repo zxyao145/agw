@@ -6,6 +6,9 @@
 import type { CodeTextModel } from "@agw/code-view";
 import { loadCodeTextModel } from "@agw/code-view/text-model";
 import {
+  createExtensionError,
+  type DraftAction,
+  type DraftSnapshot,
   type DocumentSaveStatus,
   type DocumentSession,
   type DocumentSessionHost,
@@ -15,6 +18,7 @@ import {
   isSaveShortcut,
   openDocumentSession,
   reloadChangedDocuments,
+  toExtensionErrorData,
   type TextFormat,
 } from "@agw/extension-sdk";
 import type { SourceDocumentState } from "@agw/projects";
@@ -37,6 +41,7 @@ export type SourceDocumentServices = {
   notifyError(message: string): void;
   /** 有未保存修改的文件名，null 表示没有。The file name with unsaved changes, or null. */
   setUnsaved(fileName: string | null): void;
+  pendingInput(): boolean;
   platform: HostContext["app"]["platform"];
 };
 
@@ -146,7 +151,7 @@ export class SourceDocument {
           model.load({ text: content.text, eol: content.format.eol }, this.session.file);
         },
         snapshot: () => ({ version: model.snapshot() }),
-        composing: () => model.composing?.() ?? false,
+        composing: () => services.pendingInput() || (model.composing?.() ?? false),
         matches: (snapshot) => model.matches(snapshot.version),
         version: () => model.version(),
         eol: () => model.eol(),
@@ -181,6 +186,59 @@ export class SourceDocument {
 
   public refresh(): void {
     if (!this.disposed) this.run(this.session.validate!());
+  }
+
+  public async draft(file: FileViewerFile, action: DraftAction): Promise<DraftSnapshot> {
+    const { session, model } = this;
+    if (this.disposed || (session.file.uri !== file.uri && action.type !== "read"))
+      throw createExtensionError("ERR_FRAME_GONE", "The file is no longer open.");
+    switch (action.type) {
+      case "read":
+        if (session.file.uri !== file.uri) {
+          if (this.unsaved)
+            throw createExtensionError("ERR_FILE_CHANGED", "The draft has unsaved edits.");
+          model.beginSwitch();
+          await session.show(file);
+        } else if (session.state === "dirty") await session.validate!();
+        else await session.show(file);
+        break;
+      case "edit":
+        if (action.version !== model.version())
+          throw createExtensionError("ERR_FILE_CHANGED", "The draft changed while editing.");
+        model.edit(action.text);
+        break;
+      case "undo":
+      case "redo":
+        await model.history(action.type);
+        break;
+      case "save":
+        await session.save();
+        break;
+      case "reload":
+        await session.reload();
+        break;
+      case "reopen":
+        await session.reopenWithEncoding(action.encoding);
+        break;
+      case "saveAs":
+        await session.saveWithEncoding(action.encoding, action.bom);
+        break;
+      default:
+        throw createExtensionError("ERR_INVALID_ARGUMENT", "Unknown draft operation.");
+    }
+    if (this.disposed || session.file.uri !== file.uri)
+      throw createExtensionError("ERR_FRAME_GONE", "The file is no longer open.");
+    const version = model.version();
+    const includeText =
+      action.type !== "edit" && (action.type !== "read" || action.version !== version);
+    return {
+      version,
+      ...(includeText && session.format && !session.error ? { text: model.serialize() } : {}),
+      state: session.state,
+      format: session.format,
+      changedOnDisk: session.changedOnDisk,
+      error: session.error ? toExtensionErrorData(session.error) : null,
+    };
   }
 
   public dispose(): void {

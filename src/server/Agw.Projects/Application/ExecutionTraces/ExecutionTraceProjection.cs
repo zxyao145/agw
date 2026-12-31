@@ -68,9 +68,7 @@ public static class ExecutionTraceProjection
         var builder = new ProjectionBuilder(uniqueSpans, rootSpanId, logger);
         builder.Build();
 
-        var flattened = Flatten(builder.Roots);
-        var visible = flattened.Take(maxTreeNodes).ToArray();
-        var (tree, treeTruncated) = BuildTree(visible, flattened.Count > maxTreeNodes);
+        var (tree, treeTruncated) = BuildTree(builder.Roots, maxTreeNodes);
         var selectedGroup = detailKey is null ? null : builder.FindGroup(detailKey);
         var detail = selectedGroup?.Item.TreeNode is { } node
             ? builder.CreateDetail(selectedGroup, node, maxContentBytes)
@@ -87,13 +85,15 @@ public static class ExecutionTraceProjection
     }
 
     private static (List<ExecutionTraceTreeNode> Tree, bool Truncated) BuildTree(
-        ProjectedItem[] visible,
-        bool treeTruncated
+        IReadOnlyList<ProjectedItem> roots,
+        int maxTreeNodes
     )
     {
-        var tree = new List<ExecutionTraceTreeNode>(visible.Length);
-
-        foreach (var item in visible)
+        var tree = new List<ExecutionTraceTreeNode>();
+        var treeTruncated = false;
+        var pending = new Stack<ProjectedItem>();
+        PushChildren(roots);
+        while (pending.TryPop(out var item))
         {
             var labelBudget = new JsonStringBudget(256);
             var label = labelBudget.Take(item.Label, 0);
@@ -111,9 +111,21 @@ public static class ExecutionTraceProjection
             );
             item.TreeNode = node;
             tree.Add(node);
+            if (tree.Count == maxTreeNodes)
+                return (tree, treeTruncated || pending.Count > 0 || item.Children.Count > 0);
+            PushChildren(item.Children);
         }
 
         return (tree, treeTruncated);
+
+        void PushChildren(IReadOnlyList<ProjectedItem> children)
+        {
+            if (children.Count == 0)
+                return;
+            var ordered = children.Count == 1 ? children : SortChildren(children);
+            for (var index = ordered.Count - 1; index >= 0; index--)
+                pending.Push(ordered[index]);
+        }
     }
 
     private static bool IsExpectedRoot(ExecutionTraceSpan span, string? rootSpanId) =>
@@ -129,32 +141,29 @@ public static class ExecutionTraceProjection
         && string.Equals(span.Name, AgwTelemetry.TurnFinishSpanName, StringComparison.Ordinal)
         && IdEquals(span.ParentSpanId, rootSpanId);
 
-    private static IReadOnlyList<ExecutionTraceSpan> Deduplicate(IReadOnlyList<ExecutionTraceSpan> spans) =>
-        spans
-            .GroupBy(span => span.SpanId, StringComparer.OrdinalIgnoreCase)
-            .Select(group =>
-                group
-                    .OrderByDescending(span => span.Attributes.Count)
-                    .ThenByDescending(span => span.EndTimeUnixNano)
-                    .ThenBy(span => span.Name, StringComparer.Ordinal)
-                    .First()
-            )
-            .OrderBy(span => span.StartTimeUnixNano)
+    private static IReadOnlyList<ExecutionTraceSpan> Deduplicate(IReadOnlyList<ExecutionTraceSpan> spans)
+    {
+        var unique = new Dictionary<string, ExecutionTraceSpan>(spans.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var span in spans)
+        {
+            if (!unique.TryGetValue(span.SpanId, out var current) || IsPreferred(span, current))
+                unique[span.SpanId] = span;
+        }
+
+        return unique
+            .Values.OrderBy(span => span.StartTimeUnixNano)
             .ThenBy(span => span.SpanId, StringComparer.Ordinal)
             .ToArray();
-
-    private static List<ProjectedItem> Flatten(IReadOnlyList<ProjectedItem> roots)
-    {
-        var result = new List<ProjectedItem>();
-        var pending = new Stack<ProjectedItem>(SortChildren(roots).Reverse());
-        while (pending.TryPop(out var item))
-        {
-            result.Add(item);
-            foreach (var child in SortChildren(item.Children).Reverse())
-                pending.Push(child);
-        }
-        return result;
     }
+
+    private static bool IsPreferred(ExecutionTraceSpan candidate, ExecutionTraceSpan current) =>
+        candidate.Attributes.Count > current.Attributes.Count
+        || candidate.Attributes.Count == current.Attributes.Count
+            && (
+                candidate.EndTimeUnixNano > current.EndTimeUnixNano
+                || candidate.EndTimeUnixNano == current.EndTimeUnixNano
+                    && string.Compare(candidate.Name, current.Name, StringComparison.Ordinal) < 0
+            );
 
     private static ProjectedItem[] SortChildren(IEnumerable<ProjectedItem> children)
     {
@@ -164,6 +173,8 @@ public static class ExecutionTraceProjection
             .ThenBy(item => item.SortOrder)
             .ThenBy(item => item.Key, StringComparer.Ordinal)
             .ToArray();
+        if (!ordered.Any(item => item.SortIndex.HasValue))
+            return ordered;
         var indexed = ordered
             .Where(item => item.SortIndex.HasValue)
             .GroupBy(item => item.Kind)
@@ -189,9 +200,6 @@ public static class ExecutionTraceProjection
 
     private static double? DurationMs(IReadOnlyList<SpanEntry> spans)
     {
-        if (spans.Count == 1)
-            return DurationMs(spans[0].Span);
-
         var intervals = spans
             .Where(entry =>
                 entry.Span.EndTimeUnixNano > 0 && entry.Span.EndTimeUnixNano >= entry.Span.StartTimeUnixNano
@@ -225,9 +233,9 @@ public static class ExecutionTraceProjection
     private static bool IdEquals(string? left, string? right) =>
         left != null && right != null && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsMissingId(string? id) => string.IsNullOrEmpty(id) || id.All(character => character == '0');
+    private static bool IsMissingId(string? id) => !id.AsSpan().ContainsAnyExcept('0');
 
-    private static JsonElement? FindAttribute(ExecutionTraceSpan span, params string[] keys)
+    private static JsonElement? FindAttribute(ExecutionTraceSpan span, params ReadOnlySpan<string> keys)
     {
         foreach (var key in keys)
         {
@@ -241,9 +249,9 @@ public static class ExecutionTraceProjection
     private static string JsonValueText(JsonElement value) =>
         value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.GetRawText();
 
-    private static int? ReadInt(ExecutionTraceSpan span, params string[] keys)
+    private static int? ReadInt(ExecutionTraceSpan span, string key)
     {
-        if (FindAttribute(span, keys) is not { } value)
+        if (!span.Attributes.TryGetValue(key, out var value))
             return null;
         if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
             return number;
@@ -254,16 +262,16 @@ public static class ExecutionTraceProjection
             : null;
     }
 
-    private static bool ReadBool(ExecutionTraceSpan span, params string[] keys)
+    private static bool ReadBool(ExecutionTraceSpan span, string key)
     {
-        if (FindAttribute(span, keys) is not { } value)
+        if (!span.Attributes.TryGetValue(key, out var value))
             return false;
         if (value.ValueKind is JsonValueKind.True or JsonValueKind.False)
             return value.GetBoolean();
         return value.ValueKind == JsonValueKind.String && bool.TryParse(value.GetString(), out var result) && result;
     }
 
-    private static string? StringAttribute(ExecutionTraceSpan span, params string[] keys) =>
+    private static string? StringAttribute(ExecutionTraceSpan span, params ReadOnlySpan<string> keys) =>
         FindAttribute(span, keys) is { } value ? JsonValueText(value) : null;
 
     private static int? StepIndex(ExecutionTraceSpan span) =>
@@ -434,14 +442,11 @@ public static class ExecutionTraceProjection
 
     private sealed class ProjectionGroup
     {
-        public ProjectionGroup(SpanKind kind, ProjectedItem item, IEnumerable<SpanEntry> spans, int? index)
+        public ProjectionGroup(SpanKind kind, ProjectedItem item, List<SpanEntry> spans, int? index)
         {
             Kind = kind;
             Item = item;
-            Spans = spans
-                .OrderBy(entry => entry.Span.StartTimeUnixNano)
-                .ThenBy(entry => entry.Span.SpanId, StringComparer.Ordinal)
-                .ToList();
+            Spans = spans;
             Index = index;
             item.Group = this;
         }
@@ -586,15 +591,11 @@ public static class ExecutionTraceProjection
                     entry.Kind is SpanKind.Segment or SpanKind.Superstep or SpanKind.Node or SpanKind.BackgroundAgent
                 )
             )
-                AddGroup(entry.Kind, [entry], entry.Index);
+                AddGroup(entry);
 
             var stepsByScope = new Dictionary<(string ScopeId, int? Index), List<ProjectionGroup>>();
-            foreach (
-                var entry in _entries
-                    .Where(entry => entry.Kind == SpanKind.Step)
-                    .OrderBy(entry => entry.Span.StartTimeUnixNano)
-                    .ThenBy(entry => entry.Span.SpanId, StringComparer.Ordinal)
-            )
+            // Deduplicate 已按开始时间和 SpanId 排序。Deduplicate already orders entries by start time and SpanId.
+            foreach (var entry in _entries.Where(entry => entry.Kind == SpanKind.Step))
             {
                 var scopeId = entry.Span.ParentSpanId?.ToLowerInvariant() ?? string.Empty;
                 var key = (scopeId, entry.Index);
@@ -621,35 +622,30 @@ public static class ExecutionTraceProjection
                     continue;
                 }
 
-                var group = AddGroup(SpanKind.Step, [entry], entry.Index);
+                var group = AddGroup(entry);
                 groups.Add(group);
             }
         }
 
-        private ProjectionGroup AddGroup(SpanKind kind, IReadOnlyList<SpanEntry> spans, int? index)
+        private ProjectionGroup AddGroup(SpanEntry entry)
         {
-            var ordered = spans
-                .OrderBy(entry => entry.Span.StartTimeUnixNano)
-                .ThenBy(entry => entry.Span.SpanId, StringComparer.Ordinal)
-                .ToArray();
-            var primary = ordered[0];
-            var key = CreateSpanKey(KeyPrefix(kind), primary.Span.SpanId);
+            List<SpanEntry> spans = [entry];
+            var key = CreateSpanKey(KeyPrefix(entry.Kind), entry.Span.SpanId);
             var item = new ProjectedItem(
                 key,
-                TreeKind(kind),
-                Label(kind, ordered, index),
-                primary.Span.StartTimeUnixNano,
-                index,
+                TreeKind(entry.Kind),
+                Label(entry.Kind, spans, entry.Index),
+                entry.Span.StartTimeUnixNano,
+                entry.Index,
                 0,
-                DurationMs(ordered),
-                Status(ordered),
+                DurationMs(entry.Span),
+                Status(spans),
                 key
             );
-            var group = new ProjectionGroup(kind, item, ordered, index);
+            var group = new ProjectionGroup(entry.Kind, item, spans, entry.Index);
             _groups.Add(group);
             _groupsByKey.Add(key, group);
-            foreach (var entry in ordered)
-                _groupsBySpanId.Add(entry.Span.SpanId, group);
+            _groupsBySpanId.Add(entry.Span.SpanId, group);
             return group;
         }
 
@@ -684,14 +680,10 @@ public static class ExecutionTraceProjection
                 }
 
                 var parent = FindGroupParent(group);
-                if (parent == null || WouldCreateCycle(parent, group.Item))
+                if (parent == null || !TryAddChild(parent, group.Item))
                 {
                     var unassigned = EnsureUnassigned();
                     TryAddChild(unassigned.Item, group.Item);
-                }
-                else
-                {
-                    TryAddChild(parent, group.Item);
                 }
             }
         }
@@ -706,7 +698,7 @@ public static class ExecutionTraceProjection
                 {
                     parent = EnsureUnassigned().Item;
                 }
-                else if (FindResumedToolScope(entry, parent) is { } scope)
+                else if (parent.Group is { } scope && IsScopeKind(scope.Kind) && IsDistributed(entry))
                 {
                     parent = EnsureResumedTools(scope, item.StartTimeUnixNano).Item;
                 }
@@ -723,14 +715,6 @@ public static class ExecutionTraceProjection
                 }
             }
         }
-
-        private ProjectionGroup? FindResumedToolScope(SpanEntry entry, ProjectedItem parent) =>
-            !HasStepAncestor(entry)
-            && IsDistributed(entry)
-            && FindNearestScope(entry) is { } scope
-            && parent == scope.Item
-                ? scope
-                : null;
 
         private void AssignChatSpans()
         {
@@ -864,44 +848,6 @@ public static class ExecutionTraceProjection
             return null;
         }
 
-        private bool HasStepAncestor(SpanEntry entry)
-        {
-            foreach (var ancestor in Ancestors(entry))
-            {
-                if (_groupsBySpanId.TryGetValue(ancestor.Span.SpanId, out var group))
-                {
-                    if (group.Kind == SpanKind.Step)
-                        return true;
-                    if (IsScopeKind(group.Kind))
-                        return false;
-                }
-
-                if (_toolsBySpanId.ContainsKey(ancestor.Span.SpanId))
-                    return false;
-            }
-
-            return false;
-        }
-
-        private ProjectionGroup? FindNearestScope(SpanEntry entry)
-        {
-            foreach (var ancestor in Ancestors(entry))
-            {
-                if (_groupsBySpanId.TryGetValue(ancestor.Span.SpanId, out var group))
-                {
-                    if (group.Kind == SpanKind.Step)
-                        return null;
-                    if (IsScopeKind(group.Kind))
-                        return group;
-                }
-
-                if (_toolsBySpanId.ContainsKey(ancestor.Span.SpanId))
-                    return null;
-            }
-
-            return null;
-        }
-
         private bool IsInProcess(SpanEntry entry) =>
             string.Equals(ExecutionProvider(entry), "in_process", StringComparison.OrdinalIgnoreCase);
 
@@ -936,15 +882,17 @@ public static class ExecutionTraceProjection
 
         private IEnumerable<SpanEntry> Ancestors(SpanEntry entry)
         {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string>? seen = null;
             var parentId = entry.Span.ParentSpanId;
-            while (!IsMissingId(parentId) && seen.Add(parentId!))
+            while (!IsMissingId(parentId) && _entriesById.TryGetValue(parentId!, out var parent))
             {
-                if (!_entriesById.TryGetValue(parentId!, out var parent))
+                if (seen != null && !seen.Add(parentId!))
                     yield break;
                 yield return parent;
                 if (parent.Kind is SpanKind.Root or SpanKind.Terminal)
                     yield break;
+                // 直接命中父节点时无需分配集合。Allocate cycle tracking only when walking past the parent.
+                seen ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase) { parentId! };
                 parentId = parent.Span.ParentSpanId;
             }
         }
@@ -996,21 +944,14 @@ public static class ExecutionTraceProjection
             return group;
         }
 
-        private static bool WouldCreateCycle(ProjectedItem parent, ProjectedItem child)
+        private static bool TryAddChild(ProjectedItem parent, ProjectedItem child)
         {
             for (var current = parent; current != null; current = current.Parent)
             {
                 if (ReferenceEquals(current, child))
-                    return true;
+                    return false;
             }
 
-            return false;
-        }
-
-        private static bool TryAddChild(ProjectedItem parent, ProjectedItem child)
-        {
-            if (WouldCreateCycle(parent, child))
-                return false;
             child.Parent = parent;
             parent.Children.Add(child);
             return true;

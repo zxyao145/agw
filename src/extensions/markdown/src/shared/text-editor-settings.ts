@@ -15,9 +15,14 @@ export const TEXT_EDITOR_FONT_SIZES: readonly number[] = Array.from(
 
 const fontSizeSchema = z.number().int().min(MIN_FONT_SIZE).max(MAX_FONT_SIZE).nullable();
 
-const settingsSchema = z.strictObject({
+const settingsV2Schema = z.strictObject({
   schemaVersion: z.literal(2),
   documentFontSize: fontSizeSchema,
+});
+
+const settingsSchema = settingsV2Schema.extend({
+  schemaVersion: z.literal(3),
+  loadExternalImages: z.boolean(),
 });
 
 /**
@@ -35,9 +40,21 @@ const settingsV1Schema = z.strictObject({
 export type TextEditorSettings = z.infer<typeof settingsSchema>;
 
 export const DEFAULT_TEXT_EDITOR_SETTINGS: TextEditorSettings = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   documentFontSize: null,
+  loadExternalImages: true,
 };
+
+// 每个查看器有独立的页面和设置。Each viewer has its own page and settings.
+let automaticImages = true;
+
+export function applyMediaSettings(settings: TextEditorSettings) {
+  automaticImages = settings.loadExternalImages;
+}
+
+export function loadExternalImages() {
+  return automaticImages;
+}
 
 /** 设置文件无法解析或校验失败。The settings file cannot be parsed or fails validation. */
 export class TextEditorSettingsError extends Error {
@@ -60,18 +77,19 @@ function validate(value: unknown): TextEditorSettings {
 }
 
 /**
- * 读取到的设置：版本 1 的文件校验后去掉 `codeFontSize`，下次保存时写为版本 2。
- * Settings as read: a version 1 file is validated and loses `codeFontSize`, and the next save writes version 2.
+ * 旧版设置保留文档字号，下次保存时写为版本 3。
+ * Keep the document font size and write version 3 on the next save.
  */
 function upgrade(value: unknown): TextEditorSettings {
-  if ((value as { schemaVersion?: unknown } | null)?.schemaVersion !== 1) return validate(value);
-  const result = settingsV1Schema.safeParse(value);
+  const version = (value as { schemaVersion?: unknown } | null)?.schemaVersion;
+  if (version !== 1 && version !== 2) return validate(value);
+  const result = (version === 1 ? settingsV1Schema : settingsV2Schema).safeParse(value);
   if (!result.success) {
     throw new TextEditorSettingsError(
       `${SETTINGS_FILE_NAME} is invalid: ${z.prettifyError(result.error)}`,
     );
   }
-  return { schemaVersion: 2, documentFontSize: result.data.documentFontSize };
+  return { ...DEFAULT_TEXT_EDITOR_SETTINGS, documentFontSize: result.data.documentFontSize };
 }
 
 /**

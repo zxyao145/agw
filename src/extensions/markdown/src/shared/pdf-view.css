@@ -1,0 +1,72 @@
+/* PDF.js 的内嵌页面与工具栏。The embedded PDF.js pages and toolbar. */
+.media-embed:has(.pdf-view) {
+  display: block;
+  width: 100%;
+}
+
+.pdf-view {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  height: min(70vh, 640px);
+  overflow: hidden;
+  color: var(--foreground);
+  border: 1px solid var(--border);
+}
+
+.pdf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  font-size: 0.85em;
+}
+
+.pdf-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-page-label {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pdf-page-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-toolbar button {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+  color: var(--foreground);
+  background: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pdf-toolbar button:disabled {
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+.pdf-container {
+  position: absolute;
+  inset: 36px 0 0;
+  overflow: auto;
+  background: var(--muted);
+}
+
+.pdfViewer .page {
+  margin: 8px auto;
+}

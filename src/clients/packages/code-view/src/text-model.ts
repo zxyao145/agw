@@ -35,6 +35,9 @@ export interface CodeTextModel {
    * it returns to the model's file (for example after another file failed to read).
    */
   beginSwitch(): void;
+  /** 另一编辑器的一次编辑。One undoable edit from another editor. */
+  edit(text: string): void;
+  history(action: "undo" | "redo"): Promise<void>;
   snapshot(): number;
   matches(snapshot: number): boolean;
   serialize(): string;

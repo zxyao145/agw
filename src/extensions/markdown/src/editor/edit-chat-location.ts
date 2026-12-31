@@ -20,10 +20,15 @@ export function editChatLocation(markdown: MarkdownBaseline) {
     const prefix = pos.doc.textBetween(pos.start(item ? 2 : 1), pos.pos, "\n", (child) =>
       child.type.name === "hardBreak" ? "\n" : "",
     );
-    const opening =
-      node.type.name === "frontMatter" ||
-      (node.type.name === "codeBlock" && node.attrs.fenced !== false);
-    const line = start + Number(opening) + prefix.split("\n").length - 1;
+    let fencedCode = false;
+    let calloutBodyLines = 0;
+    for (let depth = 1; depth <= pos.depth; depth += 1) {
+      const ancestor = pos.node(depth);
+      if (ancestor.type.name === "codeBlock") fencedCode = ancestor.attrs.fenced !== false;
+      if (ancestor.type.name === "callout" && pos.index(depth) > 0) calloutBodyLines += 1;
+    }
+    const opening = node.type.name === "frontMatter" || fencedCode;
+    const line = start + Number(opening) + calloutBodyLines + prefix.split("\n").length - 1;
     return Math.min(line, lines.lineAt((item ?? block.range).to));
   }
   return (from: number, to = from): ChatLocation => {

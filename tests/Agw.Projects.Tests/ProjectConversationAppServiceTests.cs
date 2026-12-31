@@ -1706,7 +1706,8 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync(cancellationToken);
-        var options = CreateOptions(connection);
+        var counter = new CommandCounterInterceptor();
+        var options = CreateOptions(connection, counter);
         _databaseFixture.CopySchemaTo(connection, cancellationToken);
 
         var projectId = Guid.CreateVersion7();
@@ -1768,6 +1769,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
 
         await using var dbContext = new AgwDbContext(options);
         var service = CreateService(dbContext);
+        counter.Reset();
         var page = await service.GetMessagePageAsync(
             projectId,
             conversationId,
@@ -1782,6 +1784,7 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         Assert.NotNull(page);
         Assert.Equal(["process-4", "process-5"], page.Items.Select(GetMessageText));
         Assert.True(page.HasMore);
+        Assert.Equal(5, counter.ReaderCommandCount);
         var turn = Assert.Single(page.Turns);
         Assert.Equal(turnId, turn.TurnId);
         Assert.Equal("completed", turn.Status);
@@ -1791,6 +1794,23 @@ public class ProjectConversationAppServiceTests : IClassFixture<ProjectConversat
         Assert.All(page.Items, message => Assert.Equal(turnId.ToString("D"), message.AdditionalProperties!["turnId"]));
         Assert.Equal(turnId.ToString("D"), turn.Input!.AdditionalProperties!["turnId"]);
         Assert.Equal(turnId.ToString("D"), turn.Results[0].AdditionalProperties!["turnId"]);
+        counter.Reset();
+        var resultPage = await service.GetMessagePageAsync(
+            projectId,
+            conversationId,
+            new ProjectConversationMessagesQuery
+            {
+                Direction = ProjectConversationMessageDirection.Older,
+                Cursor = page.NextCursor,
+                PageSize = 1,
+            },
+            cancellationToken
+        );
+
+        Assert.NotNull(resultPage);
+        Assert.Equal("Result", GetMessageText(Assert.Single(resultPage.Items)));
+        Assert.True(Assert.Single(resultPage.Turns).HasProcessMessages);
+        Assert.Equal(6, counter.ReaderCommandCount);
     }
 
     [Fact]

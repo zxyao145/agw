@@ -245,6 +245,7 @@ test("a missing Server release identity publishes the view instance error", asyn
   await host.rescan();
   await host.layout.openMainView(viewId);
   const key = tabInstanceKey(host.tabs.getSnapshot().group!.activeTabId!);
+  const frameCount = main.frames.length;
   acquire(key, viewId);
   const failure = await until(
     () => host.getSnapshot().instanceErrors[key],
@@ -252,6 +253,7 @@ test("a missing Server release identity publishes the view instance error", asyn
   );
   assert.equal(failure.code, "LOAD_FAILED");
   assert.match(failure.message, /source and release identity/u);
+  assert.equal(main.frames.length, frameCount);
   assert.equal(host.frameIdOf(key), null);
 });
 
@@ -471,6 +473,42 @@ test("openExplorerSource reuses the matching diff tab and pins the source in its
   assert.equal(tab.diffFileView, true);
 });
 
+test("openFile reveals a heading in a reused diff tab and updates the visible viewer", async () => {
+  host.context.setConnection(
+    { profileId: "local", baseUrl: "http://localhost", token: null },
+    { id: "local", name: "Local", kind: "local", serverId: null },
+  );
+  host.context.setSelection(host.context.connectionKey!, {
+    project: { id: PROJECT, name: "A", description: null, directories: [] },
+    conversation: null,
+    target: null,
+  });
+  const file = fileNamed("b.md");
+  const id = fileTab("b.md");
+  const key = fileViewerInstanceKey(id, VIEWER_ID);
+  const target = await showLoaded(key, file);
+  target.release();
+  host.tabs.setFileView(id, { diffScope: "staged", diffFileView: false });
+  host.tabs.activate(viewerTab);
+  await until(() => hooks(target.page).includes("view.onHide"), "the target to hide");
+  const { page } = await showLoaded(VIEWER, fileNamed("notes.md"));
+  const { workspace } = await page.api;
+  await workspace.openFile(`${file.uri}#${encodeURIComponent("中文-1")}`);
+  const group = host.tabs.getSnapshot().group!;
+  assert.equal(group.activeTabId, id);
+  const tab = group.tabs.find((entry) => entry.id === id);
+  assert.ok(tab?.kind === "file" && tab.path === "b.md" && tab.diffScope === null);
+  acquire(key);
+  await until(() => hooks(target.page).includes("view.onShow"), "the new heading");
+  assert.deepEqual(target.page.calls.at(-1)?.params, { params: { file, fragment: "中文-1" } });
+
+  await workspace.openFile(`${file.uri}#section`);
+  await until(() => target.page.calls.length === 4, "the second heading");
+  assert.deepEqual(target.page.calls.at(-1)?.params, { params: { file, fragment: "section" } });
+  assert.equal(host.getSnapshot().pendingFileFragment, undefined);
+  host.context.setConnection(null, null);
+});
+
 test("openFile waits for its Project group and opens the tab with dirty files retained", async () => {
   const { page } = await showLoaded(VIEWER, fileNamed("notes.md"));
   await reportUnsaved(page, true);
@@ -526,6 +564,30 @@ test("openFile waits for its Project group and opens the tab with dirty files re
       .group!.tabs.some((item) => item.kind === "file" && item.path === "stale.md"),
     false,
   );
+});
+
+test("file viewers receive a link fragment once, separate from the document URI", async () => {
+  host.context.setConnection(
+    { profileId: "local", baseUrl: "http://localhost", token: null },
+    { id: "local", name: "Local", kind: "local", serverId: null },
+  );
+  host.context.setSelection(host.context.connectionKey!, {
+    project: { id: PROJECT, name: "Notes", description: null, directories: [] },
+    conversation: null,
+    target: null,
+  });
+  const source = await showLoaded(VIEWER, fileNamed("notes.md"));
+  const api = await source.page.api;
+  const file = fileNamed("outline.md");
+  await api.workspace.openFile(file.uri + "#" + encodeURIComponent("使用说明"));
+  const { page, release } = await showLoaded(OUTLINE, file);
+  assert.deepEqual(page.calls[0].params, { params: { file, fragment: "使用说明" } });
+  release();
+  await until(() => hooks(page).includes("view.onHide"), "viewer to hide");
+  acquire(OUTLINE);
+  await until(() => hooks(page).includes("view.onShow"), "viewer to return");
+  assert.deepEqual(page.calls.at(-1)?.params, { params: { file } });
+  host.context.setConnection(null, null);
 });
 
 test("a loaded file viewer gets onShow when it is shown again after being hidden, and only then", async () => {
@@ -655,11 +717,94 @@ test("a full view keeps the open chat of a hidden main view and honors Close on 
   assert.equal(host.getSnapshot().floatingChat?.open, true);
   host.closeFloatingChat();
   host.layout.leaveFullWorkspaceView();
-  acquire(key, viewId);
+  const releaseAgain = acquire(key, viewId);
+  await until(() => hooks(page).at(-1) === "view.onShow", "the main view to return");
   assert.equal(pageOf(key), page);
   assert.notEqual(host.getSnapshot().floatingChat?.open, true);
   host.openFloatingChatButton(owner);
+  assert.notEqual(host.getSnapshot().floatingChat?.open, true);
+  host.openFloatingChatButton(host.getSnapshot().floatingChatButton!.owner);
+  assert.equal(host.getSnapshot().floatingChat?.open, true);
   assert.deepEqual(host.getSnapshot().floatingChat?.context, context);
+
+  await host.layout.openMainView("agw.events");
+  releaseAgain();
+  await until(() => hooks(page).at(-1) === "view.onHide", "the main view to hide again");
+  await handle.setContext({});
+  host.layout.leaveFullWorkspaceView();
+  acquire(key, viewId);
+  assert.equal(host.getSnapshot().floatingChat?.open, true);
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, {});
+  await handle.dispose();
+});
+
+test("a retained main view keeps its latest chat context across tabs and clears it on Project change", async () => {
+  host.context.setConnection(
+    { profileId: "local", baseUrl: "http://localhost", token: null },
+    { id: "local", name: "Local", kind: "local", serverId: null },
+  );
+  const select = (id: string) =>
+    host.context.setSelection(host.context.connectionKey!, {
+      project: { id, name: id, description: null, directories: [] },
+      conversation: null,
+      target: null,
+    });
+  select(PROJECT);
+  const view = "sample:main";
+  await host.layout.openMainView(view, {}, { key: "chat-context" });
+  const id = host.tabs.getSnapshot().group!.activeTabId!;
+  const key = tabInstanceKey(id);
+  const release = acquire(key, view);
+  const page = await until(() => pageOf(key), "the main view");
+  const handle = await (await page.api).chat.createFloatingChat();
+  const context = { repository: "updated" };
+  await handle.setContext(context);
+  await handle.open();
+  host.tabs.activate(viewerTab);
+  release();
+  await until(() => hooks(page).includes("view.onHide"), "the main view to hide");
+  assert.equal(host.getSnapshot().floatingChatButton, null);
+  assert.notEqual(host.getSnapshot().floatingChat?.open, true);
+  await assert.rejects(handle.open(), { code: "ERR_UNAVAILABLE" });
+
+  host.tabs.activate(id);
+  const releaseAgain = acquire(key, view);
+  await handle.open();
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, context);
+  select("project-b");
+  await host.tabs.setScope({ ...SCOPE, projectId: "project-b" });
+  releaseAgain();
+  await until(() => hooks(page).at(-1) === "view.onHide", "the previous Project to hide");
+  assert.equal(host.getSnapshot().floatingChat, null);
+  select(PROJECT);
+  await host.tabs.setScope(SCOPE);
+  acquire(key, view);
+  await handle.open();
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, {});
+  await handle.dispose();
+  host.context.setConnection(null, null);
+  await until(() => host.frameIdOf(key) === null, "the main view to close");
+});
+
+test("view.onUnload can dispose floating Chat but cannot create, update or reopen it", async () => {
+  const { page } = await showLoaded(VIEWER, fileNamed("notes.md"));
+  const { chat } = await page.api;
+  const handle = await chat.createFloatingChat();
+  await handle.open();
+  let disposed = false;
+  page.onUnload = async () => {
+    assert.equal(host.hasFloatingChat(VIEWER), false);
+    await assert.rejects(chat.createFloatingChat(), { code: "ERR_FRAME_CLOSING" });
+    await assert.rejects(handle.setContext({}), { code: "ERR_FRAME_CLOSING" });
+    await assert.rejects(handle.open(), { code: "ERR_FRAME_CLOSING" });
+    await handle.dispose();
+    disposed = true;
+  };
+
+  await host.tabs.close([viewerTab]);
+  await until(() => host.frameIdOf(VIEWER) === null, "the viewer to close");
+  assert.equal(disposed, true);
+  assert.equal(host.getSnapshot().floatingChat, null);
 });
 
 test("floating Chat handles survive retained-view hide and keep registrations per view", async () => {
@@ -1163,6 +1308,24 @@ test("a file viewer's header items show under its view id, stay across files and
   assert.deepEqual(host.getSnapshot().tabToolbarItems, {});
 });
 
+test("a closed page port does not block workspace updates to another view before reload", async () => {
+  const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
+  viewer.page.endpoint.close();
+  const outline = await showLoaded(OUTLINE, fileNamed("outline.md"));
+  const { context } = await outline.page.api;
+  const visible = host.layout.getSnapshot().sidebarVisible;
+  try {
+    host.layout.setSidebarVisible(!visible);
+    await until(
+      () => context.get().workspace.sidebarVisible === !visible,
+      "the active page to receive the sidebar change",
+    );
+  } finally {
+    host.layout.setSidebarVisible(visible);
+    await host.reloadView(VIEWER);
+  }
+});
+
 test("a replaced page's header items are cleared while the frame stays", async () => {
   const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
   const api = await viewer.page.api;
@@ -1216,8 +1379,10 @@ test("the host shows a view's image preview over the window and settles the call
     >[0],
   );
   const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
-  const pending = (await viewer.page.api).ui.previewImage(svgImage("shown", "diagram.svg"));
-  const shown = await until(currentPreview, "the preview");
+  const { pending, shown } = await environment.act(async () => {
+    const pending = (await viewer.page.api).ui.previewImage(svgImage("shown", "diagram.svg"));
+    return { pending, shown: await until(currentPreview, "the preview") };
+  });
 
   const root = await until(
     () => document.querySelector<HTMLElement>('[data-slot="image-preview"]') ?? undefined,
@@ -1230,12 +1395,9 @@ test("the host shows a view's image preview over the window and settles the call
 
   await environment.act(async () => {
     environment.fireEvent.click(environment.screen.getByRole("button", { name: "Close" }));
+    assert.equal(await pending, undefined);
   });
-  assert.equal(await pending, undefined);
-  await until(
-    () => document.querySelector('[data-slot="image-preview"]') === null,
-    "the preview to close",
-  );
+  assert.equal(document.querySelector('[data-slot="image-preview"]'), null);
   rendered.unmount();
 });
 

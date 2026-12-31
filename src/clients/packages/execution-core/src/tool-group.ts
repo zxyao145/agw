@@ -1,4 +1,4 @@
-import { getStreamingIdentity } from "./message";
+import { getStreamingIdentity, hasSameStreamingIdentity } from "./message";
 import type {
   ExecutionMessage,
   ExecutionMessageContent,
@@ -38,13 +38,6 @@ function readCallId(content: ExecutionMessageContent): string | null {
 function readToolName(content: ExecutionMessageContent): string {
   const toolName = content.additionalProperties?.toolName;
   return typeof toolName === "string" ? toolName : "";
-}
-
-function cloneMessage<T extends ExecutionMessage>(message: T): T {
-  return {
-    ...message,
-    contents: message.contents.map((content) => ({ ...content })),
-  };
 }
 
 const messageFragmentCache = new WeakMap<ExecutionMessage, MessageFragment[]>();
@@ -99,7 +92,7 @@ export function createMessageFragments<T extends ExecutionMessage>(
     const groupKey = callId === null ? null : JSON.stringify([scopeId, callId]);
     fragments.push({
       type: isFunctionCall(content) ? "function-call" : "function-result",
-      message: cloneMessage({ ...message, contents: [content] } as T),
+      message: { ...message, contents: [{ ...content }] },
       callId,
       groupKey,
       toolName: readToolName(content),
@@ -118,8 +111,7 @@ export function processMessages<T extends ExecutionMessage>(
   const fragments = messages.flatMap(createMessageFragments);
 
   const exactGroups = new Map<string, ToolGroup<T>>();
-  const groupsByCallId = new Map<string, ToolGroup<T>[]>();
-  const callGroups = new Map<MessageFragment<T>, ToolGroup<T>>();
+  const closestByCallId = new Map<string, ToolGroup<T>>();
   // Phase 1: establish every logical Tool use in call order before inspecting results.
   for (const [index, fragment] of fragments.entries()) {
     if (fragment.type !== "function-call" || !fragment.callId || !fragment.groupKey) continue;
@@ -132,32 +124,27 @@ export function processMessages<T extends ExecutionMessage>(
         results: [],
       };
       exactGroups.set(fragment.groupKey, group);
-      const matchingGroups = groupsByCallId.get(fragment.callId) ?? [];
-      matchingGroups.push(group);
-      groupsByCallId.set(fragment.callId, matchingGroups);
+      if (!closestByCallId.has(fragment.callId)) closestByCallId.set(fragment.callId, group);
     }
     group.calls.push(fragment);
-    callGroups.set(fragment, group);
   }
 
-  const resultGroups = new Map<MessageFragment<T>, ToolGroup<T>>();
-  // Result arrival order is independent. Prefer the exact turn, then recover replayed
-  // results whose scope drifted by matching callId to the closest Tool use.
-  for (const [index, fragment] of fragments.entries()) {
-    if (fragment.type !== "function-result" || !fragment.callId) continue;
-
-    const exactGroup = fragment.groupKey ? exactGroups.get(fragment.groupKey) : undefined;
-    const group =
-      exactGroup ?? findClosestCallGroup(groupsByCallId.get(fragment.callId) ?? [], index);
-    if (!group) continue;
-
-    group.results.push(fragment);
-    resultGroups.set(fragment, group);
+  // 优先匹配同一轮次。回放时按 callId 使用最近的前序调用，结果先到时使用首次调用。
+  // Prefer the exact turn. Replayed results use the latest preceding call, or the first if none precedes them.
+  if (exactGroups.size) {
+    for (const [index, fragment] of fragments.entries()) {
+      if (!fragment.callId || !fragment.groupKey) continue;
+      const group = exactGroups.get(fragment.groupKey);
+      if (fragment.type === "function-call") {
+        if (group?.firstCallIndex === index) closestByCallId.set(fragment.callId, group);
+      } else {
+        (group ?? closestByCallId.get(fragment.callId))?.results.push(fragment);
+      }
+    }
   }
 
-  const renderedGroups = new Set<ToolGroup<T>>();
   // Phase 2: emit each completed group at its first Tool use position.
-  for (const fragment of fragments) {
+  for (const [index, fragment] of fragments.entries()) {
     if (fragment.type === "result") {
       items.push({ type: "result", message: fragment.message });
       continue;
@@ -169,24 +156,22 @@ export function processMessages<T extends ExecutionMessage>(
     }
 
     if (fragment.type === "function-result") {
-      if (resultGroups.has(fragment)) continue;
+      if (fragment.callId && closestByCallId.has(fragment.callId)) continue;
 
       items.push({ type: "normal", message: fragment.message });
       continue;
     }
 
-    const group = callGroups.get(fragment);
+    const group = fragment.groupKey ? exactGroups.get(fragment.groupKey) : undefined;
     if (!group || group.results.length === 0) {
       items.push({ type: "normal", message: fragment.message });
       continue;
     }
 
-    if (renderedGroups.has(group)) continue;
-
-    renderedGroups.add(group);
+    if (index !== group.firstCallIndex) continue;
     items.push({
       type: "accordion",
-      messages: coalesceFragmentMessages([...group.calls, ...group.results]),
+      messages: coalesceFragmentMessages(group),
       toolName: group.calls[0].toolName,
     });
   }
@@ -197,36 +182,28 @@ export function processMessages<T extends ExecutionMessage>(
 // 同一条源消息可能向同一个 Tool 组贡献多个内容片段，合并回一条消息，保持消息身份唯一
 // One source message may contribute several fragments to one Tool group; fold them back
 // into one message so message identity stays unique.
-function coalesceFragmentMessages<T extends ExecutionMessage>(
-  fragments: MessageFragment<T>[],
-): T[] {
-  const messagesByIdentity = new Map<string, T>();
-  for (const fragment of fragments) {
-    const identity = getStreamingIdentity(fragment.message);
+function coalesceFragmentMessages<T extends ExecutionMessage>({
+  calls,
+  results,
+}: ToolGroup<T>): T[] {
+  if (calls.length === 1 && results.length === 1) {
+    const call = calls[0].message;
+    const result = results[0].message;
+    if (!hasSameStreamingIdentity(call, result)) return [call, result];
+  }
+
+  const messagesByIdentity = new Map<string, { message: T; merged?: ExecutionMessageContent[] }>();
+  for (const { message } of calls.concat(results)) {
+    const identity = getStreamingIdentity(message);
     const existing = messagesByIdentity.get(identity);
-    messagesByIdentity.set(
-      identity,
-      existing
-        ? { ...existing, contents: [...existing.contents, ...fragment.message.contents] }
-        : fragment.message,
-    );
-  }
-  return [...messagesByIdentity.values()];
-}
-
-function findClosestCallGroup<T extends ExecutionMessage>(
-  candidates: ToolGroup<T>[],
-  resultIndex: number,
-): ToolGroup<T> | undefined {
-  if (candidates.length === 0) return undefined;
-
-  let closestPreceding: ToolGroup<T> | undefined;
-  for (const candidate of candidates) {
-    if (candidate.firstCallIndex > resultIndex) {
-      return closestPreceding ?? candidate;
+    if (existing) {
+      existing.merged ??= [...existing.message.contents];
+      existing.merged.push(...message.contents);
+    } else {
+      messagesByIdentity.set(identity, { message });
     }
-    closestPreceding = candidate;
   }
-
-  return closestPreceding;
+  return Array.from(messagesByIdentity.values(), ({ message, merged }) =>
+    merged ? { ...message, contents: merged } : message,
+  );
 }

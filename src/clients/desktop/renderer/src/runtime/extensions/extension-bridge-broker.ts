@@ -26,6 +26,8 @@ import {
   type ContextTarget,
   createExtensionError,
   type DocumentSaveStatus,
+  type DraftAction,
+  type DraftSnapshot,
   type ExtensionFrameKind,
   type ExtensionManifest,
   type ExtensionPermission,
@@ -42,6 +44,7 @@ import {
   type OpenFileOptions,
   type PreviewImageType,
   type OpenMainViewOptions,
+  type RepositoryChangeMenuRequest,
   RpcEndpoint,
   type RpcPort,
   normalizeFloatingChatContext,
@@ -83,6 +86,10 @@ import type { ExecutionService, SessionOwner } from "./execution-service";
 import { resolveViewId } from "./workspace-ids";
 
 export const MAX_CHAT_SUBSCRIPTIONS_PER_EXTENSION = 16;
+
+export type HostWorkspaceMenu = WorkspaceMenuRequest & {
+  change?: Omit<RepositoryChangeMenuRequest, "anchor"> & { exists: boolean; canReset: boolean };
+};
 /** `ui.previewImage` 的图片大小上限。The size limit of a `ui.previewImage` image. */
 export const MAX_PREVIEW_IMAGE_BYTES = 32 * 1024 * 1024;
 
@@ -98,6 +105,7 @@ export type BrokerExtension = {
 };
 
 export type FrameConnectionInfo = {
+  sharedDraft?: boolean;
   project?: ContextProject | null;
   instanceId: string;
   extensionId: string;
@@ -164,6 +172,7 @@ export type ExtensionBridgeBrokerOptions = {
   layout: BrokerWorkspaceLayout;
   cloud: CloudFileSystem;
   documents?: ProjectDocumentStore;
+  draft?(frameId: string, pageId: string, uri: string, action: DraftAction): Promise<DraftSnapshot>;
   execution: ExecutionService;
   a2a: A2AService;
   /** `chat.observe` 订阅的通信入口。The traffic entry point `chat.observe` subscribes to. */
@@ -202,7 +211,7 @@ export type ExtensionBridgeBrokerOptions = {
   showMessageBox(owner: SessionOwner, request: MessageBoxRequest): Promise<number>;
   showWorkspaceMenu(
     owner: SessionOwner,
-    request: WorkspaceMenuRequest,
+    request: HostWorkspaceMenu,
     signal: AbortSignal,
   ): Promise<string | null>;
   showWorkspaceDialog(
@@ -495,8 +504,7 @@ function toTabToolbarItems(items: unknown): TabToolbarItem[] {
   });
 }
 
-function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
-  const { anchor: rawAnchor, items: rawItems } = objectFields(value, "menu");
+function menuAnchor(rawAnchor: unknown): WorkspaceMenuAnchor {
   const { kind, x, y, width, height } = objectFields(rawAnchor, "menu.anchor");
   if (
     typeof x !== "number" ||
@@ -524,6 +532,12 @@ function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
       "The menu anchor must be a point or a rectangle with positive dimensions.",
     );
   }
+  return anchor;
+}
+
+function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
+  const { anchor: rawAnchor, items: rawItems } = objectFields(value, "menu");
+  const anchor = menuAnchor(rawAnchor);
   if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 64) {
     throw invalidArgument("A workspace menu must contain 1 to 64 items.");
   }
@@ -801,6 +815,7 @@ export class ExtensionBridgeBroker {
     });
     this.connections.set(info.frameId, connection);
     const welcome: ExtensionWelcome = {
+      ...(info.sharedDraft && this.options.draft ? { sharedDraft: true } : {}),
       ...(info.kind === "fileViewer" && this.options.documents ? { currentDocument: true } : {}),
       frame: { frameId: info.frameId, kind: info.kind, viewId: info.viewId, params: info.params },
       manifest: extension.manifest,
@@ -1478,6 +1493,54 @@ export class ExtensionBridgeBroker {
         );
         return null;
       },
+      "documents.suggestFiles": async (
+        connection,
+        params: { uri: string; query: string },
+        signal,
+      ) => {
+        this.requirePermission(connection, "fs.cloud.read");
+        const bound = connection.document;
+        const store = this.options.documents;
+        if (!store || !bound?.visible || bound.epoch !== store.epoch || params.uri !== bound.uri)
+          throw frameClosing();
+        if (!isText(params.query, 0, 256)) throw invalidArgument("Invalid file query.");
+        return store.suggestFiles(
+          this.cloudAccess(connection),
+          bound.uri,
+          params.query.trim(),
+          AbortSignal.any([signal, bound.controller.signal]),
+        );
+      },
+      "documents.draft": async (connection, params: { uri: string; action: DraftAction }) => {
+        const bound = connection.document;
+        const { draft, documents } = this.options;
+        if (
+          !connection.sharedDraft ||
+          !draft ||
+          !documents ||
+          !bound ||
+          bound.epoch !== documents.epoch ||
+          params.uri !== bound.uri
+        )
+          throw frameClosing();
+        const { action } = params;
+        const access = this.cloudAccess(connection);
+        cloud.checkAccess(access, bound.uri, "read");
+        if (action.type !== "read") {
+          if (!bound.visible && action.type !== "edit") throw frameClosing();
+          cloud.checkAccess(access, bound.uri, "write");
+        }
+        if (bound.visible) documents.observe(connection.frameId, bound.uri);
+        const result = await draft(connection.frameId, connection.pageId, bound.uri, action);
+        if (
+          connection.document !== bound ||
+          bound.epoch !== documents.epoch ||
+          this.connections.get(connection.frameId) !== connection
+        )
+          throw frameClosing();
+        cloud.checkAccess(this.cloudAccess(connection), bound.uri, "read");
+        return result;
+      },
       "documents.readCurrent": async (connection, params: DocumentRead, signal) => {
         const bound = connection.document;
         const store = this.options.documents;
@@ -1915,8 +1978,7 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "chat.floating.context": async (connection, params: { context: unknown }) => {
-        this.requireFloatingChatView(connection);
-        this.requirePermission(connection, "chat.composer");
+        this.requireActiveFloatingChatView(connection);
         await this.options.floatingChat.setContext(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
@@ -1924,8 +1986,7 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "chat.floating.register": async (connection, params: { context: unknown }) => {
-        this.requireFloatingChatView(connection);
-        this.requirePermission(connection, "chat.composer");
+        this.requireActiveFloatingChatView(connection);
         await this.options.floatingChat.register(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
@@ -1933,8 +1994,7 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "chat.floating.open": async (connection, params: { context: unknown }) => {
-        this.requireFloatingChatView(connection);
-        this.requirePermission(connection, "chat.composer");
+        this.requireActiveFloatingChatView(connection);
         await this.options.floatingChat.open(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
@@ -1942,14 +2002,15 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "chat.floating.close": async (connection) => {
-        this.requireFloatingChatView(connection);
-        this.requirePermission(connection, "chat.composer");
+        this.requireActiveFloatingChatView(connection);
         await this.options.floatingChat.close(this.owner(connection));
         return null;
       },
       "chat.floating.dispose": async (connection) => {
         this.requireFloatingChatView(connection);
         this.requirePermission(connection, "chat.composer");
+        // 宿主在标记关闭前已清除注册。The host clears the registration before marking the frame as closing.
+        if (this.options.isFrameClosing(connection.frameId)) return null;
         await this.options.floatingChat.dispose(this.owner(connection));
         return null;
       },
@@ -2060,6 +2121,43 @@ export class ExtensionBridgeBroker {
         await bridge().openExternal(params.url);
         return null;
       },
+      "ui.showRepositoryChangeMenu": (connection, params, signal) => {
+        this.requirePermission(connection, "project.repositories");
+        const { anchor, projectId, repository, branch, checkout, path, directory } = objectFields(
+          params,
+          "change menu",
+        );
+        if (
+          connection.kind !== "sidebarView" ||
+          !isText(projectId, 1, 64) ||
+          projectId !== context.snapshot().project?.id ||
+          (connection.project !== undefined && connection.project?.id !== projectId) ||
+          !isText(repository, 1, 255) ||
+          !isText(branch, 1, 1024) ||
+          typeof checkout !== "string" ||
+          !isText(path, 1, 4096) ||
+          typeof directory !== "boolean"
+        )
+          throw invalidArgument("Expected a change in the current project's checkout.");
+        const position = menuAnchor(anchor);
+        const query = { projectId, repository, branch, path, directory };
+        return this.tracked(connection, signal, (requestSignal) =>
+          context.request(async (contextSignal) => {
+            const target = await apiGet("/api/files/repositories/change-target", {
+              params: { query },
+              signal: contextSignal,
+            });
+            if (!target || target.checkout !== checkout)
+              throw invalidArgument("The checkout changed.");
+            await this.options.showWorkspaceMenu(
+              this.owner(connection),
+              { anchor: position, items: [], change: { ...query, ...target } },
+              contextSignal,
+            );
+            return null;
+          }, requestSignal),
+        );
+      },
       "ui.showWorkspaceMenu": (connection, params, signal) => {
         if (
           connection.kind !== "sidebarView" &&
@@ -2119,6 +2217,11 @@ export class ExtensionBridgeBroker {
     if (connection.kind === "background") {
       throw createExtensionError("ERR_UNSUPPORTED_OPERATION", "Only views can open floating Chat.");
     }
+  }
+
+  private requireActiveFloatingChatView(connection: FrameConnection): void {
+    this.requireFloatingChatView(connection);
     if (this.options.isFrameClosing(connection.frameId)) throw frameClosing();
+    this.requirePermission(connection, "chat.composer");
   }
 }

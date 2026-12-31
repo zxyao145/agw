@@ -11,8 +11,8 @@ import fc from "fast-check";
 import { composeMarkdown, writeMarkdown } from "./markdown-writer";
 import { openMarkdown } from "./test-editor";
 
-const ALPHABET = "abc XYZ 12.,!?*_[]#>-+|\\:/()&<~`";
-const MARKS = ["bold", "italic", "strike", "code"] as const;
+const ALPHABET = "abc XYZ 12.,!?*_[]#>-+|\\:/()&<~`=";
+const MARKS = ["bold", "italic", "strike", "code", "highlight"] as const;
 const BLOCK_TYPES = [
   "paragraph",
   "heading",
@@ -20,6 +20,7 @@ const BLOCK_TYPES = [
   "bulletList",
   "orderedList",
   "blockquote",
+  "callout",
 ] as const;
 
 export type Operation =
@@ -36,12 +37,13 @@ export type Operation =
   | { kind: "moveBlock"; at: number; to: number }
   | { kind: "deleteBlock"; at: number }
   | { kind: "toggleTask"; at: number }
+  | { kind: "toggleTodoCell" | "addRow"; at: number }
   | { kind: "editRawBlock"; at: number; text: string }
   | { kind: "editDefinition"; at: number; path: number }
   | { kind: "insertCode"; at: number; offset: number; text: string; marks: EnclosingMark[] };
 
 // 可以包住行内代码的标记。Marks that can enclose inline code.
-const ENCLOSING_MARKS = ["link", "bold", "italic", "strike"] as const;
+const ENCLOSING_MARKS = ["link", "bold", "italic", "strike", "highlight"] as const;
 type EnclosingMark = (typeof ENCLOSING_MARKS)[number];
 
 const unit = fc.double({ min: 0, max: 1, maxExcluded: true, noNaN: true });
@@ -75,6 +77,7 @@ export const operationArbitrary: fc.Arbitrary<Operation> = fc.oneof(
   fc.record({ kind: fc.constant("moveBlock" as const), at: unit, to: unit }),
   fc.record({ kind: fc.constant("deleteBlock" as const), at: unit }),
   fc.record({ kind: fc.constant("toggleTask" as const), at: unit }),
+  fc.record({ kind: fc.constantFrom("toggleTodoCell" as const, "addRow" as const), at: unit }),
   fc.record({
     kind: fc.constant("editRawBlock" as const),
     at: unit,
@@ -179,7 +182,16 @@ function applyOperation(editor: Editor, op: Operation): void {
       else if (op.type === "codeBlock") chain.toggleCodeBlock().run();
       else if (op.type === "bulletList") chain.toggleBulletList().run();
       else if (op.type === "orderedList") chain.toggleOrderedList().run();
-      else chain.toggleBlockquote().run();
+      else if (op.type === "callout") {
+        const { callout, calloutTitle } = state.schema.nodes;
+        const block = callout.createChecked({ kind: "note", fold: "" }, [
+          calloutTitle.create(),
+          target.node,
+        ]);
+        editor.view.dispatch(
+          state.tr.replaceWith(target.pos, target.pos + target.node.nodeSize, block),
+        );
+      } else chain.toggleBlockquote().run();
       return;
     }
     case "moveBlock": {
@@ -215,6 +227,26 @@ function applyOperation(editor: Editor, op: Operation): void {
           checked: !target.node.attrs.checked,
         }),
       );
+      return;
+    }
+    case "toggleTodoCell":
+    case "addRow": {
+      const target = pick(
+        collect(editor, (node) => node.type.name === "tableCell"),
+        op.at,
+      );
+      if (!target) return;
+      if (op.kind === "addRow") {
+        editor
+          .chain()
+          .setTextSelection(target.pos + 2)
+          .addRowAfter()
+          .run();
+      } else {
+        editor.view.dispatch(
+          state.tr.setNodeAttribute(target.pos, "checked", !target.node.attrs.checked),
+        );
+      }
       return;
     }
     case "editRawBlock": {

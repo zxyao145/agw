@@ -337,7 +337,7 @@ test("a tail delta skips the full identity index", () => {
   }
 });
 
-test("a non-tail delta falls back to the identity index", () => {
+test("a non-tail delta updates the matching message in place in the result order", () => {
   const merged = mergeStreamingMessage(
     [
       textMessage({
@@ -368,6 +368,29 @@ test("a non-tail delta falls back to the identity index", () => {
   assert.equal(merged[1].contents[0].content, "stable");
 });
 
+test("a single delta targets the last matching producer and keeps other rows unchanged", () => {
+  const earlier = textMessage({
+    messageId: "shared",
+    role: "assistant",
+    author: "agent",
+    content: "first",
+    streamingScopeId: "stored",
+    additionalProperties: { producerScopeId: "node-a" },
+  });
+  const latest = { ...earlier, contents: [{ type: "TextContent", content: "latest" }] };
+  const other = { ...earlier, additionalProperties: { producerScopeId: "node-b" } };
+  const delta = {
+    ...earlier,
+    streamingScopeId: "live",
+    contents: [{ type: "TextContent", content: " delta" }],
+  };
+  const result = mergeStreamingMessage([earlier, latest, other], delta);
+  assert.equal(result[0], earlier);
+  assert.equal(result[1].contents[0].content, "latest delta");
+  assert.equal(result[2], other);
+  assert.equal(latest.contents[0].content, "latest");
+});
+
 test("a streaming batch keeps duplicate ids isolated by scope", () => {
   const merged = mergeStreamingMessages(
     [],
@@ -393,6 +416,22 @@ test("a streaming batch keeps duplicate ids isolated by scope", () => {
     merged.map((message) => message.contents[0].content),
     ["one", "two"],
   );
+});
+
+test("a batch keeps newly appended rows searchable after updating earlier messages", () => {
+  const part = (messageId: string, content: string) =>
+    textMessage({ messageId, role: "assistant", author: "agent", content });
+  const original = [part("a", "A"), part("b", "B")];
+  const merged = mergeStreamingMessages(original, [
+    part("c", "C"),
+    part("a", "1"),
+    part("d", "D"),
+    part("c", "2"),
+    part("b", "3"),
+    part("d", "4"),
+  ]);
+  assert.deepEqual(merged.map(getMessageTextContent), ["A1", "B3", "C2", "D4"]);
+  assert.deepEqual(original.map(getMessageTextContent), ["A", "B"]);
 });
 
 test("streaming contents preserve text and tool ordering", () => {

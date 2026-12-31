@@ -132,6 +132,23 @@ body {
   cursor: text;
 }
 
+.edit-content :is(.file-query, [data-file-reference]) {
+  border-radius: var(--radius-sm);
+  padding-inline: 0.2em;
+  background: var(--muted);
+}
+
+.edit-content [data-file-reference] {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--muted-foreground);
+  text-underline-offset: 0.2em;
+}
+
+.edit-content [data-file-reference]:hover {
+  background: var(--accent);
+}
+
 /* 任务项与表格单元格中的 paragraph 不加块间距。Paragraphs in task items and table cells carry no block gap. */
 .edit-content :is(.task-content, th, td) > p {
   margin-block: 0;
@@ -162,28 +179,26 @@ body {
 /* 列表与任务项。Lists and task items. */
 .edit-content li.task-item {
   display: flex;
-  gap: 0.4em;
+  align-items: flex-start;
+  gap: 0.55em;
   list-style: none;
-  margin-left: -1.4em;
+  margin-left: -1.5em;
+}
+
+.edit-content li.task-item + li.task-item {
+  margin-top: calc(var(--agw-prose-size) * 0.35);
 }
 
 .edit-content .task-checkbox {
-  display: flex;
+  display: inline-flex;
   flex: none;
   align-items: center;
+  justify-content: center;
   height: calc(1em * var(--agw-prose-line-height));
   user-select: none;
 }
 
-.edit-content .task-checkbox input {
-  width: 1em;
-  height: 1em;
-  margin: 0;
-  accent-color: var(--sidebar-primary);
-}
-
-.edit-content .task-checkbox:has(> input:enabled),
-.edit-content .task-checkbox > input:enabled {
+.edit-content .task-checkbox:has(> input:enabled) {
   cursor: pointer;
 }
 
@@ -195,6 +210,8 @@ body {
 .edit-content li.task-item[data-checked="true"] > .task-content > p {
   color: var(--muted-foreground);
   text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+  transition: color 120ms ease;
 }
 
 /* node view 的外间距取块间距，容器中第一个与最后一个块不留外间距。
@@ -320,16 +337,30 @@ body {
   text-decoration: wavy underline;
 }
 
-.edit-content .edit-image:has(img) {
+.edit-content .edit-image:has(img, video, .pdf-view) {
   position: relative;
   display: inline-block;
   max-width: 100%;
   vertical-align: bottom;
 }
 
-.edit-content .edit-image img {
+.edit-content .edit-image:has(.pdf-view) {
+  display: block;
+}
+
+.edit-content .edit-image :is(img, video) {
   display: block;
   height: auto;
+  max-width: 100%;
+}
+
+.edit-content .edit-image audio {
+  display: block;
+  max-width: min(100%, 480px);
+}
+
+.edit-content .edit-image:not(:has(> .media-embed > :is(img, video))) .image-resizer {
+  display: none;
 }
 
 .edit-content .image-resizer {
@@ -362,20 +393,6 @@ body {
 
 .edit-content .edit-image.ProseMirror-selectednode {
   outline: 2px solid var(--ring);
-}
-
-.edit-content .image-placeholder {
-  display: inline-flex;
-  gap: 0.5em;
-  padding: 0.1em 0.5em;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  font-size: 0.875em;
-  color: var(--muted-foreground);
-}
-
-.edit-content .image-placeholder-alt {
-  color: var(--foreground);
 }
 
 /* 表格。Tables. */
@@ -436,6 +453,7 @@ body {
 
 /* 菜单与浮层。Menus and popovers. */
 .slash-menu,
+.file-menu,
 .formatting-menu,
 .link-menu,
 .image-menu,
@@ -454,7 +472,8 @@ body {
   font-size: 0.875em;
 }
 
-.slash-menu {
+.slash-menu,
+.file-menu {
   flex-direction: column;
   align-items: stretch;
   gap: 0;
@@ -463,16 +482,60 @@ body {
   overflow-y: auto;
 }
 
-.slash-menu-item {
+.slash-menu-item,
+.file-menu-item {
   padding: 4px 8px;
   border-radius: var(--radius-sm);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.slash-menu-item[aria-selected="true"] {
+.slash-menu-item[aria-selected="true"],
+.file-menu-item[aria-selected="true"] {
   background: var(--accent);
   color: var(--accent-foreground);
+}
+
+.file-menu {
+  width: min(340px, calc(100vw - 12px));
+  min-width: 0;
+  max-height: min(320px, 45vh);
+  overscroll-behavior: contain;
+}
+
+.file-menu-label,
+.file-menu-status {
+  padding: 6px 8px;
+  color: var(--muted-foreground);
+}
+
+.file-menu-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.875em;
+  font-weight: 500;
+}
+
+.file-menu-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  line-height: 1.45;
+}
+
+.file-menu-item svg {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+
+.file-menu-item > div > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-menu-directory {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
 }
 
 .image-insert {

@@ -85,6 +85,24 @@ public sealed class RepositoryWorkspaceController : ControllerBase
             )
         );
 
+    [HttpGet("change-target")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryChangeTarget>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetChangeTargetAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromQuery, BindRequired] string repository,
+        [FromQuery, BindRequired] string branch,
+        [FromQuery, BindRequired] string path,
+        [FromQuery] bool directory,
+        CancellationToken ct
+    ) => ApiResult.Ok(await _service.GetChangeTargetAsync(projectId, repository, branch, path, directory, ct));
+
+    [HttpPost("reset-change")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryChange[]>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ResetChangeAsync([FromBody] ResetChangeRequest request, CancellationToken ct) =>
+        ApiResult.Ok(
+            await _service.ResetChangeAsync(request.ProjectId, request.Repository, request.Branch, request.Path, ct)
+        );
+
     [HttpPost("commit-changes")]
     [HttpPost("commit-changes-with-options")]
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]

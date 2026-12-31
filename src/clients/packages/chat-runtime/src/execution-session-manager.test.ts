@@ -1942,7 +1942,7 @@ function createSteerControl(
       steerId,
       conversationId: "conversation-1",
       streamingScopeId: turnId,
-      ...(target ?? {}),
+      ...target,
       ...(type === "steer-returned" ? { reason: "turn-completed" } : { stepIndex: 1 }),
     },
   };

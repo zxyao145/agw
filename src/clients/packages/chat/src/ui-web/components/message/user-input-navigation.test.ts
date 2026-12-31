@@ -7,7 +7,7 @@ import type { ConversationRenderItem, PresentedContent, PresentedMessage } from 
 import {
   buildUserInputAnchors,
   getActiveUserInputMarkerKey,
-  layoutUserInputMarkers,
+  getUserInputRowIndex,
   truncateUserInputPreview,
   type UserInputAnchor,
 } from "./user-input-navigation";
@@ -59,6 +59,8 @@ test("user input anchors keep visible user rows and normalize their previews", (
 test("user input previews truncate by Unicode code point", () => {
   assert.equal(truncateUserInputPreview("  a\n b  ", 4), "a b");
   assert.equal(truncateUserInputPreview("😀😀😀", 2), "😀…");
+  assert.equal(truncateUserInputPreview("😀😀", 2), "😀😀");
+  assert.equal(truncateUserInputPreview("😀".repeat(5_000), 4), "😀😀😀…");
   assert.equal(truncateUserInputPreview("abcdef", 4), "abc…");
 });
 
@@ -67,36 +69,24 @@ test("user input marker layout includes the history-loader row offset", () => {
     { key: "first", itemIndex: 0, preview: "First" },
     { key: "second", itemIndex: 2, preview: "Second" },
   ];
-  const markers = layoutUserInputMarkers(
-    anchors,
-    [{ start: 0 }, { start: 72 }, { start: 172 }, { start: 472 }],
-    1,
-  );
+  const rows = [{ start: 0 }, { start: 72 }, { start: 172 }, { start: 472 }];
 
-  assert.deepEqual(
-    markers.map(({ key, rowIndex, start }) => ({ key, rowIndex, start })),
-    [
-      { key: "first", rowIndex: 1, start: 72 },
-      { key: "second", rowIndex: 3, start: 472 },
-    ],
-  );
-  assert.equal(getActiveUserInputMarkerKey(markers, 0), "first");
-  assert.equal(getActiveUserInputMarkerKey(markers, 50), "first");
-  assert.equal(getActiveUserInputMarkerKey(markers, 440), "second");
-  assert.equal(getActiveUserInputMarkerKey(markers, 0, true), "second");
+  assert.equal(getUserInputRowIndex(anchors[0], 1), 1);
+  assert.equal(getUserInputRowIndex(anchors[1], 1), 3);
+  assert.equal(getActiveUserInputMarkerKey(anchors, rows, 1, 0), "first");
+  assert.equal(getActiveUserInputMarkerKey(anchors, rows, 1, 50), "first");
+  assert.equal(getActiveUserInputMarkerKey(anchors, rows, 1, 439), "first");
+  assert.equal(getActiveUserInputMarkerKey(anchors, rows, 1, 440), "second");
+  assert.equal(getActiveUserInputMarkerKey(anchors, rows, 1, 0, true), "second");
 });
 
 test("marker layout keeps anchors whose virtual row is unavailable", () => {
-  const markers = layoutUserInputMarkers(
-    [{ key: "missing", itemIndex: 4, preview: "Missing" }],
-    [{ start: 0 }],
-    0,
-  );
+  const missing = { key: "missing", itemIndex: 4, preview: "Missing" };
 
-  assert.deepEqual(markers, [
-    { key: "missing", itemIndex: 4, rowIndex: 4, start: null, preview: "Missing" },
-  ]);
-  assert.equal(getActiveUserInputMarkerKey(markers, 0), null);
+  assert.equal(getUserInputRowIndex(missing, 0), 4);
+  assert.equal(getActiveUserInputMarkerKey([missing], [{ start: 0 }], 0, 0), null);
+  assert.equal(getActiveUserInputMarkerKey([missing], [], 0, 0, true), "missing");
+  assert.equal(getActiveUserInputMarkerKey([], [], 0, 0, true), null);
 });
 
 test("node handoff inputs do not create user turn anchors", () => {
@@ -120,18 +110,17 @@ test("turn inputs include unloaded history and match loaded message IDs across G
   ];
   const anchors = buildUserInputAnchors(items, [
     { inputMessageId: "older", inputSummary: "Older input" },
-    { inputMessageId: messageId, inputSummary: "Loaded" },
+    { inputMessageId: messageId, inputSummary: "Saved summary" },
   ]);
   assert.deepEqual(
     anchors.map(({ key, itemIndex, preview }) => ({ key, itemIndex, preview })),
     [
       { key: "older", itemIndex: null, preview: "Older input" },
-      { key: messageId.replaceAll("-", ""), itemIndex: 0, preview: "Loaded" },
+      { key: messageId.replaceAll("-", ""), itemIndex: 0, preview: "Saved summary" },
       { key: "pending", itemIndex: 1, preview: "New input" },
     ],
   );
-  const markers = layoutUserInputMarkers(anchors, [{ start: 0 }, { start: 72 }, { start: 144 }], 1);
-  assert.equal(markers[0].rowIndex, null);
-  assert.equal(markers[0].start, null);
-  assert.equal(getActiveUserInputMarkerKey(markers, 0), messageId.replaceAll("-", ""));
+  const rows = [{ start: 0 }, { start: 72 }, { start: 144 }];
+  assert.equal(getUserInputRowIndex(anchors[0], 1), null);
+  assert.equal(getActiveUserInputMarkerKey(anchors, rows, 1, 0), messageId.replaceAll("-", ""));
 });

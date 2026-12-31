@@ -1,5 +1,5 @@
 import type { ExtensionApi, FileViewerFile } from "@agw/extension-sdk";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import type { ChatLocation } from "../editor/floating-chat-context";
 import type { RecentMarkdown } from "../markdown/recent-markdown";
@@ -7,15 +7,13 @@ import { DocumentError } from "../shared/document-error";
 import { FindBar, type FindBarMemory } from "../shared/find-bar";
 import type { Platform } from "../shared/find-query";
 import { OutlinePanel, useActiveHeading } from "../shared/outline-panel";
-import { MarkdownContext, markdownComponents } from "./markdown-components";
+import { notifyFailure } from "../shared/errors";
+import { HeadingFolds } from "./heading-folds";
+import { MarkdownContext } from "./markdown-components";
+import { PreviewDocument, type DocumentState } from "./preview-document";
 import { indexRenderedHeadings, renderMarkdown } from "./markdown-pipeline";
 import { trackPreviewLocation } from "./preview-chat-location";
 import { PreviewSearch } from "./preview-search";
-
-type DocumentState =
-  | { status: "loading" }
-  | { status: "loaded"; text: string; rendered: ReturnType<typeof renderMarkdown> }
-  | { status: "error"; error: unknown };
 
 /**
  * 读取并渲染一个 Markdown 文件；`shown` 每次变化都重新读取（同一个文件也读取），读到之前保留当前内容。
@@ -26,68 +24,62 @@ type DocumentState =
 export function MarkdownDocument({
   api,
   file,
+  fragment,
   shown,
   findMemory,
   recent,
+  folded,
+  viewer,
   onLocation,
 }: {
   api: ExtensionApi;
   file: FileViewerFile;
+  fragment?: string;
   shown: number;
   findMemory: FindBarMemory;
   recent?: RecentMarkdown<ReturnType<typeof renderMarkdown>>;
+  folded?: Set<string>;
+  viewer?: RefObject<PreviewDocument | null>;
   onLocation?: (location: ChatLocation) => void;
 }) {
   const [state, setState] = useState<DocumentState>({ status: "loading" });
-  // 用户为这个文件选择的编码，null 时识别编码；每次选择都是新的对象，再次选择同一个编码也重新读取。
-  // The encoding the user chose for this file, null to detect it; each choice is a new object, so choosing the same
-  // encoding again reads again.
-  const [choice, setChoice] = useState<{ encoding: string } | null>(null);
-  const context = useMemo(() => ({ api, fileUri: file.uri }), [api, file.uri]);
-  const version = useRef<string | undefined>(undefined);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    const subscription = api.documents?.onDidChangeCurrent?.(() =>
-      setRevision((value) => value + 1),
-    );
-    return () => subscription?.dispose();
-  }, [api]);
+  const current = useRef<PreviewDocument | null>(null);
+  const [folds] = useState(() => new HeadingFolds(folded ?? new Set()));
+  const context = useMemo(
+    () => ({
+      api,
+      fileUri: file.uri,
+      folds,
+      toggleTask: (index: number) => current.current!.toggle(index),
+    }),
+    [api, file.uri, folds],
+  );
+  const [readyShow, setReadyShow] = useState(shown);
+  const initial = useRef({ file, shown });
+  useLayoutEffect(() => {
+    const preview = new PreviewDocument(api, initial.current.file, setState, recent);
+    current.current = preview;
+    if (viewer) viewer.current = preview;
+    return () => {
+      if (viewer) viewer.current = null;
+      current.current = null;
+      preview.dispose();
+    };
+  }, [api, recent, viewer]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const read = api.documents?.readCurrent
-      ? api.documents.readCurrent(file.uri, {
-          encoding: choice?.encoding,
-          signal: controller.signal,
-          knownSha256: version.current,
-          reload: !!choice && !version.current,
-        })
-      : api.fs.readTextDocument(file.uri, {
-          encoding: choice?.encoding,
-          signal: controller.signal,
-        });
-    read.then(
-      (textDocument) => {
-        if (!controller.signal.aborted && textDocument) {
-          version.current = textDocument.sha256;
-          const { text, sha256, encoding } = textDocument;
-          const render = () => renderMarkdown(text, markdownComponents);
-          const rendered = recent
-            ? recent.read(file.uri, text, `${sha256}:${encoding}`, render, () => text.length * 10)
-            : render();
-          setState({ status: "loaded", text, rendered });
-        }
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) {
-          if (version.current && (error as { code?: string })?.code === "ERR_NETWORK") return;
-          version.current = undefined;
-          setState({ status: "error", error });
-        }
-      },
+    if (shown === initial.current.shown) return;
+    let active = true;
+    notifyFailure(
+      api,
+      current.current!.session.show(file).then(() => {
+        if (active) setReadyShow(shown);
+      }),
     );
-    return () => controller.abort();
-  }, [api, file.uri, choice, shown, revision, recent]);
+    return () => {
+      active = false;
+    };
+  }, [api, file, shown]);
 
   if (state.status === "loading") return <p className="status">Loading {file.name}…</p>;
   if (state.status === "error") {
@@ -97,9 +89,8 @@ export function MarkdownDocument({
         error={state.error}
         listEncodings={() => api.fs.listTextEncodings()}
         onReopenWithEncoding={(encoding) => {
-          version.current = undefined;
           setState({ status: "loading" });
-          setChoice({ encoding });
+          notifyFailure(api, current.current!.session.reopenWithEncoding(encoding));
         }}
       />
     );
@@ -107,7 +98,9 @@ export function MarkdownDocument({
   return (
     <MarkdownContext value={context}>
       <MarkdownDocumentLayout
+        folds={folds}
         source={state.text}
+        fragment={readyShow === shown ? fragment : undefined}
         shown={shown}
         onLocation={onLocation}
         rendered={state.rendered}
@@ -119,14 +112,18 @@ export function MarkdownDocument({
 }
 
 function MarkdownDocumentLayout({
+  folds,
   source,
+  fragment,
   shown,
   onLocation,
   rendered,
   findMemory,
   platform,
 }: {
+  folds: HeadingFolds;
   source: string;
+  fragment?: string;
   shown: number;
   onLocation?: (location: ChatLocation) => void;
   rendered: ReturnType<typeof renderMarkdown>;
@@ -142,23 +139,52 @@ function MarkdownDocumentLayout({
   const [search, setSearch] = useState<PreviewSearch | null>(null);
   useEffect(() => {
     if (!documentColumn) return;
-    const created = new PreviewSearch(documentColumn);
+    const created = new PreviewSearch(documentColumn, folds.revealElement);
     setSearch(created);
     return () => created.dispose();
-  }, [documentColumn]);
+  }, [documentColumn, folds]);
   const headingElementsById = useRef<ReadonlyMap<string, HTMLElement>>(new Map());
+  const [visible, setVisible] = useState({ headings, indices: [] as number[] });
   useLayoutEffect(() => {
-    if (documentColumn) headingElementsById.current = indexRenderedHeadings(documentColumn);
-  }, [documentColumn, headings]);
+    if (!documentColumn) return;
+    headingElementsById.current = indexRenderedHeadings(documentColumn);
+    folds.apply(documentColumn);
+    const update = () => {
+      const indices: number[] = [];
+      headings.forEach(({ id }, index) => {
+        const heading = headingElementsById.current.get(id);
+        if (heading && !heading.closest("[hidden],details:not([open])")) indices.push(index);
+      });
+      setVisible({ headings, indices });
+    };
+    update();
+    documentColumn.addEventListener("foldchange", update);
+    documentColumn.addEventListener("toggle", update, true);
+    return () => {
+      documentColumn.removeEventListener("foldchange", update);
+      documentColumn.removeEventListener("toggle", update, true);
+    };
+  }, [documentColumn, folds, headings]);
+  useLayoutEffect(() => {
+    if (!documentColumn || !fragment) return;
+    const target = headingElementsById.current.get(fragment);
+    if (target) {
+      folds.revealElement(target);
+      target.scrollIntoView({ block: "start" });
+    }
+  }, [documentColumn, fragment, shown, folds]);
   const { listRef, pin } = useActiveHeading({
     scroller: window,
     documentColumn,
     headingElement: (index) => headingElementsById.current.get(headings[index]!.id) ?? null,
     headings,
+    visible: visible.headings === headings ? visible.indices : undefined,
   });
 
   function selectHeading(index: number): void {
-    headingElementsById.current.get(headings[index]!.id)!.scrollIntoView({ block: "start" });
+    const target = headingElementsById.current.get(headings[index]!.id)!;
+    folds.revealElement(target);
+    target.scrollIntoView({ block: "start" });
     pin(index);
   }
 

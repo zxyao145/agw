@@ -54,7 +54,7 @@ export class RepositoryStore {
     this.entries.delete(key);
   }
 
-  private save(key: string, entry: Entry, value: unknown) {
+  private save(entry: Entry, value: unknown) {
     entry.size = JSON.stringify(value).length * 2;
     this.size += entry.size;
     while (this.size > MAX_CACHE_BYTES || this.entries.size > 256) {
@@ -75,7 +75,7 @@ export class RepositoryStore {
         mutable: operation !== "branches",
       };
       this.entries.set(key, entry);
-      this.save(key, entry, value);
+      this.save(entry, value);
     };
     remember("branches", {}, branches);
     if (branch && tree) {
@@ -111,7 +111,7 @@ export class RepositoryStore {
     void entry.result.then(
       (value) => {
         if (this.entries.get(key) !== entry) return;
-        this.save(key, entry, value);
+        this.save(entry, value);
         if (operation === "snapshot")
           this.rememberSnapshot(session.projectId, value as RepositorySnapshot);
       },

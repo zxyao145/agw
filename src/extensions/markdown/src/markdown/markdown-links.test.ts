@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { classifyImage, classifyLink, imageMimeType, resolveRelativeUri } from "./markdown-links";
+import {
+  classifyLink,
+  classifyMedia,
+  clipboardMediaName,
+  resolveRelativeUri,
+} from "./markdown-links";
 
 const ROOT = "agw-cloud://server-1/project-1/workspace/";
 const FILE = `${ROOT}docs/guide.md`;
@@ -68,10 +73,33 @@ test("classifyLink opens relative files inside the root", () => {
   assert.deepEqual(classifyLink(FILE, "../readme.md"), { kind: "file", uri: `${ROOT}readme.md` });
   assert.deepEqual(classifyLink(FILE, "other.md#section"), {
     kind: "file",
-    uri: `${ROOT}docs/other.md`,
+    uri: `${ROOT}docs/other.md#section`,
   });
+  assert.deepEqual(classifyLink(FILE, "./guide.md#section"), { kind: "anchor", id: "section" });
   assert.deepEqual(classifyLink(FILE, "../../outside.md"), { kind: "ignored" });
   assert.deepEqual(classifyLink(FILE, "//other-server/a.md"), { kind: "ignored" });
+});
+
+test("a heading stays separate from the file name, query and image source", () => {
+  const heading = encodeURIComponent("中文-标题-1");
+  const href = `../notes%231.md?raw=1#${heading}`;
+  assert.deepEqual(classifyLink(FILE, href), {
+    kind: "file",
+    uri: `${ROOT}notes%231.md#${heading}`,
+  });
+  assert.deepEqual(classifyLink(FILE, `./guide.md#${heading}`), {
+    kind: "anchor",
+    id: "中文-标题-1",
+  });
+  assert.deepEqual(classifyLink(FILE, "../../outside.md#section"), { kind: "ignored" });
+  assert.deepEqual(classifyLink(FILE, "b.MARKDOWN#section"), {
+    kind: "file",
+    uri: `${ROOT}docs/b.MARKDOWN#section`,
+  });
+  assert.deepEqual(classifyLink(FILE, "notes.txt#section"), {
+    kind: "file",
+    uri: `${ROOT}docs/notes.txt`,
+  });
 });
 
 test("classifyLink sends only http and https links to the browser", () => {
@@ -94,38 +122,80 @@ test("classifyLink sends only http and https links to the browser", () => {
   }
 });
 
-test("classifyImage separates data, project and external images", () => {
-  assert.deepEqual(classifyImage(FILE, "data:image/png;base64,AAAA"), {
-    kind: "data",
-    src: "data:image/png;base64,AAAA",
-  });
-  assert.deepEqual(classifyImage(FILE, "DATA:image/gif;base64,AAAA"), {
-    kind: "data",
-    src: "DATA:image/gif;base64,AAAA",
-  });
-  assert.deepEqual(classifyImage(FILE, "../images/logo.png"), {
-    kind: "file",
-    uri: `${ROOT}images/logo.png`,
-  });
-  for (const src of [
-    "https://example.com/logo.png",
-    "blob:agw-extension://01a173b5-526c-74d8-864c-2fa2035185e4/1234",
-    "//cdn.example.com/logo.png",
-    "../../outside.png",
-    "",
-  ]) {
-    assert.deepEqual(classifyImage(FILE, src), { kind: "external" }, src);
+test("classifyMedia recognizes the supported image, audio, video and PDF extensions", () => {
+  const extensions = [
+    ["png", "image"],
+    ["jpg", "image"],
+    ["jpeg", "image"],
+    ["gif", "image"],
+    ["svg", "image"],
+    ["webp", "image"],
+    ["avif", "image"],
+    ["mp3", "audio"],
+    ["m4a", "audio"],
+    ["aac", "audio"],
+    ["wav", "audio"],
+    ["ogg", "audio"],
+    ["oga", "audio"],
+    ["opus", "audio"],
+    ["flac", "audio"],
+    ["mp4", "video"],
+    ["m4v", "video"],
+    ["webm", "video"],
+    ["ogv", "video"],
+    ["mov", "video"],
+    ["pdf", "pdf"],
+  ] as const;
+  for (const [extension, type] of extensions) {
+    assert.equal(classifyMedia(FILE, `./assets/a.${extension}`).type, type, extension);
   }
+  assert.equal(classifyMedia(FILE, "./assets/a.MP4").type, "video");
+  assert.equal(classifyMedia(FILE, "./assets/no-extension").type, "image");
+  assert.equal(classifyMedia(FILE, "./assets/unknown.bin").type, "image");
+  assert.equal(classifyMedia(FILE, "https://example.com/pdf").type, "image");
 });
 
-test("imageMimeType maps image extensions case-insensitively", () => {
-  assert.equal(imageMimeType(`${ROOT}a.png`), "image/png");
-  assert.equal(imageMimeType(`${ROOT}a.JPG`), "image/jpeg");
-  assert.equal(imageMimeType(`${ROOT}a.jpeg`), "image/jpeg");
-  assert.equal(imageMimeType(`${ROOT}a.gif`), "image/gif");
-  assert.equal(imageMimeType(`${ROOT}dir.v2/a.svg`), "image/svg+xml");
-  assert.equal(imageMimeType(`${ROOT}a.webp`), "image/webp");
-  assert.equal(imageMimeType(`${ROOT}a.avif`), "image/avif");
-  assert.equal(imageMimeType(`${ROOT}a.bmp`), null);
-  assert.equal(imageMimeType(`${ROOT}dir.png/logo`), null);
+test("classifyMedia preserves media fragments and separates files from remote addresses", () => {
+  assert.deepEqual(classifyMedia(FILE, "../docs/spec.pdf#page=3"), {
+    type: "pdf",
+    mimeType: "application/pdf",
+    source: "file",
+    address: `${ROOT}docs/spec.pdf`,
+    fragment: "#page=3",
+  });
+  assert.deepEqual(classifyMedia(FILE, "https://example.com/demo.mp4?raw=1#t=10"), {
+    type: "video",
+    mimeType: "video/mp4",
+    source: "remote",
+    address: "https://example.com/demo.mp4?raw=1",
+    fragment: "#t=10",
+  });
+  assert.equal(classifyMedia(FILE, "data:audio/mpeg;base64,AAAA").source, "data");
+  assert.equal(classifyMedia(FILE, "data:application/pdf;base64,AAAA").reason, "data");
+});
+
+test("classifyMedia blocks insecure, unsupported and out-of-project addresses", () => {
+  assert.equal(classifyMedia(FILE, "http://example.com/a.png").reason, "http");
+  assert.equal(classifyMedia(FILE, "ftp://example.com/a.png").reason, "protocol");
+  assert.equal(classifyMedia(FILE, "https://%/broken.pdf").reason, "protocol");
+  assert.equal(classifyMedia(FILE, "https:example.com").source, "blocked");
+  assert.equal(classifyMedia(FILE, "//example.com/a.png").reason, "protocol");
+  assert.equal(classifyMedia(FILE, "../../outside/a.pdf").reason, "outside");
+  assert.equal(classifyMedia(FILE, "").reason, "empty");
+});
+
+test("clipboardMediaName accepts the supported non-image media file types", () => {
+  assert.equal(
+    clipboardMediaName(new File(["video"], "demo.mp4", { type: "video/mp4" })),
+    "demo.mp4",
+  );
+  assert.equal(
+    clipboardMediaName(new File(["audio"], "call.m4a", { type: "audio/mp4" })),
+    "call.m4a",
+  );
+  assert.equal(
+    clipboardMediaName(new File(["pdf"], "spec.pdf", { type: "application/pdf" })),
+    "spec.pdf",
+  );
+  assert.equal(clipboardMediaName(new File(["text"], "note.txt", { type: "text/plain" })), null);
 });

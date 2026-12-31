@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Button, Separator } from "@agw/components";
+import { Button } from "@agw/components";
 import { getExternalModelProviderError } from "./external-model-provider";
 import { UseQueryResult } from "@agw/components/query";
 

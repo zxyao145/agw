@@ -1,18 +1,22 @@
 import type { DocumentSession, ExtensionApi } from "@agw/extension-sdk";
 import { Editor } from "@tiptap/core";
+import { undoDepth } from "@tiptap/pm/history";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { RecentMarkdown } from "../markdown/recent-markdown";
+import { notifyFailure } from "../shared/errors";
 import { inTableCell } from "./block-commands";
 import { createEditExtensions } from "./edit-extensions";
 import { EditOutline } from "./edit-outline";
 import { EditSearch } from "./edit-search";
 import { EditUi } from "./edit-ui";
+import type { FileSuggestion } from "./file-suggestions";
 import { loadMarkdown, type LoadedMarkdown, type MarkdownBaseline } from "./markdown-loader";
 import { composeMarkdown, MarkdownRoundTripError, writeMarkdown } from "./markdown-writer";
-import { SlashMenuStore } from "./slash-command";
+import type { SlashItem } from "./slash-items";
+import { SuggestionMenuStore } from "./suggestion-menu";
 
 // Mixed 打开的文档（设计 5.7 "文档会话的接入"）：Tiptap 编辑器与它的文档会话。快照为 `editor.state.doc`，未修改的子树
 // 共用节点对象，`matches` 用 `Node.eq` 对比；载入执行 5.1 节并清空撤销历史；序列化为 5.6 节的写回。
@@ -98,7 +102,8 @@ export class EditDocument {
   public readonly search: EditSearch;
   public readonly session: DocumentSession;
   public readonly ui = new EditUi();
-  public readonly slashMenu = new SlashMenuStore();
+  public readonly slashMenu = new SuggestionMenuStore<SlashItem>();
+  public readonly fileMenu = new SuggestionMenuStore<FileSuggestion>();
   /** 文档快照到它在磁盘上的 Markdown 基线：载入的文档与每个序列化过的快照。Document snapshots to their Markdown
    *  baseline on disk: the loaded document and every serialized snapshot. */
   private readonly baselines = new WeakMap<ProseMirrorNode, MarkdownBaseline>();
@@ -107,12 +112,20 @@ export class EditDocument {
   private readonly recent = new RecentMarkdown<LoadedMarkdown>();
 
   public constructor(api: ExtensionApi, file: DocumentFile) {
+    const history = api.documents.draft
+      ? (direction: "undo" | "redo") => {
+          notifyFailure(api, this.session.history!(direction));
+          return true;
+        }
+      : undefined;
     this.editor = new Editor({
       element: document.createElement("div"),
       extensions: createEditExtensions({
         api,
+        history,
         ui: this.ui,
         slashMenu: this.slashMenu,
+        fileMenu: this.fileMenu,
         fileUri: () => this.session.file.uri,
       }),
       // 共用的 Markdown 排版，document 密度。The shared Markdown typography in document density.
@@ -122,7 +135,18 @@ export class EditDocument {
           "data-density": "document",
           "data-long-document": String(doc.childCount >= LONG_DOCUMENT_BLOCKS),
         }),
-        handleDOMEvents: { beforeinput: insertBlockText },
+        handleDOMEvents: {
+          beforeinput: (view, event) => {
+            if (
+              history &&
+              (event.inputType === "historyUndo" || event.inputType === "historyRedo")
+            ) {
+              event.preventDefault();
+              return history(event.inputType === "historyUndo" ? "undo" : "redo");
+            }
+            return insertBlockText(view, event);
+          },
+        },
       },
       enableContentCheck: true,
       onContentError: ({ error }) => {
@@ -131,10 +155,8 @@ export class EditDocument {
     });
     this.outline = new EditOutline(this.editor);
     this.search = new EditSearch(this.editor);
-    let doc = this.editor.state.doc;
-    this.editor.on("transaction", () => {
-      if (this.editor.state.doc === doc) return;
-      doc = this.editor.state.doc;
+    this.editor.on("transaction", ({ transaction, appendedTransactions }) => {
+      if (!transaction.docChanged && !appendedTransactions.some((tr) => tr.docChanged)) return;
       this.edits += 1;
       this.session.edited();
     });
@@ -142,6 +164,7 @@ export class EditDocument {
       file,
       current: true,
       adapter: {
+        historyGroup: () => undoDepth(this.editor.state),
         load: (content) => this.load(content.text, `${content.sha256}:${content.encoding}`),
         snapshot: () => this.editor.state.doc,
         composing: () => this.editor.view.composing,

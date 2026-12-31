@@ -274,6 +274,42 @@ test("createMessageFragments returns stable fragment references for the same mes
   assert.equal(first, second);
 });
 
+test("replayed results use the nearest first call unless their own scope matches", () => {
+  const items = processMessages([
+    toolMessage("FunctionResultContent", "early"),
+    toolMessage("FunctionResultContent", "second"),
+    toolMessage("FunctionCallContent", "first"),
+    toolMessage("FunctionResultContent", "middle"),
+    toolMessage("FunctionCallContent", "second"),
+    toolMessage("FunctionCallContent", "first"),
+    toolMessage("FunctionResultContent", "late"),
+    toolMessage("FunctionResultContent", "first"),
+  ]);
+
+  assert.deepEqual(
+    items.map((item) =>
+      item.type === "accordion" ? item.messages.map((message) => message.streamingScopeId) : [],
+    ),
+    [
+      ["first", "early", "middle", "first"],
+      ["second", "second", "late"],
+    ],
+  );
+});
+
+test("coalescing repeated tool results never appends to cached fragments", () => {
+  const call = toolMessage("FunctionCallContent", "first");
+  const result = toolContentsMessage("FunctionResultContent", "first", Array(128).fill("item_1"));
+  for (const [index, content] of result.contents.entries()) content.content = String(index);
+  const fragments = createMessageFragments(result);
+  for (let pass = 0; pass < 2; pass++) {
+    const [group] = processMessages([call, result]);
+    if (group.type !== "accordion") assert.fail("expected grouped results");
+    assert.deepEqual(group.messages[1].contents, result.contents);
+    assert.ok(fragments.every((fragment) => fragment.message.contents.length === 1));
+  }
+});
+
 test("processMessages renders authorless user messages unless presentation filtering hides them", () => {
   const userMessage: ExecutionMessage = {
     messageId: "user-1",

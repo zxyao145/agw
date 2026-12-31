@@ -120,6 +120,9 @@ export const bundledExtensionNames = [
   "markdown",
   "mountain-paper-theme",
   "soft-theme",
+  "svalbard-fjord-theme",
+  "turrell-halo-theme",
+  "urushi-makie-theme",
 ];
 
 export async function buildBundledExtensions() {

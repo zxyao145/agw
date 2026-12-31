@@ -22,6 +22,7 @@ const BLOCKS = [
   "article",
   "blockquote",
   "div",
+  "summary",
   "h1",
   "h2",
   "h3",
@@ -43,7 +44,8 @@ const BLOCKS = [
 ].join(", ");
 
 /** 不显示的文字：图表与图标、视觉隐藏的元素、已经渲染为图表的源码。Text that does not show. */
-const EXCLUDED = 'script, style, svg, .sr-only, .mermaid-block[data-diagram="rendered"] > pre';
+const EXCLUDED =
+  'script, style, svg, .sr-only, .media-embed, .mermaid-block[data-diagram="rendered"] > pre';
 
 const MATCH_HIGHLIGHT = "markdown-find-match";
 const CURRENT_HIGHLIGHT = "markdown-find-current";
@@ -161,7 +163,10 @@ export class PreviewSearch implements FindTarget {
   private readonly listeners = new Set<() => void>();
   private readonly observer: MutationObserver;
 
-  public constructor(private readonly root: HTMLElement) {
+  public constructor(
+    private readonly root: HTMLElement,
+    private readonly revealElement?: (element: Element) => void,
+  ) {
     // 图表渲染完成后 data-diagram 变化，源码随之隐藏。data-diagram changes once a diagram renders, hiding its source.
     this.observer = new MutationObserver(() => this.schedule());
     this.observer.observe(root, {
@@ -297,6 +302,7 @@ export class PreviewSearch implements FindTarget {
   private reveal(): void {
     if (this.current === null) return;
     const range = this.ranges[this.current]!;
+    this.revealElement?.(range.startContainer.parentElement!);
     revealMatch(() => range.getBoundingClientRect(), range.startContainer.parentElement!, null);
   }
 }

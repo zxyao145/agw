@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, beforeEach, test } from "node:test";
 
 import { createExtensionError, type PreviewImage, type TextDocument } from "@agw/extension-sdk";
@@ -42,17 +43,47 @@ type HostFile = { text: string } | { code: string; windows1252?: string };
 
 const files = new Map<string, HostFile>();
 const reads: { uri: string; encoding: string | null }[] = [];
+const opened: string[] = [];
+const writes: {
+  uri: string;
+  text: string;
+  encoding: string;
+  bom: boolean;
+  expectedSha256: string;
+}[] = [];
+const notifications: string[] = [];
 // 设置后，下一次读取等它完成再回复。When set, the next read waits for it before replying.
 let gate: Promise<void> | null = null;
 
-function textDocument(text: string): TextDocument {
-  return { text, encoding: "utf-8", bom: false, eol: "\n", sha256: "0".repeat(64) };
+function textDocument(text: string, encoding = "utf-8"): TextDocument {
+  return {
+    text,
+    encoding,
+    bom: false,
+    eol: "\n",
+    sha256: createHash("sha256").update(text).digest("hex"),
+  };
 }
 
 /** 每次 `ui.previewImage` 的图片；宿主收到后立即作为已关闭回答。Every `ui.previewImage` image, answered as closed. */
 const previewImages: PreviewImage[] = [];
 
 const host = connectTestHost(async (method, params) => {
+  if (method === "documents.setSaveStatus" || method === "workspace.setUnsavedChanges") return;
+  if (method === "fs.writeTextDocument") {
+    const write = params as (typeof writes)[number];
+    writes.push(write);
+    files.set(write.uri, { text: write.text });
+    return { sha256: textDocument(write.text).sha256 };
+  }
+  if (method === "ui.notify") {
+    notifications.push((params as { message: string }).message);
+    return;
+  }
+  if (method === "workspace.openFile") {
+    opened.push((params as { uri: string }).uri);
+    return undefined;
+  }
   if (method === "fs.listTextEncodings") return ENCODINGS;
   if (method === "ui.previewImage") {
     previewImages.push(params as PreviewImage);
@@ -68,13 +99,16 @@ const host = connectTestHost(async (method, params) => {
   if (!file) throw createExtensionError("ENOENT", `${uri} does not exist.`);
   if ("text" in file) return textDocument(file.text);
   if (encoding === "windows-1252" && file.windows1252 !== undefined) {
-    return textDocument(file.windows1252);
+    return textDocument(file.windows1252, encoding);
   }
   throw createExtensionError(file.code, `Cannot read ${uri}.`);
 });
 after(() => host.close());
 beforeEach(() => {
   reads.length = 0;
+  opened.length = 0;
+  writes.length = 0;
+  notifications.length = 0;
   gate = null;
 });
 
@@ -85,7 +119,7 @@ function viewerFile(name: string) {
 type Viewer = {
   container: HTMLElement;
   /** 像 `main.tsx` 一样显示文件：URI 作为 key，`shown` 每次加 1。Shows a file as `main.tsx` does. */
-  show(name: string): Promise<void>;
+  show(name: string, fragment?: string): Promise<void>;
   unmount(): Promise<void>;
 };
 
@@ -97,12 +131,13 @@ function mountViewer(): Viewer {
   const findMemory = createFindBarMemory();
   return {
     container,
-    async show(name) {
+    async show(name, fragment) {
       shown += 1;
       const element = createElement(MarkdownDocument, {
         key: name,
         api: host.api,
         file: viewerFile(name),
+        fragment,
         shown,
         findMemory,
       });
@@ -138,9 +173,9 @@ function paragraph(viewer: Viewer): string | null {
   return viewer.container.querySelector("article.markdown-body p")?.textContent ?? null;
 }
 
-test("a document with level 1-4 headings shows the outline beside the article", async () => {
+test("a document with level 1-6 headings shows the outline beside the article", async () => {
   files.set(`${ROOT}outline.md`, {
-    text: "## Install\n\n### Requirements\n\n#### Versions\n\n##### Five\n\n## Usage\n",
+    text: "## Install\n\n### Requirements\n\n#### Versions\n\n##### Five\n\n###### Six\n\n## Usage\n",
   });
   const viewer = mountViewer();
   try {
@@ -150,6 +185,8 @@ test("a document with level 1-4 headings shows the outline beside the article", 
       ["Install", "0"],
       ["Requirements", "1"],
       ["Versions", "2"],
+      ["Five", "3"],
+      ["Six", "4"],
       ["Usage", "0"],
     ]);
     const layout = viewer.container.querySelector(".preview-layout")!;
@@ -165,6 +202,70 @@ test("a document with level 1-4 headings shows the outline beside the article", 
       assert.equal(item.getAttribute("type"), "button");
       assert.equal(item.getAttribute("title"), item.textContent);
     }
+  } finally {
+    await viewer.unmount();
+  }
+});
+
+test("Preview toggles a table task and preserves folded sections across saves", async () => {
+  const source = "# Tasks\n\n- [ ] item\n\n| Done |\n| --- |\n| [X] |\n\n# Other\n\nText\n";
+  files.set(`${ROOT}tasks.md`, { text: source });
+  const viewer = mountViewer();
+  try {
+    await viewer.show("tasks.md");
+    const fold = () =>
+      viewer.container.querySelector<HTMLButtonElement>("#other [data-heading-toggle]")!;
+    await until(viewer, () => !!fold(), "the heading button");
+    await act(async () => fold().click());
+    assert.equal(fold().getAttribute("aria-expanded"), "false");
+    const checkbox = () => viewer.container.querySelector<HTMLInputElement>("td input")!;
+    assert.equal(checkbox().checked, true);
+    await act(async () => checkbox().click());
+    await until(viewer, () => writes.length === 1, "the task save");
+    assert.equal(checkbox().checked, false);
+    assert.equal(writes[0].text, source.replace("[X]", "[ ]"));
+    assert.equal(writes[0].expectedSha256, textDocument(source).sha256);
+    assert.equal(writes[0].encoding, "utf-8");
+    assert.equal(writes[0].bom, false);
+    assert.equal(fold().getAttribute("aria-expanded"), "false");
+    assert.ok(viewer.container.querySelector("#other + p[hidden]"));
+  } finally {
+    await viewer.unmount();
+  }
+});
+
+test("Preview leaves tasks in footnotes disabled and rejects a toggle that would create a link", async () => {
+  const source = "| Done |\n| --- |\n| [ ] |\n\n[x]: ./link\n\nNote[^a]\n\n[^a]:\n    - [x] item\n";
+  files.set(`${ROOT}unsafe.md`, { text: source });
+  const viewer = mountViewer();
+  try {
+    await viewer.show("unsafe.md");
+    await until(viewer, () => !!viewer.container.querySelector("td input"), "the task");
+    assert.ok(viewer.container.querySelector("section.footnotes input:disabled"));
+    const checkbox = viewer.container.querySelector<HTMLInputElement>("td input")!;
+    await act(async () => checkbox.click());
+    await until(viewer, () => notifications.length > 0, "the update error");
+    assert.match(notifications[0], /Edit it in Mixed/u);
+    assert.equal(checkbox.checked, false);
+    assert.deepEqual(writes, []);
+  } finally {
+    await viewer.unmount();
+  }
+});
+
+test("Preview opens a Markdown link with its heading and reads only the file if it is missing", async () => {
+  files.set(`${ROOT}a.md`, { text: "[x](b.md#section)" });
+  files.set(`${ROOT}b.md`, { text: "# Other\n" });
+  const viewer = mountViewer();
+  try {
+    await viewer.show("a.md");
+    await until(viewer, () => paragraph(viewer) === "x", "the link");
+    viewer.container.querySelector<HTMLAnchorElement>("article a")!.click();
+    await until(viewer, () => opened.length > 0, "the linked file");
+    assert.deepEqual(opened, [`${ROOT}b.md#section`]);
+    await viewer.show("b.md", "section");
+    await until(viewer, () => heading(viewer) === "Other", "the target document");
+    assert.equal(reads.at(-1)?.uri, `${ROOT}b.md`);
   } finally {
     await viewer.unmount();
   }
@@ -197,8 +298,8 @@ test("an outline can show a heading whose GitHub slug is empty", async () => {
   }
 });
 
-test("a document without level 1-4 headings shows no outline", async () => {
-  files.set(`${ROOT}flat.md`, { text: "##### Five\n\nText.\n" });
+test("a document without headings shows no outline", async () => {
+  files.set(`${ROOT}flat.md`, { text: "Text.\n" });
   const viewer = mountViewer();
   try {
     await viewer.show("flat.md");
@@ -255,6 +356,9 @@ test("showing a changed file again updates the outline", async () => {
       ["First", "0"],
       ["Second", "1"],
     ]);
+    files.set(`${ROOT}changing.md`, { text: "Only text.\n" });
+    await viewer.show("changing.md");
+    await until(viewer, () => outlineItems(viewer.container) === null, "the removed headings");
   } finally {
     await viewer.unmount();
   }
@@ -299,7 +403,7 @@ test("every show reads the file again, same file included, and keeps the content
     await until(viewer, () => heading(viewer) === "Second", "the file after switching back");
     assert.deepEqual(reads, [
       { uri: `${ROOT}notes.md`, encoding: null },
-      { uri: `${ROOT}notes.md`, encoding: null },
+      { uri: `${ROOT}notes.md`, encoding: "utf-8" },
       { uri: `${ROOT}other.md`, encoding: null },
       { uri: `${ROOT}notes.md`, encoding: null },
     ]);

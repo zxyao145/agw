@@ -26,7 +26,7 @@ streamingScopeId + messageId + role + author
 
 - `scopeMessagesByUserTurn`：历史按 user 消息切 scope，user 之前用独立 fallback scope。
 - `scopeStreamingMessage`：给单条消息打 scope（clone，不污染原对象）。
-- `mergeStreamingMessages`：先检查尾消息，未命中才惰性建立身份索引；text 追加、非 text 按序 push。
+- `mergeStreamingMessages` 优先匹配末条消息。每批更新首次查找其他消息时从后向前搜索，再次查找时建立身份索引。文本追加到匹配的内容块，其他内容保持到达顺序。
 - `getMessageStreamingScopeId`：优先读 `additionalProperties.streamingScopeId`（服务端持久化），再回退顶层字段。
 
 ### 工具配对

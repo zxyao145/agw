@@ -12,11 +12,6 @@ export type UserInputAnchor = {
   preview: string;
 };
 
-export type UserInputMarker = UserInputAnchor & {
-  rowIndex: number | null;
-  start: number | null;
-};
-
 type RowMeasurement = {
   start: number;
 };
@@ -30,7 +25,9 @@ export function truncateUserInputPreview(
   maxLength = USER_INPUT_PREVIEW_MAX_LENGTH,
 ): string {
   const normalized = normalizePreview(value);
-  const characters = [...normalized];
+  if (normalized.length <= maxLength) return normalized;
+  // 每个 Unicode 码点最多占两个 UTF-16 单元。Each code point uses at most two UTF-16 units.
+  const characters = Array.from(normalized.slice(0, maxLength * 2 + 1));
   if (characters.length <= maxLength) return normalized;
   if (maxLength <= 1) return "…";
 
@@ -81,7 +78,7 @@ export function buildUserInputAnchors(
   items: readonly ConversationRenderItem[],
   inputs: readonly ConversationTurnInputSummary[] = [],
 ): UserInputAnchor[] {
-  const loaded = new Map<string, UserInputAnchor>();
+  const loaded = new Map<string, { itemIndex: number; contents: PresentedContent[] }>();
   items.forEach((item, itemIndex) => {
     if (
       (item.type !== "message" && item.type !== "result" && item.type !== "plan") ||
@@ -90,12 +87,8 @@ export function buildUserInputAnchors(
       return;
     }
 
-    const textPreview = getTextPreview(item.message.contents);
-    const preview = truncateUserInputPreview(
-      textPreview || getAttachmentPreview(item.message.contents),
-    );
     const key = userInputKey(item.message.source.messageId);
-    loaded.set(key, { key, itemIndex, preview });
+    loaded.set(key, { itemIndex, contents: item.message.contents });
   });
   const anchors = inputs.map((input) => {
     const key = userInputKey(input.inputMessageId);
@@ -107,40 +100,41 @@ export function buildUserInputAnchors(
       preview: truncateUserInputPreview(input.inputSummary || "User input"),
     };
   });
-  return [...anchors, ...loaded.values()];
+  for (const [key, { itemIndex, contents }] of loaded) {
+    const preview = truncateUserInputPreview(
+      getTextPreview(contents) || getAttachmentPreview(contents),
+    );
+    anchors.push({ key, itemIndex, preview });
+  }
+  return anchors;
 }
 
-export function layoutUserInputMarkers(
-  anchors: readonly UserInputAnchor[],
-  measurements: readonly RowMeasurement[],
+export function getUserInputRowIndex(
+  anchor: UserInputAnchor | undefined,
   rowOffset: number,
-): UserInputMarker[] {
-  return anchors.map((anchor) => {
-    const rowIndex = anchor.itemIndex === null ? null : anchor.itemIndex + rowOffset;
-    return {
-      ...anchor,
-      rowIndex,
-      start: rowIndex === null ? null : (measurements[rowIndex]?.start ?? null),
-    };
-  });
+): number | null {
+  return anchor?.itemIndex == null ? null : anchor.itemIndex + rowOffset;
 }
 
 export function getActiveUserInputMarkerKey(
-  markers: readonly UserInputMarker[],
+  anchors: readonly UserInputAnchor[],
+  measurements: readonly RowMeasurement[],
+  rowOffset: number,
   scrollOffset: number,
   isAtBottom = false,
-  activationOffset = USER_INPUT_NAVIGATION_ACTIVATION_OFFSET,
 ): string | null {
-  if (markers.length === 0) return null;
-  if (isAtBottom) return markers[markers.length - 1].key;
+  if (anchors.length === 0) return null;
+  if (isAtBottom) return anchors[anchors.length - 1].key;
 
-  const threshold = Math.max(scrollOffset, 0) + activationOffset;
+  const threshold = Math.max(scrollOffset, 0) + USER_INPUT_NAVIGATION_ACTIVATION_OFFSET;
   let activeKey: string | null = null;
-  for (const marker of markers) {
-    if (marker.start === null) continue;
-    activeKey ??= marker.key;
-    if (marker.start > threshold) break;
-    activeKey = marker.key;
+  for (const anchor of anchors) {
+    const rowIndex = getUserInputRowIndex(anchor, rowOffset);
+    if (rowIndex === null) continue;
+    const row = measurements[rowIndex];
+    if (!row) continue;
+    if (row.start > threshold) return activeKey ?? anchor.key;
+    activeKey = anchor.key;
   }
   return activeKey;
 }

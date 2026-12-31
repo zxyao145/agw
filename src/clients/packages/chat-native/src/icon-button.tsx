@@ -1,4 +1,3 @@
-import * as React from "react";
 import type { LucideIcon } from "lucide-react-native";
 import { Pressable, StyleSheet, type PressableProps } from "react-native";
 

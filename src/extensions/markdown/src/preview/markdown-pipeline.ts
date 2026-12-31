@@ -13,6 +13,8 @@ import {
 import GithubSlugger from "github-slugger";
 import { toJsxRuntime, type Jsx } from "hast-util-to-jsx-runtime";
 import { common, createLowlight } from "lowlight";
+import { ChevronRight } from "lucide-react";
+import type { Level } from "@tiptap/extension-heading";
 import {
   createContext,
   createElement,
@@ -29,11 +31,14 @@ import {
 } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 
+import { fileReferenceHref, fileReferenceName } from "../markdown/file-reference";
+import { previewSource } from "../markdown/front-matter";
+import { calloutDefinition } from "../markdown/callout";
 import { footnoteId, footnoteRefId, tableWidths } from "../markdown/markdown-extensions";
 import { normalizeMarkdownDocument } from "../markdown/normalize-document";
 import { parseMarkdown } from "../markdown/parse-markdown";
 import { isMermaidLanguage } from "../shared/mermaid-render";
-import { isOutlineLevel, outlineLabel, type OutlineHeading } from "../shared/outline";
+import { outlineLabel, type OutlineHeading } from "../shared/outline";
 
 export type MarkdownImageProps = { src?: string; alt?: string; title?: string; width?: number };
 
@@ -46,6 +51,8 @@ export type MermaidBlockProps = { source: string; children: ReactNode };
  * Like react-markdown's components; plain a and img by default, and Mermaid code blocks as code blocks.
  */
 export type MarkdownComponents = {
+  task?: ElementType<{ checked: boolean; index: number }>;
+  headingToggle?: ElementType<{ id: string }>;
   a?: ElementType<ComponentPropsWithoutRef<"a">>;
   img?: ElementType<MarkdownImageProps>;
   mermaid?: ElementType<MermaidBlockProps>;
@@ -78,7 +85,10 @@ function h(
 
 // props 顺序为 type、disabled、checked，renderToStaticMarkup 的输出与 remark-gfm 相同。
 // Props go in the order type, disabled, checked so renderToStaticMarkup matches remark-gfm.
-function taskCheckbox(checked: boolean): ReactElement {
+function TaskCheckbox({ node }: { node: JSONNodeType }): ReactElement {
+  const { task } = use(ComponentsContext);
+  const { checked, taskIndex } = node.attrs!;
+  if (task && taskIndex != null) return h(task, { checked, index: taskIndex });
   return h("input", { type: "checkbox", disabled: true, checked });
 }
 
@@ -139,22 +149,66 @@ function ParagraphNode({ node, parent, children }: NodeComponentProps) {
   return h(
     "p",
     null,
-    ...(checked == null ? [] : [taskCheckbox(checked), " "]),
+    ...(checked == null ? [] : [h(TaskCheckbox, { node: parent }), " "]),
     ...childList(children),
     backReferences,
   );
 }
 
 function HeadingNode({ node, children }: NodeComponentProps) {
+  const { headingToggle } = use(ComponentsContext);
   return h(
     HEADING_TAGS[(node.attrs?.level ?? 1) - 1],
     { id: node.attrs?.id ?? undefined },
+    headingToggle && node.attrs?.foldable ? h(headingToggle, { id: node.attrs.id }) : null,
     ...childList(children),
   );
 }
 
 function BlockquoteNode({ children }: NodeComponentProps) {
   return h("blockquote", null, ...childList(children));
+}
+
+function CalloutTitleNode({ children }: NodeComponentProps) {
+  return h("span", { className: "callout-title" }, ...childList(children));
+}
+
+function CalloutNode({ node, children }: NodeComponentProps) {
+  const kind = String(node.attrs?.kind ?? "note");
+  const fold = String(node.attrs?.fold ?? "");
+  const definition = calloutDefinition(kind);
+  const content = childList(children);
+  const title = node.content?.[0]?.content?.length
+    ? content[0]
+    : h("span", { className: "callout-title" }, definition.title);
+  const icon = h(definition.icon, {
+    className: "callout-icon",
+    size: 16,
+    strokeWidth: 2,
+    "aria-hidden": true,
+  });
+  const data = { "data-callout-kind": kind.toLowerCase(), "data-callout-color": definition.color };
+  const body = content.slice(1);
+  if (fold && body.length) {
+    const foldIcon = h(ChevronRight, {
+      className: "callout-fold",
+      size: 16,
+      strokeWidth: 2,
+      "aria-hidden": true,
+    });
+    return h(
+      "details",
+      { className: "callout", ...data, open: fold === "+" },
+      h("summary", { className: "callout-summary" }, icon, title, foldIcon),
+      h("div", { className: "callout-content" }, ...body),
+    );
+  }
+  return h(
+    "div",
+    { className: "callout", ...data },
+    h("div", { className: "callout-heading" }, icon, title),
+    body.length ? h("div", { className: "callout-content" }, ...body) : null,
+  );
 }
 
 function BulletListNode({ node, children }: NodeComponentProps) {
@@ -194,7 +248,7 @@ function ListItemNode({ node, children }: NodeComponentProps) {
   return h(
     "li",
     { className: "task-list-item" },
-    ...(tight ? [taskCheckbox(checked), " "] : []),
+    ...(tight ? [h(TaskCheckbox, { node }), " "] : []),
     ...childList(children),
   );
 }
@@ -294,7 +348,12 @@ function TableHeaderNode({ node, children }: NodeComponentProps) {
 }
 
 function TableCellNode({ node, children }: NodeComponentProps) {
-  return h("td", { style: cellStyle(node) }, ...childList(children));
+  return h(
+    "td",
+    { style: cellStyle(node) },
+    ...(node.attrs?.checked == null ? [] : [h(TaskCheckbox, { node }), " "]),
+    ...childList(children),
+  );
 }
 
 function FootnoteReferenceNode({ node }: NodeComponentProps) {
@@ -337,12 +396,21 @@ function FootnoteItemNode({ node, children }: NodeComponentProps) {
   );
 }
 
+function FileReferenceNode({ node }: NodeComponentProps) {
+  const { a = "a" } = use(ComponentsContext);
+  const { path, heading } = node.attrs!;
+  const title = path + (heading ? "#" + heading : "");
+  return h(a, { href: fileReferenceHref(path, heading), title }, fileReferenceName(path, heading));
+}
+
 const nodeMapping: RendererOptions["nodeMapping"] = {
   doc: DocNode,
   text: TextNode,
   paragraph: ParagraphNode,
   heading: HeadingNode,
   blockquote: BlockquoteNode,
+  callout: CalloutNode,
+  calloutTitle: CalloutTitleNode,
   bulletList: BulletListNode,
   orderedList: OrderedListNode,
   listItem: ListItemNode,
@@ -350,6 +418,7 @@ const nodeMapping: RendererOptions["nodeMapping"] = {
   horizontalRule: HorizontalRuleNode,
   hardBreak: HardBreakNode,
   image: ImageNode,
+  fileReference: FileReferenceNode,
   table: TableNode,
   tableRow: TableRowNode,
   tableHeader: TableHeaderNode,
@@ -372,7 +441,9 @@ function LinkMark({ mark, children }: MarkComponentProps) {
 const markMapping: RendererOptions["markMapping"] = {
   bold: ({ children }) => h("strong", null, ...childList(children)),
   italic: ({ children }) => h("em", null, ...childList(children)),
+  underline: ({ children }) => h("u", null, ...childList(children)),
   strike: ({ children }) => h("del", null, ...childList(children)),
+  highlight: ({ children }) => h("mark", null, ...childList(children)),
   code: ({ children }) => h("code", null, ...childList(children)),
   link: LinkMark,
 };
@@ -386,26 +457,52 @@ const renderMarkdownJson = TiptapStaticRenderer<ReactNode, JSONMarkType, JSONNod
 
 function headingText(node: JSONContent): string {
   if (node.type === "text") return node.text ?? "";
+  if (node.type === "fileReference")
+    return fileReferenceName(node.attrs!.path, node.attrs!.heading);
   if (node.type === "footnoteReference") return String(node.attrs?.number ?? "");
   return (node.content ?? []).map(headingText).join("");
 }
 
 /** 每个文档使用一个 GithubSlugger，规则与 rehype-slug 相同。One GithubSlugger per document, as rehype-slug does. */
-function assignHeadingIds(document: JSONContent): JSONContent {
+function assignHeadingIds(document: JSONContent, tasks: JSONContent[]): JSONContent {
   const slugger = new GithubSlugger();
-  const visit = (node: JSONContent): JSONContent => {
+  const visit = (node: JSONContent, inFootnotes: boolean, next?: JSONContent): JSONContent => {
     if (node.type === "heading") {
-      return { ...node, attrs: { ...node.attrs, id: slugger.slug(headingText(node)) } };
+      const foldable =
+        next &&
+        next.type !== "footnotes" &&
+        (next.type !== "heading" || next.attrs!.level > node.attrs!.level);
+      return { ...node, attrs: { ...node.attrs, id: slugger.slug(headingText(node)), foldable } };
     }
-    return node.content ? { ...node, content: node.content.map(visit) } : node;
+    const result = { ...node };
+    if (
+      !inFootnotes &&
+      node.attrs?.checked != null &&
+      (node.type === "listItem" || node.type === "tableCell")
+    ) {
+      result.attrs = { ...node.attrs, taskIndex: tasks.length };
+      tasks.push(result);
+    }
+    if (node.content) {
+      result.content = node.content.map((child, index, siblings) =>
+        visit(
+          child,
+          inFootnotes || node.type === "footnotes",
+          node.type === "doc" ? siblings[index + 1] : undefined,
+        ),
+      );
+    }
+    return result;
   };
-  return visit(document);
+  return visit(document, false);
 }
 
 export type PreviewOutlineHeading = OutlineHeading & { id: string };
 
 function outlineText(node: JSONContent): string {
   if (node.type === "text") return node.text ?? "";
+  if (node.type === "fileReference")
+    return fileReferenceName(node.attrs!.path, node.attrs!.heading);
   return node.content ? node.content.map(outlineText).join("") : " ";
 }
 
@@ -415,11 +512,9 @@ function collectOutline(document: JSONContent): PreviewOutlineHeading[] {
   function visit(node: JSONContent): void {
     if (node.type === "footnotes") return;
     if (node.type === "heading") {
-      const { level, id } = node.attrs as { level: unknown; id: string };
-      if (isOutlineLevel(level)) {
-        const label = outlineLabel(outlineText(node));
-        if (label) outline.push({ level, label, id });
-      }
+      const { level, id } = node.attrs as { level: Level; id: string };
+      const label = outlineLabel(outlineText(node));
+      if (label) outline.push({ level, label, id });
       return;
     }
     node.content?.forEach(visit);
@@ -429,12 +524,13 @@ function collectOutline(document: JSONContent): PreviewOutlineHeading[] {
 }
 
 /** 解析一次并返回渲染元素与大纲。Parses once and returns the rendered element and outline. */
-export function renderMarkdown(
-  text: string,
-  components: MarkdownComponents = {},
-): { element: ReactElement; outline: PreviewOutlineHeading[] } {
-  const document = assignHeadingIds(normalizeMarkdownDocument(parseMarkdown(text)));
+export function renderMarkdown(text: string, components: MarkdownComponents = {}) {
+  const tasks: JSONContent[] = [];
+  const { body } = previewSource(text);
+  const document = assignHeadingIds(normalizeMarkdownDocument(parseMarkdown(body)), tasks);
   return {
+    document,
+    tasks,
     element: h(ComponentsContext, { value: components }, renderMarkdownJson({ content: document })),
     outline: collectOutline(document),
   };

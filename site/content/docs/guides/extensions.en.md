@@ -19,6 +19,9 @@ Desktop ships with bundled extensions enabled on first run. You can disable or u
 | **Git** | Adds a **Repositories** sidebar and **Git** main view to manage default-branch checkouts and [feature worktrees]({{< relref "/docs/guides/git-worktrees" >}}), browse branches, and inspect uncommitted changes |
 | **Soft Theme** | Provides soft light and dark themes |
 | **暖纸山居** | Provides light and dark themes with an ink mountain backdrop |
+| **浮光掠影** | Provides light and dark themes with geometric twilight light-field backdrops and floating cards |
+| **漆器莳绘** | Provides mulberry washi and black lacquer light and dark themes with gold-leaf borders and cinnabar accents |
+| **极昼冰川** | Provides Arctic fjord faceted backdrop light and dark themes with floating crystalline cards |
 
 Install Excalidraw and Warm Minimalism Theme from **Settings → Extensions → Marketplace**. If you used a bundled copy of either extension, install it from the marketplace after upgrading. Desktop preserves user-installed copies and extension data.
 

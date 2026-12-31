@@ -113,7 +113,10 @@ test("permission approvals show the app's descriptions, the source and the app's
         highRisk: true,
       },
     ],
-    hostPermissions: [{ pattern: "http://intranet.example.com", unencrypted: true }],
+    hostPermissions: [
+      { pattern: "http://intranet.example.com", unencrypted: true },
+      { pattern: "https://*:*", unencrypted: false, anyHttps: true },
+    ],
     sendsData: true,
     runsAgents: false,
   });
@@ -132,6 +135,7 @@ test("permission approvals show the app's descriptions, the source and the app's
     container.textContent ?? "",
     /http:\/\/intranet\.example\.com Unencrypted connection/u,
   );
+  assert.match(container.textContent ?? "", /Any HTTPS address/u);
   assert.match(container.textContent ?? "", /older version than the one installed/u);
   assert.match(container.textContent ?? "", /send the data it reads/u);
   assert.deepEqual(

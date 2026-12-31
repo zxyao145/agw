@@ -2,6 +2,8 @@ import type {
   ChatEvent,
   DirectoryEntry,
   Disposable,
+  DraftAction,
+  DraftSnapshot,
   ExecutionCloseReason,
   ExecutionMessage,
   ExecutionSessionApi,
@@ -253,6 +255,14 @@ export function createExtensionApi(
       showMessageBox: (options) => call("dialog.showMessageBox", options),
     },
     documents: {
+      suggestFiles: (uri, query, options) =>
+        call("documents.suggestFiles", { uri, query }, options?.signal),
+      ...(welcome.sharedDraft
+        ? {
+            draft: (uri: string, action: DraftAction) =>
+              call<DraftSnapshot>("documents.draft", { uri, action }),
+          }
+        : {}),
       ...(welcome.currentDocument
         ? {
             prepareCurrent: (uri) => {
@@ -454,6 +464,8 @@ export function createExtensionApi(
       openExternal: (url) => call("ui.openExternal", { url }),
       showWorkspaceMenu: (request, options) =>
         call("ui.showWorkspaceMenu", request, options?.signal),
+      showRepositoryChangeMenu: (request, options) =>
+        call("ui.showRepositoryChangeMenu", request, options?.signal),
       showWorkspaceDialog: (view, params, options) =>
         call("ui.showWorkspaceDialog", { view, params: params ?? null }, options?.signal),
       closeWorkspaceDialog: (result) => call("ui.closeWorkspaceDialog", result ?? null),

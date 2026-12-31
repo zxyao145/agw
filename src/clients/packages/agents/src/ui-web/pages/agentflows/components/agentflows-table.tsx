@@ -1,4 +1,3 @@
-import * as React from "react";
 import { UseMutationResult } from "@agw/components/query";
 import { Button } from "@agw/components";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@agw/components";

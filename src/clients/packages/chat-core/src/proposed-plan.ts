@@ -26,11 +26,14 @@ type MarkdownFence = { marker: "`" | "~"; length: number };
 type RootLevelLine = { lineStart: number; nextLineStart: number };
 
 export function parseProposedPlan(content: string): ProposedPlanPresentation | null {
+  if (!content.includes(PROPOSED_PLAN_OPEN_TAG)) return null;
   const openingTag = findRootLevelLine(content, PROPOSED_PLAN_OPEN_TAG);
   if (!openingTag) return null;
 
   const bodyStart = openingTag.nextLineStart;
-  const closingTag = findRootLevelLine(content, PROPOSED_PLAN_CLOSE_TAG, bodyStart);
+  const closingTag = content.includes(PROPOSED_PLAN_CLOSE_TAG, bodyStart)
+    ? findRootLevelLine(content, PROPOSED_PLAN_CLOSE_TAG, bodyStart)
+    : null;
   if (closingTag) {
     return {
       leadingMarkdown: content.slice(0, openingTag.lineStart).trim(),
@@ -101,10 +104,9 @@ function isClosingFence(line: string, fence: MarkdownFence): boolean {
 
 function stripPartialClosingTag(content: string): string {
   const finalLineStart = content.lastIndexOf("\n") + 1;
-  for (let length = PROPOSED_PLAN_CLOSE_TAG.length - 1; length > 0; length -= 1) {
-    const partialTag = PROPOSED_PLAN_CLOSE_TAG.slice(0, length);
-    const partialLine = findRootLevelLine(content, partialTag, finalLineStart);
-    if (partialLine) return content.slice(0, partialLine.lineStart);
-  }
-  return content;
+  const tag = content.slice(finalLineStart).trim();
+  if (!tag || !PROPOSED_PLAN_CLOSE_TAG.startsWith(tag)) return content;
+  return findRootLevelLine(content, tag, finalLineStart)
+    ? content.slice(0, finalLineStart)
+    : content;
 }

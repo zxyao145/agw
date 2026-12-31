@@ -26,6 +26,9 @@ const nextConfig: NextConfig = {
     root: workspaceRoot,
   },
   webpack(config, { dev }) {
+    // Desktop 使用 Tiptap，构建时排除 Web 的 Markdown 渲染器及其 KaTeX 版本。
+    // Desktop uses Tiptap, so exclude the Web Markdown renderer and its version of KaTeX.
+    config.resolve.conditionNames = ["agw-desktop", ...(config.resolve.conditionNames ?? ["..."])];
     if (dev) {
       config.plugins.push(
         codeInspectorPlugin({

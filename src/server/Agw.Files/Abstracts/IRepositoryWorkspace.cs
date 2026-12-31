@@ -70,6 +70,8 @@ public sealed record RepositoryTreeEntry(string Name, string Path, bool IsDirect
 /// </summary>
 public sealed record RepositoryTree(string? Checkout, RepositoryTreeEntry[] Entries);
 
+public sealed record RepositoryChangeTarget(string Checkout, bool Exists, bool CanReset);
+
 /// <summary>
 /// 未提交的改动。An uncommitted change.
 /// <see cref="Status"/> is modified, added, deleted, renamed, untracked or conflicted.
@@ -169,6 +171,23 @@ public interface IRepositoryWorkspace
         string? path,
         bool staged,
         bool directory,
+        CancellationToken ct
+    );
+
+    Task<RepositoryChangeTarget> GetChangeTargetAsync(
+        string root,
+        string repository,
+        string branch,
+        string path,
+        bool directory,
+        CancellationToken ct
+    );
+
+    Task<RepositoryChange[]> ResetChangeAsync(
+        string root,
+        string repository,
+        string branch,
+        string path,
         CancellationToken ct
     );
 

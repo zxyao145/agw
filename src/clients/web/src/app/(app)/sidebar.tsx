@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 
 import {
@@ -13,7 +13,6 @@ import {
   SidebarGroup,
   SidebarGroupLabel,
   SidebarHeader,
-  SidebarInset,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -50,6 +49,7 @@ const isActive = (pathname: string | null, href: string) =>
 
 export function AppSidebar({ menus }: AppSidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
 
   return (
     <>
@@ -98,7 +98,12 @@ export function AppSidebar({ menus }: AppSidebarProps) {
                               : "text-black/70 hover:text-foreground", // text-muted-foreground
                           )}
                         >
-                          <Link href={item.url}>
+                          <Link
+                            href={item.url}
+                            prefetch={false}
+                            onMouseEnter={() => router.prefetch(item.url)}
+                            onFocus={() => router.prefetch(item.url)}
+                          >
                             {item.icon}
                             <span>{item.title}</span>
                           </Link>
@@ -120,7 +125,12 @@ export function AppSidebar({ menus }: AppSidebarProps) {
                                     asChild
                                     className={`cursor-pointer ${isActive(pathname, subItem.url) ? "font-bold" : ""}`}
                                   >
-                                    <Link href={subItem.url}>
+                                    <Link
+                                      href={subItem.url}
+                                      prefetch={false}
+                                      onMouseEnter={() => router.prefetch(subItem.url)}
+                                      onFocus={() => router.prefetch(subItem.url)}
+                                    >
                                       {subItem.icon}
                                       <span>{subItem.title}</span>
                                     </Link>
@@ -144,6 +154,3 @@ export function AppSidebar({ menus }: AppSidebarProps) {
     </>
   );
 }
-
-// Re-export SidebarInset for use in layouts
-export { SidebarInset };

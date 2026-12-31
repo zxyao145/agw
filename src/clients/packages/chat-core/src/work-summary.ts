@@ -42,6 +42,7 @@ export function includeHistoryTurnAnchors(
   const anchors = turns
     .filter((turn) => visibleTurns.has(turn.turnId))
     .flatMap((turn) => (turn.input ? [turn.input, ...turn.results] : turn.results));
+  if (anchors.length === 0) return [...messages];
   const anchorsByKey = new Map(anchors.map((message) => [getHistoryMessageKey(message), message]));
   const present = new Set<string>();
   const output: AiMessage[] = [];
@@ -89,10 +90,14 @@ export function getUnloadedWorkSummaryKeys(
   items: readonly ConversationRenderItem[],
   messages: readonly AiMessage[],
 ): string[] {
-  const present = new Set(messages.map(getHistoryMessageKey));
-  return items.flatMap((item) =>
-    item.type === "work-summary" && !present.has(item.startMessageKey) ? [item.key] : [],
-  );
+  const unloaded: string[] = [];
+  let present: Set<string> | undefined;
+  for (const item of items) {
+    if (item.type !== "work-summary") continue;
+    present ??= new Set(messages.map(getHistoryMessageKey));
+    if (!present.has(item.startMessageKey)) unloaded.push(item.key);
+  }
+  return unloaded;
 }
 
 function getWorkSummaryName(

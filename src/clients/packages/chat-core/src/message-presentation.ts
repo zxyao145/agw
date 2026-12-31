@@ -1,6 +1,7 @@
 import type { AiMessage } from "@agw/api";
 import {
-  getStreamingIdentity,
+  hasSameStreamingIdentity,
+  isResultMessage,
   mergeStreamingMessagesById,
   scopeMessagesByUserTurn,
   STEER_DELIVERED_MESSAGE_TYPE,
@@ -52,12 +53,7 @@ function readStringProperty(message: AiMessage, keys: string[]): string | null {
   return null;
 }
 
-export function isResultMessage(message: AiMessage): boolean {
-  return (
-    message.additionalProperties?.type === "result" ||
-    message.contents.some((content) => content.additionalProperties?.type === "result")
-  );
-}
+export { isResultMessage };
 
 export function getMessageMeta(message: AiMessage): MessageMeta | null {
   return isResultMessage(message) ? null : readMessageMeta(message);
@@ -153,7 +149,6 @@ export function prepareClaudeHistory(messages: readonly AiMessage[]): {
 } {
   const visibleMessages: AiMessage[] = [];
   let commands: string[] = [];
-  let foundValidInit = false;
 
   for (const message of messages) {
     const init = parseClaudeInitCommands(message);
@@ -169,16 +164,10 @@ export function prepareClaudeHistory(messages: readonly AiMessage[]): {
       continue;
     }
 
-    if (init.isValid) {
-      commands = init.commands;
-      foundValidInit = true;
-    }
+    if (init.isValid) commands = init.commands;
   }
 
-  return {
-    messages: visibleMessages,
-    commands: foundValidInit ? commands : [],
-  };
+  return { messages: visibleMessages, commands };
 }
 
 /** Normalize historical fragments without moving content across real message boundaries. */
@@ -190,16 +179,17 @@ export function prepareConversationHistory(messages: readonly AiMessage[]) {
     const first = scoped[start];
     let end = start + 1;
     if (first.role === "assistant" && first.messageId?.trim()) {
-      const identity = getStreamingIdentity(first);
       while (
         end < scoped.length &&
-        getStreamingIdentity(scoped[end]) === identity &&
+        hasSameStreamingIdentity(first, scoped[end]) &&
         scoped[end].additionalProperties?.type === first.additionalProperties?.type &&
         isResultMessage(scoped[end]) === isResultMessage(first)
       )
         end += 1;
     }
-    merged.push(...mergeStreamingMessagesById(scoped.slice(start, end)));
+    // 普通单条消息已在设置 scope 时合并内容块。Scoping already normalized a standalone message's blocks.
+    if (end === start + 1 && first.additionalProperties?.type == null) merged.push(first);
+    else merged.push(...mergeStreamingMessagesById(scoped.slice(start, end)));
     start = end;
   }
   return { ...prepared, messages: merged };
@@ -261,6 +251,8 @@ function findClaudeHookEventName(value: unknown, depth: number): string | null {
 }
 
 export function getClaudeHookEventName(content: string): string | null {
+  // JSON 属性名可能使用 Unicode 转义。JSON property names may use Unicode escapes.
+  if (!content.includes("hook_event") && !content.includes("\\u")) return null;
   return findClaudeHookEventName(content, 0);
 }
 

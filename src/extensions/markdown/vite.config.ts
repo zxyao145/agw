@@ -1,14 +1,43 @@
+import { readdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { desktopPackageManifest } from "@agw/extension-sdk/desktop-package";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 const SDK_PACKAGE = "@agw/extension-sdk";
+const require = createRequire(import.meta.url);
+const PDFJS_ROOT = resolve(dirname(require.resolve("pdfjs-dist")), "..");
+
+function copyPdfJsAssets(): Plugin {
+  return {
+    name: "agw-markdown-pdfjs-assets",
+    async generateBundle() {
+      for (const directory of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
+        const source = join(PDFJS_ROOT, directory);
+        const entries = await readdir(source, { recursive: true, withFileTypes: true });
+        for (const entry of entries.filter((item) => item.isFile())) {
+          const path = join(entry.parentPath, entry.name);
+          this.emitFile({
+            type: "asset",
+            fileName: `pdfjs/${directory}/${relative(source, path).split(sep).join("/")}`,
+            source: await readFile(path),
+          });
+        }
+      }
+    },
+  };
+}
 
 export default defineConfig({
   base: "./",
-  plugins: [react(), desktopPackageManifest(new URL("./manifest.json", import.meta.url))],
+  plugins: [
+    react(),
+    desktopPackageManifest(new URL("./manifest.json", import.meta.url)),
+    copyPdfJsAssets(),
+  ],
   build: {
     outDir: "dist",
     emptyOutDir: true,

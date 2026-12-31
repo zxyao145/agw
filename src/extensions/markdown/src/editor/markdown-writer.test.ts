@@ -62,6 +62,20 @@ function differingRange(before: string, after: string): { from: number; to: numb
   return { from: prefix, to: before.length - suffix };
 }
 
+test("edited paragraphs preserve file references, formatting and escaped filename characters", () => {
+  const source = "**[[../资料/设计 文档.md]]** [[./a%5B1%5D%7Cb%25.md]]\n";
+  const loaded = openMarkdown(source);
+  const { editor } = loaded;
+  const paragraph = editor.state.doc.firstChild!;
+  assert.equal(paragraph.firstChild!.type.name, "fileReference");
+  assert.equal(paragraph.lastChild!.attrs.path, "./a[1]|b%.md");
+  editor.commands.insertContentAt(1 + paragraph.content.size, "!");
+  const saved = save(loaded);
+  assert.equal(saved, source.trimEnd() + "!\n");
+  assert.ok(reparse(saved, editor).eq(editor.state.doc));
+  editor.destroy();
+});
+
 test("saving an unmodified document writes nothing", () => {
   for (const { name, source } of readTestInputs()) {
     const { editor, baseline } = openMarkdown(source);
@@ -1115,6 +1129,7 @@ const bold = { type: "bold" };
 const italic = { type: "italic" };
 const strike = { type: "strike" };
 const code = { type: "code" };
+const highlight = { type: "highlight" };
 const link = { type: "link", attrs: { href: "/u" } };
 const text = (value: string, marks?: JSONContent["marks"]): JSONContent => ({
   type: "text",
@@ -1143,6 +1158,43 @@ test("inline output keeps marked from reading autolinks, broken delimiters or ot
     ],
     ["code with spaces at both ends", [text("x"), text(" y ", [code])], "x`  y  `"],
     ["code with a leading space", [text("x"), text(" y", [code])], "x` y`"],
+    ["highlight writes with equals delimiters", [text("marked", [highlight])], "==marked=="],
+    ["literal highlight delimiters stay plain", [text("a==b==c")], "a\\=\\=b\\=\\=c"],
+    [
+      "literal equals next to a highlighted run",
+      [text("x="), text("abc", [highlight]), text("=y")],
+      "x\\===abc==\\=y",
+    ],
+    [
+      "highlight escapes adjacent equals inside its text",
+      [text("x==y", [highlight])],
+      "==x\\=\\=y==",
+    ],
+    [
+      "highlight escapes a trailing equals before its closing delimiter",
+      [text("value=", [highlight])],
+      "==value\\===",
+    ],
+    [
+      "highlight keeps a spaced comparison inside its text",
+      [text("a == b", [highlight])],
+      "==a == b==",
+    ],
+    [
+      "highlight keeps edge spaces as character references",
+      [text("x"), text(" a ", [highlight]), text("y")],
+      "x==&#x20;a&#x20;==y",
+    ],
+    [
+      "link and highlight wrap bold, italic and strike in order",
+      [text("a", [link, highlight, bold, italic, strike])],
+      "[==**_~~a~~_**==](/u)",
+    ],
+    [
+      "highlight wraps inline code containing equals",
+      [text("a==b", [highlight, code])],
+      "==`a==b`==",
+    ],
     [
       "link text with a trailing space",
       [text("see "), text("foo ", [link]), text("bar")],

@@ -21,5 +21,8 @@
   "vue": "01a173b5-526c-74d8-864c-39000bf7bd08",
   "warmMinimalismTheme": "01a173b5-526c-74d8-864c-3fd14f2c28b8",
   "wasm": "01a173b5-526c-74d8-864c-43435b944250",
-  "mountainPaperTheme": "01a29e50-8f70-736d-a923-2374bc341bf2"
+  "mountainPaperTheme": "01a29e50-8f70-736d-a923-2374bc341bf2",
+  "turrellHaloTheme": "01a2cc65-c89c-7f7b-a068-27ac3bd9a37e",
+  "urushiMakieTheme": "01a2cc65-c8a6-7b29-ae82-4e68acd7128d",
+  "svalbardFjordTheme": "01a2cc65-c8b0-7610-bb75-e5b969d58137"
 }

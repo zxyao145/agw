@@ -12,6 +12,53 @@ public class ExecutionTraceProjectionTests
     private const long Second = 1_000_000_000;
 
     [Fact]
+    public void Project_DuplicateSpanIds_UsesMostCompleteLatestSpanCaseInsensitively()
+    {
+        var spans = new[]
+        {
+            Root(),
+            Segment(2, 1, 1, Second, 9 * Second, "in_process", "Maf"),
+            StepSpan(3, 2, 1, 2 * Second, 8 * Second),
+            Duplicate("zulu", 6 * Second, true, 0, true),
+            Duplicate("beta", 8 * Second, false, 0, true),
+            Duplicate("alpha", 8 * Second, true, 2, true),
+            Duplicate("alpha", 8 * Second, false, 0, true),
+            Duplicate("aardvark", 20 * Second, false, 0, false),
+        };
+
+        var result = Project(spans, "step:" + Id(3));
+
+        var winner = Assert.Single(Assert.IsType<ExecutionTraceNodeDetail>(result.Detail).ToolCalls);
+        Assert.Equal("alpha", winner.Name);
+        Assert.Equal(5_000d, winner.DurationMs);
+        Assert.Equal("failed", winner.Status);
+
+        ExecutionTraceSpan Duplicate(string name, long end, bool uppercaseId, int status, bool moreAttributes)
+        {
+            var attributes = new List<(string Key, object? Value)>
+            {
+                Tag(AgwTelemetry.Attributes.ToolCallId, "call-1"),
+            };
+            if (moreAttributes)
+                attributes.Add(Tag("extra", true));
+
+            return ToolSpan(
+                10,
+                3,
+                name,
+                3 * Second,
+                end,
+                status,
+                status == 0 ? null : "failed",
+                attributes.ToArray()
+            ) with
+            {
+                SpanId = uppercaseId ? Id(10).ToUpperInvariant() : Id(10),
+            };
+        }
+    }
+
+    [Fact]
     public void Project_SystemAgentStep_PairsChatAndRepeatedToolSpans()
     {
         var input =
@@ -464,6 +511,63 @@ public class ExecutionTraceProjectionTests
         Assert.Null(result.Tree[0].StartedAtUtc);
         Assert.Equal(result.Tree[0].Key, result.Tree[1].ParentKey);
         Assert.Equal(result.Tree[1].Key, result.Tree[2].ParentKey);
+    }
+
+    [Fact]
+    public void Project_TreeNodeLimit_ReturnsOrderedPrefixAndDetailsOnlyForVisibleGroups()
+    {
+        var spans = new[]
+        {
+            Root(),
+            Segment(2, 1, 1, Second, 20 * Second, "distributed", "Maf"),
+            StepSpan(3, 2, 2, 2 * Second, 8 * Second),
+            StepSpan(4, 2, 1, 3 * Second, 9 * Second),
+            ToolSpan(5, 4, "first", 4 * Second, 6 * Second, 0, null),
+            ToolSpan(6, 3, "second", 5 * Second, 7 * Second, 0, null),
+            Finish(7, 1, 19 * Second, 20 * Second),
+        };
+        var selected = "step:" + Id(3);
+        var expected = new[] { "segment:" + Id(2), "step:" + Id(4), "tool:" + Id(5), selected, "tool:" + Id(6) };
+
+        foreach (var limit in new[] { 1, 2, 3, 4, 5, int.MaxValue })
+        {
+            var result = Project(spans, selected, maxTreeNodes: limit);
+
+            Assert.Equal(expected.Take(limit), result.Tree.Select(node => node.Key));
+            Assert.Equal(limit < expected.Length, result.TreeTruncated);
+            Assert.True(result.HasTerminalSpan);
+            if (limit < 4)
+                Assert.Null(result.Detail);
+            else
+            {
+                var detail = Assert.IsType<ExecutionTraceNodeDetail>(result.Detail);
+                Assert.Equal("second", Assert.Single(detail.ToolCalls).Name);
+            }
+        }
+    }
+
+    [Fact]
+    public void Project_UnknownAncestors_ResolvesDistributedToolScopeAndStopsAtCycles()
+    {
+        var spans = new[]
+        {
+            Root(),
+            Segment(2, 1, 1, Second, 20 * Second, "distributed", "Maf"),
+            Span(3, 2, "other", "external", Second, 8 * Second, 0, null),
+            ToolSpan(4, 3, "resumed", 3 * Second, 4 * Second, 0, null),
+            ToolSpan(5, 4, "nested", 3 * Second, 4 * Second, 0, null),
+            Span(6, 7, "other", "external", Second, 8 * Second, 0, null),
+            Span(7, 6, "other", "external", Second, 8 * Second, 0, null),
+            ToolSpan(8, 6, "orphan", 5 * Second, 6 * Second, 0, null),
+        };
+
+        var result = Project(spans);
+        var nodes = result.Tree.ToDictionary(node => node.Key);
+
+        Assert.Equal("resumed-tools:segment:" + Id(2), nodes["tool:" + Id(4)].ParentKey);
+        Assert.Equal("tool:" + Id(4), nodes["tool:" + Id(5)].ParentKey);
+        Assert.Equal("unassigned:" + Id(1), nodes["tool:" + Id(8)].ParentKey);
+        Assert.True(result.HasUnassignedSpans);
     }
 
     [Fact]

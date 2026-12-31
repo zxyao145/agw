@@ -1,7 +1,6 @@
 using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
-using System.Text;
 using Agw.Files.Abstracts;
 using Agw.Files.Abstracts.Dtos;
 using Agw.Shared.Exceptions;

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import MdCard from "./md-card";
+import DefaultMarkdownRenderer from "#default-markdown-renderer";
 import { MermaidEnabledContext } from "./markdown-elements";
 
 export type MarkdownRendererProps = { markdown: string };
@@ -9,8 +9,7 @@ export type MarkdownRendererProps = { markdown: string };
 /** 渲染一段 Markdown 的组件。A component that renders one Markdown text. */
 export type MarkdownRenderer = React.ComponentType<MarkdownRendererProps>;
 
-// 默认使用 MdCard；Desktop 注入 Tiptap 实现。MdCard by default; Desktop injects the Tiptap renderer.
-const MarkdownRendererContext = React.createContext<MarkdownRenderer>(MdCard);
+const MarkdownRendererContext = React.createContext<MarkdownRenderer>(DefaultMarkdownRenderer);
 
 export function MarkdownRendererProvider({
   renderer,

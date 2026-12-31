@@ -9,7 +9,6 @@ import {
   type ConversationStatus,
   type ExecutionStatus,
 } from "@agw/chat-runtime";
-import { EventsPage } from "@agw/events";
 import { NotificationsPage } from "@agw/notifications";
 import { FileToolbarContext } from "@agw/projects";
 
@@ -23,10 +22,18 @@ import { ChatTabPanel, type ChatSelection, type DesktopChatActions } from "./cha
 import { EmptyWorkspace } from "./empty-workspace";
 import { ExtensionTabView, reloadExtensionView } from "./extension-view";
 import { TabToolbar } from "./tab-toolbar";
-import { FileTabPanel } from "./file-tab-panel";
-import { JobsWorkspace } from "./jobs-workspace";
 import { WindowFloatingChatButton } from "./window-floating-chat-button";
 import { describeTabs, WorkspaceTabBar } from "./workspace-tab-bar";
+
+const FileTabPanel = React.lazy(() =>
+  import("./file-tab-panel").then((module) => ({ default: module.FileTabPanel })),
+);
+const JobsWorkspace = React.lazy(() =>
+  import("./jobs-workspace").then((module) => ({ default: module.JobsWorkspace })),
+);
+const EventsPage = React.lazy(() =>
+  import("@agw/events").then((module) => ({ default: module.EventsPage })),
+);
 
 export type MainWorkspaceProps = {
   host: ExtensionHost;
@@ -91,19 +98,23 @@ function TabPanel({
       );
     case "file":
       return (
-        <FileTabPanel
-          host={host}
-          layout={layout}
-          snapshot={snapshot}
-          tab={tab}
-          active={active}
-          sourceAutoFocus={tab.id !== keyboardFileTabId}
-          reveal={
-            active && workspace.sourceTarget?.tabId === tab.id ? workspace.sourceTarget : undefined
-          }
-          fileViewerDefaults={workspace.fileViewerDefaults}
-          onSetDefaultFileViewer={workspace.onSetDefaultFileViewer}
-        />
+        <React.Suspense fallback={null}>
+          <FileTabPanel
+            host={host}
+            layout={layout}
+            snapshot={snapshot}
+            tab={tab}
+            active={active}
+            sourceAutoFocus={tab.id !== keyboardFileTabId}
+            reveal={
+              active && workspace.sourceTarget?.tabId === tab.id
+                ? workspace.sourceTarget
+                : undefined
+            }
+            fileViewerDefaults={workspace.fileViewerDefaults}
+            onSetDefaultFileViewer={workspace.onSetDefaultFileViewer}
+          />
+        </React.Suspense>
       );
     case "extension":
       return (
@@ -210,11 +221,17 @@ function FullWorkspaceView({ workspace }: { workspace: MainWorkspaceProps }) {
   } = workspace;
   switch (workspaceLayout.fullWorkspaceViewId) {
     case BUILT_IN_VIEWS.jobs:
-      return <JobsWorkspace />;
+      return (
+        <React.Suspense fallback={null}>
+          <JobsWorkspace />
+        </React.Suspense>
+      );
     case BUILT_IN_VIEWS.events:
       return (
         <div className="agw-events-view min-h-0 flex-1 overflow-y-auto agw-scrollbar">
-          <EventsPage />
+          <React.Suspense fallback={null}>
+            <EventsPage />
+          </React.Suspense>
         </div>
       );
     case BUILT_IN_VIEWS.notifications: {

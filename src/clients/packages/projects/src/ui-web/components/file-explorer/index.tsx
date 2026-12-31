@@ -1,4 +1,6 @@
 export { default as Explorer } from "./explorer";
+export { ExplorerClipboardProvider, parentOf, useExplorerOperations } from "./explorer-operations";
+export { FileEntryForm } from "./explorer-header";
 export { FileToolbarContext } from "./file-header";
 export {
   default as FileContent,

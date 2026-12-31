@@ -267,7 +267,15 @@ export interface ExtensionApi {
    * for editors in file viewers.
    */
   readonly documents: {
+    /**
+     * 文件查看器按关键词搜索当前项目目录中的文件，空字符串返回最近打开的文件。路径相对于项目目录，需要 fs.cloud.read。
+     * File viewers search the current project directory, or list recently opened files with an empty query.
+     * Returns paths relative to the project directory. Requires fs.cloud.read.
+     */
+    suggestFiles(uri: string, query: string, options?: { signal?: AbortSignal }): Promise<string[]>;
     prepareCurrent?(uri: string): void;
+    /** 访问当前标签页的文本草稿。Access the text draft of the current file tab. */
+    draft?(uri: string, action: DraftAction): Promise<DraftSnapshot>;
     readCurrent?(
       uri: string,
       options: {
@@ -340,6 +348,11 @@ export interface ExtensionApi {
       request: WorkspaceMenuRequest,
       options?: { signal?: AbortSignal },
     ): Promise<string | null>;
+    /** 打开当前检出目录的变更菜单。Opens the host menu for a change in the current checkout. */
+    showRepositoryChangeMenu(
+      request: RepositoryChangeMenuRequest,
+      options?: { signal?: AbortSignal },
+    ): Promise<void>;
     /**
      * 把自身在 `mainViews` 声明的视图作为工作台表单打开。关闭后返回 JSON 结果，取消时返回 null。
      * Opens the extension's own view declared in `mainViews` as a workbench dialog. Returns its JSON result, or null on cancellation.
@@ -404,6 +417,16 @@ export type WorkspaceMenuItem =
 export type WorkspaceMenuRequest = {
   anchor: WorkspaceMenuAnchor;
   items: readonly WorkspaceMenuItem[];
+};
+
+export type RepositoryChangeMenuRequest = {
+  anchor: WorkspaceMenuAnchor;
+  projectId: string;
+  repository: string;
+  branch: string;
+  checkout: string;
+  path: string;
+  directory: boolean;
 };
 
 export type FloatingButtonOptions = {
@@ -488,9 +511,13 @@ export interface FileViewerFile {
 /** 文件查看器 `onLoad` 与 `onShow` 的参数。The `onLoad` and `onShow` params of a file viewer. */
 export interface FileViewerParams {
   file: FileViewerFile;
+  /** 本次打开请求的目标锚点，不含 #。The decoded fragment of this open request, without the #. */
+  fragment?: string;
 }
 
 export interface ViewDefinition {
+  /** 切换查看器前提交尚未同步的输入。Finish pending edits before switching viewers. */
+  flushDraft?(): Promise<void>;
   canSwitchFile?(): boolean;
   /** 文件查看器的 `params` 为 `FileViewerParams`。A file viewer's `params` is `FileViewerParams`. */
   onLoad?(api: ExtensionApi, params: unknown): void | Promise<void>;
@@ -838,6 +865,8 @@ export interface DialogApi {
 
 /** 文本编辑器交给文档会话的适配器。The adapter a text editor gives a document session. */
 export interface TextDocumentAdapter<Snapshot> {
+  /** 相同编号的连续输入属于同一次撤销。Adjacent edits in one undo group have the same number. */
+  historyGroup?(): number;
   composing?(): boolean;
   /** 用读到的内容替换编辑器内容，并清空撤销历史。Replaces the editor content and clears undo history. */
   load(content: { text: string; eol: Eol; sha256?: string; encoding?: string }): void;
@@ -878,6 +907,22 @@ export interface BinaryDocumentAdapter<Snapshot> {
 
 export type DocumentState = "loading" | "clean" | "dirty" | "saving" | "conflict" | "failed";
 
+export type DraftAction =
+  | { type: "read"; version?: number }
+  | { type: "edit"; version: number; text: string }
+  | { type: "undo" | "redo" | "save" | "reload" }
+  | { type: "reopen"; encoding: string }
+  | { type: "saveAs"; encoding: string; bom: boolean };
+
+export type DraftSnapshot = {
+  version: number;
+  text?: string;
+  state: DocumentState;
+  format: DocumentSession["format"];
+  changedOnDisk: boolean;
+  error: ExtensionErrorData | null;
+};
+
 /**
  * 文档会话报告给宿主、显示在文件名后的保存状态；读取中与失败时不报告状态（null）。
  * The save status a document session reports to the host, shown after the file name; null while loading or failed.
@@ -893,6 +938,8 @@ export type DocumentSaveStatus = "saved" | "unsaved" | "saving" | "changed-on-di
  * when the operation ends. They reject only when a dialog fails (for example because the frame is gone).
  */
 export interface DocumentSession {
+  flushDraft?(): Promise<void>;
+  history?(direction: "undo" | "redo"): Promise<void>;
   readonly file: { uri: string; name: string };
   readonly state: DocumentState;
   /** 文本文档的编码；二进制文档为 null。The text encoding; null for binary documents. */
@@ -1056,6 +1103,7 @@ export type ExtensionFrameKind =
 /** `welcome` 事件的数据。Data of the `welcome` event. */
 export interface ExtensionWelcome {
   currentDocument?: boolean;
+  sharedDraft?: boolean;
   frame: {
     frameId: string;
     kind: ExtensionFrameKind;

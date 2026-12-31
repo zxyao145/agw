@@ -1,5 +1,4 @@
 using Agw.Agents.Application.Persistence;
-using Agw.Agents.Definitions.Contracts;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 

@@ -26,8 +26,7 @@ import { useWorkspace } from "@/features/workspace/workspace-provider";
 import type { WorkspacePaneHandle } from "@/features/workspace/workspace-types";
 import { getErrorMessage } from "@/lib/errors";
 import { colors, radius, typography } from "@/theme/tokens";
-
-type TreeItem = FileItem & { depth: number };
+import { buildFileTree, flattenFileTree, type FlattenedFileItem } from "./file-tree";
 
 export const FilesScreen = React.forwardRef<WorkspacePaneHandle>(function FilesScreen(_, ref) {
   const workspace = useWorkspace();
@@ -36,7 +35,7 @@ export const FilesScreen = React.forwardRef<WorkspacePaneHandle>(function FilesS
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const listRef = React.useRef<FlatList<TreeItem>>(null);
+  const listRef = React.useRef<FlatList<FlattenedFileItem>>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = React.useState(false);
   const directories = workspace.selectedProject
     ? getProjectDirectories(workspace.selectedProject)
@@ -69,9 +68,9 @@ export const FilesScreen = React.forwardRef<WorkspacePaneHandle>(function FilesS
       );
       if (generation !== loadGenerationRef.current || currentSelectionRef.current !== selectionKey)
         return;
-      const tree = onlyChanged ? buildFileTree(response.items) : response.items;
-      setItems(tree);
-      setExpanded(onlyChanged ? new Set(collectDirectories(tree)) : new Set());
+      const tree = onlyChanged ? buildFileTree(response.items) : null;
+      setItems(tree?.items ?? response.items);
+      setExpanded(tree?.expandedPaths ?? new Set());
     } catch (caught) {
       if (generation !== loadGenerationRef.current || currentSelectionRef.current !== selectionKey)
         return;
@@ -174,7 +173,37 @@ export const FilesScreen = React.forwardRef<WorkspacePaneHandle>(function FilesS
       },
     ]);
 
-  const flattened = React.useMemo(() => flattenTree(items, expanded), [expanded, items]);
+  const rowActionsRef = React.useRef<{
+    press(item: FileItem): void;
+    longPress(item: FileItem): void;
+  } | null>(null);
+  React.useLayoutEffect(() => {
+    rowActionsRef.current = {
+      press: (item) =>
+        item.type === "directory"
+          ? void toggleDirectory(item)
+          : router.push({
+              pathname: "/file-preview",
+              params: {
+                path: item.path,
+                diff: String(onlyChanged),
+                projectId: workspace.selectedProjectId!,
+                directoryId: directoryId ?? "",
+              },
+            }),
+      longPress: action,
+    };
+  });
+  const onRowPress = React.useCallback((item: FileItem) => rowActionsRef.current!.press(item), []);
+  const onRowLongPress = React.useCallback(
+    (item: FileItem) => rowActionsRef.current!.longPress(item),
+    [],
+  );
+  const flattened = React.useMemo(() => flattenFileTree(items, expanded), [expanded, items]);
+  const dateFormatter = React.useMemo(
+    () => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }),
+    [],
+  );
   return (
     <>
       <View style={styles.titleRow}>
@@ -268,26 +297,16 @@ export const FilesScreen = React.forwardRef<WorkspacePaneHandle>(function FilesS
         <FlatList
           ref={listRef}
           data={flattened}
-          keyExtractor={(item) => item.path}
+          keyExtractor={({ item }) => item.path}
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
+          renderItem={({ item: row }) => (
             <FileRow
-              item={item}
-              expanded={expanded.has(item.path)}
-              onPress={() =>
-                item.type === "directory"
-                  ? void toggleDirectory(item)
-                  : router.push({
-                      pathname: "/file-preview",
-                      params: {
-                        path: item.path,
-                        diff: String(onlyChanged),
-                        projectId: workspace.selectedProjectId!,
-                        directoryId: directoryId ?? "",
-                      },
-                    })
-              }
-              onLongPress={() => action(item)}
+              item={row.item}
+              depth={row.depth}
+              dateFormatter={dateFormatter}
+              expanded={expanded.has(row.item.path)}
+              onPress={onRowPress}
+              onLongPress={onRowLongPress}
             />
           )}
         />
@@ -296,26 +315,30 @@ export const FilesScreen = React.forwardRef<WorkspacePaneHandle>(function FilesS
   );
 });
 
-function FileRow({
+const FileRow = React.memo(function FileRow({
   item,
+  depth,
+  dateFormatter,
   expanded,
   onPress,
   onLongPress,
 }: {
-  item: TreeItem;
+  item: FileItem;
+  depth: number;
+  dateFormatter: Intl.DateTimeFormat;
   expanded: boolean;
-  onPress(): void;
-  onLongPress(): void;
+  onPress(item: FileItem): void;
+  onLongPress(item: FileItem): void;
 }): React.JSX.Element {
   const directory = item.type === "directory";
   const status = item.gitUnstagedStatus ?? item.gitStagedStatus ?? item.gitStatus;
   return (
     <Pressable
-      onPress={onPress}
-      onLongPress={onLongPress}
+      onPress={() => onPress(item)}
+      onLongPress={() => onLongPress(item)}
       style={({ pressed }) => [
         styles.fileRow,
-        { paddingLeft: 10 + item.depth * 18 },
+        { paddingLeft: 10 + depth * 18 },
         pressed && styles.pressed,
       ]}
     >
@@ -346,7 +369,7 @@ function FileRow({
         {!directory ? (
           <Text numberOfLines={1} style={styles.fileMeta}>
             {formatSize(item.size)}
-            {item.modifiedTime ? ` · ${formatTime(item.modifiedTime)}` : ""}
+            {item.modifiedTime ? ` · ${formatTime(item.modifiedTime, dateFormatter)}` : ""}
           </Text>
         ) : null}
       </View>
@@ -357,53 +380,7 @@ function FileRow({
       ) : null}
     </Pressable>
   );
-}
-
-function flattenTree(items: FileItem[], expanded: Set<string>, depth = 0): TreeItem[] {
-  const result: TreeItem[] = [];
-  for (const item of items) {
-    result.push({ ...item, depth });
-    if (item.type === "directory" && expanded.has(item.path) && item.children) {
-      result.push(...flattenTree(item.children, expanded, depth + 1));
-    }
-  }
-  return result;
-}
-
-function buildFileTree(items: FileItem[]): FileItem[] {
-  const roots: FileItem[] = [];
-  const directories = new Map<string, FileItem>();
-  const sorted = [...items].sort((a, b) => a.path.localeCompare(b.path));
-  for (const item of sorted) {
-    const parts = item.path.split("/").filter(Boolean);
-    let parentChildren = roots;
-    let currentPath = "";
-    for (let index = 0; index < parts.length - 1; index += 1) {
-      currentPath = currentPath ? `${currentPath}/${parts[index]}` : parts[index];
-      let directory = directories.get(currentPath);
-      if (!directory) {
-        directory = { name: parts[index], path: currentPath, type: "directory", children: [] };
-        directories.set(currentPath, directory);
-        parentChildren.push(directory);
-      }
-      directory.children ??= [];
-      parentChildren = directory.children;
-    }
-    const next = {
-      ...item,
-      children: item.children ? [...item.children] : item.type === "directory" ? [] : undefined,
-    };
-    parentChildren.push(next);
-    if (next.type === "directory") directories.set(next.path, next);
-  }
-  return roots;
-}
-
-function collectDirectories(items: FileItem[]): string[] {
-  return items.flatMap((item) =>
-    item.type === "directory" ? [item.path, ...collectDirectories(item.children ?? [])] : [],
-  );
-}
+});
 
 function updateChildren(items: FileItem[], path: string, children: FileItem[]): FileItem[] {
   return items.map((item) =>
@@ -421,11 +398,9 @@ function formatSize(size?: number): string {
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
-function formatTime(value: string): string {
+function formatTime(value: string, dateFormatter: Intl.DateTimeFormat): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(date);
+  return Number.isNaN(date.getTime()) ? value : dateFormatter.format(date);
 }
 function statusLetter(value: string): string {
   return value === "added" ? "A" : value === "deleted" ? "D" : value === "untracked" ? "U" : "M";

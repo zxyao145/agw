@@ -1,5 +1,4 @@
 import { render } from "@testing-library/react-native";
-import React from "react";
 
 import { useSession } from "@/features/servers/session-provider";
 import IndexScreen from "../app/index";

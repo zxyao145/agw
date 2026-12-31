@@ -212,10 +212,9 @@ export function AppearanceSettingsForm({
                 onChange={(event) => void apply({ ...value, theme: event.target.value })}
               >
                 <option value={DEFAULT_THEME_ID}>{DEFAULT_THEME_TITLE}</option>
-                {themes.map(({ id, label, theme }) => (
+                {themes.map(({ id, label }) => (
                   <option key={id} value={id}>
                     {label}
-                    {theme.format === "css" ? " (CSS)" : ""}
                   </option>
                 ))}
                 {missingTheme ? <option value={value.theme}>{value.theme}</option> : null}

@@ -328,7 +328,7 @@ test("the Theme select lists Default and the available JSON and CSS themes", () 
   ]);
   assert.deepEqual(
     Array.from(themeSelect().options).map((option) => option.textContent),
-    ["Default", "Soft", "Paper (CSS)"],
+    ["Default", "Soft", "Paper"],
   );
   const description = themeSelect().getAttribute("aria-describedby");
   assert.ok(description);

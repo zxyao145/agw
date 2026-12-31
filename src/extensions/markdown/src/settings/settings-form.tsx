@@ -1,4 +1,5 @@
 import type { ExtensionApi } from "@agw/extension-sdk";
+import { Input } from "@agw/extension-sdk/ui";
 import { useEffect, useRef, useState } from "react";
 
 import { SettingsError } from "../shared/document-error";
@@ -80,10 +81,10 @@ function SizeField({
 }
 
 /**
- * Markdown extension 的设置页：读取设置文件，显示文档字号与代码字号两项。完整的设置对象保存在内存中，修改时先更新界面，再把整个
+ * Markdown extension 的设置页：读取设置文件，显示文档字号与外部图片设置。完整的设置对象保存在内存中，修改时先更新界面，再把整个
  * 对象按顺序排队写入文件；写入失败时用通知显示原因，界面回到最后一次写入成功的值。设置读取失败（文件不合法或其他读取错误）
  * 时显示错误，只有 "Reset all" 可用。
- * The Markdown extension settings page:reads the settings file and shows the document and code font sizes. The whole
+ * The Markdown extension settings page shows the document font size and external image setting. The whole
  * settings object lives in memory; a change updates the UI first and then writes the whole object through a serial
  * queue. A failed write shows the reason as a notification and returns the UI to the last successfully written
  * values. A failed settings read (invalid file or any other read error) shows the error and only "Reset all" works.
@@ -168,6 +169,20 @@ export function SettingsForm({ api }: { api: ExtensionApi }) {
         disabled={invalid}
         onChange={(documentFontSize) => apply({ ...settings, documentFontSize })}
       />
+      <div className="setting-row">
+        <label>
+          <Input
+            type="checkbox"
+            checked={settings.loadExternalImages}
+            disabled={invalid}
+            onChange={(event) => apply({ ...settings, loadExternalImages: event.target.checked })}
+          />{" "}
+          Load external images automatically
+        </label>
+        <p className="setting-description">
+          Loading an image contacts the website specified in the document.
+        </p>
+      </div>
       <div className="settings-actions">
         <button type="button" onClick={() => apply({ ...DEFAULT_TEXT_EDITOR_SETTINGS })}>
           Reset all

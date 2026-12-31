@@ -1,6 +1,5 @@
 using Agw.Agents.Execution.Outbound;
 using Agw.Agents.Execution.Turns;
-using Agw.Extensions.Contracts;
 
 namespace Agw.Agents.Execution.HumanInteraction.InProcess;
 

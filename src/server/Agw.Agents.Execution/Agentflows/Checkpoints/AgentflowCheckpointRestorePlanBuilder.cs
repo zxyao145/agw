@@ -2,7 +2,6 @@ using Agw.Agents.Application.Persistence;
 using Agw.Agents.Definitions.Agents;
 using Agw.Agents.Definitions.Domain.Rules;
 using Agw.Agents.Execution.Agents.ExternalAgents;
-using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 

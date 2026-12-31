@@ -1,0 +1,279 @@
+/* 极昼冰川：极地棱角折面峡湾几何背板，托起通透冰晶悬浮卡片与冰峰倒影空对话景致。
+   Svalbard Fjord: Faceted Arctic fjord geometric backdrops with floating crystalline cards and a glacial peak vignette. */
+:root {
+  --agw-sidebar-layout: unified;
+  --radius: 0.75rem;
+  --agw-font-sans:
+    "Instrument Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", ui-sans-serif,
+    system-ui, -apple-system, sans-serif;
+  --agw-font-mono: "JetBrains Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+
+  --background: #f3f7fa;
+  --foreground: #13202b;
+  --card: #fbfdff;
+  --card-foreground: #13202b;
+  --popover: #ffffff;
+  --popover-foreground: #13202b;
+  --primary: #0d6075;
+  --primary-foreground: #f5fcff;
+  --secondary: #e3ecf3;
+  --secondary-foreground: #13202b;
+  --muted: #e5edf3;
+  --muted-foreground: #4f6272;
+  --accent: #dce9f2;
+  --accent-foreground: #13202b;
+  --destructive: #c23535;
+  --border: #d2e0eb;
+  --input: #bfd2e0;
+  --ring: #167a94;
+
+  --sidebar: #e8f0f5;
+  --sidebar-foreground: #13202b;
+  --sidebar-primary: #0d6075;
+  --sidebar-primary-foreground: #f5fcff;
+  --sidebar-accent: #ffffff;
+  --sidebar-accent-foreground: #13202b;
+  --sidebar-border: #d1dfe9;
+  --sidebar-ring: #167a94;
+  --agw-sidebar-muted-foreground: #4f6272;
+
+  --agw-prose-link: #0a5568;
+  --agw-user-message: #e7f2f7;
+  --agw-user-message-foreground: #13202b;
+  --agw-code-block: #eff5f9;
+  --agw-code-block-foreground: #13202b;
+  --agw-code-block-muted: #4f6272;
+  --agw-code-block-border: #d1e0eb;
+  --agw-code-block-button: #4f6272;
+  --agw-code-block-button-hover: #13202b;
+  --agw-prose-code-background: #eaf2f7;
+
+  --agw-status-running: #0d6075;
+  --agw-server-online-halo: #198c6e;
+  --agw-agentflow-edge: #566e80;
+  --fjord-ice: #167a94;
+  --fjord-slate: #2b4a5e;
+
+  --chart-1: #0d6075;
+  --chart-2: #2c7bb6;
+  --chart-3: #1b8a6b;
+  --chart-4: #c4882b;
+  --chart-5: #765ca6;
+
+  --agw-image-backdrop: rgb(8 14 20 / 95%);
+  --agw-image-toolbar: #15212d;
+  --agw-image-toolbar-foreground: #e5eff5;
+  --agw-image-toolbar-border: #26394b;
+  --agw-image-toolbar-hover: #1f3040;
+  --agw-image-toolbar-focus: #6cd2db;
+  --agw-image-toolbar-shadow: rgb(0 0 0 / 26%);
+
+  --agw-workspace-backdrop:
+    radial-gradient(36vmax 24vmax at 84% 10%, rgb(13 96 117 / 17%), transparent 70%),
+    radial-gradient(32vmax 22vmax at 12% 94%, rgb(82 146 184 / 20%), transparent 72%),
+    linear-gradient(135deg, rgb(255 255 255 / 78%) 0% 27%, transparent 27.2%),
+    linear-gradient(
+      112deg,
+      transparent 0% 46%,
+      rgb(180 210 227 / 56%) 46.2% 74%,
+      transparent 74.2%
+    ),
+    linear-gradient(32deg, rgb(194 220 234 / 66%) 0% 34%, transparent 34.2%);
+}
+
+:root.dark {
+  --background: #0e161e;
+  --foreground: #e5eff5;
+  --card: #111a23;
+  --card-foreground: #e5eff5;
+  --popover: #16222e;
+  --popover-foreground: #e5eff5;
+  --primary: #6cd2db;
+  --primary-foreground: #071f23;
+  --secondary: #172330;
+  --secondary-foreground: #e5eff5;
+  --muted: #080d12;
+  --muted-foreground: #8da3b2;
+  --accent: #192938;
+  --accent-foreground: #e5eff5;
+  --destructive: #ee6868;
+  --border: #1f303f;
+  --input: #2a4154;
+  --ring: #52bec9;
+
+  --sidebar: #0a1016;
+  --sidebar-foreground: #e5eff5;
+  --sidebar-primary: #6cd2db;
+  --sidebar-primary-foreground: #071f23;
+  --sidebar-accent: #15212d;
+  --sidebar-accent-foreground: #e5eff5;
+  --sidebar-border: #1a2836;
+  --sidebar-ring: #52bec9;
+  --agw-sidebar-muted-foreground: #8da3b2;
+
+  --agw-prose-link: #84dde5;
+  --agw-user-message: #162632;
+  --agw-user-message-foreground: #e5eff5;
+  --agw-code-block: #0a1016;
+  --agw-code-block-foreground: #e5eff5;
+  --agw-code-block-muted: #8da3b2;
+  --agw-code-block-border: #1d2d3c;
+  --agw-code-block-button: #8da3b2;
+  --agw-code-block-button-hover: #ffffff;
+  --agw-prose-code-background: #0c141c;
+
+  --agw-status-running: #6cd2db;
+  --agw-server-online-halo: #3dc29b;
+  --agw-agentflow-edge: #7b95a6;
+  --fjord-ice: #6cd2db;
+  --fjord-slate: #9dc0d4;
+
+  --chart-1: #6cd2db;
+  --chart-2: #68b0e8;
+  --chart-3: #49c9a2;
+  --chart-4: #e6b55c;
+  --chart-5: #b299e6;
+
+  --agw-workspace-backdrop:
+    radial-gradient(36vmax 24vmax at 84% 10%, rgb(108 210 219 / 16%), transparent 70%),
+    radial-gradient(34vmax 24vmax at 14% 94%, rgb(34 114 154 / 22%), transparent 72%),
+    linear-gradient(135deg, rgb(19 35 47 / 86%) 0% 27%, transparent 27.2%),
+    linear-gradient(112deg, transparent 0% 46%, rgb(15 30 42 / 82%) 46.2% 74%, transparent 74.2%),
+    linear-gradient(32deg, rgb(18 38 51 / 78%) 0% 34%, transparent 34.2%);
+}
+
+::selection {
+  background: color-mix(in oklab, var(--primary) 22%, transparent);
+}
+
+.agw-titlebar {
+  background: var(--sidebar);
+  backdrop-filter: none;
+}
+
+.agw-workspace-layout:has(.agw-left-sidebar) .agw-ribbon {
+  border-right-width: 0;
+}
+
+.agw-project-tab-list {
+  background: color-mix(in oklab, var(--sidebar-foreground) 5%, var(--sidebar));
+}
+
+.agw-project-tab.is-active {
+  background: var(--sidebar-accent);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--color-black) 7%, transparent),
+    inset 0 0 0 1px var(--sidebar-border);
+}
+
+.agw-ribbon-item.is-active {
+  background: var(--sidebar-accent);
+  color: var(--primary);
+  box-shadow:
+    inset 2px 0 0 var(--primary),
+    0 1px 2px color-mix(in oklab, var(--color-black) 7%, transparent);
+}
+
+.agw-file-explorer {
+  --agw-file-folder: #157291;
+  --agw-file-document: #27649c;
+  --agw-file-data: #b36b1e;
+  --agw-file-code: #0e7a74;
+  --agw-file-style: #6852a3;
+  --agw-file-media: #a84770;
+  --agw-file-test: #247d53;
+  --agw-file-book: #4657a3;
+}
+
+.dark .agw-file-explorer {
+  --agw-file-folder: #6cd2db;
+  --agw-file-document: #78b5eb;
+  --agw-file-data: #e8a864;
+  --agw-file-code: #5ed1c2;
+  --agw-file-style: #b69ee8;
+  --agw-file-media: #e38ab0;
+  --agw-file-test: #68c996;
+  --agw-file-book: #99a7eb;
+}
+
+.agw-msg-user {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 18%, var(--border));
+}
+
+.msg-content-md-code-block {
+  border: 1px solid var(--agw-code-block-border);
+  box-shadow: none;
+}
+
+.agw-chat-input {
+  background: var(--popover);
+  border-color: var(--input);
+  border-radius: var(--radius-xl);
+}
+
+.agw-chat-input:focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 16%, transparent);
+}
+
+/* 空对话极地冰峰与峡湾倒影构图：保留悬浮冰晶卡片底色，上方叠加极昼光晕与棱角冰山。
+   Empty-chat glacial peak vignette: keeps the floating crystalline card fill while layering a polar halo and faceted peaks. */
+.agw-chat-column[data-empty] {
+  padding-top: 1.25rem;
+  background-image:
+    radial-gradient(
+      circle at 66% 26%,
+      color-mix(in oklab, var(--fjord-ice) 28%, transparent) 0 9%,
+      transparent 10%
+    ),
+    radial-gradient(
+      40% 28% at 54% 40%,
+      color-mix(in oklab, var(--fjord-ice) 16%, transparent) 0 35%,
+      transparent 76%
+    );
+  background-position: center 1.25rem;
+  background-size: min(92%, 24rem) min(12vw, 6.75rem);
+  background-repeat: no-repeat;
+}
+
+.agw-chat-column[data-empty]::before,
+.agw-chat-column[data-empty]::after {
+  content: "";
+  order: -1;
+  pointer-events: none;
+  flex: none;
+  align-self: center;
+  width: min(92%, 24rem);
+  height: min(12vw, 6.75rem);
+  background: color-mix(in oklab, var(--fjord-slate) 18%, transparent);
+  clip-path: polygon(
+    6% 80%,
+    20% 48%,
+    31% 64%,
+    46% 20%,
+    60% 56%,
+    71% 38%,
+    84% 66%,
+    94% 80%,
+    76% 96%,
+    30% 96%
+  );
+}
+
+.agw-chat-column[data-empty]::after {
+  margin-top: max(-12vw, -6.75rem);
+  background: color-mix(in oklab, var(--fjord-ice) 46%, transparent);
+  clip-path: polygon(18% 80%, 28% 56%, 35% 68%, 46% 20%, 55% 60%, 66% 46%, 78% 80%);
+}
+
+@media (max-height: 480px) {
+  .agw-chat-column[data-empty] {
+    padding-top: 0;
+    background-image: none;
+  }
+
+  .agw-chat-column[data-empty]::before,
+  .agw-chat-column[data-empty]::after {
+    content: none;
+  }
+}

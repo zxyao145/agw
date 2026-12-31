@@ -103,6 +103,33 @@ for (const boundary of ["id", "author", "role", "result", "missing-id", "tool-re
   });
 }
 
+test("history keeps normalized standalone blocks and consumes replay control messages", () => {
+  const message: AiMessage = {
+    messageId: "only",
+    role: "assistant",
+    contents: [
+      { type: "TextContent", content: "a", additionalProperties: { blockId: "text" } },
+      { type: "TextContent", content: "b", additionalProperties: { blockId: "text" } },
+    ],
+    additionalProperties: { turnId: "one" },
+  };
+  const controls = ["agw-step-discarded", "async-question-update"].map((type) => ({
+    ...systemMessage(type, ""),
+    additionalProperties: { type },
+  }));
+  const { messages } = prepareConversationHistory([message, ...controls]);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].streamingScopeId, "one");
+  assert.equal(messages[0].contents.length, 1);
+  assert.equal(messages[0].contents[0].content, "ab");
+  assert.notEqual(messages[0].additionalProperties, message.additionalProperties);
+  assert.notEqual(
+    messages[0].contents[0].additionalProperties,
+    message.contents[0].additionalProperties,
+  );
+  assert.equal(message.contents[0].content, "a");
+});
+
 test("collapses consecutive system messages with the same rules as Desktop", () => {
   const first = systemMessage("first", "first");
   const latest = systemMessage("latest", "latest");
@@ -144,6 +171,12 @@ test("formats a Claude Code hook event without exposing its JSON envelope", () =
   assert.equal(formatSystemMessageContent(content), "SessionStart");
   assert.equal(getClaudeHookEventName(JSON.stringify(content)), "SessionStart");
   assert.equal(getClaudeSystemEventName(content), "SessionStart");
+});
+
+test("hook events support escaped property names inside nested JSON strings", () => {
+  const content = '{"type":"system","hook_\\u0065vent":"SessionStart"}';
+  assert.equal(getClaudeHookEventName(JSON.stringify({ content })), "SessionStart");
+  assert.equal(getClaudeHookEventName("An ordinary hook_event example"), null);
 });
 
 test("extracts a hook event from concatenated historical JSON contents", () => {

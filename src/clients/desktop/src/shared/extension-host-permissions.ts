@@ -19,7 +19,7 @@ const PORT = String.raw`\*|6553[0-5]|655[0-2]\d|65[0-4]\d{2}|6[0-4]\d{3}|[1-5]\d
 
 /** manifest `hostPermissions` 每一项的格式。The format of each manifest `hostPermissions` entry. */
 export const HOST_PERMISSION_PATTERN = new RegExp(
-  String.raw`^(https|http|wss|ws)://(\*\.(?:${LABEL}\.)+${TOP_LABEL}|(?:${OCTET}\.){3}${OCTET}|(?:${LABEL}\.)*${TOP_LABEL})(?::(${PORT}))?$`,
+  String.raw`^(?!(?:http|wss?)://\*(?::|$))(https|http|wss|ws)://(\*|\*\.(?:${LABEL}\.)+${TOP_LABEL}|(?:${OCTET}\.){3}${OCTET}|(?:${LABEL}\.)*${TOP_LABEL})(?::(${PORT}))?$`,
   "u",
 );
 
@@ -56,6 +56,7 @@ export function isUnencryptedHostPermission(permission: HostPermission): boolean
 }
 
 function hostMatches(permission: HostPermission, host: string): boolean {
+  if (permission.host === "*") return host.length > 0;
   const normalized = host.toLowerCase();
   return permission.wildcard
     ? normalized.endsWith(`.${permission.host}`)

@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#default-markdown-renderer": {
+      "agw-desktop": "./src/ui-web/markdown-tiptap/index.ts",
+      "default": "./src/ui-web/components/message/renders/md-card.tsx"
+    }
+  },
   "exports": {
     ".": "./src/index.ts",
     "./markdown-tiptap": "./src/ui-web/markdown-tiptap/index.ts",

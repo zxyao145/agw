@@ -154,6 +154,7 @@ function readPackageMetadata(): DesktopPackageMetadata {
     return readDevelopmentPackageMetadata(
       app.getAppPath(),
       process.env.AGW_PACKAGE_FLAVOR === "client" ? "client" : "full",
+      app.getVersion(),
     );
   }
   try {

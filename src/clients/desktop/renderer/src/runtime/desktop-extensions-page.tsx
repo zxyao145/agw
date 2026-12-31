@@ -142,6 +142,9 @@ function PermissionList({ manifest }: { manifest: ExtensionManifest }) {
               return (
                 <li key={host} className="font-mono">
                   {host}
+                  {parsed?.host === "*" ? (
+                    <span className="ml-2 font-sans">Any HTTPS address</span>
+                  ) : null}
                   {parsed && isUnencryptedHostPermission(parsed) ? (
                     <span className="ml-2 font-sans text-amber-600 dark:text-amber-400">
                       Unencrypted connection

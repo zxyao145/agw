@@ -1,4 +1,6 @@
 import type { ExtensionApi } from "@agw/extension-sdk";
+import { Button, Input } from "@agw/extension-sdk/ui";
+import { ChevronDown } from "lucide-react";
 import {
   createContext,
   use,
@@ -8,10 +10,11 @@ import {
   type ComponentPropsWithoutRef,
   type MouseEvent,
 } from "react";
-import { createImageObjectUrl } from "../markdown/image-source";
-import { classifyImage, classifyLink } from "../markdown/markdown-links";
-import { errorMessage, notifyFailure } from "../shared/errors";
+import { classifyLink } from "../markdown/markdown-links";
+import { MediaEmbed } from "../shared/media-embed";
+import { notifyFailure } from "../shared/errors";
 import { MermaidDiagram, type MermaidDiagramState } from "../shared/mermaid-diagram";
+import type { HeadingFolds } from "./heading-folds";
 import type {
   MarkdownComponents,
   MarkdownImageProps,
@@ -19,7 +22,12 @@ import type {
 } from "./markdown-pipeline";
 
 /** 当前渲染的文件与 API。The file being rendered and the API. */
-export type MarkdownContextValue = { api: ExtensionApi; fileUri: string };
+export type MarkdownContextValue = {
+  api: ExtensionApi;
+  fileUri: string;
+  folds: HeadingFolds;
+  toggleTask(index: number): void;
+};
 
 export const MarkdownContext = createContext<MarkdownContextValue | null>(null);
 
@@ -30,107 +38,48 @@ function useMarkdownContext(): MarkdownContextValue {
 }
 
 function MarkdownLink({ href, ...props }: ComponentPropsWithoutRef<"a">) {
-  const { api, fileUri } = useMarkdownContext();
+  const { api, fileUri, folds } = useMarkdownContext();
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     const target = classifyLink(fileUri, href ?? "");
     if (target.kind === "anchor") {
       if (target.id === "") document.documentElement.scrollTop = 0;
-      else document.getElementById(target.id)?.scrollIntoView();
+      else {
+        const element = document.getElementById(target.id);
+        if (element) {
+          folds.revealElement(element);
+          element.scrollIntoView();
+        }
+      }
     } else if (target.kind === "file") notifyFailure(api, api.workspace.openFile(target.uri));
     else if (target.kind === "external") notifyFailure(api, api.ui.openExternal(target.url));
   };
   return <a {...props} href={href} onClick={open} />;
 }
 
-function ImagePlaceholder({
-  alt,
-  marker,
-  title,
-}: {
-  alt?: string;
-  marker: string;
-  title?: string;
-}) {
-  return (
-    <span className="image-placeholder" title={title}>
-      {alt ? <span className="image-placeholder-alt">{alt}</span> : null}
-      <span className="image-placeholder-marker">{marker}</span>
-    </span>
-  );
-}
-
-type CloudImageState =
-  | { status: "loading" }
-  | { status: "loaded"; url: string }
-  | { status: "error"; message: string };
-
-/** 读取云端图片并用 Blob URL 显示。Reads a cloud image and shows it through a Blob URL. */
-function CloudImage({ uri, alt, title, width }: { uri: string } & MarkdownImageProps) {
-  const { api } = useMarkdownContext();
-  const [state, setState] = useState<CloudImageState>({ status: "loading" });
-  const placeholder = useRef<HTMLSpanElement>(null);
-  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    if (visible || !placeholder.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
-      },
-      { rootMargin: "100% 0px" },
-    );
-    observer.observe(placeholder.current);
-    return () => observer.disconnect();
-  }, [visible]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const controller = new AbortController();
-    let url: string | null = null;
-    createImageObjectUrl(api.fs, uri, controller.signal).then(
-      (created) => {
-        // URL 生成之后才卸载时直接释放。Revoke at once when the unmount came after the URL was created.
-        if (controller.signal.aborted) {
-          URL.revokeObjectURL(created);
-          return;
-        }
-        url = created;
-        setState({ status: "loaded", url: created });
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        setState({ status: "error", message: errorMessage(error) });
-      },
-    );
-    // 卸载（切换文件或视图卸载）时中止读取并释放 Blob URL。On unmount (file change or view unload), abort and revoke.
-    return () => {
-      controller.abort();
-      if (url !== null) URL.revokeObjectURL(url);
-    };
-  }, [api, uri, visible]);
-
-  if (state.status === "loaded") {
-    return <img src={state.url} alt={alt} title={title} width={width} />;
-  }
-  if (state.status === "error") {
-    return <ImagePlaceholder alt={alt} marker="Image unavailable" title={state.message} />;
-  }
-  return (
-    <span ref={placeholder}>
-      <ImagePlaceholder alt={alt} marker="Loading image" title={title} />
-    </span>
-  );
-}
-
 function MarkdownImage({ src, alt, title, width }: MarkdownImageProps) {
-  const { fileUri } = useMarkdownContext();
-  const raw = src ?? "";
-  const source = classifyImage(fileUri, raw);
-  if (source.kind === "data") return <img src={source.src} alt={alt} title={title} width={width} />;
-  if (source.kind === "external") {
-    return <ImagePlaceholder alt={alt} marker="External image" title={raw} />;
-  }
-  return <CloudImage key={source.uri} uri={source.uri} alt={alt} title={title} width={width} />;
+  const { api, fileUri } = useMarkdownContext();
+  const host = useRef<HTMLSpanElement>(null);
+  const embed = useRef<MediaEmbed | null>(null);
+  const options = { api, fileUri, src: src ?? null, alt, title, width };
+  const latest = useRef(options);
+  latest.current = options;
+
+  useEffect(() => {
+    const created = new MediaEmbed(latest.current);
+    embed.current = created;
+    host.current!.replaceChildren(created.dom);
+    return () => {
+      created.destroy();
+      if (embed.current === created) embed.current = null;
+    };
+  }, [api, fileUri]);
+
+  useEffect(() => {
+    embed.current?.update(options);
+  }, [api, fileUri, src, alt, title, width]);
+
+  return <span ref={host} className="markdown-media" />;
 }
 
 /**
@@ -179,6 +128,34 @@ function MermaidBlock({ source, children }: MermaidBlockProps) {
 }
 
 export const markdownComponents: MarkdownComponents = {
+  task: function Task({ checked, index }) {
+    const { toggleTask } = useMarkdownContext();
+    return (
+      <Input
+        type="checkbox"
+        className="todo-checkbox"
+        aria-label={`Task ${index + 1}`}
+        checked={checked}
+        onChange={() => toggleTask(index)}
+      />
+    );
+  },
+  headingToggle: function HeadingToggle({ id }) {
+    const { folds } = useMarkdownContext();
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        data-heading-toggle=""
+        aria-label="Toggle section"
+        aria-expanded
+        onClick={() => folds.toggle(id)}
+      >
+        <ChevronDown size={16} aria-hidden />
+      </Button>
+    );
+  },
   a: MarkdownLink,
   img: MarkdownImage,
   mermaid: MermaidBlock,

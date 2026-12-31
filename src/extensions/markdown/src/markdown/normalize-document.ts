@@ -3,7 +3,13 @@ import type { JSONContent } from "@tiptap/core";
 // MarkdownManager 为多余空行和文档首尾生成的空 paragraph 只出现在这些容器中；表格单元格中的 paragraph 由映射展开。
 // MarkdownManager's empty paragraphs for extra blank lines and document edges appear only in these containers;
 // paragraphs in table cells are unwrapped by the mapping.
-const EMPTY_PARAGRAPH_CONTAINERS = new Set(["doc", "blockquote", "listItem", "footnoteItem"]);
+const EMPTY_PARAGRAPH_CONTAINERS = new Set([
+  "doc",
+  "blockquote",
+  "callout",
+  "listItem",
+  "footnoteItem",
+]);
 const LINE_BREAK_WHITESPACE = /[ \t]*\n[ \t]*/g;
 
 function normalizeText(text: JSONContent, trimLineBreaks: boolean): JSONContent {

@@ -18,7 +18,7 @@ import { parseEditorMarkdown } from "./markdown-parser";
 type MarkJson = { type: string; attrs?: Record<string, unknown> };
 
 // 删除其中空 paragraph 与空原文块的节点。Nodes whose empty paragraphs and empty raw blocks are removed.
-const DROPPED_BLOCK_CONTAINERS = new Set(["doc", "blockquote", "listItem"]);
+const DROPPED_BLOCK_CONTAINERS = new Set(["doc", "blockquote", "callout", "listItem"]);
 const TEXT_BLOCKS = new Set(["paragraph", "heading"]);
 // 内容为原文文字的块。Blocks whose content is literal text.
 const LITERAL_BLOCKS = new Set(["codeBlock", "rawBlock", "frontMatter"]);

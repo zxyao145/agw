@@ -86,6 +86,20 @@ public sealed record SetChangesStagedRequest
     public bool? Directory { get; init; }
 }
 
+public sealed record ResetChangeRequest
+{
+    public required Guid ProjectId { get; init; }
+
+    [Required]
+    public required string Repository { get; init; }
+
+    [Required]
+    public required string Branch { get; init; }
+
+    [Required]
+    public required string Path { get; init; }
+}
+
 public sealed record CommitChangesRequest : IValidatableObject
 {
     public required Guid ProjectId { get; init; }

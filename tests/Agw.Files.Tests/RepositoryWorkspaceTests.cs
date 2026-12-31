@@ -1395,6 +1395,97 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     }
 
     [Fact]
+    public async Task GetChangeTargetAsync_FeatureChanges_ResolvesCheckoutAndHeadAvailability()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
+        var worktree = fixture.Worktree(Feature, "alpha");
+        var checkout = $".worktrees/{Feature}/alpha";
+        Directory.CreateDirectory(Path.Combine(worktree, "src/lib"));
+        await File.WriteAllTextAsync(Path.Combine(worktree, "src/lib/new.md"), "new", Token);
+        File.Delete(Path.Combine(worktree, "README.md"));
+
+        async Task<RepositoryChangeTarget> Target(string path, bool directory = false) =>
+            await fixture.Service.GetChangeTargetAsync(fixture.Root, "alpha", Feature, path, directory, Token);
+
+        Assert.Equal(new RepositoryChangeTarget(checkout, false, true), await Target("README.md"));
+        Assert.Equal(new RepositoryChangeTarget(checkout, true, false), await Target("src/lib/new.md"));
+        Assert.Equal(new RepositoryChangeTarget(checkout, true, false), await Target("src/lib", true));
+        await Assert.ThrowsAsync<AgwException>(() => Target("src/li", true));
+        await Assert.ThrowsAsync<AgwException>(() => Target("src/lib"));
+        await Assert.ThrowsAsync<AgwException>(() => Target("../README.md"));
+    }
+
+    [Fact]
+    public async Task ResetChangeAsync_PartiallyStagedLiteralPath_RestoresOnlyThatFile()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        var main = Path.Combine(fixture.Root, "alpha");
+        var target = Path.Combine(main, "file[1].md");
+        var other = Path.Combine(main, "file1.md");
+        await File.WriteAllTextAsync(target, "original", Token);
+        await File.WriteAllTextAsync(other, "other", Token);
+        await WorkspaceFixture.GitAsync(main, "add", ".");
+        await WorkspaceFixture.GitAsync(main, "commit", "-m", "Add files");
+        await File.WriteAllTextAsync(target, "staged", Token);
+        await File.WriteAllTextAsync(other, "keep", Token);
+        await WorkspaceFixture.GitAsync(main, "add", ".");
+        await File.WriteAllTextAsync(target, "unstaged", Token);
+
+        var changes = await fixture.Service.ResetChangeAsync(fixture.Root, "alpha", "trunk", "file[1].md", Token);
+
+        Assert.Equal("original", await File.ReadAllTextAsync(target, Token));
+        Assert.Equal("original", await WorkspaceFixture.GitAsync(main, "show", ":file[1].md"));
+        Assert.Equal("file1.md", Assert.Single(changes).Path);
+        Assert.Equal("keep", await WorkspaceFixture.GitAsync(main, "show", ":file1.md"));
+        Assert.Equal("keep", await File.ReadAllTextAsync(other, Token));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResetChangeAsync_DeletedInFeatureWorktree_RestoresHead(bool staged)
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, Feature, ["alpha"], false, Token);
+        var worktree = fixture.Worktree(Feature, "alpha");
+        var file = Path.Combine(worktree, "README.md");
+        File.Delete(file);
+        if (staged)
+            await WorkspaceFixture.GitAsync(worktree, "add", "--", "README.md");
+
+        var changes = await fixture.Service.ResetChangeAsync(fixture.Root, "alpha", Feature, "README.md", Token);
+
+        Assert.Empty(changes);
+        Assert.Equal("base", (await File.ReadAllTextAsync(file, Token)).TrimEnd());
+        Assert.Equal("base", await WorkspaceFixture.GitAsync(worktree, "show", ":README.md"));
+    }
+
+    [Fact]
+    public async Task ResetChangeAsync_InvalidOrMissingHeadPath_PreservesFiles()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        var main = Path.Combine(fixture.Root, "alpha");
+        Directory.CreateDirectory(Path.Combine(main, "docs"));
+        var file = Path.Combine(main, "docs/new.md");
+        await File.WriteAllTextAsync(file, "keep", Token);
+        foreach (var path in new[] { "docs/new.md", "docs", "../README.md", "README.md" })
+            await Assert.ThrowsAsync<AgwException>(() =>
+                fixture.Service.ResetChangeAsync(fixture.Root, "alpha", "trunk", path, Token)
+            );
+        await WorkspaceFixture.GitAsync(main, "add", "docs/new.md");
+        await Assert.ThrowsAsync<AgwException>(() =>
+            fixture.Service.ResetChangeAsync(fixture.Root, "alpha", "trunk", "docs/new.md", Token)
+        );
+        Assert.Equal("keep", await WorkspaceFixture.GitAsync(main, "show", ":docs/new.md"));
+        Assert.Equal("keep", await File.ReadAllTextAsync(file, Token));
+    }
+
+    [Fact]
     public async Task SetChangesStagedAsync_StagedRename_UnstagesBothPathsAndKeepsTheWorkingFile()
     {
         using var fixture = await CreateFixtureAsync();

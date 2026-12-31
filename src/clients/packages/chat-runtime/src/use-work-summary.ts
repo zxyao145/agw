@@ -7,19 +7,20 @@ export function useWorkSummary(items: readonly ConversationRenderItem[], convers
     conversationKey,
     expandedKeys: new Set<string>(),
   }));
-  const summaryKeys = React.useMemo(
-    () => new Set(items.filter((item) => item.type === "work-summary").map((item) => item.key)),
-    [items],
-  );
-  const expandedKeys = React.useMemo(
-    () =>
-      new Set(
-        state.conversationKey === conversationKey
-          ? [...state.expandedKeys].filter((key) => summaryKeys.has(key))
-          : [],
-      ),
-    [state, conversationKey, summaryKeys],
-  );
+  const { rows, expandedKeys } = React.useMemo(() => {
+    const keys = state.conversationKey === conversationKey ? state.expandedKeys : new Set<string>();
+    if (keys.size === 0) return { rows: items, expandedKeys: keys };
+
+    const rows: ConversationRenderItem[] = [];
+    const visible = new Set<string>();
+    for (const item of items) {
+      rows.push(item);
+      if (item.type !== "work-summary" || !keys.has(item.key)) continue;
+      visible.add(item.key);
+      for (const child of item.items) rows.push(child);
+    }
+    return { rows, expandedKeys: visible.size === keys.size ? keys : visible };
+  }, [state, conversationKey, items]);
 
   // 保留现有 Result 的展开状态，清理已移除区域和其他会话的状态。
   // Preserve expansion for existing Results and discard removed or other-conversation keys.
@@ -43,13 +44,6 @@ export function useWorkSummary(items: readonly ConversationRenderItem[], convers
       });
     },
     [conversationKey],
-  );
-  const rows = React.useMemo(
-    () =>
-      items.flatMap((item) =>
-        item.type === "work-summary" && expandedKeys.has(item.key) ? [item, ...item.items] : [item],
-      ),
-    [items, expandedKeys],
   );
   return { rows, expandedKeys, toggleWorkSummary };
 }

@@ -11,7 +11,7 @@ const manifest: ExtensionManifest = {
   name: "Sample",
   version: "1.2.0",
   permissions: ["fs.local.read", "execution", "clipboard.write"],
-  hostPermissions: ["https://api.example.com", "http://intranet.example.com"],
+  hostPermissions: ["https://api.example.com", "http://intranet.example.com", "https://*:*"],
 };
 
 test("the approval lists the app's descriptions, risks, network access and notes", () => {
@@ -38,6 +38,7 @@ test("the approval lists the app's descriptions, risks, network access and notes
     hostPermissions: [
       { pattern: "https://api.example.com", unencrypted: false },
       { pattern: "http://intranet.example.com", unencrypted: true },
+      { pattern: "https://*:*", unencrypted: false, anyHttps: true },
     ],
     sendsData: true,
     runsAgents: true,

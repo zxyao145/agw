@@ -33,9 +33,12 @@ export type FileViewerSaveStatus = "saved" | "unsaved" | "saving" | "changed-on-
 
 /** 匹配当前文件的查看器（Desktop extension 提供）。A viewer matching the current file (provided by Desktop extensions). */
 export type FileViewerOption = {
+  flushDraft?(): Promise<boolean>;
   id: string;
   title: string;
   icon?: React.ReactNode;
+  /** 本次链接的锚点由这个查看器处理。This viewer can handle the current link fragment. */
+  hasFragment?: boolean;
   /** 有未保存修改。Has unsaved changes. */
   unsaved: boolean;
   /**
@@ -259,14 +262,17 @@ export default function FileContent({
   const viewers = showDiff || !renderFileViewer ? [] : fileViewers;
   const currentChoice = choice?.file === selectedFile ? choice : null;
   const reveal = editableSource?.reveal;
-  React.useLayoutEffect(() => {
-    if (reveal) {
-      setChoice({ file: selectedFile, viewerId: SOURCE_VIEWER_ID, previousViewerId: null });
-    }
-  }, [reveal, selectedFile]);
-  const chosen = reveal
+  const preferred = currentChoice?.viewerId ?? defaultFileViewerId;
+  const fragmentViewers = viewers.filter((viewer) => viewer.hasFragment);
+  const requested = reveal
     ? SOURCE_VIEWER_ID
-    : (currentChoice?.viewerId ?? defaultFileViewerId ?? null);
+    : (fragmentViewers.find((viewer) => viewer.id === preferred) ?? fragmentViewers[0])?.id;
+  React.useLayoutEffect(() => {
+    if (requested) {
+      setChoice({ file: selectedFile, viewerId: requested, previousViewerId: null });
+    }
+  }, [requested, selectedFile]);
+  const chosen = requested ?? preferred;
   const activeViewerId =
     viewers.length === 0
       ? SOURCE_VIEWER_ID
@@ -280,12 +286,18 @@ export default function FileContent({
       : viewers.some((viewer) => viewer.id === previousViewerId)
         ? previousViewerId
         : (viewers[0]?.id ?? null);
-  const choose = (viewerId: string) =>
+  const switchRequest = React.useRef(0);
+  const choose = async (viewerId: string) => {
+    const request = ++switchRequest.current;
+    const active = viewers.find((viewer) => viewer.id === activeViewerId);
+    if (viewerId !== activeViewerId && active?.flushDraft && !(await active.flushDraft())) return;
+    if (request !== switchRequest.current) return;
     setChoice({
       file: selectedFile,
       viewerId,
       previousViewerId: activeViewerId === SOURCE_VIEWER_ID ? previousViewerId : activeViewerId,
     });
+  };
   // 修改默认查看器不切换正在显示的查看器。Changing the default keeps the viewer being shown.
   const setDefaultFileViewer = (viewerId: string | null) => {
     choose(activeViewerId);

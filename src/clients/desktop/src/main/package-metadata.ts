@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 
 import type { PackageFlavor } from "../shared/contracts";
-import { isSupportedDesktopVersion } from "./update/github-release-updater";
+import { compareDesktopVersions, isSupportedDesktopVersion } from "./update/github-release-updater";
 
 export type DesktopPackageMetadata = {
   packageFlavor: PackageFlavor;
@@ -11,6 +11,7 @@ export type DesktopPackageMetadata = {
 export function readDevelopmentPackageMetadata(
   applicationPath: string,
   packageFlavor: PackageFlavor,
+  packageVersion?: string,
 ): DesktopPackageMetadata {
   const tag = execFileSync("git", ["describe", "--tags", "--match", "v[0-9]*", "--abbrev=0"], {
     cwd: applicationPath,
@@ -18,7 +19,11 @@ export function readDevelopmentPackageMetadata(
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 
-  return parseDesktopPackageMetadata({ packageFlavor, appVersion: tag.slice(1) });
+  const metadata = parseDesktopPackageMetadata({ packageFlavor, appVersion: tag.slice(1) });
+  // 新版内置扩展可能要求尚未发布的 Desktop 版本。Bundled extensions may target the next release before it is tagged.
+  if (packageVersion && compareDesktopVersions(packageVersion, metadata.appVersion) > 0)
+    return { packageFlavor, appVersion: packageVersion };
+  return metadata;
 }
 
 export function parseDesktopPackageMetadata(value: unknown): DesktopPackageMetadata {

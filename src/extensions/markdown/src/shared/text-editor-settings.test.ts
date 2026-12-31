@@ -45,7 +45,7 @@ function putSettings(text: string): void {
 }
 
 function settings(documentFontSize: number | null): TextEditorSettings {
-  return { schemaVersion: 2, documentFontSize };
+  return { schemaVersion: 3, documentFontSize, loadExternalImages: true };
 }
 
 /** 版本 1 的文件内容，另有 Code 的字号。A version 1 file, with Code's size too. */
@@ -104,8 +104,12 @@ const INVALID: [string, string][] = [
   ["a size above 28", JSON.stringify(settings(29))],
   ["a fractional size", JSON.stringify(settings(16.5))],
   ["an unknown field", JSON.stringify({ ...settings(null), extra: 1 })],
-  ["a code size in version 2", JSON.stringify({ ...settings(null), codeFontSize: 14 })],
-  ["schemaVersion 3", JSON.stringify({ ...settings(null), schemaVersion: 3 })],
+  [
+    "a code size in version 2",
+    JSON.stringify({ schemaVersion: 2, documentFontSize: null, codeFontSize: 14 }),
+  ],
+  ["schemaVersion 4", JSON.stringify({ ...settings(null), schemaVersion: 4 })],
+  ["missing image setting", JSON.stringify({ schemaVersion: 3, documentFontSize: null })],
   ["a missing field", JSON.stringify({ schemaVersion: 2 })],
   ["a version 1 code size below 12", JSON.stringify(settingsV1(null, 11))],
   [

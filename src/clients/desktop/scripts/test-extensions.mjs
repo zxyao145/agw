@@ -76,7 +76,10 @@ const GUIDE_MARKDOWN = `# Guide
 
 | Name | Value |
 | --- | --- |
-| alpha | 1 |
+| [ ] alpha | 1 |
+
+> [!tip]+ **Example**
+> ==Highlighted text==
 
 \`\`\`js
 const answer = 42;
@@ -669,6 +672,10 @@ async function prepareServerData(baseUrl, echoPort) {
   // Markdown extension 与 todo-editor 使用的文件。Files for the Markdown extension and todo-editor.
   await mkdir(join(projectDirectory, "notes"), { recursive: true });
   await writeFile(join(projectDirectory, "notes", "edit.md"), MIXED_MARKDOWN);
+  await writeFile(
+    join(projectDirectory, "notes", "media.md"),
+    "![Movie](clip.webm#t=0.1)\n\n![Pages](document.pdf#page=2)\n\n![Remote](https://example.com/sample.mp3)\n",
+  );
   await writeFile(join(projectDirectory, "notes", "outline.md"), OUTLINE_MARKDOWN);
   await writeFile(join(projectDirectory, "notes", "plain.md"), PLAIN_MARKDOWN);
   await writeFile(join(projectDirectory, "notes", "search.md"), SEARCH_MARKDOWN);

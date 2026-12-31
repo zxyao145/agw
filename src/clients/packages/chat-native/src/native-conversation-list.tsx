@@ -23,6 +23,7 @@ import {
 import { HOST_EXTENSION_ID, type ConversationSummary } from "@agw/projects-core";
 
 import { IconButton } from "./icon-button";
+import { createConversationMetaFormatter } from "./conversation-meta";
 import { useNativeChat } from "./native-chat-provider";
 import { defaultNativeChatTheme as theme } from "./theme";
 
@@ -42,6 +43,7 @@ export function NativeConversationList({
   onOpenSettings,
 }: NativeConversationListProps) {
   const chat = useNativeChat();
+  const formatConversationMeta = createConversationMetaFormatter();
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<ConversationSummary | null>(null);
 
@@ -306,19 +308,6 @@ function RenameDialog({
       </View>
     </Modal>
   );
-}
-
-function formatConversationMeta(conversation: ConversationSummary): string {
-  const date = new Date(conversation.updateTime ?? conversation.createTime);
-  const time = Number.isNaN(date.getTime())
-    ? (conversation.updateTime ?? conversation.createTime)
-    : new Intl.DateTimeFormat(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      }).format(date);
-  return `${time} · ${conversation.messageCount} messages`;
 }
 
 function toMessage(error: unknown): string {

@@ -1,6 +1,5 @@
 import type { ChatTargetOption } from "@agw/api";
-
-import { getDefaultChatTargetValue, groupChatTargets } from "@/features/chat/chat-targets";
+import { getDefaultChatTargetValue, groupChatTargets } from "@agw/chat-native/targets";
 
 const targets: ChatTargetOption[] = [
   { id: "flow-1", label: "cc-codex", type: "agentflow" },

@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { EdgeLabelRenderer, BaseEdge, type EdgeProps, getSmoothStepPath } from "reactflow";
 import { Plus } from "lucide-react";
 import { Button } from "@agw/components";

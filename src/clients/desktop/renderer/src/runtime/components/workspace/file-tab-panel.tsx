@@ -90,7 +90,12 @@ function useFileTabSource(
   return editableSource;
 }
 
-function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, name: string) {
+function useFileViewers(
+  props: FileTabPanelProps,
+  file: FileViewerFile | null,
+  name: string,
+  source: ReturnType<typeof useEditableSource>["document"],
+) {
   const { host, tab, fileViewerDefaults, snapshot } = props;
   const registry = React.useSyncExternalStore(
     host.registry.subscribe,
@@ -99,16 +104,27 @@ function useFileViewers(props: FileTabPanelProps, file: FileViewerFile | null, n
   );
   const instanceKeyOf = (viewerId: string) => fileViewerInstanceKey(tab.id, viewerId);
   const matching = file ? host.registry.fileViewersFor(name, fileViewerDefaults) : [];
+  const target = props.active ? snapshot.pendingFileFragment : undefined;
   const fileViewers: ChatFilePaneProps["fileViewers"] = matching.map((view) => {
     const instanceKey = instanceKeyOf(view.id);
     const items = snapshot.fileHeaderItems[instanceKey] ?? [];
     const toolbar = snapshot.tabToolbarItems[instanceKey];
+    const shared = host.sharesDraft(instanceKey);
+    const pending = snapshot.unsavedInstanceKeys.includes(instanceKey);
     return {
       id: view.id,
       title: view.title,
+      hasFragment: target?.uri === file?.uri && target?.extensionId === view.extensionId,
       icon: <WorkspaceIconView icon={view.icon} />,
-      unsaved: snapshot.unsavedInstanceKeys.includes(instanceKey),
-      saveStatus: snapshot.saveStatuses[instanceKey] ?? null,
+      unsaved: pending || (shared && !!source?.unsaved),
+      saveStatus:
+        snapshot.saveStatuses[instanceKey] ??
+        (shared
+          ? pending && source?.saveStatus === "saved"
+            ? "unsaved"
+            : (source?.saveStatus ?? null)
+          : null),
+      flushDraft: shared ? () => host.flushDraft(instanceKey) : undefined,
       topItems: items.filter((item) => item.placement === "top"),
       bottomItems: items.filter((item) => item.placement === "bottom"),
       renderTabToolbar: toolbar
@@ -198,7 +214,7 @@ function FileTabContent(props: FileTabPanelProps & ReturnType<typeof useFileLoca
     fileChatContext,
   } = props;
   const editableSource = useFileTabSource(host, tab, file);
-  const viewers = useFileViewers(props, file, name);
+  const viewers = useFileViewers(props, file, name, editableSource.document);
   const reportLocation = React.useCallback(
     (location: CodeViewLocation | null) => {
       if (!fileChatContext) return;

@@ -1,5 +1,4 @@
 import { fireEvent, render } from "@testing-library/react-native";
-import React from "react";
 
 import type { NativeAgentNodeCapability, NativeChatBindings } from "@agw/chat-native/provider";
 import { NativeChatComposer } from "@agw/chat-native/composer";

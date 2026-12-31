@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "id": "01a2cc65-c8a6-7b29-ae82-4e68acd7128d",
+  "name": "漆器莳绘",
+  "version": "1.0.0",
+  "description": "Mulberry washi and Ro-iro black lacquer surfaces with Kinpaku gold-leaf borders and cinnabar seal accents.",
+  "author": "Agw",
+  "contributes": {
+    "themes": [{ "id": "urushi-makie", "title": "漆器莳绘", "path": "themes/urushi-makie.css" }]
+  }
+}

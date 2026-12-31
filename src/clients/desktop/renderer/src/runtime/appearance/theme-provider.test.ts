@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import test, { after, afterEach, before } from "node:test";
+import { renderToString } from "react-dom/server";
 
 import { createScratchDirectory } from "@desktop/main/scratch-directory.test-helper";
 import type { AppearanceSettings, InstalledExtension } from "@desktop/shared/contracts";
@@ -163,7 +166,11 @@ function renderTheme(props: Props, save: (next: AppearanceSettings) => Promise<v
         children: React.createElement(Probe),
       }),
     }) as Parameters<DomEnvironment["render"]>[0];
-  const view = environment.render(element(props));
+  // 首屏 HTML 包含 next-themes 的初始化脚本。The initial HTML includes the next-themes bootstrap script.
+  const initial = element(props);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.innerHTML = renderToString(initial);
+  const view = environment.render(initial, { container, hydrate: true });
   return {
     rerender: (next: Partial<Props>) => view.rerender(element({ ...props, ...next })),
     unmount: () => view.unmount(),
@@ -339,7 +346,7 @@ test("availability is not judged before the first extension state arrives", asyn
   const host = createHost(() => list);
   const { calls, save } = recordingSave();
   renderTheme({ appearance: appearance({ theme: "soft-theme:soft" }), host }, save);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await environment.waitFor(() => assert.equal(current?.publishedTheme?.theme.id, "default"));
   assert.deepEqual(calls, []);
   assert.deepEqual(writtenVariables(), []);
 
@@ -441,14 +448,15 @@ test("setMode saves the mode before next-themes applies it", async () => {
   const view = renderTheme({ appearance: appearance({ mode: "light" }), host }, save);
   await environment.waitFor(() => assert.equal(current?.kind, "light"));
 
-  let done = false;
-  void current!.setMode("dark").then(() => (done = true));
+  const pending = current!.setMode("dark");
   assert.deepEqual(calls, [appearance({ mode: "dark" })]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await environment.waitFor(() => assert.equal(current?.publishedTheme?.theme.kind, "light"));
   assert.equal(root().classList.contains("dark"), false);
 
-  await environment.act(async () => finish());
-  await environment.waitFor(() => assert.ok(done));
+  await environment.act(async () => {
+    finish();
+    await pending;
+  });
   await environment.waitFor(() => assert.ok(root().classList.contains("dark")));
   assert.equal(localStorage.getItem("theme"), "dark");
 });
@@ -585,4 +593,62 @@ test("the next-frame read publishes computed variables again after class changes
   await environment.waitFor(() =>
     assert.equal(current?.publishedTheme?.theme.tokens["--agw-prose-link"], "#654321"),
   );
+});
+
+test("the bundled Turrell Halo, Urushi Maki-e and Svalbard Fjord CSS themes resolve light and dark tokens and clean up", async () => {
+  const cases = [
+    {
+      slug: "turrell-halo",
+      backdrop: true,
+      lightBg: "#f8f4ee",
+      lightPrimary: "#c44527",
+      darkBg: "#14141b",
+      darkPrimary: "#f07d5e",
+    },
+    {
+      slug: "urushi-makie",
+      backdrop: false,
+      lightBg: "#f8f4ec",
+      lightPrimary: "#a82420",
+      darkBg: "#14110f",
+      darkPrimary: "#e35b54",
+    },
+    {
+      slug: "svalbard-fjord",
+      backdrop: true,
+      lightBg: "#f3f7fa",
+      lightPrimary: "#0d6075",
+      darkBg: "#0e161e",
+      darkPrimary: "#6cd2db",
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const css = await readFile(
+      resolve(process.cwd(), `../../extensions/${item.slug}-theme/themes/${item.slug}.css`),
+      "utf8",
+    );
+    const host = await startedHost(() => [cssThemeExtension(css)]);
+    const { save } = recordingSave();
+    const selected = appearance({ theme: "soft-theme:paper" });
+    const view = renderTheme({ appearance: selected, host }, save);
+    await environment.waitFor(() =>
+      assert.equal(current?.publishedTheme?.theme.tokens["--background"], item.lightBg, item.slug),
+    );
+    assert.equal(current?.publishedTheme?.theme.tokens["--primary"], item.lightPrimary, item.slug);
+    assert.equal(root().hasAttribute("data-workspace-backdrop"), item.backdrop, item.slug);
+
+    view.rerender({ appearance: { ...selected, mode: "dark" } });
+    await environment.waitFor(() =>
+      assert.equal(current?.publishedTheme?.theme.tokens["--background"], item.darkBg, item.slug),
+    );
+    assert.equal(current?.publishedTheme?.theme.tokens["--primary"], item.darkPrimary, item.slug);
+    assert.equal(root().hasAttribute("data-workspace-backdrop"), item.backdrop, item.slug);
+
+    view.rerender({ appearance: appearance() });
+    await environment.waitFor(() => assert.ok(!root().hasAttribute("data-workspace-backdrop")));
+    assert.equal(document.head.querySelector("style[data-agw-theme]"), null, item.slug);
+    assert.ok(!root().hasAttribute("data-extension-theme"), item.slug);
+    view.unmount();
+  }
 });

@@ -77,7 +77,7 @@ function putSettings(text: string): void {
 }
 
 function stored(documentFontSize: number | null) {
-  return { schemaVersion: 2, documentFontSize };
+  return { schemaVersion: 3, documentFontSize, loadExternalImages: true };
 }
 
 /** 等待写入队列与读取完成，状态更新在 act 内发生。Waits for reads and the write queue, inside act. */
@@ -177,7 +177,18 @@ test("a stored size of 12 is selected and shown as a plain size", async () => {
   await unmount();
 });
 
-test("a version 1 file shows its document size and the next write is version 2", async () => {
+test("a version 2 file upgrades on disabling automatic external images", async () => {
+  putSettings(JSON.stringify({ schemaVersion: 2, documentFontSize: 18 }));
+  const { container, unmount } = await mount();
+  const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  assert.equal(checkbox.checked, true);
+  await act(async () => checkbox.click());
+  await settled();
+  assert.deepEqual(writes, [{ ...stored(18), loadExternalImages: false }]);
+  await unmount();
+});
+
+test("a version 1 file shows its document size and the next write is version 3", async () => {
   putSettings(JSON.stringify({ schemaVersion: 1, documentFontSize: 18, codeFontSize: 15 }));
   const { container, unmount } = await mount();
   assert.equal(select(container, DOCUMENT_ID).value, "18");

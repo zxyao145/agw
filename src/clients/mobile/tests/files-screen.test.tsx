@@ -78,10 +78,29 @@ test("directory dropdown reloads files and preserves the selected root in previe
       }),
     }),
   );
-  project = { ...project, additionalDirectories: [] };
+  project = {
+    id: "project-2",
+    name: "Agw 2",
+    workspace: "/data/project-2",
+    additionalDirectories: [{ id: "extra-2", path: "/data/extra-2" }],
+  };
   await view.rerender(<FilesScreen />);
   await waitFor(() =>
-    expect(listFiles).toHaveBeenLastCalledWith("project-1", "", true, true, null),
+    expect(listFiles).toHaveBeenLastCalledWith("project-2", "", true, true, null),
   );
-  expect(view.queryByLabelText("Select project directory")).toBeNull();
+  await fireEvent.press(view.getByLabelText("Select project directory"));
+  await fireEvent.press(view.getByText("extra-2"));
+  await waitFor(() =>
+    expect(listFiles).toHaveBeenLastCalledWith("project-2", "", true, true, "extra-2"),
+  );
+  await fireEvent.press(view.getByText("README.md"));
+  expect(router.push).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      params: expect.objectContaining({
+        projectId: "project-2",
+        directoryId: "extra-2",
+        path: "README.md",
+      }),
+    }),
+  );
 });

@@ -3,10 +3,15 @@ import type { Root } from "react-dom/client";
 
 import { SettingsError } from "./document-error";
 import { notifyFailure } from "./errors";
-import { readTextEditorSettings, type TextEditorSettings } from "./text-editor-settings";
+import {
+  applyMediaSettings,
+  readTextEditorSettings,
+  type TextEditorSettings,
+} from "./text-editor-settings";
 
 /** 查看器打开后的内容。What a viewer has after opening. */
 export type OpenedView = {
+  flushDraft?(): Promise<void>;
   canSwitchFile?(): boolean;
   /** 显示（或刷新）宿主给出的文件。Shows (or refreshes) the file the host gives. */
   show(params: unknown): void | Promise<void>;
@@ -72,6 +77,7 @@ export function createSettingsGate(
     }
     if (current.unloaded) return;
     current.opening = true;
+    applyMediaSettings(settings);
     let opened: OpenedView;
     try {
       opened = await open(current.api, settings, params);
@@ -87,6 +93,9 @@ export function createSettingsGate(
   }
 
   return {
+    async flushDraft() {
+      await loaded?.opened?.flushDraft?.();
+    },
     canSwitchFile: () => loaded?.opened?.canSwitchFile?.() ?? false,
     onLoad(api: ExtensionApi, params: unknown): Promise<void> {
       const current: Loaded = {
@@ -125,6 +134,9 @@ export function createSettingsGate(
     onHide(): void {
       const current = loaded;
       if (!current || current.unloaded) return;
+      document
+        .querySelectorAll<HTMLMediaElement>("audio,video")
+        .forEach((player) => player.pause());
       current.hidden = true;
       current.visibilityRevision += 1;
       if (current.opened?.hide) notifyFailure(current.api, Promise.resolve(current.opened.hide()));

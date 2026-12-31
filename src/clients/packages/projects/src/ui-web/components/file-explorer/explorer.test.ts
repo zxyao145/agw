@@ -6,6 +6,8 @@ import type { FileTreeChange } from "../../../services/files";
 const { React, act, fireEvent, render, screen, waitFor } = await setupDomEnvironment();
 const { configureApiRuntime, resetApiRuntime } = await import("@agw/api");
 const { default: Explorer } = await import("./explorer.tsx");
+const { ExplorerClipboardProvider, useExplorerOperations } =
+  await import("./explorer-operations.tsx");
 
 let srcChildren = [{ name: "a.ts", path: "src/a.ts", type: "file", size: 1 }];
 let rootItems = [
@@ -49,6 +51,45 @@ async function toggle(name: string) {
     fireEvent.click(screen.getByText(name));
   });
 }
+
+test("the primary file clipboard survives sidebar changes and stays within its server and project", () => {
+  let operations: ReturnType<typeof useExplorerOperations>;
+  function Sidebar({ projectId, directoryId }: { projectId: string; directoryId?: string }) {
+    operations = useExplorerOperations({
+      projectId,
+      directoryId,
+      root: "/work",
+      rename: () => assert.fail("Unexpected rename"),
+      changed: () => assert.fail("Unexpected write"),
+    });
+    return null;
+  }
+  function sidebar(key: string, projectId = "project", serverId = "server", directoryId?: string) {
+    return React.createElement(ExplorerClipboardProvider, {
+      serverId,
+      children: React.createElement(Sidebar, { key, projectId, directoryId }),
+    });
+  }
+  const file = { name: "main.tsx", path: "src/main.tsx", type: "file" } as const;
+  const view = render(sidebar("changes"));
+  act(() => operations.remember(file, false));
+  view.rerender(sidebar("files"));
+  assert.equal(operations!.canPaste("src"), true);
+  assert.equal(operations!.clipboard?.path, file.path);
+  act(() => operations.remember(file, true));
+  view.rerender(sidebar("changes"));
+  assert.equal(operations!.canPaste("src"), false);
+  assert.equal(operations!.canPaste("tests"), true);
+  view.rerender(sidebar("extra", "project", "server", "extra"));
+  assert.equal(operations!.clipboard, null);
+  view.rerender(sidebar("files", "other"));
+  assert.equal(operations!.clipboard, null);
+  view.rerender(sidebar("files", "project", "different"));
+  assert.equal(operations!.clipboard, null);
+  view.rerender(sidebar("files"));
+  act(() => operations.forget("src"));
+  assert.equal(operations!.canPaste("tests"), false);
+});
 
 test("Explorer_DiffNotifications_CoalescesChangesAndCancelsQueuedReloadOnRevocation", async () => {
   const listeners = new Set<(change: FileTreeChange) => void>();

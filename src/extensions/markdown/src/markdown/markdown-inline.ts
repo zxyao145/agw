@@ -27,6 +27,7 @@ import {
 } from "mdast-util-to-markdown";
 import { classifyCharacter } from "micromark-util-classify-character";
 
+import { fileReferenceSource } from "./file-reference";
 import { inlineHtml } from "./inline-html";
 import {
   escapeImageAlt,
@@ -48,6 +49,8 @@ import {
 // Raw inline HTML (rawInline and `<br>`) uses the custom rawHtml node: mdast-util-to-markdown turns a line ending
 // before an mdast html node into a space, which would change hard breaks and soft line breaks.
 type RawHtml = { type: "rawHtml"; value: string };
+type FileReference = { type: "fileReference"; value: string };
+type Highlight = { type: "highlight"; children: PhrasingContent[] };
 
 // 行内内容开头或结尾的一个空白字符，写为字符引用（见 encodeTrimmedEdges）。One whitespace character at the start or
 // end of inline content, written as a character reference (see encodeTrimmedEdges).
@@ -58,10 +61,14 @@ type Marker = "*" | "_";
 
 declare module "mdast" {
   interface PhrasingContentMap {
+    fileReference: FileReference;
+    highlight: Highlight;
     rawHtml: RawHtml;
     trimmedSpace: TrimmedSpace;
   }
   interface RootContentMap {
+    fileReference: FileReference;
+    highlight: Highlight;
     rawHtml: RawHtml;
     trimmedSpace: TrimmedSpace;
   }
@@ -89,7 +96,7 @@ type MarkJson = { type: string; attrs?: Record<string, unknown> };
 type Container = Extract<PhrasingContent, { children: PhrasingContent[] }>;
 
 // 嵌套顺序相同时的外层优先级：链接最外层。Outer-first order for ties: link outermost.
-const MARK_RANK: Record<string, number> = { link: 0, bold: 1, italic: 2, strike: 3 };
+const MARK_RANK: Record<string, number> = { link: 0, highlight: 1, bold: 2, italic: 3, strike: 4 };
 
 function attrsEqual(
   a: Record<string, unknown> | undefined,
@@ -116,9 +123,13 @@ function isCodeText(node: JSONContent): boolean {
   return node.type === "text" && Boolean(node.marks?.some((mark) => mark.type === "code"));
 }
 
-function withoutMark(node: JSONContent, type: string): JSONContent {
+function needsInlineHtml(node: JSONContent): boolean {
+  return Boolean(node.marks?.some((mark) => mark.type === "underline"));
+}
+
+function withoutMarks(node: JSONContent, ...types: string[]): JSONContent {
   const { marks: previous, ...rest } = node;
-  const marks = previous?.filter((mark) => mark.type !== type) ?? [];
+  const marks = previous?.filter((mark) => !types.includes(mark.type)) ?? [];
   return marks.length ? { ...rest, marks } : rest;
 }
 
@@ -157,20 +168,20 @@ function trimLineEdges(nodes: JSONContent[]): void {
 
 /**
  * 行内内容的规范形式（设计 5.4 第 1 步）：删除每一行开头与结尾的空格与制表符；hardBreak 没有标记，行内代码中的换行
- * 为空格，图片等行内节点没有行内代码标记（这三种差别在 Markdown 中没有写法，marked 也不会读出）；删除空文字节点，
+ * 为空格，图片等行内节点没有行内代码、下划线或高亮标记。删除空文字节点，
  * 合并标记相同的相邻文字节点。
  * The canonical form of inline content (design section 5.4 step 1): spaces and tabs at the start and end of every
  * line are removed; hardBreak carries no marks, newlines inside inline code are spaces, and images and other inline
- * nodes carry no code mark (Markdown cannot write these differences and marked never reads them); empty text nodes
- * are dropped and adjacent text nodes with equal marks merge.
+ * nodes carry no code, underline or highlight marks. Empty text nodes are dropped and adjacent text nodes with equal
+ * marks merge.
  */
 export function canonicalInlineContent(content: readonly JSONContent[]): JSONContent[] {
   const nodes = content.map((node): JSONContent => {
     if (node.type === "hardBreak") return { type: "hardBreak" };
     if (isCodeText(node)) return { ...node, text: (node.text ?? "").replace(/\r\n?|\n/g, " ") };
-    if (node.type !== "text") return withoutMark(node, "code");
+    if (node.type !== "text") return withoutMarks(node, "code", "underline", "highlight");
     const normalized = { ...node, text: node.text?.replace(/\r\n?/g, "\n") };
-    return node.marks && !node.marks.length ? withoutMark(normalized, "") : normalized;
+    return node.marks && !node.marks.length ? withoutMarks(normalized) : normalized;
   });
   trimLineEdges(nodes);
   const merged: JSONContent[] = [];
@@ -224,6 +235,8 @@ function container(mark: MarkJson): Container {
       return { type: "emphasis", children: [] };
     case "strike":
       return { type: "delete", children: [] };
+    case "highlight":
+      return { type: "highlight", children: [] };
     case "link": {
       const reference = attrs.reference as string | null | undefined;
       if (reference == null) {
@@ -298,6 +311,11 @@ function leaf(nodes: readonly JSONContent[], index: number, singleLine: boolean)
         title: attrs.title ? encodeReferences(String(attrs.title)) : null,
       };
     }
+    case "fileReference":
+      return {
+        type: "fileReference",
+        value: fileReferenceSource(String(attrs.path), attrs.heading as string | null),
+      };
     case "rawInline":
       return { type: "rawHtml", value: String(attrs.raw ?? "") };
     case "footnoteReference": {
@@ -315,7 +333,8 @@ function leaf(nodes: readonly JSONContent[], index: number, singleLine: boolean)
  * Flat marks become nested mdast nodes: marks opening together are ordered by where their runs end, the later one
  * outside; closing an outer mark closes the inner ones first, and inner marks still in effect reopen afterwards.
  */
-function toPhrasing(content: readonly JSONContent[], singleLine: boolean): PhrasingContent[] {
+function toPhrasing(nodes: readonly JSONContent[], singleLine: boolean): PhrasingContent[] {
+  const content = nodes.map((node) => (needsInlineHtml(node) ? inlineHtml(node, false) : node));
   const ends = runEnds(content);
   const root: PhrasingContent[] = [];
   const stack: { mark: MarkJson; children: PhrasingContent[] }[] = [];
@@ -442,6 +461,11 @@ function footnoteReference(node: FootnoteReference): string {
   return `[^${node.label ?? node.identifier}]`;
 }
 footnoteReference.peek = () => "[";
+
+function fileReference(node: FileReference): string {
+  return node.value;
+}
+fileReference.peek = () => "[";
 
 // 以行内 HTML 标签或 `<br>` 开始的行可能被读作 HTML 块；行首加一个写为字符引用的空格，它在规范形式中被删除。
 // A line starting with an inline HTML tag or `<br>` may read as an HTML block; the line gets a leading space written
@@ -574,6 +598,14 @@ function text(node: Text, parent: Parents | undefined, state: State, info: Info)
     .text(node, parent, state, info)
     .replaceAll("\t", "&#x9;")
     .replace(/\n(\n+)/g, (_run, rest: string) => `\n${"&#xA;".repeat(rest.length)}`);
+  // 文字中的等号可能相邻，或与高亮分隔符相邻。Keep literal equals separate from highlight delimiters.
+  value = value.replace(/\\[\\=]|=+/gu, (run, index: number, whole: string) => {
+    if (run[0] === "\\") return run;
+    const before = whole[index - 1] ?? info.before.at(-1) ?? "";
+    const after = whole[index + run.length] ?? info.after[0] ?? "";
+    if (run.length === 1 && before !== "=" && after !== "=") return run;
+    return /\s/u.test(before) && /\s/u.test(after) ? run : "\\=".repeat(run.length);
+  });
   const ending = node.value.slice(-2);
   if (/^\\[^!-/:-@[-`{-~]$/.test(ending) && value.endsWith(ending)) {
     value = `${value.slice(0, -2)}\\${ending}`;
@@ -582,6 +614,55 @@ function text(node: Text, parent: Parents | undefined, state: State, info: Info)
   if (value.endsWith("\n") && /^[\r\n]/.test(info.after)) value = `${value.slice(0, -1)}&#xA;`;
   return value;
 }
+
+function encodeHighlightEdge(children: PhrasingContent[], leading: boolean): PhrasingContent[] {
+  const result = [...children];
+  const index = leading ? 0 : result.length - 1;
+  const node = result[index];
+  if (!node) return result;
+  if (node.type === "text") {
+    const character = leading ? node.value.charAt(0) : node.value.charAt(node.value.length - 1);
+    if (!/\s/u.test(character)) return result;
+    const rest = leading
+      ? node.value.length > 1
+        ? [{ type: "text" as const, value: node.value.slice(1) }]
+        : []
+      : node.value.length > 1
+        ? [{ type: "text" as const, value: node.value.slice(0, -1) }]
+        : [];
+    const edge = { type: "trimmedSpace" as const, value: character };
+    result.splice(index, 1, ...(leading ? [edge, ...rest] : [...rest, edge]));
+    return result;
+  }
+  if ("children" in node) {
+    result[index] = {
+      ...node,
+      children: encodeHighlightEdge(node.children, leading),
+    } as PhrasingContent;
+  }
+  return result;
+}
+
+function highlight(
+  node: Highlight,
+  _parent: Parents | undefined,
+  state: State,
+  info: Info,
+): string {
+  const tracker = state.createTracker(info);
+  const before = tracker.move("==");
+  const content = encodeHighlightEdge(encodeHighlightEdge(node.children, true), false);
+  const between = tracker.move(
+    state.containerPhrasing({ ...node, children: content } as unknown as Parents, {
+      ...tracker.current(),
+      before,
+      after: "==",
+    }),
+  );
+  const after = tracker.move("==");
+  return before + between + after;
+}
+highlight.peek = () => "=";
 
 // marked 跳过 `<` 与 `>` 之间的文字寻找强调的结束分隔符（即使它不是 HTML 标签），文字中的 `<` 都转义。
 // marked skips text between `<` and `>` when it looks for an emphasis closing delimiter (even when it is not an HTML
@@ -598,7 +679,9 @@ const OPTIONS: Options = {
   handlers: {
     delete: strikethrough as Handle,
     emphasis: emphasis as Handle,
+    fileReference: fileReference as Handle,
     footnoteReference: footnoteReference as Handle,
+    highlight: highlight as Handle,
     image: image as Handle,
     imageReference: imageReference as Handle,
     inlineCode: inlineCode as Handle,
@@ -608,7 +691,7 @@ const OPTIONS: Options = {
     strong: strong as Handle,
     text: text as Handle,
     trimmedSpace: trimmedSpace as Handle,
-  },
+  } as Options["handlers"],
   unsafe: UNSAFE,
 };
 const SETEXT_OPTIONS: Options = { ...OPTIONS, setext: true };
@@ -874,6 +957,11 @@ function comparableInline(content: readonly JSONContent[]): ComparableNode[] {
           text: null,
         };
       }
+      case "fileReference":
+        return {
+          key: JSON.stringify(["fileReference", attrs.path, attrs.heading, marks]),
+          text: null,
+        };
       case "rawInline":
         return { key: JSON.stringify(["rawInline", attrs.raw, marks]), text: null };
       case "footnoteReference":
@@ -972,7 +1060,9 @@ function writeInline(
   const choices = spellingChoices(block);
   const table = block.type === "tableCell";
   const needsCode = (node: JSONContent) =>
-    isCodeText(node) && (node.text!.includes("`") || (table && node.text!.includes("\\|")));
+    isCodeText(node) &&
+    !needsInlineHtml(node) &&
+    (node.text!.includes("`") || (table && node.text!.includes("\\|")));
   if (budget.stopped || (!choices.length && !content.some(needsCode))) return written;
   const expected = comparableInline(content);
   const definitions = definitionsFor(content);

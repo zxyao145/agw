@@ -61,6 +61,8 @@ declare global {
         eol(): CodeEol;
         snapshot(): number;
         matches(snapshot: number): boolean;
+        edit(text: string): void;
+        history(action: "undo" | "redo"): Promise<void>;
       };
     };
   }
@@ -148,6 +150,8 @@ window.fixture = {
     eol: () => requireModel().eol(),
     snapshot: () => requireModel().snapshot(),
     matches: (snapshot) => requireModel().matches(snapshot),
+    edit: (text) => requireModel().edit(text),
+    history: (action) => requireModel().history(action),
   },
 };
 

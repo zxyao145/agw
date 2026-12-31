@@ -903,7 +903,7 @@ export class ExecutionSessionManager {
       id: createUuidV7(),
       turnId,
       submission,
-      ...(target ?? {}),
+      ...target,
       status: "sending",
     };
     const request = this.buildSteerRequest(entry, record);

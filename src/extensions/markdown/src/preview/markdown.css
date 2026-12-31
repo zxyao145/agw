@@ -62,6 +62,45 @@ body {
 
 .markdown-body :is(h1, h2, h3, h4, h5, h6) {
   scroll-margin-top: var(--outline-heading-offset);
+  position: relative;
+}
+
+.markdown-body > [hidden] {
+  display: none;
+}
+
+.markdown-body [data-heading-toggle] {
+  position: absolute;
+  right: 100%;
+  top: 0;
+  width: 24px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  height: 1lh;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.markdown-body :hover > [data-heading-toggle],
+.markdown-body [data-heading-toggle]:focus-visible,
+.markdown-body [data-heading-toggle][aria-expanded="false"] {
+  opacity: 1;
+}
+
+.markdown-body [data-heading-toggle][aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+@media (max-width: 767px) {
+  .markdown-body [data-heading-toggle] {
+    position: static;
+    vertical-align: middle;
+  }
 }
 
 /* 搜索匹配（preview-search.ts 设置的 CSS Custom Highlight），颜色见 shared/find-bar.css。Find matches (the CSS Custom
@@ -95,13 +134,40 @@ body {
   font-weight: 600;
 }
 
-/* 任务列表。Task lists. */
+/* 任务列表与表格待办。Task lists and table to-do cells. */
 .markdown-body .task-list-item {
   list-style-type: none;
 }
 
-.markdown-body .task-list-item input[type="checkbox"] {
-  margin: 0 0.2em 0.25em -1.4em;
+.markdown-body .task-list-item + .task-list-item {
+  margin-top: calc(var(--agw-prose-size) * 0.35);
+}
+
+.markdown-body .task-list-item > input[type="checkbox"],
+.markdown-body .task-list-item > p:first-child > input[type="checkbox"] {
+  margin: 0 0.35em 0 -1.5em;
+  vertical-align: -0.15em;
+}
+
+.markdown-body td > input[type="checkbox"] {
+  margin: 0 0.35em 0 0;
+  vertical-align: -0.15em;
+}
+
+.markdown-body .task-list-item > p:first-child:has(> input[type="checkbox"]:checked),
+.markdown-body .task-list-item:has(> input[type="checkbox"]:checked):not(:has(> ul, > ol)),
+.markdown-body td:has(> input[type="checkbox"]:checked) {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+}
+
+.markdown-body .task-list-item:has(> input[type="checkbox"]:checked) {
+  color: var(--muted-foreground);
+}
+
+.markdown-body .task-list-item:has(> input[type="checkbox"]:checked) > :is(ul, ol) {
+  color: var(--foreground);
 }
 
 /* 代码。Code. */
@@ -191,31 +257,8 @@ body {
   background: var(--background);
 }
 
-.markdown-body .image-placeholder {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.markdown-body .markdown-media {
   max-width: 100%;
-  padding: 2px 6px;
-  font-size: 0.85em;
-  color: var(--muted-foreground);
-  vertical-align: middle;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
-}
-
-.markdown-body .image-placeholder-alt {
-  color: var(--foreground);
-  overflow-wrap: anywhere;
-}
-
-.markdown-body .image-placeholder-marker {
-  flex-shrink: 0;
-  padding: 0 4px;
-  font-size: 0.85em;
-  font-weight: 600;
-  background: var(--muted);
-  border-radius: 4px;
 }
 
 /* 脚注。Footnotes. */

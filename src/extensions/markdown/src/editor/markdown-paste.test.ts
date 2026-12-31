@@ -53,6 +53,27 @@ test("pasting images writes their bytes beside the document and replaces the sel
   }
 });
 
+test("pasting audio, video and PDF files writes media beside the document", async (t) => {
+  const { directory, editor, paste, markdown } = await setup(t, "Media.\n");
+  editor.commands.setTextSelection(6);
+  const files = [
+    new File(["audio"], "call.m4a", { type: "audio/mp4" }),
+    new File(["video"], "demo.mp4", { type: "video/mp4" }),
+    new File(["pdf"], "spec.pdf", { type: "application/pdf" }),
+  ];
+  await paste(...files);
+  assert.equal(
+    markdown(),
+    "Media![](./assets/guide/call.m4a)![](./assets/guide/demo.mp4)![](./assets/guide/spec.pdf).\n",
+  );
+  for (const file of files) {
+    assert.deepEqual(
+      [...(await readFile(join(directory, "notes/assets/guide", file.name)))],
+      [...new Uint8Array(await file.arrayBuffer())],
+    );
+  }
+});
+
 test("dropping images uses the drop position and the same assets directory as paste", async (t) => {
   const { directory, editor, options, markdown } = await setup(t, "Keep this.\n\nHere.\n");
   editor.commands.setTextSelection({ from: 1, to: 5 });
