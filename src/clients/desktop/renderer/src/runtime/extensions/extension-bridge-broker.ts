@@ -1968,8 +1968,7 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "chat.floating.context": async (connection, params: { context: unknown }) => {
-        this.requireFloatingChatView(connection);
-        this.requirePermission(connection, "chat.composer");
+        this.requireActiveFloatingChatView(connection);
         await this.options.floatingChat.setContext(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
@@ -1977,8 +1976,7 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "chat.floating.register": async (connection, params: { context: unknown }) => {
-        this.requireFloatingChatView(connection);
-        this.requirePermission(connection, "chat.composer");
+        this.requireActiveFloatingChatView(connection);
         await this.options.floatingChat.register(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
@@ -1986,8 +1984,7 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "chat.floating.open": async (connection, params: { context: unknown }) => {
-        this.requireFloatingChatView(connection);
-        this.requirePermission(connection, "chat.composer");
+        this.requireActiveFloatingChatView(connection);
         await this.options.floatingChat.open(
           this.owner(connection),
           normalizeFloatingChatContext(params.context),
@@ -1995,14 +1992,15 @@ export class ExtensionBridgeBroker {
         return null;
       },
       "chat.floating.close": async (connection) => {
-        this.requireFloatingChatView(connection);
-        this.requirePermission(connection, "chat.composer");
+        this.requireActiveFloatingChatView(connection);
         await this.options.floatingChat.close(this.owner(connection));
         return null;
       },
       "chat.floating.dispose": async (connection) => {
         this.requireFloatingChatView(connection);
         this.requirePermission(connection, "chat.composer");
+        // 宿主在标记关闭前已清除注册。The host clears the registration before marking the frame as closing.
+        if (this.options.isFrameClosing(connection.frameId)) return null;
         await this.options.floatingChat.dispose(this.owner(connection));
         return null;
       },
@@ -2172,6 +2170,11 @@ export class ExtensionBridgeBroker {
     if (connection.kind === "background") {
       throw createExtensionError("ERR_UNSUPPORTED_OPERATION", "Only views can open floating Chat.");
     }
+  }
+
+  private requireActiveFloatingChatView(connection: FrameConnection): void {
+    this.requireFloatingChatView(connection);
     if (this.options.isFrameClosing(connection.frameId)) throw frameClosing();
+    this.requirePermission(connection, "chat.composer");
   }
 }

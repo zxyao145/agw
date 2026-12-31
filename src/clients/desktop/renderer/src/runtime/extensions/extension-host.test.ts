@@ -715,11 +715,94 @@ test("a full view keeps the open chat of a hidden main view and honors Close on 
   assert.equal(host.getSnapshot().floatingChat?.open, true);
   host.closeFloatingChat();
   host.layout.leaveFullWorkspaceView();
-  acquire(key, viewId);
+  const releaseAgain = acquire(key, viewId);
+  await until(() => hooks(page).at(-1) === "view.onShow", "the main view to return");
   assert.equal(pageOf(key), page);
   assert.notEqual(host.getSnapshot().floatingChat?.open, true);
   host.openFloatingChatButton(owner);
+  assert.notEqual(host.getSnapshot().floatingChat?.open, true);
+  host.openFloatingChatButton(host.getSnapshot().floatingChatButton!.owner);
+  assert.equal(host.getSnapshot().floatingChat?.open, true);
   assert.deepEqual(host.getSnapshot().floatingChat?.context, context);
+
+  await host.layout.openMainView("agw.events");
+  releaseAgain();
+  await until(() => hooks(page).at(-1) === "view.onHide", "the main view to hide again");
+  await handle.setContext({});
+  host.layout.leaveFullWorkspaceView();
+  acquire(key, viewId);
+  assert.equal(host.getSnapshot().floatingChat?.open, true);
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, {});
+  await handle.dispose();
+});
+
+test("a retained main view keeps its latest chat context across tabs and clears it on Project change", async () => {
+  host.context.setConnection(
+    { profileId: "local", baseUrl: "http://localhost", token: null },
+    { id: "local", name: "Local", kind: "local", serverId: null },
+  );
+  const select = (id: string) =>
+    host.context.setSelection(host.context.connectionKey!, {
+      project: { id, name: id, description: null, directories: [] },
+      conversation: null,
+      target: null,
+    });
+  select(PROJECT);
+  const view = "sample:main";
+  await host.layout.openMainView(view, {}, { key: "chat-context" });
+  const id = host.tabs.getSnapshot().group!.activeTabId!;
+  const key = tabInstanceKey(id);
+  const release = acquire(key, view);
+  const page = await until(() => pageOf(key), "the main view");
+  const handle = await (await page.api).chat.createFloatingChat();
+  const context = { repository: "updated" };
+  await handle.setContext(context);
+  await handle.open();
+  host.tabs.activate(viewerTab);
+  release();
+  await until(() => hooks(page).includes("view.onHide"), "the main view to hide");
+  assert.equal(host.getSnapshot().floatingChatButton, null);
+  assert.notEqual(host.getSnapshot().floatingChat?.open, true);
+  await assert.rejects(handle.open(), { code: "ERR_UNAVAILABLE" });
+
+  host.tabs.activate(id);
+  const releaseAgain = acquire(key, view);
+  await handle.open();
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, context);
+  select("project-b");
+  await host.tabs.setScope({ ...SCOPE, projectId: "project-b" });
+  releaseAgain();
+  await until(() => hooks(page).at(-1) === "view.onHide", "the previous Project to hide");
+  assert.equal(host.getSnapshot().floatingChat, null);
+  select(PROJECT);
+  await host.tabs.setScope(SCOPE);
+  acquire(key, view);
+  await handle.open();
+  assert.deepEqual(host.getSnapshot().floatingChat?.context, {});
+  await handle.dispose();
+  host.context.setConnection(null, null);
+  await until(() => host.frameIdOf(key) === null, "the main view to close");
+});
+
+test("view.onUnload can dispose floating Chat but cannot create, update or reopen it", async () => {
+  const { page } = await showLoaded(VIEWER, fileNamed("notes.md"));
+  const { chat } = await page.api;
+  const handle = await chat.createFloatingChat();
+  await handle.open();
+  let disposed = false;
+  page.onUnload = async () => {
+    assert.equal(host.hasFloatingChat(VIEWER), false);
+    await assert.rejects(chat.createFloatingChat(), { code: "ERR_FRAME_CLOSING" });
+    await assert.rejects(handle.setContext({}), { code: "ERR_FRAME_CLOSING" });
+    await assert.rejects(handle.open(), { code: "ERR_FRAME_CLOSING" });
+    await handle.dispose();
+    disposed = true;
+  };
+
+  await host.tabs.close([viewerTab]);
+  await until(() => host.frameIdOf(VIEWER) === null, "the viewer to close");
+  assert.equal(disposed, true);
+  assert.equal(host.getSnapshot().floatingChat, null);
 });
 
 test("floating Chat handles survive retained-view hide and keep registrations per view", async () => {

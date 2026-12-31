@@ -136,6 +136,8 @@ Desktop manages the icon button for the current view. Drag it across the applica
 
 Call `setContext({ projectRelativePath: nextPath })` when the displayed document changes. Context replaces the previous values; an empty object clears it. Context is attached to each submitted message together with any pending file comments. Queued messages retain the context captured at submission.
 
-The handle also provides `open()`, `close()` and `dispose()`. Closing preserves the conversation draft and running execution. Disposing removes the button and releases its panel association. Background pages cannot create this component. Hiding or unloading a view, or changing Project or Server, closes its panel and clears the associated context.
+The handle also provides `open()`, `close()` and `dispose()`. Closing preserves the conversation draft and running execution. Disposing removes the button and releases its panel association. Background pages cannot create this component.
+
+A retained main view keeps its latest context while hidden. It can update the context with `setContext()`, but it can only open the panel when visible. Hiding a file viewer or sidebar clears its context. Unloading a view or changing Project or Server clears the associated context.
 
 The host renders the panel over native extension views using the existing overlay snapshot mechanism. Closing the panel restores view interaction.

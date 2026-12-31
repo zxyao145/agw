@@ -1136,7 +1136,8 @@ export class ExtensionHost {
     if (context === null) return;
     this.floatingChat = {
       ...previous.chat,
-      context: Object.keys(context).length ? context : previous.chat.context,
+      context:
+        frame?.kind === "mainView" || Object.keys(context).length ? context : previous.chat.context,
       ownerFrameId: frame?.frameId ?? null,
       ownerPageId: frame?.pageId ?? null,
     };
@@ -1180,7 +1181,8 @@ export class ExtensionHost {
   }
 
   private openExtensionFloatingChat(owner: SessionOwner, context: Record<string, string>): void {
-    this.assertFloatingChatOwner(owner);
+    const frame = this.assertFloatingChatOwner(owner);
+    if (!frame.shown) throw createExtensionError("ERR_UNAVAILABLE", "The Chat view is hidden.");
     this.requireFloatingChatWorkspace();
     this.fullViewFloatingChat = null;
     const ownerKey = this.floatingChatOwnerKey(owner.frameId, owner.pageId);
@@ -1200,9 +1202,9 @@ export class ExtensionHost {
     this.publish();
   }
 
-  private closeFloatingChatOwner(frameId: string, pageId: string): void {
-    if (!this.isFloatingChatOwner(frameId, pageId) || !this.floatingChat?.open) return;
-    this.floatingChat = { ...this.floatingChat, open: false };
+  private closeFloatingChatOwner(frameId: string, pageId: string | null): void {
+    if (pageId && this.isFloatingChatOwner(frameId, pageId) && this.floatingChat?.open)
+      this.floatingChat = { ...this.floatingChat, open: false };
     this.publish();
   }
 
@@ -1216,7 +1218,7 @@ export class ExtensionHost {
     this.publish();
   }
 
-  private assertFloatingChatOwner(owner: SessionOwner): void {
+  private assertFloatingChatOwner(owner: SessionOwner): HostFrame {
     const frame = this.frames.get(owner.frameId);
     if (
       !frame ||
@@ -1229,6 +1231,7 @@ export class ExtensionHost {
         "The floating Chat view is no longer available.",
       );
     }
+    return frame;
   }
 
   private requireFloatingChatWorkspace(): void {
@@ -2706,7 +2709,8 @@ export class ExtensionHost {
     this.updateIframeLayout(frame);
     const view = frame.viewId && this.registry.view(frame.viewId);
     if ((view && view.retainContextWhenHidden) || frame.kind === "fileViewer") {
-      this.clearFloatingChatOwner(frame.frameId, frame.pageId ?? undefined, true);
+      if (frame.kind === "mainView") this.closeFloatingChatOwner(frame.frameId, frame.pageId);
+      else this.clearFloatingChatOwner(frame.frameId, frame.pageId ?? undefined, true);
       if (frame.loaded) {
         void this.workbench
           .request("call", frame.frameId, "view.onHide", {})

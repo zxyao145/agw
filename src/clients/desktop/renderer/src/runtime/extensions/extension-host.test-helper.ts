@@ -66,6 +66,7 @@ export type ExtensionPage = {
   calls: { method: string; params: unknown }[];
   api: Promise<ExtensionApi>;
   endpoint: RpcEndpoint;
+  onUnload?(): Promise<void>;
 };
 
 function openExtensionPage(port: MessagePort): ExtensionPage {
@@ -77,6 +78,7 @@ function openExtensionPage(port: MessagePort): ExtensionPage {
   const endpoint = new RpcEndpoint(createExtensionRpcPort(port), {
     request: (method, params) => {
       calls.push({ method, params });
+      if (method === "view.onUnload" && page.onUnload) return page.onUnload();
       return null;
     },
     event: (name, data) => {
@@ -87,7 +89,8 @@ function openExtensionPage(port: MessagePort): ExtensionPage {
     router.delete("welcome");
     return createExtensionApi(endpoint, data, router);
   });
-  return { calls, api, endpoint };
+  const page: ExtensionPage = { calls, api, endpoint };
+  return page;
 }
 
 /**
