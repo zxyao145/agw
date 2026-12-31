@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Definitions.Agents;
@@ -17,6 +18,13 @@ public sealed class AgentCatalogFacade
         IAgentProviderCompatibilityFacade,
         IAgentTargetNamesFacade
 {
+    private static readonly Expression<Func<Agent, AgentDescriptor>> DiscoveryProjection = agent => new AgentDescriptor(
+        agent.Id,
+        agent.Name,
+        agent.DisplayName,
+        GetDiscoveryDescription(agent.SystemPrompt)
+    );
+
     private readonly IAgentsDbContext _dbContext;
     private readonly IUserInfoService _userInfoService;
 
@@ -31,13 +39,13 @@ public sealed class AgentCatalogFacade
     )
     {
         var ownerUserId = ResolveOwnerUserId();
-        var agents = await _dbContext
+        return await _dbContext
             .Agents.AsNoTracking()
             .Where(agent => agent.CreateBy == ownerUserId)
             .OrderBy(agent => agent.Name)
+            .Select(DiscoveryProjection)
             .ToArrayAsync(cancellationToken)
             .ConfigureAwait(false);
-        return agents.Select(Map).ToArray();
     }
 
     public async Task<AgentDescriptor?> FindDiscoverableByNameAsync(
@@ -47,15 +55,18 @@ public sealed class AgentCatalogFacade
     {
         var normalizedName = name.Trim();
         var ownerUserId = ResolveOwnerUserId();
-        var agent = await _dbContext
+        return await _dbContext
             .Agents.AsNoTracking()
-            .SingleOrDefaultAsync(
-                item => item.Name == normalizedName && item.CreateBy == ownerUserId,
-                cancellationToken
-            )
+            .Where(agent => agent.Name == normalizedName && agent.CreateBy == ownerUserId)
+            .Select(DiscoveryProjection)
+            .SingleOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
-        return agent == null ? null : Map(agent);
     }
+
+    private static string GetDiscoveryDescription(string prompt) =>
+        string.IsNullOrWhiteSpace(prompt) ? "An AI agent"
+        : prompt.Length > 200 ? $"{prompt[..200]}..."
+        : prompt;
 
     public async Task<IReadOnlySet<Guid>> FilterExistingMcpServerIdsAsync(
         IReadOnlyCollection<Guid> serverIds,
@@ -191,67 +202,37 @@ public sealed class AgentCatalogFacade
                 ),
             cancellationToken
         );
-        if (usedByAgent)
-        {
-            return true;
-        }
+        return usedByAgent || await IsModelProviderUsedByAgentflowAsync(ids, cancellationToken);
+    }
 
-        var revisionsByAgentflow = await _dbContext
-            .Agentflows.AsNoTracking()
-            .Where(agentflow => agentflow.CreateBy == ownerUserId)
-            .Select(agentflow => new
-            {
-                agentflow.Id,
-                agentflow.LatestRevision,
-                agentflow.PublishedRevision,
-            })
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-        foreach (
-            var revisionGroup in revisionsByAgentflow
-                .SelectMany(agentflow => new[] { agentflow.LatestRevision, agentflow.PublishedRevision })
-                .Where(revision => revision > 0)
-                .Distinct()
+    private async Task<bool> IsModelProviderUsedByAgentflowAsync(Guid[] ids, CancellationToken cancellationToken)
+    {
+        var ownerUserId = ResolveOwnerUserId();
+        var candidates =
+            from flow in _dbContext.Agentflows
+            join node in _dbContext.AgentflowNodes on flow.Id equals node.AgentflowId
+            where
+                flow.CreateBy == ownerUserId
+                && node.AgentflowRevision > 0
+                && (node.AgentflowRevision == flow.LatestRevision || node.AgentflowRevision == flow.PublishedRevision)
+                && (
+                    node.Kind == AgentflowNodeKind.PublishEvents
+                    || node.Kind == AgentflowNodeKind.Output
+                        && node.SummaryModelProviderId.HasValue
+                        && ids.Contains(node.SummaryModelProviderId.Value)
+                )
+            select new { node.Kind, node.ConfigJson };
+        await foreach (
+            var node in candidates.AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false)
         )
         {
-            var agentflowIds = revisionsByAgentflow
-                .Where(agentflow =>
-                    agentflow.LatestRevision == revisionGroup || agentflow.PublishedRevision == revisionGroup
-                )
-                .Select(agentflow => agentflow.Id)
-                .ToArray();
-            if (
-                await _dbContext.AgentflowNodes.AnyAsync(
-                    node =>
-                        agentflowIds.Contains(node.AgentflowId)
-                        && node.AgentflowRevision == revisionGroup
-                        && node.Kind == AgentflowNodeKind.Output
-                        && node.SummaryModelProviderId.HasValue
-                        && ids.Contains(node.SummaryModelProviderId.Value),
-                    cancellationToken
-                )
-            )
+            if (node.Kind == AgentflowNodeKind.Output)
             {
                 return true;
             }
 
-            var publishEventsConfigs = await _dbContext
-                .AgentflowNodes.AsNoTracking()
-                .Where(node =>
-                    agentflowIds.Contains(node.AgentflowId)
-                    && node.AgentflowRevision == revisionGroup
-                    && node.Kind == AgentflowNodeKind.PublishEvents
-                )
-                .Select(node => node.ConfigJson)
-                .ToArrayAsync(cancellationToken)
-                .ConfigureAwait(false);
-            if (
-                publishEventsConfigs.Any(configJson =>
-                    AgentflowDefinitionJson.ReadOptions<PublishEventsOptions>(configJson)
-                        is { GeneratedFields.Count: > 0, ModelProviderId: { } id }
-                    && ids.Contains(id)
-                )
-            )
+            var options = AgentflowDefinitionJson.ReadOptions<PublishEventsOptions>(node.ConfigJson);
+            if (options is { GeneratedFields.Count: > 0, ModelProviderId: { } id } && ids.Contains(id))
             {
                 return true;
             }
@@ -429,14 +410,5 @@ public sealed class AgentCatalogFacade
         }
 
         return true;
-    }
-
-    private static AgentDescriptor Map(Agent agent)
-    {
-        var discoveryDescription =
-            string.IsNullOrWhiteSpace(agent.SystemPrompt) ? "An AI agent"
-            : agent.SystemPrompt.Length > 200 ? $"{agent.SystemPrompt[..200]}..."
-            : agent.SystemPrompt;
-        return new AgentDescriptor(agent.Id, agent.Name, agent.DisplayName, discoveryDescription);
     }
 }

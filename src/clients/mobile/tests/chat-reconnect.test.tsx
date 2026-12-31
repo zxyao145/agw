@@ -1,5 +1,4 @@
 import { render } from "@testing-library/react-native";
-import React from "react";
 
 import { NativeConversationHistory } from "@agw/chat-native/conversation";
 import { getExecutionReconnectProgress } from "@agw/chat-native/execution";

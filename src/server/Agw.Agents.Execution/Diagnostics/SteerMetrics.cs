@@ -3,9 +3,7 @@ using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Agw.Agents.Execution.Context;
 using Agw.Agents.Execution.Steering;
-using Agw.Shared.Data.Entities.Agents;
 using Agw.Shared.Exceptions;
-using Agw.Shared.Runtime;
 
 namespace Agw.Agents.Execution.Diagnostics;
 

@@ -1,8 +1,10 @@
 import { createBearerApiClient, type AiMessage } from "@agw/api";
-import { ChatHttpClient } from "@agw/chat-native/execution";
+import {
+  buildMobileSettingCommand,
+  ChatHttpClient,
+  MobileExecutionSession,
+} from "@agw/chat-native/execution";
 import { HubConnectionBuilder, HubConnectionState } from "@microsoft/signalr";
-
-import { buildMobileSettingCommand, MobileExecutionSession } from "@/features/chat/execution-ws";
 
 type ReceiveMessage = (message: AiMessage) => void;
 

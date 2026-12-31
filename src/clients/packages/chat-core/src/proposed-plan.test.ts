@@ -42,6 +42,15 @@ test("partial streaming closing tags are not included in the plan body", () => {
   }
 });
 
+test("only standalone partial closing tags outside code disappear while streaming", () => {
+  for (const body of ["    </propo", "\t</propo", "text </propo", "~~~html\n</propo"]) {
+    const plan = parseProposedPlan(PROPOSED_PLAN_OPEN_TAG + "\nstart\n" + body);
+    assert.equal(plan?.markdown, "start\n" + body);
+  }
+  const plan = parseProposedPlan(PROPOSED_PLAN_OPEN_TAG + "\r\nstart\r\n   </propo  \r");
+  assert.equal(plan?.markdown, "start");
+});
+
 test("content after a closed proposed plan remains available as ordinary Markdown", () => {
   assert.deepEqual(
     parseProposedPlan(

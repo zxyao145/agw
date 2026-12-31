@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Agw.Agents.Contracts.Messages;
 using Agw.Agents.Execution.Agentflows.Checkpoints;
 using Agw.Agents.Execution.Agentflows.Checkpoints.Durable;
 using Agw.Agents.Execution.Agentflows.Context;
@@ -21,7 +20,6 @@ using Agw.Shared.Data.Entities.Agentflows;
 using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Shared.Extensions;
-using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;

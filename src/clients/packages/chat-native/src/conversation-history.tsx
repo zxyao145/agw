@@ -35,9 +35,9 @@ import { EnrichedMarkdownText, type MarkdownStyle } from "react-native-enriched-
 
 import {
   buildQuestionResponse,
-  buildConversationRenderModel,
   buildWorkflowGateResponse,
   createAutoScrollState,
+  createConversationRenderModelBuilder,
   formatWorkedDuration,
   createQuestionSelections,
   getHumanInteractionQuestionKey,
@@ -118,24 +118,21 @@ export const NativeConversationHistoryHost = React.forwardRef<
   ref,
 ) {
   const active = isCurrentTurnActive || props.loading === true || props.reconnectState != null;
-  const items = React.useMemo(
-    () =>
-      buildConversationRenderModel(messages, {
-        isCurrentTurnActive: active,
-        activeAgentId,
-        agentResultFormats,
-        pendingInteractions,
-        checkpointAvailability,
-        collapseToolRuns: false,
-      }),
-    [
-      active,
-      checkpointAvailability,
-      messages,
-      pendingInteractions,
+  const buildRenderModel = React.useMemo(createConversationRenderModelBuilder, []);
+  const renderOptions = React.useMemo(
+    () => ({
+      isCurrentTurnActive: active,
       activeAgentId,
       agentResultFormats,
-    ],
+      pendingInteractions,
+      checkpointAvailability,
+      collapseToolRuns: false,
+    }),
+    [active, checkpointAvailability, pendingInteractions, activeAgentId, agentResultFormats],
+  );
+  const items = React.useMemo(
+    () => buildRenderModel(messages, renderOptions).items,
+    [buildRenderModel, messages, renderOptions],
   );
   return (
     <NativeConversationHistory
@@ -395,7 +392,7 @@ function NativeRenderItem({
     );
   }
   if (item.type === "tool-state") {
-    return <NativeToolState item={item} styles={styles} theme={theme} />;
+    return <NativeToolState item={item} styles={styles} />;
   }
   if (item.type === "checkpoint") {
     const canResume = item.availability?.available === true && !checkpointResumeDisabled;
@@ -445,11 +442,9 @@ function NativeRenderItem({
 function NativeToolState({
   item,
   styles,
-  theme,
 }: {
   item: Extract<ConversationRenderItem, { type: "tool-state" }>;
   styles: ReturnType<typeof createStyles>;
-  theme: NativeChatTheme;
 }) {
   const values = item.message.additionalProperties ?? {};
   if (item.stateType === "todo") {

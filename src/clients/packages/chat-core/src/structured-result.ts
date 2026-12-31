@@ -45,7 +45,7 @@ export function normalizeStructuredResult(text: string): string | null {
     const bodyEnd = bodyStart + closingFence.index;
     const outside =
       text.slice(0, openingFence.index) + text.slice(bodyEnd + closingFence[0].length);
-    if (/[{}\[\]]/.test(outside)) return null;
+    if (/[{}[\]]/.test(outside)) return null;
     const candidate = text.slice(bodyStart, bodyEnd).trim();
     try {
       const value: unknown = JSON.parse(candidate);

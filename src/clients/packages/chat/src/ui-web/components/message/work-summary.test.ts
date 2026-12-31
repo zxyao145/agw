@@ -94,6 +94,30 @@ test("completed work defaults closed, preserves Result actions and toggles proce
   assert.equal(screen.queryByText("Checking implementation"), null);
 });
 
+test("streaming updates notify the parent only when summary expansion changes", async () => {
+  const sizes: number[] = [];
+  const onExpansionChange = (keys: ReadonlySet<string>) => sizes.push(keys.size);
+  const view = render(React.createElement(Harness, { onExpansionChange }));
+  const toggle = await screen.findByRole("button", { name: "Worked for 17m 39s" });
+  const append = (text: string) => {
+    const live = {
+      ...messages[1],
+      messageId: "live",
+      contents: [{ type: "TextContent", content: text }],
+    };
+    view.rerender(
+      React.createElement(Harness, { history: [...messages, live], onExpansionChange }),
+    );
+  };
+  append("Reading");
+  append("Reading files");
+  fireEvent.click(toggle);
+  append("Reading files again");
+  assert.ok(screen.getByText("Checking implementation"));
+  view.rerender(React.createElement(Harness, { history: [messages[0]], onExpansionChange }));
+  assert.deepEqual(sizes, [0, 1, 0]);
+});
+
 test("a Codex image in completed work appears when the Result summary expands", async () => {
   const imageUri =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";

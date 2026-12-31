@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import type { UserInputMarker } from "./user-input-navigation";
+import type { UserInputAnchor } from "./user-input-navigation";
 
 type PreviewState = {
   key: string;
@@ -10,23 +10,18 @@ type PreviewState = {
 };
 
 export type UserInputNavigatorProps = {
-  markers: readonly UserInputMarker[];
+  markers: readonly UserInputAnchor[];
   activeKey: string | null;
   height: number;
-  onSelect: (key: string) => void;
+  onSelect: (key: string, loaded: boolean) => void;
 };
 
-export function UserInputNavigator({
-  markers,
-  activeKey,
-  height,
-  onSelect,
-}: UserInputNavigatorProps) {
+function UserInputNavigatorView({ markers, activeKey, height, onSelect }: UserInputNavigatorProps) {
   const navigationRef = React.useRef<HTMLElement>(null);
   const [preview, setPreview] = React.useState<PreviewState | null>(null);
-  const previewMarker = markers.find((marker) => marker.key === preview?.key) ?? null;
+  const previewMarker = preview && markers.find((marker) => marker.key === preview.key);
 
-  const showPreview = (marker: UserInputMarker, button: HTMLButtonElement) => {
+  const showPreview = (marker: UserInputAnchor, button: HTMLButtonElement) => {
     const navigation = navigationRef.current;
     if (!navigation) return;
 
@@ -82,7 +77,7 @@ export function UserInputNavigator({
                 aria-describedby={isPreviewed ? "user-input-navigation-preview" : undefined}
                 aria-label={`Jump to user input: ${marker.preview}`}
                 className="flex h-4 w-6 shrink-0 cursor-pointer items-center rounded-sm pl-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
-                onClick={() => onSelect(marker.key)}
+                onClick={() => onSelect(marker.key, marker.itemIndex !== null)}
                 onMouseEnter={(event) => showPreview(marker, event.currentTarget)}
                 onMouseLeave={() =>
                   setPreview((current) => (current?.key === marker.key ? null : current))
@@ -123,3 +118,20 @@ export function UserInputNavigator({
     </nav>
   );
 }
+
+export const UserInputNavigator = React.memo(
+  UserInputNavigatorView,
+  (previous, next) =>
+    previous.activeKey === next.activeKey &&
+    previous.height === next.height &&
+    previous.onSelect === next.onSelect &&
+    previous.markers.length === next.markers.length &&
+    previous.markers.every((marker, index) => {
+      const current = next.markers[index];
+      return (
+        marker.key === current.key &&
+        marker.preview === current.preview &&
+        marker.itemIndex === current.itemIndex
+      );
+    }),
+);

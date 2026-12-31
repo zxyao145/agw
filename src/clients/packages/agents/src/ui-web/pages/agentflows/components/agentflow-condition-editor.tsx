@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { Button, Input } from "@agw/components";
 import { Plus, Trash2 } from "lucide-react";
 

@@ -1,5 +1,3 @@
-using Agw.Shared.Runtime;
-
 namespace Agw.Agents.Execution.Agentflows.Checkpoints;
 
 internal sealed record AgentflowCheckpointAffectedNode(

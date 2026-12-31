@@ -50,6 +50,9 @@ function toggleSelection(setter: React.Dispatch<React.SetStateAction<string[]>>,
 
 export default function ProjectsPage() {
   const queryClient = useQueryClient();
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [editOpen, setEditOpen] = React.useState(false);
+  const formOpen = createOpen || editOpen;
 
   const projectsQuery = useQuery({
     queryKey: ["projects"],
@@ -58,22 +61,25 @@ export default function ProjectsPage() {
   const toolsQuery = useQuery({
     queryKey: ["tools"],
     queryFn: async () => (await apiGet("/api/tools")) as unknown as ToolLiteInfo[],
+    enabled: formOpen,
   });
   const mcpToolServersQuery = useQuery({
     queryKey: ["mcpToolServers"],
     queryFn: async () => (await apiGet("/api/mcp-tool-servers")) as unknown as McpToolServerDto[],
+    enabled: formOpen,
   });
   const skillsQuery = useQuery({
     queryKey: ["skills"],
     queryFn: async () => (await apiGet("/api/skills")) as unknown as SkillDto[],
+    enabled: formOpen,
   });
   const connectionsQuery = useQuery({
     queryKey: ["connections"],
     queryFn: async () =>
       (await apiGet("/api/integrations/connections")) as unknown as ConnectionOption[],
+    enabled: formOpen,
   });
 
-  const [createOpen, setCreateOpen] = React.useState(false);
   const [name, setName] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [workspace, setWorkspace] = React.useState("");
@@ -134,7 +140,6 @@ export default function ProjectsPage() {
     copyProjectMutation.mutate(project);
   };
 
-  const [editOpen, setEditOpen] = React.useState(false);
   const [editingProject, setEditingProject] = React.useState<ProjectResponse | null>(null);
   const [editName, setEditName] = React.useState("");
   const [editDescription, setEditDescription] = React.useState("");

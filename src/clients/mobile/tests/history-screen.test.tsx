@@ -1,6 +1,5 @@
 import { fireEvent, render } from "@testing-library/react-native";
 import { router } from "expo-router";
-import React from "react";
 
 import { HistoryScreen } from "@/features/history/history-screen";
 import { useWorkspace } from "@/features/workspace/workspace-provider";

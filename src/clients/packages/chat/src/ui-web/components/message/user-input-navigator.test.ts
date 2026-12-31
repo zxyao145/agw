@@ -2,20 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setupDomEnvironment } from "@agw/test-harness";
 
-import type { UserInputMarker } from "./user-input-navigation";
+import type { UserInputAnchor } from "./user-input-navigation";
 
 const environment = await setupDomEnvironment();
 const { React, act, fireEvent, render, screen } = environment;
 const { document } = environment.window;
 const { UserInputNavigator } = await import("./user-input-navigator.tsx");
 
-const markers: UserInputMarker[] = [
-  { key: "first", itemIndex: 0, rowIndex: 0, start: 0, preview: "First user input" },
-  { key: "second", itemIndex: 3, rowIndex: 4, start: 800, preview: "Second user input" },
+const markers: UserInputAnchor[] = [
+  { key: "first", itemIndex: 0, preview: "First user input" },
+  { key: "second", itemIndex: 3, preview: "Second user input" },
 ];
 
 function renderNavigator(
-  navigatorMarkers: UserInputMarker[],
+  navigatorMarkers: UserInputAnchor[],
   activeKey: string | null,
   selected: string[] = [],
 ) {
@@ -117,7 +117,7 @@ test("a long marker list keeps every anchor reachable", () => {
     Array.from({ length: 100 }, (_, index) => ({
       ...markers[0],
       key: `marker-${index}`,
-      rowIndex: index,
+      itemIndex: index,
       preview: `User input ${index}`,
     })),
     null,
@@ -128,11 +128,35 @@ test("a long marker list keeps every anchor reachable", () => {
 
 test("an unloaded input remains selectable", () => {
   const selected: string[] = [];
-  renderNavigator(
-    [{ key: "unloaded", itemIndex: null, rowIndex: null, start: null, preview: "Earlier input" }],
-    null,
-    selected,
-  );
+  renderNavigator([{ key: "unloaded", itemIndex: null, preview: "Earlier input" }], null, selected);
   fireEvent.click(anchor("Earlier input"));
   assert.deepEqual(selected, ["unloaded"]);
+});
+
+test("the navigator follows changes to loaded rows, previews and selection handlers", () => {
+  const selected: [string, boolean][] = [];
+  const onSelect = (key: string, loaded: boolean) => selected.push([key, loaded]);
+  const props = { activeKey: "first", height: 240, onSelect };
+  const entry = { key: "first", preview: "Question", itemIndex: null };
+  const view = render(React.createElement(UserInputNavigator, { ...props, markers: [entry] }));
+  fireEvent.click(anchor("Question"));
+  const loaded = { ...entry, itemIndex: 0 };
+  view.rerender(React.createElement(UserInputNavigator, { ...props, markers: [loaded] }));
+  fireEvent.click(anchor("Question"));
+  const updated = { ...loaded, preview: "Updated question" };
+  view.rerender(React.createElement(UserInputNavigator, { ...props, markers: [updated] }));
+  assert.ok(anchor("Updated question"));
+  view.rerender(
+    React.createElement(UserInputNavigator, {
+      ...props,
+      markers: [updated],
+      onSelect: (key, loaded) => selected.push(["updated-" + key, loaded]),
+    }),
+  );
+  fireEvent.click(anchor("Updated question"));
+  assert.deepEqual(selected, [
+    ["first", false],
+    ["first", true],
+    ["updated-first", true],
+  ]);
 });

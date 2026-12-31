@@ -176,10 +176,6 @@ const EMPTY_FILE_COMMENTS: readonly LineComment[] = [];
 const EMPTY_CHAT_CONTEXT: Readonly<Record<string, string>> = {};
 const EMPTY_PROJECT_DIRECTORIES: readonly ProjectDirectoryOption[] = [];
 
-function prepareChatHistory(messages: AiMessage[]) {
-  return prepareConversationHistory(messages);
-}
-
 function truncateAtCheckpoint(
   messages: AiMessage[],
   occurrenceId: string,
@@ -279,14 +275,14 @@ export function Chat({
   if (persistInputDraft && !draftId) throw new Error("persistInputDraft requires draftId.");
   const executionServerId = useExecutionPlatform().serverId;
   const queryClient = useQueryClient();
-  const initialHistory = React.useMemo(
-    () => prepareChatHistory(sessionSeed.messages),
+  const preparedHistory = React.useMemo(
+    () => prepareConversationHistory(sessionSeed.messages),
     [sessionSeed.revision],
   );
   const [isExecuting, setIsExecuting] = React.useState(false);
   const [isTransitioning, setIsTransitioning] = React.useState(false);
   const [reconnectState, setReconnectState] = React.useState<ExecutionReconnectState | null>(null);
-  const [liveMessages] = React.useState(() => createChatMessages(initialHistory.messages));
+  const [liveMessages] = React.useState(() => createChatMessages(preparedHistory.messages));
   const snapshot = visible ? liveMessages.snapshot : hiddenMessages;
   const messages = React.useSyncExternalStore<AiMessage[] | null>(
     visible ? liveMessages.subscribe : noSubscription,
@@ -300,7 +296,7 @@ export function Chat({
   const [secretQuestionsByCallId, setSecretQuestionsByCallId] = React.useState<
     Record<string, string[]>
   >({});
-  const [claudeCommands, setClaudeCommands] = React.useState<string[]>(initialHistory.commands);
+  const [claudeCommands, setClaudeCommands] = React.useState<string[]>(preparedHistory.commands);
   // 新对话在首次配置或发送前分配的草稿 ID；它不代表对话已经保存到服务端。
   // The draft ID a new conversation gets before its first configuration or send; it does not mean the conversation is saved.
   const recoverDraftId = () =>
@@ -938,7 +934,6 @@ export function Chat({
   }, [clearPendingInteractions, detachExecution, targetKey]);
 
   React.useEffect(() => {
-    const preparedHistory = prepareChatHistory(sessionSeed.messages);
     if (!keepLiveDuringRecovery) observedLiveMode.current = null;
     const restoredMode =
       observedLiveMode.current ?? sessionSeed.agentMode ?? getLatestAgentMode(sessionSeed.messages);
@@ -1390,7 +1385,7 @@ export function Chat({
         return;
       }
 
-      const prepared = prepareChatHistory(snapshot.messages);
+      const prepared = prepareConversationHistory(snapshot.messages);
       recoveringTurns.current?.add(snapshot.streamingScopeId);
       const nextMessages = mergeRecoveredHistory(
         liveMessages.snapshot(),
@@ -2268,7 +2263,9 @@ export function Chat({
               scrollTop: scrollContainer.scrollTop,
             };
           }
-          const { messages: older, commands: pageCommands } = prepareChatHistory(page.items);
+          const { messages: older, commands: pageCommands } = prepareConversationHistory(
+            page.items,
+          );
           liveMessages.replace(mergeOlderHistory(older, liveMessages.snapshot()));
           setHistoryTurns((current) => mergeHistoryTurns(current, page.turns));
           if (pageCommands.length > 0) {
@@ -2371,7 +2368,8 @@ export function Chat({
         const olderMessages = pages.reverse().flat();
         if (olderMessages.length > 0) {
           setHistoryTurns((current) => mergeHistoryTurns(current, fetchedTurns));
-          const { messages: older, commands: historyCommands } = prepareChatHistory(olderMessages);
+          const { messages: older, commands: historyCommands } =
+            prepareConversationHistory(olderMessages);
           liveMessages.replace(mergeOlderHistory(older, liveMessages.snapshot()));
           if (historyCommands.length > 0) {
             setClaudeCommands((current) => (current.length === 0 ? historyCommands : current));

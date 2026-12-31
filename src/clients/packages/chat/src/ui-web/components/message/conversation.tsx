@@ -47,7 +47,7 @@ import { ToolState } from "./tool-state";
 import {
   buildUserInputAnchors,
   getActiveUserInputMarkerKey,
-  layoutUserInputMarkers,
+  getUserInputRowIndex,
 } from "./user-input-navigation";
 import { UserInputNavigator } from "./user-input-navigator";
 import { ConversationImageContext, type ConversationImageSource } from "./conversation-image";
@@ -135,6 +135,13 @@ export function Conversation({
     expandedKeys,
     toggleWorkSummary,
   } = useWorkSummary(renderItems, conversationKey);
+  const handleWorkToggle = React.useCallback(
+    (key: string) => {
+      onWorkSummaryToggle?.();
+      toggleWorkSummary(key);
+    },
+    [onWorkSummaryToggle, toggleWorkSummary],
+  );
   React.useEffect(() => {
     onWorkSummaryExpansionChange?.(expandedKeys);
   }, [expandedKeys, onWorkSummaryExpansionChange]);
@@ -212,22 +219,21 @@ export function Conversation({
     () => (userInputNavigationHost ? buildUserInputAnchors(items, userInputs) : []),
     [items, userInputNavigationHost, userInputs],
   );
-  const userInputMarkers = userInputNavigationHost
-    ? layoutUserInputMarkers(userInputAnchors, virtualizer.measurementsCache, rowOffset)
-    : [];
   const scrollElement = scrollElementRef.current;
   const isAtBottom =
     scrollElement !== null &&
     scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight <=
       CHAT_BOTTOM_TOLERANCE_PX;
   const activeUserInputKey = getActiveUserInputMarkerKey(
-    userInputMarkers,
+    userInputAnchors,
+    virtualizer.measurementsCache,
+    rowOffset,
     virtualizer.scrollOffset ?? scrollElement?.scrollTop ?? 0,
     isAtBottom,
   );
   const showNavigation =
     userInputNavigationHost !== null &&
-    userInputMarkers.length > 0 &&
+    userInputAnchors.length > 0 &&
     navigationHeight > 0 &&
     (totalSize > viewportHeight + 1 ||
       userInputAnchors.some((anchor) => anchor.itemIndex === null));
@@ -237,8 +243,11 @@ export function Conversation({
     conversationKey: string | undefined;
   } | null>(null);
   const pendingRowIndex =
-    pendingNavigation?.conversationKey === conversationKey
-      ? userInputMarkers.find((marker) => marker.key === pendingNavigation?.key)?.rowIndex
+    pendingNavigation && pendingNavigation.conversationKey === conversationKey
+      ? getUserInputRowIndex(
+          userInputAnchors.find((anchor) => anchor.key === pendingNavigation.key),
+          rowOffset,
+        )
       : null;
   React.useEffect(() => setPendingNavigation(null), [conversationKey]);
   React.useLayoutEffect(() => {
@@ -248,18 +257,18 @@ export function Conversation({
   }, [pendingRowIndex, virtualizer]);
 
   const handleUserInputSelect = React.useCallback(
-    (key: string) => {
+    (key: string, loaded: boolean) => {
       onUserInputNavigate?.();
       const navigation = { key, conversationKey };
       setPendingNavigation(navigation);
-      if (userInputAnchors.find((anchor) => anchor.key === key)?.itemIndex != null) return;
+      if (loaded) return;
       // 历史没有加载到目标输入时撤销这次跳转，之后再加载到它也不会跳转。
       // Cancel this jump when history does not reach the target input, so a later load does not jump to it.
-      void onLoadUserInput?.(key).then((loaded) => {
-        if (!loaded) setPendingNavigation((current) => (current === navigation ? null : current));
+      void onLoadUserInput?.(key).then((found) => {
+        if (!found) setPendingNavigation((current) => (current === navigation ? null : current));
       });
     },
-    [conversationKey, onLoadUserInput, onUserInputNavigate, userInputAnchors],
+    [conversationKey, onLoadUserInput, onUserInputNavigate],
   );
 
   if (items.length === 0 && isInitialLoading && !previewOpen) {
@@ -286,7 +295,7 @@ export function Conversation({
           ? createPortal(
               <div className="absolute top-6 left-0">
                 <UserInputNavigator
-                  markers={userInputMarkers}
+                  markers={userInputAnchors}
                   activeKey={activeUserInputKey}
                   height={navigationHeight}
                   onSelect={handleUserInputSelect}
@@ -336,10 +345,7 @@ export function Conversation({
                   <ConversationItem
                     item={item}
                     workExpanded={expandedKeys.has(item.key)}
-                    onWorkToggle={() => {
-                      onWorkSummaryToggle?.();
-                      toggleWorkSummary(item.key);
-                    }}
+                    onWorkToggle={handleWorkToggle}
                     activeStreamingScopeId={activeStreamingScopeId}
                     permissionMode={permissionMode}
                     showCheckpointResume={showCheckpointResume}
@@ -368,7 +374,7 @@ export function Conversation({
   );
 }
 
-function ConversationItem({
+const ConversationItem = React.memo(function ConversationItem({
   item,
   workExpanded,
   onWorkToggle,
@@ -384,7 +390,7 @@ function ConversationItem({
 }: {
   item: ConversationRenderItem;
   workExpanded: boolean;
-  onWorkToggle: () => void;
+  onWorkToggle: (key: string) => void;
   activeStreamingScopeId: string | null;
   permissionMode?: PermissionMode;
   showCheckpointResume: boolean;
@@ -401,7 +407,7 @@ function ConversationItem({
         <button
           type="button"
           aria-expanded={workExpanded}
-          onClick={onWorkToggle}
+          onClick={() => onWorkToggle(item.key)}
           className="agw-msg-result-collapse-btn"
         >
           {item.name ? (
@@ -602,7 +608,7 @@ function ConversationItem({
       ) : null}
     </div>
   );
-}
+});
 
 function ToolBatch({ tools, batchKey }: { tools: PresentedTool[]; batchKey: string }) {
   const counts = tools.reduce(

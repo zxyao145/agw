@@ -1,7 +1,6 @@
 using System.Runtime.ExceptionServices;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Execution.Configuration;
-using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.Durable.Contracts;
 using Agw.Agents.Execution.Messaging.Durable;
 using Agw.Agents.Execution.Persistence.Durable;

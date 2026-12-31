@@ -1223,6 +1223,11 @@ test("tool result formatting fences plain text and keeps JSON blocks", () => {
   );
 });
 
+test("large tool output chooses the longest fence without spreading every match", () => {
+  const output = "a`b".repeat(150_000) + "````";
+  assert.equal(formatToolResultContent(output), "\n`````\n" + output + "\n`````");
+});
+
 test("plain text tool results render as fenced code in presented messages", () => {
   const items = buildConversationRenderModel([
     {
@@ -1269,8 +1274,18 @@ test("tool formatting wraps only object and array JSON", () => {
   assert.equal(formatToolContent('"plain"'), '"plain"');
   assert.equal(formatToolContent(""), "");
   assert.equal(formatToolContent("invalid"), "invalid");
+  assert.equal(formatToolContent("User memory written."), "User memory written.");
   assert.equal(isSupportedImageDataUrl("data:image/webp;base64,AQ=="), true);
   assert.equal(isSupportedImageDataUrl("data:image/svg+xml;base64,AQ=="), false);
+});
+
+test("tool JSON arrays decode Unicode escapes", () => {
+  const result = formatToolContent(
+    String.raw`[{"name":"language","updatedAt":"2026-08-15T05:26:35.644893\u002B00:00"}]`,
+  );
+  assert.match(result, /"updatedAt": "2026-08-15T05:26:35\.644893\+00:00"/);
+  assert.doesNotMatch(result, /\\u002B/);
+  assert.match(result, /^\n```json\n\[/);
 });
 
 test("tool state snapshots remain dedicated render items even without visible contents", () => {

@@ -301,7 +301,7 @@ function shouldShowClaudeCodeSystemMessage(message: AiMessage): boolean {
 
 export function prepareVisibleMessages(messages: readonly AiMessage[]): AiMessage[] {
   return collapseConsecutiveSystemMessages(
-    stripUsageContents([...messages]).filter(
+    stripUsageContents(messages).filter(
       (message) =>
         !isHiddenControlMessage(message) &&
         !(
@@ -342,15 +342,10 @@ const TOOL_SUMMARY_KEYS = [
   "url",
 ];
 
-function getToolCallContent(messages: readonly AiMessage[]): AiMessageContent | undefined {
-  return messages
-    .flatMap((message) => message.contents)
-    .find((content) => content.type === MessageContentType.FunctionCallContent);
-}
-
 function parseToolArguments(value: unknown): Record<string, unknown> | null {
   let parsed = value;
   if (typeof value === "string") {
+    if (!value.trimStart().startsWith("{")) return null;
     try {
       parsed = JSON.parse(value);
     } catch {
@@ -369,12 +364,11 @@ function normalizeToolSummary(value: unknown): string | null {
   return summary.length > 0 ? summary : null;
 }
 
-function getToolSummary(messages: readonly AiMessage[]): string | null {
-  const call = getToolCallContent(messages);
-  const title = normalizeToolSummary(call?.additionalProperties?.toolTitle);
+function getToolSummary(call: AiMessageContent): string | null {
+  const title = normalizeToolSummary(call.additionalProperties?.toolTitle);
   if (title) return title;
 
-  const argumentsObject = parseToolArguments(call?.content);
+  const argumentsObject = parseToolArguments(call.content);
   if (!argumentsObject) return null;
 
   for (const key of TOOL_SUMMARY_KEYS) {
@@ -392,31 +386,23 @@ function isToolErrorResult(content: AiMessageContent): boolean {
 }
 
 function getToolCallStatus(messages: readonly AiMessage[]): ToolCallStatus {
-  const contents = messages.flatMap((message) => message.contents);
-  const hasResult = contents.some(
-    (content) => content.type === MessageContentType.FunctionResultContent,
-  );
+  let hasResult = false;
+  let failed = false;
+  for (const message of messages) {
+    for (const content of message.contents) {
+      if (content.type === MessageContentType.ErrorContent) failed = true;
+      if (content.type !== MessageContentType.FunctionResultContent) continue;
+      hasResult = true;
+      if (isToolErrorResult(content)) return "failed";
+    }
+  }
   if (!hasResult) return "running";
-
-  const failed = contents.some(
-    (content) =>
-      content.type === MessageContentType.ErrorContent ||
-      (content.type === MessageContentType.FunctionResultContent && isToolErrorResult(content)),
-  );
   return failed ? "failed" : "complete";
 }
 
 function getToolScopeId(messages: readonly AiMessage[]): string | null {
   const scopeId = messages[0]?.streamingScopeId;
   return typeof scopeId === "string" && scopeId.length > 0 ? scopeId : null;
-}
-
-function getToolName(messages: readonly AiMessage[], fallback: string): string {
-  const call = getToolCallContent(messages);
-  const toolName = call?.additionalProperties?.toolName;
-  return typeof toolName === "string" && toolName.trim().length > 0
-    ? toolName
-    : fallback.trim() || "Tool";
 }
 
 function getToolPresentationBase(message: AiMessage, content: AiMessageContent): string {
@@ -431,52 +417,53 @@ function createPresentedTool(
   messages: AiMessage[],
   presentedMessages: PresentedMessage[],
   identity: string,
-  fallbackToolName: string,
+  call: AiMessageContent,
 ): PresentedTool {
+  const toolName = call.additionalProperties?.toolName;
   return {
     identity,
     scopeId: getToolScopeId(messages),
-    toolName: getToolName(messages, fallbackToolName),
-    summary: getToolSummary(messages),
+    toolName: typeof toolName === "string" && toolName.trim() ? toolName : "Tool",
+    summary: getToolSummary(call),
     status: getToolCallStatus(messages),
     messages: presentedMessages,
   };
 }
 
-function formatJsonToolContent(value: unknown): string | null {
-  const original = stringifyContentValue(value);
-  if (original.trim().length === 0) return null;
-
+function formatToolMarkdown(value: unknown, text: string, result: boolean): string {
+  const trimmed = text.trim();
+  if (!trimmed) return text;
   let parsed = value;
-  if (typeof value === "string") {
+  if (typeof value === "string" && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
     try {
-      parsed = JSON.parse(value.trim());
+      parsed = JSON.parse(trimmed);
     } catch {
-      return null;
+      // 工具可以返回以括号开头的普通文本。Tool output can be plain text starting with a bracket.
+      parsed = null;
     }
   }
-
-  if (typeof parsed !== "object" || parsed === null) return null;
-  return `\n\`\`\`json\n${JSON.stringify(parsed, null, 2)}\n\`\`\``;
+  if (typeof parsed === "object" && parsed !== null) {
+    const json = parsed === value ? text : JSON.stringify(parsed, null, 2);
+    return `\n\`\`\`json\n${json}\n\`\`\``;
+  }
+  return result ? fencePlainToolText(text) : text;
 }
 
 export function formatToolContent(value: unknown): string {
-  return formatJsonToolContent(value) ?? stringifyContentValue(value);
+  return formatToolMarkdown(value, stringifyContentValue(value), false);
 }
 
 // 纯文本结果包成围栏代码块，围栏长度避开内容中的反引号
+// The fence must be longer than any backtick run in the result.
 function fencePlainToolText(text: string): string {
-  const longestRun = Math.max(0, ...[...text.matchAll(/`+/g)].map((match) => match[0].length));
-  const fence = "`".repeat(Math.max(3, longestRun + 1));
+  let length = 3;
+  for (const match of text.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1);
+  const fence = "`".repeat(length);
   return `\n${fence}\n${text}\n${fence}`;
 }
 
 export function formatToolResultContent(value: unknown): string {
-  const json = formatJsonToolContent(value);
-  if (json) return json;
-
-  const text = stringifyContentValue(value);
-  return text.trim() ? fencePlainToolText(text) : text;
+  return formatToolMarkdown(value, stringifyContentValue(value), true);
 }
 
 export function presentMessage(
@@ -573,7 +560,11 @@ function visibleConversationMessages(
   messages: readonly AiMessage[],
   options: BuildConversationRenderModelOptions,
 ): AiMessage[] {
-  return prepareVisibleMessages(includeHistoryTurnAnchors(messages, options.historyTurns ?? []));
+  return prepareVisibleMessages(
+    options.historyTurns?.length
+      ? includeHistoryTurnAnchors(messages, options.historyTurns)
+      : messages,
+  );
 }
 
 type ConversationProjection = {
@@ -645,10 +636,11 @@ function projectConversation(
     if (item.type === "accordion") {
       if (HIDDEN_SYSTEM_TOOL_NAMES.has(item.toolName)) continue;
 
-      const first = item.messages.find((message) => getToolCallContent([message]));
-      const call = first ? getToolCallContent([first]) : undefined;
-      const base = first && call ? getToolPresentationBase(first, call) : `tool:${item.toolName}`;
-      const toolGroupKey = first && call ? getToolGroupKey(first, call) : null;
+      // processMessages 先放调用，再放结果。processMessages puts calls before results.
+      const first = item.messages[0];
+      const call = first.contents[0];
+      const base = getToolPresentationBase(first, call);
+      const toolGroupKey = getToolGroupKey(first, call);
       const todoSnapshot =
         TODO_TOOL_NAMES.has(item.toolName) && toolGroupKey
           ? todoSnapshotsByGroupKey.get(toolGroupKey)
@@ -693,7 +685,7 @@ function projectConversation(
         key: identity,
         alignment: "left",
         width: "normal",
-        ...createPresentedTool(item.messages, presentedMessages, identity, item.toolName),
+        ...createPresentedTool(item.messages, presentedMessages, identity, call),
       });
       continue;
     }
@@ -764,8 +756,10 @@ function projectConversation(
       continue;
     }
 
-    const toolCall = getToolCallContent([message]);
-    if (toolCall && options.collapseToolRuns) {
+    const toolCall = options.collapseToolRuns
+      ? message.contents.find((content) => content.type === MessageContentType.FunctionCallContent)
+      : undefined;
+    if (toolCall) {
       const identity = uniqueKey(getToolPresentationBase(message, toolCall));
       const presented = present(
         message,
@@ -776,12 +770,7 @@ function projectConversation(
         key: identity,
         alignment: "left",
         width: "normal",
-        ...createPresentedTool(
-          [message],
-          presented ? [presented] : [],
-          identity,
-          getToolName([message], "Tool"),
-        ),
+        ...createPresentedTool([message], presented ? [presented] : [], identity, toolCall),
       });
       continue;
     }
@@ -1048,10 +1037,11 @@ function presentContent(
     content.type === MessageContentType.FunctionCallContent ||
     content.type === MessageContentType.FunctionResultContent
   ) {
-    const markdown =
-      content.type === MessageContentType.FunctionResultContent
-        ? formatToolResultContent(content.content)
-        : formatToolContent(content.content);
+    const markdown = formatToolMarkdown(
+      content.content,
+      raw,
+      content.type === MessageContentType.FunctionResultContent,
+    );
     return markdown.trim() ? [{ type: "markdown", markdown, sourceType: content.type }] : [];
   }
   if (message.additionalProperties?.type === "turn.started") {

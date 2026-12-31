@@ -46,15 +46,16 @@ function normalizeStreamingScopeId(message: ExecutionMessage): string | null {
   return message.streamingScopeId ?? null;
 }
 
-function hasSameStreamingIdentity(message: ExecutionMessage, incoming: ExecutionMessage): boolean {
+export function hasSameStreamingIdentity(
+  message: ExecutionMessage,
+  incoming: ExecutionMessage,
+): boolean {
+  if (message.messageId !== incoming.messageId) return false;
   const producer = readString(message.additionalProperties?.producerScopeId);
   const incomingProducer = readString(incoming.additionalProperties?.producerScopeId);
-  if (producer || incomingProducer) {
-    return producer === incomingProducer && message.messageId === incoming.messageId;
-  }
+  if (producer || incomingProducer) return producer === incomingProducer;
   return (
     normalizeStreamingScopeId(message) === normalizeStreamingScopeId(incoming) &&
-    message.messageId === incoming.messageId &&
     (message.role ?? null) === (incoming.role ?? null) &&
     (message.author ?? null) === (incoming.author ?? null)
   );
@@ -165,8 +166,8 @@ export function appendStreamingContents(
 }
 
 function cloneStreamingMessage<T extends ExecutionMessage>(message: T): T {
-  const cloned = cloneMessage(message);
-  cloned.contents = [];
+  if (message.contents.length <= 1) return cloneMessage(message);
+  const cloned = { ...message, contents: [], additionalProperties: undefined };
   appendStreamingContents(cloned, message);
   return cloned;
 }
@@ -186,10 +187,9 @@ export function scopeStreamingMessage<T extends ExecutionMessage>(
   message: T,
   streamingScopeId: string,
 ): T {
-  return {
-    ...cloneStreamingMessage(message),
-    streamingScopeId,
-  };
+  const scoped = cloneStreamingMessage(message);
+  scoped.streamingScopeId = streamingScopeId;
+  return scoped;
 }
 
 export function scopeMessagesByUserTurn<T extends ExecutionMessage>(messages: T[]): T[] {
@@ -226,15 +226,18 @@ export function mergeStreamingMessages<T extends ExecutionMessage>(
   const asyncQuestionUpdates = incomingMessages.filter(
     (message) => message.additionalProperties?.type === ASYNC_QUESTION_UPDATE_MESSAGE_TYPE,
   );
-  const streamingMessages = incomingMessages.filter(
-    (message) => message.additionalProperties?.type !== ASYNC_QUESTION_UPDATE_MESSAGE_TYPE,
-  );
+  const streamingMessages = asyncQuestionUpdates.length
+    ? incomingMessages.filter(
+        (message) => message.additionalProperties?.type !== ASYNC_QUESTION_UPDATE_MESSAGE_TYPE,
+      )
+    : incomingMessages;
   if (streamingMessages.length === 0) {
     return mergeAsyncQuestionUpdates(messages, asyncQuestionUpdates);
   }
 
   let updated = [...messages];
   let indexByIdentity: Map<string, number> | undefined;
+  let searchedHistory = false;
   const mutableIndexes = new Set<number>();
 
   for (const incoming of streamingMessages) {
@@ -264,21 +267,31 @@ export function mergeStreamingMessages<T extends ExecutionMessage>(
           );
         });
         indexByIdentity = undefined;
+        searchedHistory = false;
         mutableIndexes.clear();
       }
       continue;
     }
     const tailIndex = updated.length - 1;
-    const existingIndex =
-      tailIndex >= 0 && hasSameStreamingIdentity(updated[tailIndex], incoming)
-        ? tailIndex
-        : (() => {
-            indexByIdentity ??= new Map(
-              updated.map((message, index) => [getStreamingIdentity(message), index]),
-            );
-            return indexByIdentity.get(getStreamingIdentity(incoming));
-          })();
-    if (existingIndex === undefined) {
+    let existingIndex: number | undefined;
+    if (tailIndex < 0 || hasSameStreamingIdentity(updated[tailIndex], incoming)) {
+      existingIndex = tailIndex;
+    } else if (!searchedHistory) {
+      // 同一批增量通常只需查找一次。Most batches need just one lookup outside the tail.
+      searchedHistory = true;
+      existingIndex = updated.findLastIndex((message) =>
+        hasSameStreamingIdentity(message, incoming),
+      );
+    } else {
+      if (!indexByIdentity) {
+        indexByIdentity = new Map();
+        for (let index = 0; index < updated.length; index++) {
+          indexByIdentity.set(getStreamingIdentity(updated[index]), index);
+        }
+      }
+      existingIndex = indexByIdentity.get(getStreamingIdentity(incoming));
+    }
+    if (existingIndex === undefined || existingIndex < 0) {
       const appendedIndex = updated.length;
       updated.push(cloneStreamingMessage(incoming));
       indexByIdentity?.set(getStreamingIdentity(incoming), appendedIndex);

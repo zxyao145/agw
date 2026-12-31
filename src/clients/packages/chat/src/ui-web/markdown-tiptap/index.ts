@@ -1,1 +1,1 @@
-export { TiptapMarkdown } from "./tiptap-markdown";
+export { TiptapMarkdown, TiptapMarkdown as default } from "./tiptap-markdown";

@@ -8,7 +8,7 @@ import {
   useQueryClient,
   type UseMutationResult,
 } from "@agw/components/query";
-import { ExternalLink, LockKeyhole, Pencil, Trash2 } from "lucide-react";
+import { ExternalLink, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { apiDelete, apiGet, apiPost, apiPut } from "@agw/api";

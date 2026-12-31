@@ -1,5 +1,4 @@
 import { render } from "@testing-library/react-native";
-import React from "react";
 import type { AiMessage } from "@agw/api";
 import { NativeConversationHistoryHost } from "@agw/chat-native/conversation";
 

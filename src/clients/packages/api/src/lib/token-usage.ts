@@ -58,16 +58,17 @@ export function getMessageTokenUsage(message: AiMessage): TokenUsage | null {
   );
 }
 
-export function stripUsageContents(messages: AiMessage[]): AiMessage[] {
-  return messages.flatMap((message) => {
-    const contents = message.contents.filter((content) => content.type !== USAGE_CONTENT_TYPE);
-
-    if (contents.length === message.contents.length) {
-      return [message];
+export function stripUsageContents(messages: readonly AiMessage[]): AiMessage[] {
+  const visible: AiMessage[] = [];
+  for (const message of messages) {
+    if (!message.contents.some((content) => content.type === USAGE_CONTENT_TYPE)) {
+      visible.push(message);
+      continue;
     }
-
-    return contents.length > 0 ? [{ ...message, contents }] : [];
-  });
+    const contents = message.contents.filter((content) => content.type !== USAGE_CONTENT_TYPE);
+    if (contents.length > 0) visible.push({ ...message, contents });
+  }
+  return visible;
 }
 
 export function formatTokenCount(value: number): string {

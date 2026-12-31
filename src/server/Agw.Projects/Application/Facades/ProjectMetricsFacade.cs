@@ -18,7 +18,7 @@ public sealed class ProjectMetricsFacade : IProjectMetricsFacade
 
     public async Task<ProjectMetrics> GetAsync(CancellationToken cancellationToken = default)
     {
-        var ownerUserId = ResolveOwnerUserId();
+        var ownerUserId = _userInfoService.RequiredUserId;
         var projectCount = await _dbContext
             .Projects.CountAsync(project => project.CreateBy == ownerUserId, cancellationToken)
             .ConfigureAwait(false);
@@ -31,28 +31,25 @@ public sealed class ProjectMetricsFacade : IProjectMetricsFacade
                 cancellationToken
             )
             .ConfigureAwait(false);
-        var inputTokens = await _dbContext
+        var tokens = await _dbContext
             .AgentUsages.Where(usage => usage.UserId == ownerUserId)
-            .SumAsync(usage => usage.InputTokenCount, cancellationToken)
-            .ConfigureAwait(false);
-        var outputTokens = await _dbContext
-            .AgentUsages.Where(usage => usage.UserId == ownerUserId)
-            .SumAsync(usage => usage.OutputTokenCount, cancellationToken)
-            .ConfigureAwait(false);
-        var totalTokens = await _dbContext
-            .AgentUsages.Where(usage => usage.UserId == ownerUserId)
-            .SumAsync(usage => usage.TotalTokenCount, cancellationToken)
+            .GroupBy(usage => usage.UserId)
+            .Select(group => new
+            {
+                Input = group.Sum(usage => usage.InputTokenCount),
+                Output = group.Sum(usage => usage.OutputTokenCount),
+                Total = group.Sum(usage => usage.TotalTokenCount),
+            })
+            .SingleOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
         return new ProjectMetrics(
             projectCount,
             conversationCount,
             historyCount,
-            inputTokens,
-            outputTokens,
-            totalTokens
+            tokens?.Input ?? 0,
+            tokens?.Output ?? 0,
+            tokens?.Total ?? 0
         );
     }
-
-    private string ResolveOwnerUserId() => _userInfoService.RequiredUserId;
 }
