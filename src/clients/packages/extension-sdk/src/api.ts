@@ -348,6 +348,11 @@ export interface ExtensionApi {
       request: WorkspaceMenuRequest,
       options?: { signal?: AbortSignal },
     ): Promise<string | null>;
+    /** 打开当前检出目录的变更菜单。Opens the host menu for a change in the current checkout. */
+    showRepositoryChangeMenu(
+      request: RepositoryChangeMenuRequest,
+      options?: { signal?: AbortSignal },
+    ): Promise<void>;
     /**
      * 把自身在 `mainViews` 声明的视图作为工作台表单打开。关闭后返回 JSON 结果，取消时返回 null。
      * Opens the extension's own view declared in `mainViews` as a workbench dialog. Returns its JSON result, or null on cancellation.
@@ -412,6 +417,16 @@ export type WorkspaceMenuItem =
 export type WorkspaceMenuRequest = {
   anchor: WorkspaceMenuAnchor;
   items: readonly WorkspaceMenuItem[];
+};
+
+export type RepositoryChangeMenuRequest = {
+  anchor: WorkspaceMenuAnchor;
+  projectId: string;
+  repository: string;
+  branch: string;
+  checkout: string;
+  path: string;
+  directory: boolean;
 };
 
 export type FloatingButtonOptions = {

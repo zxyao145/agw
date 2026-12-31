@@ -34,7 +34,6 @@ import {
   type OpenFileOptions,
   normalizeFloatingChatContext,
   type TabToolbarItem,
-  type WorkspaceMenuRequest,
 } from "@agw/extension-sdk";
 import { DEFAULT_THEME_ID } from "@desktop/shared/appearance";
 import { desktopApiVersion, extensionDisplayName } from "@desktop/shared/extension-manifest";
@@ -63,6 +62,7 @@ import {
   type ExtensionTextCodec,
   type FrameConnectionInfo,
   type HostTheme,
+  type HostWorkspaceMenu,
   type MessageBoxRequest,
   workspaceViewParams,
 } from "./extension-bridge-broker";
@@ -155,7 +155,7 @@ export type ExtensionHostSnapshot = {
   tabToolbarItems: Readonly<Record<string, readonly TabToolbarItem[]>>;
   /** 视图请求的图片预览（`ui.previewImage`）；没有时为 null。The image preview a view requested (`ui.previewImage`), or null. */
   imagePreview: ExtensionImagePreview | null;
-  workspaceMenu: (WorkspaceMenuRequest & { id: number }) | null;
+  workspaceMenu: (HostWorkspaceMenu & { id: number }) | null;
   workspaceDialog: Pick<HostFrameState, "frameId" | "snapshot"> | null;
   iframeDialog?: { frameId: string; title: string };
   floatingChat: FloatingChatSnapshot | null;
@@ -725,11 +725,8 @@ export class ExtensionHost {
         this.showMessageBox(owner, request),
       previewImage: (owner: SessionOwner, request: { src: string; name: string }) =>
         this.previewImage(owner, request),
-      showWorkspaceMenu: (
-        owner: SessionOwner,
-        request: WorkspaceMenuRequest,
-        signal: AbortSignal,
-      ) => this.showWorkspaceMenu(owner, request, signal),
+      showWorkspaceMenu: (owner: SessionOwner, request: HostWorkspaceMenu, signal: AbortSignal) =>
+        this.showWorkspaceMenu(owner, request, signal),
       showWorkspaceDialog: (
         owner: SessionOwner,
         view: string,
@@ -3039,7 +3036,7 @@ export class ExtensionHost {
 
   private showWorkspaceMenu(
     owner: SessionOwner,
-    request: WorkspaceMenuRequest,
+    request: HostWorkspaceMenu,
     signal: AbortSignal,
   ): Promise<string | null> {
     const frame = this.frames.get(owner.frameId);
@@ -3096,7 +3093,7 @@ export class ExtensionHost {
             this.closeWorkspaceMenu(id);
             return;
           }
-          pending.menu = { id, anchor, items: request.items };
+          pending.menu = { ...request, id, anchor };
           this.publish();
         },
         (error: unknown) => {

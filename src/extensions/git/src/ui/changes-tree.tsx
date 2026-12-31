@@ -1,4 +1,8 @@
-import type { RepositoryChange, RepositoryCommitFile } from "@agw/extension-sdk";
+import type {
+  RepositoryChange,
+  RepositoryCommitFile,
+  WorkspaceMenuAnchor,
+} from "@agw/extension-sdk";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "lucide-react";
 import {
@@ -19,6 +23,7 @@ import {
   type ChangesTreeRow,
 } from "../git/changes-tree";
 import { Button } from ".";
+import { contextMenuAnchor, isContextMenuKey } from "./workspace-menu";
 
 type Change = RepositoryChange | RepositoryCommitFile;
 export type ChangesMode = "list" | "tree";
@@ -115,6 +120,7 @@ type ChangesTreeProps<T extends Change> = {
   selectedGroup?: ChangeGroupScope | null;
   label: string;
   renderAction?(row: ChangesTreeRow<T>): ReactNode;
+  onMenu?(row: ChangesTreeRow<T>, anchor: WorkspaceMenuAnchor): void;
   onCollapsedChange(paths: ReadonlySet<string>): void;
   onOpen(file: T, row: ChangesTreeRow<T>): void;
   onPin?(file: T, row: ChangesTreeRow<T>): void;
@@ -153,6 +159,7 @@ export function ChangesTree<T extends Change>(props: ChangesTreeProps<T>) {
             collapsed={props.collapsed}
             selected={index === selectedIndex}
             action={props.renderAction?.(rows[index]!)}
+            onMenu={props.onMenu}
             onActivate={clickRow}
             onPin={props.onPin}
           />
@@ -167,6 +174,7 @@ function useChangesTree<T extends Change>({
   collapsed,
   selectedPath,
   selectedGroup,
+  onMenu,
   onCollapsedChange,
   onOpen,
 }: ChangesTreeProps<T>) {
@@ -214,6 +222,13 @@ function useChangesTree<T extends Change>({
     if (event.target !== event.currentTarget) return;
     const row = rows[activeIndex];
     if (!row) return;
+    if (onMenu && row.node.kind !== "group" && isContextMenuKey(event)) {
+      event.preventDefault();
+      const element = event.currentTarget.querySelector('[data-active="true"]');
+      const { left, bottom } = (element ?? event.currentTarget).getBoundingClientRect();
+      onMenu(row, { kind: "point", x: left, y: bottom });
+      return;
+    }
     const target = treeKeyTarget(
       event.key,
       row,
@@ -294,6 +309,7 @@ function ChangesTreeItem<T extends Change>({
   collapsed,
   selected,
   action,
+  onMenu,
   onActivate,
   onPin,
 }: {
@@ -304,6 +320,7 @@ function ChangesTreeItem<T extends Change>({
   collapsed: ReadonlySet<string>;
   selected: boolean;
   action?: ReactNode;
+  onMenu?: ChangesTreeProps<T>["onMenu"];
   onActivate(row: ChangesTreeRow<T>): void;
   onPin?(file: T, row: ChangesTreeRow<T>): void;
 }) {
@@ -332,6 +349,11 @@ function ChangesTreeItem<T extends Change>({
       data-testid={stats ? "history-file" : undefined}
       data-path={node.path}
       title={fullPath}
+      onContextMenu={(event) => {
+        if (!onMenu || node.kind === "group") return;
+        event.preventDefault();
+        onMenu(row, contextMenuAnchor(event));
+      }}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onActivate(row)}
       onDoubleClick={() => {

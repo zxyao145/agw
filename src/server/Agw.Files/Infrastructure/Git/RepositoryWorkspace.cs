@@ -554,6 +554,72 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         return changes.Select(item => item.Change).ToArray();
     }
 
+    public async Task<RepositoryChangeTarget> GetChangeTargetAsync(
+        string root,
+        string repository,
+        string branch,
+        string path,
+        bool directory,
+        CancellationToken ct
+    )
+    {
+        var (worktree, _) = await RequireBranchCheckoutAsync(root, repository, branch, ct);
+        return await ReadChangeTargetAsync(root, worktree, path, directory, ct);
+    }
+
+    private async Task<RepositoryChangeTarget> ReadChangeTargetAsync(
+        string root,
+        string worktree,
+        string path,
+        bool directory,
+        CancellationToken ct
+    )
+    {
+        if (path.Length == 0 || path.Contains('\0'))
+            throw Invalid("A change path is required.");
+        var entry = RepositoryLayout.SafePath(worktree, path);
+        var checkout = RepositoryLayout.ProjectRelative(root, worktree) ?? throw Invalid("Invalid checkout.");
+        var changes = await ReadWorktreeChangesAsync(worktree, ct);
+        if (directory)
+        {
+            if (!changes.Any(item => item.Change.Path.StartsWith(path + "/", StringComparison.Ordinal)))
+                throw Conflict("The directory no longer contains changes.");
+            return new(checkout, Directory.Exists(entry), false);
+        }
+        if (!changes.Any(item => item.Change.Path == path) || Directory.Exists(entry))
+            throw Conflict("The changed file is no longer available.");
+
+        var head = await _git.RunCheckedAsync(
+            worktree,
+            ["cat-file", "-z", "--batch-check=%(objecttype)"],
+            new GitRunOptions { StandardInput = $"HEAD:{path}\0" },
+            ct
+        );
+        return new(checkout, File.Exists(entry), head.TrimEnd() == "blob");
+    }
+
+    public async Task<RepositoryChange[]> ResetChangeAsync(
+        string root,
+        string repository,
+        string branch,
+        string path,
+        CancellationToken ct
+    )
+    {
+        await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
+        var (worktree, branchName) = await RequireBranchCheckoutAsync(root, repository, branch, lease.Token);
+        var target = await ReadChangeTargetAsync(root, worktree, path, false, lease.Token);
+        if (!target.CanReset)
+            throw Conflict("The file has no version in HEAD.");
+        await RequireCurrentBranchAsync(worktree, branchName, lease.Token);
+        await _git.RunCheckedAsync(
+            worktree,
+            ["--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", path],
+            lease.Token
+        );
+        return (await ReadWorktreeChangesAsync(worktree, lease.Token)).Select(item => item.Change).ToArray();
+    }
+
     public async Task CommitChangesAsync(
         string root,
         string repository,

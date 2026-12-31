@@ -464,6 +464,8 @@ export function createExtensionApi(
       openExternal: (url) => call("ui.openExternal", { url }),
       showWorkspaceMenu: (request, options) =>
         call("ui.showWorkspaceMenu", request, options?.signal),
+      showRepositoryChangeMenu: (request, options) =>
+        call("ui.showRepositoryChangeMenu", request, options?.signal),
       showWorkspaceDialog: (view, params, options) =>
         call("ui.showWorkspaceDialog", { view, params: params ?? null }, options?.signal),
       closeWorkspaceDialog: (result) => call("ui.closeWorkspaceDialog", result ?? null),

@@ -1204,6 +1204,35 @@ test("ShowWorkspaceMenu_InvalidRequests_DoNotReachTheWorkbench", async () => {
   });
 });
 
+test("repository change menus require the current project, a sidebar and repository permission", async () => {
+  const request = {
+    anchor: { kind: "point", x: 20, y: 40 } as const,
+    projectId: PROJECT,
+    repository: "alpha",
+    branch: "main",
+    checkout: "alpha",
+    path: "README.md",
+    directory: false,
+  };
+  const denied = await createHarness([], { kind: "sidebarView" });
+  await assert.rejects(denied.api.ui.showRepositoryChangeMenu(request), {
+    code: "ERR_PERMISSION_DENIED",
+  });
+  const main = await createHarness(["project.repositories"], { kind: "mainView" });
+  await assert.rejects(main.api.ui.showRepositoryChangeMenu(request), {
+    code: "ERR_INVALID_ARGUMENT",
+  });
+  const { api, server } = await createHarness(["project.repositories"], { kind: "sidebarView" });
+  const count = server.requests.length;
+  await assert.rejects(api.ui.showRepositoryChangeMenu({ ...request, projectId: "other" }), {
+    code: "ERR_INVALID_ARGUMENT",
+  });
+  await assert.rejects(api.ui.showRepositoryChangeMenu({ ...request, path: "" }), {
+    code: "ERR_INVALID_ARGUMENT",
+  });
+  assert.equal(server.requests.length, count);
+});
+
 test("WorkspaceDialog_OnlyDeclaredViewsCanOpenAndOnlyDialogPagesCanClose", async () => {
   const { api } = await createHarness([]);
   await assert.rejects(api.ui.showWorkspaceDialog("missing"), {

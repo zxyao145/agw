@@ -1893,6 +1893,72 @@ async function bareRepositoryWorkspaceMenus(
   );
   await dialogClosed();
   pass("Git forms from the sidebar and Main Workspace share the same workbench dialog");
+
+  const repository = join(config.projectDirectory, "module-alpha");
+  const readme = join(repository, "README.md");
+  await mkdir(join(repository, "src", "nested"), { recursive: true });
+  await writeFile(join(repository, "src/nested/menu-draft.txt"), "draft\n");
+  await writeFile(readme, "staged\n");
+  execFileSync("git", ["add", "README.md"], { cwd: repository });
+  await writeFile(readme, "unstaged\n");
+  const changesTab = `document.querySelector('[role="tab"][aria-label="Changes"]')`;
+  const row = (path: string) =>
+    `document.querySelector('.changes-tree [data-path="${path}"] .name')`;
+  const chooseChange = async (path: string, label: string) => {
+    await rightClick(sidebar, row(path));
+    await clickHostElement(workspaceMenuAction(label));
+    await menuClosed();
+  };
+  await clickInFrame(sidebar, changesTab);
+  await rightClick(sidebar, row("src"));
+  await untilHost(`Boolean(${workspaceMenuAction("Copy Relative Path")})`, "the directory menu");
+  assert.equal(
+    await evalHost(`${OPEN_WORKSPACE_MENU}.querySelectorAll('[role="menuitem"]').length`),
+    2,
+  );
+  await clickHostElement(workspaceMenuAction("Copy Relative Path"));
+  await until(
+    async () => (await clipboard.readText()) === "module-alpha/src/nested",
+    "the full compacted directory path",
+  );
+  await chooseChange("README.md", "Reset to HEAD");
+  await untilFileText(readme, "base\n", "both versions of the changed file reset");
+  assert.equal(
+    execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: repository, encoding: "utf8" }),
+    "",
+  );
+  await rm(readme);
+  await chooseChange("README.md", "Reset to HEAD");
+  await untilFileText(readme, "base\n", "the deleted file restored from HEAD");
+
+  await chooseChange("src/nested/menu-draft.txt", "Copy");
+  await showSidebarView("agw.files", "agw.ribbon.files");
+  const fileAction = async (name: string, label: string) => {
+    await untilHost(`Boolean(${treeItem(name)})`, name);
+    await evalHost(
+      `(${treeItem(name)}).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 150, clientY: 150 }))`,
+    );
+    await clickText(label, OPEN_CONTEXT_MENU);
+    await untilHost(`!${OPEN_CONTEXT_MENU}`, "the Files menu to close");
+  };
+  await fileAction("module-alpha", "Paste");
+  await untilFileText(join(repository, "menu-draft.txt"), "draft\n", "Changes to Files paste");
+  await fileAction("menu-draft.txt", "Copy");
+  await showSidebarView(
+    `${EXTENSION_IDS.bareRepository}:explorer`,
+    `${EXTENSION_IDS.bareRepository}:repositories`,
+  );
+  sidebar = await untilFrame(EXTENSION_IDS.bareRepository, "sidebarView");
+  await clickInFrame(sidebar, changesTab);
+  await chooseChange("src/nested/menu-draft.txt", "Paste");
+  await untilFileText(
+    join(repository, "src/nested/menu-draft copy.txt"),
+    "draft\n",
+    "Files to Changes paste",
+  );
+  pass(
+    "Changes menus copy directory paths, restore staged and deleted files, and share the primary Files clipboard",
+  );
 }
 
 /**

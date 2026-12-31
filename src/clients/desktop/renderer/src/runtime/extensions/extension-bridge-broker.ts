@@ -44,6 +44,7 @@ import {
   type OpenFileOptions,
   type PreviewImageType,
   type OpenMainViewOptions,
+  type RepositoryChangeMenuRequest,
   RpcEndpoint,
   type RpcPort,
   normalizeFloatingChatContext,
@@ -85,6 +86,10 @@ import type { ExecutionService, SessionOwner } from "./execution-service";
 import { resolveViewId } from "./workspace-ids";
 
 export const MAX_CHAT_SUBSCRIPTIONS_PER_EXTENSION = 16;
+
+export type HostWorkspaceMenu = WorkspaceMenuRequest & {
+  change?: Omit<RepositoryChangeMenuRequest, "anchor"> & { exists: boolean; canReset: boolean };
+};
 /** `ui.previewImage` 的图片大小上限。The size limit of a `ui.previewImage` image. */
 export const MAX_PREVIEW_IMAGE_BYTES = 32 * 1024 * 1024;
 
@@ -206,7 +211,7 @@ export type ExtensionBridgeBrokerOptions = {
   showMessageBox(owner: SessionOwner, request: MessageBoxRequest): Promise<number>;
   showWorkspaceMenu(
     owner: SessionOwner,
-    request: WorkspaceMenuRequest,
+    request: HostWorkspaceMenu,
     signal: AbortSignal,
   ): Promise<string | null>;
   showWorkspaceDialog(
@@ -499,8 +504,7 @@ function toTabToolbarItems(items: unknown): TabToolbarItem[] {
   });
 }
 
-function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
-  const { anchor: rawAnchor, items: rawItems } = objectFields(value, "menu");
+function menuAnchor(rawAnchor: unknown): WorkspaceMenuAnchor {
   const { kind, x, y, width, height } = objectFields(rawAnchor, "menu.anchor");
   if (
     typeof x !== "number" ||
@@ -528,6 +532,12 @@ function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
       "The menu anchor must be a point or a rectangle with positive dimensions.",
     );
   }
+  return anchor;
+}
+
+function toWorkspaceMenuRequest(value: unknown): WorkspaceMenuRequest {
+  const { anchor: rawAnchor, items: rawItems } = objectFields(value, "menu");
+  const anchor = menuAnchor(rawAnchor);
   if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 64) {
     throw invalidArgument("A workspace menu must contain 1 to 64 items.");
   }
@@ -2110,6 +2120,43 @@ export class ExtensionBridgeBroker {
         }
         await bridge().openExternal(params.url);
         return null;
+      },
+      "ui.showRepositoryChangeMenu": (connection, params, signal) => {
+        this.requirePermission(connection, "project.repositories");
+        const { anchor, projectId, repository, branch, checkout, path, directory } = objectFields(
+          params,
+          "change menu",
+        );
+        if (
+          connection.kind !== "sidebarView" ||
+          !isText(projectId, 1, 64) ||
+          projectId !== context.snapshot().project?.id ||
+          (connection.project !== undefined && connection.project?.id !== projectId) ||
+          !isText(repository, 1, 255) ||
+          !isText(branch, 1, 1024) ||
+          typeof checkout !== "string" ||
+          !isText(path, 1, 4096) ||
+          typeof directory !== "boolean"
+        )
+          throw invalidArgument("Expected a change in the current project's checkout.");
+        const position = menuAnchor(anchor);
+        const query = { projectId, repository, branch, path, directory };
+        return this.tracked(connection, signal, (requestSignal) =>
+          context.request(async (contextSignal) => {
+            const target = await apiGet("/api/files/repositories/change-target", {
+              params: { query },
+              signal: contextSignal,
+            });
+            if (!target || target.checkout !== checkout)
+              throw invalidArgument("The checkout changed.");
+            await this.options.showWorkspaceMenu(
+              this.owner(connection),
+              { anchor: position, items: [], change: { ...query, ...target } },
+              contextSignal,
+            );
+            return null;
+          }, requestSignal),
+        );
       },
       "ui.showWorkspaceMenu": (connection, params, signal) => {
         if (

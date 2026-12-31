@@ -1,4 +1,17 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+"use client";
+
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import {
   ClipboardPaste,
   Copy,
@@ -27,6 +40,25 @@ import {
 import { useProjectFileScope } from "./project-file-scope";
 
 type Entry = Pick<FileItem, "name" | "path" | "type">;
+type ClipboardEntry = Entry & { cut: boolean; projectId: string; serverId?: string };
+
+const ExplorerClipboard = createContext<{
+  serverId: string;
+  state: [ClipboardEntry | null, Dispatch<SetStateAction<ClipboardEntry | null>>];
+} | null>(null);
+
+export function ExplorerClipboardProvider({
+  serverId,
+  children,
+}: {
+  serverId: string;
+  children: ReactNode;
+}) {
+  const state = useState<ClipboardEntry | null>(null);
+  return (
+    <ExplorerClipboard.Provider value={{ serverId, state }}>{children}</ExplorerClipboard.Provider>
+  );
+}
 
 export function parentOf(path: string) {
   return path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -62,7 +94,11 @@ export function useExplorerOperations({
   beforeMove?(source: string, destination: string): void;
   changed(item: FileItem, movedFrom?: string): void;
 }) {
-  const [clipboard, setClipboard] = useState<(Entry & { cut: boolean }) | null>(null);
+  const shared = useContext(ExplorerClipboard);
+  const local = useState<ClipboardEntry | null>(null);
+  const serverId = shared?.serverId;
+  const [source, setClipboard] = shared && !directoryId ? shared.state : local;
+  const clipboard = source?.projectId === projectId && source.serverId === serverId ? source : null;
   const [busy, setBusy] = useState(false);
   // 工作区回调更新时，保留目录树中未变化的行。
   // Keep the tree context stable when the workspace replaces its callbacks.
@@ -82,7 +118,9 @@ export function useExplorerOperations({
 
     function forget(source: string) {
       setClipboard((previous) =>
-        previous && (previous.path === source || previous.path.startsWith(source + "/"))
+        previous?.projectId === projectId &&
+        previous.serverId === serverId &&
+        (previous.path === source || previous.path.startsWith(source + "/"))
           ? null
           : previous,
       );
@@ -142,10 +180,10 @@ export function useExplorerOperations({
       copyPath,
       forget,
       remember: ({ name, path, type }: Entry, cut: boolean) =>
-        setClipboard({ name, path, type, cut }),
+        setClipboard({ name, path, type, cut, projectId, serverId }),
       rename: (item: Entry) => callbacks.current.rename(item),
     };
-  }, [projectId, directoryId, root, busy, clipboard]);
+  }, [projectId, directoryId, root, busy, clipboard, setClipboard, serverId]);
 }
 
 export type ExplorerOperations = ReturnType<typeof useExplorerOperations>;

@@ -157,6 +157,31 @@ public sealed class RepositoryWorkspaceAppService
             ct
         );
 
+    public async Task<RepositoryChangeTarget> GetChangeTargetAsync(
+        Guid projectId,
+        string repository,
+        string branch,
+        string path,
+        bool directory,
+        CancellationToken ct
+    ) =>
+        await _workspace.GetChangeTargetAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            branch,
+            path,
+            directory,
+            ct
+        );
+
+    public async Task<RepositoryChange[]> ResetChangeAsync(
+        Guid projectId,
+        string repository,
+        string branch,
+        string path,
+        CancellationToken ct
+    ) => await _workspace.ResetChangeAsync(await _resolver.ResolveAsync(projectId, ct), repository, branch, path, ct);
+
     public async Task CommitChangesAsync(
         Guid projectId,
         string repository,

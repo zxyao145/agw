@@ -18,6 +18,7 @@ import {
 } from "@agw/chat";
 import { NotificationsLiveSync, useNotificationsUnreadCount } from "@agw/notifications";
 import {
+  ExplorerClipboardProvider,
   fileViewerFileType,
   type ConversationItemActionArgs,
   type ConversationSummary,
@@ -58,6 +59,7 @@ import { ExtensionViewSlot } from "./extension-view-slot";
 import { LeftSidebar } from "./left-sidebar";
 import { MainWorkspace, type MainWorkspaceProps } from "./main-workspace";
 import { Ribbon } from "./ribbon";
+import { RepositoryChangeMenu } from "./repository-change-menu";
 import { WorkspaceActionMenu } from "./workspace-action-menu";
 import { WorkspaceIconView } from "./workspace-icon";
 
@@ -721,7 +723,17 @@ function DesktopWorkspaceLayout(props: WorkspaceRuntime & { state: WorkspaceHost
           </ColResizeSplit.Right>
         </ColResizeSplit>
       </div>
-      {menu && boundary && !isReconnecting && (
+      {selectedProjectId && boundary && !isReconnecting && (
+        <RepositoryChangeMenu
+          key={JSON.stringify([serverId, selectedProjectId])}
+          host={host}
+          projectId={selectedProjectId}
+          menu={menu?.change ? menu : null}
+          boundary={boundary}
+          getGroup={getGroup}
+        />
+      )}
+      {menu && !menu.change && boundary && !isReconnecting && (
         <WorkspaceActionMenu
           key={menu.id}
           anchor={menu.anchor}
@@ -804,7 +816,9 @@ function DesktopWorkspaceProvider(props: WorkspaceRuntime) {
       routeBasePath="/desktop/chat"
       activeConversationId={session?.conversationId ?? null}
     >
-      <DesktopWorkspaceLayout {...props} state={state} />
+      <ExplorerClipboardProvider serverId={serverId}>
+        <DesktopWorkspaceLayout {...props} state={state} />
+      </ExplorerClipboardProvider>
     </ChatProjectProvider>
   );
 }
