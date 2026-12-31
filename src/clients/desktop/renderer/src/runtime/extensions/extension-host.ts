@@ -25,6 +25,7 @@ import {
   type DraftAction,
   type ExecutionCloseReason,
   type ExtensionAction,
+  ExtensionError,
   type ExtensionFrameKind,
   type FileHeaderItem,
   type FileViewerFile,
@@ -2425,7 +2426,10 @@ export class ExtensionHost {
     const origin = installed.source === "server" ? (installed.origin ?? null) : null;
     const releaseHash = installed.source === "server" ? (installed.releaseHash ?? null) : null;
     if (installed.source === "server" && (!origin || !releaseHash)) {
-      throw new Error("A Server extension frame requires its source and release identity.");
+      throw createExtensionError(
+        "LOAD_FAILED",
+        "A Server extension frame requires its source and release identity.",
+      );
     }
     const frameId = crypto.randomUUID();
     const frame: HostFrame = {
@@ -2642,7 +2646,6 @@ export class ExtensionHost {
     try {
       frame = await this.createFrame(page);
     } catch (error) {
-      console.error(`Unable to create extension view ${instanceKey}.`, error);
       const stillHeld = hold !== undefined && this.instanceHolds.get(instanceKey) === hold;
       if (stillHeld && !this.instanceErrors.has(instanceKey)) {
         this.instanceErrors.set(instanceKey, {
@@ -2650,7 +2653,9 @@ export class ExtensionHost {
           failure: failureOf(error, "LOAD_FAILED"),
         });
         this.publish();
+        if (error instanceof ExtensionError && error.code === "LOAD_FAILED") return;
       }
+      console.error(`Unable to create extension view ${instanceKey}.`, error);
       return;
     }
     if (frame.closing) return;

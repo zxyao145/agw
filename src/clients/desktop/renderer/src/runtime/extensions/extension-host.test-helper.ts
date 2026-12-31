@@ -291,9 +291,15 @@ export function createMainProcess(
       pageIds.set(request.frameId, message.pageId);
       // 页面加载后 preload 才转交端口。The preload hands the port over once the page has loaded.
       setTimeout(() => {
-        utility!.attachPage(
+        const attached = utility!;
+        attached.attachPage(
           { ...message, kind: request.kind },
           createExtensionRpcPort(channel.port1),
+        );
+        channel.port1.addEventListener(
+          "close",
+          () => attached.disconnectPage(message.frameId, message.pageId),
+          { once: true },
         );
         displayPort(message);
       });

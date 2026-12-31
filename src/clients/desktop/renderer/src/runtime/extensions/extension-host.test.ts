@@ -245,6 +245,7 @@ test("a missing Server release identity publishes the view instance error", asyn
   await host.rescan();
   await host.layout.openMainView(viewId);
   const key = tabInstanceKey(host.tabs.getSnapshot().group!.activeTabId!);
+  const frameCount = main.frames.length;
   acquire(key, viewId);
   const failure = await until(
     () => host.getSnapshot().instanceErrors[key],
@@ -252,6 +253,7 @@ test("a missing Server release identity publishes the view instance error", asyn
   );
   assert.equal(failure.code, "LOAD_FAILED");
   assert.match(failure.message, /source and release identity/u);
+  assert.equal(main.frames.length, frameCount);
   assert.equal(host.frameIdOf(key), null);
 });
 
@@ -1306,6 +1308,24 @@ test("a file viewer's header items show under its view id, stay across files and
   assert.deepEqual(host.getSnapshot().tabToolbarItems, {});
 });
 
+test("a closed page port does not block workspace updates to another view before reload", async () => {
+  const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
+  viewer.page.endpoint.close();
+  const outline = await showLoaded(OUTLINE, fileNamed("outline.md"));
+  const { context } = await outline.page.api;
+  const visible = host.layout.getSnapshot().sidebarVisible;
+  try {
+    host.layout.setSidebarVisible(!visible);
+    await until(
+      () => context.get().workspace.sidebarVisible === !visible,
+      "the active page to receive the sidebar change",
+    );
+  } finally {
+    host.layout.setSidebarVisible(visible);
+    await host.reloadView(VIEWER);
+  }
+});
+
 test("a replaced page's header items are cleared while the frame stays", async () => {
   const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
   const api = await viewer.page.api;
@@ -1359,8 +1379,10 @@ test("the host shows a view's image preview over the window and settles the call
     >[0],
   );
   const viewer = await showLoaded(VIEWER, fileNamed("notes.md"));
-  const pending = (await viewer.page.api).ui.previewImage(svgImage("shown", "diagram.svg"));
-  const shown = await until(currentPreview, "the preview");
+  const { pending, shown } = await environment.act(async () => {
+    const pending = (await viewer.page.api).ui.previewImage(svgImage("shown", "diagram.svg"));
+    return { pending, shown: await until(currentPreview, "the preview") };
+  });
 
   const root = await until(
     () => document.querySelector<HTMLElement>('[data-slot="image-preview"]') ?? undefined,
@@ -1373,12 +1395,9 @@ test("the host shows a view's image preview over the window and settles the call
 
   await environment.act(async () => {
     environment.fireEvent.click(environment.screen.getByRole("button", { name: "Close" }));
+    assert.equal(await pending, undefined);
   });
-  assert.equal(await pending, undefined);
-  await until(
-    () => document.querySelector('[data-slot="image-preview"]') === null,
-    "the preview to close",
-  );
+  assert.equal(document.querySelector('[data-slot="image-preview"]'), null);
   rendered.unmount();
 });
 

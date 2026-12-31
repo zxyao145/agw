@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test, { after, afterEach, before } from "node:test";
+import { renderToString } from "react-dom/server";
 
 import { createScratchDirectory } from "@desktop/main/scratch-directory.test-helper";
 import type { AppearanceSettings, InstalledExtension } from "@desktop/shared/contracts";
@@ -163,7 +164,11 @@ function renderTheme(props: Props, save: (next: AppearanceSettings) => Promise<v
         children: React.createElement(Probe),
       }),
     }) as Parameters<DomEnvironment["render"]>[0];
-  const view = environment.render(element(props));
+  // 首屏 HTML 包含 next-themes 的初始化脚本。The initial HTML includes the next-themes bootstrap script.
+  const initial = element(props);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.innerHTML = renderToString(initial);
+  const view = environment.render(initial, { container, hydrate: true });
   return {
     rerender: (next: Partial<Props>) => view.rerender(element({ ...props, ...next })),
     unmount: () => view.unmount(),
@@ -339,7 +344,7 @@ test("availability is not judged before the first extension state arrives", asyn
   const host = createHost(() => list);
   const { calls, save } = recordingSave();
   renderTheme({ appearance: appearance({ theme: "soft-theme:soft" }), host }, save);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await environment.waitFor(() => assert.equal(current?.publishedTheme?.theme.id, "default"));
   assert.deepEqual(calls, []);
   assert.deepEqual(writtenVariables(), []);
 
@@ -441,14 +446,15 @@ test("setMode saves the mode before next-themes applies it", async () => {
   const view = renderTheme({ appearance: appearance({ mode: "light" }), host }, save);
   await environment.waitFor(() => assert.equal(current?.kind, "light"));
 
-  let done = false;
-  void current!.setMode("dark").then(() => (done = true));
+  const pending = current!.setMode("dark");
   assert.deepEqual(calls, [appearance({ mode: "dark" })]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await environment.waitFor(() => assert.equal(current?.publishedTheme?.theme.kind, "light"));
   assert.equal(root().classList.contains("dark"), false);
 
-  await environment.act(async () => finish());
-  await environment.waitFor(() => assert.ok(done));
+  await environment.act(async () => {
+    finish();
+    await pending;
+  });
   await environment.waitFor(() => assert.ok(root().classList.contains("dark")));
   assert.equal(localStorage.getItem("theme"), "dark");
 });
