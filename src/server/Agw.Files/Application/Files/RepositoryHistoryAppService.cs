@@ -26,6 +26,7 @@ public sealed class RepositoryHistoryAppService
         string reference,
         int skip,
         int limit,
+        RepositoryLogFilter filter,
         CancellationToken ct
     ) =>
         await _history.ReadLogAsync(
@@ -34,8 +35,20 @@ public sealed class RepositoryHistoryAppService
             reference,
             skip,
             limit,
-            ct
+            ct,
+            filter
         );
+
+    public async Task<string> BlameAsync(
+        Guid projectId,
+        string repository,
+        string reference,
+        string path,
+        CancellationToken ct
+    ) => await _history.BlameAsync(await _resolver.ResolveAsync(projectId, ct), repository, reference, path, ct);
+
+    public async Task<RepositoryReferences> ReferencesAsync(Guid projectId, string repository, CancellationToken ct) =>
+        await _history.ReferencesAsync(await _resolver.ResolveAsync(projectId, ct), repository, ct);
 
     public async Task<RepositoryCommitDetail> ReadCommitAsync(
         Guid projectId,

@@ -885,14 +885,18 @@ export function VirtualList<T>({
   overscan?: number;
   className?: string;
   label: string;
-  role?: "list" | "grid";
+  role?: "list" | "grid" | "tree";
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const itemKey = React.useCallback(
+    (index: number) => (getItemKey ? getItemKey(items[index]!, index) : index),
+    [getItemKey, items],
+  );
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: typeof estimateSize === "number" ? () => estimateSize : estimateSize,
-    getItemKey: (index) => (getItemKey ? getItemKey(items[index]!, index) : index),
+    getItemKey: itemKey,
     overscan,
   });
   const rows = virtualizer.getVirtualItems();
@@ -916,7 +920,7 @@ export function VirtualList<T>({
             key={row.key}
             ref={virtualizer.measureElement}
             data-index={row.index}
-            role={role === "list" ? "listitem" : "row"}
+            role={role === "tree" ? "presentation" : role === "list" ? "listitem" : "row"}
             className="ui-virtual-list-row"
             style={{ transform: `translateY(${row.start}px)` }}
           >

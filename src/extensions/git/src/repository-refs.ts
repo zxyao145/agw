@@ -9,6 +9,7 @@ import { readProxyUrl } from "./proxy-settings";
 import { broadcastRefsChanged } from "./refs-events";
 import type { RefPickerGroup } from "./ui";
 import { errorMessage, useViewVisible } from "./view";
+import type { GitDialogRequest, GitDialogResult } from "./workspace-dialog";
 
 export function useRepositoryWatch(
   api: ExtensionApi,
@@ -264,17 +265,38 @@ export function branchRefGroups(branches: RepositoryBranchList | null): RefPicke
   return groups.filter((group) => group.options.length > 0);
 }
 
+export async function selectRemote(
+  api: ExtensionApi,
+  projectId: string,
+  repository: string,
+  operation: "Push" | "Fetch",
+  upstream?: string | null,
+) {
+  const { remotes } = await api.repositories.references({ projectId, repository, fresh: true });
+  if (!remotes.length) throw new Error("Add a remote in More → Remotes.");
+  if (remotes.length === 1) return remotes[0];
+  const initial = remotes.find((name) => upstream?.startsWith(name + "/")) ?? remotes[0]!;
+  const choice = await api.ui.showWorkspaceDialog<GitDialogResult>("operation-dialog", {
+    kind: "pick-remote",
+    remotes,
+    initial,
+    operation,
+  } satisfies GitDialogRequest);
+  return choice?.remote;
+}
+
 export async function fetchRepositoryRefs(
   api: ExtensionApi,
   projectId: string,
   repository: string,
-  options: { remoteBranch?: string; skipSender?: boolean } = {},
+  options: { remoteBranch?: string; remote?: string; skipSender?: boolean } = {},
 ): Promise<RepositoryBranchList> {
   const proxyUrl = await readProxyUrl(api);
   const branches = await api.repositories.fetch({
     projectId,
     repository,
     proxyUrl,
+    ...(options.remote && { remote: options.remote }),
     ...(options.remoteBranch && { remoteBranch: options.remoteBranch }),
   });
   broadcastRefsChanged(api, projectId, repository, { skipSender: options.skipSender });
@@ -322,12 +344,38 @@ export function useFetchAndRefresh(
   onError: (message: string) => void,
 ) {
   const [fetching, setFetching] = useState(false);
+  const pending = useRef<{ repository: string; request: Promise<RepositoryBranchList> } | null>(
+    null,
+  );
+
+  function refreshOnChange(change: RepositoryEvent, reload: () => Promise<void>) {
+    if (change === "files") return;
+    const fetch = pending.current;
+    // 重连时复用正在读取的分支列表，后续 refs 通知仍会触发刷新。
+    // Reuse the pending branch page on reconnect. Later ref notifications still trigger a refresh.
+    if (change === "ready" && fetch && fetch.repository === repository)
+      return fetch.request.then(
+        () => undefined,
+        () => reload(),
+      );
+    return reload();
+  }
+
   async function fetchAndRefresh() {
     if (!repository) return;
     setFetching(true);
     onError("");
     try {
-      const firstPage = await fetchRepositoryRefs(api, projectId, repository, { skipSender: true });
+      const remote = await selectRemote(api, projectId, repository, "Fetch");
+      if (!remote) return;
+      const request = fetchRepositoryRefs(api, projectId, repository, {
+        remote,
+        skipSender: true,
+      });
+      pending.current = { repository, request };
+      const firstPage = await request.finally(() => {
+        pending.current = null;
+      });
       await refresh(firstPage);
     } catch (caught) {
       onError(errorMessage(caught));
@@ -335,5 +383,5 @@ export function useFetchAndRefresh(
       setFetching(false);
     }
   }
-  return { fetching, fetchAndRefresh };
+  return { fetching, fetchAndRefresh, refreshOnChange };
 }

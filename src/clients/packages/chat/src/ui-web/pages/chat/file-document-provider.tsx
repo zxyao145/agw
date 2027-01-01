@@ -101,8 +101,11 @@ function useFileContent(
     ...emptyContent,
     isLoadingContent: true,
   });
+  const previousRequest = React.useRef<FileRequest | null>(null);
   React.useEffect(() => {
     let current = true;
+    const refreshingDiff = request?.showDiff && request === previousRequest.current;
+    previousRequest.current = request;
     if (!directoryAvailable) {
       setContent({
         ...emptyContent,
@@ -114,7 +117,8 @@ function useFileContent(
       setContent(emptyContent);
       return;
     }
-    setContent({ ...emptyContent, isLoadingContent: true });
+    // 暂存后保留编辑器和滚动位置。Keep the editor and scroll position when staging a change.
+    if (!refreshingDiff) setContent({ ...emptyContent, isLoadingContent: true });
     // 选择仍然有效时开始读取。Start the read only if this selection survives the current commit.
     void Promise.resolve().then(async () => {
       if (!current) return;

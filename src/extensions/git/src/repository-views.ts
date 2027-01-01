@@ -1,7 +1,12 @@
-import type { ExtensionApi } from "@agw/extension-sdk";
+import type { ExtensionApi, RepositoryLogFilter } from "@agw/extension-sdk";
 import { boundedTitle, tabKey } from "./file-tab-options";
 
-export type HistoryParams = { repository: string; ref: string; commit?: string };
+export type HistoryParams = {
+  repository: string;
+  ref: string;
+  commit?: string;
+  filter?: RepositoryLogFilter;
+};
 export type CompareParams = { repository: string; left: string; right: string };
 
 export async function openHistory(

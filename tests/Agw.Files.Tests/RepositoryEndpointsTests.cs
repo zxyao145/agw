@@ -18,7 +18,22 @@ public sealed class RepositoryEndpointsTests
     public async Task MergeAsync_MissingQueryOrInvalidBody_ReturnsApiResultError()
     {
         var projectId = Guid.NewGuid();
-        foreach (var path in new[] { "branches", "log", "commit", "commit-diff", "compare", "tree", "blob" })
+        foreach (
+            var path in new[]
+            {
+                "branches",
+                "log",
+                "commit",
+                "commit-diff",
+                "compare",
+                "tree",
+                "blob",
+                "references",
+                "blame",
+                "line-diff",
+                "file-line-diff",
+            }
+        )
         {
             using var missingQuery = await _fixture.Client.GetAsync($"{Prefix}/{path}?projectId={projectId}", Token);
             await AssertErrorAsync(missingQuery, ErrorCodes.InvalidParam);
@@ -63,6 +78,10 @@ public sealed class RepositoryEndpointsTests
         [
             ("fetch", new { projectId }),
             ("push", new { projectId, repository = "example" }),
+            ("edit-reference", new { projectId, repository = "example" }),
+            ("edit-history", new { projectId, repository = "example" }),
+            ("stage-lines", new { projectId, repository = "example" }),
+            ("discard-change", new { projectId, repository = "example" }),
             (
                 "commit-changes",
                 new
@@ -131,6 +150,10 @@ public sealed class RepositoryEndpointsTests
                     ("watch", ""),
                     ("branches", ""),
                     ("log", $"&ref={branch}"),
+                    ("references", ""),
+                    ("blame", $"&ref={branch}&path=README.md"),
+                    ("line-diff", $"&branch={branch}&path=README.md"),
+                    ("file-line-diff", "&path=README.md"),
                     ("commit", $"&commit={commit}"),
                     ("commit-diff", $"&commit={commit}&path=README.md"),
                     ("compare", $"&left={branch}&right={branch}"),
@@ -148,6 +171,10 @@ public sealed class RepositoryEndpointsTests
                 {
                     "fetch",
                     "push",
+                    "edit-reference",
+                    "edit-history",
+                    "stage-lines",
+                    "discard-change",
                     "create-branch",
                     "merge",
                     "rebase",
@@ -164,6 +191,19 @@ public sealed class RepositoryEndpointsTests
                         projectId,
                         repository = "restricted-repository",
                         branch,
+                        edit = new
+                        {
+                            action = "reset",
+                            name = "example",
+                            branch,
+                            expectedHead = commit,
+                            commit,
+                            mode = "hard",
+                        },
+                        path = "README.md",
+                        status = "modified",
+                        version = "initial",
+                        lines = new[] { 1 },
                         message = "Do not change this repository",
                         name = "new-branch",
                         startPoint = branch,
@@ -178,6 +218,56 @@ public sealed class RepositoryEndpointsTests
                 await AssertErrorAsync(response, ErrorCodes.ResourceNotFound);
             }
         }
+    }
+
+    [Fact]
+    public async Task FileLineDiffAsync_ProjectFile_ReturnsTheCheckoutAndRelativePathForStaging()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(_fixture.Root, "file-line-diff")).FullName;
+        var path = Directory.CreateDirectory(Path.Combine(root, "project")).FullName;
+        using var repo = TempGitRepository.InitializeIn(path);
+        repo.Git("symbolic-ref", "HEAD", "refs/heads/main");
+        repo.Write("README.md", "original\n");
+        repo.CommitAll();
+        var project = await _fixture.CreateProjectAsync(root);
+        const string checkout = ".worktrees/alpha/project";
+        var linked = Path.Combine(root, checkout);
+        repo.Git("worktree", "add", "-b", "feature/topic", linked);
+        repo.Write("README.md", "main edit\n");
+        await File.WriteAllTextAsync(Path.Combine(linked, "README.md"), "linked edit\n", Token);
+        foreach (
+            var (directory, branch, text) in new[]
+            {
+                ("project", "main", "main edit\n"),
+                (checkout, "feature/topic", "linked edit\n"),
+            }
+        )
+        {
+            using var response = await _fixture.Client.GetAsync(
+                $"{Prefix}/file-line-diff?projectId={project.Id}&path={directory}/README.md",
+                Token
+            );
+            response.EnsureSuccessStatusCode();
+            var data = (await response.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("data");
+            Assert.Equal("project", data.GetProperty("repository").GetString());
+            Assert.Equal(branch, data.GetProperty("branch").GetString());
+            Assert.Equal("README.md", data.GetProperty("path").GetString());
+            Assert.Equal(text, data.GetProperty("diff").GetProperty("lines")[1].GetProperty("text").GetString());
+        }
+        using var invalid = await _fixture.Client.GetAsync(
+            $"{Prefix}/file-line-diff?projectId={project.Id}&path=project/../README.md",
+            Token
+        );
+        await AssertErrorAsync(invalid, ErrorCodes.InvalidParam);
+        repo.Git("worktree", "move", linked, Path.Combine(root, "alternate"));
+        using var moved = await _fixture.Client.GetAsync(
+            $"{Prefix}/file-line-diff?projectId={project.Id}&path=alternate/README.md",
+            Token
+        );
+        moved.EnsureSuccessStatusCode();
+        var result = (await moved.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("data");
+        Assert.Equal("project", result.GetProperty("repository").GetString());
+        Assert.Equal("feature/topic", result.GetProperty("branch").GetString());
     }
 
     [Fact]

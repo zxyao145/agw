@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -180,7 +180,10 @@ test("FeatureDialog_CheckedRepository_CentresTheCheckMark", async (t) => {
 
 async function openRepository(t: TestContext, view: string) {
   const { page, errors } = await fixture.newPage();
-  t.after(() => page.close());
+  t.after(async () => {
+    await page.unrouteAll({ behavior: "wait" });
+    await page.close();
+  });
   await page.route("**/__agw/theme-defaults.css", (route) =>
     route.fulfill({ path: resolve(fixtureBuild, "theme-defaults.css") }),
   );
@@ -216,6 +219,356 @@ async function assertMenuInsideViewport(page: Page) {
   assert.ok(bounds.top >= 0 && bounds.bottom <= bounds.viewportHeight, JSON.stringify(bounds));
   assert.equal(bounds.hiddenWidth, 0);
 }
+
+test("History_SearchBlameAndTags_UsesSelectedCommit", async (t) => {
+  const { page, errors, git, newer } = await openRepository(t, "history");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  await page.getByRole("button", { name: "Search history" }).click();
+  await page.getByRole("textbox", { name: "Author" }).fill("Agw Tests");
+  await page.getByRole("textbox", { name: "Commit message" }).fill("newer");
+  await page.getByRole("textbox", { name: "File path" }).fill("newer.txt");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByText("1 matching commit").waitFor();
+  const row = page.locator(`[data-commit-id="${newer}"]`);
+  await row.click();
+  await page.getByRole("button", { name: "Blame", exact: true }).click();
+  await page.locator(".git-blame").filter({ hasText: "Newer" }).waitFor();
+  await page.getByRole("button", { name: "Done" }).click();
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Create tag…" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("test-tag");
+  await page.getByRole("button", { name: "Create tag", exact: true }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(git("rev-parse", "refs/tags/test-tag"), newer);
+  assert.deepEqual(errors, []);
+});
+
+test("History_InteractiveRebaseAndRevert_ChangesOnlyTargetBranch", async (t) => {
+  const { page, errors, git, older } = await openRepository(t, "history");
+  const base = git("rev-parse", "main");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  await page.locator(`[data-commit-id="${older}"]`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Interactive rebase from here…" }).click();
+  await page.getByRole("combobox", { name: "Action for Newer commit" }).click();
+  await page.getByRole("option", { name: "squash" }).click();
+  await page.getByRole("button", { name: "Start rebase" }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(git("rev-parse", "B^"), base);
+  const tip = git("rev-parse", "B");
+  await page.locator(`[data-commit-id="${tip}"]`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Revert…" }).click();
+  await page.getByRole("button", { name: "Revert", exact: true }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(git("rev-parse", "B^"), tip);
+  assert.equal(git("diff", "main", "B"), "");
+  assert.equal(git("rev-parse", "main"), base);
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_StageLinesInLargeFile_TransfersTheDiffAndStagesOnlyTheSelection", async (t) => {
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const path = resolve(workspace, "project", "openapi.json");
+  const original = await readFile(
+    resolve(import.meta.dirname, "../../packages/api/openapi.json"),
+    "utf8",
+  );
+  await writeFile(path, original);
+  git("add", "openapi.json");
+  await writeFile(path, "first change\n" + original + "\nlast change\n");
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "openapi.json (Modified)" }).click();
+  const stage = page.getByRole("button", { name: "Stage hunk" });
+  await stage.nth(1).waitFor();
+  await stage.first().click();
+  await stage.nth(1).waitFor({ state: "detached" });
+  assert.equal(git("show", ":openapi.json"), "first change\n" + original.trimEnd());
+  assert.equal(await readFile(path, "utf8"), "first change\n" + original + "\nlast change\n");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_InlineStagedSelection_UnstagesOnlySelectedLinesAndKeepsWorkingChanges", async (t) => {
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const path = resolve(workspace, "project", "README.md");
+  await writeFile(path, "Base\nfirst\nsecond\nthird\n");
+  git("add", "README.md");
+  await writeFile(path, "Base\nfirst\nsecond\nthird\nworking only\n");
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md (Modified)" }).first().click();
+  await page.getByRole("button", { name: "Unstage hunk" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Discard hunk" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Stage hunk", exact: true }).count(), 0);
+  await page.locator(".editor.modified .line-numbers").getByText("3", { exact: true }).click();
+  await page.getByRole("button", { name: "Unstage selected lines" }).click();
+  await page
+    .locator(".editor.modified .view-line")
+    .filter({ hasText: "second" })
+    .waitFor({ state: "detached" });
+  assert.equal(git("show", ":README.md"), "Base\nfirst\nthird");
+  assert.equal(await readFile(path, "utf8"), "Base\nfirst\nsecond\nthird\nworking only\n");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_InlineReftableWorktree_PreviewsOnlyTheSelectedFile", async (t) => {
+  const help = spawnSync("git", ["refs", "migrate", "-h"], { encoding: "utf8" });
+  if (!(help.stdout + help.stderr).includes("--no-reflog"))
+    return t.skip("Git does not support migrating repositories with reflogs.");
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const directory = ".worktrees/topic/project";
+  const checkout = resolve(workspace, directory);
+  git("refs", "migrate", "--ref-format=reftable");
+  git("worktree", "add", checkout, "A");
+  await writeFile(resolve(checkout, "README.md"), "Base\nfirst\nsecond\n");
+  await page.reload();
+  await page.getByRole("region", { name: "Worktrees" }).locator('[data-branch="A"]').click();
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md (Modified)" }).click();
+  await page.locator(".editor.modified .line-numbers").getByText("2", { exact: true }).click();
+  const requests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/files/repositories") && request.method() === "GET")
+      requests.push(url);
+  });
+  const staged = page.waitForResponse((response) =>
+    response.url().endsWith("/repositories/stage-lines"),
+  );
+  await page.getByRole("button", { name: "Stage selected lines" }).click();
+  assert.equal((await staged).status(), 200);
+  assert.deepEqual(
+    requests.map((url) => url.pathname),
+    ["/api/files/repositories/file-line-diff"],
+  );
+  assert.equal(requests[0]!.searchParams.get("path"), `${directory}/README.md`);
+  assert.equal(git("-C", checkout, "show", ":README.md"), "Base\nfirst");
+  assert.equal(git("show", ":README.md"), "Base");
+  assert.equal(await readFile(resolve(checkout, "README.md"), "utf8"), "Base\nfirst\nsecond\n");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_InlineStagedNavigation_JumpsBetweenHunksAndUnstagesInPlace", async (t) => {
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const path = resolve(workspace, "project", "README.md");
+  const base = Array.from({ length: 320 }, (_, i) => `row ${i + 1}\n`).join("");
+  await writeFile(path, base);
+  git("add", "README.md");
+  git("commit", "-m", "Baseline");
+  const text = base
+    .replace("row 10\n", "first\n")
+    .replace("row 160\n", "middle\n")
+    .replace("row 310\n", "last\n");
+  await writeFile(path, text);
+  git("add", "README.md");
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md (Modified)" }).click();
+  const unstage = page.getByRole("button", { name: "Unstage hunk" });
+  await unstage.first().waitFor();
+  await page.getByRole("button", { name: "Show full file" }).click();
+  await page.locator(".diff-hidden-lines").first().waitFor({ state: "detached" });
+  const modified = page.locator(".editor.modified .view-line");
+  const previous = page.getByRole("button", { name: "Previous hunk" });
+  const next = page.getByRole("button", { name: "Next hunk" });
+  await modified.filter({ hasText: "first" }).click();
+  await next.click();
+  await modified.filter({ hasText: "middle" }).waitFor();
+  await next.click();
+  await modified.filter({ hasText: "last" }).waitFor();
+  await previous.click();
+  await modified.filter({ hasText: "middle" }).waitFor();
+  await unstage.click();
+  await unstage.waitFor({ state: "detached" });
+  assert.equal(git("show", ":README.md"), text.replace("middle\n", "row 160\n").trimEnd());
+  assert.equal(await readFile(path, "utf8"), text);
+  await page.getByRole("button", { name: "Show changes only" }).waitFor();
+  await next.click();
+  await modified.filter({ hasText: "last" }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_InlineFullFile_StagesWithoutReloadingOrLosingScroll", async (t) => {
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const path = resolve(workspace, "project", "README.md");
+  const original = Array.from({ length: 200 }, (_, i) => `row ${i + 1}\n`).join("");
+  await writeFile(path, original);
+  git("add", "README.md");
+  const modified = original.replace("row 5\n", "earlier\n").replace("row 195\n", "later\n");
+  await writeFile(path, modified);
+  let reads = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/files/diff") reads++;
+  });
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md (Modified)" }).last().click();
+  const hidden = page.locator(".diff-hidden-lines");
+  await hidden.first().waitFor({ state: "attached" });
+  const full = page.getByRole("button", { name: "Show full file" });
+  await full.click();
+  await hidden.first().waitFor({ state: "detached" });
+  const editor = page.locator('[data-code-view="diff"] .editor.modified');
+  const sameEditor = await editor.elementHandle();
+  await editor.locator(".view-line").filter({ hasText: "earlier" }).click();
+  await page.getByRole("button", { name: "Next hunk" }).click();
+  const lastLine = editor.locator(".view-line").filter({ hasText: "later" });
+  await lastLine.waitFor();
+  await page.locator(".editor.original .line-numbers").getByText("200", { exact: true }).waitFor();
+  const before = await lastLine.boundingBox();
+  await page.getByRole("button", { name: "Stage hunk", exact: true }).click();
+  await page.locator(".editor.original .view-line").filter({ hasText: "later" }).waitFor();
+  await page.getByRole("button", { name: "Stage hunk" }).waitFor({ state: "detached" });
+  assert.equal(await sameEditor!.evaluate((node) => node.isConnected), true);
+  assert.equal(await hidden.count(), 0);
+  assert.equal((await lastLine.boundingBox())?.y, before?.y);
+  assert.equal(reads, 1);
+  assert.equal(git("show", ":README.md"), original.replace("row 195\n", "later\n").trimEnd());
+  await page.getByRole("button", { name: "Previous hunk" }).click();
+  await editor.locator(".view-line").filter({ hasText: "earlier" }).waitFor();
+  await page.getByRole("button", { name: "Show changes only" }).click();
+  await hidden.first().waitFor({ state: "attached" });
+  await full.waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_InlineSelection_StagesOneReplacementThenDiscardsTheOther", async (t) => {
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const path = resolve(workspace, "project", "README.md");
+  await writeFile(path, "before\nold A\nold B\nafter\n");
+  git("add", "README.md");
+  await writeFile(path, "before\nnew A\nnew B\nafter\n");
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md (Modified)" }).last().click();
+  const hunk = page.getByRole("button", { name: "Stage hunk" });
+  await hunk.waitFor();
+  const bounds = await hunk.boundingBox();
+  const left = await page.locator('[data-diff-side="original"]').boundingBox();
+  assert.ok(bounds && left && Math.abs(left.x + left.width - bounds.x - bounds.width) < 14);
+  await page.locator(".editor.modified .line-numbers").getByText("2", { exact: true }).click();
+  const staged = page.waitForResponse((response) =>
+    response.url().endsWith("/repositories/stage-lines"),
+  );
+  await page.getByRole("button", { name: "Stage selected lines" }).click();
+  assert.equal((await staged).status(), 200);
+  assert.equal(git("show", ":README.md"), "before\nnew A\nold B\nafter");
+  await page.getByRole("button", { name: "Discard hunk" }).click();
+  await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await page.getByText("No changes detected").waitFor();
+  assert.equal(await readFile(path, "utf8"), "before\nnew A\nold B\nafter\n");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_InlineSelection_StagesTwoDeletedLinesFromOriginal", async (t) => {
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const path = resolve(workspace, "project", "README.md");
+  await writeFile(path, "before\none\ntwo\nthree\nafter\n");
+  git("add", "README.md");
+  await writeFile(path, "before\nafter\n");
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md (Modified)" }).last().click();
+  const stage = page.getByRole("button", { name: "Stage hunk" });
+  await stage.waitFor();
+  await page.locator(".editor.original .line-numbers").getByText("2", { exact: true }).click();
+  await page.keyboard.press("Shift+ArrowDown");
+  const staged = page.waitForResponse((response) =>
+    response.url().endsWith("/repositories/stage-lines"),
+  );
+  await page.getByRole("button", { name: "Stage selected lines" }).click();
+  assert.equal((await staged).status(), 200);
+  await page.locator(".editor.original .view-line").filter({ hasText: "three" }).waitFor();
+  assert.equal(git("show", ":README.md"), "before\nthree\nafter");
+  assert.equal(await readFile(path, "utf8"), "before\nafter\n");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_StageLargeHunk_TransfersAllSelectedLineNumbers", async (t) => {
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const path = resolve(workspace, "project", "README.md");
+  const added = "new line\n".repeat(16000);
+  await writeFile(path, "Base\n" + added);
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md (Modified)" }).click();
+  await page.getByRole("button", { name: "Stage hunk" }).click();
+  await page.getByText("No changes detected").waitFor();
+  assert.equal(git("show", ":README.md"), "Base\n" + added.trimEnd());
+  assert.equal(git("diff", "--name-only"), "");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_StageLinesAndDiscard_KeepsIndexAndOtherHunks", async (t) => {
+  const { page, errors, git, workspace } = await openRepository(t, "sidebar-inline");
+  const path = resolve(workspace, "project", "README.md");
+  const original = "Base\n" + "context\n".repeat(12);
+  await writeFile(path, original);
+  git("add", "README.md");
+  await writeFile(path, "start\n" + original + "end\n");
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md (Modified)" }).last().click();
+  const stage = page.getByRole("button", { name: "Stage hunk" });
+  await stage.nth(1).waitFor();
+  await stage.first().click();
+  await stage.nth(1).waitFor({ state: "detached" });
+  assert.equal(git("show", ":README.md"), ("start\n" + original).trim());
+  assert.match(await readFile(path, "utf8"), /end\n$/);
+  await page.getByRole("button", { name: "Discard changes to README.md" }).click();
+  await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(await readFile(path, "utf8"), "start\n" + original);
+  assert.deepEqual(errors, []);
+});
+
+test("History_DropAndReset_ConfirmsAndUpdatesCheckedOutBranch", async (t) => {
+  const { page, errors, git, older } = await openRepository(t, "history");
+  const base = git("rev-parse", "main");
+  git("switch", "B");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  await page.locator(`[data-commit-id="${older}"]`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Drop commit…" }).click();
+  await page.getByRole("button", { name: "Drop commit", exact: true }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(git("rev-parse", "B^"), base);
+  assert.equal(git("diff", "--name-only", "main", "B"), "newer.txt");
+  await page.locator(`[data-commit-id="${git("rev-parse", "B")}"]`).waitFor();
+  await page.locator(`[data-commit-id="${base}"]`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Reset to this commit…" }).click();
+  await page.getByRole("radio", { name: /^Soft\b/ }).click();
+  await page.getByRole("button", { name: "Reset (soft)" }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(git("rev-parse", "B"), base);
+  assert.equal(git("diff", "--cached", "--name-only"), "newer.txt");
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_RemotesAndUpstream_RenamesBranchAndSelectsPushDestination", async (t) => {
+  const { page, errors, git, older } = await openRepository(t, "sidebar");
+  await page.locator('[data-branch="A"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename branch…" }).click();
+  await page.getByLabel("New name").fill("topic");
+  await page.getByRole("button", { name: "Rename branch", exact: true }).click();
+  await page.locator('[data-branch="topic"]').waitFor();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Remotes…" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("team");
+  await page.getByLabel("Repository URL").fill("https://example.com/team.git");
+  await page.getByRole("button", { name: "Add remote", exact: true }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(git("remote"), "origin\nteam");
+  git("update-ref", "refs/remotes/team/other", older);
+  await page.locator('[data-branch="team/other"]').waitFor();
+  await page.locator('[data-branch="topic"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Set upstream…" }).click();
+  await page.getByRole("button", { name: "Upstream", exact: true }).click();
+  await page.getByRole("option", { name: /other/ }).click();
+  await page.getByRole("button", { name: "Set upstream", exact: true }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(git("rev-parse", "--abbrev-ref", "topic@{u}"), "team/other");
+  await page.locator('[data-branch="topic"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Push…" }).click();
+  assert.equal(await page.getByRole("combobox", { name: "Remote" }).textContent(), "team");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByText('Push "topic" to "team/other"?').waitFor();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.deepEqual(errors, []);
+});
 
 test("History_BranchRebased_ReloadsCommitsAndKeepsSelection", { timeout: 20_000 }, async (t) => {
   const { page, errors, git, older, newer, rpcRequests } = await openRepository(t, "history");
@@ -283,6 +636,39 @@ test("History_Fetch_ReusesReturnedBranchPage", async (t) => {
     [],
   );
   assert.deepEqual(errors, []);
+});
+
+test("History_FailedFetch_ReloadsAfterReconnect", { timeout: 20_000 }, async (t) => {
+  const { page, git, beforeRequest, rpcRequests, disconnect } = await openRepository(t, "history");
+  git("remote", "set-url", "origin", "http://127.0.0.1:1/");
+  await page.reload();
+  await page.getByTestId("history-commit").first().waitFor();
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const reloaded = Promise.withResolvers<void>();
+  beforeRequest(({ method }) => {
+    if (method === "repositories.branches") reloaded.resolve();
+    if (method !== "repositories.fetch") return;
+    started.resolve();
+    return resume.promise;
+  });
+  await page.getByRole("button", { name: "Fetch", exact: true }).click();
+  await started.promise;
+  rpcRequests.length = 0;
+  try {
+    disconnect();
+    const offline = page.getByText("Reconnecting. History may be out of date.");
+    await offline.waitFor();
+    await offline.waitFor({ state: "hidden" });
+    assert.equal(
+      rpcRequests.some(({ method }) => method === "repositories.branches"),
+      false,
+    );
+  } finally {
+    resume.resolve();
+  }
+  await page.getByText(/git fetch failed/i).waitFor();
+  await reloaded.promise;
 });
 
 test(
@@ -1120,7 +1506,43 @@ test(
   },
 );
 
-test("History_SelectCommitAgain_ReusesDetailsDiffAndBlobs", { timeout: 25_000 }, async (t) => {
+test("History_SwitchDetailTabs_ReadsOnlyVisibleContent", async (t) => {
+  const { page, newer, older, rpcRequests, errors } = await openRepository(t, "history");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  const reads = (action: string) =>
+    rpcRequests.filter(({ method }) => method === `repositories.${action}`);
+  await page.locator(`[data-commit-id="${newer}"]`).click();
+  await page.getByRole("list", { name: "Diff for newer.txt" }).waitFor();
+  assert.equal(reads("tree").length, 0);
+  assert.equal(reads("blob").length, 0);
+
+  await page.getByRole("tab", { name: "File tree" }).click();
+  const tree = page.getByRole("tree", { name: "Files at this commit" });
+  await tree.getByRole("button", { name: "newer.txt" }).waitFor();
+  await page.locator(`[data-commit-id="${older}"]`).click();
+  await page.locator(".history-full-hash code").filter({ hasText: older }).waitFor();
+  await tree.getByRole("button", { name: "older.txt" }).waitFor();
+  assert.deepEqual(
+    reads("tree").map(({ input }) => input.ref),
+    [newer, older],
+  );
+  assert.deepEqual(
+    reads("commit-diff").map(({ input }) => input.commit),
+    [newer],
+  );
+
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  await page.getByRole("list", { name: "Diff for older.txt" }).waitFor();
+  assert.deepEqual(
+    reads("commit-diff").map(({ input }) => input.commit),
+    [newer, older],
+  );
+  assert.equal(reads("blob").length, 0);
+  assert.deepEqual(errors, []);
+});
+
+test("History_SelectCommitAgain_ReusesDetailsAndDiff", { timeout: 25_000 }, async (t) => {
   const { page, newer, older, rpcRequests, errors } = await openRepository(t, "history");
   await page.getByRole("button", { name: "History reference" }).click();
   await page.getByRole("option", { name: /^B\b/ }).click();
@@ -1137,6 +1559,53 @@ test("History_SelectCommitAgain_ReusesDetailsDiffAndBlobs", { timeout: 25_000 },
     rpcRequests.slice(start).filter(({ method }) => method.startsWith("repositories.")),
     [],
   );
+  assert.deepEqual(errors, []);
+});
+
+test("History_CodeDiff_HighlightsBothVersionsAndTheCommittedFile", async (t) => {
+  const { page, git, workspace, rpcRequests, errors } = await openRepository(t, "history");
+  git("switch", "A");
+  const path = resolve(workspace, "project", "value.ts");
+  await writeFile(path, "const value = 1;\n");
+  git("add", "value.ts");
+  git("commit", "-m", "Add value");
+  const before = git("rev-parse", "HEAD");
+  await writeFile(path, "const value = 2;\n");
+  git("commit", "-am", "Change value");
+  const after = git("rev-parse", "HEAD");
+  await page.reload();
+  await page.locator(`[data-commit-id="${after}"]`).click();
+  await page.locator(".diff-line-deletion .hljs-keyword").waitFor();
+  await page.locator(".diff-line-addition .hljs-keyword").waitFor();
+  assert.deepEqual(
+    rpcRequests
+      .filter(({ method }) => method === "repositories.blob")
+      .map(({ input }) => input.ref),
+    [before, after],
+  );
+  await page.getByRole("tab", { name: "File tree" }).click();
+  await page.getByRole("button", { name: "value.ts", exact: true }).click();
+  await page.locator(".file-line .hljs-keyword").waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("History_MultipleCommits_SkipsHiddenCommitDetails", async (t) => {
+  const { page, newer, older, rpcRequests, errors } = await openRepository(t, "history");
+  await page.getByRole("button", { name: "History reference" }).click();
+  await page.getByRole("option", { name: /^B\b/ }).click();
+  await page.locator(`[data-commit-id="${newer}"]`).click();
+  await page.getByRole("list", { name: "Diff for newer.txt" }).waitFor();
+  const row = page.locator(`[data-commit-id="${older}"]`);
+  await row.click({ modifiers: ["Shift"] });
+  await page.getByText("2 commits selected").waitFor();
+  assert.deepEqual(
+    rpcRequests
+      .filter(({ method }) => method === "repositories.commit")
+      .map(({ input }) => input.commit),
+    [newer],
+  );
+  await row.click();
+  await page.getByRole("list", { name: "Diff for older.txt" }).waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -1646,6 +2115,45 @@ test("GitSettings_CommitMessageSettings_RestoresLegacyModelAndPersistsInstructio
   await page.reload();
   await selectedModel.waitFor();
   assert.equal(await instructions.inputValue(), defaultPrompt);
+  assert.deepEqual(errors, []);
+});
+
+test("Sidebar_LargeChangeSet_LoadsAndStagesEveryFile", { timeout: 30_000 }, async (t) => {
+  const { page, workspace, projectId, git, beforeRequest, errors } = await openRepository(
+    t,
+    "sidebar",
+  );
+  const directory = resolve(workspace, "project", "changes");
+  await mkdir(directory);
+  const count = 1200;
+  const file = (index: number) => `file-${String(index).padStart(4, "0")}.txt`;
+  for (let index = 0; index < count; index++)
+    await writeFile(resolve(directory, file(index)), `change ${index}\n`);
+  const opened = Promise.withResolvers<unknown>();
+  beforeRequest(({ method, input }) => {
+    if (method === "ui.notify" && input.type === "error") errors.push(String(input.message));
+    if (method === "workspace.openFile") opened.resolve(input.uri);
+  });
+  await page.reload();
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  const files = page.getByRole("tree", { name: "Files", exact: true });
+  await files.locator('[data-path="changes"]').click();
+  await files.locator(`[data-path="changes/${file(0)}"] .status.untracked`).waitFor();
+  assert.ok((await files.getByRole("treeitem").count()) < count);
+  await files.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  const last = `changes/${file(count - 1)}`;
+  await files.locator(`[data-path="${last}"]`).click();
+  assert.equal(await opened.promise, `agw-cloud://local/${projectId}/workspace/project/${last}`);
+  await page.getByRole("tab", { name: "Changes", exact: true }).click();
+  const tree = page.getByRole("tree", { name: "Uncommitted changes" });
+  await tree.locator(`[data-path="${last}"][aria-selected="true"]`).waitFor();
+  await tree.press("Home");
+  await tree.getByRole("treeitem", { name: `Unstaged (${count} files)`, exact: true }).waitFor();
+  await tree.getByRole("button", { name: "Stage All", exact: true }).click();
+  await page.locator('main.sidebar[aria-busy="false"]').waitFor();
+  await tree.press("Home");
+  await tree.getByRole("treeitem", { name: `Staged (${count} files)`, exact: true }).waitFor();
+  assert.equal(git("diff", "--cached", "--name-only").split("\n").length, count);
   assert.deepEqual(errors, []);
 });
 
@@ -2876,6 +3384,26 @@ test("ProjectWorkspace_FeatureWithoutCommitsAhead_AllowsSubmittingMerge", async 
     ["repositories.merge"],
   );
   assert.equal(git("rev-parse", "main"), before);
+  assert.deepEqual(errors, []);
+});
+
+test("ProjectWorkspace_Restore_UsesReturnedWorkspace", async (t) => {
+  const { page, errors, rpcRequests, git } = await openRepository(t, "sync");
+  git("update-ref", "refs/remotes/origin/main", git("rev-parse", "main"));
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  git("switch", "B");
+  await page.reload();
+  const restore = page.getByRole("button", { name: "Restore main" });
+  await restore.waitFor();
+  rpcRequests.length = 0;
+  await restore.click();
+  await page.getByText("project is back on main.").waitFor();
+  await restore.waitFor({ state: "detached" });
+  assert.equal(git("branch", "--show-current"), "main");
+  assert.equal(
+    rpcRequests.some(({ method }) => method === "repositories.get"),
+    false,
+  );
   assert.deepEqual(errors, []);
 });
 

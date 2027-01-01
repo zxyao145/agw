@@ -3,7 +3,6 @@ import { toJsxRuntime, type Jsx } from "hast-util-to-jsx-runtime";
 import type { RootContent } from "hast";
 import { useMemo, type ReactNode } from "react";
 import { VirtualList } from "../ui";
-import { highlightLines } from "./highlight";
 
 /** 渲染一行的 HAST 节点。Renders HAST nodes for one code line. */
 export function renderHighlightedLine(nodes: readonly RootContent[]): ReactNode {
@@ -15,18 +14,16 @@ export function renderHighlightedLine(nodes: readonly RootContent[]): ReactNode 
 
 export function CodeLines({
   content,
-  path,
+  highlighted,
   label,
   className = "code-lines",
 }: {
   content: string;
-  path: string;
+  highlighted: RootContent[][] | null;
   label: string;
   className?: string;
 }) {
-  const source = content.replace(/\r?\n$/u, "");
-  const lines = source.split(/\r?\n/u);
-  const highlighted = useMemo(() => highlightLines(source, path), [path, source]);
+  const lines = useMemo(() => content.replace(/\r?\n$/u, "").split(/\r?\n/u), [content]);
 
   return (
     <VirtualList

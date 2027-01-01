@@ -59,7 +59,7 @@ import {
   matchesHostPermissionHttpUrl,
 } from "../../../../src/shared/extension-host-permissions";
 import type { A2AService } from "./a2a-service";
-import { RepositoryStore } from "./repository-store";
+import { repositoryRequestBody, repositoryRpcResult, RepositoryStore } from "./repository-store";
 import {
   type CloudAccess,
   type CloudFileSystem,
@@ -1265,6 +1265,10 @@ export class ExtensionBridgeBroker {
             "remove-worktree",
             "checkout",
             "set-changes-staged",
+            "stage-lines",
+            "discard-change",
+            "edit-history",
+            "edit-reference",
             "commit-changes",
             "commit-changes-with-options",
             "generate-commit-message",
@@ -1286,10 +1290,11 @@ export class ExtensionBridgeBroker {
               context.request(async (contextSignal) => {
                 try {
                   // 请求体由 Server 按操作校验。The Server validates each operation's body.
-                  return await apiPost(`/api/files/repositories/${operation}`, {
-                    body: params as never,
+                  const result = await apiPost(`/api/files/repositories/${operation}`, {
+                    body: repositoryRequestBody(operation, params) as never,
                     signal: contextSignal,
                   });
+                  return repositoryRpcResult(operation, result);
                 } catch (error) {
                   if (["checkout", "switch", "restore"].includes(operation)) {
                     throw toExtensionServerError(error);
@@ -1298,7 +1303,7 @@ export class ExtensionBridgeBroker {
                 } finally {
                   if (operation !== "generate-commit-message")
                     this.repositories.invalidate(
-                      operation === "set-changes-staged",
+                      ["set-changes-staged", "stage-lines", "discard-change"].includes(operation),
                       typeof params.projectId === "string" ? params.projectId : undefined,
                     );
                 }
@@ -1316,6 +1321,9 @@ export class ExtensionBridgeBroker {
             "blob",
             "branches",
             "log",
+            "references",
+            "blame",
+            "line-diff",
             "commit",
             "commit-diff",
             "compare",

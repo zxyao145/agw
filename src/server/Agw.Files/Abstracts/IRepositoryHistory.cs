@@ -73,6 +73,10 @@ public sealed record RepositoryCommit
 /// <summary>固定 HEAD 的一页提交历史。One page of commit history pinned to a HEAD.</summary>
 public sealed record RepositoryLog(string Head, RepositoryCommit[] Commits, bool HasMore);
 
+public sealed record RepositoryLogFilter(string? Author, string? Message, string? Content, string? Path);
+
+public sealed record RepositoryReferences(string[] Remotes, string[] Tags);
+
 /// <summary>提交相对第一个父提交的一个文件改动。A file change against the commit's first parent.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<RepositoryCommitFileStatus>))]
 public enum RepositoryCommitFileStatus
@@ -177,8 +181,13 @@ public interface IRepositoryHistory
         string reference,
         int skip,
         int limit,
-        CancellationToken ct
+        CancellationToken ct,
+        RepositoryLogFilter? filter = null
     );
+
+    Task<string> BlameAsync(string root, string repository, string reference, string path, CancellationToken ct);
+
+    Task<RepositoryReferences> ReferencesAsync(string root, string repository, CancellationToken ct);
 
     Task<RepositoryCommitDetail> ReadCommitAsync(string root, string repository, string commit, CancellationToken ct);
 

@@ -72,6 +72,12 @@ public sealed record RepositoryTree(string? Checkout, RepositoryTreeEntry[] Entr
 
 public sealed record RepositoryChangeTarget(string Checkout, bool Exists, bool CanReset);
 
+public sealed record RepositoryDiffLine(string Kind, string Text);
+
+public sealed record RepositoryLineDiff(string Version, RepositoryDiffLine[] Lines);
+
+public sealed record RepositoryFileLineDiff(string Repository, string Branch, string Path, RepositoryLineDiff Diff);
+
 /// <summary>
 /// 未提交的改动。An uncommitted change.
 /// <see cref="Status"/> is modified, added, deleted, renamed, untracked or conflicted.
@@ -171,6 +177,37 @@ public interface IRepositoryWorkspace
         string? path,
         bool staged,
         bool directory,
+        CancellationToken ct
+    );
+
+    Task<RepositoryLineDiff> LineDiffAsync(
+        string root,
+        string repository,
+        string branch,
+        string path,
+        CancellationToken ct,
+        bool unstage = false
+    );
+
+    Task<RepositoryFileLineDiff> FileLineDiffAsync(string root, string path, bool unstage, CancellationToken ct);
+
+    Task StageLinesAsync(
+        string root,
+        string repository,
+        string branch,
+        string path,
+        string version,
+        int[] lines,
+        CancellationToken ct,
+        bool unstage = false
+    );
+
+    Task DiscardChangeAsync(
+        string root,
+        string repository,
+        string branch,
+        string path,
+        string status,
         CancellationToken ct
     );
 

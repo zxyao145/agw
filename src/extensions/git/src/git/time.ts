@@ -10,13 +10,30 @@ const RELATIVE_UNITS = [
   [1000, "second"],
 ] as const;
 
+const calendarDate = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const commitTimestamp = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  timeZoneName: "shortOffset",
+});
+const compareTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
 function localDateParts(value: Date): Record<string, string> {
   return Object.fromEntries(
-    new Intl.DateTimeFormat(undefined, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    })
+    calendarDate
       .formatToParts(value)
       .filter(({ type }) => type !== "literal")
       .map(({ type, value: part }) => [type, part]),
@@ -30,10 +47,7 @@ export function formatCommitDate(value: string, now = new Date()): string {
   if (Math.abs(difference) <= RELATIVE_LIMIT_MS) {
     const [unitMs, unit] =
       RELATIVE_UNITS.find(([size]) => Math.abs(difference) >= size) ?? RELATIVE_UNITS.at(-1)!;
-    return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(
-      Math.round(difference / unitMs),
-      unit,
-    );
+    return relativeTime.format(Math.round(difference / unitMs), unit);
   }
 
   const parts = localDateParts(date);
@@ -42,15 +56,7 @@ export function formatCommitDate(value: string, now = new Date()): string {
 
 /** 格式化本地提交时间。Formats a local commit timestamp with its UTC offset. */
 export function formatCommitDateTooltip(value: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    timeZoneName: "shortOffset",
-  }).format(new Date(value));
+  return commitTimestamp.format(new Date(value));
 }
 
 export function formatHistoryListDate(value: string): string {
@@ -68,10 +74,6 @@ export function formatHistoryListDate(value: string): string {
 export function formatCompareDate(value: string): string {
   const date = new Date(value);
   const parts = localDateParts(date);
-  const time = new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(date);
+  const time = compareTime.format(date);
   return `${parts.year}-${parts.month}-${parts.day} ${time}`;
 }

@@ -25,10 +25,27 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: workspaceRoot,
   },
-  webpack(config, { dev }) {
+  webpack(config, { dev, isServer }) {
     // Desktop 使用 Tiptap，构建时排除 Web 的 Markdown 渲染器及其 KaTeX 版本。
     // Desktop uses Tiptap, so exclude the Web Markdown renderer and its version of KaTeX.
     config.resolve.conditionNames = ["agw-desktop", ...(config.resolve.conditionNames ?? ["..."])];
+    if (dev && !isServer) {
+      // Monaco 样式单独按需加载，避免组件热更新移除编辑器样式。
+      // Load Monaco styles separately so component hot updates keep the editor stylesheet.
+      config.optimization.splitChunks = {
+        cacheGroups: {
+          default: false,
+          defaultVendors: false,
+          monacoStyles: {
+            type: "css/mini-extract",
+            test: /[\\/]monaco-editor[\\/]/,
+            chunks: "async",
+            name: "monaco-editor-styles",
+            enforce: true,
+          },
+        },
+      };
+    }
     if (dev) {
       config.plugins.push(
         codeInspectorPlugin({

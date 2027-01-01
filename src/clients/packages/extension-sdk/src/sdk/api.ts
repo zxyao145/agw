@@ -91,6 +91,8 @@ export function createExtensionApi(
 
   const call = <T>(method: string, params: unknown = {}, signal?: AbortSignal) =>
     endpoint.request<T>(method, params, { signal });
+  const repositoryJson = async <T>(operation: string, params: unknown): Promise<T> =>
+    JSON.parse(await call<string>(`repositories.${operation}`, params)) as T;
 
   const documentHost: DocumentSessionHost = {
     setSaveStatus: (status) => call("documents.setSaveStatus", { status }),
@@ -334,7 +336,7 @@ export function createExtensionApi(
     },
     repositories: {
       get: (projectId) => call("repositories.get", { projectId }),
-      snapshot: (input) => call("repositories.snapshot", input),
+      snapshot: (input) => repositoryJson("snapshot", input),
       watch: async (projectId, listener, signal) => {
         const watchId = crypto.randomUUID();
         const subscription = subscribe(router, "repositories.changed", (data) => {
@@ -361,14 +363,22 @@ export function createExtensionApi(
       rebase: (input) => call("repositories.rebase", input),
       cherryPick: (input) => call("repositories.cherry-pick", input),
       restoreDefaultBranch: (input) => call("repositories.restore", input),
-      branches: (input) => call("repositories.branches", input),
-      log: (input) => call("repositories.log", input),
-      commit: (input) => call("repositories.commit", input),
+      branches: (input) => repositoryJson("branches", input),
+      log: (input) => repositoryJson("log", input),
+      references: (input) => repositoryJson("references", input),
+      editReference: (input) => call("repositories.edit-reference", input),
+      editHistory: (input) => call("repositories.edit-history", input),
+      blame: (input) => call("repositories.blame", input),
+      lineDiff: (input) => repositoryJson("line-diff", input),
+      stageLines: (input) =>
+        call("repositories.stage-lines", { ...input, lines: JSON.stringify(input.lines) }),
+      discardChange: (input) => call("repositories.discard-change", input),
+      commit: (input) => repositoryJson("commit", input),
       commitDiff: (input) => call("repositories.commit-diff", input),
-      compare: (input) => call("repositories.compare", input),
-      tree: (input) => call("repositories.tree", input),
-      changes: (input) => call("repositories.changes", input),
-      setChangesStaged: (input) => call("repositories.set-changes-staged", input),
+      compare: (input) => repositoryJson("compare", input),
+      tree: (input) => repositoryJson("tree", input),
+      changes: (input) => repositoryJson("changes", input),
+      setChangesStaged: (input) => repositoryJson("set-changes-staged", input),
       commitChanges: (input) => call("repositories.commit-changes", input),
       commitChangesWithOptions: (input) => call("repositories.commit-changes-with-options", input),
       listCommitMessageModels: () => call("repositories.list-commit-message-models", {}),

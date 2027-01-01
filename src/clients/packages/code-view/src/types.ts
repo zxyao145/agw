@@ -77,8 +77,24 @@ export interface CodeDiffSide extends CodeViewSideProps {
   present: boolean;
 }
 
+/** Monaco 行号从 1 开始，空侧的结束行号为 0。Monaco uses one-based lines and end 0 for an empty side. */
+export interface CodeDiffChange {
+  originalStartLineNumber: number;
+  originalEndLineNumber: number;
+  modifiedStartLineNumber: number;
+  modifiedEndLineNumber: number;
+}
+
+export interface CodeDiffTarget {
+  changes: readonly CodeDiffChange[];
+  selection?: { side: "original" | "modified"; start: number; end: number };
+}
+
 export interface CodeDiffViewerProps {
   filePath: string;
   original: CodeDiffSide;
   modified: CodeDiffSide;
+  showUnchanged?: boolean;
+  renderToolbar?(goToDiff: (direction: "previous" | "next") => void): React.ReactNode;
+  renderDiffActions?(target: CodeDiffTarget): React.ReactNode;
 }

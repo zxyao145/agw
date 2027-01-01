@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace Agw.Files.Infrastructure.Git;
 
 /// <summary>创建或更新分支。Creates or updates branches in place.</summary>
-public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
+public sealed partial class RepositoryBranchOperations : IRepositoryBranchOperations
 {
     private const int MaxCherryPickCommits = 200;
     private static readonly Version MinimumGitVersion = new(2, 40);
@@ -122,31 +122,27 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
         string repository,
         string? proxyUrl,
         CancellationToken ct,
-        string? remoteBranch = null
+        string? remoteBranch = null,
+        string? remote = null
     )
     {
         await using var lease = await RepositoryLayout.AcquireWorktreesLockAsync(_locks, root, ct);
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, lease.Token);
-        string[] arguments = ["fetch", "--prune", "origin"];
+        var remotes = await _refs.RemotesAsync(main, lease.Token);
+        string[] arguments;
         if (remoteBranch is not null)
         {
-            var remotes = await _git.RunCheckedAsync(main, ["remote"], lease.Token);
-            var remote = remotes
-                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                .Where(name => remoteBranch.StartsWith(name + "/", StringComparison.Ordinal))
-                .MaxBy(name => name.Length);
-            if (remote is null)
-                throw new AgwException(ErrorCodes.InvalidParam, "A configured remote branch is required.");
+            remote = RemoteForBranch(remotes, remoteBranch);
             var branch = remoteBranch[(remote.Length + 1)..];
             await _refs.ValidateBranchNameAsync(main, branch, lease.Token);
             arguments = ["fetch", "--", remote, $"+refs/heads/{branch}:refs/remotes/{remoteBranch}"];
         }
-        await _git.RunCheckedAsync(
-            main,
-            arguments,
-            new GitRunOptions { ProxyUrl = proxyUrl, FailureErrorCode = ErrorCodes.GitRemoteOperationFailed },
-            lease.Token
-        );
+        else
+        {
+            remote = RequireRemote(remotes, remote);
+            arguments = ["fetch", "--prune", "--", remote];
+        }
+        await _git.RunCheckedAsync(main, arguments, RemoteOptions(remote, proxyUrl), lease.Token);
         return await _history.ListBranchesAsync(root, repository, lease.Token);
     }
 
@@ -156,7 +152,9 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
         string branch,
         string? proxyUrl,
         CancellationToken ct,
-        string? forceWithLease = null
+        string? forceWithLease = null,
+        string? remote = null,
+        string? destination = null
     )
     {
         if (forceWithLease is { Length: > 0 } && !GitRefs.IsCommitId(forceWithLease))
@@ -166,19 +164,18 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
         await _refs.ValidateBranchNameAsync(main, branch, lease.Token);
         var local = await _refs.ResolveLocalBranchAsync(main, branch, lease.Token);
         var upstream = await _refs.ReadUpstreamAsync(main, local.FullName, lease.Token);
+        remote = RequireRemote(await _refs.RemotesAsync(main, lease.Token), remote);
+        destination ??= branch;
+        await _refs.ValidateBranchNameAsync(main, destination, lease.Token);
+        var remoteRef = $"{GitRefs.LocalReferencePrefix}{destination}";
         // 仅推送选中的分支，保留已有的上游。Push only the selected branch and preserve existing tracking.
         var arguments = new List<string> { "push", "--no-follow-tags", "--recurse-submodules=no" };
         if (forceWithLease is not null)
-            arguments.Add($"--force-with-lease={local.FullName}:{forceWithLease}");
+            arguments.Add($"--force-with-lease={remoteRef}:{forceWithLease}");
         if (upstream.Length == 0)
             arguments.Add("--set-upstream");
-        arguments.AddRange(["--", "origin", $"{local.FullName}:{local.FullName}"]);
-        await _git.RunCheckedAsync(
-            main,
-            arguments,
-            new GitRunOptions { ProxyUrl = proxyUrl, FailureErrorCode = ErrorCodes.GitRemoteOperationFailed },
-            lease.Token
-        );
+        arguments.AddRange(["--", remote, $"{local.FullName}:{remoteRef}"]);
+        await _git.RunCheckedAsync(main, arguments, RemoteOptions(remote, proxyUrl), lease.Token);
         return await _history.ListBranchesAsync(root, repository, lease.Token);
     }
 
@@ -420,6 +417,18 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
         return update;
     }
 
+    private async Task RequireHeadAsync(string worktree, string branch, string expected, CancellationToken ct)
+    {
+        var head = (await _git.RunCheckedAsync(worktree, ["rev-parse", "--verify", "HEAD"], ct)).Trim();
+        var symbolicHead = await _git.RunAsync(worktree, ["symbolic-ref", "--quiet", "HEAD"], ct);
+        if (
+            head != expected
+            || !symbolicHead.IsSuccess
+            || symbolicHead.StandardOutput.Trim() != $"{GitRefs.LocalReferencePrefix}{branch}"
+        )
+            throw Moved(branch);
+    }
+
     private async Task ApplyInWorktreeAsync(
         string root,
         string main,
@@ -430,14 +439,7 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
     {
         var worktree = RepositoryLayout.RequireCheckoutPath(root, relative);
         await RepositoryLayout.RequireSameRepositoryAsync(_git, main, worktree, ct);
-        var head = (await _git.RunCheckedAsync(worktree, ["rev-parse", "--verify", "HEAD"], ct)).Trim();
-        var symbolicHead = await _git.RunAsync(worktree, ["symbolic-ref", "--quiet", "HEAD"], ct);
-        if (
-            head != update.Before
-            || !symbolicHead.IsSuccess
-            || symbolicHead.StandardOutput.Trim() != $"{GitRefs.LocalReferencePrefix}{update.Branch}"
-        )
-            throw Moved(update.Branch);
+        await RequireHeadAsync(worktree, update.Branch, update.Before, ct);
 
         ct.ThrowIfCancellationRequested();
         var hookPath = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
@@ -503,7 +505,8 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
         RepositoryCommit source,
         string target,
         string? upstream,
-        CancellationToken ct
+        CancellationToken ct,
+        string? revertParent = null
     )
     {
         var result = await _git.RunAsync(
@@ -517,7 +520,7 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
                 "--merge-base",
                 baseCommit,
                 tip,
-                source.Id,
+                revertParent ?? source.Id,
             ],
             ct
         );
@@ -527,8 +530,9 @@ public sealed class RepositoryBranchOperations : IRepositoryBranchOperations
         {
             var paths = PathList(ParseConflictPaths(result.StandardOutput));
             var commit = $"{ShortId(source.Id)} {source.Subject}";
-            var message = upstream is not null
-                ? $"Rebasing {target} onto {upstream} stopped at {commit}: conflicts in {paths}."
+            var message =
+                revertParent is not null ? $"Reverting {commit} on {target} conflicts in: {paths}."
+                : upstream is not null ? $"Rebasing {target} onto {upstream} stopped at {commit}: conflicts in {paths}."
                 : $"Cherry-picking {commit} onto {target} conflicts in: {paths}.";
             throw new AgwException(ErrorCodes.RepositoryMergeConflict, $"{message} Nothing was changed.");
         }

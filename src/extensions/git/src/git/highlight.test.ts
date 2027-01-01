@@ -43,3 +43,9 @@ test("HighlightLines_MultilineString_PreservesStringClassesOnEachLine", () => {
 test("HighlightLines_UnknownExtension_ReturnsNull", () => {
   assert.equal(highlightLines("plain", "README"), null);
 });
+
+test("LanguageForPath_PlainText_NeedsNoSourceForHighlighting", () => {
+  for (const path of ["file.txt", "file.TEXT", "file.plaintext"]) {
+    assert.equal(languageForPath(path), null);
+  }
+});

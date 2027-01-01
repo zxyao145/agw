@@ -84,7 +84,9 @@ export function ProjectWorkspace({
   request: OpenRequest;
 }) {
   const [state, setState] = useState<RepositoryWorkspaceState | null>(null);
-  const [defaultRemotes, setDefaultRemotes] = useState<Readonly<Record<string, boolean>>>({});
+  const [defaultRemotes, setDefaultRemotes] = useState<
+    Readonly<Record<string, string | undefined>>
+  >({});
   const [loadError, setLoadError] = useState("");
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
@@ -92,37 +94,47 @@ export function ProjectWorkspace({
   const [selection, setSelection] = useState<Selection>({ kind: "main" });
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const active = useRef(true);
+  const refreshGeneration = useRef(0);
   const handledRequest = useRef<OpenRequest | null>(null);
   const singleRoot = state?.repositories.some((repo) => repo.path === "") ?? false;
 
-  const refresh = useCallback(async () => {
-    setLoadError("");
-    try {
-      const value = await api.repositories.get(project.id);
-      if (active.current) setState(value);
-      const lists = await Promise.all(
-        value.repositories
-          .filter((repo) => !repo.error)
-          .map(
-            async (repo) =>
-              [
-                repo.name,
-                Boolean(
-                  await findRemoteBranch(
-                    api,
-                    project.id,
-                    repo.name,
-                    `origin/${repo.defaultBranch}`,
-                  ),
-                ),
-              ] as const,
-          ),
-      );
-      if (active.current) setDefaultRemotes(Object.fromEntries(lists));
-    } catch (caught) {
-      if (active.current) setLoadError(errorMessage(caught));
-    }
-  }, [api, project.id]);
+  const refresh = useCallback(
+    async (workspace?: RepositoryWorkspaceState) => {
+      const generation = ++refreshGeneration.current;
+      const current = () => active.current && refreshGeneration.current === generation;
+      setLoadError("");
+      try {
+        const value = workspace ?? (await api.repositories.get(project.id));
+        if (!current()) return;
+        setState(value);
+        const lists = await Promise.all(
+          value.repositories
+            .filter((repo) => !repo.error)
+            .map(async (repo) => {
+              const { remotes } = await api.repositories.references({
+                projectId: project.id,
+                repository: repo.name,
+                fresh: true,
+              });
+              const remote = remotes[0];
+              const source =
+                remote &&
+                (await findRemoteBranch(
+                  api,
+                  project.id,
+                  repo.name,
+                  `${remote}/${repo.defaultBranch}`,
+                ));
+              return [repo.name, source ? source.name : undefined] as const;
+            }),
+        );
+        if (current()) setDefaultRemotes(Object.fromEntries(lists));
+      } catch (caught) {
+        if (current()) setLoadError(errorMessage(caught));
+      }
+    },
+    [api, project.id],
+  );
 
   useEffect(() => {
     active.current = true;
@@ -159,19 +171,15 @@ export function ProjectWorkspace({
     try {
       const value = await operation();
       if (active.current) {
-        if (isRepositoryWorkspaceState(value)) {
-          setState(value);
-          void refresh();
-        } else void refresh();
+        const workspace = isRepositoryWorkspaceState(value) ? value : undefined;
+        void refresh(workspace);
         setNotice(done);
         if (done) api.ui.notify({ type: "success", message: done });
         const repositoriesToRefresh = changedRepositories.length
           ? changedRepositories
-          : isRepositoryWorkspaceState(value)
-            ? value.repositories.map((repo) => repo.name)
-            : [];
+          : (workspace?.repositories.map((repo) => repo.name) ?? []);
         for (const repository of new Set(repositoriesToRefresh))
-          broadcastRefsChanged(api, project.id, repository);
+          broadcastRefsChanged(api, project.id, repository, { skipSender: true });
       }
       return value;
     } catch (caught) {
@@ -277,7 +285,7 @@ export function ProjectWorkspace({
         !(await run(
           `main/${repo.name}`,
           () => sync(repo.name),
-          `${repo.name} synced with origin/${repo.defaultBranch}.`,
+          `${repo.name} synced with ${defaultRemotes[repo.name]}.`,
           [repo.name],
         ))
       )
@@ -291,15 +299,11 @@ export function ProjectWorkspace({
   async function sync(repository: string) {
     const repo = mainDefaults.get(repository);
     if (!repo) throw new Error(`Repository ${repository} is unavailable.`);
+    const source = defaultRemotes[repository];
+    if (!source) throw new Error(`No remote branch for ${repo.defaultBranch}.`);
     const branches = await fetchRepositoryRefs(api, project.id, repository);
-    const remote = await findRemoteBranch(
-      api,
-      project.id,
-      repository,
-      `origin/${repo.defaultBranch}`,
-      branches,
-    );
-    if (!remote) throw new Error(`origin/${repo.defaultBranch} does not exist.`);
+    const remote = await findRemoteBranch(api, project.id, repository, source, branches);
+    if (!remote) throw new Error(`${source} does not exist.`);
     return api.repositories.merge({
       projectId: project.id,
       repository,
@@ -444,7 +448,7 @@ export function ProjectWorkspace({
           {repositories.map((repo) => {
             const key = `main/${repo.name}`;
             const off = offDefault(repo);
-            const hasDefaultRemote = defaultRemotes[repo.name] ?? false;
+            const hasDefaultRemote = Boolean(defaultRemotes[repo.name]);
             return (
               <Row
                 key={key}
@@ -504,13 +508,13 @@ export function ProjectWorkspace({
                         title={
                           hasDefaultRemote
                             ? undefined
-                            : `origin/${repo.defaultBranch} does not exist.`
+                            : `No remote branch for ${repo.defaultBranch}.`
                         }
                         onClick={() =>
                           void run(
                             key,
                             () => sync(repo.name),
-                            `${repo.name} synced with origin/${repo.defaultBranch}.`,
+                            `${repo.name} synced with ${defaultRemotes[repo.name]}.`,
                             [repo.name],
                           )
                         }

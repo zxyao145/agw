@@ -244,9 +244,10 @@ public sealed class FileAppService
         }
 
         var physicalPath = localFileSystem.ResolvePhysicalPath(path);
-        if (!await fileSystem.ExistsFileAsync(path, cancellationToken))
+        await ValidateGitPathAsync(projectId, physicalPath, cancellationToken).ConfigureAwait(false);
+        var exists = await fileSystem.ExistsFileAsync(path, cancellationToken);
+        if (!exists)
         {
-            await ValidateGitPathAsync(projectId, physicalPath, cancellationToken).ConfigureAwait(false);
             var changedFiles = await _gitCommandService.GetChangedFilesAsync(physicalPath, cancellationToken);
             if (
                 changedFiles == null
@@ -258,25 +259,28 @@ public sealed class FileAppService
             }
         }
 
-        await ValidateGitPathAsync(projectId, physicalPath, cancellationToken).ConfigureAwait(false);
-        var diff = await _gitCommandService.GetDiffAsync(physicalPath, cancellationToken, diffScope);
+        // 同时读取补丁和编辑器两侧内容。Read the patch and both editor panes concurrently.
+        var patch = _gitCommandService.GetDiffAsync(physicalPath, cancellationToken, diffScope);
+        var before = _gitCommandService.ReadBlobAsync(
+            physicalPath,
+            diffScope == GitDiffScope.Unstaged ? GitBlobSource.Index : GitBlobSource.Head,
+            cancellationToken
+        );
+        var after = ReadModifiedSideAsync(fileSystem, path, physicalPath, diffScope, exists, cancellationToken);
+        await Task.WhenAll(patch, before, after);
+        var diff = await patch;
+        var original = await before;
+        var modified = await after;
         if (!diff.Success)
         {
             return DiffFailed(diff.Error);
         }
 
-        // 原始侧：unstaged 为暂存区，其他范围为 HEAD。The original side: the index for unstaged, HEAD otherwise.
-        var original = await _gitCommandService.ReadBlobAsync(
-            physicalPath,
-            diffScope == GitDiffScope.Unstaged ? GitBlobSource.Index : GitBlobSource.Head,
-            cancellationToken
-        );
         if (!original.Success)
         {
             return DiffFailed(original.Error);
         }
 
-        var modified = await ReadModifiedSideAsync(fileSystem, path, physicalPath, diffScope, cancellationToken);
         if (!modified.Success)
         {
             return DiffFailed(modified.Error);
@@ -305,6 +309,7 @@ public sealed class FileAppService
         string path,
         string physicalPath,
         GitDiffScope diffScope,
+        bool exists,
         CancellationToken cancellationToken
     )
     {
@@ -313,9 +318,7 @@ public sealed class FileAppService
             return await _gitCommandService.ReadBlobAsync(physicalPath, GitBlobSource.Index, cancellationToken);
         }
 
-        var content = await fileSystem.ExistsFileAsync(path, cancellationToken)
-            ? await fileSystem.ReadAllTextAsync(path, cancellationToken)
-            : null;
+        var content = exists ? await fileSystem.ReadAllTextAsync(path, cancellationToken) : null;
         return new GitBlobResult(true, content, null);
     }
 

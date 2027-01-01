@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildChangesTree, changesTreeRows } from "./changes-tree";
+import { buildChangesTree, changesTreeRows, indexChangeStatuses } from "./changes-tree";
+
+test("IndexChangeStatuses_RecreatedPaths_KeepFirstFileAndDirectoryStatusesSeparate", () => {
+  const statuses = indexChangeStatuses([
+    { path: "src", status: "deleted", stagedStatus: "deleted", unstagedStatus: null },
+    { path: "src/a/one", status: "added", stagedStatus: "added", unstagedStatus: null },
+    { path: "src/a/two", status: "modified", stagedStatus: null, unstagedStatus: "modified" },
+    { path: "src", status: "untracked", stagedStatus: null, unstagedStatus: "untracked" },
+  ]);
+  assert.equal(statuses.get("src"), "deleted");
+  assert.equal(statuses.get("src/"), "added");
+  assert.equal(statuses.get("src/a/"), "added");
+  assert.equal(statuses.get("src/a/two"), "modified");
+  assert.equal(statuses.get("src/a"), undefined);
+});
 
 test("BuildChangesTree_ChangePaths_SortsCompactsAndCountsFiles", () => {
   const renamed = { path: "src/lib/deep/entry.ts", oldPath: "old/entry.ts", status: "renamed" };

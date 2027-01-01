@@ -86,6 +86,18 @@ public sealed record SetChangesStagedRequest
     public bool? Directory { get; init; }
 }
 
+public sealed record StageLinesRequest(
+    Guid ProjectId,
+    string Repository,
+    string Branch,
+    string Path,
+    string Version,
+    int[] Lines,
+    bool? Unstage = null
+);
+
+public sealed record DiscardChangeRequest(Guid ProjectId, string Repository, string Branch, string Path, string Status);
+
 public sealed record ResetChangeRequest
 {
     public required Guid ProjectId { get; init; }
@@ -160,6 +172,7 @@ public sealed record FetchRepositoryRequest
     public required string Repository { get; init; }
     public string? ProxyUrl { get; init; }
     public string? RemoteBranch { get; init; }
+    public string? Remote { get; init; }
 }
 
 public sealed record PushBranchRequest
@@ -173,7 +186,13 @@ public sealed record PushBranchRequest
     public required string Branch { get; init; }
     public string? ProxyUrl { get; init; }
     public string? ForceWithLease { get; init; }
+    public string? Remote { get; init; }
+    public string? Destination { get; init; }
 }
+
+public sealed record EditReferenceRequest(Guid ProjectId, string Repository, RepositoryRefEdit Edit);
+
+public sealed record EditHistoryRequest(Guid ProjectId, string Repository, RepositoryHistoryEdit Edit);
 
 public sealed record CreateBranchRequest
 {

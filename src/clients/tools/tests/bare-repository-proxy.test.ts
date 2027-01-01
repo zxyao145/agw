@@ -49,9 +49,8 @@ async function createHarness(t: TestContext) {
   });
   const host = new RpcEndpoint(port2 as unknown as RpcPort, {
     request(method, params) {
-      const operation =
-        method === "fs.readFile" ? "readFile" : method === "fs.writeFile" ? "writeFile" : null;
-      assert.ok(operation, method);
+      assert.ok(["fs.exists", "fs.readFile", "fs.writeFile"].includes(method), method);
+      const operation = method.slice("fs.".length);
       return filesystem.execute(
         { extensionId: "bare-repository", grantedPermissions: [], storageDirectory: storage },
         { ...(params as object), operation } as ExtensionFileSystemRequest,
@@ -121,7 +120,7 @@ test("ProxySettingsForm_SaveReloadAndClear_PersistsThroughSdkAndFileSystem", asy
   screen.getByRole("heading", { name: "Repository proxy", level: 2 });
   screen.getByText("Proxy for HTTPS repositories in Project A on Local.");
   const input = screen.getByLabelText<HTMLInputElement>("Proxy URL");
-  await waitFor(() => assert.equal(input.disabled, false));
+  await waitFor(() => assert.equal(input.form?.getAttribute("aria-busy"), "false"));
   assert.equal(input.value, "");
 
   fireEvent.change(input, { target: { value: "socks5h://127.0.0.1:7890" } });

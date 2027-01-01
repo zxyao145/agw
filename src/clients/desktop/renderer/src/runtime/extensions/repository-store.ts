@@ -1,4 +1,8 @@
-import type { RepositoryEvent, RepositorySnapshot } from "@agw/extension-sdk";
+import {
+  createExtensionError,
+  type RepositoryEvent,
+  type RepositorySnapshot,
+} from "@agw/extension-sdk";
 import { createParser } from "eventsource-parser";
 
 type Listener = (change: RepositoryEvent) => void;
@@ -12,6 +16,40 @@ type Session = {
 };
 
 const MAX_CACHE_BYTES = 32 * 1024 * 1024;
+
+// 大列表通过 RPC 的文本通道传输，缓存同一份 JSON。
+// Send collections through the RPC text channel and cache the serialized JSON.
+const jsonResults = new Set([
+  "snapshot",
+  "branches",
+  "tree",
+  "changes",
+  "set-changes-staged",
+  "log",
+  "references",
+  "line-diff",
+  "commit",
+  "compare",
+]);
+
+export function repositoryRpcResult(operation: string, value: unknown) {
+  return jsonResults.has(operation) ? JSON.stringify(value) : value;
+}
+
+export function repositoryRequestBody(operation: string, params: Record<string, unknown>) {
+  if (operation !== "stage-lines") return params;
+  const invalid = () =>
+    createExtensionError("ERR_INVALID_ARGUMENT", "Expected an array of line numbers.");
+  if (typeof params.lines !== "string") throw invalid();
+  let lines: unknown;
+  try {
+    lines = JSON.parse(params.lines);
+  } catch {
+    throw invalid();
+  }
+  if (!Array.isArray(lines) || !lines.every(Number.isSafeInteger)) throw invalid();
+  return { ...params, lines };
+}
 
 function cacheKey(operation: string, params: Record<string, unknown>) {
   return JSON.stringify([
@@ -55,7 +93,7 @@ export class RepositoryStore {
   }
 
   private save(entry: Entry, value: unknown) {
-    entry.size = JSON.stringify(value).length * 2;
+    entry.size = (typeof value === "string" ? value : JSON.stringify(value)).length * 2;
     this.size += entry.size;
     while (this.size > MAX_CACHE_BYTES || this.entries.size > 256) {
       this.remove(this.entries.keys().next().value!);
@@ -68,14 +106,15 @@ export class RepositoryStore {
     const remember = (operation: string, params: Record<string, unknown>, value: unknown) => {
       const key = cacheKey(operation, { projectId, repository, ...params });
       if (this.entries.has(key)) return;
+      const result = repositoryRpcResult(operation, value);
       const entry = {
         projectId,
-        result: Promise.resolve(value),
+        result: Promise.resolve(result),
         size: 0,
         mutable: operation !== "branches",
       };
       this.entries.set(key, entry);
-      this.save(entry, value);
+      this.save(entry, result);
     };
     remember("branches", {}, branches);
     if (branch && tree) {
@@ -91,7 +130,7 @@ export class RepositoryStore {
   ): Promise<unknown> {
     const session =
       typeof params.projectId === "string" ? this.sessions.get(params.projectId) : undefined;
-    if (!session?.ready) return load();
+    if (!session?.ready) return load().then((value) => repositoryRpcResult(operation, value));
     if (params.fresh && operation === "snapshot") this.invalidate(false, session.projectId);
     const key = cacheKey(operation, params);
     if (params.fresh) this.remove(key);
@@ -103,22 +142,22 @@ export class RepositoryStore {
     }
     const entry: Entry = {
       projectId: session.projectId,
-      result: load(session.controller.signal),
+      result: load(session.controller.signal).then((value) => {
+        const result = repositoryRpcResult(operation, value);
+        if (this.entries.get(key) === entry) {
+          this.save(entry, result);
+          if (operation === "snapshot")
+            this.rememberSnapshot(session.projectId, value as RepositorySnapshot);
+        }
+        return result;
+      }),
       size: 0,
-      mutable: ["snapshot", "tree", "changes"].includes(operation),
+      mutable: ["snapshot", "tree", "changes", "line-diff"].includes(operation),
     };
     this.entries.set(key, entry);
-    void entry.result.then(
-      (value) => {
-        if (this.entries.get(key) !== entry) return;
-        this.save(entry, value);
-        if (operation === "snapshot")
-          this.rememberSnapshot(session.projectId, value as RepositorySnapshot);
-      },
-      () => {
-        if (this.entries.get(key) === entry) this.remove(key);
-      },
-    );
+    void entry.result.catch(() => {
+      if (this.entries.get(key) === entry) this.remove(key);
+    });
     return entry.result;
   }
 

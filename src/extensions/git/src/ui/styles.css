@@ -1698,8 +1698,35 @@ main.sidebar {
   color: inherit;
 }
 
-.changes-tree-row > .status + .ui-icon-button {
+.changes-tree-row > .status + .ui-icon-button,
+.changes-tree-row > .ui-icon-button + .ui-icon-button {
   margin-inline-start: 0;
+}
+
+.git-blame {
+  flex: none;
+  margin: 0;
+  font: 12px/1.6 var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.git-rebase-row {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.git-rebase-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-rebase-row textarea {
+  grid-column: 1 / -1;
+  width: 100%;
+  resize: vertical;
 }
 
 .changes-tree-row:not(.changes-tree-group):not(:hover):not(:focus-within) > .ui-icon-button {

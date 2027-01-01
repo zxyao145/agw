@@ -23,10 +23,15 @@ public class GitCommandService : IGitCommandService
     );
 
     private readonly ILogger<GitCommandService> _logger;
+    private readonly GitCli _git;
 
     public GitCommandService(ILogger<GitCommandService> logger)
+        : this(logger, new GitCli()) { }
+
+    public GitCommandService(ILogger<GitCommandService> logger, GitCli git)
     {
         _logger = logger;
+        _git = git;
     }
 
     public async Task<GitChangedFiles?> GetChangedFilesAsync(
@@ -105,13 +110,17 @@ public class GitCommandService : IGitCommandService
             return new GitDiffResult(false, string.Empty, NotInRepository);
         }
 
-        IReadOnlyCollection<string> diffArguments = scope switch
+        string[] diffArguments = scope switch
         {
-            GitDiffScope.Staged => ["diff", "--cached", "HEAD", "--", filePath],
-            GitDiffScope.Unstaged => ["diff", "--", filePath],
-            _ => ["diff", "HEAD", "--", filePath],
+            GitDiffScope.Staged => ["--cached", "HEAD"],
+            GitDiffScope.Unstaged => [],
+            _ => ["HEAD"],
         };
-        var diffResult = await RunGitAsync(gitDirectory, diffArguments, cancellationToken);
+        var diffResult = await _git.RunAsync(
+            gitDirectory,
+            ["--literal-pathspecs", "diff", .. diffArguments, "--", filePath],
+            cancellationToken
+        );
         if (diffResult.ExitCode != 0 && !string.IsNullOrEmpty(diffResult.StandardError))
         {
             return new GitDiffResult(false, string.Empty, diffResult.StandardError);
@@ -150,25 +159,23 @@ public class GitCommandService : IGitCommandService
         // FindGitDirectory, as in ResetFileAsync.
         var relativePath = Path.GetRelativePath(gitDirectory, filePath).Replace("\\", "/");
         var objectName = source == GitBlobSource.Head ? $"HEAD:{relativePath}" : $":0:{relativePath}";
-        var verifyResult = await RunGitAsync(
+        // cat-file 在一次查询中区分缺失和空文件，-z 允许路径包含换行。
+        // One cat-file query distinguishes missing and empty files. With -z, paths can contain newlines.
+        var result = await _git.RunAsync(
             gitDirectory,
-            ["rev-parse", "--verify", "--quiet", objectName],
+            ["cat-file", "-z", "--batch=%(objecttype)"],
+            new GitRunOptions { StandardInput = objectName + "\0" },
             cancellationToken
         );
-        if (verifyResult.ExitCode == MissingObjectExitCode)
-        {
+        if (!result.IsSuccess)
+            return new GitBlobResult(false, null, result.StandardError);
+        var output = result.StandardOutput;
+        if (output == $"{objectName} missing\n")
             return new GitBlobResult(true, null, null);
-        }
-
-        if (verifyResult.ExitCode != 0)
-        {
-            return new GitBlobResult(false, null, verifyResult.StandardError);
-        }
-
-        var blobResult = await RunGitAsync(gitDirectory, ["cat-file", "blob", objectName], cancellationToken);
-        return blobResult.ExitCode == 0
-            ? new GitBlobResult(true, blobResult.StandardOutput, null)
-            : new GitBlobResult(false, null, blobResult.StandardError);
+        const string header = "blob\n";
+        return output.StartsWith(header, StringComparison.Ordinal) && output.EndsWith('\n')
+            ? new GitBlobResult(true, output[header.Length..^1], null)
+            : new GitBlobResult(false, null, "Expected a Git blob.");
     }
 
     private static string? MapStatus(char statusCode) =>
@@ -181,15 +188,15 @@ public class GitCommandService : IGitCommandService
             _ => "modified",
         };
 
-    private static async Task<GitDiffResult?> GetUntrackedDiffAsync(
+    private async Task<GitDiffResult?> GetUntrackedDiffAsync(
         string gitDirectory,
         string filePath,
         CancellationToken cancellationToken
     )
     {
-        var untrackedResult = await RunGitAsync(
+        var untrackedResult = await _git.RunAsync(
             gitDirectory,
-            ["ls-files", "--others", "--exclude-standard", "--", filePath],
+            ["--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "--", filePath],
             cancellationToken
         );
         if (untrackedResult.ExitCode != 0 || string.IsNullOrWhiteSpace(untrackedResult.StandardOutput))
@@ -197,30 +204,15 @@ public class GitCommandService : IGitCommandService
             return null;
         }
 
-        var emptyFile = Path.GetTempFileName();
-        try
-        {
-            var diffResult = await RunGitAsync(
-                gitDirectory,
-                ["diff", "--no-index", "--", emptyFile, filePath],
-                cancellationToken
-            );
-            if (string.IsNullOrWhiteSpace(diffResult.StandardOutput))
-            {
-                if (diffResult.ExitCode == 0)
-                {
-                    return new GitDiffResult(true, string.Empty, null);
-                }
-
-                return new GitDiffResult(false, string.Empty, diffResult.StandardError);
-            }
-
-            return new GitDiffResult(true, diffResult.StandardOutput, null);
-        }
-        finally
-        {
-            File.Delete(emptyFile);
-        }
+        var diffResult = await _git.RunAsync(
+            gitDirectory,
+            ["--literal-pathspecs", "diff", "--no-index", "--", "-", filePath],
+            new GitRunOptions { StandardInput = "" },
+            cancellationToken
+        );
+        return diffResult.ExitCode is 0 or 1
+            ? new GitDiffResult(true, diffResult.StandardOutput, null)
+            : new GitDiffResult(false, string.Empty, diffResult.StandardError);
     }
 
     public async Task<GitResetResult> ResetFileAsync(string filePath, CancellationToken cancellationToken = default)
@@ -392,7 +384,7 @@ public class GitCommandService : IGitCommandService
             .ExecuteBufferedAsync(cancellationToken);
     }
 
-    private static string? FindGitDirectory(string filePath)
+    internal static string? FindGitDirectory(string filePath, string? root = null)
     {
         string? directory = Directory.Exists(filePath) ? filePath : Path.GetDirectoryName(filePath);
 
@@ -404,6 +396,8 @@ public class GitCommandService : IGitCommandService
                 return directory;
             }
 
+            if (root is not null && RepositoryLayout.IsSamePath(directory, root))
+                return null;
             directory = Directory.GetParent(directory)?.FullName;
         }
 

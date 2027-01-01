@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Agw.Files.Abstracts;
 using Agw.Files.Infrastructure.Storage;
 using Agw.Shared.Exceptions;
@@ -185,22 +186,73 @@ public sealed class RepositoryHistory : IRepositoryHistory
         string reference,
         int skip,
         int limit,
-        CancellationToken ct
+        CancellationToken ct,
+        RepositoryLogFilter? filter = null
     )
     {
         if (skip < 0 || limit is < 1 or > MaxLogLimit)
             throw new AgwException(ErrorCodes.InvalidParam, $"Use skip >= 0 and a limit between 1 and {MaxLogLimit}.");
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
         var resolved = await _refs.ResolveAsync(main, reference, ct);
-        var commits = await _refs.ReadCommitsAsync(
+        var arguments = new List<string> { "--date-order", $"--skip={skip}", $"--max-count={limit + 1}" };
+        if (filter is not null)
+        {
+            arguments.AddRange(["--fixed-strings", "--regexp-ignore-case"]);
+            if (!string.IsNullOrEmpty(filter.Author))
+                arguments.Add($"--author={filter.Author}");
+            if (!string.IsNullOrEmpty(filter.Message))
+                arguments.Add($"--grep={filter.Message}");
+            if (!string.IsNullOrEmpty(filter.Content))
+                arguments.Add($"-S{filter.Content}");
+            if (!string.IsNullOrEmpty(filter.Path))
+                arguments.Add("--follow");
+        }
+        arguments.Add(resolved.Commit);
+        var commits = await _refs.ReadCommitsAsync(main, arguments, ct, filter?.Path, includeRefs: true);
+        var hasMore = commits.Length > limit;
+        return new RepositoryLog(resolved.Commit, hasMore ? commits[..limit] : commits, hasMore);
+    }
+
+    public async Task<string> BlameAsync(
+        string root,
+        string repository,
+        string reference,
+        string path,
+        CancellationToken ct
+    )
+    {
+        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
+        var resolved = await _refs.ResolveAsync(main, reference, ct);
+        var result = await _git.RunLimitedAsync(
             main,
-            ["--date-order", $"--skip={skip}", $"--max-count={limit + 1}", resolved.Commit],
+            [
+                "--literal-pathspecs",
+                "blame",
+                "--no-progress",
+                "--date=short",
+                "--abbrev=12",
+                resolved.Commit,
+                "--",
+                path,
+            ],
+            MaxPatchBytes,
+            new(),
             ct
         );
-        var hasMore = commits.Length > limit;
-        if (hasMore)
-            commits = commits[..limit];
-        return new RepositoryLog(resolved.Commit, await AddDecorationsAsync(main, commits, ct), hasMore);
+        if (!result.Result.IsSuccess)
+            throw GitCli.CommandFailure("blame", result.Result);
+        if (result.StandardOutputTruncated || result.Result.StandardOutput.Contains('\0'))
+            throw new AgwException(ErrorCodes.InvalidParam, "Blame requires text output up to 2 MiB.");
+        return result.Result.StandardOutput;
+    }
+
+    public async Task<RepositoryReferences> ReferencesAsync(string root, string repository, CancellationToken ct)
+    {
+        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
+        var remotes = _refs.RemotesAsync(main, ct);
+        var tags = _git.RunCheckedAsync(main, ["for-each-ref", "--format=%(refname:strip=2)", "refs/tags"], ct);
+        await Task.WhenAll(remotes, tags);
+        return new(await remotes, (await tags).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
     }
 
     public async Task<RepositoryCommitDetail> ReadCommitAsync(
@@ -210,15 +262,14 @@ public sealed class RepositoryHistory : IRepositoryHistory
         CancellationToken ct
     )
     {
-        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
-        var resolved = await ResolveCommitAsync(main, commit, ct);
-        var commitRecord = await _refs.ReadCommitRecordAsync(main, resolved.Commit, ct);
-        var baseCommit = commitRecord.Parents.FirstOrDefault();
-        var decorated = AddDecorationsAsync(main, [commitRecord], ct);
-        var message = _refs.ReadCommitMessageAsync(main, resolved.Commit, ct);
-        var nameStatus = ReadDiffOutputAsync(main, resolved.Commit, baseCommit, ["--name-status"], ct);
-        var numstat = ReadDiffOutputAsync(main, resolved.Commit, baseCommit, ["--numstat"], ct);
-        await Task.WhenAll(decorated, message, nameStatus, numstat);
+        var main = await RequireCommitPathAsync(root, repository, commit, ct);
+        var id = await ResolveCommitAsync(main, commit, ct);
+        var record = _refs.ReadCommitRecordAsync(main, id, ct, includeRefs: true);
+        var message = _refs.ReadCommitMessageAsync(main, id, ct);
+        var nameStatus = _git.RunCheckedAsync(main, DiffTreeArguments(id, ["--no-commit-id", "--name-status"]), ct);
+        var numstat = _git.RunCheckedAsync(main, DiffTreeArguments(id, ["--no-commit-id", "--numstat"]), ct);
+        await Task.WhenAll(record, message, nameStatus, numstat);
+        var commitRecord = await record;
         var stats = ParseNumstat(await numstat);
         var files = ParseNameStatus(await nameStatus)
             .Select(change =>
@@ -240,9 +291,9 @@ public sealed class RepositoryHistory : IRepositoryHistory
             files = files[..MaxCommitFiles];
         return new RepositoryCommitDetail
         {
-            Commit = (await decorated)[0],
+            Commit = commitRecord,
             Message = (await message).TrimEnd('\n'),
-            Base = baseCommit,
+            Base = commitRecord.Parents.FirstOrDefault(),
             Files = files,
             FilesTruncated = filesTruncated,
         };
@@ -261,38 +312,51 @@ public sealed class RepositoryHistory : IRepositoryHistory
             throw new AgwException(ErrorCodes.InvalidParam, "A file path is required.");
         if (oldPath?.Contains('\0') == true)
             throw new AgwException(ErrorCodes.InvalidParam, "The old file path is invalid.");
-        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
-        var resolved = await ResolveCommitAsync(main, commit, ct);
-        var commitRecord = await _refs.ReadCommitRecordAsync(main, resolved.Commit, ct);
-        var baseCommit = commitRecord.Parents.FirstOrDefault();
+        var main = await RequireCommitPathAsync(root, repository, commit, ct);
         var pathspecs = oldPath is null ? new[] { path } : new[] { oldPath, path };
-        var numstat = await ReadDiffOutputAsync(main, resolved.Commit, baseCommit, ["--numstat"], ct, pathspecs);
-        if (!ParseNumstat(numstat).TryGetValue(path, out var selected) || selected.OldPath != oldPath)
-            throw new AgwException(ErrorCodes.ResourceNotFound, $"File not found in commit: {path}.");
-        if (selected.IsBinary)
-            return new RepositoryFileDiff
-            {
-                Base = baseCommit,
-                IsBinary = true,
-                TooLarge = false,
-                Patch = null,
-            };
-
         var arguments = DiffTreeArguments(
-            resolved.Commit,
-            baseCommit,
-            ["-p", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=3"],
+            $"{commit}^{{commit}}",
+            ["--format=%P", "--numstat", "-p", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=3"],
             pathspecs
         );
-        var patch = await _git.RunLimitedAsync(main, arguments, MaxPatchBytes, new GitRunOptions(), ct);
-        if (!patch.Result.IsSuccess)
-            throw GitCli.CommandFailure("diff-tree", patch.Result);
+        // 限定工作目录，读取提交对象时并行核对仓库路径和提交 ID。
+        // Pin the worktree while verifying the repository root and commit ID alongside the object read.
+        var revision = ResolveCommitAsync(main, commit, ct);
+        // Git 用两个 NUL 分隔统计与补丁。仅补丁原始字节计入上限。
+        // Git separates numstat and the patch with two NULs. Only raw patch bytes count toward the limit.
+        const int metadataBytes = 64 * 1024;
+        var read = _git.RunLimitedAsync(
+            main,
+            ["--work-tree=.", .. arguments],
+            MaxPatchBytes + metadataBytes,
+            new(),
+            ct
+        );
+        await Task.WhenAll(revision, read);
+        var id = await revision;
+        var diff = await read;
+        if (!diff.Result.IsSuccess)
+            throw GitCli.CommandFailure("diff-tree", diff.Result);
+        var output = diff.Result.StandardOutput;
+        var parentsEnd = output.IndexOf('\0');
+        var statsEnd = output.IndexOf("\0\0", parentsEnd + 1, StringComparison.Ordinal);
+        if (
+            parentsEnd < 0
+            || statsEnd < 0
+            || !ParseNumstat(output[(parentsEnd + 1)..statsEnd].TrimStart('\r', '\n'))
+                .TryGetValue(path, out var selected)
+            || selected.OldPath != oldPath
+        )
+            throw new AgwException(ErrorCodes.ResourceNotFound, $"File not found in commit: {path}.");
+        var patchStart = statsEnd + 2;
+        var patchBytes = diff.StandardOutputBytes - Encoding.UTF8.GetByteCount(output.AsSpan(0, patchStart));
+        var tooLarge = !selected.IsBinary && (diff.StandardOutputTruncated || patchBytes > MaxPatchBytes);
         return new RepositoryFileDiff
         {
-            Base = baseCommit,
-            IsBinary = false,
-            TooLarge = patch.StandardOutputTruncated,
-            Patch = patch.StandardOutputTruncated ? null : patch.Result.StandardOutput,
+            Base = parentsEnd == 0 ? null : output[..id.Length],
+            IsBinary = selected.IsBinary,
+            TooLarge = tooLarge,
+            Patch = selected.IsBinary || tooLarge ? null : output[patchStart..],
         };
     }
 
@@ -305,70 +369,72 @@ public sealed class RepositoryHistory : IRepositoryHistory
     )
     {
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
-        var leftRef = await _refs.ResolveAsync(main, left, ct);
-        var rightRef = await _refs.ResolveAsync(main, right, ct);
+        var resolved = await Task.WhenAll(_refs.ResolveAsync(main, left, ct), _refs.ResolveAsync(main, right, ct));
+        var leftRef = resolved[0];
+        var rightRef = resolved[1];
         var range = $"{leftRef.Commit}...{rightRef.Commit}";
-        var mergeBaseResult = await _git.RunAsync(main, ["merge-base", leftRef.Commit, rightRef.Commit], ct);
-        string? mergeBaseId;
-        if (mergeBaseResult.ExitCode == 1 && string.IsNullOrWhiteSpace(mergeBaseResult.StandardOutput))
-            mergeBaseId = null;
-        else if (mergeBaseResult.IsSuccess)
-            mergeBaseId = mergeBaseResult.StandardOutput.Trim();
-        else
-            throw GitCli.CommandFailure("merge-base", mergeBaseResult);
-
-        var countOutput = await _git.RunCheckedAsync(main, ["rev-list", "--left-right", "--count", range], ct);
-        var counts = countOutput.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var leftCount = int.Parse(counts[0], CultureInfo.InvariantCulture);
-        var rightCount = int.Parse(counts[1], CultureInfo.InvariantCulture);
-        var leftReads = await _refs.ReadCommitsWithMarksAsync(
+        var mergeBase = ReadMergeBaseAsync(main, leftRef.Commit, rightRef.Commit, ct);
+        var counts = _git.RunCheckedAsync(main, ["rev-list", "--left-right", "--count", range], ct);
+        var leftReads = _refs.ReadCommitsWithMarksAsync(
             main,
             ["--left-only", "--cherry-mark", "--date-order", $"--max-count={MaxCompareCommits + 1}", range],
             ct
         );
-        var rightReads = await _refs.ReadCommitsWithMarksAsync(
+        var rightReads = _refs.ReadCommitsWithMarksAsync(
             main,
             ["--right-only", "--cherry-mark", "--date-order", $"--max-count={MaxCompareCommits + 1}", range],
             ct
         );
-        var decorations = await _refs.ReadDecorationsAsync(main, ct);
-        var leftSide = CreateCompareSide(left, leftRef.Commit, leftCount, leftReads, decorations);
-        var rightSide = CreateCompareSide(right, rightRef.Commit, rightCount, rightReads, decorations);
-        RepositoryMergeBase? mergeBase = null;
-        if (mergeBaseId is not null)
-        {
-            var record = await _refs.ReadCommitRecordAsync(main, mergeBaseId, ct);
-            mergeBase = new RepositoryMergeBase(record.Id, record.Subject, record.CommittedAt);
-        }
-        return new RepositoryCompare(leftSide, rightSide, mergeBase);
+        await Task.WhenAll(mergeBase, counts, leftReads, rightReads);
+        var totals = (await counts).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var leftCount = int.Parse(totals[0], CultureInfo.InvariantCulture);
+        var rightCount = int.Parse(totals[1], CultureInfo.InvariantCulture);
+        var leftSide = CreateCompareSide(left, leftRef.Commit, leftCount, await leftReads);
+        var rightSide = CreateCompareSide(right, rightRef.Commit, rightCount, await rightReads);
+        return new RepositoryCompare(leftSide, rightSide, await mergeBase);
     }
 
-    private async Task<GitReference> ResolveCommitAsync(string main, string commit, CancellationToken ct)
-    {
-        var resolved = await _refs.ResolveAsync(main, commit, ct);
-        if (resolved.Kind != GitReferenceKind.Commit)
-            throw new AgwException(ErrorCodes.InvalidParam, "A commit object name is required.");
-        return resolved;
-    }
-
-    private async Task<RepositoryCommit[]> AddDecorationsAsync(
+    private async Task<RepositoryMergeBase?> ReadMergeBaseAsync(
         string main,
-        RepositoryCommit[] commits,
+        string left,
+        string right,
         CancellationToken ct
     )
     {
-        var decorations = await _refs.ReadDecorationsAsync(main, ct);
-        return commits
-            .Select(commit => commit with { Refs = decorations.TryGetValue(commit.Id, out var refs) ? refs : [] })
-            .ToArray();
+        var result = await _git.RunAsync(main, ["merge-base", left, right], ct);
+        if (result.ExitCode == 1 && string.IsNullOrWhiteSpace(result.StandardOutput))
+            return null;
+        if (!result.IsSuccess)
+            throw GitCli.CommandFailure("merge-base", result);
+        var record = await _refs.ReadCommitRecordAsync(main, result.StandardOutput.Trim(), ct);
+        return new RepositoryMergeBase(record.Id, record.Subject, record.CommittedAt);
     }
+
+    private async Task<string> RequireCommitPathAsync(
+        string root,
+        string repository,
+        string commit,
+        CancellationToken ct
+    )
+    {
+        if (!GitRefs.IsCommitId(commit))
+        {
+            var checkout = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
+            await _refs.ResolveAsync(checkout, commit, ct);
+            throw new AgwException(ErrorCodes.InvalidParam, "A commit object name is required.");
+        }
+        return RepositoryLayout.MainPath(root, repository);
+    }
+
+    private async Task<string> ResolveCommitAsync(string main, string commit, CancellationToken ct) =>
+        await RepositoryLayout.ResolveMainRevisionAsync(_git, main, commit, ct)
+        ?? throw new AgwException(ErrorCodes.ResourceNotFound, $"Reference not found: {commit}.");
 
     private static RepositoryCompareSide CreateCompareSide(
         string reference,
         string head,
         int count,
-        GitCommitRead[] reads,
-        IReadOnlyDictionary<string, RepositoryRef[]> decorations
+        GitCommitRead[] reads
     )
     {
         var truncated = reads.Length > MaxCompareCommits;
@@ -385,7 +451,7 @@ public sealed class RepositoryHistory : IRepositoryHistory
                 CommitterEmail = read.Commit.CommitterEmail,
                 CommittedAt = read.Commit.CommittedAt,
                 Subject = read.Commit.Subject,
-                Refs = decorations.TryGetValue(read.Commit.Id, out var refs) ? refs : [],
+                Refs = read.Commit.Refs,
                 Equivalent = read.Mark == "=",
             })
             .ToArray();
@@ -464,29 +530,16 @@ public sealed class RepositoryHistory : IRepositoryHistory
         return int.Parse(value, CultureInfo.InvariantCulture);
     }
 
-    private async Task<string> ReadDiffOutputAsync(
-        string main,
+    private static List<string> DiffTreeArguments(
         string commit,
-        string? baseCommit,
         IReadOnlyList<string> formatArguments,
-        CancellationToken ct,
         IReadOnlyList<string>? pathspecs = null
     )
     {
-        var arguments = DiffTreeArguments(commit, baseCommit, formatArguments, pathspecs);
-        return await _git.RunCheckedAsync(main, arguments, ct);
-    }
-
-    private static List<string> DiffTreeArguments(
-        string commit,
-        string? baseCommit,
-        IReadOnlyList<string> formatArguments,
-        IReadOnlyList<string>? pathspecs
-    )
-    {
-        var arguments = new List<string> { "diff-tree", "--no-commit-id", "-r", "-z", "-M" };
+        // 让 Git 选择第一个父提交，文件差异与提交信息可以同时读取。
+        // Let Git select the first parent so diffs can load alongside the commit metadata.
+        var arguments = new List<string> { "diff-tree", "--root", "--diff-merges=first-parent", "-r", "-z", "-M" };
         arguments.AddRange(formatArguments);
-        arguments.Add(baseCommit ?? "--root");
         arguments.Add(commit);
         arguments.Add("--");
         if (pathspecs is not null)

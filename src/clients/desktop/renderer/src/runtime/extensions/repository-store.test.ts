@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RepositoryStore } from "./repository-store";
+import { repositoryRequestBody, RepositoryStore } from "./repository-store";
+
+test("stage-lines rejects malformed selections before forwarding them to the Server", () => {
+  for (const lines of [undefined, "[", "null", "{}", "[1.5]", '["1"]', "[[1]]"]) {
+    assert.throws(() => repositoryRequestBody("stage-lines", { lines }), {
+      code: "ERR_INVALID_ARGUMENT",
+    });
+  }
+});
 
 test("watching a second project keeps the first stream and cache alive", async (t) => {
   const store = new RepositoryStore();
