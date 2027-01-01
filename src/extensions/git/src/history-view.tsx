@@ -6,6 +6,7 @@ import type {
   RepositoryCommit,
   RepositoryCommitDetail,
   RepositoryFileDiff,
+  RepositoryLogFilter,
   RepositoryTreeEntry,
 } from "@agw/extension-sdk";
 import {
@@ -16,6 +17,7 @@ import {
   GitCompareArrows,
   FileCode2,
   Folder,
+  Search,
   RotateCcw,
 } from "lucide-react";
 import {
@@ -42,6 +44,7 @@ import {
   SplitPane,
   Spinner,
   Tabs,
+  TextField,
   Tooltip,
   useRowResizeHandle,
   VirtualList,
@@ -56,6 +59,7 @@ import {
   ChangesTree,
   type ChangesMode,
 } from "./ui/changes-tree";
+import { FileTree } from "./ui/file-tree";
 import {
   splitDiffRows,
   unifiedDiffRows,
@@ -66,7 +70,7 @@ import {
 } from "./git/diff-rows";
 import { graphCommits, type GraphState } from "./git/graph";
 import { GraphView, graphColumnWidth } from "./git/graph-view";
-import { highlightLines } from "./git/highlight";
+import type { highlightLines } from "./git/highlight";
 import { formatCommitDate, formatCommitDateTooltip, formatHistoryListDate } from "./git/time";
 import {
   DEFAULT_HISTORY_COLUMN_WIDTHS,
@@ -77,7 +81,8 @@ import {
   type HistoryColumn,
   type HistoryColumnWidths,
 } from "./history-columns";
-import { GitWorkspaceDialog } from "./workspace-dialog";
+import { GitWorkspaceDialog, type GitDialogRequest } from "./workspace-dialog";
+import type { HistoryAction } from "./history-actions";
 import { listenForRefsChanged } from "./refs-events";
 import { openCompare, openHistory, type HistoryParams } from "./repository-views";
 import {
@@ -94,6 +99,7 @@ import "./ui/styles.css";
 
 type DiffMode = "unified" | "split";
 type DetailTab = "changes" | "tree";
+type HighlightedLines = ReturnType<typeof highlightLines>;
 
 const PAGE_SIZE = 200;
 const MIN_DETAIL_HEADER_HEIGHT = 34;
@@ -107,7 +113,20 @@ function isHistoryParams(value: unknown): value is HistoryParams {
 }
 
 function historyKey(params: HistoryParams | null): string {
-  return params ? `${params.repository}\u0000${params.ref}\u0000${params.commit ?? ""}` : "";
+  return params
+    ? JSON.stringify([params.repository, params.ref, params.commit, params.filter])
+    : "";
+}
+
+function historyGraph(
+  commits: RepositoryCommit[],
+  filter?: RepositoryLogFilter,
+  state?: GraphState,
+) {
+  // 筛选结果可能缺少父提交。Filtered results can omit parents, so show independent markers.
+  return filter && Object.values(filter).some(Boolean)
+    ? graphCommits(commits.map(({ id }) => ({ id, parents: [] })))
+    : graphCommits(commits, state);
 }
 
 function CommitRefs({
@@ -292,8 +311,8 @@ function HunkHeading({ row }: { row: DiffHunkRow }) {
 function renderDiffContent(
   line: DiffLine | null,
   side: "old" | "new",
-  oldHighlighted: ReturnType<typeof highlightLines>,
-  newHighlighted: ReturnType<typeof highlightLines>,
+  oldHighlighted: HighlightedLines,
+  newHighlighted: HighlightedLines,
 ) {
   if (!line) return null;
   const lineNumber = side === "old" ? line.oldLine : line.newLine;
@@ -309,8 +328,8 @@ function DiffRow({
   newHighlighted,
 }: {
   row: UnifiedDiffRow | SplitDiffRow;
-  oldHighlighted: ReturnType<typeof highlightLines>;
-  newHighlighted: ReturnType<typeof highlightLines>;
+  oldHighlighted: HighlightedLines;
+  newHighlighted: HighlightedLines;
 }) {
   if (row.type === "hunk") return <HunkHeading row={row} />;
   if (row.type === "line") {
@@ -354,76 +373,47 @@ function DiffRow({
   );
 }
 
-function TreeLevel({
-  path,
-  depth,
+function HistoryFiles({
   tree,
   expanded,
   selectedPath,
   onToggle,
   onSelect,
 }: {
-  path: string;
-  depth: number;
   tree: ReadonlyMap<string, RepositoryTreeEntry[]>;
   expanded: ReadonlySet<string>;
   selectedPath: string;
   onToggle(path: string): void;
   onSelect(path: string): void;
 }) {
-  const entries = tree.get(path);
-  if (!entries)
-    return (
-      <p className="history-tree-hint" style={{ paddingLeft: 8 + depth * 14 }}>
-        Loading…
-      </p>
-    );
-  if (entries.length === 0 && depth === 0) return <p className="history-tree-hint">Empty tree.</p>;
+  if (!tree.get("")?.length) return <p className="history-tree-hint">Empty tree.</p>;
   return (
-    <>
-      {entries.map((entry) => {
-        const open = expanded.has(entry.path);
-        return (
-          <div
-            key={entry.path}
-            role="treeitem"
-            aria-expanded={entry.isDirectory ? open : undefined}
-          >
-            <button
-              className={`history-tree-item${selectedPath === entry.path ? " selected" : ""}`}
-              style={{ paddingLeft: 8 + depth * 14 }}
-              data-testid={entry.isDirectory ? "history-tree-directory" : "history-tree-file"}
-              data-path={entry.path}
-              title={entry.path}
-              onClick={() => (entry.isDirectory ? onToggle(entry.path) : onSelect(entry.path))}
-            >
-              {entry.isDirectory ? (
-                open ? (
-                  <ChevronDown size={14} />
-                ) : (
-                  <ChevronRight size={14} />
-                )
-              ) : (
-                <span className="history-tree-spacer" />
-              )}
-              {entry.isDirectory ? <Folder size={14} /> : <FileCode2 size={14} />}
-              <span>{entry.name}</span>
-            </button>
-            {entry.isDirectory && open && (
-              <TreeLevel
-                path={entry.path}
-                depth={depth + 1}
-                tree={tree}
-                expanded={expanded}
-                selectedPath={selectedPath}
-                onToggle={onToggle}
-                onSelect={onSelect}
-              />
-            )}
-          </div>
-        );
-      })}
-    </>
+    <FileTree tree={tree} expanded={expanded} label="Files at this commit">
+      {(entry, depth, open) => (
+        <Button
+          variant="ghost"
+          size="sm"
+          className={`history-tree-item${selectedPath === entry.path ? " selected" : ""}`}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          data-testid={entry.isDirectory ? "history-tree-directory" : "history-tree-file"}
+          data-path={entry.path}
+          title={entry.path}
+          onClick={() => (entry.isDirectory ? onToggle(entry.path) : onSelect(entry.path))}
+        >
+          {entry.isDirectory ? (
+            open ? (
+              <ChevronDown size={14} />
+            ) : (
+              <ChevronRight size={14} />
+            )
+          ) : (
+            <span className="history-tree-spacer" />
+          )}
+          {entry.isDirectory ? <Folder size={14} /> : <FileCode2 size={14} />}
+          <span>{entry.name}</span>
+        </Button>
+      )}
+    </FileTree>
   );
 }
 
@@ -441,6 +431,9 @@ function HistoryPage({
     isHistoryParams(request.params) ? request.params : null,
   );
   const paramsRef = useRef(params);
+  const [dialog, setDialog] = useState<GitDialogRequest>();
+  const [searchOpen, setSearchOpen] = useState(Boolean(params?.filter));
+  const [filter, setFilter] = useState<RepositoryLogFilter>(params?.filter ?? {});
   paramsRef.current = params;
   const loadedHistoryKey = useRef(historyKey(params));
   const historyGeneration = useRef(0);
@@ -471,6 +464,7 @@ function HistoryPage({
   const branchHead = (localBranch ?? remoteBranch)?.head;
   const movedTo = head && branchHead !== head ? branchHead : undefined;
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const multipleSelected = selectedIds.size > 1;
   const [activeCommitId, setActiveCommitId] = useState("");
   const selectionAnchor = useRef("");
   const [loadedDetail, setDetail] = useState<RepositoryCommitDetail | null>(null);
@@ -491,8 +485,8 @@ function HistoryPage({
   const [selectedFilePath, setSelectedFilePath] = useState("");
   const [diff, setDiff] = useState<RepositoryFileDiff | null>(null);
   const [diffError, setDiffError] = useState("");
-  const [oldBlob, setOldBlob] = useState<RepositoryBlob | null>(null);
-  const [newBlob, setNewBlob] = useState<RepositoryBlob | null>(null);
+  const [oldHighlighted, setOldHighlighted] = useState<HighlightedLines>(null);
+  const [newHighlighted, setNewHighlighted] = useState<HighlightedLines>(null);
   const [diffMode, setDiffMode] = useState<DiffMode>(() =>
     localStorage.getItem(`bare-repository:history:diff:${params?.repository ?? ""}`) === "split"
       ? "split"
@@ -506,12 +500,16 @@ function HistoryPage({
   const [tree, setTree] = useState<ReadonlyMap<string, RepositoryTreeEntry[]>>(new Map());
   const [expandedDirectories, setExpandedDirectories] = useState<ReadonlySet<string>>(new Set());
   const [treePath, setTreePath] = useState("");
-  const [treeBlob, setTreeBlob] = useState<RepositoryBlob | null>(null);
+  const [treeBlob, setTreeBlob] = useState<
+    (RepositoryBlob & { highlighted: HighlightedLines }) | null
+  >(null);
   const [treeError, setTreeError] = useState("");
 
   useEffect(() => {
     if (!isHistoryParams(request.params)) return;
     setParams(request.params);
+    setSearchOpen(Boolean(request.params.filter));
+    setFilter(request.params.filter ?? {});
     setActiveCommitId(request.params.commit ?? "");
     setSelectedIds(request.params.commit ? new Set([request.params.commit]) : new Set());
     selectionAnchor.current = request.params.commit ?? "";
@@ -542,6 +540,7 @@ function HistoryPage({
           projectId: project.id,
           repository: params.repository,
           ref: params.ref,
+          ...params.filter,
           limit: PAGE_SIZE,
           fresh,
         });
@@ -550,7 +549,7 @@ function HistoryPage({
           historyKey(paramsRef.current) !== requestKey
         )
           return;
-        const graph = graphCommits(page.commits);
+        const graph = historyGraph(page.commits, params.filter);
         setCommits(page.commits);
         setGraphRows(graph.rows);
         setGraphState(graph.state);
@@ -586,7 +585,7 @@ function HistoryPage({
   );
 
   const { offline, started } = useRepositoryWatch(api, project.id, (change) => {
-    if (started && change !== "files") return loadBranches();
+    if (started) return refreshOnChange(change, loadBranches);
   });
 
   useEffect(() => {
@@ -615,12 +614,13 @@ function HistoryPage({
         projectId: project.id,
         repository: params.repository,
         ref: head,
+        ...params.filter,
         skip: commits.length,
         limit: PAGE_SIZE,
       });
       if (generation !== historyGeneration.current || historyKey(paramsRef.current) !== requestKey)
         return;
-      const graph = graphCommits(page.commits, graphState);
+      const graph = historyGraph(page.commits, params.filter, graphState);
       setCommits((current) => [...current, ...page.commits]);
       setGraphRows((current) => [...current, ...graph.rows]);
       setGraphState(graph.state);
@@ -666,7 +666,7 @@ function HistoryPage({
   );
 
   useEffect(() => {
-    if (!params || !activeCommitId) {
+    if (!params || !activeCommitId || multipleSelected) {
       setDetail(null);
       setDetailError("");
       return;
@@ -689,14 +689,14 @@ function HistoryPage({
     return () => {
       active = false;
     };
-  }, [activeCommitId, api, params, project.id]);
+  }, [activeCommitId, api, multipleSelected, params, project.id]);
 
   useEffect(() => {
-    if (!detail) return;
+    if (!detail || detailTab !== "changes") return;
     setSelectedFilePath((current) =>
       detail.files.some((file) => file.path === current) ? current : (detail.files[0]?.path ?? ""),
     );
-  }, [detail]);
+  }, [detail, detailTab]);
 
   const selectedFile = useMemo(
     () => detail?.files.find((file) => file.path === selectedFilePath) ?? null,
@@ -717,29 +717,12 @@ function HistoryPage({
   );
 
   useEffect(() => {
-    if (!params || !detail || !selectedFile) {
-      setDiff(null);
-      setOldBlob(null);
-      setNewBlob(null);
-      setDiffError("");
-      return;
-    }
-    let active = true;
     setDiff(null);
-    setOldBlob(null);
-    setNewBlob(null);
+    setOldHighlighted(null);
+    setNewHighlighted(null);
     setDiffError("");
-    const blobs =
-      selectedFile.additions === null
-        ? null
-        : Promise.allSettled([
-            detail.base && selectedFile.status !== "added"
-              ? getBlob(detail.base, selectedFile.oldPath ?? selectedFile.path)
-              : Promise.resolve(null),
-            selectedFile.status !== "deleted"
-              ? getBlob(detail.commit.id, selectedFile.path)
-              : Promise.resolve(null),
-          ]);
+    if (!params || !detail || !selectedFile) return;
+    let active = true;
     void api.repositories
       .commitDiff({
         projectId: project.id,
@@ -751,12 +734,24 @@ function HistoryPage({
       .then(async (value) => {
         if (!active) return;
         setDiff(value);
-        if (!blobs || value.isBinary || value.tooLarge || !value.patch) return;
-        const [before, after] = await blobs;
-        if (active) {
-          setOldBlob(before.status === "fulfilled" ? before.value : null);
-          setNewBlob(after.status === "fulfilled" ? after.value : null);
-        }
+        if (!value.patch || (!selectedFile.additions && !selectedFile.deletions)) return;
+        // 仅为需要语法高亮的差异读取完整文件。Only fetch full files for syntax highlighting.
+        const { highlightLines, languageForPath } = await import("./git/highlight");
+        if (!active) return;
+        const oldPath = selectedFile.oldPath ?? selectedFile.path;
+        const [before, after] = await Promise.allSettled([
+          detail.base && selectedFile.status !== "added" && languageForPath(oldPath)
+            ? getBlob(detail.base, oldPath)
+            : null,
+          selectedFile.status !== "deleted" && languageForPath(selectedFile.path)
+            ? getBlob(detail.commit.id, selectedFile.path)
+            : null,
+        ]);
+        if (!active) return;
+        if (before.status === "fulfilled" && before.value?.content)
+          setOldHighlighted(highlightLines(before.value.content, oldPath));
+        if (after.status === "fulfilled" && after.value?.content)
+          setNewHighlighted(highlightLines(after.value.content, selectedFile.path));
       })
       .catch((caught: unknown) => {
         if (active) setDiffError(errorMessage(caught));
@@ -766,27 +761,11 @@ function HistoryPage({
     };
   }, [api, detail, getBlob, params, project.id, selectedFile]);
 
-  const oldHighlighted = useMemo(
-    () =>
-      oldBlob?.content === null || !oldBlob
-        ? null
-        : highlightLines(oldBlob.content, selectedFile?.oldPath ?? selectedFile?.path ?? ""),
-    [oldBlob, selectedFile],
-  );
-  const newHighlighted = useMemo(
-    () =>
-      newBlob?.content === null || !newBlob
-        ? null
-        : highlightLines(newBlob.content, selectedFile?.path ?? ""),
-    [newBlob, selectedFile],
-  );
-  const filteredFiles = useMemo(
-    () =>
-      detail?.files.filter((file) =>
-        file.path.toLocaleLowerCase().includes(fileFilter.toLocaleLowerCase()),
-      ) ?? [],
-    [detail, fileFilter],
-  );
+  const filteredFiles = useMemo(() => {
+    if (!detail || !fileFilter) return detail?.files ?? [];
+    const query = fileFilter.toLocaleLowerCase();
+    return detail.files.filter((file) => file.path.toLocaleLowerCase().includes(query));
+  }, [detail, fileFilter]);
   const changesTree = useMemo(
     () => (changesMode === "tree" ? buildChangesTree(filteredFiles) : []),
     [changesMode, filteredFiles],
@@ -837,11 +816,17 @@ function HistoryPage({
     setTreePath("");
     setTreeBlob(null);
     setTreeError("");
-    if (activeCommitId) void loadTreeDirectory("", generation);
+    setTreeLoading(false);
     return () => {
       if (treeGeneration.current === generation) treeGeneration.current++;
     };
   }, [activeCommitId, loadTreeDirectory]);
+
+  const showTree = detailTab === "tree" && activeCommitId && !multipleSelected;
+  const needsRoot = showTree && !tree.has("") && !treeLoading && !treeError;
+  useEffect(() => {
+    if (needsRoot) void loadTreeDirectory("");
+  }, [loadTreeDirectory, needsRoot]);
 
   const toggleDirectory = useCallback(
     (path: string) => {
@@ -864,8 +849,15 @@ function HistoryPage({
       setTreeBlob(null);
       setTreeError("");
       try {
-        const value = await getBlob(activeCommitId, path);
-        if (generation === treeBlobGeneration.current) setTreeBlob(value);
+        const [value, { highlightLines }] = await Promise.all([
+          getBlob(activeCommitId, path),
+          import("./git/highlight"),
+        ]);
+        if (generation !== treeBlobGeneration.current) return;
+        setTreeBlob({
+          ...value,
+          highlighted: value.content ? highlightLines(value.content, path) : null,
+        });
       } catch (caught) {
         if (generation === treeBlobGeneration.current) setTreeError(errorMessage(caught));
       }
@@ -929,7 +921,7 @@ function HistoryPage({
     selectOnlyCommit(next.id);
   }
 
-  const { fetching, fetchAndRefresh } = useFetchAndRefresh(
+  const { fetching, fetchAndRefresh, refreshOnChange } = useFetchAndRefresh(
     api,
     project.id,
     params?.repository,
@@ -951,13 +943,17 @@ function HistoryPage({
       .catch((caught: unknown) => setDetailError(errorMessage(caught)));
   }
 
-  const graphColumns = graphRows.reduce(
-    (count, row) =>
-      row.segments.reduce(
-        (columns, segment) => Math.max(columns, segment.from + 1, segment.to + 1),
-        Math.max(count, row.lane + 1),
+  const graphColumns = useMemo(
+    () =>
+      graphRows.reduce(
+        (count, row) =>
+          row.segments.reduce(
+            (columns, segment) => Math.max(columns, segment.from + 1, segment.to + 1),
+            Math.max(count, row.lane + 1),
+          ),
+        2,
       ),
-    2,
+    [graphRows],
   );
   const graphWidth = columnWidths.graph ?? graphColumnWidth(graphColumns);
   const columnStyle = {
@@ -993,6 +989,37 @@ function HistoryPage({
     const selected = selectedIds.has(commit.id);
     if (!selected) selectOnlyCommit(commit.id);
     const hasMergeCommit = selected ? mergeSelected : commit.parents.length > 1;
+    if (!params) return;
+    const repository = params.repository;
+    const edit = (action: HistoryAction["action"], label: string) => {
+      const reason = !localBranch
+        ? "Select a local branch in History."
+        : localBranch.checkedOutOutsideProject
+          ? "This branch is checked out outside the Project."
+          : action === "reset" && localBranch.checkout === null
+            ? "Check out the branch before resetting."
+            : (action === "rebase" || action === "drop") && commit.parents.length > 1
+              ? "Select a non-merge commit."
+              : undefined;
+      return {
+        id: action,
+        label,
+        disabled: !!reason,
+        disabledReason: reason,
+        destructive: action === "drop",
+        run: () =>
+          setDialog({
+            kind: "edit-history",
+            repository,
+            action,
+            branch: params.ref,
+            expectedHead: head,
+            commit: commit.id,
+            subject: commit.subject,
+            merge: commit.parents.length > 1,
+          }),
+      };
+    };
     openWorkspaceMenu(event.currentTarget, contextMenuAnchor(event), [
       {
         id: "cherry-pick",
@@ -1013,6 +1040,16 @@ function HistoryPage({
           setNewBranchOpen(true);
         },
       },
+      {
+        id: "tags",
+        label: "Create tag…",
+        run: () => setDialog({ kind: "tags", repository, ref: commit.id }),
+      },
+      null,
+      edit("revert", "Revert…"),
+      edit("reset", "Reset to this commit…"),
+      edit("rebase", "Interactive rebase from here…"),
+      edit("drop", "Drop commit…"),
       null,
       {
         id: "copy-hash",
@@ -1032,6 +1069,42 @@ function HistoryPage({
         />
       </main>
     );
+
+  function searchHistory() {
+    if (!params) return;
+    const values = Object.fromEntries(Object.entries(filter).filter(([, value]) => value));
+    setParams({ repository: params.repository, ref: params.ref, filter: values });
+  }
+
+  function fileActions(path: string, reference: string | null) {
+    if (!path || !params) return null;
+    const { repository, ref } = params;
+    return (
+      <>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setFilter({ path });
+            setSearchOpen(true);
+            setParams({ repository, ref, filter: { path } });
+          }}
+        >
+          File history
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!reference}
+          onClick={() =>
+            reference && setDialog({ kind: "blame", repository, ref: reference, path })
+          }
+        >
+          Blame
+        </Button>
+      </>
+    );
+  }
 
   const commitList = (
     <section
@@ -1411,6 +1484,11 @@ function HistoryPage({
                           )}
                         </div>
                         <div className="actions">
+                          {selectedFile &&
+                            fileActions(
+                              selectedFile.path,
+                              selectedFile.status === "deleted" ? detail.base : detail.commit.id,
+                            )}
                           <Button
                             size="sm"
                             variant={diffMode === "unified" ? "default" : "ghost"}
@@ -1515,15 +1593,13 @@ function HistoryPage({
                   secondMinSize={25}
                   className="history-file-split"
                   first={
-                    <div className="history-tree" role="tree" aria-label="Files at this commit">
+                    <div className="history-tree">
                       {treeError && <InlineAlert tone="error">{treeError}</InlineAlert>}
                       {treeLoading && !tree.has("") ? (
                         <p className="history-tree-hint">Loading files…</p>
                       ) : null}
                       {tree.has("") && (
-                        <TreeLevel
-                          path=""
-                          depth={0}
+                        <HistoryFiles
                           tree={tree}
                           expanded={expandedDirectories}
                           selectedPath={treePath}
@@ -1537,6 +1613,7 @@ function HistoryPage({
                     <section className="history-tree-content">
                       <header className="history-tree-content-head">
                         <strong>{treePath || "Select a file"}</strong>
+                        {fileActions(treePath, detail.commit.id)}
                         <Button
                           size="sm"
                           disabled={!treePath || !treeBlob}
@@ -1566,7 +1643,7 @@ function HistoryPage({
                       ) : (
                         <CodeLines
                           content={treeBlob.content}
-                          path={treePath}
+                          highlighted={treeBlob.highlighted}
                           label={`${treePath} at ${detail.commit.id}`}
                           className="file-lines"
                         />
@@ -1600,13 +1677,27 @@ function HistoryPage({
             }
             value={params.ref}
             onValueChange={(ref) =>
-              setParams((current) => (current ? { repository: current.repository, ref } : current))
+              setParams((current) =>
+                current ? { repository: current.repository, ref, filter: current.filter } : current,
+              )
             }
             allowCommit
           />
-          <span className="history-count">{commits.length} commits loaded</span>
+          <span className="history-count">
+            {params.filter && Object.values(params.filter).some(Boolean)
+              ? `${commits.length} matching ${commits.length === 1 ? "commit" : "commits"}`
+              : `${commits.length} commits loaded`}
+          </span>
         </div>
         <div className="actions">
+          <IconButton
+            aria-label="Search history"
+            tooltip="Search history"
+            aria-pressed={searchOpen}
+            onClick={() => setSearchOpen(!searchOpen)}
+          >
+            <Search size={15} />
+          </IconButton>
           <Button
             size="sm"
             onClick={() => {
@@ -1624,7 +1715,7 @@ function HistoryPage({
           </Button>
           <IconButton
             aria-label="Fetch"
-            tooltip={fetching ? "Fetching origin" : "Fetch origin"}
+            tooltip={fetching ? "Fetching" : "Fetch from remote"}
             disabled={fetching}
             onClick={() => void fetchAndRefresh()}
           >
@@ -1640,6 +1731,42 @@ function HistoryPage({
           </IconButton>
         </div>
       </header>
+      {searchOpen && (
+        <div className="history-search" role="search">
+          {(
+            [
+              ["author", "Author"],
+              ["message", "Commit message"],
+              ["content", "Changed text (-S)"],
+              ["path", "File path"],
+            ] as const
+          ).map(([key, label]) => (
+            <TextField
+              key={key}
+              aria-label={label}
+              placeholder={label}
+              value={filter[key] ?? ""}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) searchHistory();
+              }}
+              onChange={(event) => setFilter({ ...filter, [key]: event.target.value })}
+            />
+          ))}
+          <Button size="sm" onClick={searchHistory}>
+            Search
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setFilter({});
+              setParams({ repository: params.repository, ref: params.ref });
+            }}
+          >
+            Clear
+          </Button>
+        </div>
+      )}
       {error && (
         <InlineAlert tone="error" onRetry={() => void refresh()}>
           {error}
@@ -1658,6 +1785,14 @@ function HistoryPage({
         first={commitList}
         second={detailPane}
       />
+      {dialog && (
+        <GitWorkspaceDialog
+          api={api}
+          request={dialog}
+          onClose={() => setDialog(undefined)}
+          onSuccess={() => void refresh()}
+        />
+      )}
       {branches && newBranchOpen && (
         <GitWorkspaceDialog
           api={api}

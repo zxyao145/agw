@@ -19,9 +19,13 @@ import { broadcastRefsChanged } from "./refs-events";
 import { loadLocalBranches } from "./repository-refs";
 import { Spinner } from "./ui";
 import { errorMessage } from "./view";
+import { FileActionDialog, type FileAction } from "./file-actions";
+import { HistoryActionDialog, type HistoryAction } from "./history-actions";
+import { ReferenceDialog, RemoteDialog, type ReferenceAction } from "./reference-actions";
 
 export type GitDialogRequest = { notifyErrors?: boolean } & (
   | { kind: "clone" }
+  | { kind: "pick-remote"; remotes: string[]; initial: string; operation: string }
   | { kind: "push"; repository: string; source: string; destination: string; setUpstream: boolean }
   | {
       kind: "feature";
@@ -32,6 +36,9 @@ export type GitDialogRequest = { notifyErrors?: boolean } & (
     }
   | { kind: "switch"; feature: string; repository: string; current: string }
   | ({ repository: string } & (
+      | FileAction
+      | HistoryAction
+      | ReferenceAction
       | { kind: "merge"; target: string; source?: string; sourceDirty?: boolean }
       | { kind: "rebase"; target: string; upstream?: string }
       | { kind: "new-branch"; startPoint?: string; fixedStartPoint?: boolean }
@@ -41,6 +48,7 @@ export type GitDialogRequest = { notifyErrors?: boolean } & (
 );
 
 export type GitDialogResult = {
+  remote?: string;
   pushMode?: "normal" | "force";
   message?: string;
   feature?: string;
@@ -159,6 +167,8 @@ export function GitDialogContent({
     }
   }
 
+  if (request.kind === "pick-remote")
+    return <RemoteDialog {...request} onClose={(remote) => onClose(remote ? { remote } : null)} />;
   if (request.kind === "push")
     return (
       <PushDialog
@@ -265,6 +275,17 @@ export function GitDialogContent({
     },
   };
   switch (request.kind) {
+    case "edit-history":
+      return <HistoryActionDialog {...operation} request={request} />;
+    case "blame":
+    case "discard":
+      return <FileActionDialog {...operation} request={request} />;
+    case "rename-branch":
+    case "set-upstream":
+    case "delete-remote-branch":
+    case "remotes":
+    case "tags":
+      return <ReferenceDialog {...operation} request={request} />;
     case "merge":
       return (
         <MergeDialog

@@ -131,6 +131,27 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
     }
 
     [Fact]
+    public async Task ReadSnapshotAsync_MultipleFeatures_KeepsDirectoryOrderAndSelectedChanges()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneAsync("alpha");
+        await fixture.CloneAsync("beta");
+        await fixture.Service.CreateFeatureAsync(fixture.Root, "topic-b", ["beta", "alpha"], false, Token);
+        await fixture.Service.CreateFeatureAsync(fixture.Root, "topic-a", ["alpha"], false, Token);
+        Directory.CreateDirectory(fixture.Worktree("topic-c", "missing"));
+        await File.WriteAllTextAsync(Path.Combine(fixture.Worktree("topic-b", "alpha"), "other.txt"), "other", Token);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Worktree("topic-b", "beta"), "target.txt"), "target", Token);
+
+        var snapshot = await fixture.Service.ReadSnapshotAsync(fixture.Root, "beta", "topic-b", Token);
+
+        Assert.Equal(["topic-a", "topic-b", "topic-c"], snapshot.State.Features.Select(item => item.Name));
+        Assert.Equal(["alpha", "beta"], snapshot.State.Features[1].Repositories.Select(item => item.Name));
+        Assert.NotNull(Assert.Single(snapshot.State.Features[2].Repositories).Error);
+        Assert.Equal("target.txt", Assert.Single(snapshot.Changes).Path);
+        Assert.Equal(".worktrees/topic-b/beta", snapshot.Tree!.Checkout);
+    }
+
+    [Fact]
     public async Task WatchAsync_ExternalChanges_NotifiesAndStopsOnCancellation()
     {
         using var fixture = await CreateFixtureAsync();
@@ -1018,6 +1039,37 @@ public sealed class RepositoryWorkspaceTests : IClassFixture<RepositoryWorkspace
         var repo = Assert.Single((await fixture.ReadAsync()).Repositories);
         Assert.Equal(0, repo.Behind);
         Assert.Equal(0, repo.Ahead);
+    }
+
+    [Fact]
+    public async Task EditReferenceAsync_SecondRemote_ManagesBranchesTrackingAndTags()
+    {
+        using var fixture = await CreateFixtureAsync();
+        await fixture.CloneForPushAsync("alpha");
+        var main = Path.Combine(fixture.Root, "alpha");
+        var ops = fixture.BranchOperations;
+        Task Edit(RepositoryRefEdit edit) => ops.EditReferenceAsync(fixture.Root, "alpha", edit, Token);
+        await Edit(new("add-remote", "backup", fixture.Url));
+        await Edit(new("rename-remote", "backup", "team"));
+        await ops.FetchAsync(fixture.Root, "alpha", null, Token, remote: "team");
+        await Edit(new("rename-branch", "trunk", "local"));
+        await Edit(new("set-upstream", "local", "team/trunk"));
+        Assert.Equal("team/trunk", await WorkspaceFixture.GitAsync(main, "rev-parse", "--abbrev-ref", "@{u}"));
+        await Edit(new("set-upstream", "local"));
+        var head = await WorkspaceFixture.GitAsync(main, "rev-parse", "HEAD");
+        await ops.PushAsync(fixture.Root, "alpha", "local", null, Token, remote: "team", destination: "topic");
+        await Edit(new("create-tag", "v1", head));
+        await Edit(new("push-tag", "v1", Remote: "team"));
+        await Edit(new("delete-tag", "v1"));
+        Assert.Empty(await WorkspaceFixture.GitAsync(main, "tag", "--list"));
+        Assert.Equal(head, await WorkspaceFixture.GitAsync(fixture.Seed, "rev-parse", "refs/tags/v1"));
+        await Assert.ThrowsAsync<AgwException>(() =>
+            Edit(new("delete-remote-branch", "team/topic", new string('0', 40)))
+        );
+        await Edit(new("delete-remote-branch", "team/topic", head));
+        Assert.Empty(await WorkspaceFixture.GitAsync(fixture.Seed, "branch", "--list", "topic"));
+        await Edit(new("remove-remote", "team"));
+        Assert.Equal("origin", await WorkspaceFixture.GitAsync(main, "remote"));
     }
 
     [Fact]

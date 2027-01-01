@@ -6,6 +6,7 @@ import type {
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -181,15 +182,19 @@ function useChangesTree<T extends Change>({
   const treeRef = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState<TreeFocus | null>(null);
   const rows = useMemo(() => changesTreeRows(nodes, collapsed), [nodes, collapsed]);
-  const selectedIndex = rows.findIndex(
-    ({ node, group }) =>
-      node.kind === "file" &&
-      node.path === selectedPath &&
-      (selectedGroup == null || group === selectedGroup),
+  const selectedIndex = useMemo(
+    () =>
+      rows.findIndex(
+        ({ node, group }) =>
+          node.kind === "file" &&
+          node.path === selectedPath &&
+          (selectedGroup == null || group === selectedGroup),
+      ),
+    [rows, selectedPath, selectedGroup],
   );
   const selectedKey = selectedIndex < 0 ? "" : rowKey(rows[selectedIndex]!);
   const selectedPathKey = rows[selectedIndex]?.pathKey;
-  const focusedIndex = findFocusedRow(rows, focus);
+  const focusedIndex = useMemo(() => findFocusedRow(rows, focus), [rows, focus]);
   const focusedKey = focusedIndex >= 0 ? rowKey(rows[focusedIndex]!) : "";
   const focusedPathKey = rows[focusedIndex]?.pathKey;
   const activeIndex = focusedIndex >= 0 ? focusedIndex : Math.max(0, selectedIndex);
@@ -258,11 +263,12 @@ function useChangesVirtualizer<T extends Change>(
   treeRef: RefObject<HTMLDivElement | null>,
   activeIndex: number,
 ) {
+  const getItemKey = useCallback((index: number) => rowKey(rows[index]!), [rows]);
   return useVirtualizer({
     count: rows.length,
     getScrollElement: () => treeRef.current,
     estimateSize: () => 28,
-    getItemKey: (index) => rowKey(rows[index]!),
+    getItemKey,
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
       if (activeIndex >= range.count || indexes.includes(activeIndex)) return indexes;

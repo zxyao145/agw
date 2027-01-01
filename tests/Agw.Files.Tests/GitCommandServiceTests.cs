@@ -122,6 +122,30 @@ public class GitCommandServiceTests
     }
 
     [Fact]
+    public async Task ReadBlobAsync_LiteralPathWithEmptyAndMixedEolContent_PreservesExactBytes()
+    {
+        using var repository = TempGitRepository.Create();
+        const string path = "文档 [x].txt";
+        const string text = "\uFEFFheader\r\n\nlast";
+        repository.Write(path, "");
+        repository.Write("文档 x.txt", "unrelated\n");
+        repository.CommitAll();
+        repository.Write(path, text);
+        repository.Write("文档 x.txt", "other file\n");
+        repository.Git("add", ".");
+        var service = new GitCommandService(NullLogger<GitCommandService>.Instance);
+        var file = repository.GetPath(path);
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal(new GitBlobResult(true, "", null), await service.ReadBlobAsync(file, GitBlobSource.Head, ct));
+        Assert.Equal(new GitBlobResult(true, text, null), await service.ReadBlobAsync(file, GitBlobSource.Index, ct));
+        var diff = await service.GetDiffAsync(file, ct, GitDiffScope.Staged);
+        Assert.True(diff.Success);
+        Assert.Contains("+last", diff.Diff, StringComparison.Ordinal);
+        Assert.DoesNotContain("other file", diff.Diff, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ReadBlobAsync_UntrackedFile_ReturnsNullContent()
     {
         using var repository = TempGitRepository.Create();

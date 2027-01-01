@@ -137,6 +137,38 @@ export interface RepositoryLog {
   hasMore: boolean;
 }
 
+export interface RepositoryLogFilter {
+  author?: string;
+  message?: string;
+  content?: string;
+  path?: string;
+}
+
+export interface RepositoryLineDiff {
+  version: string;
+  lines: { kind: "+" | "-" | " "; text: string }[];
+}
+
+export interface RepositoryRebaseStep {
+  commit: string;
+  action: "pick" | "reword" | "squash" | "fixup" | "drop";
+  message?: string;
+}
+
+export type RepositoryHistoryEdit = { branch: string; expectedHead: string; commit: string } & (
+  | { action: "reset"; mode: "soft" | "mixed" | "hard" }
+  | { action: "rebase"; steps: RepositoryRebaseStep[] }
+  | { action: "drop" | "revert" }
+);
+
+export type RepositoryRefEdit = { name: string } & (
+  | { action: "create-tag" | "rename-branch" | "add-remote" | "rename-remote"; value: string }
+  | { action: "set-upstream"; value?: string }
+  | { action: "remove-remote" | "delete-tag" }
+  | { action: "push-tag"; remote: string; proxyUrl?: string }
+  | { action: "delete-remote-branch"; value: string; proxyUrl?: string }
+);
+
 export interface RepositoryCommitFile {
   path: string;
   oldPath: string | null;
@@ -244,13 +276,14 @@ export interface RepositoryWorkspaceApi {
     input: RepositoryInput & { name: string; remote: boolean },
   ): Promise<RepositoryWorkspaceState>;
   fetch(
-    input: RepositoryInput & { proxyUrl?: string; remoteBranch?: string },
+    input: RepositoryInput & { proxyUrl?: string; remoteBranch?: string; remote?: string },
     options?: { signal?: AbortSignal },
   ): Promise<RepositoryBranchList>;
-  /** 推送本地分支到 origin 的同名分支。Push a local branch to the same name on origin. */
   push(
     input: RepositoryInput & {
       branch: string;
+      remote?: string;
+      destination?: string;
       proxyUrl?: string;
       /** 强制推送时预期的远端提交，空字符串要求远端分支不存在。Expected remote commit for Force Push, or "" if the branch must not exist. */
       forceWithLease?: string;
@@ -302,8 +335,32 @@ export interface RepositoryWorkspaceApi {
     },
   ): Promise<RepositoryBranchList>;
   log(
-    input: RepositoryInput & { ref: string; skip?: number; limit?: number; fresh?: boolean },
+    input: RepositoryInput &
+      RepositoryLogFilter & { ref: string; skip?: number; limit?: number; fresh?: boolean },
   ): Promise<RepositoryLog>;
+  references(
+    input: RepositoryInput & { fresh?: boolean },
+  ): Promise<{ remotes: string[]; tags: string[] }>;
+  editReference(input: RepositoryInput & { edit: RepositoryRefEdit }): Promise<void>;
+  editHistory(
+    input: RepositoryInput & { edit: RepositoryHistoryEdit },
+  ): Promise<RepositoryBranchUpdate>;
+  blame(input: RepositoryInput & { ref: string; path: string }): Promise<string>;
+  lineDiff(
+    input: RepositoryInput & { branch: string; path: string; fresh?: boolean; unstage?: boolean },
+  ): Promise<RepositoryLineDiff>;
+  stageLines(
+    input: RepositoryInput & {
+      branch: string;
+      path: string;
+      version: string;
+      lines: number[];
+      unstage?: boolean;
+    },
+  ): Promise<void>;
+  discardChange(
+    input: RepositoryInput & { branch: string; path: string; status: RepositoryChangeStatus },
+  ): Promise<void>;
   commit(input: RepositoryInput & { commit: string }): Promise<RepositoryCommitDetail>;
   commitDiff(
     input: RepositoryInput & { commit: string; path: string; oldPath?: string },

@@ -157,6 +157,68 @@ public sealed class RepositoryWorkspaceAppService
             ct
         );
 
+    public async Task<RepositoryLineDiff> LineDiffAsync(
+        Guid projectId,
+        string repository,
+        string branch,
+        string path,
+        bool unstage,
+        CancellationToken ct
+    ) =>
+        await _workspace.LineDiffAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            branch,
+            path,
+            ct,
+            unstage
+        );
+
+    public async Task<RepositoryFileLineDiff> FileLineDiffAsync(
+        Guid projectId,
+        string path,
+        bool unstage,
+        CancellationToken ct
+    ) => await _workspace.FileLineDiffAsync(await _resolver.ResolveAsync(projectId, ct), path, unstage, ct);
+
+    public async Task StageLinesAsync(
+        Guid projectId,
+        string repository,
+        string branch,
+        string path,
+        string version,
+        int[] lines,
+        bool unstage,
+        CancellationToken ct
+    ) =>
+        await _workspace.StageLinesAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            branch,
+            path,
+            version,
+            lines,
+            ct,
+            unstage
+        );
+
+    public async Task DiscardChangeAsync(
+        Guid projectId,
+        string repository,
+        string branch,
+        string path,
+        string status,
+        CancellationToken ct
+    ) =>
+        await _workspace.DiscardChangeAsync(
+            await _resolver.ResolveAsync(projectId, ct),
+            repository,
+            branch,
+            path,
+            status,
+            ct
+        );
+
     public async Task<RepositoryChangeTarget> GetChangeTargetAsync(
         Guid projectId,
         string repository,

@@ -96,6 +96,58 @@ public sealed class RepositoryWorkspaceController : ControllerBase
         CancellationToken ct
     ) => ApiResult.Ok(await _service.GetChangeTargetAsync(projectId, repository, branch, path, directory, ct));
 
+    [HttpGet("line-diff")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryLineDiff>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> LineDiffAsync(
+        [FromQuery] Guid projectId,
+        [FromQuery] string repository,
+        [FromQuery] string branch,
+        [FromQuery] string path,
+        CancellationToken ct,
+        [FromQuery] bool unstage = false
+    ) => ApiResult.Ok(await _service.LineDiffAsync(projectId, repository, branch, path, unstage, ct));
+
+    [HttpGet("file-line-diff")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryFileLineDiff>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> FileLineDiffAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromQuery, BindRequired] string path,
+        CancellationToken ct,
+        [FromQuery] bool unstage = false
+    ) => ApiResult.Ok(await _service.FileLineDiffAsync(projectId, path, unstage, ct));
+
+    [HttpPost("stage-lines")]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
+    public async Task<IActionResult> StageLinesAsync([FromBody] StageLinesRequest request, CancellationToken ct)
+    {
+        await _service.StageLinesAsync(
+            request.ProjectId,
+            request.Repository,
+            request.Branch,
+            request.Path,
+            request.Version,
+            request.Lines,
+            request.Unstage == true,
+            ct
+        );
+        return ApiResult.Ok();
+    }
+
+    [HttpPost("discard-change")]
+    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DiscardChangeAsync([FromBody] DiscardChangeRequest request, CancellationToken ct)
+    {
+        await _service.DiscardChangeAsync(
+            request.ProjectId,
+            request.Repository,
+            request.Branch,
+            request.Path,
+            request.Status,
+            ct
+        );
+        return ApiResult.Ok();
+    }
+
     [HttpPost("reset-change")]
     [ProducesResponseType(typeof(ApiResult<RepositoryChange[]>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ResetChangeAsync([FromBody] ResetChangeRequest request, CancellationToken ct) =>

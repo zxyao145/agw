@@ -3,7 +3,9 @@ import type { ElementContent } from "hast";
 import dockerfile from "highlight.js/lib/languages/dockerfile";
 import { common, createLowlight } from "lowlight";
 
-const highlighter = createLowlight(common);
+const highlighter = createLowlight(
+  Object.fromEntries(Object.entries(common).filter(([name]) => name !== "plaintext")),
+);
 highlighter.register({ dockerfile });
 const MAX_HIGHLIGHT_BYTES = 512 * 1024;
 
@@ -41,6 +43,7 @@ export function languageForPath(path: string): string | null {
 /** 按行高亮不超过 512 KiB 的完整文件。Highlights a complete file up to 512 KiB, split by line. */
 export function highlightLines(content: string, path: string): RootContent[][] | null {
   const language = languageForPath(path);
-  if (!language || new TextEncoder().encode(content).byteLength > MAX_HIGHLIGHT_BYTES) return null;
+  if (!language || content.length > MAX_HIGHLIGHT_BYTES) return null;
+  if (new TextEncoder().encode(content).byteLength > MAX_HIGHLIGHT_BYTES) return null;
   return splitChildren(highlighter.highlight(language, content).children);
 }

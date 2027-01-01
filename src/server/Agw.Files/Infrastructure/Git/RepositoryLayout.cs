@@ -58,13 +58,37 @@ public static partial class RepositoryLayout
 
     public static async Task<string> MainPathAsync(GitCli git, string root, string name, CancellationToken ct)
     {
+        var path = MainPath(root, name);
+        await RequireWorktreeRootAsync(git, path, ct);
+        return path;
+    }
+
+    internal static string MainPath(string root, string name)
+    {
         var relative = MainRelativePath(root, name);
         var path = SafePath(root, relative);
         var gitDirectory = SafePath(path, ".git");
         if (!IsDirectory(gitDirectory) && !(relative.Length == 0 && File.Exists(gitDirectory)))
             throw new AgwException(ErrorCodes.ResourceNotFound, $"No root checkout named {name}.");
-        await RequireWorktreeRootAsync(git, path, ct);
         return path;
+    }
+
+    internal static async Task<string?> ResolveMainRevisionAsync(
+        GitCli git,
+        string main,
+        string? commit,
+        CancellationToken ct
+    )
+    {
+        string[] revision = commit is null ? ["--symbolic-full-name", "HEAD"] : [$"{commit}^{{commit}}"];
+        var result = await git.RunAsync(main, ["rev-parse", "--show-toplevel", "--verify", "--quiet", .. revision], ct);
+        if (!result.IsSuccess && result.ExitCode != 1)
+            throw GitCli.CommandFailure("rev-parse", result);
+        // 从末尾读取 ref，保留路径中的换行。Read the ref from the end to preserve newlines in paths.
+        var output = result.StandardOutput.TrimEnd('\r', '\n');
+        var separator = result.IsSuccess ? output.LastIndexOf('\n') : -1;
+        RequireWorktreeRoot(main, separator < 0 ? output : output[..separator].TrimEnd('\r'));
+        return separator < 0 ? null : output[(separator + 1)..];
     }
 
     public static async Task<string> WorktreePathAsync(
@@ -97,16 +121,18 @@ public static partial class RepositoryLayout
 
     public static async Task RequireSameRepositoryAsync(GitCli git, string main, string worktree, CancellationToken ct)
     {
-        await RequireWorktreeRootAsync(git, worktree, ct);
         if (main.Equals(worktree, PathComparison))
+        {
+            await RequireWorktreeRootAsync(git, worktree, ct);
             return;
+        }
         string[] arguments = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-        var directories = await Task.WhenAll(
-            RunGitAsync(git, worktree, arguments, ct),
-            RunGitAsync(git, main, arguments, ct)
-        );
-        var common = directories[0];
-        var mainCommon = directories[1];
+        var root = RequireWorktreeRootAsync(git, worktree, ct);
+        var linkedDirectory = RunGitAsync(git, worktree, arguments, ct);
+        var mainDirectory = RunGitAsync(git, main, arguments, ct);
+        await Task.WhenAll(root, linkedDirectory, mainDirectory);
+        var common = await linkedDirectory;
+        var mainCommon = await mainDirectory;
         var commonPath = PhysicalPaths.ResolveContent(Path.GetFullPath(common));
         if (!commonPath.Equals(PhysicalPaths.ResolveContent(Path.GetFullPath(mainCommon)), PathComparison))
             throw new AgwException(
@@ -115,9 +141,52 @@ public static partial class RepositoryLayout
             );
     }
 
+    internal static async Task<string?> ReadLinkedBranchAsync(
+        GitCli git,
+        string main,
+        string worktree,
+        CancellationToken ct
+    )
+    {
+        var result = await git.RunAsync(
+            worktree,
+            [
+                "rev-parse",
+                "--path-format=absolute",
+                "--show-toplevel",
+                "--git-common-dir",
+                "--verify",
+                "--quiet",
+                "--symbolic-full-name",
+                "HEAD",
+            ],
+            ct
+        );
+        if (result.ExitCode == 1)
+            return null;
+        if (!result.IsSuccess)
+            throw GitCli.CommandFailure("rev-parse", result);
+        var checkout = result.StandardOutput.TrimEnd('\r', '\n');
+        // 核对完整路径，路径本身可能含有换行。Match the full paths, which may contain newlines.
+        var root = PhysicalPaths.ResolveContent(worktree);
+        var common = PhysicalPaths.ResolveContent(Path.Combine(main, ".git"));
+        var paths = $"{root}\n{common}\n".Replace(Path.DirectorySeparatorChar, '/');
+        if (!checkout.StartsWith(paths, PathComparison))
+            return null;
+        var reference = checkout[paths.Length..];
+        return reference.StartsWith(GitRefs.LocalReferencePrefix, StringComparison.Ordinal)
+            ? reference[GitRefs.LocalReferencePrefix.Length..]
+            : null;
+    }
+
     public static async Task RequireWorktreeRootAsync(GitCli git, string path, CancellationToken ct)
     {
         var topLevel = await RunGitAsync(git, path, ["rev-parse", "--show-toplevel"], ct);
+        RequireWorktreeRoot(path, topLevel);
+    }
+
+    internal static void RequireWorktreeRoot(string path, string topLevel)
+    {
         if (!Path.GetFullPath(topLevel).Equals(PhysicalPaths.ResolveContent(Path.GetFullPath(path)), PathComparison))
             throw new AgwException(
                 ErrorCodes.RepositoryStateConflict,

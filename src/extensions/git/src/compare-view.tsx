@@ -253,7 +253,7 @@ function ComparePage({
   );
 
   const { offline, started } = useRepositoryWatch(api, project.id, (change) => {
-    if (started && params && change !== "files") return refresh();
+    if (started && params) return refreshOnChange(change, refresh);
   });
 
   useEffect(() => {
@@ -383,7 +383,7 @@ function ComparePage({
     });
   }
 
-  const { fetching, fetchAndRefresh } = useFetchAndRefresh(
+  const { fetching, fetchAndRefresh, refreshOnChange } = useFetchAndRefresh(
     api,
     project.id,
     params?.repository,

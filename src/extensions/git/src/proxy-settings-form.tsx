@@ -58,8 +58,8 @@ export function ProxySettingsForm({
         Proxy for HTTPS repositories in {project.name} on {server.name}.
       </p>
       <p>
-        Used by Clone, Fetch, Update from remote, Sync and Sync all. The proxy address must be
-        reachable from that Server.
+        Used by Clone, Fetch, Push, remote branch deletion, Update from remote, Sync and Sync all.
+        The proxy address must be reachable from that Server.
       </p>
       <form
         onSubmit={(event) => {

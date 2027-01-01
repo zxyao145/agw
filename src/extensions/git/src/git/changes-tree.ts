@@ -1,6 +1,20 @@
-import type { OpenFileOptions } from "@agw/extension-sdk";
+import type { OpenFileOptions, RepositoryChange } from "@agw/extension-sdk";
 
 export type ChangeGroupScope = NonNullable<OpenFileOptions["diffScope"]>;
+
+/** 文件和目录都使用首个匹配的状态。Keep the first matching status for each file and directory. */
+export function indexChangeStatuses(changes: readonly RepositoryChange[]) {
+  const statuses = new Map<string, RepositoryChange["status"]>();
+  for (const { path, status } of changes) {
+    if (!statuses.has(path)) statuses.set(path, status);
+    for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) {
+      const directory = path.slice(0, i + 1);
+      if (statuses.has(directory)) break;
+      statuses.set(directory, status);
+    }
+  }
+  return statuses;
+}
 
 type ChangePath = { path: string };
 

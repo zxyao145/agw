@@ -1,26 +1,44 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Agw.Files.Abstracts;
 using Agw.Files.Infrastructure.Storage;
 using Agw.Shared.Exceptions;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Agw.Files.Infrastructure.Git;
 
-public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
+public sealed partial class RepositoryWorkspace : IRepositoryWorkspace, IDisposable
 {
     private const long MaxBlobBytes = 2 * 1024 * 1024;
+    private const int MaxConcurrentWorktreeReads = 4;
+
+    // 保留文件开头的 BOM，以便逐行暂存时还原原始内容。
+    // Preserve a leading BOM so partial staging can reproduce the original bytes.
+    private static readonly UTF8Encoding BlobEncoding = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase
         : StringComparer.Ordinal;
     private readonly FilePathLocks _locks;
     private readonly GitCli _git;
     private readonly GitRefs _refs;
+    private readonly MemoryCache _checkoutHints = new(new MemoryCacheOptions { SizeLimit = 128 });
 
     public RepositoryWorkspace(FilePathLocks locks, GitCli git, GitRefs refs)
     {
         _locks = locks;
         _git = git;
         _refs = refs;
+    }
+
+    public void Dispose() => _checkoutHints.Dispose();
+
+    // 只记录目录，便于提前启动预览查询。每次预览都要通过 Git 核对当前工作树。
+    // Remember only where to start preview queries. Git must verify the checkout on every preview.
+    private void RememberCheckout(string main, string branch, string worktree)
+    {
+        if (branch.Length > 0 && _checkoutHints.Get<string>((main, branch)) != worktree)
+            _checkoutHints.Set((main, branch), worktree, new MemoryCacheEntryOptions { Size = 1 });
     }
 
     public async Task<RepositoryWorkspaceState> ReadAsync(string root, CancellationToken ct) =>
@@ -54,27 +72,60 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 )
                 : null;
         var mains = available.ToDictionary(read => read.Repository.Name, read => read.Repository);
+        var (features, changes) = await ReadFeaturesAsync(root, single ? names[0] : null, mains, linked, ct);
+        if (selected is not null && changes is not null)
+            selected = selected with { Changes = changes };
+        return (new(repositories, features), selected);
+    }
+
+    private async Task<(WorkspaceFeature[] Features, CheckoutChanges? Changes)> ReadFeaturesAsync(
+        string root,
+        string? rootRepository,
+        IReadOnlyDictionary<string, WorkspaceRepository> mains,
+        RepositoryBranch? linked,
+        CancellationToken ct
+    )
+    {
+        var directory = RepositoryLayout.SafePath(root, RepositoryLayout.WorktreesDirectory);
         var features = new List<WorkspaceFeature>();
-        foreach (
-            var feature in RepositoryLayout.ListDirectories(
-                RepositoryLayout.SafePath(root, RepositoryLayout.WorktreesDirectory)
-            )
-        )
+        var entries = new List<(WorkspaceFeature Feature, string Name, int Index)>();
+        foreach (var name in RepositoryLayout.ListDirectories(directory))
         {
-            var entries = (
-                single
-                    ? names
-                    : RepositoryLayout.ListDirectories(Path.Combine(root, RepositoryLayout.WorktreesDirectory, feature))
-            ).Select(name => ReadWorktreeAsync(root, feature, name, mains, name == preferred ? linked : null, ct));
-            var worktrees = await Task.WhenAll(entries);
-            if (
-                selected is not null
-                && worktrees.FirstOrDefault(item => item.Changes is not null).Changes is { } changes
-            )
-                selected = selected with { Changes = changes };
-            features.Add(new(feature, worktrees.Select(item => item.Repository).ToArray()));
+            var names = rootRepository is null
+                ? RepositoryLayout.ListDirectories(Path.Combine(directory, name))
+                : [rootRepository];
+            var feature = new WorkspaceFeature(name, new FeatureRepository[names.Length]);
+            features.Add(feature);
+            for (var index = 0; index < names.Length; index++)
+                entries.Add((feature, names[index], index));
         }
-        return (new(repositories, features.ToArray()), selected);
+
+        // 按目录顺序保留每个位置，限制同时运行的 Git 进程数量。
+        // Reserve slots in directory order and bound concurrent Git operations across all features.
+        var changes = new CheckoutChanges?[entries.Count];
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = MaxConcurrentWorktreeReads,
+            CancellationToken = ct,
+        };
+        await Parallel.ForAsync(
+            0,
+            entries.Count,
+            options,
+            async (index, token) =>
+            {
+                var (feature, name, slot) = entries[index];
+                (feature.Repositories[slot], changes[index]) = await ReadWorktreeAsync(
+                    root,
+                    feature.Name,
+                    name,
+                    mains,
+                    linked,
+                    token
+                );
+            }
+        );
+        return (features.ToArray(), changes.FirstOrDefault(item => item is not null));
     }
 
     public async Task<RepositorySnapshot> ReadSnapshotAsync(
@@ -124,6 +175,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 if (!RepositoryLayout.IsSamePath(main, worktree))
                     await RepositoryLayout.RequireSameRepositoryAsync(_git, main, worktree, ct);
                 changes = (await ReadWorktreeChangesAsync(worktree, ct)).Select(item => item.Change).ToArray();
+                RememberCheckout(main, target.Name, worktree);
             }
         }
         var tree = await ReadTreeAsync(root, main, target.Checkout, target.Head, "", ct);
@@ -431,11 +483,8 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     {
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
         var resolved = await _refs.ResolveAsync(main, reference, ct);
-        var checkout =
-            resolved.Kind == GitReferenceKind.LocalBranch
-                ? await _refs.ReadCheckoutAsync(root, main, resolved.Name, ct)
-                : null;
-        return await ReadTreeAsync(root, main, checkout?.RelativePath, resolved.Commit, path, ct);
+        var checkout = resolved.WorktreePath is { } worktree ? RepositoryLayout.ProjectRelative(root, worktree) : null;
+        return await ReadTreeAsync(root, main, checkout, resolved.Commit, path, ct);
     }
 
     private async Task<RepositoryTree> ReadTreeAsync(
@@ -497,9 +546,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     {
         var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
         var resolved = await _refs.ResolveAsync(main, reference, ct);
-        if (resolved.Kind != GitReferenceKind.LocalBranch)
-            return [];
-        var worktree = await FindProjectCheckoutAsync(root, main, resolved.Name, ct);
+        var worktree = await FindProjectCheckoutAsync(root, main, resolved, ct);
         return worktree is null
             ? []
             : (await ReadWorktreeChangesAsync(worktree, ct)).Select(item => item.Change).ToArray();
@@ -691,17 +738,44 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             : diff.Result.StandardOutput;
     }
 
-    private async Task<(string Worktree, string Branch)> RequireBranchCheckoutAsync(
+    private Task<(string Worktree, string Branch)> RequireBranchCheckoutAsync(
         string root,
         string repository,
         string branch,
         CancellationToken ct
+    ) => ResolveCheckoutAsync(root, RepositoryLayout.MainPath(root, repository), branch, null, ct);
+
+    private async Task<(string Worktree, string Branch)> ResolveCheckoutAsync(
+        string root,
+        string main,
+        string? branch,
+        LibGit2Sharp.Repository? objects,
+        CancellationToken ct
     )
     {
-        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
+        string? current;
+        if (objects is null)
+            current = await RepositoryLayout.ResolveMainRevisionAsync(_git, main, null, ct);
+        else
+        {
+            RequireNativeRoot(main, objects);
+            current = objects.Info.IsHeadUnborn ? null : objects.Head.CanonicalName;
+        }
+        if (branch is null)
+        {
+            if (current is null || !current.StartsWith(GitRefs.LocalReferencePrefix, StringComparison.Ordinal))
+                throw Conflict("No checked-out branch for this file.");
+            branch = current[GitRefs.LocalReferencePrefix.Length..];
+        }
+        if (
+            current == GitRefs.LocalReferencePrefix + branch
+            && !branch.StartsWith('-')
+            && RepositoryLayout.ProjectRelative(root, main) is { } relative
+        )
+            return (RepositoryLayout.RequireCheckoutPath(root, relative), branch);
         var resolved = await _refs.ResolveLocalBranchAsync(main, branch, ct);
         var worktree =
-            await FindProjectCheckoutAsync(root, main, resolved.Name, ct)
+            await FindProjectCheckoutAsync(root, main, resolved, ct)
             ?? throw Conflict($"Branch {branch} is not checked out within the Project.");
         return (worktree, resolved.Name);
     }
@@ -713,13 +787,19 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             throw Conflict($"The checkout for {branch} changed. Refresh the branch and try again.");
     }
 
-    private async Task<string?> FindProjectCheckoutAsync(string root, string main, string branch, CancellationToken ct)
+    private async Task<string?> FindProjectCheckoutAsync(
+        string root,
+        string main,
+        GitReference branch,
+        CancellationToken ct
+    )
     {
-        var checkout = await _refs.ReadCheckoutAsync(root, main, branch, ct);
-        if (checkout is not { RelativePath: not null, CheckedOutOutsideProject: false })
+        if (branch.WorktreePath is not { } path || RepositoryLayout.ProjectRelative(root, path) is not { } relative)
             return null;
-        var worktree = RepositoryLayout.RequireCheckoutPath(root, checkout.RelativePath);
-        await RepositoryLayout.RequireSameRepositoryAsync(_git, main, worktree, ct);
+        var worktree = RepositoryLayout.RequireCheckoutPath(root, relative);
+        if (!RepositoryLayout.IsSamePath(main, worktree))
+            await RepositoryLayout.RequireSameRepositoryAsync(_git, main, worktree, ct);
+        RememberCheckout(main, branch.Name, worktree);
         return worktree;
     }
 
@@ -759,24 +839,65 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     {
         if (path.Contains('\0') || SplitRelativePath(path).Length == 0)
             throw Invalid("A file path is required.");
-        var main = await RepositoryLayout.MainPathAsync(_git, root, repository, ct);
-        var resolved = await _refs.ResolveAsync(main, reference, ct);
-        var objectName = $"{resolved.Commit}:{path}";
+        ct.ThrowIfCancellationRequested();
+        var main = RepositoryLayout.MainPath(root, repository);
+        using var objects = OpenObjectDatabase(main);
+        if (objects is null)
+            await RepositoryLayout.RequireWorktreeRootAsync(_git, main, ct);
+        else
+            RequireNativeRoot(main, objects);
+        // cat-file 同时验证提交类型、文件大小和 blob ID。
+        // Let cat-file verify the commit type and return the size and ID of the same blob.
+        var commit = GitRefs.IsCommitId(reference)
+            ? $"{reference}^{{commit}}"
+            : (await _refs.ResolveAsync(main, reference, ct)).Commit;
         var metadata = await _git.RunCheckedAsync(
             main,
-            ["cat-file", "-z", "--batch-check=%(objecttype) %(objectsize)"],
-            new GitRunOptions { StandardInput = objectName + "\0" },
+            ["cat-file", "-z", "--batch-check=%(objecttype) %(objectsize) %(objectname)"],
+            new GitRunOptions { StandardInput = $"{commit}:{path}\0" },
             ct
         );
-        if (!metadata.StartsWith("blob ", StringComparison.Ordinal))
+        if (metadata.TrimEnd('\r', '\n').Split(' ', 3) is not ["blob", var bytes, var blob])
             throw new AgwException(ErrorCodes.ResourceNotFound, $"File not found: {path}.");
-        var size = long.Parse(metadata.AsSpan(5), CultureInfo.InvariantCulture);
+        var size = long.Parse(bytes, CultureInfo.InvariantCulture);
         if (size > MaxBlobBytes)
             return new(null, size, false, true);
-        var content = await _git.RunCheckedAsync(main, ["cat-file", "blob", objectName], ct);
+        var content =
+            objects is null || objects.Refs[$"refs/replace/{blob}"] is not null
+                ? await _git.RunCheckedAsync(main, ["cat-file", "blob", blob], ct)
+                : ReadBlobContent(objects, new LibGit2Sharp.ObjectId(blob));
         return content.AsSpan(0, Math.Min(content.Length, 8000)).Contains('\0')
             ? new(null, size, true, false)
             : new(content, size, false, false);
+    }
+
+    private static LibGit2Sharp.Repository? OpenObjectDatabase(string worktree)
+    {
+        // libgit2 读取普通 SHA-1 仓库，扩展格式和关联工作树由系统 Git 处理。
+        // Use libgit2 for ordinary SHA-1 repositories. System Git handles extended formats and linked worktrees.
+        var configPath = Path.Combine(worktree, ".git", "config");
+        if (!File.Exists(configPath))
+            return null;
+        using var config = LibGit2Sharp.Configuration.BuildFrom(configPath);
+        return
+            config.Get<int>("core.repositoryformatversion")?.Value == 0
+            && config.Get<bool>("core.bare")?.Value == false
+            && config.Get<string>("core.worktree") is null
+            ? new LibGit2Sharp.Repository(worktree)
+            : null;
+    }
+
+    private static void RequireNativeRoot(string worktree, LibGit2Sharp.Repository objects) =>
+        RepositoryLayout.RequireWorktreeRoot(
+            worktree,
+            Path.TrimEndingDirectorySeparator(objects.Info.WorkingDirectory)
+        );
+
+    private static string ReadBlobContent(LibGit2Sharp.Repository objects, LibGit2Sharp.ObjectId id)
+    {
+        if (objects.Lookup(id, LibGit2Sharp.ObjectType.Blob) is not LibGit2Sharp.Blob entry)
+            throw Conflict("The file or index changed. Reopen the diff to review it.");
+        return entry.GetContentText(BlobEncoding);
     }
 
     private static string[] SplitRelativePath(string path)
@@ -880,6 +1001,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 status = await statusTask;
                 defaultBranch = await defaultTask;
             }
+            RememberCheckout(path, status.Branch, path);
             return new(
                 new()
                 {
@@ -952,6 +1074,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 status = await statusTask;
             }
             var counts = (await countsTask).Split('\t');
+            RememberCheckout(main, status.Branch, path);
             return (
                 new()
                 {
@@ -1012,7 +1135,7 @@ public sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     /// <summary>
     /// 只接受远程 URL，返回从中推导的仓库名。Accepts only remote URLs and returns the repository name derived from it.
     /// </summary>
-    private static string ValidateUrl(string url)
+    internal static string ValidateUrl(string url)
     {
         url = url.Trim();
         string path;

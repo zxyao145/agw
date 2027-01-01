@@ -48,8 +48,41 @@ public sealed class RepositoryHistoryController : ControllerBase
         [FromQuery(Name = "ref"), BindRequired] string reference,
         CancellationToken ct,
         [FromQuery] int skip = 0,
-        [FromQuery] int limit = 200
-    ) => ApiResult.Ok(await _service.ReadLogAsync(projectId, repository, reference, skip, limit, ct));
+        [FromQuery] int limit = 200,
+        [FromQuery] string? author = null,
+        [FromQuery] string? message = null,
+        [FromQuery] string? content = null,
+        [FromQuery] string? path = null
+    ) =>
+        ApiResult.Ok(
+            await _service.ReadLogAsync(
+                projectId,
+                repository,
+                reference,
+                skip,
+                limit,
+                new(author, message, content, path),
+                ct
+            )
+        );
+
+    [HttpGet("blame")]
+    [ProducesResponseType(typeof(ApiResult<string>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> BlameAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromQuery, BindRequired] string repository,
+        [FromQuery(Name = "ref"), BindRequired] string reference,
+        [FromQuery, BindRequired] string path,
+        CancellationToken ct
+    ) => ApiResult.Ok(await _service.BlameAsync(projectId, repository, reference, path, ct));
+
+    [HttpGet("references")]
+    [ProducesResponseType(typeof(ApiResult<RepositoryReferences>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReferencesAsync(
+        [FromQuery, BindRequired] Guid projectId,
+        [FromQuery, BindRequired] string repository,
+        CancellationToken ct
+    ) => ApiResult.Ok(await _service.ReferencesAsync(projectId, repository, ct));
 
     [HttpGet("commit")]
     [ProducesResponseType(typeof(ApiResult<RepositoryCommitDetail>), StatusCodes.Status200OK)]

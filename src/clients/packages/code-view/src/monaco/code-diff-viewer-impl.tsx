@@ -4,6 +4,7 @@ import * as React from "react";
 
 import type { CodeDiffSide, CodeDiffViewerProps } from "../types";
 import { createCodeModel, DIFF_OPTIONS, editorOptions } from "./editor-options";
+import { DiffGutter } from "./diff-gutter";
 import { applyHostAppearance, readHostAppearance } from "./host-appearance";
 import { monaco } from "./setup";
 import {
@@ -34,11 +35,19 @@ function sideLabel(side: CodeDiffSide): string {
  * only be set then; the outer component remounts it by key when the file path changes, and callers remount it by key
  * when the scope changes.
  */
-export default function CodeDiffViewerImpl({ filePath, original, modified }: CodeDiffViewerProps) {
+export default function CodeDiffViewerImpl({
+  filePath,
+  original,
+  modified,
+  showUnchanged = false,
+  renderToolbar,
+  renderDiffActions,
+}: CodeDiffViewerProps) {
   const hostRef = React.useRef<HTMLDivElement>(null);
   const viewState = React.useRef<monaco.editor.IDiffEditorViewState | null>(null);
   const [parts, setParts] = React.useState<DiffParts | null>(null);
   const [originalWidth, setOriginalWidth] = React.useState<number | null>(null);
+  const expanded = React.useRef(false);
 
   React.useLayoutEffect(() => {
     const host = hostRef.current!;
@@ -51,6 +60,7 @@ export default function CodeDiffViewerImpl({ filePath, original, modified }: Cod
       originalAriaLabel: original.label,
       modifiedAriaLabel: modified.label,
     });
+    expanded.current = false;
     editor.setModel({ original: originalModel, modified: modifiedModel });
     if (viewState.current) editor.restoreViewState(viewState.current);
     const originalEditor = editor.getOriginalEditor();
@@ -79,6 +89,25 @@ export default function CodeDiffViewerImpl({ filePath, original, modified }: Cod
   }, []);
 
   useHostAppearanceUpdates(hostRef, (font) => parts?.editor.updateOptions(font));
+  React.useLayoutEffect(() => {
+    if (!parts || expanded.current === showUnchanged) return;
+    expanded.current = showUnchanged;
+    const pane = parts.modified.editor;
+    const anchor = pane.getVisibleRanges()[0]?.startLineNumber;
+    const offset = anchor ? pane.getTopForLineNumber(anchor) - pane.getScrollTop() : 0;
+    parts.editor.updateOptions({
+      hideUnchangedRegions: { ...DIFF_OPTIONS.hideUnchangedRegions, enabled: !showUnchanged },
+    });
+    if (!showUnchanged) {
+      pane.focus();
+      pane.trigger("toolbar", "diffEditor.collapseAllUnchangedRegions", null);
+    }
+    if (!anchor) return;
+    const frame = requestAnimationFrame(() => {
+      pane.setScrollTop(pane.getTopForLineNumber(anchor) - offset);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [parts, showUnchanged]);
   useTextSync(parts?.original.editor ?? null, parts?.originalModel ?? null, original.text);
   useTextSync(parts?.modified.editor ?? null, parts?.modifiedModel ?? null, modified.text);
   const originalPortals = useCodeViewSide(parts?.original ?? null, original, parts?.modified);
@@ -94,18 +123,23 @@ export default function CodeDiffViewerImpl({ filePath, original, modified }: Cod
         >
           {sideLabel(original)}
         </div>
-        <div
-          className="min-w-0 flex-1 truncate bg-green-50 px-3 py-1.5 text-green-900 dark:bg-green-950 dark:text-green-100"
-          data-diff-side="modified"
-        >
-          {sideLabel(modified)}
+        <div className="@container flex min-w-0 flex-1 items-center gap-2 bg-green-50 pl-3 pr-1.5 text-green-900 dark:bg-green-950 dark:text-green-100">
+          <span className="min-w-0 flex-1 truncate" data-diff-side="modified">
+            {sideLabel(modified)}
+          </span>
+          {renderToolbar?.((direction) => parts?.editor.goToDiff(direction))}
         </div>
       </div>
-      <div
-        ref={hostRef}
-        className="agw-code-view-editor min-h-0 flex-1 font-mono"
-        data-code-view="diff"
-      />
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div
+          ref={hostRef}
+          className="agw-code-view-editor h-full font-mono"
+          data-code-view="diff"
+        />
+        {parts && renderDiffActions && (
+          <DiffGutter editor={parts.editor} renderActions={renderDiffActions} />
+        )}
+      </div>
       {originalPortals}
       {modifiedPortals}
     </>

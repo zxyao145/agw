@@ -5,13 +5,20 @@ import {
   type ExtensionWelcome,
   type RepositoryBranchList,
   type RepositoryCommit,
+  type RpcPort,
   type WorkspaceRepository,
   type WorkspaceMenuRequest,
 } from "../../../packages/extension-sdk/src";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { WorkspaceActionMenu } from "../../../desktop/renderer/src/runtime/components/workspace/workspace-action-menu";
-import { RepositoryStore } from "../../../desktop/renderer/src/runtime/extensions/repository-store";
+import {
+  repositoryRequestBody,
+  repositoryRpcResult,
+  RepositoryStore,
+} from "../../../desktop/renderer/src/runtime/extensions/repository-store";
+import { createExtensionRpcPort } from "../../../desktop/src/shared/extension-transport";
+import { relayExtensionPage } from "../../../desktop/src/preload/extension-page-relay";
 import { CloneDialog, FeatureDialog } from "../../../../extensions/git/src/dialogs";
 import {
   CherryPickDialog,
@@ -90,7 +97,7 @@ function repositoryWelcome(): ExtensionWelcome {
   };
 }
 
-function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) => void) {
+function bridgeRepositoryFixture(port: RpcPort, onOpen?: (params: unknown) => void) {
   const menuRoot = createRoot(document.getElementById("workspace-menu")!);
   const dialogRoot = createRoot(document.getElementById("workspace-dialog")!);
   let cancelMenu: (() => void) | null = null;
@@ -98,9 +105,19 @@ function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) =
   let menuId = 0;
   let dialogId = 0;
   async function requestRepository(method: string, input: unknown) {
+    if (method === "workspace.openFile" && view === "sidebar-inline") {
+      const { uri, options } = input as { uri: string; options: { diffScope: string } };
+      if (options.diffScope === "unstaged" || options.diffScope === "staged")
+        (await import("./inline-diff")).openDiff(projectId, uri, options.diffScope);
+    }
     if (method === "fs.writeFile") {
       const { data, ...params } = input as { data: Uint8Array };
       return window.requestRepositoryFixture(method, { ...params, data: [...data] });
+    }
+    if (method.startsWith("repositories.")) {
+      const action = method.slice("repositories.".length);
+      const body = repositoryRequestBody(action, input as Record<string, unknown>);
+      return repositoryRpcResult(action, await window.requestRepositoryFixture(method, body));
     }
     const result = await window.requestRepositoryFixture(method, input);
     return method === "fs.readFile" ? Uint8Array.from(result as number[]) : result;
@@ -127,6 +144,9 @@ function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) =
             "branches",
             "tree",
             "log",
+            "references",
+            "blame",
+            "line-diff",
             "blob",
             "commit",
             "commit-diff",
@@ -135,7 +155,7 @@ function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) =
           ].includes(action)
         )
           return store.read(action, input as Record<string, unknown>, () =>
-            requestRepository(method, input),
+            window.requestRepositoryFixture(method, input),
           );
         return requestRepository(method, input).finally(() => store.invalidate());
       }
@@ -170,8 +190,10 @@ function bridgeRepositoryFixture(port: MessagePort, onOpen?: (params: unknown) =
         cancelDialog?.();
         const { params } = input as { view: string; params: GitDialogRequest };
         const channel = new MessageChannel();
-        const bridge = new RpcEndpoint(channel.port1, { request: requestRepository });
-        const endpoint = new RpcEndpoint(channel.port2, {});
+        const bridge = new RpcEndpoint(createExtensionRpcPort(channel.port1), {
+          request: requestRepository,
+        });
+        const endpoint = new RpcEndpoint(createExtensionRpcPort(channel.port2), {});
         const welcome = repositoryWelcome();
         welcome.frame.kind = "workspaceDialog";
         const api = createExtensionApi(endpoint, welcome, new Map());
@@ -217,14 +239,15 @@ function connectRepositoryDialog() {
 
 async function startRepositoryView() {
   const { port1, port2 } = new MessageChannel();
+  const relay = relayExtensionPage(port1);
   let openParams: unknown = {};
-  const endpoint = bridgeRepositoryFixture(port2, (params) => {
+  const endpoint = bridgeRepositoryFixture(createExtensionRpcPort(port2), (params) => {
     openParams = params;
   });
   const transferPort = (event: MessageEvent) => {
     if (event.source !== window || event.data?.type !== "agw-extension/hello") return;
     window.removeEventListener("message", transferPort);
-    window.postMessage({ type: "agw-extension/port" }, location.origin, [port1]);
+    window.postMessage({ type: "agw-extension/port" }, location.origin, [relay.port]);
     endpoint.emit("welcome", repositoryWelcome());
   };
   window.addEventListener("message", transferPort);

@@ -20,7 +20,7 @@ import { saveSidebarSelection } from "./sidebar-selection";
 import { errorMessage } from "./view";
 import { Dialog, InlineAlert, RadioGroup, RefPicker, TextField, type RefPickerGroup } from "./ui";
 
-type OperationDialogProps = {
+export type OperationDialogProps = {
   api: ExtensionApi;
   projectId: string;
   repository: string;
@@ -78,7 +78,7 @@ function localOptions(branches: RepositoryBranchList): RefPickerGroup[] {
   ];
 }
 
-function remoteOptions(branches: RepositoryBranchList): RefPickerGroup[] {
+export function remoteOptions(branches: RepositoryBranchList): RefPickerGroup[] {
   return branchOptions(branches).filter((group) => group.label !== "Local");
 }
 
@@ -114,7 +114,7 @@ function WhatWillHappen({ branches, target }: { branches: RepositoryBranchList; 
   );
 }
 
-function useOperation({
+export function useOperation({
   api,
   projectId,
   repository,
@@ -195,7 +195,7 @@ export function MergeDialog({
     projectId,
     repository,
     branches,
-    selectedSource ? undefined : `origin/${target}`,
+    selectedSource ? undefined : remoteCandidate(branches, target),
   );
   const source = selectedSource ?? origin?.name ?? "";
   const local = Boolean(branchByName(branches, source));
@@ -541,7 +541,8 @@ function remoteCandidate(branches: RepositoryBranchList, target: string): string
   const branch = branchByName(branches, target);
   return branch?.upstream && !branch.upstreamGone && branch.upstream.includes("/")
     ? branch.upstream
-    : `origin/${target}`;
+    : (branches.remote.find((item) => remoteBranchName(item.name) === target)?.name ??
+        `origin/${target}`);
 }
 
 export function UpdateRemoteDialog({
@@ -572,7 +573,10 @@ export function UpdateRemoteDialog({
 
   async function updateFromRemote() {
     const first = await fetchRepositoryRefs(api, projectId, repository, {
-      remoteBranch: mode === "rebase" ? selectedRemote : undefined,
+      remoteBranch:
+        mode === "rebase" || !selectedRemote.startsWith("origin/")
+          ? selectedRemote || undefined
+          : undefined,
     });
     const fetched = await loadLocalBranches(api, projectId, repository, first);
     setBranches(fetched);

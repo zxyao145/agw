@@ -30,6 +30,15 @@ public sealed record RepositoryBranchUpdate
 /// <summary>在不检出目标分支的情况下创建或更新分支。Creates or updates branches without checking out the target.</summary>
 public interface IRepositoryBranchOperations
 {
+    Task EditReferenceAsync(string root, string repository, RepositoryRefEdit edit, CancellationToken ct);
+
+    Task<RepositoryBranchUpdate> EditHistoryAsync(
+        string root,
+        string repository,
+        RepositoryHistoryEdit edit,
+        CancellationToken ct
+    );
+
     Task<RepositoryBranchList> CreateBranchAsync(
         string root,
         string repository,
@@ -51,7 +60,8 @@ public interface IRepositoryBranchOperations
         string repository,
         string? proxyUrl,
         CancellationToken ct,
-        string? remoteBranch = null
+        string? remoteBranch = null,
+        string? remote = null
     );
 
     Task<RepositoryBranchList> PushAsync(
@@ -60,7 +70,9 @@ public interface IRepositoryBranchOperations
         string branch,
         string? proxyUrl,
         CancellationToken ct,
-        string? forceWithLease = null
+        string? forceWithLease = null,
+        string? remote = null,
+        string? destination = null
     );
 
     Task<RepositoryBranchUpdate> MergeAsync(
@@ -89,3 +101,22 @@ public interface IRepositoryBranchOperations
         CancellationToken ct
     );
 }
+
+public sealed record RepositoryRefEdit(
+    string Action,
+    string Name,
+    string? Value = null,
+    string? Remote = null,
+    string? ProxyUrl = null
+);
+
+public sealed record RepositoryRebaseStep(string Commit, string Action, string? Message = null);
+
+public sealed record RepositoryHistoryEdit(
+    string Branch,
+    string ExpectedHead,
+    string Commit,
+    string Action,
+    string? Mode = null,
+    RepositoryRebaseStep[]? Steps = null
+);

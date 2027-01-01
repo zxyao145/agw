@@ -609,8 +609,10 @@ export default function FileContent({
                           mode={editableSource?.active === false ? "hidden" : "visible"}
                         >
                           <GitDiffView
+                            key={selectedFile}
                             diff={diffContentData}
                             filePath={selectedFile}
+                            onRefresh={onReloadSource}
                             scope={diffScope}
                             comments={comments}
                             setComments={setComments}

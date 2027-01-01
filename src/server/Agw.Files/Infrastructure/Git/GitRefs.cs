@@ -17,6 +17,7 @@ public sealed record GitReference
     public required string FullName { get; init; }
     public required GitReferenceKind Kind { get; init; }
     public required string Commit { get; init; }
+    internal string? WorktreePath { get; init; }
 }
 
 public sealed record RepositoryCheckout(string? RelativePath, bool CheckedOutOutsideProject);
@@ -53,41 +54,42 @@ public sealed class GitRefs
             };
         }
 
-        foreach (
-            var (fullName, kind) in new[]
-            {
-                ($"{LocalReferencePrefix}{reference}", GitReferenceKind.LocalBranch),
-                ($"{RemoteReferencePrefix}{reference}", GitReferenceKind.RemoteBranch),
-            }
-        )
-        {
-            if (!await ExistsAsync(main, fullName, ct))
-                continue;
-            var commit = await ReadCommitAsync(main, fullName, ct);
-            return new GitReference
-            {
-                Name = reference,
-                FullName = fullName,
-                Kind = kind,
-                Commit = commit,
-            };
-        }
-        throw NotFound(reference);
+        return await ResolveBranchAsync(main, reference, localOnly: false, ct);
     }
 
-    public async Task<GitReference> ResolveLocalBranchAsync(string main, string name, CancellationToken ct)
+    public Task<GitReference> ResolveLocalBranchAsync(string main, string name, CancellationToken ct)
     {
         ValidateReference(name);
-        var fullName = $"{LocalReferencePrefix}{name}";
-        if (!await ExistsAsync(main, fullName, ct))
+        return ResolveBranchAsync(main, name, localOnly: true, ct);
+    }
+
+    private async Task<GitReference> ResolveBranchAsync(string main, string name, bool localOnly, CancellationToken ct)
+    {
+        if (name.AsSpan().ContainsAny('*', '?', '['))
             throw NotFound(name);
-        return new GitReference
+        var local = LocalReferencePrefix + name;
+        var remote = RemoteReferencePrefix + name;
+        string[] patterns = localOnly ? [local] : [local, remote];
+        const string format = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(worktreepath)%00";
+        var output = await _git.RunCheckedAsync(main, ["for-each-ref", format, .. patterns], ct);
+        // Git 按 refname 排序，本地分支优先。路径前缀也能匹配，需要核对完整名称。
+        // Git sorts local refs first. Patterns also match descendants, so check the full name.
+        var fields = output.Split('\0');
+        for (var index = 0; index + 3 < fields.Length; index += 4)
         {
-            Name = name,
-            FullName = fullName,
-            Kind = GitReferenceKind.LocalBranch,
-            Commit = await ReadCommitAsync(main, fullName, ct),
-        };
+            var fullName = fields[index].TrimStart('\r', '\n');
+            if (fullName != local && (localOnly || fullName != remote))
+                continue;
+            return new GitReference
+            {
+                Name = name,
+                FullName = fullName,
+                Kind = fullName == local ? GitReferenceKind.LocalBranch : GitReferenceKind.RemoteBranch,
+                Commit = fields[index + 2] == "commit" ? fields[index + 1] : await ReadCommitAsync(main, fullName, ct),
+                WorktreePath = fullName == local && fields[index + 3].Length > 0 ? fields[index + 3] : null,
+            };
+        }
+        throw NotFound(name);
     }
 
     internal async Task<bool> ExistsAsync(string main, string fullName, CancellationToken ct)
@@ -157,58 +159,35 @@ public sealed class GitRefs
     public async Task<RepositoryCommit[]> ReadCommitsAsync(
         string main,
         IReadOnlyList<string> arguments,
-        CancellationToken ct
-    ) => (await ReadCommitsCoreAsync(main, arguments, includeMark: false, ct)).Select(item => item.Commit).ToArray();
+        CancellationToken ct,
+        string? path = null,
+        bool includeRefs = false
+    ) =>
+        (await ReadCommitsCoreAsync(main, arguments, includeMark: false, ct, path, includeRefs))
+            .Select(item => item.Commit)
+            .ToArray();
 
-    internal async Task<RepositoryCommit> ReadCommitRecordAsync(string main, string commit, CancellationToken ct) =>
-        (await ReadCommitsAsync(main, ["-1", commit], ct)).Single();
+    internal async Task<RepositoryCommit> ReadCommitRecordAsync(
+        string main,
+        string commit,
+        CancellationToken ct,
+        bool includeRefs = false
+    ) => (await ReadCommitsAsync(main, ["-1", commit], ct, includeRefs: includeRefs)).Single();
 
     public Task<GitCommitRead[]> ReadCommitsWithMarksAsync(
         string main,
         IReadOnlyList<string> arguments,
         CancellationToken ct
-    ) => ReadCommitsCoreAsync(main, arguments, includeMark: true, ct);
+    ) => ReadCommitsCoreAsync(main, arguments, includeMark: true, ct, includeRefs: true);
 
     public Task<string> ReadCommitMessageAsync(string main, string commit, CancellationToken ct) =>
         _git.RunCheckedAsync(main, ["log", "--no-show-signature", "-1", "--pretty=format:%B", commit, "--"], ct);
 
-    public async Task<IReadOnlyDictionary<string, RepositoryRef[]>> ReadDecorationsAsync(
-        string main,
-        CancellationToken ct
-    )
-    {
-        const string format = "--format=%(objectname)%00%(*objectname)%00%(refname)";
-        var output = await _git.RunCheckedAsync(
-            main,
-            ["for-each-ref", format, "refs/heads", "refs/remotes", "refs/tags"],
-            ct
-        );
-        var decorations = new Dictionary<string, List<RepositoryRef>>(StringComparer.Ordinal);
-        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var fields = line.Split('\0');
-            if (fields.Length != 3 || fields[0].Length == 0 || fields[2].TrimEnd('\r').Length == 0)
-                throw new AgwException(ErrorCodes.RepositoryStateConflict, "Git returned an invalid reference record.");
-            var objectName = fields[0];
-            var peeledObjectName = fields[1];
-            var fullName = fields[2].TrimEnd('\r');
-            var (name, kind) = DecorationName(fullName);
-            if (kind == RepositoryRefKind.Remote && name.EndsWith("/HEAD", StringComparison.Ordinal))
-                continue;
-            var commit = peeledObjectName.Length > 0 ? peeledObjectName : objectName;
-            if (!decorations.TryGetValue(commit, out var references))
-            {
-                references = [];
-                decorations.Add(commit, references);
-            }
-            references.Add(new RepositoryRef(name, kind));
-        }
-        return decorations.ToDictionary(
-            pair => pair.Key,
-            pair => pair.Value.OrderBy(reference => reference.Name, StringComparer.Ordinal).ToArray(),
-            StringComparer.Ordinal
-        );
-    }
+    internal async Task<string[]> RemotesAsync(string main, CancellationToken ct) =>
+        (await _git.RunCheckedAsync(main, ["remote"], ct))
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .OrderByDescending(name => name == "origin")
+            .ToArray();
 
     public async Task<string> DefaultBranchAsync(string main, CancellationToken ct)
     {
@@ -216,12 +195,19 @@ public sealed class GitRefs
         var name = remote.StandardOutput.Trim();
         if (remote.IsSuccess && name.StartsWith("origin/", StringComparison.Ordinal))
             return name["origin/".Length..];
+        foreach (var other in (await RemotesAsync(main, ct)).Where(item => item != "origin"))
+        {
+            var prefix = $"refs/remotes/{other}/";
+            var head = await _git.RunAsync(main, ["symbolic-ref", "--quiet", prefix + "HEAD"], ct);
+            if (head.IsSuccess && head.StandardOutput.StartsWith(prefix, StringComparison.Ordinal))
+                return head.StandardOutput.Trim()[prefix.Length..];
+        }
         var current = (await _git.RunCheckedAsync(main, ["branch", "--show-current"], ct)).Trim();
         return current.Length > 0
             ? current
             : throw new AgwException(
                 ErrorCodes.RepositoryStateConflict,
-                "Cannot determine the default branch: origin/HEAD is missing and HEAD is detached."
+                "Cannot determine the default branch: remote HEAD is missing and HEAD is detached."
             );
     }
 
@@ -232,23 +218,44 @@ public sealed class GitRefs
         string main,
         IReadOnlyList<string> arguments,
         bool includeMark,
-        CancellationToken ct
+        CancellationToken ct,
+        string? path = null,
+        bool includeRefs = false
     )
     {
-        var format = includeMark
-            ? "%m%x00%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s"
-            : "%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s";
+        const string fieldsFormat = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s";
+        var format = (includeMark ? "%m%x00" : "") + fieldsFormat + (includeRefs ? "%x00%D" : "");
+        string[] decorations = includeRefs
+            ?
+            [
+                "--no-color",
+                "--decorate=full",
+                "--decorate-refs=refs/heads",
+                "--decorate-refs=refs/remotes",
+                "--decorate-refs=refs/tags",
+            ]
+            : [];
         var output = await _git.RunCheckedAsync(
             main,
-            ["log", "-z", "--no-show-signature", $"--format={format}", .. arguments, "--"],
+            [
+                "--literal-pathspecs",
+                "log",
+                "-z",
+                "--no-show-signature",
+                .. decorations,
+                $"--format={format}",
+                .. arguments,
+                "--",
+                .. path is null ? Array.Empty<string>() : [path],
+            ],
             ct
         );
         var fields = output.Split('\0');
-        var fieldCount = includeMark ? 10 : 9;
+        var offset = includeMark ? 1 : 0;
+        var fieldCount = offset + (includeRefs ? 10 : 9);
         var records = new List<GitCommitRead>(fields.Length / fieldCount);
         for (var index = 0; index + fieldCount - 1 < fields.Length; index += fieldCount)
         {
-            var offset = includeMark ? 1 : 0;
             var mark = includeMark ? TrimLineBreaks(fields[index]) : "";
             var id = TrimLineBreaks(fields[index + offset]);
             if (id.Length == 0)
@@ -267,7 +274,7 @@ public sealed class GitRefs
                         CommitterEmail = fields[index + offset + 6],
                         CommittedAt = DateTimeOffset.Parse(fields[index + offset + 7], CultureInfo.InvariantCulture),
                         Subject = fields[index + offset + 8].TrimEnd('\r', '\n'),
-                        Refs = [],
+                        Refs = includeRefs ? Decorations(fields[index + offset + 9]) : [],
                     },
                     mark
                 )
@@ -276,13 +283,27 @@ public sealed class GitRefs
         return records.ToArray();
     }
 
-    private static (string Name, RepositoryRefKind Kind) DecorationName(string fullName)
+    private static RepositoryRef[] Decorations(string text)
     {
-        if (fullName.StartsWith(LocalReferencePrefix, StringComparison.Ordinal))
-            return (fullName[LocalReferencePrefix.Length..], RepositoryRefKind.Local);
-        if (fullName.StartsWith(RemoteReferencePrefix, StringComparison.Ordinal))
-            return (fullName[RemoteReferencePrefix.Length..], RepositoryRefKind.Remote);
-        return (fullName[TagReferencePrefix.Length..], RepositoryRefKind.Tag);
+        if (text.Length == 0)
+            return [];
+        var references = new List<RepositoryRef>();
+        // Git 引用名称可以包含逗号，不能包含空格。%D 用逗号和空格分隔引用。
+        // Git refs can contain commas but no spaces. %D separates refs with a comma followed by a space.
+        foreach (var label in text.Split(", "))
+        {
+            var name = label[(label.LastIndexOf(' ') + 1)..];
+            if (name.StartsWith(LocalReferencePrefix, StringComparison.Ordinal))
+                references.Add(new(name[LocalReferencePrefix.Length..], RepositoryRefKind.Local));
+            else if (name.StartsWith(TagReferencePrefix, StringComparison.Ordinal))
+                references.Add(new(name[TagReferencePrefix.Length..], RepositoryRefKind.Tag));
+            else if (
+                name.StartsWith(RemoteReferencePrefix, StringComparison.Ordinal)
+                && !name.EndsWith("/HEAD", StringComparison.Ordinal)
+            )
+                references.Add(new(name[RemoteReferencePrefix.Length..], RepositoryRefKind.Remote));
+        }
+        return references.OrderBy(item => item.Name, StringComparer.Ordinal).ThenBy(item => item.Kind).ToArray();
     }
 
     internal static bool IsCommitId(string reference) =>

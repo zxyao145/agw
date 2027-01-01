@@ -18,6 +18,7 @@ public sealed class RepositoryBranchOperationsAppService
         string repository,
         string? proxyUrl,
         string? remoteBranch,
+        string? remote,
         CancellationToken ct
     ) =>
         await _operations.FetchAsync(
@@ -25,7 +26,8 @@ public sealed class RepositoryBranchOperationsAppService
             repository,
             proxyUrl,
             ct,
-            remoteBranch
+            remoteBranch,
+            remote
         );
 
     public async Task<RepositoryBranchList> PushAsync(
@@ -34,6 +36,8 @@ public sealed class RepositoryBranchOperationsAppService
         string branch,
         string? proxyUrl,
         string? forceWithLease,
+        string? remote,
+        string? destination,
         CancellationToken ct
     ) =>
         await _operations.PushAsync(
@@ -42,8 +46,24 @@ public sealed class RepositoryBranchOperationsAppService
             branch,
             proxyUrl,
             ct,
-            forceWithLease
+            forceWithLease,
+            remote,
+            destination
         );
+
+    public async Task EditReferenceAsync(
+        Guid projectId,
+        string repository,
+        RepositoryRefEdit edit,
+        CancellationToken ct
+    ) => await _operations.EditReferenceAsync(await _resolver.ResolveAsync(projectId, ct), repository, edit, ct);
+
+    public async Task<RepositoryBranchUpdate> EditHistoryAsync(
+        Guid projectId,
+        string repository,
+        RepositoryHistoryEdit edit,
+        CancellationToken ct
+    ) => await _operations.EditHistoryAsync(await _resolver.ResolveAsync(projectId, ct), repository, edit, ct);
 
     public async Task<RepositoryBranchList> CreateBranchAsync(
         Guid projectId,

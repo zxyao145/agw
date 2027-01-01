@@ -20,6 +20,7 @@ export {
 export type { CodeEol, CodeTextDisposable, CodeTextFile, CodeTextModel } from "./text-model";
 export type {
   CodeDiffSide,
+  CodeDiffTarget,
   CodeDiffViewerProps,
   CodeViewerProps,
   CodeViewSideProps,

@@ -146,6 +146,13 @@ export async function openLiveRepository(page: Page, host: Host, origin: string,
       await page.request.get(`${host.origin}/api/auth/antiforgery`),
     );
     const headers = { "X-CSRF-TOKEN": csrf.requestToken };
+    if (view === "sidebar-inline") {
+      await page.route(`${origin}/api/**`, async (route) => {
+        const url = new URL(route.request().url());
+        const response = await route.fetch({ url: host.origin + url.pathname + url.search });
+        await route.fulfill({ response });
+      });
+    }
     const { id: projectId } = await readApiResult<{ id: string }>(
       await page.request.post(`${host.origin}/api/projects`, {
         data: { name, workspace },

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Agw.Shared.Exceptions;
@@ -30,29 +31,62 @@ public sealed partial class GitCli
         CancellationToken ct
     )
     {
-        // macOS 上使用 posix_spawn 启动只读 Git 命令，避免 fork 整个 Server。
-        // Use posix_spawn for Git reads on macOS to avoid forking the entire Server.
+        // 在 macOS 上使用 posix_spawn 启动本地 Git 命令。
+        // Launch local Git commands with posix_spawn on macOS.
         if (
             OperatingSystem.IsMacOS()
-            && options.StandardInput is null
             && arguments
-                is ["rev-parse" or "for-each-ref" or "rev-list" or "ls-tree", ..]
+                is ["rev-parse" or "for-each-ref" or "rev-list" or "ls-tree" or "show-ref" or "merge-base", ..]
+                    or ["log" or "diff-tree" or "cat-file" or "hash-object" or "check-attr", ..]
+                    or ["--work-tree=.", "hash-object", "-w", "--stdin-paths"]
+                    or ["--literal-pathspecs", "log" or "diff" or "diff-tree" or "ls-tree" or "ls-files", ..]
+                    or ["--literal-pathspecs", "--no-optional-locks", "status", ..]
                     or ["--no-optional-locks", "status", ..]
                     or ["worktree", "list", ..]
-                    or ["symbolic-ref", "--quiet", "--short", _]
+                    or ["symbolic-ref", "--quiet", ..]
                     or ["config", "--default", "normal", "--get", "status.showUntrackedFiles"]
                     or ["branch", "--show-current"]
+                    or ["remote"]
         )
-        {
-            ct.ThrowIfCancellationRequested();
-            var command = new ProcessKit.Command(await MacGit.Value.WaitAsync(ct))
-                .Args(GitArguments(arguments, options))
-                .CurrentDir(directory);
-            foreach (var (name, value) in GitEnvironment(options))
-                command = value is null ? command.EnvRemove(name) : command.Env(name, value);
-            return await RunMacCommandAsync(command, ct);
-        }
+            return (await RunMacGitAsync(directory, arguments, options, null, ct)).Result;
         return await CreateCommand(directory, arguments, options).ExecuteBufferedAsync(ct);
+    }
+
+    private static async Task<GitLimitedResult> RunMacGitAsync(
+        string directory,
+        IReadOnlyList<string> arguments,
+        GitRunOptions options,
+        int? limit,
+        CancellationToken ct
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+        var command = new ProcessKit.Command(await MacGit.Value.WaitAsync(ct))
+            .Args(GitArguments(arguments, options))
+            .CurrentDir(directory);
+        foreach (var (name, value) in GitEnvironment(options))
+            command = value is null ? command.EnvRemove(name) : command.Env(name, value);
+        if (options.InputLine is { } line)
+            command = command.Stdin(Stdin.FromAsyncLines(InputLinesAsync(line, ct)));
+        else if (options.StandardInput is { } input)
+            command = command.Stdin(Stdin.FromString(input));
+        // stdout 保留原始换行和 NUL。多读一个字节，单独判断 stdout 是否超限。
+        // Preserve line endings and NULs. One extra byte detects stdout overflow independently of stderr.
+        if (limit is < int.MaxValue)
+            command = command.OutputBuffer(
+                OutputBufferPolicy.Unbounded.WithMaxBytes(limit.Value + 1).WithOverflow(OverflowMode.DropNewest)
+            );
+        var start = DateTimeOffset.UtcNow;
+        var result = await command.OutputBytesAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        var output = result.GetValueOrThrow();
+        var length = Math.Min(output.Stdout.Length, limit ?? int.MaxValue);
+        var stdout = Encoding.UTF8.GetString(output.Stdout, 0, length);
+        return new(
+            new(output.Code?.Value ?? -1, start, DateTimeOffset.UtcNow, stdout, output.Stderr),
+            length < output.Stdout.Length,
+            length
+        );
     }
 
     // 启动时只查询 PATH，首次 Git 请求会等待同一个任务。
@@ -145,7 +179,7 @@ public sealed partial class GitCli
         );
     }
 
-    private static string[] ProxyArguments(string? proxyUrl)
+    private static string[] ProxyArguments(string? proxyUrl, string remote)
     {
         if (string.IsNullOrWhiteSpace(proxyUrl))
             return [];
@@ -162,7 +196,7 @@ public sealed partial class GitCli
                 ErrorCodes.InvalidParam,
                 "Use an HTTP, HTTPS or SOCKS proxy URL with a host and optional port."
             );
-        return ["-c", $"http.proxy={proxyUrl}", "-c", $"remote.origin.proxy={proxyUrl}"];
+        return ["-c", $"http.proxy={proxyUrl}", "-c", $"remote.{remote}.proxy={proxyUrl}"];
     }
 
     private static string[] GitArguments(IReadOnlyList<string> arguments, GitRunOptions options) =>
@@ -171,7 +205,7 @@ public sealed partial class GitCli
             "protocol.file.allow=never",
             "-c",
             "protocol.ext.allow=never",
-            .. ProxyArguments(options.ProxyUrl),
+            .. ProxyArguments(options.ProxyUrl, options.Remote),
             .. arguments,
         ];
 
@@ -186,6 +220,15 @@ public sealed partial class GitCli
         return environment;
     }
 
+    private static async IAsyncEnumerable<string> InputLinesAsync(
+        Task<string?> input,
+        [EnumeratorCancellation] CancellationToken ct
+    )
+    {
+        if (await input.WaitAsync(ct) is { } line)
+            yield return line;
+    }
+
     private static CliWrap.Command CreateCommand(
         string directory,
         IReadOnlyList<string> arguments,
@@ -197,6 +240,16 @@ public sealed partial class GitCli
             .WithArguments(GitArguments(arguments, options))
             .WithEnvironmentVariables(GitEnvironment(options))
             .WithValidation(CommandResultValidation.None);
+        if (options.InputLine is { } input)
+            return command.WithStandardInputPipe(
+                PipeSource.Create(
+                    async (stream, ct) =>
+                    {
+                        await foreach (var line in InputLinesAsync(input, ct))
+                            await stream.WriteAsync(Encoding.UTF8.GetBytes(line + "\n"), ct);
+                    }
+                )
+            );
         return options.StandardInput is null
             ? command
             : command.WithStandardInputPipe(PipeSource.FromString(options.StandardInput));
@@ -211,6 +264,8 @@ public sealed partial class GitCli
     )
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxStandardOutputBytes);
+        if (OperatingSystem.IsMacOS())
+            return await RunMacGitAsync(directory, arguments, options, maxStandardOutputBytes, ct);
         using var standardOutput = new MemoryStream();
         using var standardError = new MemoryStream();
         var truncated = false;
@@ -237,10 +292,11 @@ public sealed partial class GitCli
                 result.ExitCode,
                 result.StartTime,
                 result.ExitTime,
-                Encoding.UTF8.GetString(standardOutput.ToArray()),
-                Encoding.UTF8.GetString(standardError.ToArray())
+                Encoding.UTF8.GetString(standardOutput.GetBuffer(), 0, (int)standardOutput.Length),
+                Encoding.UTF8.GetString(standardError.GetBuffer(), 0, (int)standardError.Length)
             ),
-            truncated
+            truncated,
+            (int)standardOutput.Length
         );
     }
 
@@ -248,12 +304,18 @@ public sealed partial class GitCli
     private static partial Regex VersionRegex();
 }
 
-public sealed record GitLimitedResult(BufferedCommandResult Result, bool StandardOutputTruncated);
+public sealed record GitLimitedResult(
+    BufferedCommandResult Result,
+    bool StandardOutputTruncated,
+    int StandardOutputBytes
+);
 
 public sealed record GitRunOptions
 {
+    public string Remote { get; init; } = "origin";
     public string? ProxyUrl { get; init; }
     public string? StandardInput { get; init; }
+    internal Task<string?>? InputLine { get; init; }
     public IReadOnlyDictionary<string, string?>? EnvironmentVariables { get; init; }
     public ErrorCode? FailureErrorCode { get; init; }
 }
