@@ -748,6 +748,46 @@ test("Compare_ResizePanels_AdaptsColumnsAndRemembersTheSplit", async (t) => {
   assert.ok(Math.abs((await width()) - resized) < 1);
   await separator.press("ArrowLeft");
   assert.ok((await width()) > resized);
+  await separator.dblclick();
+  assert.ok(Math.abs((await width()) - initial) < 1);
+  await page.reload();
+  await commit.waitFor();
+  assert.ok(Math.abs((await width()) - initial) < 1);
+  assert.deepEqual(errors, []);
+});
+
+test("Compare_Separator_ShowsWidthAndLimitsWhileDragging", async (t) => {
+  const { page, errors } = await openRepository(t, "compare");
+  await page.getByTestId("compare-commit").first().waitFor();
+  const separator = page.getByRole("separator", { name: "Resize panels" });
+  const box = (await separator.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height - 12;
+  const grip = () => separator.evaluate((el) => getComputedStyle(el, "::after").height);
+  assert.equal(await grip(), "24px");
+  await page.mouse.move(x, y);
+  assert.equal(await grip(), "32px");
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y);
+  const hint = separator.locator(".ui-resize-hint");
+  const width = (await page.getByRole("region", { name: "Only in A" }).boundingBox())!.width;
+  await hint.filter({ hasText: `${Math.round(width)}px` }).waitFor();
+  assert.equal(await grip(), "36px");
+  const activeColor = await hint.evaluate((el) => getComputedStyle(el).borderColor);
+  const viewport = page.viewportSize()!;
+  for (const [target, limit] of [
+    [-20, "Min"],
+    [viewport.width + 20, "Max"],
+  ] as const) {
+    await page.mouse.move(target, y);
+    await hint.filter({ hasText: limit }).waitFor();
+    assert.notEqual(await hint.evaluate((el) => getComputedStyle(el).borderColor), activeColor);
+    const bounds = (await hint.boundingBox())!;
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height);
+  }
+  await page.mouse.up();
+  await hint.waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
 });
 

@@ -14,6 +14,7 @@ import {
   setImportItems,
   setTransferDecision,
   toggleExportItem,
+  transferCheckedKeys,
   validTransferName,
   type TransferItem,
 } from "./config-transfer";
@@ -50,6 +51,32 @@ test("quick export accepts a supported kind and preserves the identifier", () =>
   ]);
 });
 
+test("one click selects an agent after clearing its export group", () => {
+  const agent = item("Agent", "Pi");
+  const cleared = setExportItems({ roots: ["Agent/Pi"], excluded: [] }, [agent], false);
+  const checked = transferCheckedKeys(cleared.roots, cleared.excluded, [agent]);
+  assert.deepEqual(toggleExportItem(cleared, agent, checked), {
+    roots: ["Agent/Pi"],
+    excluded: [],
+  });
+});
+
+test("one click deselects a kept export dependency and another restores it as a dependency", () => {
+  const provider = item("Provider", "shared", {
+    selected: true,
+    root: true,
+    requiredBy: ["Agent/reviewer"],
+  });
+  const kept = { roots: ["Agent/reviewer", "Provider/shared"], excluded: [] };
+  const removed = toggleExportItem(kept, provider, new Set(kept.roots));
+  assert.deepEqual(removed, { roots: ["Agent/reviewer"], excluded: ["Provider/shared"] });
+  const checked = transferCheckedKeys(removed.roots, removed.excluded, [provider]);
+  assert.deepEqual(toggleExportItem(removed, provider, checked), {
+    roots: ["Agent/reviewer"],
+    excluded: [],
+  });
+});
+
 test("export selection preserves independently kept and shared dependencies", () => {
   const dependency = item("Provider", "provider", {
     selected: true,
@@ -58,21 +85,14 @@ test("export selection preserves independently kept and shared dependencies", ()
   const selection = { roots: ["Agent/first", "Agent/second"], excluded: [] };
   const kept = setExportItems(selection, [dependency], true);
   assert.deepEqual(kept.roots, ["Agent/first", "Agent/second", "Provider/provider"]);
-  assert.deepEqual(toggleExportItem(kept, item("Agent", "first")).roots, [
+  assert.deepEqual(toggleExportItem(kept, item("Agent", "first"), new Set(kept.roots)).roots, [
     "Agent/second",
     "Provider/provider",
   ]);
-  assert.deepEqual(toggleExportItem(selection, dependency).excluded, [exportKey(dependency)]);
-  assert.deepEqual(
-    toggleExportItem(
-      { ...selection, excluded: [exportKey(dependency)] },
-      {
-        ...dependency,
-        selected: false,
-      },
-    ).excluded,
-    [],
-  );
+  const checked = transferCheckedKeys(selection.roots, selection.excluded, [dependency]);
+  const removed = toggleExportItem(selection, dependency, checked);
+  assert.deepEqual(removed.excluded, [exportKey(dependency)]);
+  assert.deepEqual(toggleExportItem(removed, dependency, new Set(removed.roots)), selection);
 });
 
 test("import selection keeps explicit dependencies and replaces decisions per item", () => {

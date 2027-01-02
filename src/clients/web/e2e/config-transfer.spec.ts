@@ -49,7 +49,22 @@ skills:
       stored.filter((agent) => agent.name.startsWith("transfer-")).map((agent) => agent.name),
     ).toEqual(["transfer-reviewer"]);
     await page.getByRole("tab", { name: "Export", exact: true }).click();
-    await checkbox("transfer-reviewer").click();
+    const reviewer = checkbox("transfer-reviewer");
+    await expect(reviewer).toBeVisible();
+    const previewPath = "**/api/config-transfer/export-preview";
+    await page.context().route(
+      previewPath,
+      async (route) => {
+        expect(await reviewer.isEnabled()).toBe(true);
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    const cleared = page.waitForResponse(previewPath);
+    await page.getByRole("button", { name: "Clear Agents" }).click();
+    await cleared;
+    await reviewer.click();
+    await expect(reviewer).toBeChecked();
     await expect(checkbox("review-provider")).toBeChecked();
     await expect(checkbox("transfer-writer")).toHaveCount(0);
     await page.getByRole("button", { name: "Review export" }).click();

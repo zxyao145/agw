@@ -81,14 +81,6 @@
   flex: 1;
   min-height: 0;
 }
-.compare-columns .ui-split-separator::before {
-  content: "";
-  display: block;
-  width: 1px;
-  height: 100%;
-  margin: auto;
-  background: var(--border);
-}
 .compare-column,
 .compare-column-loading {
   display: flex;

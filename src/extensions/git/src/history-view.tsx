@@ -46,7 +46,7 @@ import {
   Tabs,
   TextField,
   Tooltip,
-  useRowResizeHandle,
+  useResizeHandle,
   VirtualList,
 } from "./ui";
 import { contextMenuAnchor, isContextMenuKey, useWorkspaceMenu } from "./ui/workspace-menu";
@@ -194,7 +194,7 @@ function HistoryResizeHandle({
 }) {
   const drag = useRef<{ position: number; size: number; max: number } | null>(null);
   const bottom = edge === "bottom";
-  const rowHandle = useRowResizeHandle(size, size <= min, bottom && room() <= 0);
+  const rowHandle = useResizeHandle(size, size <= min, bottom && room() <= 0);
   const coordinate = bottom ? "clientY" : "clientX";
   const direction = edge === "start" ? -1 : 1;
   const resize = (value: number, max: number) =>

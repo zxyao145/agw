@@ -761,7 +761,7 @@ export function Checkbox({
   );
 }
 
-export function useRowResizeHandle(height: number, atMin: boolean, atMax: boolean) {
+export function useResizeHandle(size: number, atMin: boolean, atMax: boolean) {
   const [position, setPosition] = React.useState<React.CSSProperties>();
   const limit = atMin ? "Min" : atMax ? "Max" : null;
   const track = ({ clientX: x, clientY: y }: React.PointerEvent) => {
@@ -774,7 +774,7 @@ export function useRowResizeHandle(height: number, atMin: boolean, atMax: boolea
   };
 
   return {
-    className: "ui-row-resizer",
+    className: "ui-resize-handle",
     "data-resizing": position ? (limit ? "limit" : "active") : undefined,
     onPointerDownCapture(event: React.PointerEvent) {
       if (event.button !== 0 || !event.isPrimary) return;
@@ -787,7 +787,7 @@ export function useRowResizeHandle(height: number, atMin: boolean, atMax: boolea
     onLostPointerCapture: () => setPosition(undefined),
     children: position && (
       <span aria-hidden="true" className="ui-resize-hint" style={position}>
-        {height}px{limit && ` (${limit})`}
+        {size}px{limit && ` (${limit})`}
         {limit && <span>LIMIT</span>}
       </span>
     ),
@@ -797,6 +797,7 @@ export function useRowResizeHandle(height: number, atMin: boolean, atMax: boolea
 export function SplitPane({
   id,
   orientation = "horizontal",
+  showGrip = orientation === "vertical",
   first,
   second,
   firstMinSize = 20,
@@ -806,6 +807,7 @@ export function SplitPane({
 }: {
   id: string;
   orientation?: "horizontal" | "vertical";
+  showGrip?: boolean;
   first: React.ReactNode;
   second: React.ReactNode;
   firstMinSize?: React.ComponentProps<typeof Panel>["minSize"];
@@ -814,13 +816,12 @@ export function SplitPane({
   className?: string;
 }) {
   const storageKey = `bare-repository:split-pane:${id}`;
-  const vertical = orientation === "vertical";
-  const [firstHeight, setFirstHeight] = React.useState(0);
-  const [secondHeight, setSecondHeight] = React.useState(0);
-  const rowHandle = useRowResizeHandle(
-    firstHeight,
-    firstHeight <= Number(firstMinSize),
-    secondHeight <= secondMinSize,
+  const [firstSize, setFirstSize] = React.useState(0);
+  const [secondSize, setSecondSize] = React.useState(0);
+  const handle = useResizeHandle(
+    firstSize,
+    firstSize <= Number(firstMinSize),
+    secondSize <= secondMinSize,
   );
   const [defaultLayout] = React.useState(() => {
     const saved = localStorage.getItem(storageKey);
@@ -842,21 +843,23 @@ export function SplitPane({
     >
       <Panel
         id="first"
+        defaultSize={showGrip ? `${firstDefaultSize}%` : undefined}
         minSize={firstMinSize}
         className="ui-split-panel"
-        onResize={vertical ? (size) => setFirstHeight(size.inPixels) : undefined}
+        onResize={showGrip ? (size) => setFirstSize(Math.round(size.inPixels)) : undefined}
       >
         {first}
       </Panel>
       <Separator
         aria-label="Resize panels"
-        {...(vertical ? rowHandle : { className: "ui-split-separator" })}
+        onDoubleClick={showGrip ? () => localStorage.removeItem(storageKey) : undefined}
+        {...(showGrip ? handle : { className: "ui-split-separator" })}
       />
       <Panel
         id="second"
         minSize={secondMinSize}
         className="ui-split-panel"
-        onResize={vertical ? (size) => setSecondHeight(size.inPixels) : undefined}
+        onResize={showGrip ? (size) => setSecondSize(Math.round(size.inPixels)) : undefined}
       >
         {second}
       </Panel>

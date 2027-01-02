@@ -89,18 +89,18 @@ export function getExportSeed(search: string): ExportSelection {
   };
 }
 
-export function toggleExportItem(selection: ExportSelection, item: TransferItem): ExportSelection {
+export function toggleExportItem(
+  selection: ExportSelection,
+  item: TransferItem,
+  checked: ReadonlySet<string>,
+): ExportSelection {
   const key = exportKey(item);
-  if (selection.roots.includes(key)) {
-    return { ...selection, roots: selection.roots.filter((value) => value !== key) };
-  }
-  if (item.selected) {
-    return { ...selection, excluded: [...new Set([...selection.excluded, key])] };
-  }
-  if (selection.excluded.includes(key)) {
-    return { ...selection, excluded: selection.excluded.filter((value) => value !== key) };
-  }
-  return { roots: [...selection.roots, key], excluded: selection.excluded };
+  const required = item.requiredBy.some((parent) => checked.has(parent));
+  const roots = selection.roots.filter((value) => value !== key);
+  const excluded = selection.excluded.filter((value) => value !== key);
+  if (checked.has(key) && required) excluded.push(key);
+  if (!checked.has(key) && !required) roots.push(key);
+  return { roots, excluded };
 }
 
 export function setExportItems(
@@ -126,8 +126,16 @@ export function importCheckedKeys(
   options: ImportOptions,
   items: readonly TransferItem[],
 ): Set<string> {
-  const excluded = new Set(options.excluded);
-  const checked = new Set(importRoots(options, items).filter((key) => !excluded.has(key)));
+  return transferCheckedKeys(importRoots(options, items), options.excluded, items);
+}
+
+export function transferCheckedKeys(
+  roots: readonly string[],
+  excludedKeys: readonly string[],
+  items: readonly TransferItem[],
+): Set<string> {
+  const excluded = new Set(excludedKeys);
+  const checked = new Set(roots.filter((key) => !excluded.has(key)));
   const dependencies = new Map<string, string[]>();
   for (const item of items) {
     if (item.external || excluded.has(transferKey(item))) continue;

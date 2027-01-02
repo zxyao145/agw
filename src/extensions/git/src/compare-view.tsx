@@ -544,6 +544,7 @@ function ComparePage({
         key={params.repository}
         id={`compare:${params.repository}`}
         className="compare-columns"
+        showGrip
         firstDefaultSize={50}
         firstMinSize={144}
         secondMinSize={144}
