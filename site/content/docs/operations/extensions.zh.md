@@ -6,11 +6,26 @@ lastmod: 2026-11-29
 translationKey: docs/operations/extensions
 ---
 
-Server 扩展可以为 AGW Host 增加服务端接口、事件处理器、通知渠道、Skills 以及随包发布的 Desktop 视图；ACP registry Agent 则需要在执行主机上提前安装外部可执行程序或运行环境。两者都需要在主机文件系统完成准备，并配合重启生效。
+Server 扩展可以为 AGW Host 增加服务端接口、事件处理器、通知渠道、Skills 和 Desktop 视图。ACP registry Agent 需要在执行主机上安装外部程序或运行环境。
 
 ## Server 扩展
 
-安装、更新和移除 Server 扩展时，必须先停止**全部**相关 Host（`Standalone`、`Control Plane` 与 `Data Plane`）。
+### 单实例 Standalone 在线管理
+
+管理员可以在 Web 打开 **System → Server extensions**，也可以在 Desktop 打开 **Settings → Extensions → Marketplace → Server management**。在 **Source** 中使用官网索引 `https://agw-ai.dev/marketplace/v1/index.json`，或填写可信镜像的服务索引地址。私有源可以使用 HTTPS 并配置 Bearer Token。Server 加密保存凭据，只向与索引同源的地址发送凭据。修改地址时会清除原凭据。
+
+服务索引通过 `ExtensionCatalog/1.0.0` 资源提供目录地址。目录中的 `versionsUrl` 指向各扩展的版本清单。每个版本提供 `packageUrl`、ZIP 字节数、完整 ZIP 的 `sha256` 和原始清单的 `releaseHash`。相对地址以当前文档地址为基准。自建源可通过静态站点托管这些文件，由 AGW Server 缓存目录并在本机筛选。
+
+扩展在 Server 进程内运行，请先核对来源。在 **Marketplace** 选择版本并确认安装，扩展随即启用。请将 `AgwDataDir` 保存在持久化存储中。重启时如果缓存缺失，Server 可以通过记录的版本和摘要从原来源重新下载。
+
+- **接管手动安装的扩展**。选择已安装的版本，核验扩展 ID、版本、清单及全部文件。确认接管后，Server 忽略原手动目录。卸载后也不会重新加载该目录，外部文件保持不变。
+- **切换来源**。新源必须提供与已装版本完全一致的 ZIP。管理员逐个确认来源后即可升级。
+- **升级**。如有任务正在执行或等待审批，先处理相关任务，再手动重试。切换期间只有目标扩展短暂暂停。涉及数据库迁移时需要管理员确认。如果迁移后旧版无法启动，请安装兼容版本或从备份恢复。
+- **卸载**。默认保留配置、业务表及数据文件，供重装后使用。选择彻底删除并再次确认后，Server 将清理该扩展在本实例中所有用户的数据。备份、外部服务和客户端本地数据保持不变。
+
+### 手动部署与多 Host 部署
+
+手动修改扩展文件前，先停止全部相关 Host。分离部署的 Control Plane 和 Data Plane 使用此方式。
 
 每个扩展放在 `Extensions:Directory`（默认为相对 Server 可执行文件目录的 `./Extensions`）下的独立子目录中，根部包含 `manifest.json` 和全部声明文件。分离部署时，需要为全部 Host 准备完全一致的扩展目录内容。
 
@@ -31,9 +46,11 @@ Server 扩展可以为 AGW Host 增加服务端接口、事件处理器、通知
 
 停用或移除扩展目录后，系统仍保留启用设置、扩展业务表、迁移历史和数据目录。已启用的扩展会在运行时自动提供其注册的 Skills，无需在 Skills 页面导入或手动绑定。
 
-### 仓库内扩展（TaskPilot 与飞书）
+### 仓库内扩展
 
-仓库 `src/extensions/` 下提供两个内置源码的 Server 扩展：
+仓库 `src/extensions/` 下提供以下 Server 扩展。
+
+- **Linear**（`@agw/extension-linear`）提供 Linear 任务、项目和评论的访问能力。
 
 - **TaskPilot**（`@agw/extension-taskpilot`）：把订阅事件转换为用户自己的事项与执行回合，利用用户的 GitHub Connection 管理 Pull Request 投递，并提供 Desktop 视图。在 `src` 目录执行 `pnpm --filter @agw/extension-taskpilot build` 构建。
 - **飞书（Feishu）**（`@agw/extension-feishu`）：提供飞书通知与身份绑定。在 `src` 目录执行 `pnpm --filter @agw/extension-feishu build` 构建。运行飞书扩展的 Host 需要 `PATH` 中存在 `node`（Node.js）供其 SDK worker 使用，并配置 `Extensions:PublicBaseUrl` 为浏览器可达的 HTTPS 地址（本地开发允许回环 HTTP）。

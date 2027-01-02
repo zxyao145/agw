@@ -213,6 +213,8 @@ test("marketplace verifies the selected release, archive and staged manifest bef
     await publish({});
     await writeFile(archive, Buffer.alloc(bytes.length));
     await assert.rejects(prepare(), /checksum/u);
+    await assert.rejects(buildMarketplace(harness.sources, output, ["sample"]), /archive/u);
+    await writeFile(archive, bytes);
     assert.deepEqual(await stagingEntries(harness), []);
     assert.deepEqual(await readdir(harness.packages), [".staging"]);
     assert.equal(
@@ -221,6 +223,7 @@ test("marketplace verifies the selected release, archive and staged manifest bef
     );
     await publish({ slug: "../other" });
     await assert.rejects(marketplace.list());
+    await publish({});
 
     const r2Domain = "extensions.example.org";
     const r2 = await buildMarketplace(harness.sources, output, ["sample"], r2Domain);

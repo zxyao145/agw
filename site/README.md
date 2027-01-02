@@ -28,15 +28,21 @@ pnpm --dir src install --frozen-lockfile
 pnpm --dir src build:marketplace
 ```
 
-官网与 Desktop 共用 `https://agw-ai.dev/extensions/index.json` 和同一目录下的 ZIP。请将索引和安装包一同部署到官网，再发布使用此地址的 Desktop 版本。
+官网提供 `https://agw-ai.dev/marketplace/v1/index.json`、扩展目录和每个扩展的版本记录。版本记录中的 `packageUrl` 指向安装包，`sha256` 对应完整 ZIP，`releaseHash` 对应 ZIP 内原始 `manifest.json`。官网也提供 `/extensions/index.json` 和对应的带哈希文件名的 ZIP。
 
-Hugo reads the verified `index.json` and ZIPs from `src/clients/desktop/.scratch/marketplace/`. Both site languages and Desktop use the same files under `public/home/extensions/`. The site workflow builds these packages from the checked-out revision. Deploy the home site with the index and ZIPs together before releasing Desktop.
+Hugo reads the verified marketplace files from `src/clients/desktop/.scratch/marketplace/`. The resource index points to the catalog, and each catalog entry points to its version history. URLs resolve relative to the document containing them. Package URLs may also identify the configured R2 hostname. The home output contains `marketplace/v1/` and the ZIPs under `extensions/`.
+
+The site and extension marketplace workflows restore published history from the GitHub release and the deployed site. The site assembles published packages. Run the extension marketplace workflow to publish new packages. A release identified by extension ID and version is immutable. Changes to its files require a new version. Rebuilds with identical file contents retain the original ZIP bytes. Historical ZIPs and version entries are retained across builds. The extension marketplace workflow publishes packages before updating the release metadata and stores the complete history in the `marketplace-v1.zip` release asset. Deploy the home site with the index, catalog, version records, and ZIPs together before releasing a Desktop version that uses them.
+
+For a local build, the builder also retains history already present in its output directory. Pass `--previous <directory>` to include a separately restored history. The directory may contain a v1 marketplace or a legacy index and its ZIPs.
+
+For a static mirror, copy the generated `marketplace/v1/` directory and the ZIPs under `extensions/` into the same web root. Point AGW Server at the mirror's `marketplace/v1/index.json`. JSON Schema documents for the index, catalog and version list are generated under `marketplace/v1/schemas/`. Keep previous versions and their original ZIPs when updating a mirror. With a private mirror, serve all protected resources on the same HTTPS origin as the index.
 
 每个扩展的详情页直接读取 `src/extensions/<slug>/` 目录中的说明文件。中文页面使用 `README.zh.md`，英文页面使用 `README.md`。两份文件都必须存在且内容不能为空。
 
 The home build renders the shared search input and Lucide icons as static markup. The content adapter in `home/content/extensions/_content.gotmpl` reads each extension’s English `README.md` and Chinese `README.zh.md` from `src/extensions/<slug>/`. Both files must contain text. Edit the interface labels in `home/content/extensions/_index.*.md` and the catalog summaries in `home/data/extensions/{en,zh}.yaml`.
 
-Git and Markdown appear first, followed by the remaining bundled extensions and then optional packages. Desktop types come from each extension’s `manifest.json` contributions. Map server capabilities to filter types in `home/data/extensions/server.yaml`. A package can match multiple types.
+Git and Markdown appear first, followed by the remaining bundled extensions and then optional packages. Desktop types come from each extension’s `manifest.json` contributions. Map server capabilities to filter types in `home/data/extensions/server.json`. A package can match multiple types.
 
 ## 本地预览 / Preview
 

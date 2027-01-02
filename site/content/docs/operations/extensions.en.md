@@ -6,11 +6,26 @@ lastmod: 2026-11-29
 translationKey: docs/operations/extensions
 ---
 
-Server extensions add server-side APIs, event handlers, notification channels, Skills, and published Desktop views to AGW Hosts. ACP registry agents install external agent binaries or runtimes on execution Hosts. Both require preparation on the Host filesystem and restart coordination.
+Server extensions add APIs, event handlers, notification channels, Skills, and Desktop views to AGW Hosts. ACP registry agents install external agent binaries or runtimes on execution Hosts.
 
 ## Server extensions
 
-Install, update, and remove Server extensions while **every** participating Host (`Standalone`, `Control Plane`, and `Data Plane`) is stopped.
+### Online management on a single Standalone instance
+
+As an administrator, open **System → Server extensions** in Web or **Settings → Extensions → Marketplace → Server management** in Desktop. In **Source**, use the official index at `https://agw-ai.dev/marketplace/v1/index.json` or enter the URL of a trusted mirror. For a private source, use HTTPS and enter a Bearer token. The Server stores the protected token and sends it only to the index origin. Changing the URL clears the previous token.
+
+The index advertises an `ExtensionCatalog/1.0.0` resource. Each catalog entry links to a version list through `versionsUrl`. A release supplies `packageUrl`, the ZIP size in bytes, `sha256` for the full ZIP, and `releaseHash` for the raw manifest. Resolve relative links against the document that contains them. A static web server can host all of these files. Server caches the catalog and filters it locally.
+
+Review the source before installing. Extensions run inside the Server process. Choose a version in **Marketplace** and confirm installation to enable it immediately. Keep `AgwDataDir` on persistent storage. After a restart, Server can retrieve a missing archive from the original source using the recorded version and digest.
+
+- **Adopt a manual installation.** Select the installed version. Server compares the ID, version, manifest, and files. After confirmation, it manages future updates and ignores the original directory, including after uninstall. The external directory stays intact.
+- **Switch sources.** The new source must provide an identical ZIP for the current version. Confirm the change for each installed extension before upgrading it.
+- **Upgrade.** Finish any reported tasks, including approvals, and retry manually. Only the selected extension pauses during the switch. Confirm possible database changes before continuing. If the new schema prevents the old release from starting, install a compatible release or restore a backup.
+- **Uninstall.** The default keeps settings, database tables and data files for reinstallation. Confirm permanent deletion separately to remove Server-managed data for all users. This leaves backups, external services and client storage untouched.
+
+### Manual deployment and multiple Hosts
+
+Stop every participating Host before changing extension files manually. Deployments with separate Control Plane and Data Plane Hosts use this procedure.
 
 Each extension lives in its own immediate subdirectory under `Extensions:Directory` (default `./Extensions`, relative to the Server executable directory) with `manifest.json` at its root and every declared file present. In split deployments, give every Host the same extension directory contents.
 
@@ -31,9 +46,11 @@ Each extension lives in its own immediate subdirectory under `Extensions:Directo
 
 Disabled or removed extension directories retain their enablement settings, extension business tables, migration history, and data directories. Enabled extensions provide their registered Skills automatically during capability composition without importing them on the Skills page.
 
-### Workspace extensions (TaskPilot and Feishu)
+### Workspace extensions
 
-The repository provides two workspace extensions under `src/extensions/`:
+Server packages under `src/extensions/` include the following extensions.
+
+- **Linear** (`@agw/extension-linear`) provides access to Linear issues, projects and comments.
 
 - **TaskPilot** (`@agw/extension-taskpilot`): turns subscribed events into user-owned matters and rounds, manages GitHub pull request deliveries using the user's GitHub Connection, and exposes a Desktop view. Build from `src` with `pnpm --filter @agw/extension-taskpilot build`.
 - **Feishu** (`@agw/extension-feishu`): connects Feishu notifications and identity binding. Build from `src` with `pnpm --filter @agw/extension-feishu build`. Hosts running Feishu require Node.js available on `PATH` as `node` for its SDK worker, and require `Extensions:PublicBaseUrl` to be set to the browser-accessible HTTPS base URL (loopback HTTP is accepted in local development).

@@ -11,6 +11,7 @@
   {{ $path := printf "extensions/%s-%s.zip" .slug .sha256 }}
   {{ $archive := resources.Get $path }}
   {{ if not $archive }}{{ errorf "Missing extension archive %s" $path }}{{ end }}
+  {{ $download := $path | absURL }}
   {{ $readme := resources.Get (printf "extension-sources/%s/%s" .slug $readmeName) }}
   {{ if not (and $readme (strings.TrimSpace $readme.Content)) }}
     {{ errorf "Missing or empty src/extensions/%s/%s" .slug $readmeName }}
@@ -39,6 +40,6 @@
     "type" "extension"
     "layout" "landing"
     "content" (dict "mediaType" "text/markdown" "value" $readme.Content)
-    "params" (dict "package" $package "download" $archive.Permalink "size" $size "bundled" $bundled "extension_types" $categories)
+    "params" (dict "package" $package "download" $download "size" $size "bundled" $bundled "extension_types" $categories)
   ) }}
 {{ end }}
