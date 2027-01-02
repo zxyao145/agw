@@ -350,6 +350,23 @@ export async function apiDownloadBlob(
   }
 }
 
+/** Downloads a POST response using the runtime identity and write-request protections. 使用运行时身份和写请求保护下载 POST 响应。 */
+export function apiPostBlob<P extends PathsWith<"post">>(
+  path: P,
+  ...args: RequestArguments<P, "post">
+): Promise<Blob> {
+  return downloadPostBlob(path, args[0] as UntypedRequestOptions | undefined);
+}
+
+async function downloadPostBlob(path: string, options?: UntypedRequestOptions): Promise<Blob> {
+  const { response, url } = await sendRuntimeRequest(path, "post", options);
+  try {
+    return await response.blob();
+  } catch (caught) {
+    throw new ApiTransportError({ url, cause: caught });
+  }
+}
+
 /** 使用当前身份打开响应流。Opens a response stream with the current runtime identity. */
 export async function apiStream<P extends PathsWith<"get">>(
   path: P,

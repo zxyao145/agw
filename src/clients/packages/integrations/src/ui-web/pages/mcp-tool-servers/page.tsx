@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import { apiDelete, apiGet, apiPost, apiPut } from "@agw/api";
 import { PaginatedTable } from "@agw/components";
-import { Button } from "@agw/components";
+import { Button, ConfigTransferExportButton } from "@agw/components";
 import {
   Dialog,
   DialogContent,
@@ -411,6 +411,11 @@ export default function McpToolServersPage() {
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
                       <ButtonGroup>
+                        <ConfigTransferExportButton
+                          kind="McpServer"
+                          id={server.id}
+                          name={server.name}
+                        />
                         <Button
                           type="button"
                           variant="ghost"

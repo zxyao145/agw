@@ -1,5 +1,6 @@
 using Agw.Providers.Application;
 using Agw.Providers.Application.Facades;
+using Agw.Providers.Contracts.ConfigurationTransfer;
 using Agw.Providers.Contracts.References;
 using Agw.Providers.Domain.Repositories;
 using Agw.Providers.Domain.Services;
@@ -25,6 +26,7 @@ public static class DependencyInjection
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddScoped<IProviderModelDiscoveryService, ProviderModelDiscoveryService>();
         services.AddScoped<IModelProviderReferenceFacade, ModelProviderReferenceFacade>();
+        services.AddScoped<IProviderTransferFacade, ProviderTransferFacade>();
 
         return services;
     }

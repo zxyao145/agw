@@ -37,6 +37,7 @@
     <PackageVersion Include="Meziantou.Framework.Http" Version="2.0.2" />
     <PackageVersion Include="Semver" Version="3.0.0" />
     <PackageVersion Include="SharpCompress" Version="0.50.11" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Nito.AsyncEx.Coordination" Version="5.1.2" />
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.6.2" />
     <PackageVersion Include="CliWrap" Version="3.10.5" />

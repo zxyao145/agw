@@ -6,6 +6,7 @@ using Agw.Integrations.Application.OAuth;
 using Agw.Integrations.Application.Plugins;
 using Agw.Integrations.Contracts;
 using Agw.Integrations.Contracts.Capabilities;
+using Agw.Integrations.Contracts.ConfigurationTransfer;
 using Agw.Integrations.Contracts.Plugins;
 using Agw.Integrations.Contracts.References;
 using Agw.Integrations.Domain.Repositories;
@@ -55,6 +56,7 @@ public static class DependencyInjection
         services.AddScoped<PluginInstallationAppService>();
         services.AddScoped<ConnectionAppService>();
         services.AddScoped<IConnectionReferenceFacade, ConnectionReferenceFacade>();
+        services.AddScoped<IIntegrationTransferFacade, IntegrationTransferFacade>();
         services.AddScoped<IConnectionAuthorizationFacade, ConnectionAuthorizationFacade>();
         services.AddSingleton<OAuthStateProtector>();
         services.AddSingleton<OAuthRedirectUriResolver>();

@@ -1,5 +1,5 @@
 import { UseMutationResult } from "@agw/components/query";
-import { Button } from "@agw/components";
+import { Button, ConfigTransferExportButton } from "@agw/components";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@agw/components";
 import { ButtonGroup } from "@agw/components";
 import { Copy, Pencil, Trash2, Play, Waypoints } from "lucide-react";
@@ -108,6 +108,11 @@ export function AgentflowsTable({
               <TableCell>
                 <div className="flex justify-end">
                   <ButtonGroup>
+                    <ConfigTransferExportButton
+                      kind="Agentflow"
+                      id={agentflow.id}
+                      name={agentflow.name}
+                    />
                     <Button
                       variant="ghost"
                       size="icon-sm"

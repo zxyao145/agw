@@ -1,5 +1,5 @@
 import { UseQueryResult } from "@agw/components/query";
-import { Button } from "@agw/components";
+import { Button, ConfigTransferExportButton } from "@agw/components";
 import { ButtonGroup } from "@agw/components";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@agw/components";
 import { Copy, Pencil, Trash2, Play } from "lucide-react";
@@ -122,6 +122,7 @@ export function AgentsTable({
               <TableCell className="text-right">
                 <div className="flex justify-end gap-2">
                   <ButtonGroup>
+                    <ConfigTransferExportButton kind="Agent" id={agent.id} name={agent.name} />
                     <Button
                       variant="ghost"
                       className="cursor-pointer"

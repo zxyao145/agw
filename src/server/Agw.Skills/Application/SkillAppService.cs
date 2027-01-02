@@ -154,7 +154,7 @@ public class SkillAppService
             }
 
             var location = GetSkillContentLocation(skill);
-            if (IsDirectContentDirectory(location.Directory))
+            if (IsDirectContentDirectory(location.Directory) || skill.Extra.ContentRevision != null)
             {
                 SkillDirectoryReplacement.Recover(location.Directory, skill.Extra.ContentRevision);
             }
@@ -314,6 +314,10 @@ public class SkillAppService
         var directory = GetSkillAbsolutePath(existing);
         if (!IsDirectContentDirectory(directory))
         {
+            if (existing.Extra.ContentRevision != null)
+            {
+                SkillDirectoryReplacement.Recover(directory, existing.Extra.ContentRevision);
+            }
             return await DeleteCoreAsync(existing, cancellationToken);
         }
 
@@ -410,7 +414,7 @@ public class SkillAppService
         await using var ownerMutation =
             !_rollingUpdate || originalIsDirect ? await AcquireOwnerMutationAsync(cancellationToken) : null;
         cancellationToken = ownerMutation?.Token ?? cancellationToken;
-        if (originalIsDirect)
+        if (originalIsDirect || existing.Extra.ContentRevision != null)
         {
             SkillDirectoryReplacement.Recover(originalPath, existing.Extra.ContentRevision);
         }

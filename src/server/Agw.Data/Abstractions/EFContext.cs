@@ -1,3 +1,4 @@
+using System.Data;
 using Agw.Shared.Data.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -27,6 +28,11 @@ public partial class EFContext : DbContext, IUnitOfWork, ITransaction
 
     public virtual async Task<IDbContextTransaction> TransactionBeginAsync(
         CancellationToken cancellationToken = default
+    ) => await TransactionBeginAsync(IsolationLevel.Unspecified, cancellationToken);
+
+    public async Task<IDbContextTransaction> TransactionBeginAsync(
+        IsolationLevel isolationLevel,
+        CancellationToken cancellationToken
     )
     {
         if (_currentTransaction != null)
@@ -34,7 +40,7 @@ public partial class EFContext : DbContext, IUnitOfWork, ITransaction
             return _currentTransaction;
         }
 
-        _currentTransaction = await Database.BeginTransactionAsync(cancellationToken);
+        _currentTransaction = await Database.BeginTransactionAsync(isolationLevel, cancellationToken);
         return _currentTransaction;
     }
 
