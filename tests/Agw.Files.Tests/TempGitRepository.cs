@@ -22,10 +22,10 @@ internal sealed class TempGitRepository : IDisposable
     }
 
     /// <summary>在已有目录中初始化仓库；释放时删除这个目录。Initializes a repository in an existing directory, deleted on dispose.</summary>
-    public static TempGitRepository InitializeIn(string path)
+    public static TempGitRepository InitializeIn(string path, params string[] initOptions)
     {
         var repository = new TempGitRepository(path);
-        repository.Git("init", "--quiet");
+        repository.Git(["init", "--quiet", .. initOptions]);
         repository.Git("config", "user.email", "tests@agw.local");
         repository.Git("config", "user.name", "Agw Tests");
         repository.Git("config", "core.autocrlf", "false");

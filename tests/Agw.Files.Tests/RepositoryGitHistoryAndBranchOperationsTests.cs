@@ -1422,9 +1422,9 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
     {
         var help = await new GitCli().RunAsync(parent.Path, ["init", "-h"], Token);
         Assert.SkipWhen(!GitCli.FailureText(help).Contains("--ref-format"), "Git does not support reftable.");
-        parent.Git("init", "--quiet", "--ref-format=reftable", "nested");
-        var repo = TempGitRepository.InitializeIn(parent.GetPath("nested"));
-        repo.Git("symbolic-ref", "HEAD", "refs/heads/main");
+        var path = Directory.CreateDirectory(parent.GetPath("nested")).FullName;
+        var repo = TempGitRepository.InitializeIn(path, "--ref-format=reftable", "--initial-branch=main");
+        Assert.Equal("reftable", repo.Git("rev-parse", "--show-ref-format").Trim());
         return repo;
     }
 
