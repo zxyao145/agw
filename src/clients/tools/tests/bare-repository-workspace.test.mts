@@ -705,6 +705,52 @@ test(
   },
 );
 
+test("Compare_Toolbar_KeepsActionsClearOfReferencePickers", async (t) => {
+  const { page, errors } = await openRepository(t, "compare");
+  await page.getByTestId("compare-commit").first().waitFor();
+  for (const width of [1070, 640, 480, 340]) {
+    await page.setViewportSize({ width, height: 640 });
+    const left = (await page.getByRole("button", { name: "Left reference" }).boundingBox())!;
+    const right = (await page.getByRole("button", { name: "Right reference" }).boundingBox())!;
+    const label = (await page.getByText("Hide equivalent").boundingBox())!;
+    const checkbox = (await page.getByRole("checkbox").boundingBox())!;
+    const refresh = (await page.getByRole("button", { name: "Refresh comparison" }).boundingBox())!;
+    assert.equal(left.y, right.y);
+    assert.ok(Math.abs(left.width - right.width) < 1);
+    assert.ok(right.x + right.width <= checkbox.x || right.y + right.height <= checkbox.y);
+    assert.ok(label.height <= right.height);
+    assert.ok(refresh.x + refresh.width <= width);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("Compare_ResizePanels_AdaptsColumnsAndRemembersTheSplit", async (t) => {
+  const { page, errors } = await openRepository(t, "compare");
+  await page.setViewportSize({ width: 1080, height: 640 });
+  const commit = page.getByTestId("compare-commit").first();
+  await commit.waitFor();
+  const left = page.getByRole("region", { name: "Only in A" });
+  const right = page.getByRole("region", { name: "Only in B" });
+  const separator = page.getByRole("separator", { name: "Resize panels" });
+  assert.ok(await separator.isVisible());
+  const width = async () => (await right.boundingBox())!.width;
+  const initial = await width();
+  assert.ok(Math.abs(initial - (await left.boundingBox())!.width) < 1);
+  await dragSeparator(page, "Resize panels", 280);
+  const resized = await width();
+  assert.ok(resized < initial - 200);
+  assert.ok(await left.getByText("Date", { exact: true }).isVisible());
+  assert.ok(await commit.locator(".compare-date").isHidden());
+  assert.ok(await commit.locator(".compare-message").isVisible());
+  assert.ok(await commit.evaluate((row) => row.scrollWidth <= row.clientWidth));
+  await page.reload();
+  await commit.waitFor();
+  assert.ok(Math.abs((await width()) - resized) < 1);
+  await separator.press("ArrowLeft");
+  assert.ok((await width()) > resized);
+  assert.deepEqual(errors, []);
+});
+
 test("Compare_ReshownTab_KeepsSwappedRefsAndSelection", async (t) => {
   const { page, errors, older, newer } = await openRepository(t, "compare");
   await page.getByRole("button", { name: "Swap references" }).click();

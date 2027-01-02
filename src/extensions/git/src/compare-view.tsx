@@ -23,6 +23,7 @@ import {
   InlineAlert,
   RefPicker,
   Spinner,
+  SplitPane,
   Tooltip,
   VirtualList,
 } from "./ui";
@@ -392,11 +393,15 @@ function ComparePage({
   );
 
   const compareRows = (side: CompareSide, values: readonly RepositoryCompareCommit[]) => {
+    if (!data)
+      return (
+        <div className="compare-column-loading">
+          <Spinner label="Loading comparison" /> Loading commits…
+        </div>
+      );
     const currentRef = side === "left" ? params?.left : params?.right;
     const destination = side === "left" ? params?.right : params?.left;
-    const count = side === "left" ? (data?.left.count ?? 0) : (data?.right.count ?? 0);
-    const truncated =
-      side === "left" ? (data?.left.truncated ?? false) : (data?.right.truncated ?? false);
+    const { count, truncated } = data[side];
     if (!currentRef || !destination) return null;
     return (
       <CompareColumn
@@ -442,7 +447,6 @@ function ComparePage({
           allowCommit
         />
         <Button
-          className="compare-swap"
           variant="ghost"
           size="sm"
           aria-label="Swap references"
@@ -536,22 +540,16 @@ function ComparePage({
           </span>
         </div>
       </section>
-      <div className="compare-columns">
-        {data ? (
-          compareRows("left", visibleLeftCommits)
-        ) : (
-          <div className="compare-column-loading">
-            <Spinner label="Loading comparison" /> Loading commits…
-          </div>
-        )}
-        {data ? (
-          compareRows("right", visibleRightCommits)
-        ) : (
-          <div className="compare-column-loading">
-            <Spinner label="Loading comparison" /> Loading commits…
-          </div>
-        )}
-      </div>
+      <SplitPane
+        key={params.repository}
+        id={`compare:${params.repository}`}
+        className="compare-columns"
+        firstDefaultSize={50}
+        firstMinSize={144}
+        secondMinSize={144}
+        first={compareRows("left", visibleLeftCommits)}
+        second={compareRows("right", visibleRightCommits)}
+      />
       {selectedSide && selectedCommits.length > 0 && (
         <footer className="compare-selection-bar" role="status">
           <span>{selectedCommits.length} commits selected</span>
