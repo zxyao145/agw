@@ -3,7 +3,7 @@
 import { Cable, Settings2 } from "lucide-react";
 
 import { Badge } from "@agw/components";
-import { Button } from "@agw/components";
+import { Button, ConfigTransferExportButton } from "@agw/components";
 import {
   Card,
   CardContent,
@@ -60,6 +60,13 @@ export function PluginCard({
                   <p className="mt-1 text-sm text-muted-foreground">{connector.description}</p>
                 </div>
                 <div className="w-full flex flex-wrap gap-2 justify-end">
+                  {authScheme.installation ? (
+                    <ConfigTransferExportButton
+                      kind="Installation"
+                      id={authScheme.installation.id}
+                      name={`${plugin.displayName} ${authScheme.displayName}`}
+                    />
+                  ) : null}
                   {canConfigureInstallation && hasInstallationFields ? (
                     <Button variant="outline" size="sm" onClick={() => onConfigure(selection)}>
                       <Settings2 className="size-4" />

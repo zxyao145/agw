@@ -6,7 +6,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { apiDelete } from "@agw/api";
-import { Button } from "@agw/components";
+import { Button, ConfigTransferExportButton } from "@agw/components";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@agw/components";
 
 import type { ModelDto } from "./types";
@@ -90,6 +90,7 @@ export function ModelsTable({ models, isLoading, isError, error }: ModelsTablePr
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-2">
                     <ButtonGroup>
+                      <ConfigTransferExportButton kind="Model" id={model.id} name={model.name} />
                       <Button
                         type="button"
                         variant="ghost"

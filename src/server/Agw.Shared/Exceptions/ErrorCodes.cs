@@ -4,6 +4,11 @@ namespace Agw.Shared.Exceptions;
 
 public static class ErrorCodes
 {
+    public static readonly ErrorCode ConfigurationTransferChanged = new(
+        409_0042,
+        "Configuration changed. Review the updated preview before continuing.",
+        HttpStatusCode.Conflict
+    );
     public static readonly ErrorCode EventSourceNameConflict = new(
         409_0035,
         "Event source name is already used.",

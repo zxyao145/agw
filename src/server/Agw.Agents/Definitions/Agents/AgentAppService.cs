@@ -212,6 +212,16 @@ public class AgentAppService
             cancellationToken
         );
         cancellationToken = mutationCancellation.Token;
+        return await CreateAgentInDefinitionScopeAsync(agent, command, cancellationToken);
+    }
+
+    internal async Task<Agent?> CreateAgentInDefinitionScopeAsync(
+        Agent agent,
+        AgentCreateCommand command,
+        CancellationToken cancellationToken,
+        A2AEndpointSnapshot? resolvedEndpoint = null
+    )
+    {
         var usesRemoteEndpoint = ExternalAgentRules.UsesA2AEndpoint(agent);
         var providersVisible =
             usesRemoteEndpoint
@@ -226,7 +236,7 @@ public class AgentAppService
         await _definitionDomainService.EnsureNameAvailableAsync(agent);
         if (command.A2AEndpoint is { } input)
         {
-            behavior.SetA2AEndpoint(await FetchEndpointAsync(input, null, cancellationToken));
+            behavior.SetA2AEndpoint(resolvedEndpoint ?? await FetchEndpointAsync(input, null, cancellationToken));
         }
         else if (agent.Type == AgentType.External && AgentExtraSettings.OmitEmptyObject(agent.Extra) is null)
         {
@@ -278,6 +288,18 @@ public class AgentAppService
         );
         cancellationToken = mutationCancellation.Token;
 
+        return await UpdateAgentInDefinitionScopeAsync(id, command, cancellationToken);
+    }
+
+    internal async Task<Agent?> UpdateAgentInDefinitionScopeAsync(
+        Guid id,
+        AgentUpdateCommand command,
+        CancellationToken cancellationToken,
+        A2AEndpointSnapshot? resolvedEndpoint = null
+    )
+    {
+        var user = _userInfoService.RequiredUserId;
+
         var existing = await _dbContext
             .Agents.Include(agent => agent.A2AEndpoint)
             .SingleOrDefaultAsync(agent => agent.Id == id && agent.CreateBy == user, cancellationToken);
@@ -295,7 +317,7 @@ public class AgentAppService
         }
 
         var endpoint = behavior.ResolveA2AEndpointInput(update.A2AEndpoint) is { } input
-            ? await FetchEndpointAsync(input, existing.A2AEndpoint, cancellationToken)
+            ? resolvedEndpoint ?? await FetchEndpointAsync(input, existing.A2AEndpoint, cancellationToken)
             : null;
         behavior.ApplyUpdate(update);
         if (!await _definitionDomainService.AreModelProvidersVisibleAsync(existing, cancellationToken))
@@ -427,6 +449,16 @@ public class AgentAppService
             Streaming = card.Streaming,
             Extra = new AgentA2AEndpointExtra { Card = card.Card, CardFetchedAt = _timeProvider.GetUtcNow() },
         };
+    }
+
+    internal async Task<A2AEndpointSnapshot> ResolveTransferEndpointAsync(
+        A2AEndpointInput input,
+        Guid? existingId,
+        CancellationToken cancellationToken
+    )
+    {
+        var existing = existingId.HasValue ? await GetAgentAsync(existingId.Value) : null;
+        return await FetchEndpointAsync(input, existing?.A2AEndpoint, cancellationToken);
     }
 
     public async Task<Agent?> UpdateAgentEnabledAsync(

@@ -55,7 +55,10 @@ const navItems: SidebarMenuGroupProps[] = [
       APP_ROUTES.integrations,
     ].map(menuItem),
   },
-  { groupLable: "System", menus: [menuItem(APP_ROUTES.settings)] },
+  {
+    groupLable: "System",
+    menus: [menuItem(APP_ROUTES.importExport), menuItem(APP_ROUTES.settings)],
+  },
 ];
 
 function getActiveNavLabel(pathname: string, menus: SidebarMenuGroupProps[]): MenuItem | undefined {

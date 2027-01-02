@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowDownUp,
   Bell,
   Blocks,
   BookOpenText,
@@ -47,4 +48,5 @@ export const APP_ROUTES = {
   events: { href: "/events", title: "Events", icon: Activity },
   notifications: { href: "/notifications", title: "Notifications", icon: Bell },
   settings: { href: "/settings", title: "Settings", icon: Settings },
+  importExport: { href: "/import-export", title: "Import & Export", icon: ArrowDownUp },
 } as const satisfies Record<string, AppRoute>;

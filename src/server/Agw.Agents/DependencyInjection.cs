@@ -2,6 +2,7 @@ using Agw.Agents.Application.A2A;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Contracts.Catalog;
 using Agw.Agents.Definitions.Agents;
+using Agw.Agents.Definitions.ConfigurationTransfer;
 using Agw.Agents.Definitions.Domain.Repositories;
 using Agw.Agents.Definitions.Domain.Services;
 using Agw.Agents.Definitions.Facades;
@@ -64,6 +65,8 @@ public static class DependencyInjection
         services.AddScoped<IAgentflowRevisionSnapshotReader, AgentflowRevisionSnapshotReader>();
         services.AddScoped<AgentflowAgentNodeEnumerator>();
         services.AddScoped<AgentAppService>();
+        services.AddScoped<AgentConfigurationTransfer>();
+        services.AddScoped<ConfigurationTransferAppService>();
         services.AddScoped<AgentCatalogFacade>();
         services.AddScoped<IAgentCatalogFacade>(provider => provider.GetRequiredService<AgentCatalogFacade>());
         services.AddScoped<IAgentReferenceFacade>(provider => provider.GetRequiredService<AgentCatalogFacade>());

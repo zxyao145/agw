@@ -59,6 +59,75 @@ public class AgentflowAppService
             .ConfigureAwait(false);
     }
 
+    internal async Task<IReadOnlyList<Agentflow>> ListForTransferAsync(CancellationToken cancellationToken)
+    {
+        var owner = ResolveOwnerUserId();
+        return await _dbContext
+            .Agentflows.AsNoTracking()
+            .Where(flow => flow.CreateBy == owner)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    internal async Task SaveTransferInDefinitionScopeAsync(
+        Guid id,
+        bool overwrite,
+        string name,
+        string? description,
+        string systemPrompt,
+        bool enable,
+        bool published,
+        AgentflowDefinition definition,
+        CancellationToken cancellationToken
+    )
+    {
+        var owner = ResolveOwnerUserId();
+        var now = _timeProvider.GetUtcNow();
+        Agentflow flow;
+        if (overwrite)
+        {
+            flow =
+                await _dbContext.Agentflows.SingleOrDefaultAsync(
+                    row => row.Id == id && row.CreateBy == owner,
+                    cancellationToken
+                ) ?? throw new AgwException(ErrorCodes.ResourceNotFound);
+            if (!new AgentflowBehavior(flow).TryAdvanceRevision(flow.LatestRevision))
+            {
+                throw new AgwException(ErrorCodes.AgentflowRevisionConflict);
+            }
+        }
+        else
+        {
+            flow = new Agentflow
+            {
+                Id = id,
+                CreateBy = owner,
+                CreateTime = now,
+            };
+            new AgentflowBehavior(flow).StartRevisions();
+        }
+
+        var problems = await _definitionDomainService
+            .ValidateAsync(overwrite ? id : null, name, definition, cancellationToken)
+            .ConfigureAwait(false);
+        ThrowIfInvalid(problems);
+        flow.Name = name;
+        flow.Description = description;
+        flow.SystemPrompt = systemPrompt;
+        flow.Enable = enable;
+        if (published)
+        {
+            flow.PublishedRevision = flow.LatestRevision;
+        }
+        if (!overwrite)
+        {
+            _dbContext.Agentflows.Add(flow);
+        }
+        _dbContext.AgentflowRevisions.Add(CreateRevision(id, flow.LatestRevision, owner, now));
+        AddDefinition(definition, id, flow.LatestRevision, owner, now);
+        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public Task<PagedResult<Agentflow>> ListPageAsync(
         int pageIndex,
         int pageSize,
