@@ -292,7 +292,7 @@ internal sealed class AgentMessageProjection : IConversationMessageSource
             SourceId = sourceId,
             Purpose = purpose,
             Header = CopyHeader(message),
-            CreatedAt = message.CreatedAt ?? _timeProvider.GetUtcNow(),
+            CreatedAt = message.CreatedAt?.ToUniversalTime() ?? _timeProvider.GetUtcNow(),
             StepIndex = stepIndex,
         };
 

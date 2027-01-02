@@ -34,6 +34,12 @@ public sealed class ExecutionTraceQueryTests
     {
         using var database = SqliteTestDatabase.Create("execution-traces");
         await AssertTraceQueriesAsync(DatabaseProvider.Sqlite, database.ConnectionString());
+        Assert.Equal(
+            0L,
+            database.ExecuteScalar(
+                "SELECT COUNT(*) FROM project_conversation_turn WHERE started_at NOT LIKE '%+00:00' OR finished_at NOT LIKE '%+00:00'"
+            )
+        );
     }
 
     [Fact(SkipUnless = nameof(PostgresEnabled), Skip = "Requires an isolated PostgreSQL test database.")]
@@ -100,13 +106,11 @@ public sealed class ExecutionTraceQueryTests
             .Range(2, 11)
             .Select(index => Guid.Parse($"00000000-0000-7000-8000-{index:D12}"))
             .ToArray();
-        AddTurn(first, conversationId, agentflowId, AgentRuntimeType.Agentflow, utcStart, ValidTraceParent());
+        var localStart = utcStart.ToOffset(TimeSpan.FromMinutes(345));
+        AddTurn(first, conversationId, agentflowId, AgentRuntimeType.Agentflow, localStart, ValidTraceParent());
         foreach (var (id, index) in sameTime.Select((id, index) => (id, index)))
         {
-            var started =
-                provider == DatabaseProvider.Sqlite
-                    ? utcStart.ToOffset(TimeSpan.FromHours(index % 2 == 0 ? -5 : 8))
-                    : utcStart;
+            var started = utcStart.ToOffset(TimeSpan.FromHours(index % 2 == 0 ? -5 : 8));
             AddTurn(id, conversationId, agentId, AgentRuntimeType.Agent, started, ValidTraceParent(), running: true);
         }
         AddTurn(Guid.NewGuid(), conversationId, agentId, AgentRuntimeType.Agent, Start, ValidTraceParent());
@@ -125,6 +129,13 @@ public sealed class ExecutionTraceQueryTests
             AddTurn(Guid.NewGuid(), conversationId, agentId, AgentRuntimeType.Agent, utcStart, traceParent);
         await context.SaveChangesAsync(token);
         context.ChangeTracker.Clear();
+
+        var persisted = await context
+            .ProjectConversationTurns.AsNoTracking()
+            .SingleAsync(turn => turn.Id == first, token);
+        Assert.True(utcStart.EqualsExact(persisted.StartedAt));
+        Assert.True(utcStart.AddSeconds(12).EqualsExact(persisted.FinishedAt!.Value));
+        Assert.True(Start.AddMinutes(1).EqualsExact(persisted.UsageSettlesAt!.Value));
 
         await using var services = new ServiceCollection()
             .AddLogging()
@@ -230,6 +241,7 @@ public sealed class ExecutionTraceQueryTests
                     RuntimeType = targetType,
                     StartedAt = started,
                     FinishedAt = running ? null : started.AddSeconds(12),
+                    UsageSettlesAt = running ? null : Start.AddMinutes(1).ToOffset(started.Offset),
                     Status = running ? ProjectConversationTurnStatus.Running : ProjectConversationTurnStatus.Completed,
                     TraceParent = traceParent,
                 }

@@ -866,17 +866,23 @@ export function EventsPage() {
                     </Badge>
                   </div>
                   <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-                    <span>
-                      {schedule.cron ?? schedule.interval ?? schedule.dueAt ?? "No due time"}
-                      {schedule.timeZone ? ` · ${schedule.timeZone}` : ""}
-                    </span>
+                    {schedule.cron || schedule.interval ? (
+                      <span>
+                        {schedule.cron ?? schedule.interval}
+                        {schedule.timeZone ? ` · ${schedule.timeZone}` : ""}
+                      </span>
+                    ) : null}
                     <span>
                       Event {schedule.eventType ?? "unknown"} · occurrence {schedule.occurrence}
                     </span>
                   </div>
                 </div>
-                <span className="text-xs text-muted-foreground">
-                  {schedule.dueAt ? formatLocalDateTime(schedule.dueAt) : "Recurring"}
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {schedule.dueAt
+                    ? formatLocalDateTime(schedule.dueAt)
+                    : schedule.cron || schedule.interval
+                      ? "Recurring"
+                      : "No due time"}
                 </span>
               </li>
             ))}

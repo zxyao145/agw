@@ -36,6 +36,26 @@ public sealed class ConversationHistoryStoreTests : IDisposable
     public void Dispose() => _userScope.Dispose();
 
     [Fact]
+    public async Task UpsertAsync_MessageWithOffset_StoresUtcInRowAndPayload()
+    {
+        await using var fixture = await StoreFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);
+        var local = new DateTimeOffset(2026, 12, 31, 21, 30, 0, TimeSpan.FromHours(-5));
+        var snapshot = Snapshot(Guid.NewGuid(), "message") with { CreatedAt = local };
+        snapshot.Message.CreatedAt = local;
+
+        await fixture.Store.UpsertAsync(fixture.WriteScope(), [snapshot], TestContext.Current.CancellationToken);
+
+        var row = Assert.Single(await fixture.ReadRowsAsync());
+        var utc = local.ToUniversalTime();
+        Assert.True(utc.EqualsExact(row.CreateTime));
+        Assert.NotNull(row.ConversationPayload);
+        using var payload = JsonDocument.Parse(row.ConversationPayload);
+        Assert.True(utc.EqualsExact(payload.RootElement.GetProperty("createdAt").GetDateTimeOffset()));
+        var metadata = payload.RootElement.GetProperty("additionalProperties");
+        Assert.True(utc.EqualsExact(metadata.GetProperty("createdAt").GetDateTimeOffset()));
+    }
+
+    [Fact]
     public async Task UpsertAsync_OrderedUpdatesAndRetry_PreserveOneRow()
     {
         await using var fixture = await StoreFixture.CreateAsync(ConversationHistoryWriteMode.TurnEnd);

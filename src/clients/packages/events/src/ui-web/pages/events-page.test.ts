@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { formatLocalDateTime } from "@agw/components/date-time";
 
 import {
   rawApiResponse,
@@ -52,7 +53,14 @@ const deliveries: EventDeliveryResponse[] = events.slice(0, 2).flatMap((event) =
   })),
 );
 const schedules: EventScheduleResponse[] = [
-  { id: "schedule-1", summary: "Scheduled test", dueAt: timestamp, state: 0, occurrence: 0 },
+  {
+    id: "schedule-1",
+    summary: "Scheduled test",
+    dueAt: timestamp,
+    timeZone: "UTC",
+    state: 0,
+    occurrence: 0,
+  },
 ];
 const waitingRecords: UnpublishedEventRecord[] = [
   { entityId: "waiting-1", topic: "event.accepted", state: "Pending", recoverAfter: timestamp },
@@ -381,6 +389,15 @@ test("the six lists request page 1 with 20 rows first", async (context) => {
     });
     await screen.findByLabelText("Rows per page");
   }
+});
+
+test("a one-time schedule displays its due time once in the user's time zone", async (context) => {
+  await renderPage(context);
+  await switchTab("Schedules");
+  const row = (await screen.findByText("Scheduled test")).closest("li");
+  assert.ok(row);
+  assert.equal(within(row).getAllByText(formatLocalDateTime(timestamp)).length, 1);
+  assert.doesNotMatch(row.textContent ?? "", /T00:00:00Z|UTC/);
 });
 
 test("the event preview follows the current page without filtering deliveries", async (context) => {

@@ -3,6 +3,7 @@ using Agw.Extensions.Sdk.EntityFrameworkCore;
 using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Agw.Extensions.Sdk.Database;
 
@@ -119,6 +120,18 @@ public abstract class ExtensionDbContext : DbContext
         string dateTimeOffsetType =
             Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite" ? "TEXT" : "timestamp with time zone";
         modelBuilder.UseExtensionMessaging(_identity.TablePrefix, dateTimeOffsetType);
+        var utc = new ValueConverter<DateTimeOffset, DateTimeOffset>(
+            value => value.ToUniversalTime(),
+            value => value.ToUniversalTime()
+        );
+        foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetProperties()))
+        {
+            if (
+                (Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType) == typeof(DateTimeOffset)
+                && property.GetValueConverter() is null
+            )
+                property.SetValueConverter(utc);
+        }
         ApplyTableNamespace(modelBuilder);
         ApplyUserScopeFilters(modelBuilder);
     }
