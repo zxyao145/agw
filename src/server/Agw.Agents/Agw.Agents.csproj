@@ -17,6 +17,7 @@
     <PackageReference Include="ModelContextProtocol" />
     <PackageReference Include="Semver" />
     <PackageReference Include="SharpCompress" />
+    <PackageReference Include="YamlDotNet" />
     <ProjectReference Include="..\Agw.Agents.Contracts\Agw.Agents.Contracts.csproj" />
     <ProjectReference Include="..\Agw.Auth\Agw.Auth.csproj" />
     <ProjectReference Include="..\Agw.Data\Agw.Data.csproj" />

@@ -3,7 +3,7 @@
 import { CheckCircle2, KeyRound, Pencil, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 
 import { Badge } from "@agw/components";
-import { Button } from "@agw/components";
+import { Button, ConfigTransferExportButton } from "@agw/components";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@agw/components";
 import { formatLocalDateTime } from "@agw/components";
 
@@ -80,6 +80,11 @@ export function ConnectionCard({
         </div>
       </CardContent>
       <CardFooter className="flex flex-wrap justify-end gap-2 border-t border-dashed p-4 [.border-t]:pt-4">
+        <ConfigTransferExportButton
+          kind="Connection"
+          id={connection.id}
+          name={connection.displayName}
+        />
         <Button
           variant="outline"
           size="sm"

@@ -2477,6 +2477,200 @@
         }
       }
     },
+    "/api/config-transfer/export-preview": {
+      "post": {
+        "tags": [
+          "ConfigurationTransfer"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportConfigurationRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportConfigurationRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportConfigurationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationTransferPreview"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationTransferPreview"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationTransferPreview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/config-transfer/export": {
+      "post": {
+        "tags": [
+          "ConfigurationTransfer"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportConfigurationRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportConfigurationRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportConfigurationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/yaml": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContentResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/config-transfer/import-preview": {
+      "post": {
+        "tags": [
+          "ConfigurationTransfer"
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "File": {
+                    "$ref": "#/components/schemas/IFormFile"
+                  },
+                  "Options": {
+                    "type": "string"
+                  },
+                  "Password": {
+                    "type": "string"
+                  },
+                  "SecretValues": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationTransferPreview"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationTransferPreview"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationTransferPreview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/config-transfer/import": {
+      "post": {
+        "tags": [
+          "ConfigurationTransfer"
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "File": {
+                    "$ref": "#/components/schemas/IFormFile"
+                  },
+                  "Options": {
+                    "type": "string"
+                  },
+                  "Password": {
+                    "type": "string"
+                  },
+                  "SecretValues": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationImportResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationImportResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultOfConfigurationImportResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agents/input-capabilities": {
       "get": {
         "tags": [
@@ -17351,6 +17545,70 @@
           }
         }
       },
+      "ApiResultOfConfigurationImportResult": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConfigurationImportResult"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ApiResultOfConfigurationTransferPreview": {
+        "required": [
+          "code",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConfigurationTransferPreview"
+              }
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ApiResultOfConnectionResponse": {
         "required": [
           "code",
@@ -21028,6 +21286,61 @@
           }
         }
       },
+      "ConfigurationImportResult": {
+        "required": [
+          "items",
+          "pendingAuthorizations"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportedConfiguration"
+            }
+          },
+          "pendingAuthorizations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "ConfigurationTransferPreview": {
+        "required": [
+          "previewVersion",
+          "canApply",
+          "encrypted",
+          "items",
+          "issues"
+        ],
+        "type": "object",
+        "properties": {
+          "previewVersion": {
+            "type": "string"
+          },
+          "canApply": {
+            "type": "boolean"
+          },
+          "encrypted": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferPreviewItem"
+            }
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferIssue"
+            }
+          }
+        }
+      },
       "ConnectionCreateRequest": {
         "required": [
           "pluginId",
@@ -21814,6 +22127,21 @@
       "EngineKind": {
         "type": "integer",
         "description": "执行 Agent 的程序种类；数值与持久化的外部 Agent 种类保持一致。\nThe kind of program that executes an Agent; values match the persisted external Agent kind."
+      },
+      "EntityTagHeaderValue": {
+        "required": [
+          "tag",
+          "isWeak"
+        ],
+        "type": "object",
+        "properties": {
+          "tag": {
+            "$ref": "#/components/schemas/StringSegment"
+          },
+          "isWeak": {
+            "type": "boolean"
+          }
+        }
       },
       "EventDeliveryActionResponse": {
         "required": [
@@ -23163,6 +23491,41 @@
           }
         }
       },
+      "ExportConfigurationRequest": {
+        "required": [
+          "credentialMode"
+        ],
+        "type": "object",
+        "properties": {
+          "selected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferSelection"
+            }
+          },
+          "excluded": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferSelection"
+            }
+          },
+          "previewVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "credentialMode": {
+            "type": "string"
+          },
+          "password": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ExtensionCatalog": {
         "required": [
           "serverId",
@@ -23431,6 +23794,52 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "FileContentResult": {
+        "required": [
+          "contentType",
+          "fileDownloadName",
+          "enableRangeProcessing"
+        ],
+        "type": "object",
+        "properties": {
+          "fileContents": {
+            "type": "string",
+            "format": "byte"
+          },
+          "contentType": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "fileDownloadName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastModified": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "entityTag": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntityTagHeaderValue"
+              }
+            ]
+          },
+          "enableRangeProcessing": {
+            "type": "boolean"
           }
         }
       },
@@ -23714,6 +24123,34 @@
       "IFormFile": {
         "type": "string",
         "format": "binary"
+      },
+      "ImportedConfiguration": {
+        "required": [
+          "kind",
+          "key",
+          "name",
+          "action",
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "JobCreateRequest": {
         "required": [
@@ -29108,6 +29545,34 @@
         "type": "string",
         "format": "binary"
       },
+      "StringSegment": {
+        "type": "object",
+        "properties": {
+          "buffer": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "length": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "value": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "hasValue": {
+            "type": "boolean"
+          }
+        }
+      },
       "SwitchWorktreeBranchRequest": {
         "required": [
           "projectId",
@@ -29710,6 +30175,157 @@
           }
         }
       },
+      "TransferCandidate": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TransferIssue": {
+        "required": [
+          "kind",
+          "key",
+          "reason",
+          "message",
+          "blocking"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "blocking": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "TransferPreviewItem": {
+        "required": [
+          "kind",
+          "key",
+          "name",
+          "selected",
+          "root",
+          "external",
+          "action"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "root": {
+            "type": "boolean"
+          },
+          "external": {
+            "type": "boolean"
+          },
+          "requiredBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "action": {
+            "type": "string"
+          },
+          "allowedActions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferCandidate"
+            }
+          },
+          "differences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "remoteUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "TransferSelection": {
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "UnpublishedEventRecord": {
         "required": [
           "topic",
@@ -30113,6 +30729,9 @@
     },
     {
       "name": "Agents"
+    },
+    {
+      "name": "ConfigurationTransfer"
     },
     {
       "name": "ExecutionInput"

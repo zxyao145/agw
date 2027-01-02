@@ -2658,6 +2658,182 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/config-transfer/export-preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["ExportConfigurationRequest"];
+          "text/json": components["schemas"]["ExportConfigurationRequest"];
+          "application/*+json": components["schemas"]["ExportConfigurationRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfConfigurationTransferPreview"];
+            "application/json": components["schemas"]["ApiResultOfConfigurationTransferPreview"];
+            "text/json": components["schemas"]["ApiResultOfConfigurationTransferPreview"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/config-transfer/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["ExportConfigurationRequest"];
+          "text/json": components["schemas"]["ExportConfigurationRequest"];
+          "application/*+json": components["schemas"]["ExportConfigurationRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/yaml": components["schemas"]["FileContentResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/config-transfer/import-preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "multipart/form-data": {
+            File?: components["schemas"]["IFormFile"];
+            Options?: string;
+            Password?: string;
+            SecretValues?: string;
+          };
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfConfigurationTransferPreview"];
+            "application/json": components["schemas"]["ApiResultOfConfigurationTransferPreview"];
+            "text/json": components["schemas"]["ApiResultOfConfigurationTransferPreview"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/config-transfer/import": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "multipart/form-data": {
+            File?: components["schemas"]["IFormFile"];
+            Options?: string;
+            Password?: string;
+            SecretValues?: string;
+          };
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfConfigurationImportResult"];
+            "application/json": components["schemas"]["ApiResultOfConfigurationImportResult"];
+            "text/json": components["schemas"]["ApiResultOfConfigurationImportResult"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/agents/input-capabilities": {
     parameters: {
       query?: never;
@@ -11668,6 +11844,20 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    ApiResultOfConfigurationImportResult: {
+      data?: null | components["schemas"]["ConfigurationImportResult"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfConfigurationTransferPreview: {
+      data?: null | components["schemas"]["ConfigurationTransferPreview"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfConnectionResponse: {
       data?: null | components["schemas"]["ConnectionResponse"];
       /** Format: int32 */
@@ -12487,6 +12677,17 @@ export interface components {
       amend?: null | boolean;
       noVerify?: null | boolean;
     };
+    ConfigurationImportResult: {
+      items: components["schemas"]["ImportedConfiguration"][];
+      pendingAuthorizations: string[];
+    };
+    ConfigurationTransferPreview: {
+      previewVersion: string;
+      canApply: boolean;
+      encrypted: boolean;
+      items: components["schemas"]["TransferPreviewItem"][];
+      issues: components["schemas"]["TransferIssue"][];
+    };
     ConnectionCreateRequest: {
       pluginId: string;
       connectorId: string;
@@ -12743,6 +12944,10 @@ export interface components {
      *     The kind of program that executes an Agent; values match the persisted external Agent kind.
      */
     EngineKind: number;
+    EntityTagHeaderValue: {
+      tag: components["schemas"]["StringSegment"];
+      isWeak: boolean;
+    };
     EventDeliveryActionResponse: {
       accepted: boolean;
     };
@@ -13080,6 +13285,13 @@ export interface components {
       durationMs?: null | number | string;
       aliases?: null | string[];
     };
+    ExportConfigurationRequest: {
+      selected?: components["schemas"]["TransferSelection"][];
+      excluded?: components["schemas"]["TransferSelection"][];
+      previewVersion?: null | string;
+      credentialMode: string;
+      password?: null | string;
+    };
     ExtensionCatalog: {
       serverId: string;
       /** Format: int64 */
@@ -13163,6 +13375,16 @@ export interface components {
       proxyUrl?: null | string;
       remoteBranch?: null | string;
       remote?: null | string;
+    };
+    FileContentResult: {
+      /** Format: byte */
+      fileContents?: string;
+      contentType: null | string;
+      fileDownloadName: null | string;
+      /** Format: date-time */
+      lastModified?: null | string;
+      entityTag?: null | components["schemas"]["EntityTagHeaderValue"];
+      enableRangeProcessing: boolean;
     };
     FileContentSearchResponse: {
       matches: components["schemas"]["FileContentSearchResult"][];
@@ -13249,6 +13471,14 @@ export interface components {
     };
     /** Format: binary */
     IFormFile: string;
+    ImportedConfiguration: {
+      kind: string;
+      key: string;
+      name: string;
+      action: string;
+      /** Format: uuid */
+      id: string;
+    };
     JobCreateRequest: {
       name?: null | string;
       enabled: boolean;
@@ -14646,6 +14876,15 @@ export interface components {
     };
     /** Format: binary */
     Stream: string;
+    StringSegment: {
+      buffer?: null | string;
+      /** Format: int32 */
+      offset?: number;
+      /** Format: int32 */
+      length?: number;
+      value?: null | string;
+      hasValue?: boolean;
+    };
     SwitchWorktreeBranchRequest: {
       /** Format: uuid */
       projectId: string;
@@ -14802,6 +15041,44 @@ export interface components {
       /** @enum {string} */
       kind: "tool";
       definition: components["schemas"]["ToolDefinition"];
+    };
+    TransferCandidate: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+    };
+    TransferIssue: {
+      kind: string;
+      key: string;
+      reason: string;
+      message: string;
+      /** @default true */
+      blocking: boolean;
+    };
+    TransferPreviewItem: {
+      kind: string;
+      key: string;
+      name: string;
+      /** Format: uuid */
+      id?: null | string;
+      selected: boolean;
+      root: boolean;
+      external: boolean;
+      requiredBy?: string[];
+      action: string;
+      allowedActions?: string[];
+      /** Format: uuid */
+      targetId?: null | string;
+      candidates?: components["schemas"]["TransferCandidate"][];
+      differences?: string[];
+      files?: string[];
+      secrets?: string[];
+      remoteUrl?: null | string;
+    };
+    TransferSelection: {
+      kind: string;
+      /** Format: uuid */
+      id: string;
     };
     UnpublishedEventRecord: {
       topic: string;

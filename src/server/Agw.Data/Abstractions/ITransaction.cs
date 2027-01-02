@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Agw.Shared.Data.Abstractions
@@ -9,6 +10,11 @@ namespace Agw.Shared.Data.Abstractions
         bool HasActiveTransaction { get; }
 
         Task<IDbContextTransaction> TransactionBeginAsync(CancellationToken cancellationToken = default);
+
+        Task<IDbContextTransaction> TransactionBeginAsync(
+            IsolationLevel isolationLevel,
+            CancellationToken cancellationToken
+        );
 
         Task<bool> TransactionCommitAsync(CancellationToken cancellationToken = default);
 

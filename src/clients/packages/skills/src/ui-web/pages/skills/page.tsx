@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { apiDelete, apiGet, apiPost, apiPut } from "@agw/api";
 import { StaticTable, Tooltip, TooltipContent, TooltipTrigger } from "@agw/components";
 import { PaginatedTable } from "@agw/components";
-import { Badge, Button } from "@agw/components";
+import { Badge, Button, ConfigTransferExportButton } from "@agw/components";
 import {
   Dialog,
   DialogContent,
@@ -468,6 +468,7 @@ export default function SkillsPage({ localSkills }: { localSkills?: LocalSkillsS
                   <TableCell className="text-right">
                     {skill.kind === "BuiltIn" || skill.isBuiltIn ? (
                       <span className="flex justify-end items-center gap-1.5 text-xs text-muted-foreground">
+                        <ConfigTransferExportButton kind="Skill" id={skill.id} name={skill.name} />
                         {/* <LockKeyhole className="h-3.5 w-3.5" /> */}
                         <Tooltip>
                           <TooltipTrigger>-</TooltipTrigger>
@@ -479,6 +480,11 @@ export default function SkillsPage({ localSkills }: { localSkills?: LocalSkillsS
                     ) : (
                       <div className="flex justify-end gap-2">
                         <ButtonGroup>
+                          <ConfigTransferExportButton
+                            kind="Skill"
+                            id={skill.id}
+                            name={skill.name}
+                          />
                           <Button
                             type="button"
                             variant="ghost"

@@ -4,6 +4,7 @@ import {
   apiDownloadBlob,
   apiGet,
   apiPost,
+  apiPostBlob,
   apiRequest,
   createBearerApiClient,
 } from "../src/client";
@@ -73,6 +74,13 @@ function checkContract() {
   const blob: Promise<Blob> = apiDownloadBlob("/api/files/download", {
     params: { query: { projectId: "project-1", path: "assets/logo.png" } },
   });
+  const yaml: Promise<Blob> = apiPostBlob("/api/config-transfer/export", {
+    body: { selected: [{ kind: "Agent", id: "agent-1" }], credentialMode: "omit" },
+  });
+  // @ts-expect-error POST downloads require the export request body.
+  apiPostBlob("/api/config-transfer/export");
+  // @ts-expect-error POST downloads require a POST endpoint.
+  apiPostBlob("/api/files/download");
   // @ts-expect-error Blob downloads require the GET query parameters. Blob 下载要求提供 GET 查询参数。
   apiDownloadBlob("/api/files/download");
   // @ts-expect-error Blob downloads support GET only. Blob 下载仅支持 GET。
@@ -89,6 +97,7 @@ function checkContract() {
   });
   void bytes;
   void blob;
+  void yaml;
   void bearerBytes;
   void extensionPackage;
   void fileLink;
