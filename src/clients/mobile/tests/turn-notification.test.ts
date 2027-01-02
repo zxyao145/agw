@@ -1,5 +1,10 @@
 import { getTurnNotificationContent, toTurnNotifyStatus } from "@/features/chat/turn-notification";
 
+test("approvals and questions have separate, content-free notifications", () => {
+  expect(getTurnNotificationContent("approval").title).toBe("Approval needed");
+  expect(getTurnNotificationContent("question").title).toBe("Answer needed");
+});
+
 test("toTurnNotifyStatus accepts only terminal notify statuses", () => {
   expect(toTurnNotifyStatus("completed")).toBe("completed");
   expect(toTurnNotifyStatus("failed")).toBe("failed");

@@ -56,8 +56,9 @@ export type ConversationActivityItem = {
 export async function getConversationActivity(
   projectId: string,
   signal?: AbortSignal,
+  client: Pick<AgwApiClient, "apiGet"> = browserClient,
 ): Promise<ConversationActivityItem[]> {
-  const response = await browserClient.apiGet("/api/projects/conversation-activity", {
+  const response = await client.apiGet("/api/projects/conversation-activity", {
     params: { query: { projectId } },
     signal,
   });

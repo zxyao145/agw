@@ -17,8 +17,9 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "oxlint -c ../../.oxlintrc.json ./src",
+    "lint": "oxlint -c ../../.oxlintrc.json ./src ./integration",
     "test": "tsx --test \"src/**/*.test.ts\"",
+    "test:continuity": "tsx integration/continuity.mts",
     "format": "oxfmt -c ../../.oxfmtrc.json ./src *.json",
     "format:check": "oxfmt -c ../../.oxfmtrc.json --check ./src *.json"
   },
@@ -28,7 +29,8 @@
     "@agw/chat-runtime": "workspace:*",
     "@agw/execution-core": "workspace:*",
     "@agw/projects-core": "workspace:*",
-    "lucide-react-native": "catalog:"
+    "lucide-react-native": "catalog:",
+    "p-limit": "3.1.0"
   },
   "devDependencies": {
     "@agw/test-harness": "workspace:*",

@@ -29,7 +29,7 @@ export default function SettingsScreen(): React.JSX.Element {
   const canClose = session.status === "authenticated";
 
   const activate = (profile: ServerProfile) => {
-    if (workspace.isExecuting) {
+    if (workspace.isAnyExecuting) {
       Alert.alert("Execution in progress", "Stop the current execution before switching servers.");
       return;
     }
@@ -60,7 +60,7 @@ export default function SettingsScreen(): React.JSX.Element {
   };
 
   const remove = (profile: ServerProfile) => {
-    if (workspace.isExecuting && session.activeProfile?.id === profile.id) {
+    if (workspace.isAnyExecuting && session.activeProfile?.id === profile.id) {
       Alert.alert(
         "Execution in progress",
         "Stop the current execution before deleting this server.",
@@ -180,7 +180,7 @@ export default function SettingsScreen(): React.JSX.Element {
                     icon={Pencil}
                     label={`Edit ${profile.name}`}
                     size={18}
-                    disabled={workspace.isExecuting && active}
+                    disabled={workspace.isAnyExecuting && active}
                     onPress={(event) => {
                       event.stopPropagation();
                       router.push({
@@ -194,7 +194,7 @@ export default function SettingsScreen(): React.JSX.Element {
                     label={`Delete ${profile.name}`}
                     color={colors.danger}
                     size={18}
-                    disabled={session.isMutating || (workspace.isExecuting && active)}
+                    disabled={session.isMutating || (workspace.isAnyExecuting && active)}
                     onPress={(event) => {
                       event.stopPropagation();
                       remove(profile);

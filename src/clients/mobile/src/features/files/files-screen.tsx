@@ -27,6 +27,7 @@ import type { WorkspacePaneHandle } from "@/features/workspace/workspace-types";
 import { getErrorMessage } from "@/lib/errors";
 import { colors, radius, typography } from "@/theme/tokens";
 import { buildFileTree, flattenFileTree, type FlattenedFileItem } from "./file-tree";
+import { FileSearch } from "./file-search";
 
 export const FilesScreen = React.forwardRef<WorkspacePaneHandle>(function FilesScreen(_, ref) {
   const workspace = useWorkspace();
@@ -279,38 +280,47 @@ export const FilesScreen = React.forwardRef<WorkspacePaneHandle>(function FilesS
             ))}
         </View>
       )}
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
-        </View>
-      ) : error ? (
-        <View style={styles.center}>
-          <Text style={styles.error}>{error}</Text>
-        </View>
-      ) : flattened.length === 0 ? (
-        <View style={styles.center}>
-          <Text style={styles.empty}>
-            {onlyChanged ? "No changed files" : "This project has no files"}
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          ref={listRef}
-          data={flattened}
-          keyExtractor={({ item }) => item.path}
-          contentContainerStyle={styles.list}
-          renderItem={({ item: row }) => (
-            <FileRow
-              item={row.item}
-              depth={row.depth}
-              dateFormatter={dateFormatter}
-              expanded={expanded.has(row.item.path)}
-              onPress={onRowPress}
-              onLongPress={onRowLongPress}
+      {workspace.filesService && workspace.selectedProjectId ? (
+        <FileSearch
+          key={selectionKey}
+          service={workspace.filesService}
+          projectId={workspace.selectedProjectId}
+          directoryId={directoryId ?? null}
+        >
+          {loading ? (
+            <View style={styles.center}>
+              <ActivityIndicator color={colors.primary} />
+            </View>
+          ) : error ? (
+            <View style={styles.center}>
+              <Text style={styles.error}>{error}</Text>
+            </View>
+          ) : flattened.length === 0 ? (
+            <View style={styles.center}>
+              <Text style={styles.empty}>
+                {onlyChanged ? "No changed files" : "This project has no files"}
+              </Text>
+            </View>
+          ) : (
+            <FlatList
+              ref={listRef}
+              data={flattened}
+              keyExtractor={({ item }) => item.path}
+              contentContainerStyle={styles.list}
+              renderItem={({ item: row }) => (
+                <FileRow
+                  item={row.item}
+                  depth={row.depth}
+                  dateFormatter={dateFormatter}
+                  expanded={expanded.has(row.item.path)}
+                  onPress={onRowPress}
+                  onLongPress={onRowLongPress}
+                />
+              )}
             />
           )}
-        />
-      )}
+        </FileSearch>
+      ) : null}
     </>
   );
 });

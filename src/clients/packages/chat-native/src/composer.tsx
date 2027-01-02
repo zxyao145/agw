@@ -30,6 +30,7 @@ import {
 import React from "react";
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -42,6 +43,7 @@ import {
 } from "react-native";
 
 import { groupChatTargets } from "./chat-targets";
+import { ExecutionControls } from "./execution-controls";
 import { IconButton } from "./icon-button";
 import {
   useNativeChat,
@@ -112,14 +114,34 @@ export function NativeChatComposer({
     (!workspace.selectedConversationId ||
       workspace.readyConversationId === workspace.selectedConversationId),
   );
-  const hasDraft = Boolean(composer.text.trim() || composer.attachments.length > 0);
-  const canSend = Boolean(conversationReady && hasDraft && (replyMode || !workspace.isExecuting));
+  const conversation = workspace.conversation;
+  const hasDraft = Boolean(
+    composer.text.trim() ||
+    composer.attachments.length > 0 ||
+    (!replyMode && conversation?.draft.comments.length),
+  );
+  const editable = !workspace.isExecuting || replyMode || !!conversation;
+  const canSend = Boolean(
+    conversationReady && hasDraft && editable && workspace.canSubmit !== false,
+  );
+  const stop = () => {
+    if (!conversation || (!conversation.queue.items.length && !conversation.queue.steers.length))
+      return workspace.stopExecution();
+    Alert.alert(
+      "Stop and clear queue?",
+      "This also discards unsent messages and steering instructions on this device.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Stop and clear", style: "destructive", onPress: workspace.stopExecution },
+      ],
+    );
+  };
 
   React.useEffect(() => {
     const requestId = suggestionRequestRef.current + 1;
     suggestionRequestRef.current = requestId;
 
-    if (workspace.isExecuting && !replyMode) {
+    if (!editable) {
       setSuggestions([]);
       return;
     }
@@ -181,6 +203,7 @@ export function NativeChatComposer({
     setSuggestions(result);
   }, [
     caretIndex,
+    editable,
     composer.text,
     replyMode,
     workspace.commandSource,
@@ -247,7 +270,7 @@ export function NativeChatComposer({
             icon={ImagePlus}
             label="Attach images"
             divided={false}
-            disabled={workspace.isExecuting && !replyMode}
+            disabled={!editable}
             onPress={() => void composer.pickImages()}
           />
           <UtilityButton
@@ -288,6 +311,14 @@ export function NativeChatComposer({
               {replyMessage ? <Text style={styles.replyMessage}>{replyMessage}</Text> : null}
             </View>
           ) : null}
+          {conversation ? (
+            <ExecutionControls
+              key={conversation.key.conversationId}
+              conversation={conversation}
+              replyMode={replyMode}
+              canSend={canSend}
+            />
+          ) : null}
           {composer.attachments.length ? (
             <ScrollView
               horizontal
@@ -303,7 +334,7 @@ export function NativeChatComposer({
                   />
                   <Pressable
                     accessibilityLabel={`Remove ${attachment.name}`}
-                    disabled={workspace.isExecuting && !replyMode}
+                    disabled={!editable}
                     onPress={() => composer.removeAttachment(attachment.id)}
                     style={({ pressed }) => [styles.removeAttachment, pressed && styles.pressed]}
                   >
@@ -318,8 +349,14 @@ export function NativeChatComposer({
             ref={inputRef}
             accessibilityLabel="Message"
             multiline
-            editable={!workspace.isExecuting || replyMode}
-            placeholder={replyMode ? `Reply to ${replyTargetName}...` : "Type your message..."}
+            editable={editable}
+            placeholder={
+              replyMode
+                ? `Reply to ${replyTargetName}...`
+                : workspace.isExecuting
+                  ? "Queue a follow-up…"
+                  : "Type your message..."
+            }
             placeholderTextColor={colors.subtle}
             value={composer.text}
             selection={selectionOverride}
@@ -333,7 +370,7 @@ export function NativeChatComposer({
               <Pressable
                 accessibilityLabel="Add"
                 accessibilityRole="button"
-                disabled={workspace.isExecuting && !replyMode}
+                disabled={!editable}
                 onPress={() => setAddPanelOpen(true)}
                 style={({ pressed }) => [styles.addButton, pressed && styles.utilityPressed]}
               >
@@ -363,12 +400,12 @@ export function NativeChatComposer({
               </Pressable>
             </View>
 
-            {replyMode ? (
+            {workspace.isExecuting ? (
               <IconButton
                 icon={Square}
                 label="Stop generating"
                 color={colors.danger}
-                onPress={workspace.stopExecution}
+                onPress={stop}
                 style={styles.utilityButton}
               />
             ) : null}
@@ -377,37 +414,25 @@ export function NativeChatComposer({
                 replyMode
                   ? `Reply ${replyTargetName}`
                   : workspace.isExecuting
-                    ? "Stop generating"
+                    ? "Queue message"
                     : "Send message"
               }
               accessibilityRole="button"
-              disabled={
-                workspace.isExecuting
-                  ? replyMode
-                    ? !canSend
-                    : false
-                  : !canSend || Boolean(workspace.permissionUnavailable)
-              }
+              disabled={!canSend || (!replyMode && Boolean(workspace.permissionUnavailable))}
               onPress={() => {
                 if (replyMode && activeReplyRequest) {
                   void composer.submit(activeReplyRequest.interactionId);
-                } else if (workspace.isExecuting) {
-                  workspace.stopExecution();
                 } else {
                   void composer.submit();
                 }
               }}
               style={({ pressed }) => [
                 styles.sendButton,
-                (replyMode || !workspace.isExecuting) && !canSend && styles.sendDisabled,
+                !canSend && styles.sendDisabled,
                 pressed && styles.pressed,
               ]}
             >
-              {workspace.isExecuting && !replyMode ? (
-                <Square color={colors.white} fill={colors.white} size={16} />
-              ) : (
-                <ArrowUp color={colors.white} size={24} strokeWidth={2.2} />
-              )}
+              <ArrowUp color={colors.white} size={24} strokeWidth={2.2} />
             </Pressable>
           </View>
         </View>
@@ -1048,13 +1073,23 @@ function PermissionPicker({
 
 function QuickTextPicker(): React.JSX.Element {
   const composer = useNativeComposer();
+  const { api } = useNativeChat();
   const [quickCommands, setQuickCommands] = React.useState<QuickPrompt[]>([]);
   React.useEffect(() => {
     if (!composer.quickTextOpen) return;
-    void listQuickPrompts()
-      .then(setQuickCommands)
-      .catch(() => setQuickCommands([]));
-  }, [composer.quickTextOpen]);
+    let active = true;
+    setQuickCommands([]);
+    void listQuickPrompts(api)
+      .then((items) => {
+        if (active) setQuickCommands(items);
+      })
+      .catch((error) => {
+        if (active) Alert.alert("Unable to load quick text", String(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [composer.quickTextOpen, api]);
   return (
     <Modal
       animationType="slide"

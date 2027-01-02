@@ -451,8 +451,9 @@ export async function searchFileContents(
   keyword: string,
   after: FileContentMatch | undefined,
   signal: AbortSignal,
+  client: ProjectFilesApiClient = browserClient,
 ) {
-  const result = await apiGet("/api/files/search-content", {
+  const result = await client.apiGet("/api/files/search-content", {
     params: {
       query: {
         projectId,
@@ -492,9 +493,11 @@ export async function searchFiles(
   recursive: boolean = true,
   client: ProjectFilesApiClient = browserClient,
   directoryId?: string | null,
+  signal?: AbortSignal,
 ): Promise<SearchFilesResponse> {
   try {
     return (await client.apiGet("/api/files/search", {
+      signal,
       params: {
         query: {
           projectId,
@@ -531,6 +534,18 @@ export async function searchFilesInDirectories(
 }
 
 export type ProjectFilesService = {
+  searchFileContents(
+    projectId: string,
+    directoryId: string | null,
+    keyword: string,
+    after: FileContentMatch | undefined,
+    signal: AbortSignal,
+  ): ReturnType<typeof searchFileContents>;
+  resolveLink(
+    projectId: string,
+    location: { path: string; absolute: boolean },
+    signal: AbortSignal,
+  ): Promise<{ directoryId?: string | null; path: string }>;
   listFiles(
     projectId: string,
     path: string,
@@ -595,6 +610,7 @@ export type ProjectFilesService = {
     keyword: string,
     recursive?: boolean,
     directoryId?: string | null,
+    signal?: AbortSignal,
   ): Promise<SearchFilesResponse>;
   searchFilesInDirectories(
     projectId: string,
@@ -607,6 +623,16 @@ export type ProjectFilesService = {
 
 export function createProjectFilesService(client: ProjectFilesApiClient): ProjectFilesService {
   return {
+    searchFileContents: (projectId, directoryId, keyword, after, signal) =>
+      searchFileContents(projectId, directoryId, keyword, after, signal, client),
+    resolveLink: async (projectId, location, signal) => {
+      const resolved = await client.apiGet("/api/files/resolve-link", {
+        params: { query: { projectId, ...location } },
+        signal,
+      });
+      if (!resolved) throw new FileApiError("Missing file location");
+      return resolved;
+    },
     listFiles: (projectId, path, diff, recursive, directoryId) =>
       listFiles(projectId, path, diff, recursive, client, directoryId),
     readFile: (projectId, path, directoryId) => readFile(projectId, path, client, directoryId),
@@ -626,8 +652,8 @@ export function createProjectFilesService(client: ProjectFilesApiClient): Projec
     resetFile: (projectId, path, directoryId) => resetFile(projectId, path, client, directoryId),
     setFileStaged: (projectId, path, staged, directoryId) =>
       setFileStaged(projectId, path, staged, client, directoryId),
-    searchFiles: (projectId, path, keyword, recursive, directoryId) =>
-      searchFiles(projectId, path, keyword, recursive, client, directoryId),
+    searchFiles: (projectId, path, keyword, recursive, directoryId, signal) =>
+      searchFiles(projectId, path, keyword, recursive, client, directoryId, signal),
     searchFilesInDirectories: (projectId, path, keyword, recursive, directoryIds) =>
       searchFilesInDirectories(projectId, path, keyword, recursive, directoryIds, client),
   };

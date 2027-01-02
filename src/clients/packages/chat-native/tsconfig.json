@@ -4,5 +4,5 @@
     "customConditions": ["react-native-legacy-deep-imports"],
     "moduleSuffixes": [".native", ""]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "integration/**/*.mts"]
 }

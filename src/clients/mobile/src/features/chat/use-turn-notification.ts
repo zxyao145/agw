@@ -1,11 +1,17 @@
-import type { TurnFinishedStatus } from "@agw/execution-core";
+import type { TaskNotice } from "@agw/chat-native/workspace";
 import * as Notifications from "expo-notifications";
 import React from "react";
 import { AppState, Platform } from "react-native";
 
-import { getTurnNotificationContent, toTurnNotifyStatus } from "./turn-notification";
+import { getTurnNotificationContent } from "./turn-notification";
 
-export function useTurnNotification(): (status: TurnFinishedStatus) => void {
+export function useTurnNotification() {
+  const [message, setMessage] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(null), 4000);
+    return () => clearTimeout(timer);
+  }, [message]);
   React.useEffect(() => {
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
@@ -31,10 +37,11 @@ export function useTurnNotification(): (status: TurnFinishedStatus) => void {
     })();
   }, []);
 
-  return React.useCallback((status: TurnFinishedStatus) => {
-    const notify = toTurnNotifyStatus(status);
-    if (!notify) return;
-    if (AppState.currentState === "active") return;
+  const onNotice = React.useCallback((notify: TaskNotice) => {
+    if (AppState.currentState === "active") {
+      setMessage(getTurnNotificationContent(notify).title);
+      return;
+    }
     void (async () => {
       try {
         const settings = await Notifications.getPermissionsAsync();
@@ -50,4 +57,5 @@ export function useTurnNotification(): (status: TurnFinishedStatus) => void {
       }
     })();
   }, []);
+  return { message, onNotice };
 }

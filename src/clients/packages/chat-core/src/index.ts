@@ -4,6 +4,8 @@ export * from "./agentflow-node-run-state";
 export * from "./auto-scroll";
 export * from "./claude-commands";
 export * from "./conversation-render-model";
+export * from "./file-comment-prompt";
+export * from "./recovered-history";
 export * from "./human-interaction";
 export * from "./image-attachments";
 export * from "./math-markdown";

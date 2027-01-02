@@ -20,6 +20,9 @@ import type { ConversationSummary, ProjectFilesService } from "@agw/projects-cor
 import type { ExecutionInputCapabilities } from "@agw/chat-runtime/chat-http-client";
 
 import { pickChatImages } from "./image-picker";
+import type { NativeConversation } from "./native-conversation";
+import type { SteerNode } from "./managed-session";
+import type { SubmissionMode } from "@agw/chat-runtime";
 
 export type NativeAgentSuggestion = components["schemas"]["AgentSuggestionResponse"];
 export type NativeAgentSuggestionGroup = {
@@ -44,6 +47,16 @@ export type NativeNodeMode = {
   pending: boolean;
 };
 export type NativeChatBindings = {
+  conversation?: NativeConversation;
+  projectActivity?: Record<string, { running: number | null; waiting: boolean }>;
+  conversationState?(id: string): string | null;
+  drafts?: NativeConversation[];
+  refreshActivity?(): void;
+  newChat?(): void;
+  supportsSteer?: boolean;
+  steerNodes?: SteerNode[];
+  canSubmit?: boolean;
+  api?: import("@agw/api").AgwApiClient;
   projects: Array<{ id: string; name: string }>;
   conversations: ConversationSummary[];
   targets: ChatTargetOption[];
@@ -97,7 +110,12 @@ export type NativeChatBindings = {
     agentId: string,
     permissionMode: PermissionMode | null,
   ): void;
-  sendMessage(text: string, attachments: readonly ChatImageAttachment[]): Promise<void>;
+  sendMessage(
+    text: string,
+    attachments: readonly ChatImageAttachment[],
+    mode?: SubmissionMode,
+    node?: SteerNode,
+  ): Promise<void | boolean>;
   stopExecution(): void;
   submitHumanResponse(response: InteractionResponse): Promise<boolean>;
   submitAsyncQuestionAnswer?(input: AsyncQuestionAnswerInput): Promise<boolean>;
@@ -116,7 +134,7 @@ export type NativeComposerState = {
   setText(value: string): void;
   pickImages(): Promise<void>;
   removeAttachment(id: string): void;
-  submit(interactionId?: string): Promise<void>;
+  submit(interactionId?: string, mode?: SubmissionMode, node?: SteerNode): Promise<void>;
   openQuickText(): void;
   closeQuickText(): void;
   selectQuickText(value: string): void;
@@ -133,10 +151,36 @@ export function NativeChatProvider({
   bindings: NativeChatBindings;
   composer?: NativeComposerState;
 }>) {
-  const [text, setText] = React.useState("");
-  const [attachments, setAttachments] = React.useState<ChatImageAttachment[]>([]);
+  "use no memo";
+  const [localText, setLocalText] = React.useState("");
+  const [localImages, setLocalImages] = React.useState<ChatImageAttachment[]>([]);
+  const conversation = bindings.conversation;
+  const text = conversation?.draft.text ?? localText;
+  const attachments = conversation?.draft.attachments ?? localImages;
+  const submitting = React.useRef(new Set<NativeConversation>());
+  const setText = React.useCallback(
+    (value: string) => {
+      if (!conversation) return setLocalText(value);
+      conversation.draft.text = value;
+      conversation.change();
+    },
+    [conversation],
+  );
+  const setAttachments = React.useCallback(
+    (update: React.SetStateAction<ChatImageAttachment[]>) => {
+      if (!conversation) return setLocalImages(update);
+      conversation.draft.attachments =
+        typeof update === "function" ? update(conversation.draft.attachments) : update;
+      conversation.change();
+    },
+    [conversation],
+  );
   const [error, setError] = React.useState<string | null>(null);
   const [quickTextOpen, setQuickTextOpen] = React.useState(false);
+  React.useEffect(() => {
+    setError(null);
+    setQuickTextOpen(false);
+  }, [conversation]);
 
   const internalComposer = React.useMemo<NativeComposerState>(
     () => ({
@@ -156,9 +200,11 @@ export function NativeChatProvider({
       },
       removeAttachment: (id) =>
         setAttachments((current) => current.filter((attachment) => attachment.id !== id)),
-      submit: async (interactionId) => {
-        if (!text.trim() && attachments.length === 0) return;
-        if (bindings.isExecuting) {
+      submit: async (interactionId, mode, node) => {
+        const comments = conversation?.draft.comments;
+        if (!text.trim() && attachments.length === 0 && (interactionId || !comments?.length))
+          return;
+        if (bindings.isExecuting && interactionId) {
           const request = bindings.pendingInteractions.find(
             (item) => item.interactionId === interactionId && isReplyRequest(item),
           );
@@ -172,8 +218,8 @@ export function NativeChatProvider({
             },
           });
           if (!accepted) return;
-          setText("");
-          setAttachments([]);
+          if (!conversation || conversation.draft.text === text) setText("");
+          setAttachments((current) => current.filter((image) => !attachments.includes(image)));
           setError(null);
           return;
         }
@@ -183,12 +229,25 @@ export function NativeChatProvider({
         ) {
           return;
         }
-        const submittedText = text;
-        const submittedAttachments = attachments;
-        setText("");
-        setAttachments([]);
-        setError(null);
-        await bindings.sendMessage(submittedText, submittedAttachments);
+        if (conversation && submitting.current.has(conversation)) return;
+        if (conversation) submitting.current.add(conversation);
+        try {
+          const accepted = mode
+            ? await bindings.sendMessage(text, attachments, mode, node)
+            : await bindings.sendMessage(text, attachments);
+          if (accepted === false) return;
+          if (!conversation || conversation.draft.text === text) setText("");
+          setAttachments((current) => current.filter((image) => !attachments.includes(image)));
+          if (conversation && comments) {
+            conversation.draft.comments = conversation.draft.comments.filter(
+              (comment) => !comments.includes(comment),
+            );
+            conversation.change();
+          }
+          setError(null);
+        } finally {
+          if (conversation) submitting.current.delete(conversation);
+        }
       },
       openQuickText: () => setQuickTextOpen(true),
       closeQuickText: () => setQuickTextOpen(false),
@@ -197,7 +256,7 @@ export function NativeChatProvider({
         setQuickTextOpen(false);
       },
     }),
-    [attachments, bindings, error, quickTextOpen, text],
+    [attachments, bindings, conversation, error, quickTextOpen, setAttachments, setText, text],
   );
 
   return (

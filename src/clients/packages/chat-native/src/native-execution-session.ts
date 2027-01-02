@@ -214,6 +214,7 @@ function toError(error: unknown): Error {
 }
 
 export { NativeExecutionSession as MobileExecutionSession };
+export { ManagedMobileSession } from "./managed-session";
 export type {
   NativeExecutionRequest as MobileExecutionRequest,
   NativeExecutionSessionOptions as MobileExecutionSessionOptions,
