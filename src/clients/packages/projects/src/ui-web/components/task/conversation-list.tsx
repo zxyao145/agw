@@ -6,6 +6,7 @@ import {
   Check,
   CircleAlert,
   CircleSlash,
+  Clock3,
   LoaderCircle,
   MessageCircleText,
   MoreHorizontal,
@@ -32,7 +33,7 @@ import {
   deleteProjectConversation,
   getProjectConversationDetails,
   getProjectConversations,
-  HOST_EXTENSION_ID,
+  getConversationCreator,
   updateProjectConversationTitle,
   type ConversationActivityStatus,
   type ConversationSummary,
@@ -138,15 +139,11 @@ const CONVERSATION_STATUS_DISPLAY: Record<
   },
 };
 
-/**
- * 标题前的创建方图标；旧版 Server 不返回创建方时没有图标。
- * The creator icon before the title; there is none when an older Server does not return the creator.
- */
-function getCreatorDisplay(extensionId: string | null): { icon: LucideIcon; label: string } | null {
-  if (extensionId === null) return null;
-  return extensionId === HOST_EXTENSION_ID
-    ? { icon: MessageCircleText, label: "Created by Agw" }
-    : { icon: Puzzle, label: `Created by extension "${extensionId}"` };
+const creatorIcons = { Clock3, MessageCircleText, Puzzle };
+
+export function getCreatorDisplay(conversation: ConversationSummary) {
+  const creator = getConversationCreator(conversation);
+  return creator && { icon: creatorIcons[creator.icon], label: creator.label };
 }
 
 export function ConversationList(props: ConversationListProps) {
@@ -605,7 +602,7 @@ function ScopedConversationList({
             const rowButtonId = `${selectedDescriptionId}-${conversationId}`;
             const status = conversationStatuses.get(conversationId) ?? "idle";
             const statusDisplay = status === "idle" ? null : CONVERSATION_STATUS_DISPLAY[status];
-            const creatorDisplay = getCreatorDisplay(conversation.extensionId);
+            const creatorDisplay = getCreatorDisplay(conversation);
             const selectRange = () =>
               setSelection((current) =>
                 selectConversationRange(displayedIds, current.anchorId, conversationId),

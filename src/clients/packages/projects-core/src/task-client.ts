@@ -70,8 +70,7 @@ export async function getConversationActivity(
   });
 }
 
-/** 宿主创建的对话的 `extensionId`。The `extensionId` of a conversation the host created. */
-export const HOST_EXTENSION_ID = "host";
+export { HOST_EXTENSION_ID } from "./conversation-creator";
 
 export interface ConversationSummary {
   projectId: string;

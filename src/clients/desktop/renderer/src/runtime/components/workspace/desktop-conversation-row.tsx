@@ -16,7 +16,7 @@ import {
   useTextSelectionGesture,
 } from "@agw/components";
 import {
-  HOST_EXTENSION_ID,
+  getCreatorDisplay,
   type ConversationActivityStatus,
   type ConversationItemActionArgs,
   type ExtensionMenuItem,
@@ -26,10 +26,8 @@ import {
   CircleAlert,
   CircleSlash,
   LoaderCircle,
-  MessageCircleText,
   MoreHorizontal,
   Pencil,
-  Puzzle,
   Star,
   Trash2,
 } from "lucide-react";
@@ -84,12 +82,10 @@ export function DesktopConversationRow({
   onDelete: () => void;
   onContextTarget: () => void;
 }) {
-  const { title, conversationId, extensionId, updateTime, isFavorite } = conversation;
+  const { title, conversationId, updateTime, isFavorite } = conversation;
   const favoriteLabel = isFavorite ? "Remove from favorites" : "Add to favorites";
   const displayTitle = title || "Untitled";
-  const CreatorIcon = extensionId === HOST_EXTENSION_ID ? MessageCircleText : Puzzle;
-  const creatorLabel =
-    extensionId === HOST_EXTENSION_ID ? "Created by Agw" : `Created by extension "${extensionId}"`;
+  const creatorDisplay = getCreatorDisplay(conversation);
   const statusDisplay = status && status !== "idle" ? STATUS_DISPLAY[status] : null;
   const { pointerHandlers, preventSelectionClick } = useTextSelectionGesture();
   const [tooltipOpen, setTooltipOpen] = useState(false);
@@ -97,8 +93,8 @@ export function DesktopConversationRow({
   const [actionsMounted, setActionsMounted] = useState(false);
   const [hoveredIcon, setHoveredIcon] = useState<"creator" | "status" | null>(null);
   const iconLabel =
-    hoveredIcon === "creator" && extensionId !== null
-      ? creatorLabel
+    hoveredIcon === "creator"
+      ? creatorDisplay?.label
       : hoveredIcon === "status"
         ? statusDisplay?.label
         : null;
@@ -165,13 +161,13 @@ export function DesktopConversationRow({
           >
             <span
               className="agw-conversation-icon flex size-3 shrink-0 items-center justify-center"
-              role={extensionId !== null ? "img" : undefined}
-              aria-label={extensionId !== null ? creatorLabel : undefined}
+              role={creatorDisplay ? "img" : undefined}
+              aria-label={creatorDisplay?.label}
               onPointerEnter={() => setHoveredIcon("creator")}
               onPointerLeave={() => setHoveredIcon(null)}
             >
-              {extensionId !== null && (
-                <CreatorIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+              {creatorDisplay && (
+                <creatorDisplay.icon aria-hidden="true" className="size-3 text-muted-foreground" />
               )}
             </span>
             <span className="agw-conversation-title" data-selectable-text>
