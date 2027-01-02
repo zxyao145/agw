@@ -2136,9 +2136,6 @@ async function bundledDefaults(): Promise<void> {
       EXTENSION_IDS.imageViewer,
       EXTENSION_IDS.softTheme,
       EXTENSION_IDS.mountainPaperTheme,
-      EXTENSION_IDS.turrellHaloTheme,
-      EXTENSION_IDS.urushiMakieTheme,
-      EXTENSION_IDS.svalbardFjordTheme,
     ].sort(),
   );
   await untilStatus(EXTENSION_IDS.imageViewer, "Active");
@@ -2160,6 +2157,9 @@ async function bundledDefaults(): Promise<void> {
   ]);
   assert.equal(settings.extensions[EXTENSION_IDS.excalidraw], undefined);
   assert.equal(settings.extensions[EXTENSION_IDS.warmMinimalismTheme], undefined);
+  assert.equal(settings.extensions[EXTENSION_IDS.svalbardFjordTheme], undefined);
+  assert.equal(settings.extensions[EXTENSION_IDS.turrellHaloTheme], undefined);
+  assert.equal(settings.extensions[EXTENSION_IDS.urushiMakieTheme], undefined);
   assert.equal(settings.extensions[EXTENSION_IDS.imageViewer].enabled, true);
   assert.deepEqual(settings.extensions[EXTENSION_IDS.imageViewer].grantedPermissions, [
     "fs.cloud.read",
@@ -2186,6 +2186,9 @@ async function installOptionalExtensions(): Promise<void> {
   for (const [id, name] of [
     [EXTENSION_IDS.excalidraw, "Excalidraw"],
     [EXTENSION_IDS.warmMinimalismTheme, "Warm Minimalism Theme"],
+    [EXTENSION_IDS.svalbardFjordTheme, "极昼冰川"],
+    [EXTENSION_IDS.turrellHaloTheme, "浮光掠影"],
+    [EXTENSION_IDS.urushiMakieTheme, "漆器莳绘"],
   ]) {
     await clickText("Marketplace");
     const button = `[data-marketplace-id="${id}"] button:not(:disabled)`;

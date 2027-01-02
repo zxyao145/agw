@@ -595,7 +595,7 @@ test("the next-frame read publishes computed variables again after class changes
   );
 });
 
-test("the bundled Turrell Halo, Urushi Maki-e and Svalbard Fjord CSS themes resolve light and dark tokens and clean up", async () => {
+test("the optional Turrell Halo, Urushi Maki-e and Svalbard Fjord CSS themes resolve light and dark tokens and clean up", async () => {
   const cases = [
     {
       slug: "turrell-halo",

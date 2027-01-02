@@ -5,7 +5,7 @@
 - `https://agw-ai.dev/`：首页，中文入口为 `/zh/`。内容位于 `home/content/`，后续其他介绍页面也在这个目录维护。
 - `https://docs.agw-ai.dev/`：文档站，根路径进入 `/docs/`，中文入口 `/zh/` 进入 `/zh/docs/`。文章继续使用 `/docs/...` 和 `/zh/docs/...` 路径。
 
-Two independently built bilingual sites share the theme and toolchain. The home site supports future introduction pages in `home/content/`; the documentation site owns `content/` and its search indexes. English is the default language and Chinese lives under `/zh/`. Neither build depends on the application client workspace.
+Two independently built bilingual sites share the theme and toolchain. The home site includes extension downloads at `/extensions/` and `/zh/extensions/`. The documentation site owns `content/` and its search indexes. English is the default language and Chinese lives under `/zh/`.
 
 ## 工具链 / Toolchain
 
@@ -16,6 +16,27 @@ Two independently built bilingual sites share the theme and toolchain. The home 
 Install Hugo Extended and Go using their official distributions. Theme versions and checksums are pinned in `go.mod` and `go.sum`. `scripts/hugo.sh <home|docs>` uses system Go when available, or the ignored local installation at `.cache/go`. It selects the site's configuration and a site-local Hugo cache. Preview uses separate module and resource caches.
 
 当前工作环境已在 `.cache/go` 放置 Go 1.27.0（macOS arm64）。它不进入 Git，新 checkout 需要安装 Go；站点源码与平台无关。首次模块解析需要网络，下载后可复用缓存。
+
+## 扩展安装包 / Extension packages
+
+首次预览或构建官网前，以及修改扩展后，在仓库根目录执行以下命令。需要 Node.js 26、仓库指定版本的 pnpm 和 .NET 10 SDK。文档站可以单独构建。
+
+Before the first home preview or build, and after changing extensions, run these commands from the repository root with Node.js 26, the workspace version of pnpm, and the .NET 10 SDK. The docs build runs independently.
+
+```bash
+pnpm --dir src install --frozen-lockfile
+pnpm --dir src build:marketplace
+```
+
+官网与 Desktop 共用 `https://agw-ai.dev/extensions/index.json` 和同一目录下的 ZIP。请将索引和安装包一同部署到官网，再发布使用此地址的 Desktop 版本。
+
+Hugo reads the verified `index.json` and ZIPs from `src/clients/desktop/.scratch/marketplace/`. Both site languages and Desktop use the same files under `public/home/extensions/`. The site workflow builds these packages from the checked-out revision. Deploy the home site with the index and ZIPs together before releasing Desktop.
+
+每个扩展的详情页直接读取 `src/extensions/<slug>/` 目录中的说明文件。中文页面使用 `README.zh.md`，英文页面使用 `README.md`。两份文件都必须存在且内容不能为空。
+
+The home build renders the shared search input and Lucide icons as static markup. The content adapter in `home/content/extensions/_content.gotmpl` reads each extension’s English `README.md` and Chinese `README.zh.md` from `src/extensions/<slug>/`. Both files must contain text. Edit the interface labels in `home/content/extensions/_index.*.md` and the catalog summaries in `home/data/extensions/{en,zh}.yaml`.
+
+Git and Markdown appear first, followed by the remaining bundled extensions and then optional packages. Desktop types come from each extension’s `manifest.json` contributions. Map server capabilities to filter types in `home/data/extensions/server.yaml`. A package can match multiple types.
 
 ## 本地预览 / Preview
 
@@ -36,7 +57,7 @@ cd site
 
 文档预览地址为 <http://localhost:1314/> 或 <http://localhost:1314/zh/>。跨站导航使用正式域名。预览产物位于 `.cache/preview/`。
 
-Preview files are isolated from the production output. Stop the server with Ctrl+C. No application Server, model credentials, npm, or database initialization is needed.
+Preview files are isolated from the production output. Stop the server with Ctrl+C. No running application Server, model credentials, or database initialization is needed.
 
 ## 构建与验证 / Build and verify
 
@@ -77,7 +98,7 @@ Cloudflare Pages 使用两个项目：`agw-home` 发布 `public/home/` 并绑定
 
 - `content/docs/{start,features,guides,examples,operations,reference,development}`: task-oriented Markdown, independent of internal repository docs.
 - `page.zh.md` and `page.en.md`: adjacent translations with the same `translationKey`, `weight`, and relative route. `_index` files define section roots.
-- `home/content/`: homepage metadata and future introduction pages, built only for `agw-ai.dev`.
+- `home/content/`: homepage metadata and extension downloads, built only for `agw-ai.dev`.
 - `home/data/home/zh.yaml` and `home/data/home/en.yaml`: translated homepage data using Oink sections. Keep the same capabilities and links in both languages.
 - `hugo.yaml`: documentation domain, navigation, locales, outputs, theme module, and shared branding. `github_subdir: site` accounts for the monorepo source location.
 - `home/hugo.yaml`: home domain, content/data directories, navigation, output directory, and `github_subdir: site/home`. The script loads it together with `hugo.yaml`.

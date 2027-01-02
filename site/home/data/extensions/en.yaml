@@ -1,0 +1,26 @@
+excalidraw:
+  summary: Open and edit Excalidraw drawings alongside your project files.
+feishu:
+  summary: Send Feishu notifications and respond to agent questions from interactive cards.
+git:
+  summary: Manage repositories, compare branches, and develop features in separate worktrees.
+image-viewer:
+  summary: Preview, zoom, and pan images in the Files view.
+linear:
+  summary: Let agents look up Linear issues, projects, and comments.
+markdown:
+  summary: Edit Markdown and preview formatted documents with Mermaid diagrams.
+mountain-paper-theme:
+  summary: Pair ink mountains with warm paper and terracotta accents.
+soft-theme:
+  summary: Use a soft, muted palette for light and dark workspaces.
+svalbard-fjord-theme:
+  summary: Frame your workspace with Arctic fjords, ice crystals, and polar night tones.
+taskpilot:
+  summary: Turn events into tasks, schedule reviews, and manage pull request delivery.
+turrell-halo-theme:
+  summary: Combine geometric twilight backdrops with alabaster and obsidian panels.
+urushi-makie-theme:
+  summary: Switch between washi paper and black lacquer with gold and cinnabar details.
+warm-minimalism-theme:
+  summary: Add warm neutrals and coral accents to light and dark workspaces.

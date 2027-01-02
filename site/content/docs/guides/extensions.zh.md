@@ -2,7 +2,7 @@
 title: "使用 Extensions"
 description: "在 Desktop 和 Server 中安装、启用、配置与管理扩展，切换文件查看器与界面主题。"
 weight: 105
-lastmod: 2026-12-26
+lastmod: 2027-01-02
 translationKey: docs/guides/extensions
 ---
 
@@ -19,11 +19,8 @@ Desktop 随安装包内置了一组常用扩展，首次启动时默认启用，
 | **Git** | 在 Ribbon 增加 **Repositories** 侧边栏与 **Git** 管理视图，按目录约定管理主分支检出与[功能 worktree]({{< relref "/docs/guides/git-worktrees" >}})，浏览任意分支和未提交变更 |
 | **Soft Theme** | 提供柔和色调的浅色与深色主题 |
 | **暖纸山居** | 提供带有山水背景的浅色与深色主题 |
-| **浮光掠影** | 提供暮光几何光场背板与悬浮画廊卡片的浅色与深色主题 |
-| **漆器莳绘** | 提供桑皮和纸、吕色黑漆、暗金边线与朱砂印色的浅色与深色主题 |
-| **极昼冰川** | 提供极地峡湾折面几何背板与悬浮冰晶卡片的浅色与深色主题 |
 
-Excalidraw 和 Warm Minimalism Theme 可以在 **Settings → Extensions → Marketplace** 中按需安装。升级后，如果你之前使用的是内置版本，请从市场安装需要的扩展。用户自行安装的副本和扩展数据会保留。
+在 **Settings → Extensions → Marketplace** 中可以按需安装 Excalidraw、Warm Minimalism Theme、[极昼冰川](https://agw-ai.dev/zh/extensions/svalbard-fjord-theme/)、[浮光掠影](https://agw-ai.dev/zh/extensions/turrell-halo-theme/)和[漆器莳绘](https://agw-ai.dev/zh/extensions/urushi-makie-theme/)。如果升级前使用的是内置版本，请从市场安装需要的扩展。用户自行安装的副本和扩展数据会保留。
 
 ### 安装与管理步骤
 
@@ -33,7 +30,7 @@ Excalidraw 和 Warm Minimalism Theme 可以在 **Settings → Extensions → Mar
 2. 选择安装来源：
    - **Marketplace** 中可以按名称或作者搜索扩展。对于标记为 **Desktop** 的扩展，选择 **Install** 或 **Update**，核对权限并确认安装。
    - **从文件夹安装**：选择包含 `manifest.json` 的扩展目录。
-   - **从 `.zip` 包安装**：选择扩展压缩包。
+   - **从 `.zip` 包安装**：在[扩展市场](https://agw-ai.dev/zh/extensions/#desktop)下载 Desktop 扩展，核对详情页中的 SHA-256 后选择 ZIP 文件。
    - 已连接的 Server 启用 TaskPilot、Feishu 等组合扩展后，Desktop 自动同步对应的视图包。
 3. 点击启用扩展。Desktop 会在独立的确认窗口中列出该扩展请求的全部权限；涉及本地文件读写、云端文件写入、仓库操作、会话执行、A2A、对话观察或读取剪贴板等高风险权限会以警示颜色标出。核对后确认授权。
 4. 启用后检查预期入口：
@@ -45,7 +42,7 @@ Excalidraw 和 Warm Minimalism Theme 可以在 **Settings → Extensions → Mar
 
 ## Server 扩展
 
-在 [Extension Marketplace](https://github.com/zxyao145/agw/releases/tag/extension-marketplace) 下载标记为 **Server** 或 **Server + Desktop** 的 ZIP。也可以在 Desktop 市场选择 **Download ZIP**。核对 SHA-256 后，停止所有相关 Host，将完整安装包解压到每台 Host 的 `Extensions:Directory` 下独立的子目录，确保 `manifest.json` 位于该子目录的根部。更新时请替换整个子目录。
+在扩展市场下载 [Server](https://agw-ai.dev/zh/extensions/#server) 或 [Desktop + Server](https://agw-ai.dev/zh/extensions/#combined) 扩展的 ZIP。也可以在 Desktop 市场选择 **Download ZIP**。核对 SHA-256 后，停止所有相关 Host，将完整安装包解压到每台 Host 的 `Extensions:Directory` 下独立的子目录，确保 `manifest.json` 位于该子目录的根部。更新时请替换整个子目录。
 
 Server 扩展运行在 AGW Host 进程中，由管理员在停机期间放入 `Extensions:Directory` 并重启生效。常见内置源码扩展包括：
 

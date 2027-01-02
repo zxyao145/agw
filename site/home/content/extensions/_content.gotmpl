@@ -1,0 +1,44 @@
+{{ .EnableAllLanguages }}
+{{ $index := resources.Get "extensions/index.json" }}
+{{ if not $index }}
+  {{ errorf "Missing extension packages. Run pnpm build:marketplace from src before building the home site." }}
+{{ end }}
+{{ $catalog := transform.Unmarshal $index }}
+{{ $controls := os.ReadFile ".cache/extension-controls.json" | transform.Unmarshal }}
+{{ $translations := index hugo.Data.extensions .Site.Language.Lang }}
+{{ $readmeName := cond (eq .Site.Language.Lang "zh") "README.zh.md" "README.md" }}
+{{ range $i, $_ := $catalog.extensions }}
+  {{ $path := printf "extensions/%s-%s.zip" .slug .sha256 }}
+  {{ $archive := resources.Get $path }}
+  {{ if not $archive }}{{ errorf "Missing extension archive %s" $path }}{{ end }}
+  {{ $readme := resources.Get (printf "extension-sources/%s/%s" .slug $readmeName) }}
+  {{ if not (and $readme (strings.TrimSpace $readme.Content)) }}
+    {{ errorf "Missing or empty src/extensions/%s/%s" .slug $readmeName }}
+  {{ end }}
+  {{ $text := index $translations .slug }}
+  {{ $bundled := in $controls.bundled .slug }}
+  {{ $weight := add $i 3 }}
+  {{ if eq .slug "git" }}
+    {{ $weight = 1 }}
+  {{ else if eq .slug "markdown" }}
+    {{ $weight = 2 }}
+  {{ else if not $bundled }}
+    {{ $weight = add $weight (len $catalog.extensions) }}
+  {{ end }}
+  {{ $categories := partial "extension-categories.html" .slug }}
+  {{/* Hugo 会将页面参数键名转为小写，单独创建参数以保留索引中的 displayName。
+       Hugo lowercases param keys. Keep displayName intact in the cached index across rebuilds. */}}
+  {{ $package := dict "id" .id "slug" .slug "author" .author "targets" .targets "version" .version "sha256" .sha256 }}
+  {{ $size := printf "%.1f KiB" (div .size 1024.0) }}
+  {{ if ge .size 1048576 }}{{ $size = printf "%.1f MiB" (div .size 1048576.0) }}{{ end }}
+  {{ $.AddPage (dict
+    "path" .slug
+    "weight" $weight
+    "title" .displayName
+    "description" ($text.summary | default .description)
+    "type" "extension"
+    "layout" "landing"
+    "content" (dict "mediaType" "text/markdown" "value" $readme.Content)
+    "params" (dict "package" $package "download" $archive.Permalink "size" $size "bundled" $bundled "extension_types" $categories)
+  ) }}
+{{ end }}

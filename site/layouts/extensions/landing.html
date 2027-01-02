@@ -1,0 +1,55 @@
+{{ define "main" }}
+  {{ .Store.Set "hasLanding" true }}
+  {{ $ui := os.ReadFile ".cache/extension-controls.json" | transform.Unmarshal }}
+  {{ $pages := .RegularPages }}
+  <div class="td-site-container agw-extensions" data-td-landing>
+    <header class="agw-market-header">
+      <h1>{{ .Title }}</h1>
+      {{ index $ui.search .Language.Lang | safeHTML }}
+      <a href="{{ .Params.guide }}">{{ .Params.guide_label }} <i class="fa-solid fa-arrow-up-right-from-square small" aria-hidden="true"></i></a>
+    </header>
+    <nav class="agw-market-filters" aria-label="{{ .Params.filter }}">
+      <a href="#all" id="all" data-target="" aria-current="true">{{ .Params.all }} <span>{{ len $pages }}</span></a>
+      {{ range .Params.groups }}
+        <a href="#{{ .id }}" id="{{ .id }}" data-target="{{ .target }}">{{ .name }} <span>{{ len (where $pages "Params.package.targets" .target) }}</span></a>
+      {{ end }}
+    </nav>
+    <nav class="agw-market-categories" aria-label="{{ .Params.type_filter }}">
+      <a href="{{ .RelPermalink }}" data-category="" aria-current="true">{{ .Params.all_types }}</a>
+      {{ range .Params.extension_types }}
+        <a href="?category={{ .id }}" data-category="{{ .id }}">{{ .name }}</a>
+      {{ end }}
+    </nav>
+    <div role="status" class="visually-hidden">{{ .Params.results }} <span id="result-count">{{ len $pages }}</span></div>
+    <ul id="extension-list" class="agw-market-grid list-unstyled">
+      {{ range $pages }}
+        {{ $package := .Params.package }}
+        {{ $group := index (where $.Params.groups "target" $package.targets) 0 }}
+        <li data-target="{{ $package.targets }}" data-categories="{{ delimit .Params.extension_types " " }}" data-name="{{ .Title }} {{ $package.slug }}">
+          <a class="agw-package-link" href="{{ .RelPermalink }}" aria-label="{{ .Title }}{{ if .Params.bundled }} · {{ $.Params.bundled_hint }}{{ end }}">
+            <span class="agw-package-icon">{{ index $ui.icons $package.slug | default $ui.icons.extension | safeHTML }}</span>
+            <div>
+              <h2>{{ .Title }}</h2>
+              <span class="small text-body-secondary">{{ $package.author }} · v{{ $package.version }}</span>{{ partial "extension-badge.html" . }}
+            </div>
+            <p>{{ .Description }}</p>
+          </a>
+          {{ partial "extension-type-tags.html" . }}
+          <div class="agw-package-actions">
+            <span>{{ $group.name }}</span>
+            <a href="{{ .Params.download }}" download aria-label="{{ $.Params.download }} · {{ .Title }}" title="{{ .Params.size }}">
+              <i class="fa-solid fa-download" aria-hidden="true"></i> {{ $.Params.download }}
+            </a>
+          </div>
+        </li>
+      {{ end }}
+    </ul>
+    <div id="extension-empty" hidden>
+      <h2>{{ .Params.empty }}</h2>
+      <a href="{{ .RelPermalink }}">{{ .Params.reset }}</a>
+    </div>
+  </div>
+  {{ with resources.Get "js/extension-marketplace.js" | minify | fingerprint }}
+    <script type="module" src="{{ .RelPermalink }}" integrity="{{ .Data.Integrity }}"></script>
+  {{ end }}
+{{ end }}

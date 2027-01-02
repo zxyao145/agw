@@ -2,7 +2,7 @@
 title: "Use extensions"
 description: "Install, enable, and manage Desktop and Server extensions, file viewers, and themes."
 weight: 105
-lastmod: 2026-12-26
+lastmod: 2027-01-02
 translationKey: docs/guides/extensions
 ---
 
@@ -19,11 +19,8 @@ Desktop ships with bundled extensions enabled on first run. You can disable or u
 | **Git** | Adds a **Repositories** sidebar and **Git** main view to manage default-branch checkouts and [feature worktrees]({{< relref "/docs/guides/git-worktrees" >}}), browse branches, and inspect uncommitted changes |
 | **Soft Theme** | Provides soft light and dark themes |
 | **暖纸山居** | Provides light and dark themes with an ink mountain backdrop |
-| **浮光掠影** | Provides light and dark themes with geometric twilight light-field backdrops and floating cards |
-| **漆器莳绘** | Provides mulberry washi and black lacquer light and dark themes with gold-leaf borders and cinnabar accents |
-| **极昼冰川** | Provides Arctic fjord faceted backdrop light and dark themes with floating crystalline cards |
 
-Install Excalidraw and Warm Minimalism Theme from **Settings → Extensions → Marketplace**. If you used a bundled copy of either extension, install it from the marketplace after upgrading. Desktop preserves user-installed copies and extension data.
+Install Excalidraw, Warm Minimalism Theme, [极昼冰川](https://agw-ai.dev/extensions/svalbard-fjord-theme/), [浮光掠影](https://agw-ai.dev/extensions/turrell-halo-theme/), and [漆器莳绘](https://agw-ai.dev/extensions/urushi-makie-theme/) from **Settings → Extensions → Marketplace** as needed. If you used a bundled copy of any of these extensions, install it from the marketplace after upgrading. Desktop preserves user-installed copies and extension data.
 
 ### Install and manage
 
@@ -33,7 +30,7 @@ Prerequisites: open AGW Desktop. Installing from a local folder or `.zip` archiv
 2. Choose an installation source:
    - Search **Marketplace** by name or author. For **Desktop** extensions, choose **Install** or **Update**, review the requested permissions, and confirm installation.
    - **Folder**: select an extension directory containing `manifest.json`.
-   - **`.zip` archive**: select a packaged extension archive.
+   - **`.zip` archive**: [download a Desktop extension](https://agw-ai.dev/extensions/#desktop), verify the SHA-256 checksum on its details page, and select the ZIP file.
    - Desktop automatically syncs views for combined extensions such as TaskPilot and Feishu when the connected Server enables them.
 3. Enable the extension. Desktop opens a dedicated confirmation window listing all requested permissions; high-risk permissions (local file access, cloud file writes, repository operations, execution sessions, A2A, chat traffic observation, and clipboard reads) are highlighted. Review and confirm.
 4. Verify the extension surface:
@@ -45,7 +42,7 @@ From an extension's details panel, you can **Reload**, disable, or **Uninstall**
 
 ## Server extensions
 
-Download a **Server** or **Server + Desktop** ZIP from the [Extension Marketplace](https://github.com/zxyao145/agw/releases/tag/extension-marketplace) or choose **Download ZIP** in Desktop. Verify the SHA-256 checksum, stop all relevant Hosts, and extract the complete archive into its own subdirectory under `Extensions:Directory` on every Host. Place `manifest.json` directly inside that subdirectory. Replace the entire subdirectory when updating.
+Download a [Server](https://agw-ai.dev/extensions/#server) or [Desktop + Server](https://agw-ai.dev/extensions/#combined) ZIP from the Extension Marketplace or choose **Download ZIP** in Desktop. Verify the SHA-256 checksum, stop all relevant Hosts, and extract the complete archive into its own subdirectory under `Extensions:Directory` on every Host. Place `manifest.json` directly inside that subdirectory. Replace the entire subdirectory when updating.
 
 Server extensions run inside AGW Hosts. Administrators place them under `Extensions:Directory` while Hosts are stopped, then restart to load them. Repository workspace extensions include:
 

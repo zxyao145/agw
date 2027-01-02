@@ -16,7 +16,11 @@ import { writeJsonFile } from "../settings/json-file";
 import { ExtensionInstaller, type ArchiveLimits } from "./extension-installer";
 import { testManifest, writeTestExtension } from "./extension-fixture.test-helper";
 import { ExtensionMarketplace } from "./extension-marketplace";
-import { marketplaceArchiveName, marketplaceIndexSchema } from "../../shared/extension-marketplace";
+import {
+  MARKETPLACE_URL,
+  marketplaceArchiveName,
+  marketplaceIndexSchema,
+} from "../../shared/extension-marketplace";
 
 const codec: SecretCodec = {
   encrypt: (value) => Buffer.from(value, "utf8"),
@@ -154,10 +158,11 @@ test("installing from a folder copies the package and commits it", async () => {
 test("marketplace verifies the selected release, archive and staged manifest before approval", async () => {
   const { buildMarketplace } = await import("../../../scripts/build-extension-marketplace.mjs");
   const harness = await createHarness();
-  const output = join(harness.root, "marketplace");
+  const site = join(harness.root, "site");
+  const output = join(site, "extensions");
   const server = createServer(async (request, response) => {
     const file = new URL(request.url!, "http://localhost").pathname.slice(1);
-    response.end(await readFile(join(output, file)));
+    response.end(await readFile(join(site, file)));
   });
   try {
     const source = join(harness.sources, "sample", "dist");
@@ -170,8 +175,13 @@ test("marketplace verifies the selected release, archive and staged manifest bef
     await once(server, "listening");
     const address = server.address();
     assert.ok(address && typeof address !== "string");
-    const marketplace = new ExtensionMarketplace(`http://127.0.0.1:${address.port}/`);
-    const localUrl = `http://127.0.0.1:${address.port}/${marketplaceArchiveName(release)}`;
+    assert.equal(
+      new URL("index.json", MARKETPLACE_URL).href,
+      "https://agw-ai.dev/extensions/index.json",
+    );
+    const base = `http://127.0.0.1:${address.port}/extensions/`;
+    const marketplace = new ExtensionMarketplace(base);
+    const localUrl = base + marketplaceArchiveName(release);
     assert.deepEqual(await marketplace.list(), [{ ...release, downloadUrl: localUrl }]);
     const prepare = () =>
       marketplace.prepare(
@@ -215,7 +225,7 @@ test("marketplace verifies the selected release, archive and staged manifest bef
     const r2Domain = "extensions.example.org";
     const r2 = await buildMarketplace(harness.sources, output, ["sample"], r2Domain);
     const url = `https://${r2Domain}/extensions/${marketplaceArchiveName(r2.extensions[0])}`;
-    assert.equal((await marketplace.list())[0].downloadUrl, url);
+    assert.equal((await marketplace.list())[0].downloadUrl, localUrl);
     assert.ok((await readFile(join(output, "README.md"), "utf8")).includes(`(${url})`));
     for (const domain of [
       "http://example.org",
