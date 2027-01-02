@@ -118,8 +118,17 @@ export class DesktopSettingsStore {
   public async save(update: DesktopSettingsUpdate): Promise<void> {
     await this.enqueueWrite(async () => {
       const current = await this.load();
-      const profiles = update.profiles ?? current.profiles;
+      const profiles = [...(update.profiles ?? current.profiles)];
       validateServerProfiles(profiles);
+      if (update.moveProfile) {
+        const { id, index } = update.moveProfile;
+        const source = profiles.findIndex((profile) => profile.id === id);
+        if (source < 0 || !Number.isInteger(index) || index < 0 || index >= profiles.length) {
+          throw new Error("Invalid Server profile move.");
+        }
+        const [profile] = profiles.splice(source, 1);
+        profiles.splice(index, 0, profile);
+      }
       const profileIds = new Set(profiles.map((profile) => profile.id));
       const activeServerId =
         update.activeServerId ??

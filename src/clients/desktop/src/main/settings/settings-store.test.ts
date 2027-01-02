@@ -100,6 +100,48 @@ test("settings store persists multiple remote profiles", async () => {
   }
 });
 
+test("moving local and remote profiles preserves the active Server and its tabs", async (t) => {
+  const directory = await createScratchDirectory("server-order");
+  t.after(directory.dispose);
+  const store = new DesktopSettingsStore(directory.path, "full", codec);
+  const defaults = await store.load();
+  const projectTabsByServer = { office: ["project-a"] };
+  await store.save({
+    profiles: [
+      ...defaults.profiles,
+      {
+        id: "office",
+        kind: "remote",
+        name: "Office",
+        baseUrl: "https://office.example.test",
+        apiMajorVersion: 1,
+        allowInsecureHttp: false,
+      },
+    ],
+    activeServerId: "office",
+    projectTabsByServer,
+  });
+
+  await store.save({ moveProfile: { id: "office", index: 0 } });
+  const saved = await store.load();
+  assert.deepEqual(
+    saved.profiles.map((profile) => profile.id),
+    ["office", "local"],
+  );
+  assert.equal(saved.activeServerId, "office");
+  assert.deepEqual(saved.projectTabsByServer, projectTabsByServer);
+
+  await store.save({ moveProfile: { id: "local", index: 0 } });
+  assert.deepEqual(
+    (await store.load()).profiles.map((profile) => profile.id),
+    ["local", "office"],
+  );
+  await store.save({ moveProfile: { id: "local", index: 1 } });
+  await assert.rejects(store.save({ moveProfile: { id: "missing", index: 0 } }));
+  await assert.rejects(store.save({ moveProfile: { id: "local", index: 2 } }));
+  assert.deepEqual((await store.load()).profiles, saved.profiles);
+});
+
 test("concurrent token updates preserve both credentials", async () => {
   const directory = await mkdtemp(join(tmpdir(), "agw-desktop-settings-"));
   try {
