@@ -54,4 +54,6 @@ export type DesktopSettingsUpdate = Partial<
     DesktopSettings,
     "closeBehavior" | "profiles" | "activeServerId" | "projectTabsByServer" | "appearance"
   >
->;
+> & {
+  moveProfile?: { id: string; index: number };
+};

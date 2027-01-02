@@ -2,7 +2,17 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Circle, CircleDot, Cloud, LoaderCircle, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import {
+  Circle,
+  CircleDot,
+  Cloud,
+  GripVertical,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  Server,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import type { ServerProfile } from "@desktop/shared/contracts";
@@ -63,6 +73,26 @@ export function ServerProfilesPanel() {
   const [busy, setBusy] = React.useState(false);
   const [activatingId, setActivatingId] = React.useState<string | null>(null);
   const activationPending = React.useRef(false);
+  const [draggedId, setDraggedId] = React.useState<string | null>(null);
+  const [targetIndex, setTargetIndex] = React.useState<number | null>(null);
+
+  const endDrag = () => {
+    setDraggedId(null);
+    setTargetIndex(null);
+  };
+
+  const moveProfile = async (id: string, index: number) => {
+    const target = settings?.profiles[index];
+    if (busy || !target || target.id === id) return;
+    setBusy(true);
+    try {
+      await desktop.saveSettings({ moveProfile: { id, index } });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to reorder Servers");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const activateProfile = async (profile: ServerProfile) => {
     if (!settings || busy || activationPending.current || profile.id === settings.activeServerId)
@@ -192,16 +222,63 @@ export function ServerProfilesPanel() {
             {!settings ? (
               <div className="p-4 text-sm text-muted-foreground">Loading Server profiles…</div>
             ) : (
-              settings.profiles.map((profile) => {
+              settings.profiles.map((profile, index) => {
                 const active = profile.id === settings.activeServerId;
                 const ProfileIcon = profile.kind === "remote" ? Cloud : Server;
+                const canDrag = settings.profiles.length > 1 && !busy;
                 return (
                   <div
                     key={profile.id}
-                    className="agw-server-row grid gap-2 border-b px-4 py-3 last:border-b-0 sm:grid-cols-[minmax(0,0.9fr)_7rem_minmax(0,1.5fr)_auto] sm:items-center"
+                    className="agw-server-row grid gap-2 border-b px-4 py-3 last:border-b-0 data-[dragging=true]:opacity-50 data-[target=true]:bg-muted sm:grid-cols-[minmax(0,0.9fr)_7rem_minmax(0,1.5fr)_auto] sm:items-center"
                     data-active={active}
+                    data-dragging={draggedId === profile.id}
+                    data-target={targetIndex === index && draggedId !== profile.id}
+                    onDragOver={(event) => {
+                      if (!draggedId || !canDrag) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                      setTargetIndex(index);
+                    }}
+                    onDragLeave={(event) => {
+                      const next = event.relatedTarget;
+                      if (next instanceof Node && event.currentTarget.contains(next)) return;
+                      setTargetIndex((current) => (current === index ? null : current));
+                    }}
+                    onDrop={(event) => {
+                      if (!draggedId) return;
+                      event.preventDefault();
+                      endDrag();
+                      void moveProfile(draggedId, index);
+                    }}
                   >
                     <div className="flex min-w-0 items-center gap-2">
+                      {settings.profiles.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="-ml-2 shrink-0 cursor-grab text-muted-foreground active:cursor-grabbing"
+                          aria-label={`Reorder ${profile.name}`}
+                          aria-keyshortcuts="ArrowUp ArrowDown"
+                          aria-disabled={busy}
+                          title="Drag or use the up and down arrow keys to reorder"
+                          draggable={canDrag}
+                          onDragStart={(event) => {
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("application/x-agw-server", profile.id);
+                            setDraggedId(profile.id);
+                          }}
+                          onDragEnd={endDrag}
+                          onKeyDown={(event) => {
+                            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                            event.preventDefault();
+                            const offset = event.key === "ArrowUp" ? -1 : 1;
+                            void moveProfile(profile.id, index + offset);
+                          }}
+                        >
+                          <GripVertical className="size-4" />
+                        </Button>
+                      )}
                       <span className="agw-server-name truncate text-sm font-medium">
                         {profile.name}
                       </span>
