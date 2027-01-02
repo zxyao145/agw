@@ -2,18 +2,23 @@
 
 import * as React from "react";
 
-import { executionSessionManager, type ExecutionStatus } from "@agw/chat-runtime";
+import {
+  executionSessionManager,
+  isActiveExecutionStatus,
+  type ExecutionStatus,
+} from "@agw/chat-runtime";
 import { useExecutionPlatform } from "./execution-platform";
 
 export function useExecutionActivity() {
-  React.useSyncExternalStore(
+  const version = React.useSyncExternalStore(
     executionSessionManager.subscribe,
     executionSessionManager.getSnapshot,
     executionSessionManager.getSnapshot,
   );
   const platform = useExecutionPlatform();
   const serverId = platform.serverId;
-  const activeCount = executionSessionManager.getActiveCount();
+  const conversations = React.useMemo(() => executionSessionManager.getConversations(), [version]);
+  const activeCount = conversations.filter(({ status }) => isActiveExecutionStatus(status)).length;
 
   React.useEffect(() => {
     platform.onActiveCountChange?.(activeCount);
@@ -21,6 +26,7 @@ export function useExecutionActivity() {
 
   return {
     activeCount,
+    conversations,
     getProjectStatus: (projectId: string): ExecutionStatus =>
       executionSessionManager.getProjectStatus(serverId, projectId),
   };

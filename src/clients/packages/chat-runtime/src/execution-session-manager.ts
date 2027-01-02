@@ -56,6 +56,7 @@ import {
   getExecutionSessionKey,
   type ExecutionSessionKey,
   type ExecutionStatus,
+  type ExecutionView,
 } from "./execution-activity-store";
 import {
   EMPTY_EXECUTION_QUEUE,
@@ -174,6 +175,7 @@ export type TurnFinishedEvent = {
 
 export type ManagedExecutionHandle = {
   matchesKey(key: ExecutionSessionKey): boolean;
+  updateView(view: ExecutionView): void;
   /**
    * 调用时同步记录下一轮要使用的设置，生效前队列不发送。连接空闲、尚未配置或设置未变化时立即发送；Turn 运行期间设置变化时，Turn 结束后先应用新设置再发送队列条目，返回的结果不代表已生效。
    * Records the settings the next turn must use synchronously on call, and the queue does not send before they apply. They are sent at once when the connection is idle, not configured yet, or unchanged; a change during a running turn is applied after it ends and before the next queue entry, and the returned result does not mean it applied.
@@ -268,7 +270,7 @@ export class ExecutionSessionManager {
   public attach(
     key: ExecutionSessionKey,
     handler: ManagedExecutionHandlers,
-    options?: { replayPendingMessages: boolean },
+    options?: { replayPendingMessages?: boolean; view?: ExecutionView },
   ): ManagedExecutionHandle {
     const id = getExecutionSessionKey(key);
     let entry = this.entries.get(id);
@@ -318,7 +320,7 @@ export class ExecutionSessionManager {
     } else {
       entry.handler = handler;
     }
-    this.activity.attach(key);
+    this.activity.attach(key, options?.view);
     const pendingMessages = entry.pendingMessages.splice(0);
     const replayableActiveTurn = entry.activeTurn?.replayable === true;
     // 恢复历史时，服务端分页提供已结束 Turn 的消息。Server history provides completed turns when a recovering view attaches.
@@ -342,6 +344,9 @@ export class ExecutionSessionManager {
 
     return {
       matchesKey: (candidate) => getExecutionSessionKey(candidate) === id,
+      updateView: (view) => {
+        if (this.entries.get(id)?.handler === handler) this.activity.attach(key, view);
+      },
       configure: async (setting) => {
         attachedEntry.requestedSetting = setting;
         attachedEntry.configurationFailed = false;
@@ -622,12 +627,21 @@ export class ExecutionSessionManager {
     await Promise.all(keys.map((key) => this.discard(key)));
   }
 
+  public async discardServer(serverId: string): Promise<void> {
+    const entries = [...this.entries.values()].filter((entry) => entry.key.serverId === serverId);
+    await Promise.all(entries.map(({ key }) => this.discard(key)));
+  }
+
   public getProjectStatus(serverId: string, projectId: string): ExecutionStatus {
     return this.activity.getProjectStatus(serverId, projectId);
   }
 
   public getConversationActivity(key: ExecutionSessionKey): ExecutionStatus {
     return this.activity.getStatus(key);
+  }
+
+  public getConversations() {
+    return this.activity.getConversations();
   }
 
   public getActiveCount(): number {
@@ -1136,7 +1150,7 @@ export class ExecutionSessionManager {
     entry.inFlight = { item, started: false };
     entry.observedTurnId = null;
     this.beginActiveTurn(entry, item.turnId, message);
-    this.activity.turnStarted(entry.key);
+    this.activity.turnStarted(entry.key, item.text);
     this.emitQueueChange(entry);
     entry.handler?.onSubmissionStarted?.({ item, message });
     void entry.client

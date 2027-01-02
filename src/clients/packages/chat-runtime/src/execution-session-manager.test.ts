@@ -29,6 +29,23 @@ const sessionKey = {
   conversationId: "conversation-1",
 };
 
+test("retiring a server removes only its sessions across projects", async () => {
+  const manager = new ExecutionSessionManager(
+    (handlers) =>
+      new ExecutionSession(handlers, { ...getExecutionRuntime(), baseUrl: "http://127.0.0.1" }),
+  );
+  const otherProject = { ...sessionKey, projectId: "project-2" };
+  const otherServer = { ...sessionKey, serverId: "server-b" };
+  for (const key of [sessionKey, otherProject, otherServer]) {
+    manager.attach(key, { onMessage: () => undefined });
+  }
+  await manager.discardServer(sessionKey.serverId);
+  assert.equal(manager.has(sessionKey), false);
+  assert.equal(manager.has(otherProject), false);
+  assert.equal(manager.has(otherServer), true);
+  await manager.discardServer(otherServer.serverId);
+});
+
 function createSubmission(
   text: string,
   options: {
