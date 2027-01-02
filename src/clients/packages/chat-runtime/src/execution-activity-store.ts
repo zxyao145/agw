@@ -7,12 +7,28 @@ import {
 export type ExecutionSessionKey = ExecutionKeyParts;
 export type { ExecutionStatus } from "./execution";
 
-type Activity = {
+export type ExecutionView = {
+  visible: boolean;
+  projectName?: string;
+  title?: string | null;
+};
+
+export type ConversationActivity = {
   key: ExecutionSessionKey;
-  attached: boolean;
+  status: Exclude<ExecutionStatus, "idle">;
+  projectName?: string;
+  title?: string | null;
+};
+
+type Activity = ExecutionView & {
+  key: ExecutionSessionKey;
   activeTurn: boolean;
   status: ExecutionStatus;
 };
+
+export function isActiveExecutionStatus(status: ExecutionStatus): boolean {
+  return status === "running" || status === "waiting-approval" || status === "detached";
+}
 
 export function getExecutionSessionKey(key: ExecutionSessionKey): string {
   return JSON.stringify([key.serverId, key.projectId, key.conversationId]);
@@ -23,20 +39,39 @@ export class ExecutionActivityStore {
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
-  public attach(key: ExecutionSessionKey): void {
+  public attach(key: ExecutionSessionKey, view: ExecutionView = { visible: true }): void {
     const activity = this.getOrCreate(key);
-    activity.attached = true;
-    if (activity.status === "completed-unread" || activity.status === "failed-unread") {
+    const { projectName, title } = activity;
+    activity.visible = view.visible;
+    activity.projectName = view.projectName ?? projectName;
+    activity.title = view.title ?? title;
+    if (
+      view.visible &&
+      (activity.status === "completed-unread" || activity.status === "failed-unread")
+    ) {
       this.setStatus(activity, "idle");
+    } else if (
+      activity.status !== "idle" &&
+      (activity.projectName !== projectName || activity.title !== title)
+    ) {
+      this.emitChange();
     }
   }
 
   public detach(key: ExecutionSessionKey): void {
-    this.getOrCreate(key).attached = false;
+    this.getOrCreate(key).visible = false;
   }
 
-  public turnStarted(key: ExecutionSessionKey): void {
+  public turnStarted(key: ExecutionSessionKey, input?: string): void {
     const activity = this.getOrCreate(key);
+    // Server 返回标题前，沿用 ProjectConversationBehavior.DeriveTitle 的首行规则。
+    // Follow ProjectConversationBehavior.DeriveTitle until the Server title arrives.
+    if (!activity.title && input) {
+      activity.title = input
+        .trim()
+        .slice(0, 40)
+        .split(/[\r\n]/u, 1)[0];
+    }
     activity.activeTurn = true;
     this.setStatus(activity, "running");
   }
@@ -53,7 +88,7 @@ export class ExecutionActivityStore {
     activity.activeTurn = false;
     this.setStatus(
       activity,
-      activity.attached ? "idle" : result === "failed" ? "failed-unread" : "completed-unread",
+      activity.visible ? "idle" : result === "failed" ? "failed-unread" : "completed-unread",
     );
   }
 
@@ -86,10 +121,16 @@ export class ExecutionActivityStore {
     );
   }
 
+  public getConversations(): ConversationActivity[] {
+    const conversations: ConversationActivity[] = [];
+    for (const { key, status, projectName, title } of this.activities.values()) {
+      if (status !== "idle") conversations.push({ key, status, projectName, title });
+    }
+    return conversations;
+  }
+
   public getActiveCount(): number {
-    return [...this.activities.values()].filter((activity) =>
-      ["running", "waiting-approval", "detached"].includes(activity.status),
-    ).length;
+    return this.getConversations().filter(({ status }) => isActiveExecutionStatus(status)).length;
   }
 
   public subscribe = (listener: () => void): (() => void) => {
@@ -103,7 +144,7 @@ export class ExecutionActivityStore {
     const id = getExecutionSessionKey(key);
     let activity = this.activities.get(id);
     if (!activity) {
-      activity = { key, attached: false, activeTurn: false, status: "idle" };
+      activity = { key, visible: false, activeTurn: false, status: "idle" };
       this.activities.set(id, activity);
     }
     return activity;

@@ -450,6 +450,7 @@ export function ChatFilesSidebar({
 
 export type ChatConversationPaneProps = {
   visible?: boolean;
+  conversationTitle?: string | null;
   /** 使用紧凑尺寸的 Agent 选择器。Uses the compact Agent selector. */
   compact?: boolean;
   showUserInputNavigation?: boolean;
@@ -461,6 +462,7 @@ export type ChatConversationPaneProps = {
 /** 当前对话与 Agent 选择器。The current conversation with the Agent selector. */
 export function ChatConversationPane({
   visible = true,
+  conversationTitle,
   compact = false,
   showUserInputNavigation = false,
   composerActions,
@@ -477,6 +479,8 @@ export function ChatConversationPane({
   return (
     <Chat
       visible={visible}
+      projectName={workspace.selectedProject?.name}
+      conversationTitle={conversationTitle}
       target={selectedTarget}
       agentResultFormats={workspace.agents}
       projectId={selectedProjectId}

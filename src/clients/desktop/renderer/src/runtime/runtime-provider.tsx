@@ -128,6 +128,7 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
   const [authUser, setAuthUser] = React.useState<DesktopAuthUser | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const setupAttempted = React.useRef(new Set<string>());
+  const sessionOwners = React.useRef(new Map<string, string | null>());
   const platform = runtimeState?.platform ?? "browser";
 
   // 每个 profile 最多保留一份 QueryClient；地址或 token 变化会安全冷启动。
@@ -296,6 +297,15 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
 
         if (generation !== connectGenerationRef.current || abortController.signal.aborted) return;
         if (session) bridge.markStartup("session-end");
+        // 连接其他 Server 时保留原会话，退出登录或更换账号时清除原账号的会话。
+        // Keep sessions across Server switches and retire them on sign-out or account changes.
+        const owners = sessionOwners.current;
+        const userId = session?.userId ?? null;
+        if (owners.has(profile.id) && owners.get(profile.id) !== userId) {
+          await executionSessionManager.discardServer(profile.id);
+          if (generation !== connectGenerationRef.current) return;
+        }
+        owners.set(profile.id, userId);
         configureClients(profile, token, nextState.activeCredentialSource === "oidc");
         activateQueryClient(profile, token);
 
@@ -336,6 +346,14 @@ export function DesktopRuntimeProvider({ children }: { children: React.ReactNode
       const bridge = window.agwDesktop;
       if (!bridge) return;
       const saved = await bridge.saveSettings(settings);
+      if (settings.profiles && runtimeState) {
+        for (const previous of runtimeState.settings.profiles) {
+          const next = saved.settings.profiles.find(({ id }) => id === previous.id);
+          if (next?.baseUrl === previous.baseUrl) continue;
+          sessionOwners.current.delete(previous.id);
+          await executionSessionManager.discardServer(previous.id);
+        }
+      }
       // Keep persisted profiles available to the settings UI even when the
       // selected Server cannot be reached by the connection attempt below.
       setRuntimeState(saved);

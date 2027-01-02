@@ -12,8 +12,6 @@ import {
   ChevronDown,
   Cloud,
   Info,
-  LoaderCircle,
-  MessagesSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -34,24 +32,23 @@ import {
   APP_ROUTES,
   type AppRoute,
   Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
   useTextSelectionGesture,
 } from "@agw/components";
 import { Popover, PopoverContent, PopoverTrigger } from "@agw/components";
 import { buildChatHref, useExecutionActivity } from "@agw/chat";
+import { isActiveExecutionStatus, type ExecutionSessionKey } from "@agw/chat-runtime";
 import { DEFAULT_PROJECT_ID, normalizeProjectTabs, projectListQuery } from "@agw/projects";
 import { cn } from "@agw/components";
 import { useDesktopTheme } from "../appearance/theme-provider";
 import { useExtensionRuntime } from "../extensions/extension-host-provider";
 import { DEFAULT_WORKSPACE_LAYOUT } from "../extensions/workspace-layout-store";
 import { useDesktopRuntime } from "../runtime-provider";
-import { buildSettingsHref, getDesktopChatReturnHref } from "./app-shell-routing";
-import { STATUS_LABEL, StatusDot } from "./execution-status-dot";
+import {
+  buildConversationHref,
+  buildSettingsHref,
+  getDesktopChatReturnHref,
+} from "./app-shell-routing";
+import { BackgroundConversations } from "./background-conversations";
 import { ProjectIcon, ProjectIconMenu } from "./project-icon";
 import { DesktopProjectPicker, type DesktopProjectCreateInput } from "./project-picker";
 import { useHorizontalTabDrag } from "./use-horizontal-tab-drag";
@@ -271,7 +268,7 @@ function ChatShell({ children }: { children: React.ReactNode }) {
   const closeTab = async (projectId: string) => {
     const status = activity.getProjectStatus(projectId);
     if (
-      ["running", "waiting-approval", "detached"].includes(status) &&
+      isActiveExecutionStatus(status) &&
       !window.confirm("This Project has a task running in the background. Close its tab anyway?")
     ) {
       return;
@@ -337,8 +334,21 @@ function ChatShell({ children }: { children: React.ReactNode }) {
     void desktop.saveSettings({ activeServerId: nextServerId });
   };
 
+  const openConversation = (key: ExecutionSessionKey) => {
+    const href = buildConversationHref(key);
+    if (key.serverId === serverId) {
+      router.push(href);
+      return;
+    }
+    afterUnsavedConfirmed(() => {
+      void desktop.saveSettings({ activeServerId: key.serverId }).then(
+        () => router.replace(href),
+        (error: unknown) => toast.error(getApiErrorMessage(error)),
+      );
+    });
+  };
+
   const platform = desktop.runtimeState?.platform ?? "browser";
-  const hasBackgroundConversations = tabs.some((id) => activity.getProjectStatus(id) !== "idle");
   return (
     <div className="agw-app-shell">
       <header className={cn("agw-titlebar", `platform-${platform}`)}>
@@ -437,55 +447,14 @@ function ChatShell({ children }: { children: React.ReactNode }) {
           />
         </nav>
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={cn("agw-task-button", titlebarMenuClass)}
-              title="Background conversations"
-            >
-              {activity.activeCount > 0 ? (
-                <LoaderCircle className="animate-spin text-(--agw-status-running)" />
-              ) : (
-                <MessagesSquare />
-              )}
-              <span className="agw-task-label">Conversations</span>
-              {activity.activeCount > 0 ? (
-                <span className="agw-task-count text-xs font-medium tabular-nums">
-                  {activity.activeCount}
-                </span>
-              ) : null}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="agw-task-menu w-64">
-            <DropdownMenuLabel>Background conversations</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {hasBackgroundConversations ? (
-              tabs
-                .filter((id) => activity.getProjectStatus(id) !== "idle")
-                .map((id) => (
-                  <DropdownMenuItem key={id} asChild>
-                    <Link
-                      href={buildChatHref("/desktop/chat", {
-                        projectId: id,
-                        conversationId: null,
-                      })}
-                    >
-                      <StatusDot status={activity.getProjectStatus(id)} />
-                      <span className="flex-1 truncate">{projectById.get(id)?.name ?? id}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {STATUS_LABEL[activity.getProjectStatus(id)]}
-                      </span>
-                    </Link>
-                  </DropdownMenuItem>
-                ))
-            ) : (
-              <DropdownMenuItem disabled>No background conversations</DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <BackgroundConversations
+          className={titlebarMenuClass}
+          activeCount={activity.activeCount}
+          conversations={activity.conversations}
+          profiles={serverProfiles}
+          serverId={serverId}
+          onOpen={openConversation}
+        />
 
         <Popover open={serverPickerOpen} onOpenChange={setServerPickerOpen}>
           <PopoverTrigger asChild>

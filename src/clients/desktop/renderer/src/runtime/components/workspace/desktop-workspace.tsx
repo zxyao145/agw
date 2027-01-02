@@ -52,6 +52,8 @@ import {
   workspaceChatState,
   type WorkspaceTabsSnapshot,
 } from "../../extensions/workspace-tabs-store";
+import { useDesktopRuntime } from "../../runtime-provider";
+import { getLinkedConversationId } from "../app-shell-routing";
 import type { ChatSelection, DesktopChatActions } from "./chat-tab-panel";
 import { DesktopFloatingChat } from "./desktop-floating-chat";
 import { reloadExtensionView } from "./extension-view";
@@ -137,34 +139,28 @@ function usePruneWorkspaceTabs(
   }, [desktopBridge, serverId, projectsLoaded, projects]);
 }
 
-function useWorkspaceLinks(
-  host: ExtensionHost,
-  serverId: string,
-  selectedProjectId: string | null,
-  groupReady: boolean,
-) {
+function useWorkspaceLinks(host: ExtensionHost, serverId: string, scope: WorkspaceTabScope | null) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const requestedProjectId = searchParams.get("projectId");
-  const requestedConversationId = searchParams.get("conversationId");
+  const { status } = useDesktopRuntime();
+  const requestedConversationId = getLinkedConversationId(searchParams, scope, status);
   const notificationId = searchParams.get("notificationId");
-  const notificationServerId = searchParams.get("serverId");
+  const requestedServerId = searchParams.get("serverId");
 
   React.useEffect(() => {
-    if (!groupReady || !selectedProjectId || !requestedConversationId) return;
-    if (requestedProjectId && requestedProjectId !== selectedProjectId) return;
+    if (!scope || !requestedConversationId) return;
     host.tabs.openConversation(requestedConversationId, { preview: false });
     router.replace(
-      buildChatHref("/desktop/chat", { projectId: selectedProjectId, conversationId: null }),
+      buildChatHref("/desktop/chat", { projectId: scope.projectId, conversationId: null }),
       { scroll: false },
     );
-  }, [host, router, groupReady, requestedProjectId, requestedConversationId, selectedProjectId]);
+  }, [host, router, scope, requestedConversationId]);
 
   React.useEffect(() => {
-    if (notificationId && notificationServerId === serverId) {
+    if (notificationId && requestedServerId === serverId) {
       host.layout.openMainView(BUILT_IN_VIEWS.notifications, { notificationId });
     }
-  }, [host, notificationId, notificationServerId, serverId]);
+  }, [host, notificationId, requestedServerId, serverId]);
 }
 
 function useWorkspaceCommands(host: ExtensionHost, desktopBridge: AgwDesktopBridge | null) {
@@ -578,7 +574,7 @@ function useWorkspaceLayout({
     if (!floatingAllowed && floatingOpen) host.closeFloatingChat();
   }, [host, floatingAllowed, floatingOpen]);
   const onChatSelection = useWorkspaceSelection(host, project, serverId, session?.id ?? null);
-  useWorkspaceLinks(host, serverId, selectedProjectId, group !== null);
+  useWorkspaceLinks(host, serverId, group ? currentTabs.scope : null);
   useWorkspaceCommands(host, desktopBridge);
   usePruneWorkspaceTabs(desktopBridge, serverId, project);
   useFollowActiveFile(project, activeTab);

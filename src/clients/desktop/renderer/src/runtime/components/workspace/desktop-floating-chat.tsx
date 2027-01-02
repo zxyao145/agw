@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import { ChatSessionProvider, FloatingChatPanel } from "@agw/chat";
 
 import type { ExtensionHost, ExtensionHostSnapshot } from "../../extensions/extension-host";
@@ -21,6 +22,7 @@ export function DesktopFloatingChat({
   onSelectionChange(selection: ChatSelection): void;
 }) {
   const { conversationId, draftId, draftSubmitted } = floatingChat;
+  const [label, setLabel] = React.useState<{ draftId: string; title: string } | null>(null);
   const tabs = host.tabs;
   const isCurrent = () => tabs.getSnapshot().group?.floatingChat.draftId === draftId;
   const close = () => host.closeFloatingChat();
@@ -37,6 +39,7 @@ export function DesktopFloatingChat({
         newConversationId={draftId}
         draftSubmitted={draftSubmitted}
         visible={visible}
+        onTitleChange={(title) => setLabel({ draftId, title })}
         onConversationAccepted={(id) => {
           if (isCurrent()) tabs.floatingChat.acceptConversation(id);
         }}
@@ -51,6 +54,7 @@ export function DesktopFloatingChat({
         <DesktopChatPane
           host={host}
           visible={visible}
+          conversationTitle={label?.draftId === draftId ? label.title : null}
           closeLabel="Close chat"
           onClose={close}
           compact

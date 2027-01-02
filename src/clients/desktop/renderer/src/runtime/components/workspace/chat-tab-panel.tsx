@@ -120,6 +120,7 @@ export function ChatTabPanel({
           <DesktopChatPane
             host={host}
             visible={active}
+            conversationTitle={tab.title}
             onClose={close}
             closeLabel="Close tab"
             {...actions}

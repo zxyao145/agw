@@ -112,6 +112,8 @@ export type ConversationChangeOptions = {
 
 export interface ChatProps {
   visible?: boolean;
+  projectName?: string;
+  conversationTitle?: string | null;
   target:
     | (Pick<ChatTargetOption, "id" | "type"> &
         Partial<Pick<ChatTargetOption, "label">> & { agentflowRevision?: number })
@@ -237,6 +239,8 @@ const MessageList = React.memo(
  * */
 export function Chat({
   visible = true,
+  projectName,
+  conversationTitle,
   target,
   agentResultFormats,
   projectId,
@@ -498,6 +502,29 @@ export function Chat({
   }
 
   const executionConversationId = conversationId ?? draftConversationId;
+  const viewRef = React.useRef({ visible, projectName, title: conversationTitle });
+  React.useLayoutEffect(() => {
+    viewRef.current = { visible, projectName, title: conversationTitle };
+    const client = executionClientRef.current;
+    if (
+      projectId &&
+      executionConversationId &&
+      client?.matchesKey({
+        serverId: executionServerId,
+        projectId,
+        conversationId: executionConversationId,
+      })
+    ) {
+      client.updateView(viewRef.current);
+    }
+  }, [
+    visible,
+    projectName,
+    conversationTitle,
+    projectId,
+    executionConversationId,
+    executionServerId,
+  ]);
   // 已保存到服务端的对话：历史属于它，或它的首轮已被受理。
   // A conversation saved on the server: the history belongs to it, or its first turn was accepted.
   const persistedConversationId =
@@ -1441,7 +1468,10 @@ export function Chat({
     client = executionSessionManager.attach(
       key,
       createExecutionHandlers(generation, () => client),
-      { replayPendingMessages: !keepLiveDuringRecovery || Number(sessionSeed.revision) > 0 },
+      {
+        replayPendingMessages: !keepLiveDuringRecovery || Number(sessionSeed.revision) > 0,
+        view: viewRef.current,
+      },
     );
     executionClientRef.current = client;
     setReconnectState(client.getReconnectState());
@@ -1487,6 +1517,7 @@ export function Chat({
       client = executionSessionManager.attach(
         key,
         createExecutionHandlers(generation, () => client),
+        { view: viewRef.current },
       );
       executionClientRef.current = client;
       setReconnectState(client.getReconnectState());
