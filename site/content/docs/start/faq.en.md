@@ -2,7 +2,7 @@
 title: "Frequently asked questions"
 description: "Common questions about cost, data, installation, external agents, automation, and licensing."
 weight: 50
-lastmod: 2026-12-26
+lastmod: 2027-01-01
 translationKey: docs/start/faq
 ---
 
@@ -65,6 +65,52 @@ On a phone, `localhost` is the phone itself. Use your computer's LAN address or 
 ### Why can't an agent in Docker find my files?
 
 A container sees only mounted directories. Mount the project with `-v` and enter the path inside the container in the Project. See [Standalone and Docker]({{< relref "/docs/operations/standalone" >}}).
+
+## Codex on a Linux server {#codex-linux}
+
+For errors in an **OpenAI Codex** conversation, run these checks on the host running `agw-server`. The examples use the systemd unit `agw-standalone.service` and the system account `agw-standalone`. Substitute your own unit, account, and directories. For Docker, check the executable and sign-in status inside the Server container.
+
+### Why can root run Codex when AGW cannot find it?
+
+`Could not locate the Codex executable 'codex'.` means the Server cannot find the executable. Your SSH session and the service may have different executable search paths (`PATH`). Check the service's `User`, then test Codex with that account and the running service's `PATH`.
+
+```bash
+systemctl show agw-standalone.service -p User -p ProtectHome
+pid=$(systemctl show agw-standalone.service -p MainPID --value)
+service_path=$(sudo grep -az '^PATH=' "/proc/$pid/environ" | tr -d '\0')
+sudo -Hu agw-standalone env "$service_path" /bin/sh -c 'command -v codex && codex --version'
+```
+
+Expect a path and version. If `command -v codex` as root returns `/root/.local/bin/codex`, the service account usually cannot access it. With `ProtectHome=yes`, the service cannot access files under `/root` even through a symbolic link.
+
+Install the [complete Codex CLI package](https://developers.openai.com/codex/cli/) in a directory the service account can access. Link the package's `bin/codex` into a directory on the service's `PATH`, or set `codexOptions.codexPathOverride` in the agent's **Extra Settings** to the absolute path of the executable.
+
+Even if you installed Codex after starting AGW, you can usually retry in a new conversation immediately if the existing `PATH` finds it. Restarting alone cannot fix directory permissions. If you edit `PATH` in the systemd unit, reload the unit files and restart the service.
+
+### Why does Codex keep reconnecting and then return 401?
+
+If OpenAI's `/v1/responses` returns `401 Unauthorized: Missing bearer or basic authentication in header`, the request lacks credentials. If you selected a **Model Provider**, check its credentials. If you rely on Codex sign-in, the service account does not inherit root's sign-in by default. Check the service account's status. If you configured a custom executable path, replace `codex` in the commands below with that absolute path.
+
+```bash
+cd /var/lib/agw-standalone
+sudo -Hu agw-standalone codex login status
+```
+
+If signed out, run `sudo -Hu agw-standalone codex login --device-auth` and follow the browser instructions. Check the status again, then send `1+1=?` in a new AGW conversation and confirm you get a reply.
+
+### Can the service reuse root's Codex sign-in?
+
+Prefer a separate sign-in for the service account. If device authorization is unavailable and the service may use the same account and quota, follow [OpenAI's authentication guide](https://developers.openai.com/codex/auth/) to transfer file-based credentials. Copy only `auth.json` to the service account's Codex directory, here `/var/lib/agw-standalone/.codex/auth.json`. Set the owner to `agw-standalone` and the mode to `600`. Do not overwrite existing credentials or share tokens, session history, or the entire `.codex` directory.
+
+### Why do I need `--no-daemon` in the terminal when AGW chat works?
+
+`this CLI has no complete local package` means the interactive CLI cannot find the files it needs to start its background server. Copying the `codex` executable alone leaves out helper programs and resources. Use `--no-daemon` to skip the background server temporarily.
+
+For example, install the complete package under a root-owned `/usr/local/lib/codex/<version>/` and point `/usr/local/bin/codex` to its `bin/codex`. Update both the package and the link when upgrading. From a project directory the service account can access, the following command should open the interactive CLI directly.
+
+```bash
+sudo -Hu agw-standalone codex
+```
 
 ## Execution and automation
 

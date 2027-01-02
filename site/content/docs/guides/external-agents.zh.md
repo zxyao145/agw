@@ -2,7 +2,7 @@
 title: "接入外部 Agent"
 description: "使用 Claude Code、Codex、Pi、ACP 或远程 A2A Agent 执行任务，为不同用途分别配置 Agent。"
 weight: 30
-lastmod: 2026-12-26
+lastmod: 2027-01-01
 translationKey: docs/guides/external-agents
 ---
 
@@ -134,6 +134,8 @@ Claude Code、Codex 和 Pi 在 Chat 中直接运行时需要 InProcess。ACP 和
 AGW 中的 Instructions、Tools、Skills、MCP Tool Server 和 Integrations 配置都不会交给任何 External Agent（包括 Pi、ACP 和 A2A），表单中的这些标签不可编辑；External Agent 只会读到已有的 User Memory 作为上下文。外部工具自身支持什么能力，需要在其环境中配置和验证。
 
 CLI 不可用时检查可执行文件、运行账号、环境变量及服务日志。例如，终端中可运行而 AGW 中无法启动时，先检查 Server 账号的程序搜索路径（PATH）是否包含该 CLI。
+
+如果 Linux 服务器找不到 Codex、请求返回 401 或终端提示缺少完整安装包，参见 [Codex 常见问题]({{< relref "/docs/start/faq#codex-linux" >}})。
 
 ## 实现与参考
 

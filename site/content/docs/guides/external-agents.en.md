@@ -2,7 +2,7 @@
 title: "Connect external agents"
 description: "Run tasks with Claude Code, Codex, Pi, ACP, or remote A2A agents and configure separate agents for different purposes."
 weight: 30
-lastmod: 2026-12-26
+lastmod: 2027-01-01
 translationKey: docs/guides/external-agents
 ---
 
@@ -134,6 +134,8 @@ Claude Code, Codex, and Pi require InProcess execution when run directly in Chat
 AGW's Instructions, Tools, Skills, MCP Tool Server, and Integrations settings are not passed to any External Agent, including Pi, ACP, and A2A, and those tabs cannot be edited in the form. External agents only receive existing User Memory as context. Configure and verify the external tool's capabilities in its own environment.
 
 If the CLI is unavailable, check its executable, account, environment variables, and Server logs. If a CLI works in your terminal but fails in AGW, check that the Server account’s PATH includes the executable.
+
+See the [Codex FAQ for Linux servers]({{< relref "/docs/start/faq#codex-linux" >}}) if AGW cannot find Codex, requests return 401, or the CLI reports an incomplete package.
 
 ## Implementation and references
 

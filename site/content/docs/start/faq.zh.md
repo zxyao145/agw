@@ -2,7 +2,7 @@
 title: "常见问题"
 description: "关于费用、数据、安装、外部 Agent、自动化与许可的常见问题。"
 weight: 50
-lastmod: 2026-12-26
+lastmod: 2027-01-01
 translationKey: docs/start/faq
 ---
 
@@ -65,6 +65,52 @@ Full 包含 Server，适合在本机使用；Client 只连接已有的 Server。
 ### Docker 中的 Agent 为什么找不到我的文件？
 
 容器只能访问挂载进去的目录。启动时用 `-v` 挂载项目目录，再在 Project 中填写容器内的路径，参见[单机与 Docker 部署]({{< relref "/docs/operations/standalone" >}})。
+
+## Linux 服务器上的 Codex {#codex-linux}
+
+在 **OpenAI Codex** 对话中遇到错误时，请在运行 `agw-server` 的主机上排查。下面以 systemd 服务 `agw-standalone.service` 和系统账号 `agw-standalone` 为例。请按部署情况替换服务名、账号和目录。使用 Docker 时，在运行 Server 的容器内检查程序和登录状态。
+
+### 为什么 root 可以运行 Codex，AGW 却找不到它？
+
+`Could not locate the Codex executable 'codex'.` 表示 Server 找不到可执行文件。SSH 登录账号和服务账号可能使用不同的程序搜索路径（`PATH`）。先查看服务的 `User`，再用这个账号和服务进程的 `PATH` 检查 Codex。
+
+```bash
+systemctl show agw-standalone.service -p User -p ProtectHome
+pid=$(systemctl show agw-standalone.service -p MainPID --value)
+service_path=$(sudo grep -az '^PATH=' "/proc/$pid/environ" | tr -d '\0')
+sudo -Hu agw-standalone env "$service_path" /bin/sh -c 'command -v codex && codex --version'
+```
+
+正常时会显示程序路径和版本。如果 root 执行 `command -v codex` 得到 `/root/.local/bin/codex`，服务账号通常无法访问它。启用 `ProtectHome=yes` 时，服务也无法通过符号链接访问 `/root` 中的文件。
+
+将 [Codex CLI 完整包](https://developers.openai.com/codex/cli/) 安装到服务账号可访问的目录。在 `PATH` 包含的目录中创建指向包内 `bin/codex` 的符号链接，或在 Agent 的 **Extra Settings** 中将 `codexOptions.codexPathOverride` 设置为可执行文件的绝对路径。
+
+即使先启动 AGW 再安装 Codex，只要服务已有的 `PATH` 能找到程序，通常就可以直接新建对话验证。单独重启服务无法解决目录权限问题。如果修改了 systemd 服务文件中的 `PATH`，请重新加载配置并重启服务。
+
+### 为什么 Codex 反复重连，最后返回 401？
+
+如果 OpenAI 的 `/v1/responses` 返回 `401 Unauthorized: Missing bearer or basic authentication in header`，说明请求缺少认证信息。使用 **Model Provider** 时，检查所选提供商的凭据。使用 Codex 自身登录时，服务账号默认不会继承 root 的登录状态。请检查服务账号的登录状态。如果配置了自定义程序路径，请将下面命令中的 `codex` 替换为对应的绝对路径。
+
+```bash
+cd /var/lib/agw-standalone
+sudo -Hu agw-standalone codex login status
+```
+
+如果尚未登录，运行 `sudo -Hu agw-standalone codex login --device-auth`，按提示在浏览器中完成授权。再次检查登录状态，在 AGW 新建对话并发送 `1+1=?`，确认收到回复。
+
+### 可以复用 root 的 Codex 登录吗？
+
+建议为服务账号单独登录。如果无法完成设备授权，并且允许服务使用同一账号和额度，可以按 [OpenAI 登录说明](https://developers.openai.com/codex/auth/) 迁移文件形式的登录凭据。只需要将 `auth.json` 复制到服务账号的 Codex 目录，本例为 `/var/lib/agw-standalone/.codex/auth.json`。文件所有者应为 `agw-standalone`，权限为 `600`。不要覆盖已有凭据，也不要将令牌、会话历史或整个 `.codex` 目录发给他人。
+
+### 为什么 AGW 已经可以对话，终端还要添加 `--no-daemon`？
+
+`this CLI has no complete local package` 表示交互式 CLI 缺少启动后台服务所需的文件。单独复制 `codex` 主程序会遗漏包内的辅助程序和资源。`--no-daemon` 可以临时跳过后台服务。
+
+例如，将完整包安装到由 root 管理的 `/usr/local/lib/codex/<版本号>/`，让 `/usr/local/bin/codex` 指向其中的 `bin/codex`。升级时同步更新完整包和链接。在服务账号有权访问的项目目录中运行以下命令，应能直接进入交互界面。
+
+```bash
+sudo -Hu agw-standalone codex
+```
 
 ## 执行与自动化
 
