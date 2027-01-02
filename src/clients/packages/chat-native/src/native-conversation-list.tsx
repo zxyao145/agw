@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   ChevronDown,
+  Clock3,
   MessageCircleText,
   Pencil,
   Puzzle,
@@ -20,7 +21,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { HOST_EXTENSION_ID, type ConversationSummary } from "@agw/projects-core";
+import { getConversationCreator, type ConversationSummary } from "@agw/projects-core";
 
 import { IconButton } from "./icon-button";
 import { createConversationMetaFormatter } from "./conversation-meta";
@@ -150,7 +151,7 @@ export function NativeConversationList({
                 pressed && styles.pressed,
               ]}
             >
-              <ConversationCreatorIcon extensionId={conversation.extensionId} />
+              <ConversationCreatorIcon conversation={conversation} />
               <View style={styles.rowCopy}>
                 <Text numberOfLines={1} style={styles.rowTitle}>
                   {conversation.title}
@@ -214,15 +215,17 @@ export function NativeConversationList({
  * 标题前的创建方图标；旧版 Server 不返回创建方时只保留位置，标题从同一位置开始。
  * The creator icon before the title; when an older Server does not return the creator only the slot stays, so titles start at the same place.
  */
-function ConversationCreatorIcon({ extensionId }: { extensionId: string | null }) {
-  if (extensionId === null) return <View style={styles.rowCreator} />;
-  const host = extensionId === HOST_EXTENSION_ID;
-  const Icon = host ? MessageCircleText : Puzzle;
+const creatorIcons = { Clock3, MessageCircleText, Puzzle };
+
+function ConversationCreatorIcon({ conversation }: { conversation: ConversationSummary }) {
+  const creator = getConversationCreator(conversation);
+  if (!creator) return <View style={styles.rowCreator} />;
+  const Icon = creatorIcons[creator.icon];
   return (
     <View
       accessible
       accessibilityRole="image"
-      accessibilityLabel={host ? "Created by Agw" : `Created by extension "${extensionId}"`}
+      accessibilityLabel={creator.label}
       style={styles.rowCreator}
     >
       <Icon color={theme.muted} size={16} />

@@ -9,7 +9,7 @@ export {
   resolveCreateProjectWorkspace,
 } from "./ui-web/pages/projects/project-form";
 export * from "./ui-web/components/file-explorer";
-export { ConversationList } from "./ui-web/components/task/conversation-list";
+export { ConversationList, getCreatorDisplay } from "./ui-web/components/task/conversation-list";
 export type { ConversationRangeSelection } from "./ui-web/components/task/conversation-range-selection";
 export { QuickTextDialog } from "./ui-web/components/task/quick-text-dialog";
 export { default as ProjectsPage } from "./ui-web/pages/projects/page";
