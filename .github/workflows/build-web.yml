@@ -68,8 +68,13 @@ jobs:
             -v "$PWD/.github/workflows/e2e/tempo.yaml:/etc/tempo.yaml:ro" \
             grafana/tempo:3.1.1 -target=all -config.file=/etc/tempo.yaml
           curl --fail --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:3200/ready
-          docker run --rm -d --name agw-web-jaeger --network host \
-            cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+          jaeger_image=cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+          for attempt in 1 2 3; do
+            if docker pull "$jaeger_image"; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          docker run --rm -d --name agw-web-jaeger --network host "$jaeger_image"
           docker run --rm -d --name agw-web-ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.4
           curl --fail --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:16686/
           curl --fail --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:11434/api/tags
