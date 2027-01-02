@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import sys
+import zipfile
 
 class Page(HTMLParser):
     def __init__(self, file):
@@ -61,6 +62,7 @@ parser.add_argument('directory', nargs='?')
 parser.add_argument('--site', choices=('home', 'docs'), default='docs')
 parser.add_argument('--base-url')
 parser.add_argument('--peer-directory', help='Build output of the other site')
+parser.add_argument('--marketplace-directory', help='Published marketplace build directory')
 args = parser.parse_args()
 site_urls = {'home': 'https://agw-ai.dev/', 'docs': 'https://docs.agw-ai.dev/'}
 base_url = (args.base_url or site_urls[args.site]).rstrip('/') + '/'
@@ -187,7 +189,8 @@ for prefix in ('', 'zh/'):
     elif homepage.refresh != f'0; url={base.path}{prefix}docs/':
         errors.append(f'{prefix}index.html: expected redirect to the documentation index')
 if args.site == 'home':
-    source_index = repo / 'src/clients/desktop/.scratch/marketplace/index.json'
+    marketplace = Path(args.marketplace_directory) if args.marketplace_directory else repo / 'src/clients/desktop/.scratch/marketplace'
+    source_index = marketplace / 'index.json'
     index = root / 'extensions/index.json'
     if not index.is_file() or index.read_bytes() != source_index.read_bytes():
         sys.exit(f'{index}: expected the packaged Desktop marketplace index')
@@ -200,6 +203,67 @@ if args.site == 'home':
             errors.append(f'{path}: missing archive or incorrect size')
         elif hashlib.sha256(archive.read_bytes()).hexdigest() != package['sha256']:
             errors.append(f'{path}: incorrect SHA-256')
+    def marketplace_document(parent_url, reference):
+        resolved = urlsplit(urljoin(parent_url, reference))
+        if resolved.netloc != base.netloc or not resolved.path.startswith(base.path):
+            raise ValueError(f'Invalid marketplace document URL: {reference}')
+        return root / unquote(resolved.path[len(base.path):])
+
+    try:
+        resource_file = root / 'marketplace/v1/index.json'
+        resource_url = urljoin(base_url, 'marketplace/v1/index.json')
+        resources = json.loads(resource_file.read_text())
+        if resources['version'] != '1.0.0' or len(resources['resources']) != 1:
+            raise ValueError('Invalid marketplace resource index')
+        resource = resources['resources'][0]
+        if resource['@type'] != 'ExtensionCatalog/1.0.0':
+            raise ValueError('Invalid marketplace catalog resource type')
+        catalog_url = urljoin(resource_url, resource['@id'])
+        catalog = json.loads(marketplace_document(resource_url, resource['@id']).read_text())
+        ids = set()
+        published = {}
+        for extension in catalog['extensions']:
+            identity = extension['id']
+            if identity in ids or extension['targets'] not in (1, 2, 3):
+                raise ValueError(f'Invalid marketplace catalog entry: {identity}')
+            ids.add(identity)
+            if not isinstance(extension['types'], list) or not all(isinstance(t, str) for t in extension['types']):
+                raise ValueError(f'Invalid marketplace types: {identity}')
+            history_url = urljoin(catalog_url, extension['versionsUrl'])
+            history = json.loads(marketplace_document(catalog_url, extension['versionsUrl']).read_text())
+            if history['id'] != identity:
+                raise ValueError(f'Invalid marketplace history ID: {identity}')
+            versions = set()
+            for release in history['versions']:
+                version = release['version']
+                if version in versions:
+                    raise ValueError(f'Duplicate marketplace version: {identity} {version}')
+                versions.add(version)
+                package_url = urlsplit(urljoin(history_url, release['packageUrl']))
+                filename = Path(unquote(package_url.path)).name
+                if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{64}\.zip', filename):
+                    raise ValueError(f'Invalid marketplace archive name: {filename}')
+                archive = root / 'extensions' / filename
+                data = archive.read_bytes()
+                if len(data) != release['size'] or hashlib.sha256(data).hexdigest() != release['sha256']:
+                    raise ValueError(f'Invalid marketplace archive size or SHA-256: {filename}')
+                if not filename.endswith(f"-{release['sha256']}.zip"):
+                    raise ValueError(f'Invalid marketplace archive name: {filename}')
+                with zipfile.ZipFile(archive) as package:
+                    manifest_data = package.read('manifest.json')
+                if hashlib.sha256(manifest_data).hexdigest() != release['releaseHash']:
+                    raise ValueError(f'Invalid marketplace manifest SHA-256: {filename}')
+                manifest = json.loads(manifest_data)
+                if manifest['id'] != identity or manifest['version'] != version:
+                    raise ValueError(f'Invalid marketplace manifest identity: {filename}')
+                published[(identity, version)] = release['sha256']
+            if extension['version'] not in versions:
+                raise ValueError(f'Missing marketplace catalog version: {identity}')
+        for package in json.loads(index.read_text())['extensions']:
+            if published.get((package['id'], package['version'])) != package['sha256']:
+                raise ValueError(f"Missing legacy marketplace release in v1: {package['id']}")
+    except (KeyError, TypeError, ValueError, OSError, zipfile.BadZipFile) as error:
+        errors.append(f'Marketplace v1: {error}')
     for prefix, readme_name in (('', 'README.md'), ('zh/', 'README.zh.md')):
         file = root / prefix / 'extensions/index.html'
         if not downloads or file not in pages or sorted(pages[file].downloads) != sorted(downloads.values()):

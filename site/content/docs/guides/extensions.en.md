@@ -42,15 +42,19 @@ From an extension's details panel, you can **Reload**, disable, or **Uninstall**
 
 ## Server extensions
 
+On a single Standalone instance, sign in as an administrator and open **Settings → Extensions → Marketplace → Server management** in Desktop or **System → Server extensions** in Web. Select **Marketplace**, choose a version and confirm installation. The extension becomes active without restarting Server. Desktop syncs any paired view. See [online management]({{< relref "/docs/operations/extensions" >}}) for private sources, upgrades and removal.
+
+### Manual installation
+
 Download a [Server](https://agw-ai.dev/extensions/#server) or [Desktop + Server](https://agw-ai.dev/extensions/#combined) ZIP from the Extension Marketplace or choose **Download ZIP** in Desktop. Verify the SHA-256 checksum, stop all relevant Hosts, and extract the complete archive into its own subdirectory under `Extensions:Directory` on every Host. Place `manifest.json` directly inside that subdirectory. Replace the entire subdirectory when updating.
 
-Server extensions run inside AGW Hosts. Administrators place them under `Extensions:Directory` while Hosts are stopped, then restart to load them. Repository workspace extensions include:
+Server extensions run inside AGW Hosts. The repository includes the following extensions.
 
 - **Linear**: lets agents read Linear issues, projects, and comments, with optional write access. See [Integrations]({{< relref "/docs/guides/integrations" >}}).
 - **TaskPilot** ([guide]({{< relref "/docs/guides/taskpilot" >}})): converts subscribed events into user-owned matters and serialized execution rounds, running an Agent or managing GitHub pull request deliveries through the user's GitHub Connection, with a paired Desktop main view.
 - **Feishu** ([guide]({{< relref "/docs/guides/feishu" >}})): provides a Feishu notification channel, card actions, and account binding, with a paired Desktop settings view.
 
-### Enable and use
+### Enable a manually installed extension
 
 Prerequisites: an administrator has placed the extension folder on every participating Host while stopped and restarted the Hosts. See [Server extensions and ACP hosts]({{< relref "/docs/operations/extensions" >}}) for host setup.
 
@@ -66,7 +70,7 @@ Disabling or removing a Server extension preserves its enablement setting, exten
 ## Limitations and next steps
 
 - Desktop extension network access is limited to approved `hostPermissions`. Check the extension details panel for recently blocked requests when troubleshooting.
-- Installing, updating, or removing Server extensions requires stopping all participating Hosts first.
+- Multi-Host deployments require coordinated manual installation and restarts.
 - For host installation and restart procedures, see [Server extensions and ACP hosts]({{< relref "/docs/operations/extensions" >}}).
 - To build your own extension, see [Build Server and Desktop extensions]({{< relref "/docs/development/extension-sdk" >}}).
 

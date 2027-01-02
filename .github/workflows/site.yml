@@ -9,7 +9,11 @@ on:
       - "src/extensions/*/README.zh.md"
       - "src/clients/desktop/scripts/build-bundled-extensions.mjs"
       - "src/clients/desktop/scripts/build-extension-marketplace.mts"
+      - "src/clients/desktop/scripts/extension-marketplace-publication.mts"
+      - "src/clients/desktop/scripts/restore-extension-marketplace.mts"
+      - "src/clients/desktop/scripts/assemble-extension-marketplace.mts"
       - "src/clients/desktop/src/shared/extension-marketplace.ts"
+      - "src/clients/desktop/src/shared/extension-manifest.ts"
       - "src/clients/tools/scripts/render-extension-controls.tsx"
       - ".github/workflows/site.yml"
   push:
@@ -21,7 +25,11 @@ on:
       - "src/extensions/*/README.zh.md"
       - "src/clients/desktop/scripts/build-bundled-extensions.mjs"
       - "src/clients/desktop/scripts/build-extension-marketplace.mts"
+      - "src/clients/desktop/scripts/extension-marketplace-publication.mts"
+      - "src/clients/desktop/scripts/restore-extension-marketplace.mts"
+      - "src/clients/desktop/scripts/assemble-extension-marketplace.mts"
       - "src/clients/desktop/src/shared/extension-marketplace.ts"
+      - "src/clients/desktop/src/shared/extension-manifest.ts"
       - "src/clients/tools/scripts/render-extension-controls.tsx"
       - ".github/workflows/site.yml"
   workflow_dispatch:
@@ -53,14 +61,21 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
         with:
           node-version: "26"
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: "10.0.x"
-      - name: Package and verify extension downloads
+      - name: Assemble and verify published extension downloads
         working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           pnpm install --frozen-lockfile
-          pnpm build:marketplace
+          node_modules/.bin/tsx --test ../site/scripts/marketplace-publication.test.mts
+          bash ../site/scripts/marketplace-release.sh restore "$GITHUB_REPOSITORY" \
+            "$GITHUB_WORKSPACE/src/clients/desktop/.scratch/marketplace-release-history"
+          node_modules/.bin/tsx clients/desktop/scripts/restore-extension-marketplace.mts \
+            https://agw-ai.dev/ "$GITHUB_WORKSPACE/src/clients/desktop/.scratch/marketplace-site-history"
+          node_modules/.bin/tsx clients/desktop/scripts/assemble-extension-marketplace.mts \
+            clients/desktop/.scratch/marketplace \
+            clients/desktop/.scratch/marketplace-release-history \
+            clients/desktop/.scratch/marketplace-site-history
 
       - uses: actions/setup-go@v7
         with:

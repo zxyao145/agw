@@ -42,15 +42,19 @@ Desktop 随安装包内置了一组常用扩展，首次启动时默认启用，
 
 ## Server 扩展
 
+在单实例 Standalone 上，以管理员身份打开 Desktop 的 **Settings → Extensions → Marketplace → Server management** 或 Web 的 **System → Server extensions**。在 **Marketplace** 选择版本并确认安装，Server 无需重启即可启用扩展。Desktop 会自动同步配套视图。配置私有源、升级和卸载的步骤见[在线管理说明]({{< relref "/docs/operations/extensions" >}})。
+
+### 手动安装
+
 在扩展市场下载 [Server](https://agw-ai.dev/zh/extensions/#server) 或 [Desktop + Server](https://agw-ai.dev/zh/extensions/#combined) 扩展的 ZIP。也可以在 Desktop 市场选择 **Download ZIP**。核对 SHA-256 后，停止所有相关 Host，将完整安装包解压到每台 Host 的 `Extensions:Directory` 下独立的子目录，确保 `manifest.json` 位于该子目录的根部。更新时请替换整个子目录。
 
-Server 扩展运行在 AGW Host 进程中，由管理员在停机期间放入 `Extensions:Directory` 并重启生效。常见内置源码扩展包括：
+Server 扩展在 AGW Host 进程中运行。仓库中提供以下扩展。
 
 - **Linear**：让 Agent 读取 Linear 中的 issue、项目与评论，并可按需授予写入权限，参见[配置 Integrations]({{< relref "/docs/guides/integrations" >}})。
 - **TaskPilot**（[使用方法]({{< relref "/docs/guides/taskpilot" >}})）：将事件中心订阅的事件转化为用户自己的事项与串行执行回合，支持驱动 Agent 或通过用户的 GitHub Connection 管理 Pull Request 投递，并提供 Desktop 主视图。
 - **飞书（Feishu）**（[使用方法]({{< relref "/docs/guides/feishu" >}})）：提供飞书通知渠道、卡片交互与账号身份绑定，并提供 Desktop 设置视图。
 
-### 启用与使用步骤
+### 启用手动安装的扩展
 
 前提：管理员已在所有相关 Host 停机时放入扩展目录并完成重启，配置方法见[Server 扩展与 ACP 主机配置]({{< relref "/docs/operations/extensions" >}})。
 
@@ -66,7 +70,7 @@ Server 扩展运行在 AGW Host 进程中，由管理员在停机期间放入 `E
 ## 限制与延伸阅读
 
 - Desktop 扩展的网络访问受其声明并获批的 `hostPermissions` 限制；查看器或后台页异常时，可在扩展详情页查看最近被拦截的请求。
-- Server 扩展的安装、升级与移除都需要在所有参与部署的 Host 停机期间完成。
+- 多 Host 部署仍需手动安装扩展并协调各 Host 重启。
 - 运维部署细节见[Server 扩展与 ACP 主机配置]({{< relref "/docs/operations/extensions" >}})。
 - 开发自定义扩展见[开发 Server 与 Desktop 扩展]({{< relref "/docs/development/extension-sdk" >}})。
 

@@ -9,7 +9,8 @@ module:
     - {source: assets, target: assets}
     - {source: ../src/clients/desktop/.scratch/marketplace, target: assets/extensions}
     - {source: static, target: static}
-    - {source: ../src/clients/desktop/.scratch/marketplace/index.json, target: static/extensions/index.json}
+    - {source: ../src/clients/desktop/.scratch/marketplace, target: static/extensions, files: ['*.zip', 'index.json']}
+    - {source: ../src/clients/desktop/.scratch/marketplace/marketplace, target: static/marketplace}
     - {source: ../src/extensions, target: assets/extension-sources, files: ['*/README.md', '*/README.zh.md', '*/manifest.json']}
 params:
   offline_search: false
