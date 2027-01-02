@@ -57,7 +57,7 @@ const mockExecutions: { conversationId: string; configuredConversationId: string
 const mockSessions: { onMessage(message: AiMessage): void }[] = [];
 const mockExecutionGate: { promise: Promise<void> | null } = { promise: null };
 jest.mock("@agw/chat-native/execution", () => ({
-  MobileExecutionSession: class {
+  ManagedMobileSession: class {
     configuredConversationId = "";
     constructor(options: { onMessage(message: AiMessage): void }) {
       mockSessions.push(options);
@@ -234,7 +234,7 @@ test("a new mobile conversation keeps a draft ID until the server accepts its fi
     expect(draftConversationId).toBeTruthy();
     expect(result.current.selectedConversationId).toBeNull();
 
-    let sending!: Promise<void>;
+    let sending!: ReturnType<typeof result.current.sendMessage>;
     await act(async () => {
       sending = result.current.sendMessage("first", []);
     });

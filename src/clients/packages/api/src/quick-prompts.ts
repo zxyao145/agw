@@ -1,4 +1,4 @@
-import { apiGet, apiPut } from "./client";
+import { apiGet, apiPut, type AgwApiClient } from "./client";
 
 export type QuickPromptKind = "system" | "user";
 export type QuickPrompt = {
@@ -22,8 +22,10 @@ const get = (path: string, options?: unknown) =>
 const put = (path: string, options?: unknown) =>
   apiPut(path as never, options as never) as Promise<unknown>;
 
-export async function listQuickPrompts(): Promise<QuickPrompt[]> {
-  return (await get("/api/quick-prompts")) as QuickPrompt[];
+export async function listQuickPrompts(
+  client: Pick<AgwApiClient, "apiGet"> = { apiGet },
+): Promise<QuickPrompt[]> {
+  return (await client.apiGet("/api/quick-prompts")) as QuickPrompt[];
 }
 
 export async function getQuickPromptManagement(): Promise<QuickPromptManage> {

@@ -15,6 +15,7 @@ import {
   FlatList,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -65,7 +66,10 @@ export function NativeConversationList({
         {
           text: "Delete",
           style: "destructive",
-          onPress: () => void chat.deleteConversation(conversation.conversationId),
+          onPress: () =>
+            void chat
+              .deleteConversation(conversation.conversationId)
+              .catch((error) => Alert.alert("Unable to delete", toMessage(error))),
         },
       ],
     );
@@ -77,17 +81,36 @@ export function NativeConversationList({
         <Text style={styles.brand}>Agw</Text>
         <IconButton icon={X} label="Close history" color={theme.primary} onPress={onClose} />
       </View>
-      <Pressable onPress={() => setProjectPickerOpen(true)} style={styles.projectSelector}>
+      <Pressable
+        onPress={() => {
+          chat.refreshActivity?.();
+          setProjectPickerOpen(true);
+        }}
+        style={styles.projectSelector}
+      >
         <View style={styles.projectCopy}>
           <Text style={styles.eyebrow}>PROJECT</Text>
           <Text numberOfLines={1} style={styles.projectName}>
             {chat.selectedProject?.name ?? "Select project"}
           </Text>
         </View>
+        <ProjectActivity projectId={chat.selectedProjectId} />
         <ChevronDown color={theme.muted} size={18} />
       </Pressable>
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Conversations</Text>
+        {chat.newChat && chat.selectedProjectId ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              chat.newChat?.();
+              onOpenChat();
+            }}
+            style={styles.textButton}
+          >
+            <Text style={styles.textButtonLabel}>New chat</Text>
+          </Pressable>
+        ) : null}
         <IconButton
           icon={RefreshCw}
           label="Refresh conversations"
@@ -99,6 +122,24 @@ export function NativeConversationList({
       <FlatList
         style={styles.listView}
         data={chat.conversations}
+        ListHeaderComponent={
+          <>
+            {chat.drafts?.map((item) => (
+              <Pressable
+                key={item.key.conversationId}
+                onPress={() => selectConversation(item.key.conversationId)}
+                style={[styles.row, item === chat.conversation && styles.rowActive]}
+              >
+                <View style={styles.rowCopy}>
+                  <Text numberOfLines={1} style={styles.rowTitle}>
+                    {item.draft.text || "New conversation"}
+                  </Text>
+                  <Text style={styles.rowMeta}>{item.queue.paused ? "Queue paused" : "Draft"}</Text>
+                </View>
+              </Pressable>
+            ))}
+          </>
+        }
         keyExtractor={(conversation) => conversation.conversationId}
         contentContainerStyle={styles.list}
         refreshing={chat.isHistoryLoading && chat.conversations.length > 0}
@@ -141,6 +182,7 @@ export function NativeConversationList({
         }
         renderItem={({ item: conversation }) => {
           const active = conversation.conversationId === chat.selectedConversationId;
+          const state = chat.conversationState?.(conversation.conversationId);
           return (
             <Pressable
               onPress={() => selectConversation(conversation.conversationId)}
@@ -157,6 +199,7 @@ export function NativeConversationList({
                 </Text>
                 <Text numberOfLines={1} style={styles.rowMeta}>
                   {formatConversationMeta(conversation)}
+                  {state ? " · " + state : ""}
                 </Text>
               </View>
               <View style={styles.rowActions}>
@@ -164,7 +207,6 @@ export function NativeConversationList({
                   icon={Pencil}
                   label={`Rename ${conversation.title}`}
                   size={17}
-                  disabled={chat.isExecuting}
                   onPress={(event) => {
                     event.stopPropagation();
                     setEditing(conversation);
@@ -175,7 +217,9 @@ export function NativeConversationList({
                   label={`Delete ${conversation.title}`}
                   size={17}
                   color={theme.danger}
-                  disabled={chat.isExecuting}
+                  disabled={
+                    state === "Running" || state === "Needs input" || state === "Queue paused"
+                  }
                   onPress={(event) => {
                     event.stopPropagation();
                     remove(conversation);
@@ -230,6 +274,18 @@ function ConversationCreatorIcon({ extensionId }: { extensionId: string | null }
   );
 }
 
+function ProjectActivity({ projectId }: { projectId: string | null }) {
+  const chat = useNativeChat();
+  const state = projectId ? chat.projectActivity?.[projectId] : null;
+  if (!state) return null;
+  return (
+    <Text style={styles.activity}>
+      {state.running === null ? "Status unavailable" : state.running + " running"}
+      {state.waiting ? " · Needs input" : ""}
+    </Text>
+  );
+}
+
 function ProjectPicker({
   open,
   onClose,
@@ -245,15 +301,21 @@ function ProjectPicker({
       <Pressable style={styles.backdrop} onPress={onClose}>
         <View style={styles.sheet}>
           <Text style={styles.dialogTitle}>Choose a project</Text>
-          {chat.projects.map((project) => (
-            <Pressable
-              key={project.id}
-              onPress={() => onSelect(project.id)}
-              style={[styles.option, project.id === chat.selectedProjectId && styles.optionActive]}
-            >
-              <Text style={styles.optionText}>{project.name}</Text>
-            </Pressable>
-          ))}
+          <ScrollView>
+            {chat.projects.map((project) => (
+              <Pressable
+                key={project.id}
+                onPress={() => onSelect(project.id)}
+                style={[
+                  styles.option,
+                  project.id === chat.selectedProjectId && styles.optionActive,
+                ]}
+              >
+                <Text style={styles.optionText}>{project.name}</Text>
+                <ProjectActivity projectId={project.id} />
+              </Pressable>
+            ))}
+          </ScrollView>
         </View>
       </Pressable>
     </Modal>
@@ -336,6 +398,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   projectCopy: { flex: 1 },
+  activity: { color: theme.muted, fontSize: 12, fontVariant: ["tabular-nums"], marginRight: 8 },
   eyebrow: { color: theme.muted, fontFamily: theme.fontSemibold, fontSize: 10, letterSpacing: 1.2 },
   projectName: { color: theme.ink, fontFamily: theme.fontMedium, fontSize: 15, marginTop: 3 },
   sectionHeader: {
@@ -387,6 +450,7 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(26, 27, 31, 0.32)" },
   centerBackdrop: { justifyContent: "center", padding: 24 },
   sheet: {
+    maxHeight: "85%",
     padding: 18,
     paddingBottom: 30,
     borderTopLeftRadius: 22,

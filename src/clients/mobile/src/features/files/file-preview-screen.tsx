@@ -1,4 +1,5 @@
 import { router } from "expo-router";
+import { createUuidV7 } from "@agw/api";
 import { ChevronLeft, MoreHorizontal, Trash2 } from "lucide-react-native";
 import React from "react";
 import {
@@ -20,32 +21,22 @@ import { useWorkspace } from "@/features/workspace/workspace-provider";
 import { getErrorMessage } from "@/lib/errors";
 import { colors, layout, radius, typography } from "@/theme/tokens";
 
-type LineComment = {
-  id: string;
-  line: number;
-  text: string;
-  projectId: string;
-  directoryId: string | null;
-  path: string;
-};
-type PreviewLine = {
-  key: string;
-  line: number;
-  text: string;
-  kind: "normal" | "added" | "deleted" | "meta";
-};
+import { toPreviewLines, type PreviewLine } from "./preview-lines";
 
 export function FilePreviewScreen({
   path,
   diff,
   directoryId,
   projectId: requestedProjectId,
+  initialLine,
 }: {
   path: string;
   diff: boolean;
   directoryId?: string;
   projectId?: string;
+  initialLine?: number;
 }): React.JSX.Element {
+  "use no memo";
   const insets = useSafeAreaInsets();
   const workspace = useWorkspace();
   const projectId = requestedProjectId ?? workspace.selectedProjectId;
@@ -53,8 +44,17 @@ export function FilePreviewScreen({
     .find((project) => project.id === projectId)
     ?.additionalDirectories?.find((directory) => directory.id === directoryId)?.path;
   const [lines, setLines] = React.useState<PreviewLine[]>([]);
-  const [comments, setComments] = React.useState<LineComment[]>([]);
-  const [selectedLine, setSelectedLine] = React.useState<number | null>(null);
+  const [source] = React.useState(workspace.conversation);
+  const conversation =
+    source === workspace.conversation && source?.key.projectId === projectId ? source : undefined;
+  const comments =
+    conversation?.draft.comments.filter(
+      (comment) =>
+        comment.filePath === path && (comment.directoryId ?? null) === (directoryId || null),
+    ) ?? [];
+  const [selectedLine, setSelectedLine] = React.useState<PreviewLine | null>(null);
+  const list = React.useRef<FlatList<PreviewLine>>(null);
+  const [editing, setEditing] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const loadGenerationRef = React.useRef(0);
@@ -65,15 +65,12 @@ export function FilePreviewScreen({
     setLoading(true);
     setError(null);
     try {
-      const content = diff
-        ? (
-            await workspace.filesService.getFileDiff(
-              projectId,
-              path,
-              undefined,
-              directoryId || null,
-            )
-          ).diff
+      const result = diff
+        ? await workspace.filesService.getFileDiff(projectId, path, undefined, directoryId || null)
+        : null;
+      if (result?.isBinary) throw new Error("Binary file. Line comments are unavailable.");
+      const content = result
+        ? result.diff
         : await workspace.filesService.readFile(projectId, path, directoryId || null);
       if (generation !== loadGenerationRef.current) return;
       setLines(toPreviewLines(content, diff));
@@ -84,13 +81,20 @@ export function FilePreviewScreen({
     }
   }, [diff, path, directoryId, workspace.filesService, projectId]);
   React.useEffect(() => {
-    setComments([]);
+    setEditing(null);
     setSelectedLine(null);
     void load();
     return () => {
       loadGenerationRef.current += 1;
     };
   }, [load]);
+  React.useEffect(() => {
+    if (!initialLine || !lines[initialLine - 1] || loading) return;
+    const frame = requestAnimationFrame(() =>
+      list.current?.scrollToIndex({ index: initialLine - 1, animated: false, viewPosition: 0.3 }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [initialLine, lines, loading]);
 
   const deleteFile = () =>
     Alert.alert(`Delete ${fileName(path)}?`, "This cannot be undone.", [
@@ -163,6 +167,11 @@ export function FilePreviewScreen({
         </View>
       ) : (
         <FlatList
+          ref={list}
+          onScrollToIndexFailed={({ averageItemLength, index }) =>
+            list.current?.scrollToOffset({ offset: averageItemLength * index, animated: false })
+          }
+          ListEmptyComponent={<Text style={styles.path}>No text changes</Text>}
           data={lines}
           keyExtractor={(item) => item.key}
           contentContainerStyle={[styles.lines, { paddingBottom: insets.bottom + 24 }]}
@@ -170,9 +179,14 @@ export function FilePreviewScreen({
           renderItem={({ item }) => (
             <View>
               <Pressable
-                onPress={() => item.kind !== "meta" && setSelectedLine(item.line)}
+                onPress={() => {
+                  if (!conversation || item.kind === "meta") return;
+                  setEditing(null);
+                  setSelectedLine(item);
+                }}
                 style={[
                   styles.line,
+                  item.line === initialLine && styles.highlight,
                   item.kind === "added" && styles.added,
                   item.kind === "deleted" && styles.deleted,
                   item.kind === "meta" && styles.meta,
@@ -184,18 +198,31 @@ export function FilePreviewScreen({
                 </Text>
               </Pressable>
               {comments
-                .filter((comment) => comment.line === item.line)
+                .filter((comment) => comment.lineNumber === item.line && comment.side === item.side)
                 .map((comment) => (
                   <View key={comment.id} style={styles.comment}>
-                    <Text style={styles.commentText}>{comment.text}</Text>
+                    <Text
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setEditing(comment.id);
+                        setSelectedLine(item);
+                      }}
+                      style={styles.commentText}
+                    >
+                      {comment.content}
+                    </Text>
                     <IconButton
                       icon={Trash2}
                       label="Delete line comment"
                       color={colors.danger}
                       size={15}
-                      onPress={() =>
-                        setComments((current) => current.filter((item) => item.id !== comment.id))
-                      }
+                      onPress={() => {
+                        if (!conversation) return;
+                        conversation.draft.comments = conversation.draft.comments.filter(
+                          (c) => c.id !== comment.id,
+                        );
+                        conversation.change();
+                      }}
                     />
                   </View>
                 ))}
@@ -204,20 +231,25 @@ export function FilePreviewScreen({
         />
       )}
       <CommentDialog
-        line={selectedLine}
+        line={selectedLine?.line ?? null}
+        initial={comments.find((c) => c.id === editing)?.content ?? ""}
         onClose={() => setSelectedLine(null)}
         onSave={(text) => {
-          setComments((current) => [
-            ...current,
+          if (!conversation || !selectedLine) return;
+          conversation.draft.comments = [
+            ...conversation.draft.comments.filter((c) => c.id !== editing),
             {
-              id: `${Date.now()}-${selectedLine}`,
-              line: selectedLine!,
-              text,
+              id: editing ?? createUuidV7(),
+              lineNumber: selectedLine.line,
+              side: selectedLine.side,
+              content: text,
               projectId: projectId!,
               directoryId: directoryId || null,
-              path,
+              directoryName: directoryPath,
+              filePath: path,
             },
-          ]);
+          ];
+          conversation.change();
           setSelectedLine(null);
         }}
       />
@@ -227,15 +259,17 @@ export function FilePreviewScreen({
 
 function CommentDialog({
   line,
+  initial,
   onClose,
   onSave,
 }: {
   line: number | null;
+  initial: string;
   onClose(): void;
   onSave(text: string): void;
 }): React.JSX.Element {
   const [text, setText] = React.useState("");
-  React.useEffect(() => setText(""), [line]);
+  React.useEffect(() => setText(initial), [line, initial]);
   return (
     <Modal transparent animationType="fade" visible={line !== null} onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -266,28 +300,6 @@ function CommentDialog({
       </View>
     </Modal>
   );
-}
-
-function toPreviewLines(content: string, diff: boolean): PreviewLine[] {
-  let lineNumber = 0;
-  return content.split("\n").map((text, index) => {
-    const meta =
-      diff &&
-      (text.startsWith("diff --git") ||
-        text.startsWith("index ") ||
-        text.startsWith("@@") ||
-        text.startsWith("---") ||
-        text.startsWith("+++"));
-    const kind: PreviewLine["kind"] = meta
-      ? "meta"
-      : diff && text.startsWith("+")
-        ? "added"
-        : diff && text.startsWith("-")
-          ? "deleted"
-          : "normal";
-    if (!meta) lineNumber += 1;
-    return { key: `${index}-${text}`, line: lineNumber, text, kind };
-  });
 }
 
 function fileName(path: string): string {
@@ -339,6 +351,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   added: { backgroundColor: colors.successSoft },
+  highlight: { backgroundColor: colors.warningSoft },
   deleted: { backgroundColor: colors.dangerSoft },
   meta: { backgroundColor: colors.primarySoft, paddingHorizontal: 10, marginTop: 4 },
   metaText: { color: colors.primary, fontFamily: "Menlo" },

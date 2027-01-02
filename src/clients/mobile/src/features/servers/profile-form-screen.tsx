@@ -66,7 +66,7 @@ export function ProfileFormScreen({ profileId }: { profileId?: string }): React.
   };
 
   const save = () => {
-    if (workspace.isExecuting && session.activeProfile?.id === profile?.id) {
+    if (workspace.isAnyExecuting && session.activeProfile?.id === profile?.id) {
       Alert.alert(
         "Execution in progress",
         "Stop the current execution before editing this server.",

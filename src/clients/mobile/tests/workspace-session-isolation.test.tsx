@@ -11,7 +11,7 @@ import React from "react";
 
 const mockDispose = jest.fn(async () => undefined);
 jest.mock("@agw/chat-native/execution", () => ({
-  MobileExecutionSession: class {
+  ManagedMobileSession: class {
     async configure() {}
     async execute() {}
     dispose = mockDispose;

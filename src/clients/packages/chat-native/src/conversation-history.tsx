@@ -77,6 +77,10 @@ export type NativeConversationHistoryHandle = {
 };
 
 export type NativeConversationHistoryProps = {
+  onLinkPress?: (href: string) => void;
+  onLoadOlder?: () => void;
+  loadingOlder?: boolean;
+  onRetry?: () => void;
   items: ConversationRenderItem[];
   conversationKey?: string;
   loading?: boolean;
@@ -93,6 +97,7 @@ export type NativeConversationHistoryProps = {
 };
 
 export type NativeConversationHistoryHostProps = Omit<NativeConversationHistoryProps, "items"> & {
+  historyTurns?: readonly import("@agw/api").ConversationHistoryTurn[];
   isCurrentTurnActive?: boolean;
   messages: import("@agw/api").AiMessage[];
   activeAgentId?: string | null;
@@ -107,6 +112,7 @@ export const NativeConversationHistoryHost = React.forwardRef<
 >(function NativeConversationHistoryHost(
   {
     messages,
+    historyTurns,
     pendingInteractions,
     checkpointAvailability,
     activeAgentId,
@@ -122,13 +128,21 @@ export const NativeConversationHistoryHost = React.forwardRef<
   const renderOptions = React.useMemo(
     () => ({
       isCurrentTurnActive: active,
+      historyTurns,
       activeAgentId,
       agentResultFormats,
       pendingInteractions,
       checkpointAvailability,
       collapseToolRuns: false,
     }),
-    [active, checkpointAvailability, pendingInteractions, activeAgentId, agentResultFormats],
+    [
+      active,
+      historyTurns,
+      checkpointAvailability,
+      pendingInteractions,
+      activeAgentId,
+      agentResultFormats,
+    ],
   );
   const items = React.useMemo(
     () => buildRenderModel(messages, renderOptions).items,
@@ -144,12 +158,19 @@ export const NativeConversationHistoryHost = React.forwardRef<
   );
 });
 
+const defaultOpenLink = (href: string): void => void Linking.openURL(href);
+const OpenLink = React.createContext(defaultOpenLink);
+
 export const NativeConversationHistory = React.forwardRef<
   NativeConversationHistoryHandle,
   NativeConversationHistoryProps
 >(function NativeConversationHistory(
   {
     items: renderItems,
+    onLinkPress,
+    onLoadOlder,
+    loadingOlder,
+    onRetry,
     conversationKey,
     loading = false,
     reconnectState = null,
@@ -193,7 +214,7 @@ export const NativeConversationHistory = React.forwardRef<
 
   React.useEffect(() => {
     autoScrollRef.current = createAutoScrollState();
-  }, [items[0]?.key]);
+  }, [conversationKey]);
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -221,9 +242,14 @@ export const NativeConversationHistory = React.forwardRef<
   }
 
   return (
-    <>
+    <OpenLink.Provider value={onLinkPress ?? defaultOpenLink}>
       {items.length === 0 ? (
         <View style={styles.empty}>
+          {onLoadOlder ? (
+            <Pressable onPress={onLoadOlder} disabled={loadingOlder}>
+              <Text style={styles.status}>Load earlier messages</Text>
+            </Pressable>
+          ) : null}
           <Text style={styles.emptyTitle}>Start a conversation</Text>
           <Text style={styles.emptyText}>
             Choose an agent, then ask Agw to work with the selected project.
@@ -233,6 +259,22 @@ export const NativeConversationHistory = React.forwardRef<
         <FlatList
           ref={listRef}
           data={items}
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          ListHeaderComponent={
+            onLoadOlder ? (
+              <Pressable
+                disabled={loadingOlder}
+                onPress={() => {
+                  autoScrollRef.current.shouldAutoScroll = false;
+                  onLoadOlder();
+                }}
+              >
+                <Text style={styles.status}>
+                  {loadingOlder ? "Loading…" : "Load earlier messages"}
+                </Text>
+              </Pressable>
+            ) : null
+          }
           keyExtractor={(item) => item.key}
           contentContainerStyle={styles.list}
           keyboardDismissMode="interactive"
@@ -280,7 +322,12 @@ export const NativeConversationHistory = React.forwardRef<
         </Text>
       ) : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
-    </>
+      {onRetry && (error || reconnectState?.status === "failed") ? (
+        <Pressable onPress={onRetry}>
+          <Text style={styles.status}>Retry</Text>
+        </Pressable>
+      ) : null}
+    </OpenLink.Provider>
   );
 });
 
@@ -564,6 +611,7 @@ function NativeContent({
   styles: ReturnType<typeof createStyles>;
   theme: NativeChatTheme;
 }) {
+  const open = React.useContext(OpenLink);
   if (content.type === "image") {
     return (
       <ExpoImage source={{ uri: content.uri }} contentFit="contain" style={styles.messageImage} />
@@ -571,7 +619,7 @@ function NativeContent({
   }
   if (content.type === "uri") {
     return (
-      <Pressable onPress={() => void Linking.openURL(content.uri)} style={styles.linkRow}>
+      <Pressable onPress={() => open(content.uri)} style={styles.linkRow}>
         <LinkIcon color={theme.primary} size={15} />
         <Text numberOfLines={2} style={styles.linkText}>
           {content.name || content.uri}
@@ -618,6 +666,7 @@ function NativeContent({
 }
 
 function NativeMarkdown({ value, theme }: { value: string; theme: NativeChatTheme }) {
+  const open = React.useContext(OpenLink);
   const markdown = React.useMemo(() => padInlineCode(normalizeMathDelimiters(value)), [value]);
   const markdownStyle = React.useMemo<MarkdownStyle>(
     () => ({
@@ -660,7 +709,7 @@ function NativeMarkdown({ value, theme }: { value: string; theme: NativeChatThem
       flavor="github"
       markdownStyle={markdownStyle}
       allowTrailingMargin={false}
-      onLinkPress={({ url }) => void Linking.openURL(url)}
+      onLinkPress={({ url }) => open(url)}
     />
   );
 }

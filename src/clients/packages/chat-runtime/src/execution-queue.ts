@@ -1,5 +1,5 @@
 import type { AiMessage } from "@agw/api";
-import type { ChatImageAttachment } from "@agw/chat-core";
+import type { ChatImageAttachment, FileComment } from "@agw/chat-core";
 
 import type { ExecutionTarget } from "./execution-session";
 
@@ -13,6 +13,7 @@ export type ExecutionSubmission = {
   attachments: readonly ChatImageAttachment[];
   /** 附带的代码评论数量，用于判断能否提交与展示。The number of attached code comments, for submit checks and display. */
   fileCommentCount: number;
+  fileComments?: readonly FileComment[];
   /**
    * 用条目当前的文字生成用户消息；代码评论等附加内容由提交方封装在这里。
    * Creates the user message from the entry's current text; the submitter wraps code comments and other extras here.

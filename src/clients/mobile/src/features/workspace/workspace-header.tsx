@@ -39,7 +39,8 @@ export function WorkspaceHeader({
       { text: "Quick Text", onPress: composer.openQuickText },
       ...(workspace.selectedConversationId &&
       workspace.readyConversationId === workspace.selectedConversationId &&
-      !workspace.isExecuting
+      !workspace.isExecuting &&
+      !workspace.conversation?.busy
         ? [
             {
               text: "Clear Conversation",
