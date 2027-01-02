@@ -194,7 +194,12 @@ internal sealed class TurnAcceptanceService
 
             var accepted = CreateAcceptedTurn(registration, result, request.UserId, resolved.TurnId);
             if (_durable == null)
-                InProcessTurns.Register(resolved.Task.ProjectId, result.Turn.ConversationId, accepted.Broadcast!);
+                InProcessTurns.Register(
+                    resolved.Task.ProjectId,
+                    result.Turn.ConversationId,
+                    accepted.Broadcast!,
+                    registration.ExtensionPins.Select(pin => pin.ExtensionId).ToArray()
+                );
             if (_conversations != null)
                 await _conversations.TurnAcceptedAsync(
                     request.UserId,

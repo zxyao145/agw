@@ -15,6 +15,124 @@ namespace Agw.Extensions.Tests;
 public sealed class ExtensionPackageCatalogTests
 {
     [Fact]
+    public async Task PrepareAsync_CombinedArchive_PreservesSourceAndVerifiesManualFiles()
+    {
+        var root = CreateTestDirectory();
+        try
+        {
+            var id = Guid.CreateVersion7();
+            await WriteExtensionAsync(root, "manual", id);
+            var catalog = CreateCatalog(root);
+            await catalog.InitializeAsync(TestContext.Current.CancellationToken);
+            Assert.Null(Assert.Single(catalog.GetEntries()).SourceArchivePath);
+            var source = await CreateZipAsync(Path.Combine(root, "Extensions", "manual"));
+
+            var prepared = await catalog.PrepareAsync(source, TestContext.Current.CancellationToken);
+            await catalog.ValidateReplacementAsync(prepared, TestContext.Current.CancellationToken);
+
+            Assert.NotNull(prepared.SourcePackageHash);
+            Assert.NotNull(prepared.SourceArchivePath);
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(source)), prepared.SourcePackageHash);
+            Assert.Equal(catalog.GetSourceArchivePath(prepared.SourcePackageHash), prepared.SourceArchivePath);
+            Assert.Equal(
+                source,
+                await File.ReadAllBytesAsync(prepared.SourceArchivePath, TestContext.Current.CancellationToken)
+            );
+            Assert.NotEqual(prepared.SourceArchivePath, prepared.ArchivePath);
+            var secondSource = await CreateZipAsync(
+                Path.Combine(root, "Extensions", "manual"),
+                CompressionLevel.NoCompression
+            );
+            var second = await catalog.PrepareAsync(secondSource, TestContext.Current.CancellationToken);
+            Assert.NotNull(second.SourceArchivePath);
+            Assert.NotEqual(prepared.SourcePackageHash, second.SourcePackageHash);
+            Assert.Equal(prepared.ReleaseHash, second.ReleaseHash);
+            Assert.Equal(prepared.PackageHash, second.PackageHash);
+            Assert.Equal(
+                secondSource,
+                await File.ReadAllBytesAsync(second.SourceArchivePath, TestContext.Current.CancellationToken)
+            );
+            using var desktop = ZipFile.OpenRead(prepared.ArchivePath);
+            Assert.Equal(
+                new[] { "desktop/index.html", "manifest.json" },
+                desktop.Entries.Select(entry => entry.FullName).Order()
+            );
+
+            await WriteExtensionAsync(root, "changed-manifest", id, name: "different-name");
+            var changed = await catalog.PrepareAsync(
+                await CreateZipAsync(Path.Combine(root, "Extensions", "changed-manifest")),
+                TestContext.Current.CancellationToken
+            );
+            var conflict = await Assert.ThrowsAsync<AgwException>(() =>
+                catalog.ValidateReplacementAsync(changed, TestContext.Current.CancellationToken)
+            );
+            Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, conflict.Code);
+
+            await WriteExtensionAsync(
+                root,
+                "duplicate-name",
+                Guid.CreateVersion7(),
+                name: catalog.GetEntries().Single().Manifest.Name
+            );
+            var duplicate = await catalog.PrepareAsync(
+                await CreateZipAsync(Path.Combine(root, "Extensions", "duplicate-name")),
+                TestContext.Current.CancellationToken
+            );
+            var duplicateError = await Assert.ThrowsAsync<AgwException>(() =>
+                catalog.ValidateReplacementAsync(duplicate, TestContext.Current.CancellationToken)
+            );
+            Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, duplicateError.Code);
+
+            await File.WriteAllTextAsync(
+                Path.Combine(root, "Extensions", "manual", "server", "entry.dll"),
+                "changed",
+                TestContext.Current.CancellationToken
+            );
+            var error = await Assert.ThrowsAsync<AgwException>(() =>
+                catalog.ValidateReplacementAsync(prepared, TestContext.Current.CancellationToken)
+            );
+            Assert.Equal(ErrorCodes.ExtensionPackageInvalid.Code, error.Code);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(2, null)]
+    [InlineData(1, "9999.0.0")]
+    public async Task PrepareAsync_UnsupportedServerVersion_RejectsPackage(int apiVersion, string? minHostVersion)
+    {
+        var root = CreateTestDirectory();
+        try
+        {
+            await WriteExtensionAsync(
+                root,
+                "unsupported",
+                Guid.CreateVersion7(),
+                apiVersion: apiVersion,
+                minHostVersion: minHostVersion
+            );
+            var contentRoot = Path.Combine(root, "content");
+            Directory.CreateDirectory(contentRoot);
+            var catalog = CreateCatalog(contentRoot);
+            await catalog.InitializeAsync(TestContext.Current.CancellationToken);
+            var source = await CreateZipAsync(Path.Combine(root, "Extensions", "unsupported"));
+
+            var error = await Assert.ThrowsAsync<AgwException>(() =>
+                catalog.PrepareAsync(source, TestContext.Current.CancellationToken)
+            );
+
+            Assert.Equal(ErrorCodes.ExtensionVersionMismatch.Code, error.Code);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task GetDesktopPackageAsync_ValidatedSnapshot_StreamsOnlyDesktopResources()
     {
         var root = CreateTestDirectory();
@@ -299,6 +417,25 @@ public sealed class ExtensionPackageCatalogTests
         return new ExtensionPackageCatalog(builder.Environment, cache, options);
     }
 
+    private static async Task<byte[]> CreateZipAsync(
+        string directory,
+        CompressionLevel compression = CompressionLevel.Optimal
+    )
+    {
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                var entry = archive.CreateEntry(Path.GetRelativePath(directory, path).Replace('\\', '/'), compression);
+                await using var output = entry.Open();
+                await using var input = File.OpenRead(path);
+                await input.CopyToAsync(output, TestContext.Current.CancellationToken);
+            }
+        }
+        return stream.ToArray();
+    }
+
     private static string CreateTestDirectory()
     {
         var directory = Path.Combine(
@@ -318,7 +455,9 @@ public sealed class ExtensionPackageCatalogTests
         string content = "entry",
         string? expectedContent = null,
         bool invalidPath = false,
-        string desktopEntry = "desktop/index.html"
+        string desktopEntry = "desktop/index.html",
+        int apiVersion = 1,
+        string? minHostVersion = null
     )
     {
         var extensionDirectory = Path.Combine(contentRoot, "Extensions", directoryName);
@@ -353,7 +492,8 @@ public sealed class ExtensionPackageCatalogTests
                 targets = (int)(ExtensionTarget.Server | ExtensionTarget.Desktop),
                 server = new
                 {
-                    apiVersion = 1,
+                    apiVersion,
+                    minHostVersion,
                     entryAssembly = "server/entry.dll",
                     entryType = "Extension.Entry",
                 },

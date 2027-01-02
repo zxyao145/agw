@@ -226,6 +226,11 @@ export class ServerExtensionSync {
     return this.pending;
   }
 
+  public async refreshAfterChange(): Promise<void> {
+    if (this.pending) await this.pending;
+    await this.refresh(true);
+  }
+
   private readonly onFocus = (): void => this.schedule();
 
   private readonly onVisibilityChange = (): void => {

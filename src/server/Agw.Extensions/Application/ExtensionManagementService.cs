@@ -1,3 +1,4 @@
+using Agw.Extensions.Application.Marketplace;
 using Agw.Extensions.Application.Packages;
 using Agw.Extensions.Application.Persistence;
 using Agw.Extensions.Application.Runtime;
@@ -15,13 +16,15 @@ public sealed class ExtensionManagementService
     private readonly IExtensionPackageCatalog _catalog;
     private readonly IExtensionNodeReconciler _worker;
     private readonly IExtensionRuntime _runtime;
+    private readonly MarketplaceOperations _operations;
 
     public ExtensionManagementService(
         ICurrentUser user,
         IExtensionEnablementStore enablement,
         IExtensionPackageCatalog catalog,
         IExtensionNodeReconciler worker,
-        IExtensionRuntime runtime
+        IExtensionRuntime runtime,
+        MarketplaceOperations operations
     )
     {
         _user = user;
@@ -29,6 +32,7 @@ public sealed class ExtensionManagementService
         _catalog = catalog;
         _worker = worker;
         _runtime = runtime;
+        _operations = operations;
     }
 
     public async Task<IReadOnlyList<ExtensionManagementStatus>> ListAsync(CancellationToken cancellationToken)
@@ -54,6 +58,12 @@ public sealed class ExtensionManagementService
         if (request.ExtensionId == Guid.Empty)
             throw new AgwException(ErrorCodes.InvalidParam);
 
+        using var gate = await _operations.Gate.LockAsync(cancellationToken);
+        if (enabled && _operations.SuspendedIds.Contains(request.ExtensionId))
+            throw new AgwException(
+                ErrorCodes.ExtensionOperationConflict,
+                "Repair the Marketplace installation before enabling it."
+            );
         var entry = _catalog.GetEntries().SingleOrDefault(entry => entry.ExtensionId == request.ExtensionId);
         if (entry is null)
             throw new AgwException(ErrorCodes.ExtensionNotFound);

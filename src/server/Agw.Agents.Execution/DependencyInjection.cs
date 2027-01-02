@@ -146,6 +146,9 @@ public static class DependencyInjection
         }
         services.AddSingleton<TurnBroadcastRegistry>();
         services.AddSingleton<InProcessTurnRegistry>();
+        services.AddSingleton<Agw.Agents.Contracts.Execution.IInProcessExtensionExecutionUsage>(provider =>
+            provider.GetRequiredService<InProcessTurnRegistry>()
+        );
         services.AddSingleton<QuestionDispatcher>();
         services.AddScoped<IQuestionResponseFacade, QuestionResponseFacade>();
         if (executionOptions.Provider == ExecutionProvider.InProcess)

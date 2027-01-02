@@ -75,16 +75,23 @@ export function sortExtensionsByName(extensions: readonly ExtensionState[]): Ext
 }
 
 /**
- * 按 `category` 筛选；没有参数时返回全部，未知分类返回 null。
- * Filters by `category`; no parameter returns everything and an unknown category returns null.
+ * 按 `category` 筛选已安装的扩展，保留 Server 包错误，隐藏仅有缓存的扩展。
+ * Filter installed extensions by category, keeping Server package errors and hiding cache-only entries.
  */
 export function extensionsInCategory(
   extensions: readonly ExtensionState[],
   category: string | null,
 ): readonly ExtensionState[] | null {
-  if (category === null) return extensions;
-  const filter = Object.hasOwn(EXTENSION_CATEGORIES, category)
-    ? EXTENSION_CATEGORIES[category]
-    : null;
-  return filter ? extensions.filter((extension) => filter.matches(extension)) : null;
+  if (category !== null && !Object.hasOwn(EXTENSION_CATEGORIES, category)) return null;
+  return extensions.filter((extension) => {
+    const { installed } = extension;
+    if (
+      installed.source === "server" &&
+      installed.serverAvailable === false &&
+      installed.validation === "valid"
+    ) {
+      return false;
+    }
+    return category === null || EXTENSION_CATEGORIES[category].matches(extension);
+  });
 }

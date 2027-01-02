@@ -40,6 +40,7 @@ async function readSkillIds(page: Page): Promise<string[]> {
 }
 
 async function toggle(page: Page, credentials: Credentials, enabled: boolean) {
+  const extension = page.locator(`[data-server-extension-id="${credentials.extensionId}"]`);
   const kind = enabled ? "enable" : "disable";
   const requestPromise = page.waitForRequest(
     (request) =>
@@ -50,11 +51,8 @@ async function toggle(page: Page, credentials: Credentials, enabled: boolean) {
       new URL(response.url()).pathname === `/api/extensions/${kind}` &&
       response.request().method() === "POST",
   );
-  await page
-    .getByRole("button", {
-      name: `${enabled ? "Enable" : "Disable"} ${credentials.extensionDisplayName}`,
-      exact: true,
-    })
+  await extension
+    .getByRole("button", { name: enabled ? "Enable" : "Disable", exact: true })
     .click();
   const request = await requestPromise;
   expect(request.postDataJSON()).toEqual({ extensionId: credentials.extensionId });
@@ -65,10 +63,7 @@ async function toggle(page: Page, credentials: Credentials, enabled: boolean) {
     .toBe(enabled ? "Active" : "Disabled");
   expect((await readStatus(page)).isEnabled).toBe(enabled);
   await expect(
-    page.getByRole("button", {
-      name: `${enabled ? "Disable" : "Enable"} ${credentials.extensionDisplayName}`,
-      exact: true,
-    }),
+    extension.getByRole("button", { name: enabled ? "Disable" : "Enable", exact: true }),
   ).toBeEnabled();
 }
 
@@ -97,14 +92,13 @@ test("admin enables startup-discovered extensions through the real Web app and H
   await expect(
     page.getByRole("complementary").getByRole("link", { name: "Server extensions", exact: true }),
   ).toHaveAttribute("href", "/extensions");
-  const row = page.getByRole("row").filter({ hasText: credentials.extensionDisplayName });
-  await expect(row).toBeVisible();
+  const row = page.locator(`[data-server-extension-id="${credentials.extensionId}"]`);
+  await expect(row.getByRole("heading", { name: credentials.extensionDisplayName })).toBeVisible();
   await expect(row).toContainText("1.0.0");
   await expect(row).toContainText("Server");
   await expect(row).toContainText("Disabled");
-  await expect(
-    row.getByRole("cell", { name: credentials.extensionAuthor, exact: true }),
-  ).toBeVisible();
+  await expect(row).toContainText(credentials.extensionAuthor);
+  await expect(row.getByText("Manual", { exact: true })).toBeVisible();
   expect(await readStatus(page)).toMatchObject({
     id: credentials.extensionId,
     author: credentials.extensionAuthor,

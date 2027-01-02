@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agw.Auth.Contracts;
 using Agw.Events.Application.Persistence;
 using Agw.Events.Domain.Behaviors;
+using Agw.Extensions.Contracts;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Entities.Events;
@@ -18,13 +19,15 @@ public sealed class EventScheduleRunner
     private readonly IEventScheduledPublisher _publisher;
     private readonly IApplicationLock _applicationLock;
     private readonly TimeProvider _timeProvider;
+    private readonly IExtensionEventSuspensions _suspensions;
 
     public EventScheduleRunner(
         IEventsDbContext db,
         IEventIngestTransaction transaction,
         IEventScheduledPublisher publisher,
         IApplicationLock applicationLock,
-        TimeProvider timeProvider
+        TimeProvider timeProvider,
+        IExtensionEventSuspensions suspensions
     )
     {
         _db = db;
@@ -32,6 +35,7 @@ public sealed class EventScheduleRunner
         _publisher = publisher;
         _applicationLock = applicationLock;
         _timeProvider = timeProvider;
+        _suspensions = suspensions;
     }
 
     public async Task<bool> RunAsync(Guid scheduleId, CancellationToken cancellationToken)
@@ -41,11 +45,21 @@ public sealed class EventScheduleRunner
             .SingleOrDefaultAsync(row => row.Id == scheduleId, cancellationToken);
         if (identity is null)
             return false;
+        await using var extensionLease = EventManagedBy.IsExtension(identity.CallerKey)
+            ? await _applicationLock.AcquireAsync($"events:extension-schedules:{identity.CallerKey}", cancellationToken)
+            : null;
+        if (
+            extensionLease is not null
+            && _suspensions.SuspendedIds.Any(id => EventManagedBy.ForExtension(id) == identity.CallerKey)
+        )
+            return false;
         await using var lease = await _applicationLock.AcquireAsync(
             $"events:schedule:{UserInfoUtil.RequiredUserId}:{identity.CallerKey}:{identity.BusinessKey}",
             cancellationToken
         );
-        var schedule = await _db.EventSchedules.SingleAsync(row => row.Id == scheduleId, cancellationToken);
+        var schedule = await _db.EventSchedules.SingleOrDefaultAsync(row => row.Id == scheduleId, cancellationToken);
+        if (schedule is null)
+            return false;
         var now = _timeProvider.GetUtcNow();
         if (schedule.State != EventScheduleState.Active || schedule.DueAt is not { } planned || planned > now)
             return false;
@@ -69,6 +83,7 @@ public sealed class EventScheduleRunner
             {
                 await _publisher.StageAsync(schedule, draft, token);
                 new EventScheduleBehavior(schedule).Fire(planned, NextDueAt(schedule, now));
+                extensionLease?.HandleLostToken.ThrowIfCancellationRequested();
                 lease.HandleLostToken.ThrowIfCancellationRequested();
             },
             cancellationToken

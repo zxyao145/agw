@@ -16,7 +16,11 @@
   "dependencies": {
     "@agw/api": "workspace:*",
     "@agw/auth": "workspace:*",
-    "@agw/components": "workspace:*"
+    "@agw/components": "workspace:*",
+    "semver": "catalog:"
+  },
+  "devDependencies": {
+    "@types/semver": "catalog:"
   },
   "peerDependencies": {
     "lucide-react": "catalog:",

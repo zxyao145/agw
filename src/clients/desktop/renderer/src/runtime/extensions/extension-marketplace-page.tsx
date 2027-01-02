@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, Download, RefreshCw } from "lucide-react";
+import { Download, RefreshCw } from "lucide-react";
 import semver from "semver";
 import { toast } from "sonner";
 import { Badge, Button, Input } from "@agw/components";
@@ -15,12 +15,10 @@ import type { ExtensionState } from "./extension-host";
 export function ExtensionMarketplacePage({
   extensions,
   installing,
-  onBack,
   onInstall,
 }: {
   extensions: readonly ExtensionState[];
   installing: string | null;
-  onBack(): void;
   onInstall(selection: MarketplaceSelection): void;
 }) {
   const [releases, setReleases] = React.useState<MarketplaceListing[] | null>(null);
@@ -59,10 +57,6 @@ export function ExtensionMarketplacePage({
   return (
     <div className="space-y-3">
       <header className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="ghost" disabled={installing !== null} onClick={onBack}>
-          <ArrowLeft /> Extensions
-        </Button>
-        <h1 className="agw-page-title">Marketplace</h1>
         <Input
           type="search"
           aria-label="Search extensions"
@@ -89,13 +83,6 @@ export function ExtensionMarketplacePage({
         <p role="status">Loading extensions…</p>
       ) : matches.length === 0 ? (
         <p className="agw-page-description">No extensions found.</p>
-      ) : null}
-      {matches?.some((item) => item.targets !== 2) ? (
-        <p className="text-sm text-muted-foreground">
-          For Server packages, stop all hosts, extract each ZIP into its own folder under{" "}
-          <code>Extensions:Directory</code> on every host, then restart and enable it in Server
-          extensions. Desktop views sync from the connected Server.
-        </p>
       ) : null}
       <div className="divide-y divide-border">
         {matches?.map((item) => {
@@ -125,11 +112,6 @@ export function ExtensionMarketplacePage({
                   {Math.ceil(item.size / 1024).toLocaleString()} KiB
                   {version && ` · Installed ${version}`}
                 </p>
-                {item.targets !== 2 ? (
-                  <p className="font-mono text-xs break-all text-muted-foreground">
-                    SHA-256 {item.sha256}
-                  </p>
-                ) : null}
               </div>
               {item.targets === 2 ? (
                 <Button

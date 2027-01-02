@@ -3757,6 +3757,236 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/extensions/marketplace/settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfMarketplaceSettings"];
+            "application/json": components["schemas"]["ApiResultOfMarketplaceSettings"];
+            "text/json": components["schemas"]["ApiResultOfMarketplaceSettings"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["MarketplaceSettingsRequest"];
+          "text/json": components["schemas"]["MarketplaceSettingsRequest"];
+          "application/*+json": components["schemas"]["MarketplaceSettingsRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfMarketplaceSettings"];
+            "application/json": components["schemas"]["ApiResultOfMarketplaceSettings"];
+            "text/json": components["schemas"]["ApiResultOfMarketplaceSettings"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/extensions/marketplace/catalog": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          q?: string;
+          type?: string;
+          targets?: null | number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfMarketplaceEntry[]"];
+            "application/json": components["schemas"]["ApiResultOfMarketplaceEntry[]"];
+            "text/json": components["schemas"]["ApiResultOfMarketplaceEntry[]"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/extensions/marketplace/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          extensionId?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfMarketplaceVersion[]"];
+            "application/json": components["schemas"]["ApiResultOfMarketplaceVersion[]"];
+            "text/json": components["schemas"]["ApiResultOfMarketplaceVersion[]"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/extensions/marketplace/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["MarketplaceRequest"];
+          "text/json": components["schemas"]["MarketplaceRequest"];
+          "application/*+json": components["schemas"]["MarketplaceRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfMarketplacePreview"];
+            "application/json": components["schemas"]["ApiResultOfMarketplacePreview"];
+            "text/json": components["schemas"]["ApiResultOfMarketplacePreview"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/extensions/marketplace/execute": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["MarketplaceRequest"];
+          "text/json": components["schemas"]["MarketplaceRequest"];
+          "application/*+json": components["schemas"]["MarketplaceRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": components["schemas"]["ApiResultOfMarketplaceSettings"];
+            "application/json": components["schemas"]["ApiResultOfMarketplaceSettings"];
+            "text/json": components["schemas"]["ApiResultOfMarketplaceSettings"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/extensions": {
     parameters: {
       query?: never;
@@ -12140,6 +12370,34 @@ export interface components {
       title: string;
       detail?: null | string;
     };
+    "ApiResultOfMarketplaceEntry[]": {
+      data?: null | components["schemas"]["MarketplaceEntry"][];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfMarketplacePreview: {
+      data?: null | components["schemas"]["MarketplacePreview"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    ApiResultOfMarketplaceSettings: {
+      data?: null | components["schemas"]["MarketplaceSettings"];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
+    "ApiResultOfMarketplaceVersion[]": {
+      data?: null | components["schemas"]["MarketplaceVersion"][];
+      /** Format: int32 */
+      code: number;
+      title: string;
+      detail?: null | string;
+    };
     ApiResultOfMcpServer: {
       data?: null | components["schemas"]["McpServer"];
       /** Format: int32 */
@@ -13572,6 +13830,69 @@ export interface components {
     JsonElement: unknown;
     LoginRequest: {
       password: string;
+    };
+    MarketplaceEntry: {
+      /** Format: uuid */
+      id: string;
+      slug: string;
+      displayName: string;
+      description: string;
+      author: string;
+      version: string;
+      /** Format: int32 */
+      targets: number;
+      types: string[];
+    };
+    MarketplaceInstallation: {
+      /** Format: uuid */
+      id: string;
+      version: string;
+      sha256: string;
+      source: string;
+      state: string;
+      error: null | string;
+    };
+    MarketplacePreview: {
+      confirmation: string;
+      requiresMigrationConfirmation: boolean;
+      blockers: string[];
+      sha256: string;
+      source: string;
+    };
+    MarketplaceRequest: {
+      action: string;
+      /** Format: uuid */
+      extensionId: string;
+      version: string;
+      /** @default false */
+      purge: boolean;
+      confirmation?: null | string;
+      /** @default false */
+      confirmMigration: boolean;
+      /** @default false */
+      confirmPurge: boolean;
+    };
+    MarketplaceSettings: {
+      indexUrl: string;
+      /** Format: int64 */
+      version: number | string;
+      hasToken: boolean;
+      installations: components["schemas"]["MarketplaceInstallation"][];
+    };
+    MarketplaceSettingsRequest: {
+      indexUrl: string;
+      /** Format: int64 */
+      version: number | string;
+      token?: null | string;
+      /** @default false */
+      clearToken: boolean;
+    };
+    MarketplaceVersion: {
+      version: string;
+      sha256: string;
+      releaseHash: string;
+      /** Format: int64 */
+      size: number | string;
     };
     McpServer: {
       /**

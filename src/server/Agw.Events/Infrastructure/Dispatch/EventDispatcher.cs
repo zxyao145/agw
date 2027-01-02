@@ -6,16 +6,19 @@ using Agw.Events.Application.Persistence;
 using Agw.Events.Configuration;
 using Agw.Events.Contracts;
 using Agw.Events.Contracts.Transport;
+using Agw.Extensions.Contracts;
+using Agw.Shared;
 using Agw.Shared.Contracts.Coordination;
 using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Entities.Events;
+using Agw.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Agw.Events.Infrastructure.Dispatch;
 
-public sealed class EventDispatcher
+public sealed partial class EventDispatcher : IExtensionEventMaintenance
 {
     private readonly IEventsDbContext _db;
     private readonly IEventIngestTransaction _transaction;
@@ -26,6 +29,8 @@ public sealed class EventDispatcher
     private readonly EventsOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<EventDispatcher> _logger;
+    private readonly IExtensionGenerationCatalog _extensions;
+    private readonly IExtensionEventSuspensions _suspensions;
 
     public EventDispatcher(
         IEventsDbContext db,
@@ -36,7 +41,9 @@ public sealed class EventDispatcher
         IEnumerable<IEventExecutionCompletionHandler> completionHandlers,
         IOptions<EventsOptions> options,
         TimeProvider timeProvider,
-        ILogger<EventDispatcher> logger
+        ILogger<EventDispatcher> logger,
+        IExtensionGenerationCatalog extensions,
+        IExtensionEventSuspensions suspensions
     )
     {
         _db = db;
@@ -48,6 +55,42 @@ public sealed class EventDispatcher
         _options = options.Value;
         _timeProvider = timeProvider;
         _logger = logger;
+        _extensions = extensions;
+        _suspensions = suspensions;
+    }
+
+    async Task<IReadOnlyList<ExtensionEventWork>> IExtensionEventMaintenance.ListInFlightAsync(
+        Guid extensionId,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireMaintenanceAccess(extensionId);
+        using var system = UserInfoUtil.PushSystemScope();
+        return await ListExtensionDeliveriesAsync(extensionId, cancellationToken);
+    }
+
+    async Task IExtensionEventMaintenance.StopAsync(Guid extensionId, bool purge, CancellationToken cancellationToken)
+    {
+        RequireMaintenanceAccess(extensionId);
+        await using var lease = await _applicationLock.AcquireAsync(
+            $"events:extension-schedules:{EventManagedBy.ForExtension(extensionId)}",
+            cancellationToken
+        );
+        using var system = UserInfoUtil.PushSystemScope();
+        if (
+            _extensions.GetSnapshots().Any(item => item.GenerationId.ExtensionId == extensionId)
+            || (await ListExtensionDeliveriesAsync(extensionId, cancellationToken)).Count != 0
+        )
+            throw new AgwException(ErrorCodes.ExtensionOperationConflict);
+        await StopExtensionDeliveriesAsync(extensionId, purge, cancellationToken);
+    }
+
+    private static void RequireMaintenanceAccess(Guid extensionId)
+    {
+        if (UserInfoUtil.RequiredUserId != Constants.AdminUserId)
+            throw new AgwException(ErrorCodes.AdministratorRequired);
+        if (extensionId == Guid.Empty)
+            throw new AgwException(ErrorCodes.InvalidParam);
     }
 
     public async Task DispatchAsync(TransportDelivery delivery, CancellationToken cancellationToken)
@@ -94,7 +137,19 @@ public sealed class EventDispatcher
                 {
                     foreach (var handler in _completionHandlers)
                         await handler.HandleAsync(record, source, token);
-                    var subscriptions = await _db.EventSubscriptions.Where(row => row.Enabled).ToListAsync(token);
+                    var suspended = _suspensions.SuspendedIds.ToArray();
+                    var suspendedKeys = suspended.Select(EventManagedBy.ForExtension).ToArray();
+                    var subscriptions = await _db
+                        .EventSubscriptions.Where(row =>
+                            row.Enabled
+                            && (
+                                row.TargetKind != EventSubscriptionTargetKind.ExtensionHandler
+                                || !row.HandlerExtensionId.HasValue
+                                || !suspended.Contains(row.HandlerExtensionId.Value)
+                            )
+                            && !suspendedKeys.Contains(row.ManagedBy)
+                        )
+                        .ToListAsync(token);
                     var matches = EventSubscriptionMatcher.Match(
                         MatchRecord(record, message),
                         source,

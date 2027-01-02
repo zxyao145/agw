@@ -14,16 +14,19 @@ public sealed class DurableExecutionScopeMaintenance : IDurableExecutionScopeMai
     private readonly AgwDbContext _dbContext;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<DurableExecutionScopeMaintenance> _logger;
+    private readonly IInProcessExtensionExecutionUsage? _inProcess;
 
     public DurableExecutionScopeMaintenance(
         AgwDbContext dbContext,
         TimeProvider timeProvider,
-        ILogger<DurableExecutionScopeMaintenance> logger
+        ILogger<DurableExecutionScopeMaintenance> logger,
+        IInProcessExtensionExecutionUsage? inProcess = null
     )
     {
         _dbContext = dbContext;
         _timeProvider = timeProvider;
         _logger = logger;
+        _inProcess = inProcess;
     }
 
     public Task<bool> IsSessionCurrentAsync(
@@ -84,6 +87,11 @@ public sealed class DurableExecutionScopeMaintenance : IDurableExecutionScopeMai
     public async Task<bool> HasNonterminalExecutionsAsync(
         Guid extensionId,
         CancellationToken cancellationToken = default
+    ) => (await ListNonterminalExecutionsAsync(extensionId, cancellationToken).ConfigureAwait(false)).Count != 0;
+
+    public async Task<IReadOnlyList<ExtensionExecutionUsage>> ListNonterminalExecutionsAsync(
+        Guid extensionId,
+        CancellationToken cancellationToken = default
     )
     {
         using var systemScope = UserInfoUtil.PushSystemScope();
@@ -92,6 +100,7 @@ public sealed class DurableExecutionScopeMaintenance : IDurableExecutionScopeMai
             )
             .ToArrayAsync(cancellationToken)
             .ConfigureAwait(false);
+        var usages = new List<ExtensionExecutionUsage>(_inProcess?.ListNonterminalExecutions(extensionId) ?? []);
         foreach (var record in records)
         {
             var scope = ReadScope(record);
@@ -105,11 +114,11 @@ public sealed class DurableExecutionScopeMaintenance : IDurableExecutionScopeMai
 
             if (scope.ExtensionIds.Contains(extensionId))
             {
-                return true;
+                usages.Add(new ExtensionExecutionUsage(record.Id, record.Status.ToString()));
             }
         }
 
-        return false;
+        return usages.DistinctBy(usage => usage.ExecutionId).OrderBy(usage => usage.ExecutionId).ToArray();
     }
 
     public async Task<bool> ValidateExecutionAsync(Guid turnId, CancellationToken cancellationToken = default)

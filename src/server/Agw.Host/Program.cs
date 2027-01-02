@@ -290,6 +290,7 @@ public static class AgwHostApplication
                 .AddInfrastructure(builder.Configuration)
                 .AddExtensionInfrastructure()
                 .AddExtensions(builder.Configuration, profile.ToString())
+                .AddExtensionMarketplace(profile == AgwHostProfile.Standalone)
                 .AddExtensionCapabilities()
                 .AddEvents(runWorkers: hasControlPlane)
                 .AddNotifications(builder.Configuration, runWorkers: hasControlPlane)

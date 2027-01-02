@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Agw.Auth.Contracts;
 using Agw.Events.Application.Persistence;
 using Agw.Events.Observability;
+using Agw.Extensions.Contracts;
 using Agw.Shared.Contracts.Events;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,16 +15,19 @@ public sealed class EventSourceScanService : IEventSourceScanService
     private readonly IServiceScopeFactory _scopes;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<EventSourceScanService> _logger;
+    private readonly IExtensionEventSuspensions _suspensions;
 
     public EventSourceScanService(
         IServiceScopeFactory scopes,
         TimeProvider timeProvider,
-        ILogger<EventSourceScanService> logger
+        ILogger<EventSourceScanService> logger,
+        IExtensionEventSuspensions suspensions
     )
     {
         _scopes = scopes;
         _timeProvider = timeProvider;
         _logger = logger;
+        _suspensions = suspensions;
     }
 
     public async Task ScanDueAsync(CancellationToken cancellationToken)
@@ -35,6 +39,8 @@ public sealed class EventSourceScanService : IEventSourceScanService
             using (UserInfoUtil.PushSystemScope())
             {
                 var now = _timeProvider.GetUtcNow();
+                var suspended = _suspensions.SuspendedIds.ToArray();
+                var suspendedKeys = suspended.Select(EventManagedBy.ForExtension).ToArray();
                 targets = await db
                     .EventSources.AsNoTracking()
                     .Where(source =>
@@ -43,6 +49,12 @@ public sealed class EventSourceScanService : IEventSourceScanService
                         && source.CreateBy != null
                         && source.NextRunAt <= now
                         && (source.Kind == EventSourceKind.HttpPoll || source.Kind == EventSourceKind.Provider)
+                        && (
+                            source.Kind != EventSourceKind.Provider
+                            || !source.ProviderExtensionId.HasValue
+                            || !suspended.Contains(source.ProviderExtensionId.Value)
+                        )
+                        && !suspendedKeys.Contains(source.ManagedBy)
                     )
                     .OrderBy(source => source.NextRunAt)
                     .Take(100)

@@ -56,5 +56,5 @@ public sealed class ExtensionEnablementAvailability : IExtensionRuntimeAvailabil
     }
 
     private bool HasRelease(Guid extensionId, string releaseHash) =>
-        _catalog.GetEntries().Any(entry => entry.ExtensionId == extensionId && entry.ReleaseHash == releaseHash);
+        _catalog.HasRuntimeRelease(extensionId, releaseHash);
 }

@@ -2,6 +2,8 @@ using System.Security.Claims;
 using Agw.Auth.Contracts;
 using Agw.Events.Application;
 using Agw.Events.Application.Persistence;
+using Agw.Extensions.Contracts;
+using Agw.Shared.Contracts.Events;
 using Agw.Shared.Data.Entities.Events;
 using Agw.Shared.Runtime;
 using Microsoft.EntityFrameworkCore;
@@ -17,18 +19,21 @@ public sealed class EventScheduleHostedService : BackgroundService
     private readonly IServerInitializationState _initialization;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<EventScheduleHostedService> _logger;
+    private readonly IExtensionEventSuspensions _suspensions;
 
     public EventScheduleHostedService(
         IServiceScopeFactory scopes,
         IServerInitializationState initialization,
         TimeProvider timeProvider,
-        ILogger<EventScheduleHostedService> logger
+        ILogger<EventScheduleHostedService> logger,
+        IExtensionEventSuspensions suspensions
     )
     {
         _scopes = scopes;
         _initialization = initialization;
         _timeProvider = timeProvider;
         _logger = logger;
+        _suspensions = suspensions;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -55,11 +60,14 @@ public sealed class EventScheduleHostedService : BackgroundService
         await using var discovery = _scopes.CreateAsyncScope();
         var db = discovery.ServiceProvider.GetRequiredService<IEventsDbContext>();
         var now = _timeProvider.GetUtcNow();
+        var suspendedKeys = _suspensions.SuspendedIds.Select(EventManagedBy.ForExtension).ToArray();
         List<EventSchedule> schedules;
         using (UserInfoUtil.PushSystemScope())
             schedules = await db
                 .EventSchedules.AsNoTracking()
-                .Where(row => row.State == EventScheduleState.Active && row.DueAt <= now)
+                .Where(row =>
+                    row.State == EventScheduleState.Active && row.DueAt <= now && !suspendedKeys.Contains(row.CallerKey)
+                )
                 .OrderBy(row => row.DueAt)
                 .Take(200)
                 .ToListAsync(cancellationToken);

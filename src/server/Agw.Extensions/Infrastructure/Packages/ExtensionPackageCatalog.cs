@@ -7,6 +7,7 @@ using Agw.Extensions.Application.Packages;
 using Agw.Extensions.Contracts;
 using Agw.Shared.Exceptions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Agw.Extensions.Infrastructure.Packages;
@@ -16,21 +17,32 @@ public sealed class ExtensionPackageCatalog : IExtensionPackageCatalog
     private readonly IHostEnvironment _environment;
     private readonly ExtensionOptions _options;
     private readonly ExtensionPackageCache _packages;
+    private readonly IManagedExtensionPackageProvider? _managed;
+    private readonly ILogger<ExtensionPackageCatalog>? _logger;
     private IReadOnlyList<ExtensionLocalPackage>? _entries;
+    private readonly Dictionary<Guid, string> _manualDirectories = new();
+    private readonly HashSet<Guid> _suppressedManualIds = new();
+    private readonly Dictionary<Guid, ExtensionLocalPackage> _staged = new();
+    private readonly object _gate = new();
+    private readonly SemaphoreSlim _initializeGate = new(1, 1);
 
     public ExtensionPackageCatalog(
         IHostEnvironment environment,
         ExtensionPackageCache packages,
-        IOptions<ExtensionOptions> options
+        IOptions<ExtensionOptions> options,
+        IManagedExtensionPackageProvider? managed = null,
+        ILogger<ExtensionPackageCatalog>? logger = null
     )
     {
         _environment = environment;
         _packages = packages;
         _options = options.Value;
+        _managed = managed;
+        _logger = logger;
     }
 
     public IReadOnlyList<ExtensionLocalPackage> GetEntries() =>
-        _entries
+        Volatile.Read(ref _entries)
         ?? throw new AgwException(
             ErrorCodes.ExtensionUnavailable,
             "The extension package catalog has not been initialized."
@@ -38,26 +50,51 @@ public sealed class ExtensionPackageCatalog : IExtensionPackageCatalog
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
+        await _initializeGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (Volatile.Read(ref _entries) is not null)
+                return;
+            _manualDirectories.Clear();
+            _suppressedManualIds.Clear();
+            await InitializeCoreAsync(cancellationToken);
+        }
+        finally
+        {
+            _initializeGate.Release();
+        }
+    }
+
+    private async Task InitializeCoreAsync(CancellationToken cancellationToken)
+    {
         if (_entries is not null)
             return;
 
+        var startup = _managed is null
+            ? new ManagedExtensionStartup([], new HashSet<Guid>())
+            : await _managed.GetStartupAsync(cancellationToken);
+        foreach (var id in startup.SuppressedManualIds.Concat(startup.Packages.Select(package => package.ExtensionId)))
+            _suppressedManualIds.Add(id);
         var directory = Path.GetFullPath(_options.Directory, _environment.ContentRootPath);
-        if (!System.IO.Directory.Exists(directory))
-        {
-            _entries = Array.AsReadOnly(Array.Empty<ExtensionLocalPackage>());
-            return;
-        }
         var entries = new List<ExtensionLocalPackage>();
         var ids = new HashSet<Guid>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (
-            var childDirectory in System.IO.Directory.EnumerateDirectories(directory).Order(StringComparer.Ordinal)
+            var childDirectory in System.IO.Directory.Exists(directory)
+                ? System.IO.Directory.EnumerateDirectories(directory).Order(StringComparer.Ordinal)
+                : Enumerable.Empty<string>()
         )
         {
             cancellationToken.ThrowIfCancellationRequested();
             var directoryName = Path.GetFileName(childDirectory);
             if (directoryName.StartsWith(".", StringComparison.Ordinal))
                 continue;
+
+            var manualId = await ReadManualIdAsync(childDirectory, cancellationToken);
+            if (_suppressedManualIds.Contains(manualId))
+                continue;
+            if (!_manualDirectories.TryAdd(manualId, childDirectory))
+                throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Extension ids must be unique.");
 
             var entry = await ReadChildAsync(childDirectory, cancellationToken);
             if (!ids.Add(entry.ExtensionId))
@@ -66,7 +103,176 @@ public sealed class ExtensionPackageCatalog : IExtensionPackageCatalog
                 throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Extension technical names must be unique.");
             entries.Add(entry);
         }
-        _entries = Array.AsReadOnly(entries.ToArray());
+        foreach (var managed in startup.Packages)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var expectedPath = GetSourceArchivePath(managed.Sha256);
+                if (!string.Equals(Path.GetFullPath(managed.ArchivePath), expectedPath, StringComparison.Ordinal))
+                    throw new AgwException(
+                        ErrorCodes.ExtensionPackageInvalid,
+                        "Managed extension archive path is invalid."
+                    );
+                var file = new FileInfo(expectedPath);
+                if (!file.Exists || file.Length > _options.MaximumPackageBytes || file.LinkTarget is not null)
+                    throw new AgwException(
+                        ErrorCodes.ExtensionPackageInvalid,
+                        "Managed extension archive is unavailable."
+                    );
+                var bytes = await File.ReadAllBytesAsync(expectedPath, cancellationToken);
+                if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != managed.Sha256)
+                    throw new AgwException(
+                        ErrorCodes.ExtensionPackageInvalid,
+                        "Managed extension archive digest does not match."
+                    );
+                var package = await PrepareAsync(bytes, cancellationToken);
+                if (package.ExtensionId != managed.ExtensionId || package.Manifest.Version != managed.Version)
+                    throw new AgwException(
+                        ErrorCodes.ExtensionPackageInvalid,
+                        "Managed extension identity does not match."
+                    );
+                if (!ids.Add(package.ExtensionId) || !names.Add(package.Manifest.Name))
+                    throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Managed extension identity conflicts.");
+                entries.Add(package);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                _logger?.LogError(
+                    exception,
+                    "Managed extension {ExtensionId} could not be loaded",
+                    managed.ExtensionId
+                );
+            }
+        }
+        Volatile.Write(ref _entries, Array.AsReadOnly(entries.ToArray()));
+    }
+
+    public async Task<ExtensionLocalPackage> PrepareAsync(byte[] sourceZip, CancellationToken cancellationToken)
+    {
+        if (sourceZip.Length == 0 || sourceZip.Length > _options.MaximumPackageBytes)
+            throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Extension package size is invalid.");
+        var bytes = sourceZip.ToArray();
+        var package = await ExtensionPackageReader.ValidateAsync(bytes, _options, cancellationToken);
+        ExtensionHostCompatibility.Validate(package.Manifest);
+        return await CreateLocalPackageAsync(package, bytes, cancellationToken);
+    }
+
+    public string GetSourceArchivePath(string sha256) => _packages.GetSourceArchivePath(sha256);
+
+    public async Task VerifyAdoptionAsync(Guid id, byte[] sourceZip, CancellationToken cancellationToken)
+    {
+        var local = GetValidPackage(id);
+        var package = await ExtensionPackageReader.ValidateAsync(sourceZip, _options, cancellationToken);
+        ExtensionHostCompatibility.Validate(package.Manifest);
+        if (package.ReleaseHash != local.ReleaseHash || package.ManifestJson != local.ManifestJson)
+            throw new AgwException(
+                ErrorCodes.ExtensionOperationConflict,
+                "The installed manifest does not match the archive."
+            );
+        await ValidateReplacementAsync(local, cancellationToken);
+    }
+
+    public async Task ValidateReplacementAsync(ExtensionLocalPackage replacement, CancellationToken cancellationToken)
+    {
+        string? manualDirectory;
+        lock (_gate)
+        {
+            ValidateIdentity(replacement.ExtensionId, replacement);
+            manualDirectory =
+                !_suppressedManualIds.Contains(replacement.ExtensionId)
+                && _manualDirectories.TryGetValue(replacement.ExtensionId, out var directory)
+                    ? directory
+                    : null;
+        }
+        if (manualDirectory is null)
+            return;
+
+        var manualFiles = await ReadFilesAsync(manualDirectory, cancellationToken);
+        var manual = ExtensionPackageReader.ValidateFiles(manualFiles);
+        var replacementFiles = await ReadFilesAsync(replacement.SnapshotDirectory, cancellationToken);
+        if (
+            manual.ManifestJson != replacement.ManifestJson
+            || manualFiles.Count != replacementFiles.Count
+            || manualFiles.Any(file =>
+                !replacementFiles.TryGetValue(file.Key, out var contents)
+                || !file.Value.AsSpan().SequenceEqual(contents)
+            )
+        )
+            throw new AgwException(
+                ErrorCodes.ExtensionOperationConflict,
+                "The manual extension does not match the package."
+            );
+    }
+
+    internal void ApplyReplacement(Guid extensionId, ExtensionLocalPackage? replacement)
+    {
+        lock (_gate)
+        {
+            ValidateIdentity(extensionId, replacement);
+            var entries = GetEntries().Where(entry => entry.ExtensionId != extensionId).ToList();
+            if (replacement is not null)
+                entries.Add(replacement);
+            _suppressedManualIds.Add(extensionId);
+            Volatile.Write(ref _entries, Array.AsReadOnly(entries.OrderBy(entry => entry.ExtensionId).ToArray()));
+            _staged.Remove(extensionId);
+        }
+    }
+
+    internal void StageReplacement(ExtensionLocalPackage replacement)
+    {
+        lock (_gate)
+        {
+            ValidateIdentity(replacement.ExtensionId, replacement);
+            _staged.Add(replacement.ExtensionId, replacement);
+        }
+    }
+
+    internal void ClearStagedReplacement(Guid extensionId)
+    {
+        lock (_gate)
+            _staged.Remove(extensionId);
+    }
+
+    internal bool HasRuntimeRelease(Guid extensionId, string releaseHash)
+    {
+        lock (_gate)
+            return _staged.TryGetValue(extensionId, out var staged)
+                ? staged.ReleaseHash == releaseHash
+                : GetEntries().Any(entry => entry.ExtensionId == extensionId && entry.ReleaseHash == releaseHash);
+    }
+
+    private void ValidateIdentity(Guid extensionId, ExtensionLocalPackage? replacement)
+    {
+        if (extensionId == Guid.Empty || replacement is not null && replacement.ExtensionId != extensionId)
+            throw new AgwException(ErrorCodes.ExtensionOperationConflict, "Extension identity does not match.");
+        if (
+            replacement is not null
+            && GetEntries()
+                .Any(entry => entry.ExtensionId != extensionId && entry.Manifest.Name == replacement.Manifest.Name)
+        )
+            throw new AgwException(
+                ErrorCodes.ExtensionOperationConflict,
+                "Extension technical name is already in use."
+            );
+    }
+
+    private async Task<Guid> ReadManualIdAsync(string directory, CancellationToken cancellationToken)
+    {
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+            throw new AgwException(
+                ErrorCodes.ExtensionPackageInvalid,
+                "Extension directories cannot be symbolic links."
+            );
+        var path = Path.Combine(directory, "manifest.json");
+        if (
+            !File.Exists(path)
+            || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0
+            || new FileInfo(path).Length > _options.MaximumExtractedBytes
+        )
+            throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Extension manifest is unavailable.");
+        var manifest = ExtensionManifestReader.Parse(await File.ReadAllTextAsync(path, cancellationToken));
+        return Guid.Parse(manifest.Id);
     }
 
     public ExtensionLocalPackage GetValidPackage(Guid extensionId)
@@ -121,7 +327,7 @@ public sealed class ExtensionPackageCatalog : IExtensionPackageCatalog
             package.ArchivePath,
             FileMode.Open,
             FileAccess.Read,
-            FileShare.Read,
+            FileShare.Read | FileShare.Delete,
             64 * 1024,
             FileOptions.Asynchronous | FileOptions.SequentialScan
         );
@@ -153,6 +359,16 @@ public sealed class ExtensionPackageCatalog : IExtensionPackageCatalog
             throw new AgwException(ErrorCodes.ExtensionPackageInvalid, "Extension package exceeds the size limit.");
 
         var package = ExtensionPackageReader.ValidateFiles(files);
+        return await CreateLocalPackageAsync(package, null, cancellationToken);
+    }
+
+    private async Task<ExtensionLocalPackage> CreateLocalPackageAsync(
+        ValidatedExtensionPackage package,
+        byte[]? sourceZip,
+        CancellationToken cancellationToken
+    )
+    {
+        var files = package.Files;
         var manifest = package.Manifest;
         var (snapshotDirectory, _) = await _packages.MaterializeAsync(package, cancellationToken);
         var desktopBytes =
@@ -172,6 +388,13 @@ public sealed class ExtensionPackageCatalog : IExtensionPackageCatalog
             desktopBytes,
             cancellationToken
         );
+        string? sourceHash = null;
+        string? sourcePath = null;
+        if (sourceZip is not null)
+        {
+            sourceHash = Convert.ToHexStringLower(SHA256.HashData(sourceZip));
+            sourcePath = await _packages.CacheValidatedSourceArchiveAsync(sourceHash, sourceZip, cancellationToken);
+        }
         return new ExtensionLocalPackage
         {
             ExtensionId = Guid.Parse(manifest.Id),
@@ -181,6 +404,8 @@ public sealed class ExtensionPackageCatalog : IExtensionPackageCatalog
             PackageHash = desktopPackageHash,
             SnapshotDirectory = snapshotDirectory,
             ArchivePath = archivePath,
+            SourcePackageHash = sourceHash,
+            SourceArchivePath = sourcePath,
         };
     }
 

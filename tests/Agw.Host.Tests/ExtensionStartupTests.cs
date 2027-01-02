@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Agw.Host.Tests;
 
-public sealed class ExtensionStartupTests
+public sealed partial class ExtensionStartupTests
 {
     private static readonly Guid ExtensionId = Guid.CreateVersion7();
 

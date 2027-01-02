@@ -1,13 +1,16 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agw.Agents.Application.Persistence;
 using Agw.Agents.Contracts.Execution;
 using Agw.Agents.Contracts.Messages;
 using Agw.Auth.Extensions;
+using Agw.Extensions.Application.Packages;
 using Agw.Extensions.Application.Persistence;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.Infrastructure.Runtime;
@@ -109,6 +112,7 @@ public sealed class ExtensionNodeWorkerLifecycleTests
                         $"Data Source={Path.Combine(paths.Root, "extension-worker-tests.db")};Pooling=False",
                     ["DistributedLock:Provider"] = "inmemory",
                     ["Extensions:Directory"] = "Extensions",
+                    ["Extensions:DrainTimeout"] = "00:00:02",
                 }
             );
             builder.Services.AddSingleton(paths);
@@ -209,6 +213,7 @@ public sealed class ExtensionNodeWorkerLifecycleTests
                     activeExtensionId,
                     TestContext.Current.CancellationToken
                 );
+                await AssertPackageSwitchAsync(services, worker, runtime, contentRoot, activeExtensionId);
                 await AssertDurableContinuationAvailableAsync(
                     runtime,
                     (IExtensionInvoker)runtime,
@@ -432,6 +437,188 @@ public sealed class ExtensionNodeWorkerLifecycleTests
                 );
                 await db.SaveChangesAsync(cancellationToken);
                 return turnId;
+            }
+
+            static async Task AssertPackageSwitchAsync(
+                IServiceProvider services,
+                ExtensionNodeWorker worker,
+                IExtensionRuntime runtime,
+                string contentRoot,
+                Guid extensionId
+            )
+            {
+                var cancellationToken = TestContext.Current.CancellationToken;
+                var catalog = services.GetRequiredService<IExtensionPackageCatalog>();
+                var directory = Path.Combine(contentRoot, "Extensions", "active");
+                var original = Assert.Single(catalog.GetEntries(), entry => entry.ExtensionId == extensionId);
+                var originalGeneration = Assert.Single(
+                    runtime.GetSnapshots(),
+                    item => item.GenerationId.ExtensionId == extensionId
+                );
+                var adoption = await catalog.PrepareAsync(
+                    await CreateArchiveAsync(directory, null, null),
+                    cancellationToken
+                );
+
+                async Task CheckUsageAsync(CancellationToken token)
+                {
+                    await using var scope = services.CreateAsyncScope();
+                    var usage = scope.ServiceProvider.GetRequiredService<IExtensionExecutionUsage>();
+                    if (await usage.HasNonterminalExecutionsAsync(extensionId, token))
+                        throw new AgwException(ErrorCodes.ExtensionOperationConflict);
+                }
+
+                static Task OnDrainedAsync(CancellationToken token)
+                {
+                    token.ThrowIfCancellationRequested();
+                    return Task.CompletedTask;
+                }
+
+                await worker.SwitchAsync(extensionId, adoption, CheckUsageAsync, OnDrainedAsync, cancellationToken);
+                Assert.Equal(
+                    originalGeneration.GenerationId,
+                    Assert
+                        .Single(runtime.GetSnapshots(), item => item.GenerationId.ExtensionId == extensionId)
+                        .GenerationId
+                );
+                Assert.Equal(original.ReleaseHash, adoption.ReleaseHash);
+
+                var upgrade = await catalog.PrepareAsync(
+                    await CreateArchiveAsync(directory, "1.1.0", null),
+                    cancellationToken
+                );
+                await using (var lease = await runtime.AcquireCurrentAsync(extensionId, cancellationToken))
+                {
+                    var timeout = await Assert.ThrowsAsync<AgwException>(() =>
+                        worker.SwitchAsync(extensionId, upgrade, CheckUsageAsync, OnDrainedAsync, cancellationToken)
+                    );
+                    Assert.Equal(ErrorCodes.ExtensionDrainTimeout.Code, timeout.Code);
+                    var resumed = Assert.Single(
+                        runtime.GetSnapshots(),
+                        item => item.GenerationId.ExtensionId == extensionId
+                    );
+                    Assert.Equal(originalGeneration.GenerationId, resumed.GenerationId);
+                    Assert.Equal(ExtensionGenerationState.Active, resumed.State);
+                }
+                var queued = await AddQueuedExecutionAsync(services, extensionId, cancellationToken);
+                try
+                {
+                    var blocked = await Assert.ThrowsAsync<AgwException>(() =>
+                        worker.SwitchAsync(extensionId, upgrade, CheckUsageAsync, OnDrainedAsync, cancellationToken)
+                    );
+                    Assert.Equal(ErrorCodes.ExtensionOperationConflict.Code, blocked.Code);
+                    var resumed = Assert.Single(
+                        runtime.GetSnapshots(),
+                        item => item.GenerationId.ExtensionId == extensionId
+                    );
+                    Assert.Equal(originalGeneration.GenerationId, resumed.GenerationId);
+                    Assert.Equal(ExtensionGenerationState.Active, resumed.State);
+                }
+                finally
+                {
+                    await CompleteExecutionAsync(services, queued, cancellationToken);
+                }
+
+                await worker.SwitchAsync(extensionId, upgrade, CheckUsageAsync, OnDrainedAsync, cancellationToken);
+                var upgraded = Assert.Single(
+                    runtime.GetSnapshots(),
+                    item => item.GenerationId.ExtensionId == extensionId
+                );
+                Assert.Equal(upgrade.ReleaseHash, upgraded.ReleaseHash);
+                Assert.Equal(ExtensionGenerationState.Active, upgraded.State);
+
+                var invalid = await catalog.PrepareAsync(
+                    await CreateArchiveAsync(directory, "1.2.0", "Missing.Entry"),
+                    cancellationToken
+                );
+                await Assert.ThrowsAsync<AgwException>(() =>
+                    worker.SwitchAsync(extensionId, invalid, CheckUsageAsync, OnDrainedAsync, cancellationToken)
+                );
+                var restored = Assert.Single(
+                    runtime.GetSnapshots(),
+                    item => item.GenerationId.ExtensionId == extensionId
+                );
+                Assert.Equal(upgrade.ReleaseHash, restored.ReleaseHash);
+                Assert.Equal(ExtensionGenerationState.Active, restored.State);
+                Assert.Equal(
+                    upgrade.ReleaseHash,
+                    Assert.Single(catalog.GetEntries(), entry => entry.ExtensionId == extensionId).ReleaseHash
+                );
+
+                var enablement = services.GetRequiredService<IExtensionEnablementStore>();
+                await enablement.SetAsync(extensionId, false, cancellationToken);
+                var disabledUpgrade = await catalog.PrepareAsync(
+                    await CreateArchiveAsync(
+                        directory,
+                        "1.3.0",
+                        "Agw.Extensions.Runtime.Tests.Fixture.BlockingStartExtension"
+                    ),
+                    cancellationToken
+                );
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                {
+                    timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                    await worker.SwitchAsync(
+                        extensionId,
+                        disabledUpgrade,
+                        CheckUsageAsync,
+                        OnDrainedAsync,
+                        timeout.Token
+                    );
+                }
+                var dataRoot = services.GetRequiredService<AgwDataPaths>().Root;
+                Assert.False(
+                    File.Exists(
+                        Path.Combine(dataRoot, "extensions", "data", extensionId.ToString("N"), "start-waiting.marker")
+                    )
+                );
+                Assert.DoesNotContain(runtime.GetSnapshots(), item => item.GenerationId.ExtensionId == extensionId);
+                Assert.Equal(
+                    disabledUpgrade.ReleaseHash,
+                    Assert.Single(catalog.GetEntries(), entry => entry.ExtensionId == extensionId).ReleaseHash
+                );
+                Assert.False((await enablement.GetAsync(extensionId, cancellationToken)).Enabled);
+
+                var invalidDisabled = await catalog.PrepareAsync(
+                    await CreateArchiveAsync(directory, "1.4.0", "Missing.Entry"),
+                    cancellationToken
+                );
+                await Assert.ThrowsAsync<AgwException>(() =>
+                    worker.SwitchAsync(extensionId, invalidDisabled, CheckUsageAsync, OnDrainedAsync, cancellationToken)
+                );
+                Assert.DoesNotContain(runtime.GetSnapshots(), item => item.GenerationId.ExtensionId == extensionId);
+                Assert.Equal(
+                    disabledUpgrade.ReleaseHash,
+                    Assert.Single(catalog.GetEntries(), entry => entry.ExtensionId == extensionId).ReleaseHash
+                );
+                Assert.False((await enablement.GetAsync(extensionId, cancellationToken)).Enabled);
+
+                await worker.SwitchAsync(extensionId, null, CheckUsageAsync, OnDrainedAsync, cancellationToken);
+                Assert.DoesNotContain(catalog.GetEntries(), entry => entry.ExtensionId == extensionId);
+            }
+
+            static async Task<byte[]> CreateArchiveAsync(string directory, string? version, string? entryType)
+            {
+                using var stream = new MemoryStream();
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                    {
+                        var relative = Path.GetRelativePath(directory, path).Replace('\\', '/');
+                        var bytes = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+                        if (relative == "manifest.json" && version is not null)
+                        {
+                            var manifest = JsonNode.Parse(bytes)!;
+                            manifest["version"] = version;
+                            if (entryType is not null)
+                                manifest["server"]!["entryType"] = entryType;
+                            bytes = Encoding.UTF8.GetBytes(manifest.ToJsonString());
+                        }
+                        await using var output = archive.CreateEntry(relative).Open();
+                        await output.WriteAsync(bytes, TestContext.Current.CancellationToken);
+                    }
+                }
+                return stream.ToArray();
             }
 
             static async Task AssertEndpointRequestBodyAndErrorEnvelopeAsync(

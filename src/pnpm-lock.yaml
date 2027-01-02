@@ -670,6 +670,9 @@ importers:
       '@agw/providers':
         specifier: workspace:*
         version: link:../packages/providers
+      '@agw/server-extensions':
+        specifier: workspace:*
+        version: link:../packages/server-extensions
       '@agw/settings':
         specifier: workspace:*
         version: link:../packages/settings
@@ -1498,6 +1501,13 @@ importers:
       '@agw/components':
         specifier: workspace:*
         version: link:../components
+      semver:
+        specifier: 'catalog:'
+        version: 7.8.5
+    devDependencies:
+      '@types/semver':
+        specifier: 'catalog:'
+        version: 7.8.0
 
   clients/packages/settings:
     dependencies:

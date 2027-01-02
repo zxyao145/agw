@@ -1,10 +1,11 @@
+using Agw.Agents.Contracts.Execution;
 using Agw.Agents.Execution.HumanInteraction;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Turns;
 
 namespace Agw.Agents.Execution.Runtimes.InProcess;
 
-internal sealed class InProcessTurnRegistry
+internal sealed class InProcessTurnRegistry : IInProcessExtensionExecutionUsage
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<(string UserId, Guid TurnId), InProcessTurnTarget> _turns = [];
@@ -16,17 +17,35 @@ internal sealed class InProcessTurnRegistry
         _dispatcher = dispatcher;
     }
 
-    public void Register(Guid projectId, Guid conversationId, TurnBroadcast broadcast)
+    public void Register(
+        Guid projectId,
+        Guid conversationId,
+        TurnBroadcast broadcast,
+        IReadOnlyList<Guid>? extensionIds = null
+    )
     {
         var target = new InProcessTurnTarget(projectId, conversationId, broadcast)
         {
             Questions = _dispatcher == null ? null : new InProcessQuestions(broadcast, _dispatcher),
+            ExtensionIds = extensionIds ?? [],
         };
         lock (_gate)
         {
             _turns.Add((broadcast.UserId, broadcast.TurnId), target);
             _conversations[(broadcast.UserId, conversationId)] = target;
         }
+    }
+
+    public IReadOnlyList<ExtensionExecutionUsage> ListNonterminalExecutions(Guid extensionId)
+    {
+        lock (_gate)
+            return _turns
+                .Values.Where(target => !target.Broadcast.IsFinished && target.ExtensionIds.Contains(extensionId))
+                .Select(target => new ExtensionExecutionUsage(
+                    target.Broadcast.TurnId,
+                    target.ActiveTurn?.GetPendingInteractionIds().Count > 0 ? "WaitingForInteraction" : "Running"
+                ))
+                .ToArray();
     }
 
     public InProcessTurnTarget? Find(Guid turnId, string userId)
@@ -72,6 +91,7 @@ internal sealed class InProcessTurnTarget
     public Guid ProjectId { get; }
     public Guid ConversationId { get; }
     public TurnBroadcast Broadcast { get; }
+    public IReadOnlyList<Guid> ExtensionIds { get; init; } = [];
     public InProcessQuestions? Questions { get; init; }
     public Task Released => _released.Task;
 

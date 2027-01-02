@@ -12,6 +12,7 @@ import { type ExtensionRuntime, getExtensionRuntime } from "./extension-runtime"
 import { ServerExtensionSync } from "./server-extension-sync";
 
 const ExtensionHostContext = React.createContext<ExtensionRuntime | null>(null);
+const ServerExtensionSyncContext = React.createContext<ServerExtensionSync | null>(null);
 
 export function isChatPath(pathname: string | null): boolean {
   return (pathname ?? "").replace(/\/+$/u, "") === "/desktop/chat";
@@ -115,9 +116,11 @@ export function ExtensionHostProvider({ children }: { children: React.ReactNode 
 
   return (
     <ExtensionHostContext value={value}>
-      {children}
-      <div id={EXTENSION_IFRAME_LAYER} className="pointer-events-none fixed inset-0 z-[1]" />
-      {value ? <ExtensionImagePreview host={value.host} /> : null}
+      <ServerExtensionSyncContext value={serverSync}>
+        {children}
+        <div id={EXTENSION_IFRAME_LAYER} className="pointer-events-none fixed inset-0 z-[1]" />
+        {value ? <ExtensionImagePreview host={value.host} /> : null}
+      </ServerExtensionSyncContext>
     </ExtensionHostContext>
   );
 }
@@ -125,4 +128,8 @@ export function ExtensionHostProvider({ children }: { children: React.ReactNode 
 /** 宿主与遮挡跟踪器；预渲染阶段为 null。The host and overlay tracker; null while prerendering. */
 export function useExtensionRuntime(): ExtensionRuntime | null {
   return React.useContext(ExtensionHostContext);
+}
+
+export function useServerExtensionSync(): ServerExtensionSync | null {
+  return React.useContext(ServerExtensionSyncContext);
 }

@@ -34,6 +34,9 @@ public static class DependencyInjection
         services.AddScoped<IEventScheduler, EventScheduler>();
         services.AddScoped<IEventSubscriptionFacade, EventSubscriptionFacade>();
         services.AddScoped<EventDispatcher>();
+        services.AddScoped<Agw.Extensions.Contracts.IExtensionEventMaintenance>(provider =>
+            provider.GetRequiredService<EventDispatcher>()
+        );
         services.AddScoped<EventScheduleRunner>();
         services.AddScoped<EventManagementAppService>();
         services.AddScoped<EventSourceAppService>();

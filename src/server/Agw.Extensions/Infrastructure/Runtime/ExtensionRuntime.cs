@@ -323,9 +323,12 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
             RecordDrainTimeout(generation, started);
             return false;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception exception)
         {
-            generation.SetState(ExtensionGenerationState.Faulted);
             RethrowSafeException(exception, cancellationToken);
 
             _logger.LogError(
@@ -348,7 +351,14 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
         await generation.LifecycleGate.WaitAsync(cancellationToken);
         try
         {
-            if (generation.State is not (ExtensionGenerationState.Ready or ExtensionGenerationState.Active))
+            if (
+                generation.State
+                is not (
+                    ExtensionGenerationState.Ready
+                    or ExtensionGenerationState.Active
+                    or ExtensionGenerationState.Draining
+                )
+            )
             {
                 throw new AgwException(ErrorCodes.ExtensionOperationConflict);
             }
@@ -361,8 +371,10 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
                 return;
             }
 
+            bool restoreReady =
+                generation.State == ExtensionGenerationState.Draining && !generation.WasActiveBeforeDrain;
             ExtensionExecutionPin pin = CreatePin(generation);
-            if (!await _availability.CanAcceptNewWorkAsync(pin, cancellationToken))
+            if (!restoreReady && !await _availability.CanAcceptNewWorkAsync(pin, cancellationToken))
             {
                 throw new AgwException(ErrorCodes.ExtensionUnavailable);
             }
@@ -370,14 +382,22 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
             try
             {
                 ExtensionGenerationState previousState = generation.State;
-                SetActive(generation);
-                if (previousState != ExtensionGenerationState.Active && generation.MarkActiveMetricCounted())
+                if (restoreReady)
+                    generation.SetState(ExtensionGenerationState.Ready);
+                else
+                    SetActive(generation);
+                if (
+                    !restoreReady
+                    && previousState != ExtensionGenerationState.Active
+                    && generation.MarkActiveMetricCounted()
+                )
                 {
                     ActiveGenerations.Add(1, CreateMetricTags(generation));
                 }
                 if (_backgroundSchedulingEnabled)
                 {
-                    generation.EnableBackgroundDispatch();
+                    if (!restoreReady)
+                        generation.EnableBackgroundDispatch();
                     foreach (IExtensionBackgroundService service in generation.BackgroundServices)
                     {
                         await InvokeLifecycleAsync(
@@ -659,6 +679,8 @@ public sealed partial class ExtensionRuntime : IExtensionRuntime, IExtensionInvo
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                if (generation.State == ExtensionGenerationState.Draining)
+                    generation.SetState(ExtensionGenerationState.Faulted);
                 throw;
             }
             catch (Exception exception)

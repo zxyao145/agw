@@ -1,9 +1,11 @@
 using Agw.Extensions.Application;
+using Agw.Extensions.Application.Marketplace;
 using Agw.Extensions.Application.Packages;
 using Agw.Extensions.Application.Persistence;
 using Agw.Extensions.Application.Runtime;
 using Agw.Extensions.Contracts;
 using Agw.Extensions.Infrastructure.Database;
+using Agw.Extensions.Infrastructure.Marketplace;
 using Agw.Extensions.Infrastructure.Packages;
 using Agw.Extensions.Infrastructure.Persistence;
 using Agw.Extensions.Infrastructure.Runtime;
@@ -17,6 +19,27 @@ namespace Agw.Extensions;
 
 public static class DependencyInjection
 {
+    public static IServiceCollection AddExtensionMarketplace(this IServiceCollection services, bool standalone)
+    {
+        services.AddMemoryCache();
+        services
+            .AddHttpClient(MarketplaceFeed.ClientName)
+            .RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => MarketplaceFeed.Transport(false));
+        services
+            .AddHttpClient(MarketplaceFeed.PublicClientName)
+            .RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => MarketplaceFeed.Transport(true));
+        services.AddSingleton<IMarketplaceFeed, MarketplaceFeed>();
+        services.AddSingleton<IMarketplaceFiles, MarketplaceFiles>();
+        if (standalone)
+            services.AddSingleton<IManagedExtensionPackageProvider, MarketplaceStartup>();
+        services.AddScoped<MarketplaceStore>();
+        services.AddScoped<MarketplaceInstaller>();
+        services.AddScoped<IMarketplaceService, MarketplaceService>();
+        return services;
+    }
+
     public static IServiceCollection AddExtensions(
         this IServiceCollection services,
         IConfiguration configuration,
@@ -85,6 +108,11 @@ public static class DependencyInjection
             provider.GetRequiredService<ExtensionEpochValidator>()
         );
         services.AddSingleton<ExtensionPackageCache>();
+        services.AddSingleton<MarketplaceOperations>();
+        services.AddSingleton<IExtensionEventSuspensions>(provider =>
+            provider.GetRequiredService<MarketplaceOperations>()
+        );
+        services.AddScoped<IExtensionDataCleanup, ExtensionDataCleanup>();
         services.AddSingleton<ExtensionEndpointDataSource>();
         services.AddScoped<ExtensionPackageService>();
         services.AddScoped<ExtensionManagementService>();

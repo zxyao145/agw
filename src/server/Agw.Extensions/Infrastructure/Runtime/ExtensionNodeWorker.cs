@@ -32,6 +32,8 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _locks = new();
     private readonly ConcurrentDictionary<Guid, FailureState> _errors = new();
     private readonly ConcurrentDictionary<Guid, Task> _tasks = new();
+    private readonly SemaphoreSlim _switchGate = new(1, 1);
+    private volatile bool _stopping;
 
     public ExtensionNodeWorker(
         IExtensionRuntime runtime,
@@ -112,8 +114,212 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
             ? new ExtensionRuntimeError(failure.Code, failure.Message)
             : null;
 
+    public async Task SwitchAsync(
+        Guid extensionId,
+        ExtensionLocalPackage? replacement,
+        Func<CancellationToken, Task> ensureNoBlockingTasks,
+        Func<CancellationToken, Task> onDrained,
+        CancellationToken cancellationToken
+    )
+    {
+        await _switchGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_stopping)
+                throw new AgwException(ErrorCodes.ExtensionUnavailable);
+            var extensionLock = _locks.GetOrAdd(extensionId, static _ => new SemaphoreSlim(1, 1));
+            await extensionLock.WaitAsync(cancellationToken);
+            try
+            {
+                if (replacement is not null)
+                    await _catalog.ValidateReplacementAsync(replacement, cancellationToken);
+                var previous = _catalog.GetEntries().SingleOrDefault(entry => entry.ExtensionId == extensionId);
+                if (replacement is not null && replacement.ExtensionId != extensionId)
+                    throw new AgwException(ErrorCodes.ExtensionOperationConflict);
+                var generation = _runtime
+                    .GetSnapshots()
+                    .SingleOrDefault(item => item.GenerationId.ExtensionId == extensionId);
+                if (replacement is not null && previous?.ReleaseHash == replacement.ReleaseHash)
+                {
+                    var enablement = await _enablement.GetAsync(extensionId, cancellationToken);
+                    if (
+                        enablement.Enabled
+                            && generation?.State == ExtensionGenerationState.Active
+                            && generation.Epoch == enablement.Version
+                            && generation.ReleaseHash == replacement.ReleaseHash
+                        || !enablement.Enabled
+                            && (
+                                generation is null
+                                || generation.State == ExtensionGenerationState.Ready
+                                    && generation.ReleaseHash == replacement.ReleaseHash
+                            )
+                    )
+                    {
+                        await ensureNoBlockingTasks(cancellationToken);
+                        await onDrained(cancellationToken);
+                        _catalog.ApplyReplacement(extensionId, replacement);
+                        _errors.TryRemove(extensionId, out _);
+                        return;
+                    }
+                }
+                var drainStarted = false;
+                var unloadStarted = false;
+                var staged = false;
+                try
+                {
+                    if (generation is not null)
+                    {
+                        if (
+                            generation.State
+                            is ExtensionGenerationState.Active
+                                or ExtensionGenerationState.Ready
+                                or ExtensionGenerationState.Draining
+                        )
+                        {
+                            drainStarted = true;
+                            if (
+                                !await _runtime.DrainAsync(
+                                    generation.GenerationId,
+                                    _options.DrainTimeout,
+                                    cancellationToken
+                                )
+                            )
+                                throw new AgwException(ErrorCodes.ExtensionDrainTimeout);
+                        }
+                        else if (
+                            generation.State
+                            is not (ExtensionGenerationState.Prepared or ExtensionGenerationState.Faulted)
+                        )
+                        {
+                            throw new AgwException(ErrorCodes.ExtensionOperationConflict);
+                        }
+                    }
+
+                    await ensureNoBlockingTasks(cancellationToken);
+                    await onDrained(cancellationToken);
+                    if (generation is not null)
+                    {
+                        unloadStarted = true;
+                        await _runtime.UnloadAsync(
+                            generation.GenerationId,
+                            _options.UnloadTimeout,
+                            CancellationToken.None
+                        );
+                    }
+
+                    if (replacement is not null)
+                    {
+                        _catalog.StageReplacement(replacement);
+                        staged = true;
+                        var enablement = await _enablement.GetAsync(extensionId, cancellationToken);
+                        if (
+                            !await StartGenerationAsync(
+                                replacement,
+                                enablement,
+                                enablement.Enabled,
+                                cancellationToken,
+                                validateOnly: !enablement.Enabled
+                            )
+                        )
+                            throw new AgwException(ErrorCodes.ExtensionOperationConflict);
+                    }
+                    _catalog.ApplyReplacement(extensionId, replacement);
+                    _errors.TryRemove(extensionId, out _);
+                }
+                catch (Exception failure)
+                {
+                    try
+                    {
+                        var live = _runtime
+                            .GetSnapshots()
+                            .SingleOrDefault(item => item.GenerationId.ExtensionId == extensionId);
+                        if (staged && live is not null && live.GenerationId != generation?.GenerationId)
+                        {
+                            if (
+                                live.State
+                                is ExtensionGenerationState.Active
+                                    or ExtensionGenerationState.Ready
+                                    or ExtensionGenerationState.Draining
+                            )
+                            {
+                                if (
+                                    !await _runtime.DrainAsync(
+                                        live.GenerationId,
+                                        _options.DrainTimeout,
+                                        CancellationToken.None
+                                    )
+                                )
+                                    throw new AgwException(ErrorCodes.ExtensionDrainTimeout);
+                            }
+                            await _runtime.UnloadAsync(
+                                live.GenerationId,
+                                _options.UnloadTimeout,
+                                CancellationToken.None
+                            );
+                            live = null;
+                        }
+                        _catalog.ClearStagedReplacement(extensionId);
+                        if (!unloadStarted && drainStarted && live?.State == ExtensionGenerationState.Draining)
+                        {
+                            await _runtime.ResumeAsync(live.GenerationId, CancellationToken.None);
+                        }
+                        else if ((unloadStarted || staged) && live is null && previous is not null)
+                        {
+                            ExtensionHostCompatibility.Validate(previous.Manifest);
+                            var enablement = await _enablement.GetAsync(extensionId, CancellationToken.None);
+                            var keepReady = generation?.State == ExtensionGenerationState.Ready;
+                            if (
+                                !await StartGenerationAsync(
+                                    previous,
+                                    enablement,
+                                    enablement.Enabled,
+                                    CancellationToken.None,
+                                    validateOnly: !enablement.Enabled && !keepReady
+                                )
+                            )
+                                throw new AgwException(ErrorCodes.ExtensionOperationConflict);
+                        }
+                    }
+                    catch (Exception recoveryFailure)
+                    {
+                        var enablement = await _enablement.GetAsync(extensionId, CancellationToken.None);
+                        _errors[extensionId] = new FailureState(
+                            enablement.Version,
+                            previous?.ReleaseHash,
+                            recoveryFailure is AgwException agw ? agw.Code : ErrorCodes.ExtensionLoadFailed.Code,
+                            recoveryFailure.Message,
+                            BlockRetry: true
+                        );
+                        _logger.LogError(
+                            recoveryFailure,
+                            "Extension {ExtensionId} recovery failed after switch failure {Failure}",
+                            extensionId,
+                            failure.Message
+                        );
+                    }
+                    throw;
+                }
+                finally
+                {
+                    if (staged)
+                        _catalog.ClearStagedReplacement(extensionId);
+                    _endpoints.Publish(_runtime.GetSnapshots);
+                }
+            }
+            finally
+            {
+                extensionLock.Release();
+            }
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
+    }
+
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
+        _stopping = true;
         _requests.Writer.TryComplete();
         var tasks = _tasks.Values.ToArray();
         AgwException? failure = null;
@@ -137,6 +343,7 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
                 : new AgwException(ErrorCodes.ExtensionUnavailable);
         }
 
+        await _switchGate.WaitAsync(cancellationToken);
         try
         {
             await _runtime.StopAsync(cancellationToken);
@@ -155,6 +362,7 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
         finally
         {
             _endpoints.Publish(() => []);
+            _switchGate.Release();
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -231,7 +439,9 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
         {
             var enablement = await _enablement.GetAsync(extensionId, cancellationToken);
             observedEnablement = enablement;
-            var entry = _catalog.GetValidPackage(extensionId);
+            var entry = _catalog.GetEntries().SingleOrDefault(item => item.ExtensionId == extensionId);
+            if (entry is null)
+                return;
             observedEntry = entry;
             var current = _runtime
                 .GetSnapshots()
@@ -240,10 +450,13 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
             var releaseHash = entry.ReleaseHash;
             if (
                 _errors.TryGetValue(extensionId, out var previousFailure)
-                && enablement.Enabled
-                && previousFailure.Code != ErrorCodes.ExtensionDrainTimeout.Code
-                && previousFailure.Code != ErrorCodes.ExtensionUnloadFailed.Code
-                && previousFailure.Code != ErrorCodes.ExtensionOperationConflict.Code
+                && (
+                    previousFailure.BlockRetry
+                    || enablement.Enabled
+                        && previousFailure.Code != ErrorCodes.ExtensionDrainTimeout.Code
+                        && previousFailure.Code != ErrorCodes.ExtensionUnloadFailed.Code
+                        && previousFailure.Code != ErrorCodes.ExtensionOperationConflict.Code
+                )
                 && previousFailure.SettingsVersion == enablement.Version
                 && previousFailure.ReleaseHash == releaseHash
             )
@@ -251,6 +464,14 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
 
             if (!enablement.Enabled)
             {
+                if (
+                    current?.State == ExtensionGenerationState.Ready
+                    && await HasNonterminalExecutionsAsync(extensionId, cancellationToken)
+                )
+                {
+                    _errors.TryRemove(extensionId, out _);
+                    return;
+                }
                 if (current is not null)
                 {
                     await StopGenerationAsync(
@@ -316,11 +537,12 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
         }
     }
 
-    private async Task StartGenerationAsync(
+    private async Task<bool> StartGenerationAsync(
         ExtensionLocalPackage package,
         ExtensionEnablementState enablement,
         bool resume,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool validateOnly = false
     )
     {
         var manifest = package.Manifest;
@@ -343,28 +565,34 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
             },
             cancellationToken
         );
-        await _runtime.PrepareDatabaseAsync(snapshot.GenerationId, cancellationToken);
+        var keep = false;
+        try
+        {
+            await _runtime.PrepareDatabaseAsync(snapshot.GenerationId, cancellationToken);
+            var currentEnablement = await _enablement.GetAsync(package.ExtensionId, cancellationToken);
+            if (currentEnablement.Enabled != enablement.Enabled || currentEnablement.Version != enablement.Version)
+                return false;
+            if (validateOnly)
+                return true;
 
-        var currentEnablement = await _enablement.GetAsync(package.ExtensionId, cancellationToken);
-        if (currentEnablement.Enabled != enablement.Enabled || currentEnablement.Version != enablement.Version)
-        {
-            await _runtime.UnloadAsync(snapshot.GenerationId, _options.UnloadTimeout, cancellationToken);
-            return;
+            await _runtime.ActivateAsync(snapshot.GenerationId, cancellationToken);
+            currentEnablement = await _enablement.GetAsync(package.ExtensionId, cancellationToken);
+            if (currentEnablement.Enabled != enablement.Enabled || currentEnablement.Version != enablement.Version)
+                return false;
+            if (resume)
+            {
+                // 在 generation 进入 Active 之前发布 Ready 路由。
+                // Publish the Ready routes before the generation becomes Active.
+                _endpoints.Publish(_runtime.GetSnapshots);
+                await _runtime.ResumeAsync(snapshot.GenerationId, cancellationToken);
+            }
+            keep = true;
+            return true;
         }
-
-        await _runtime.ActivateAsync(snapshot.GenerationId, cancellationToken);
-        currentEnablement = await _enablement.GetAsync(package.ExtensionId, cancellationToken);
-        if (currentEnablement.Enabled != enablement.Enabled || currentEnablement.Version != enablement.Version)
+        finally
         {
-            await _runtime.UnloadAsync(snapshot.GenerationId, _options.UnloadTimeout, cancellationToken);
-            return;
-        }
-        if (resume)
-        {
-            // 在 generation 进入 Active 之前发布 Ready 路由。
-            // Publish the Ready routes before the generation becomes Active.
-            _endpoints.Publish(_runtime.GetSnapshots);
-            await _runtime.ResumeAsync(snapshot.GenerationId, cancellationToken);
+            if (!keep)
+                await _runtime.UnloadAsync(snapshot.GenerationId, _options.UnloadTimeout, CancellationToken.None);
         }
     }
 
@@ -422,5 +650,11 @@ public sealed class ExtensionNodeWorker : BackgroundService, IExtensionNodeRecon
             .HasNonterminalExecutionsAsync(extensionId, cancellationToken);
     }
 
-    private sealed record FailureState(long SettingsVersion, string? ReleaseHash, int Code, string Message);
+    private sealed record FailureState(
+        long SettingsVersion,
+        string? ReleaseHash,
+        int Code,
+        string Message,
+        bool BlockRetry = false
+    );
 }

@@ -69,6 +69,8 @@ internal sealed class ExtensionGeneration
 
     public bool Started { get; set; }
 
+    public bool WasActiveBeforeDrain { get; private set; }
+
     public WeakReference? LoadContextReference { get; set; }
 
     public bool BackgroundDispatchEnabled
@@ -189,6 +191,7 @@ internal sealed class ExtensionGeneration
                 throw new AgwException(ErrorCodes.ExtensionOperationConflict);
             }
 
+            WasActiveBeforeDrain = Snapshot.State == ExtensionGenerationState.Active;
             _backgroundDispatchEnabled = false;
             SetState(ExtensionGenerationState.Draining);
             return true;

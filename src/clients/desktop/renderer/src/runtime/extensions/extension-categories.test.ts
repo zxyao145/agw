@@ -121,6 +121,16 @@ test("no category lists every extension and an unknown category lists none", () 
   assert.equal(extensionsInCategory(all, "toString"), null);
 });
 
+test("installed extensions exclude cached Server views after removal and retain package errors", () => {
+  const managed = extension({ ...viewer.installed, source: "server", serverAvailable: true });
+  const cached = extension({ ...managed.installed, serverAvailable: false });
+  const failed = extension({ ...cached.installed, validation: "invalid" });
+  assert.deepEqual(extensionsInCategory([managed], null), [managed]);
+  assert.deepEqual(extensionsInCategory([viewer, cached], null), [viewer]);
+  assert.deepEqual(extensionsInCategory([cached], "file-viewers"), []);
+  assert.deepEqual(extensionsInCategory([failed], "file-viewers"), [failed]);
+});
+
 test("the Extensions page lists extensions by name, using the id without a manifest, then by id", () => {
   const unreadable = extension({
     ...sampleExtension([]),

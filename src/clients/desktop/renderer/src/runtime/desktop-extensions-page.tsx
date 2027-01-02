@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowLeft,
   ChevronDown,
   FileArchive,
   FolderOpen,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ServerExtensionsManager } from "@agw/server-extensions";
 import { extensionDisplayName } from "@desktop/shared/extension-manifest";
 import type { MarketplaceSelection } from "@desktop/shared/extension-marketplace";
 
@@ -43,6 +45,10 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -71,7 +77,7 @@ import {
 } from "./extensions/extension-categories";
 import { extensionIcon } from "./extensions/extension-contributions";
 import type { ExtensionHost, ExtensionState } from "./extensions/extension-host";
-import { useExtensionRuntime } from "./extensions/extension-host-provider";
+import { useExtensionRuntime, useServerExtensionSync } from "./extensions/extension-host-provider";
 import { ExtensionMarketplacePage } from "./extensions/extension-marketplace-page";
 import { WorkspaceIconView } from "./components/workspace/workspace-icon";
 
@@ -528,6 +534,7 @@ function ExtensionCard({
 
 function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
   const snapshot = useHostSnapshot(host);
+  const serverSync = useServerExtensionSync();
   const bridge = window.agwDesktop!;
   const searchParams = useSearchParams();
   const categoryName = searchParams.get("category");
@@ -596,15 +603,46 @@ function ExtensionsPageContent({ host }: { host: ExtensionHost }) {
 
   if (marketplace) {
     return (
-      <>
-        <ExtensionMarketplacePage
-          extensions={snapshot.extensions}
-          installing={installing}
-          onBack={() => setMarketplace(false)}
-          onInstall={(selection) => run(() => install(selection))}
-        />
+      <div className="space-y-3">
+        <header className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={installing !== null}
+            onClick={() => setMarketplace(false)}
+          >
+            <ArrowLeft /> Extensions
+          </Button>
+          <h1 className="agw-page-title">Marketplace</h1>
+        </header>
+        <Tabs defaultValue="official">
+          <TabsList>
+            <TabsTrigger value="official" disabled={installing !== null}>
+              Official catalog
+            </TabsTrigger>
+            <TabsTrigger value="server" disabled={installing !== null}>
+              Server management
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="official" className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Server administrators can manage extensions on the connected Server in Server
+              management.
+            </p>
+            <ExtensionMarketplacePage
+              extensions={snapshot.extensions}
+              installing={installing}
+              onInstall={(selection) => run(() => install(selection))}
+            />
+          </TabsContent>
+          <TabsContent value="server">
+            <ServerExtensionsManager
+              onChanged={() => serverSync?.refreshAfterChange() ?? Promise.resolve()}
+            />
+          </TabsContent>
+        </Tabs>
         {installErrors}
-      </>
+      </div>
     );
   }
 

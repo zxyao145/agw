@@ -4,6 +4,7 @@ using Agw.Agents.Execution.Diagnostics;
 using Agw.Agents.Execution.HumanInteraction.Application;
 using Agw.Agents.Execution.HumanInteraction.InProcess;
 using Agw.Agents.Execution.Runtimes.InProcess;
+using Agw.Agents.Execution.Turns;
 using Agw.Shared.Diagnostics;
 using Agw.Shared.Exceptions;
 using Agw.Testing;
@@ -12,6 +13,41 @@ namespace Agw.Agents.Tests;
 
 public class InProcessInteractionSessionTests
 {
+    [Fact]
+    public async Task ExtensionUsage_PendingApproval_BlocksOnlyTheSelectedExtensionUntilRelease()
+    {
+        var registry = new InProcessTurnRegistry();
+        var extensionId = Guid.CreateVersion7();
+        var turn = new TurnBroadcast(Guid.CreateVersion7(), "approver", TimeProvider.System);
+        registry.Register(Guid.CreateVersion7(), Guid.CreateVersion7(), turn, [extensionId]);
+        var session = new InProcessInteractionSession(turn);
+        var request = InteractionTestData.Gate("approval");
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var pending = session.ResolveAsync(request, cancellation.Token).AsTask();
+        await using var active = new ActiveTurn(
+            pending,
+            cancellation,
+            getPendingInteractionIds: session.GetPendingInteractionIds
+        );
+        try
+        {
+            registry.Find(turn.TurnId, turn.UserId)!.Bind(active);
+            Assert.Empty(registry.ListNonterminalExecutions(Guid.CreateVersion7()));
+            var usage = Assert.Single(registry.ListNonterminalExecutions(extensionId));
+            Assert.Equal(turn.TurnId, usage.ExecutionId);
+            Assert.Equal("WaitingForInteraction", usage.Status);
+            Assert.True(await session.TrySubmitAsync(InteractionTestData.Decision(request, true), cancellation.Token));
+            await pending;
+            Assert.Equal("Running", Assert.Single(registry.ListNonterminalExecutions(extensionId)).Status);
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            registry.Release(turn.TurnId, turn.UserId);
+        }
+        Assert.Empty(registry.ListNonterminalExecutions(extensionId));
+    }
+
     [Fact]
     public async Task ResolveAsync_ResponseDuringPublication_CompletesMatchingRequest()
     {

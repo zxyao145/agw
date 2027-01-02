@@ -484,6 +484,7 @@ public sealed class EventDeliveryProcessor
             return 0;
         }
 
+        var activeOwners = activeExtensions.Select(EventManagedBy.ForExtension).ToArray();
         DeliveryIdentity[] held;
         using (UserInfoUtil.PushSystemScope())
         {
@@ -493,9 +494,16 @@ public sealed class EventDeliveryProcessor
                     on delivery.SubscriptionId equals subscription.Id
                 where
                     delivery.State == EventDeliveryState.Held
-                    && subscription.TargetKind == EventSubscriptionTargetKind.ExtensionHandler
-                    && subscription.HandlerExtensionId.HasValue
-                    && activeExtensions.Contains(subscription.HandlerExtensionId.Value)
+                    && (
+                        subscription.TargetKind == EventSubscriptionTargetKind.ExtensionHandler
+                            ? subscription.HandlerExtensionId.HasValue
+                                && activeExtensions.Contains(subscription.HandlerExtensionId.Value)
+                            : activeOwners.Contains(subscription.ManagedBy)
+                    )
+                    && (
+                        !subscription.ManagedBy.StartsWith(EventManagedBy.ExtensionPrefix)
+                        || activeOwners.Contains(subscription.ManagedBy)
+                    )
                 orderby delivery.CreateTime
                 select new DeliveryIdentity
                 {
