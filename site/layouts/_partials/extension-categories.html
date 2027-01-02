@@ -1,0 +1,11 @@
+{{- $manifest := resources.Get (printf "extension-sources/%s/manifest.json" .) | transform.Unmarshal -}}
+{{- $c := or $manifest.contributes $manifest.desktop.contributes dict -}}
+{{- $types := slice -}}
+{{- if $c.themes }}{{ $types = $types | append "themes" }}{{ end -}}
+{{- if $c.fileViewers }}{{ $types = $types | append "file-viewers" }}{{ end -}}
+{{- if or $c.sidebarViews $c.mainViews }}{{ $types = $types | append "views" }}{{ end -}}
+{{- if or $c.commands $c.ribbon $c.explorerActions $c.chat.composerActions $c.chat.messageActions $c.chat.conversationActions -}}
+  {{- $types = $types | append "commands" -}}
+{{- end -}}
+{{- with index hugo.Data.extensions.server . }}{{ $types = $types | append . }}{{ end -}}
+{{- return $types -}}

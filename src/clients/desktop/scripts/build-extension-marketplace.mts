@@ -69,12 +69,15 @@ export async function buildMarketplace(
     extensions.push(release);
   }
   const index = marketplaceIndexSchema.parse({ schemaVersion: 1, extensions, r2Domain });
+  const releaseBase = index.r2Domain
+    ? `https://${index.r2Domain}/extensions/`
+    : "https://github.com/zxyao145/agw/releases/download/extension-marketplace/";
   const notes = [
     "Install Desktop extensions in **Settings → Extensions → Marketplace**.",
     "For Server and combined extensions, stop all hosts, extract each ZIP into a separate folder under `Extensions:Directory` on every host, then restart and enable it in **Server extensions**. Desktop views sync from the Server.",
     ...index.extensions.map((item) => {
       const target = MARKETPLACE_TARGETS[item.targets];
-      const url = marketplaceDownloadUrl(item, index.r2Domain);
+      const url = marketplaceDownloadUrl(item, releaseBase);
       return `- [${item.displayName} ${item.version}](${url}) · ${target} · SHA-256 \`${item.sha256}\``;
     }),
   ];

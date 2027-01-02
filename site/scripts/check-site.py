@@ -5,6 +5,8 @@ from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
+import hashlib
+import json
 import re
 import sys
 
@@ -13,6 +15,7 @@ class Page(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.ids = set()
         self.links = []
+        self.downloads = []
         self.alternates = {}
         self.canonicals = []
         self.refresh = None
@@ -37,6 +40,8 @@ class Page(HTMLParser):
             self.heading_dates.append(attrs.get('datetime', ''))
         if attrs.get('id'):
             self.ids.add(attrs['id'])
+        if tag == 'a' and 'download' in attrs:
+            self.downloads.append(attrs['href'])
         for key in ('href', 'src', 'poster'):
             if attrs.get(key):
                 self.links.append(attrs[key])
@@ -181,6 +186,42 @@ for prefix in ('', 'zh/'):
             errors.append(f'Homepage build contains documentation: {prefix}docs')
     elif homepage.refresh != f'0; url={base.path}{prefix}docs/':
         errors.append(f'{prefix}index.html: expected redirect to the documentation index')
+if args.site == 'home':
+    source_index = repo / 'src/clients/desktop/.scratch/marketplace/index.json'
+    index = root / 'extensions/index.json'
+    if not index.is_file() or index.read_bytes() != source_index.read_bytes():
+        sys.exit(f'{index}: expected the packaged Desktop marketplace index')
+    downloads = {}
+    for package in json.loads(index.read_text())['extensions']:
+        path = f"extensions/{package['slug']}-{package['sha256']}.zip"
+        downloads[package['slug']] = urljoin(base_url, path)
+        archive = root / path
+        if not archive.is_file() or archive.stat().st_size != package['size']:
+            errors.append(f'{path}: missing archive or incorrect size')
+        elif hashlib.sha256(archive.read_bytes()).hexdigest() != package['sha256']:
+            errors.append(f'{path}: incorrect SHA-256')
+    for prefix, readme_name in (('', 'README.md'), ('zh/', 'README.zh.md')):
+        file = root / prefix / 'extensions/index.html'
+        if not downloads or file not in pages or sorted(pages[file].downloads) != sorted(downloads.values()):
+            errors.append(f'{file}: expected one download per marketplace extension')
+            continue
+        for slug, url in downloads.items():
+            detail = file.parent / slug / 'index.html'
+            if detail not in pages or pages[detail].downloads != [url]:
+                errors.append(f'{detail}: expected a details page with the matching download')
+                continue
+            readme = repo / 'src/extensions' / slug / readme_name
+            body = readme.read_text().strip() if readme.is_file() else ''
+            markdown = detail.with_suffix('.md')
+            if not body:
+                errors.append(f'Missing or empty extension README: {readme}')
+            elif not markdown.is_file() or not markdown.read_text().startswith(body):
+                errors.append(f'{detail}: expected the full {readme_name} in Markdown output')
+            if f'{base.path}{prefix}extensions/{slug}/' not in pages[file].links:
+                errors.append(f'{file}: missing details link for {slug}')
+            other = '' if prefix else 'zh/'
+            if urljoin(base_url, f'{other}extensions/{slug}/') not in pages[detail].alternates.values():
+                errors.append(f'{detail}: missing translated details page')
 if not cross_site:
     errors.append(f'Missing navigation to the {peer} site')
 if errors:

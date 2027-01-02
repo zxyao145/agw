@@ -995,7 +995,14 @@ async function main() {
     );
   }
   if (useMarketplace) {
-    const optional = ["excalidraw", "warm-minimalism-theme", "linear"];
+    const optional = [
+      "excalidraw",
+      "warm-minimalism-theme",
+      "svalbard-fjord-theme",
+      "turrell-halo-theme",
+      "urushi-makie-theme",
+      "linear",
+    ];
     if (!values.built) {
       await run("pnpm", [
         ...optional.flatMap((name) => ["--filter", `@agw/extension-${name}`]),

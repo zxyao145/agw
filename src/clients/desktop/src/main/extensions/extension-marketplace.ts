@@ -39,10 +39,10 @@ export class ExtensionMarketplace {
   public async list(): Promise<MarketplaceListing[]> {
     const url = new URL("index.json", this.baseUrl);
     const index = await json(download(url, 2 * 1024 * 1024, 15_000));
-    const { extensions, r2Domain } = marketplaceIndexSchema.parse(index);
+    const { extensions } = marketplaceIndexSchema.parse(index);
     return extensions.map((item) => ({
       ...item,
-      downloadUrl: marketplaceDownloadUrl(item, r2Domain, this.baseUrl),
+      downloadUrl: marketplaceDownloadUrl(item, this.baseUrl),
     }));
   }
 

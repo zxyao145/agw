@@ -1,0 +1,26 @@
+excalidraw:
+  summary: 在项目文件中打开和编辑 Excalidraw 图纸。
+feishu:
+  summary: 发送飞书通知，在交互卡片中回复 Agent 的提问。
+git:
+  summary: 管理 Git 仓库，查看分支差异，使用 worktree 并行开发。
+image-viewer:
+  summary: 在文件视图中预览、缩放和移动图片。
+linear:
+  summary: 让 Agent 查询 Linear 中的任务、项目和评论。
+markdown:
+  summary: 编辑和预览 Markdown 文档，查看 Mermaid 图表。
+mountain-paper-theme:
+  summary: 暖色纸纹与水墨山景，辅以陶土色点缀。
+soft-theme:
+  summary: 为浅色和深色工作区提供柔和的配色。
+svalbard-fjord-theme:
+  summary: 极地峡湾背景，搭配冰晶和极夜色调。
+taskpilot:
+  summary: 将事件转为任务，安排审查并管理 Pull Request 交付。
+turrell-halo-theme:
+  summary: 几何光影背景，搭配雪白和曜黑色面板。
+urushi-makie-theme:
+  summary: 桑皮和纸与黑漆背景，搭配金色边线和朱砂印色。
+warm-minimalism-theme:
+  summary: 暖色背景与珊瑚色点缀，适配浅色和深色模式。

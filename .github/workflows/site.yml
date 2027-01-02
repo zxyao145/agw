@@ -4,11 +4,25 @@ on:
   pull_request:
     paths:
       - "site/**"
+      - "src/extensions/*/manifest.json"
+      - "src/extensions/*/README.md"
+      - "src/extensions/*/README.zh.md"
+      - "src/clients/desktop/scripts/build-bundled-extensions.mjs"
+      - "src/clients/desktop/scripts/build-extension-marketplace.mts"
+      - "src/clients/desktop/src/shared/extension-marketplace.ts"
+      - "src/clients/tools/scripts/render-extension-controls.tsx"
       - ".github/workflows/site.yml"
   push:
     branches: ["main"]
     paths:
       - "site/**"
+      - "src/extensions/*/manifest.json"
+      - "src/extensions/*/README.md"
+      - "src/extensions/*/README.zh.md"
+      - "src/clients/desktop/scripts/build-bundled-extensions.mjs"
+      - "src/clients/desktop/scripts/build-extension-marketplace.mts"
+      - "src/clients/desktop/src/shared/extension-marketplace.ts"
+      - "src/clients/tools/scripts/render-extension-controls.tsx"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -35,6 +49,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: "26"
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Package and verify extension downloads
+        working-directory: src
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:marketplace
 
       - uses: actions/setup-go@v7
         with:

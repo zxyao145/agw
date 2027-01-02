@@ -19,6 +19,7 @@ languages:
     menus:
       main:
         - {name: 快速开始, pageRef: /docs/start/first-chat, weight: 10}
+        - {name: 扩展市场, url: 'https://agw-ai.dev/zh/extensions/', weight: 25, params: {icon: fa-solid fa-puzzle-piece}}
         - {name: 下载, url: 'https://github.com/zxyao145/agw/releases', weight: 30}
         - {name: 首页, url: 'https://agw-ai.dev/zh/', weight: 40}
   en:
@@ -30,6 +31,7 @@ languages:
     menus:
       main:
         - {name: Quick start, pageRef: /docs/start/first-chat, weight: 10}
+        - {name: Extensions, url: 'https://agw-ai.dev/extensions/', weight: 25, params: {icon: fa-solid fa-puzzle-piece}}
         - {name: Downloads, url: 'https://github.com/zxyao145/agw/releases', weight: 30}
         - {name: Home, url: 'https://agw-ai.dev/', weight: 40}
 markup:

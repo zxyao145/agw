@@ -1,0 +1,5 @@
+<div class="agw-package-types d-flex flex-wrap gap-1 mb-2">
+  {{ range where .Parent.Params.extension_types "id" "in" .Params.extension_types }}
+    <a href="{{ $.Parent.RelPermalink }}?category={{ .id }}" data-category="{{ .id }}">{{ .name }}</a>
+  {{ end }}
+</div>

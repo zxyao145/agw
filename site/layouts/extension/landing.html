@@ -1,0 +1,43 @@
+{{ define "main" }}
+  {{ .Store.Set "hasLanding" true }}
+  {{ $ui := os.ReadFile ".cache/extension-controls.json" | transform.Unmarshal }}
+  {{ $labels := .Parent.Params }}
+  {{ $package := .Params.package }}
+  {{ $group := index (where $labels.groups "target" $package.targets) 0 }}
+  <article class="td-site-container agw-extensions" data-td-landing>
+    <header class="agw-package-header">
+      <a class="agw-market-back" href="{{ .Parent.RelPermalink }}">
+        <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> {{ .Parent.Title }}
+      </a>
+      <div class="d-flex align-items-center gap-2 ms-auto">
+        {{ partial "extension-badge.html" . }}
+        <a class="btn btn-sm agw-package-download" href="{{ .Params.download }}" download>
+          <i class="fa-solid fa-download" aria-hidden="true"></i> {{ $labels.download }} · {{ .Params.size }}
+        </a>
+      </div>
+    </header>
+    <div class="agw-package-body">
+      <div class="td-content">{{ partial "content/render.html" . }}</div>
+      <aside>
+        <div class="d-flex align-items-center gap-2 mb-3">
+          <span class="agw-package-icon">{{ index $ui.icons $package.slug | default $ui.icons.extension | safeHTML }}</span>
+          <div>
+            <h2 class="mb-0">{{ $labels.metadata }}</h2>
+            <span class="small text-body-secondary">{{ $package.author }}</span>
+          </div>
+        </div>
+        <dl>
+          <dt>{{ $labels.version }}</dt><dd>{{ $package.version }}</dd>
+          <dt>{{ $labels.target }}</dt><dd>{{ $group.name }}</dd>
+          {{ if .Params.extension_types }}
+            <dt>{{ $labels.type_filter }}</dt><dd>{{ partial "extension-type-tags.html" . }}</dd>
+          {{ end }}
+          <dt>{{ $labels.size }}</dt><dd>{{ .Params.size }}</dd>
+          <dt>{{ $labels.identifier }}</dt><dd><code>{{ $package.id }}</code></dd>
+          <dt>SHA-256</dt><dd><code>{{ $package.sha256 }}</code></dd>
+        </dl>
+        <a href="{{ $labels.guide }}">{{ $labels.guide_label }} <i class="fa-solid fa-arrow-up-right-from-square small" aria-hidden="true"></i></a>
+      </aside>
+    </div>
+  </article>
+{{ end }}

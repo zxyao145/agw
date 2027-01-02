@@ -379,7 +379,7 @@ test("the bundled mountain paper theme loads from its manifest", async () => {
   assert.equal(entry.themes[0]?.title, "暖纸山居");
 });
 
-test("the bundled CSS themes load from their manifests", async () => {
+test("the optional CSS themes load from their manifests", async () => {
   for (const [slug, id, title] of [
     ["turrell-halo-theme", "turrell-halo", "浮光掠影"],
     ["urushi-makie-theme", "urushi-makie", "漆器莳绘"],

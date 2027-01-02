@@ -5,7 +5,13 @@ site_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$site_dir"
 target="${1:-}"
 case "$target" in
-    home) config="hugo.yaml,home/hugo.yaml" ;;
+    home)
+        config="hugo.yaml,home/hugo.yaml"
+        mkdir -p .cache
+        controls=".cache/extension-controls-$$.json"
+        ../src/node_modules/.bin/tsx ../src/clients/tools/scripts/render-extension-controls.tsx > "$controls"
+        mv "$controls" .cache/extension-controls.json
+        ;;
     docs) config="hugo.yaml" ;;
     *) echo 'Usage: hugo.sh <home|docs> [Hugo arguments]' >&2; exit 1 ;;
 esac

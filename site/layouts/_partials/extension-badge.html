@@ -1,0 +1,3 @@
+{{- if .Params.bundled -}}
+  <span class="badge bg-body-secondary text-body-secondary fw-medium ms-1" title="{{ .Parent.Params.bundled_hint }}">{{ .Parent.Params.bundled }}</span>
+{{- end -}}

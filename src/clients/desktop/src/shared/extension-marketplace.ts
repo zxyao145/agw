@@ -3,8 +3,7 @@ import { z } from "zod";
 
 import { extensionIdSchema } from "./extension-manifest";
 
-export const MARKETPLACE_URL =
-  "https://github.com/zxyao145/agw/releases/download/extension-marketplace/";
+export const MARKETPLACE_URL = "https://agw-ai.dev/extensions/";
 export const MARKETPLACE_TARGETS = { 1: "Server", 2: "Desktop", 3: "Server + Desktop" };
 
 const releaseSchema = z.strictObject({
@@ -49,11 +48,6 @@ export function marketplaceArchiveName(release: MarketplaceRelease): string {
   return `${release.slug}-${release.sha256}.zip`;
 }
 
-export function marketplaceDownloadUrl(
-  release: MarketplaceRelease,
-  r2Domain: string | undefined,
-  indexBase = MARKETPLACE_URL,
-): string {
-  const base = r2Domain ? `https://${r2Domain}/extensions/` : indexBase;
+export function marketplaceDownloadUrl(release: MarketplaceRelease, base: string): string {
   return new URL(marketplaceArchiveName(release), base).href;
 }
