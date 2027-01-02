@@ -31,6 +31,24 @@ export function errorMessage(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
 }
 
+export function errorNotification(caught: unknown): { type: "error"; message: string } {
+  const message = errorMessage(caught);
+  const encoder = new TextEncoder();
+  const bytes = encoder.encode(message);
+  const limit = 4 * 1024;
+  if (bytes.length <= limit) return { type: "error", message };
+
+  // 在 Desktop 通知上限内保留命令和末尾的诊断信息。
+  // Keep the command and final diagnostics within the Desktop notification limit.
+  const separator = "\n…\n";
+  const headBytes = 1024;
+  const tailBytes = limit - headBytes - encoder.encode(separator).length;
+  const decoder = new TextDecoder();
+  const head = decoder.decode(bytes.subarray(0, headBytes)).replace(/\uFFFD$/u, "");
+  const tail = decoder.decode(bytes.subarray(-tailBytes)).replace(/^\uFFFD+/u, "");
+  return { type: "error", message: head + separator + tail };
+}
+
 /**
  * 渲染出错时显示错误而不是空白页，下一次打开请求时重试。Shows the error instead of a blank page when rendering fails, and
  * retries on the next open request.

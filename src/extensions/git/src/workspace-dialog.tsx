@@ -18,7 +18,7 @@ import { readProxyUrl } from "./proxy-settings";
 import { broadcastRefsChanged } from "./refs-events";
 import { loadLocalBranches } from "./repository-refs";
 import { Spinner } from "./ui";
-import { errorMessage } from "./view";
+import { errorMessage, errorNotification } from "./view";
 import { FileActionDialog, type FileAction } from "./file-actions";
 import { HistoryActionDialog, type HistoryAction } from "./history-actions";
 import { ReferenceDialog, RemoteDialog, type ReferenceAction } from "./reference-actions";
@@ -90,7 +90,7 @@ export function GitWorkspaceDialog({
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
-        api.ui.notify({ type: "error", message: errorMessage(error) });
+        api.ui.notify(errorNotification(error));
         handleResult(null);
       },
     );
@@ -113,8 +113,7 @@ export function GitDialogContent({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const completed = useRef<GitDialogResult | null>(null);
-  const notifyError = (caught: unknown) =>
-    api.ui.notify({ type: "error", message: errorMessage(caught) });
+  const notifyError = (caught: unknown) => api.ui.notify(errorNotification(caught));
   const cancel = () => onClose(null);
   const [branches, setBranches] = useState<RepositoryBranchList>();
   const repository =

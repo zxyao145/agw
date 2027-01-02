@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
-import { errorMessage } from "../view";
+import { errorNotification } from "../view";
 import { IconButton } from "./index";
 
 export type WorkspaceMenuAction = Omit<Extract<WorkspaceMenuItem, { kind: "action" }>, "kind"> & {
@@ -59,8 +59,7 @@ export function useWorkspaceMenu(api: ExtensionApi) {
         }
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted)
-          api.ui.notify({ type: "error", message: errorMessage(error) });
+        if (!controller.signal.aborted) api.ui.notify(errorNotification(error));
       })
       .finally(() => {
         if (current.current !== controller) return;

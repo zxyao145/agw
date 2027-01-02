@@ -1144,7 +1144,14 @@ export class ExtensionBridgeBroker {
         connection.settingsWrites.delete(result);
       }
     }
-    return handler(connection, (params ?? {}) as never, signal);
+    try {
+      return await handler(connection, (params ?? {}) as never, signal);
+    } catch (error) {
+      if (method.startsWith("repositories.") || method === "ui.showRepositoryChangeMenu") {
+        throw toExtensionServerError(error);
+      }
+      throw error;
+    }
   }
 
   private createHandlers(): Record<string, RequestHandler> {
@@ -1295,11 +1302,6 @@ export class ExtensionBridgeBroker {
                     signal: contextSignal,
                   });
                   return repositoryRpcResult(operation, result);
-                } catch (error) {
-                  if (["checkout", "switch", "restore"].includes(operation)) {
-                    throw toExtensionServerError(error);
-                  }
-                  throw error;
                 } finally {
                   if (operation !== "generate-commit-message")
                     this.repositories.invalidate(

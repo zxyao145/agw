@@ -96,11 +96,11 @@ const FRENCH =
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const crlf = (text: string) => text.replaceAll("\n", "\r\n");
 
-function failure(status: number, code: number, title: string) {
+function failure(status: number, code: number, title: string, detail?: string) {
   return rawApiResponse({
     status,
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code, title }),
+    body: JSON.stringify({ code, title, detail }),
   });
 }
 
@@ -481,6 +481,45 @@ test("repository checkout reports the conflicting file across the extension brid
       name: "main",
       remote: false,
     }),
+    { code: "4090025", message },
+  );
+});
+
+test("repository commits preserve multiline hook errors across the extension bridge", async () => {
+  const message =
+    "git commit failed: Checking formatting...\nsrc/app/layout.tsx\nFormat issues found.";
+  const { api } = await createHarness(["project.repositories"], {
+    routes: {
+      "POST /api/files/repositories/commit-changes": () => failure(409, 4090025, message),
+      "POST /api/files/repositories/commit-changes-with-options": () =>
+        failure(409, 4090025, message),
+    },
+  });
+
+  const input = {
+    projectId: PROJECT,
+    repository: "alpha",
+    branch: "main",
+    message: "Update files",
+  };
+  const expected = { code: "4090025", message };
+  await assert.rejects(api.repositories.commitChanges(input), expected);
+  await assert.rejects(
+    api.repositories.commitChangesWithOptions({ ...input, amend: true, noVerify: false }),
+    expected,
+  );
+});
+
+test("repository reads report the Server detail and error code", async () => {
+  const message = "git log failed: fatal: bad revision 'missing'";
+  const { api } = await createHarness(["project.repositories"], {
+    routes: {
+      "GET /api/files/repositories/log": () => failure(409, 4090025, "Conflict", message),
+    },
+  });
+
+  await assert.rejects(
+    api.repositories.log({ projectId: PROJECT, repository: "alpha", ref: "missing", limit: 10 }),
     { code: "4090025", message },
   );
 });

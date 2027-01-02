@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readProxyUrl } from "./proxy-settings";
 import { broadcastRefsChanged } from "./refs-events";
 import type { RefPickerGroup } from "./ui";
-import { errorMessage, useViewVisible } from "./view";
+import { errorMessage, errorNotification, useViewVisible } from "./view";
 import type { GitDialogRequest, GitDialogResult } from "./workspace-dialog";
 
 export function useRepositoryWatch(
@@ -148,7 +148,7 @@ export function useRemoteBranch(
         if (active && branch) setMatch({ branches, branch });
       },
       (caught) => {
-        if (active) api.ui.notify({ type: "error", message: errorMessage(caught) });
+        if (active) api.ui.notify(errorNotification(caught));
       },
     );
     return () => {

@@ -1,4 +1,4 @@
-import { errorMessage, startView } from "./view";
+import { errorNotification, startView } from "./view";
 import { GitDialogContent, type GitDialogRequest } from "./workspace-dialog";
 import "./ui/styles.css";
 
@@ -10,7 +10,7 @@ startView(({ api, project, request }) => (
     onClose={(result) => {
       void api.ui
         .closeWorkspaceDialog(result)
-        .catch((error: unknown) => api.ui.notify({ type: "error", message: errorMessage(error) }));
+        .catch((error: unknown) => api.ui.notify(errorNotification(error)));
     }}
   />
 ));

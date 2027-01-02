@@ -55,7 +55,7 @@ import {
 } from "./git/changes-tree";
 import { CHANGE_STATUS_LETTERS, ChangesTree } from "./ui/changes-tree";
 import { FileTree } from "./ui/file-tree";
-import { errorMessage, startView } from "./view";
+import { errorMessage, errorNotification, startView } from "./view";
 import { broadcastRefsChanged, listenForRefsChanged } from "./refs-events";
 import {
   fetchRepositoryRefs,
@@ -459,7 +459,7 @@ function RepositorySidebar({
 
   const notifyOperationError = useCallback(
     (caught: unknown) => {
-      if (active.current) api.ui.notify({ type: "error", message: errorMessage(caught) });
+      if (active.current) api.ui.notify(errorNotification(caught));
     },
     [api],
   );
