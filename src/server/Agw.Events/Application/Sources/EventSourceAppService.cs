@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agw.Auth.Contracts;
 using Agw.Events.Application.Persistence;
 using Agw.Events.Configuration;
@@ -484,12 +485,20 @@ public sealed class EventSourceAppService
                     System.Xml.XmlConvert.ToTimeSpan(poll.Interval)
                 );
             case EventSourceKind.Timer:
-                _ = EventSourceConfigParser.ParseTimer(config);
+                var timer = EventSourceConfigParser.ParseTimer(config);
                 if (secretJson is not null)
                 {
                     throw new AgwException(ErrorCodes.InvalidParam, "Timer sources do not accept a secret.");
                 }
-                return new SourceConfiguration(config.GetRawText(), null);
+                if (timer.At is null && timer.Event.Time is null)
+                    return new SourceConfiguration(config.GetRawText(), null);
+
+                var normalized = JsonObject.Create(config, new JsonNodeOptions { PropertyNameCaseInsensitive = true })!;
+                if (timer.At is { } at)
+                    normalized["at"] = at.ToUniversalTime();
+                if (timer.Event.Time is { } time)
+                    normalized["event"]!["time"] = time.ToUniversalTime();
+                return new SourceConfiguration(normalized.ToJsonString(), null);
             case EventSourceKind.Provider:
                 if (secretJson is not null)
                 {

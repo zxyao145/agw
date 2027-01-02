@@ -167,6 +167,7 @@ public partial class AgwDbContext
         base.OnModelCreating(modelBuilder);
         ConfigureVersion7GuidKeys(modelBuilder);
         ConfigureProviderSpecificColumnTypes(modelBuilder);
+        ConfigureUtcTimestamps(modelBuilder);
         if (Database.IsNpgsql())
         {
             modelBuilder.Entity<AuthExternalIdentity>().Property(identity => identity.Issuer).UseCollation("C");
@@ -308,6 +309,24 @@ public partial class AgwDbContext
                 .Property(turn => turn.UsageSettlesAt)
                 .HasConversion(new DateTimeOffsetToBinaryConverter());
             ConfigureUtcTimestampColumns(modelBuilder);
+        }
+    }
+
+    private static void ConfigureUtcTimestamps(ModelBuilder modelBuilder)
+    {
+        var utc = new ValueConverter<DateTimeOffset, DateTimeOffset>(
+            value => value.ToUniversalTime(),
+            value => value.ToUniversalTime()
+        );
+        foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetProperties()))
+        {
+            if ((Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType) != typeof(DateTimeOffset))
+                continue;
+
+            // 沿用已有的存储格式。Keep the existing storage encoding.
+            var encoding = property.GetValueConverter();
+            if (encoding is null or DateTimeOffsetToBinaryConverter)
+                property.SetValueConverter(utc.ComposeWith(encoding));
         }
     }
 

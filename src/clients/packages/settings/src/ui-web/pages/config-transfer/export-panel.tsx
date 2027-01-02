@@ -4,7 +4,7 @@ import * as React from "react";
 import { Download } from "lucide-react";
 
 import { apiPost, apiPostBlob, getApiErrorMessage } from "@agw/api";
-import { Button, Checkbox, Input, Label } from "@agw/components";
+import { Button, Checkbox, formatLocalDateExact, Input, Label } from "@agw/components";
 
 import {
   exportKey,
@@ -88,7 +88,7 @@ export function ExportPanel() {
         },
       });
       if (blob.type.includes("json")) throw new Error("The server did not return a YAML file.");
-      const date = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+      const date = formatLocalDateExact(new Date()).replaceAll("-", "");
       saveTransferFile(blob, `agw-config-${date}.yaml`);
       setReviewing(false);
     } catch (caught) {

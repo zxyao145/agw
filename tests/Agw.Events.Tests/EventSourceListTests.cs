@@ -14,6 +14,48 @@ namespace Agw.Events.Application.Sources;
 public sealed class EventSourceListTests
 {
     [Fact]
+    public async Task CreateAsync_TimerWithOffsets_StoresUtcInstantsAndPreservesScheduleZone()
+    {
+        await using var host = await ModuleCompositionTestHost.CreateAsync();
+        using var user = PushUser("owner");
+        await using var scope = host.Services.CreateAsyncScope();
+        var at = new DateTimeOffset(2030, 1, 1, 0, 30, 0, TimeSpan.FromHours(8));
+        var request = TimerSource("timer.local") with
+        {
+            Config = JsonSerializer.SerializeToElement(
+                new
+                {
+                    kind = "Once",
+                    at,
+                    timeZone = "Asia/Singapore",
+                    @event = new
+                    {
+                        type = "demo.timer",
+                        time = at.ToOffset(TimeSpan.FromHours(-5)),
+                        data = new { at = "2030-01-01T00:30:00+08:00" },
+                    },
+                }
+            ),
+        };
+        var token = TestContext.Current.CancellationToken;
+        var result = await scope
+            .ServiceProvider.GetRequiredService<EventSourceAppService>()
+            .CreateAsync(request, token);
+        var db = scope.ServiceProvider.GetRequiredService<AgwDbContext>();
+        db.ChangeTracker.Clear();
+        var source = await db.EventSources.FindAsync([result.Id], token);
+        Assert.NotNull(source);
+        using var config = JsonDocument.Parse(source.ConfigJson);
+        var timer = config.RootElement;
+        var utc = at.ToUniversalTime();
+        Assert.True(utc.EqualsExact(timer.GetProperty("at").GetDateTimeOffset()));
+        var template = timer.GetProperty("event");
+        Assert.True(utc.EqualsExact(template.GetProperty("time").GetDateTimeOffset()));
+        Assert.Equal("2030-01-01T00:30:00+08:00", template.GetProperty("data").GetProperty("at").GetString());
+        Assert.Equal("Asia/Singapore", timer.GetProperty("timeZone").GetString());
+    }
+
+    [Fact]
     public async Task CreateAsync_NameUsedByActiveSource_ThrowsNameConflict()
     {
         await using var host = await ModuleCompositionTestHost.CreateAsync();

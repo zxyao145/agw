@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildCreateTaskJobRequest, createQuickTaskAt } from "./project-details";
+import {
+  buildCreateTaskJobRequest,
+  createDefaultTaskJobName,
+  createQuickTaskAt,
+} from "./project-details";
+
+test("default task names use the local calendar date on both sides of midnight", () => {
+  assert.equal(createDefaultTaskJobName(new Date(2027, 0, 1, 0, 5), 7), "Job-20270101-0007");
+  assert.equal(createDefaultTaskJobName(new Date(2026, 11, 31, 23, 55), 7), "Job-20261231-0007");
+});
 
 test("buildCreateTaskJobRequest builds a one-time job", () => {
   const now = new Date("2026-11-12T08:00:00Z");

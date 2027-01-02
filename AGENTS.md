@@ -101,6 +101,12 @@ This local update can be overwritten when Desktop revalidates the cache. Desktop
 - `EntityCreatorInterceptor`, `EntityModifierInterceptor`, and `EntitySoftDeleteInterceptor` handle audit stamping (`CreateBy`/`CreateTime`/`UpdateBy`/`UpdateTime`), keep `CreateBy` immutable, and validate ownership.
 - Raw persistence access per file is tracked in an exact inventory (`RawPersistenceInventoryTests`, `ModuleSource_RawPersistenceAccessMatchesExactInventory`). Changing that access means updating the inventory to match exactly. Do not grow legacy allowlists.
 
+### Time zones
+
+- Store every instant in UTC in SQLite and PostgreSQL, including timestamps in application-managed JSON. Normalize offsets on write and preserve the instant. Use `DateTimeOffset` and `TimeProvider.GetUtcNow()` on the server.
+- Exchange timestamps as RFC 3339 strings with `Z` or an explicit offset. Web, Desktop, and Mobile display instants and group them by date in the user's browser or device time zone. Convert local date and time input to an instant before sending it.
+- Do not convert date-only values or durations between time zones. Calculate recurring schedules in their configured time zone and display each occurrence in the user's time zone.
+
 ### User isolation
 
 - Business, configuration, and execution roots are owned by immutable `CreateBy` (or an existing `UserId`). Children inherit ownership from their root. Foreign IDs return the same NotFound/InvalidParam as nonexistent ones.
@@ -203,7 +209,7 @@ shadcn/ui defaults (`p-6`, `h-10`, `gap-4`) are too spacious for dense apps. Alw
 
 ## Conventions
 
-- C#: follow `docs/human/2.csharp-coding-rules.md`. Highlights: `DateTimeOffset` and `TimeProvider` only, never `DateTime`. API timestamps are RFC 3339 with `Z` or an offset, and clients localize them. `IHttpClientFactory`, never `new HttpClient()`. Structured log templates with semantic placeholders, never interpolation. No `#region`. No empty `catch`. Existing server code uses explicit constructors, and Behaviors must.
+- C#: follow `docs/human/2.csharp-coding-rules.md`. Highlights: follow the time zone rules above and never use `DateTime`. `IHttpClientFactory`, never `new HttpClient()`. Structured log templates with semantic placeholders, never interpolation. No `#region`. No empty `catch`. Existing server code uses explicit constructors, and Behaviors must.
 - Do not reformat code you are not changing. CSharpier (`printWidth` 120) and the hooks handle formatting.
 - Tests mirror production namespaces, are named `Method_Condition_ExpectedResult`, and use real implementations. The repository has no mocking library. Tests must not reimplement business logic. `tests/TestTimeProvider.cs` is linked into every test project.
 - Configuration: `src/server/Agw.Host/appsettings.json` with standard ASP.NET precedence. `AgwDataDir` defaults to `~/Library/Application Support/Agw` on macOS, `~/.local/share/agw` on Linux, and `%LOCALAPPDATA%\Agw` on Windows; `AgwLogDir` defaults to `<AgwDataDir>/logs`. Default-path startup migrates existing `~/agw` data after checking for an active Server and a conflicting destination. Explicit data roots retain their configured locations. Unattended first run uses `Setup__AdminPassword`. Auth and initialization state lives in the global `auth` group of the Settings-owned `setting` table. Secrets come from environment variables or user secrets, never from appsettings or frontend env files.

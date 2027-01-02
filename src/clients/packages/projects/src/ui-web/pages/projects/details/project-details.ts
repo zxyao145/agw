@@ -1,4 +1,5 @@
 import { parseTargetValue } from "@agw/api";
+import { formatLocalDateExact } from "@agw/components/date-time";
 
 export type ProjectDetails = {
   id: string;
@@ -39,24 +40,11 @@ function normalizeProjectText(value?: string | null): string {
   return trimmedValue && trimmedValue.length > 0 ? trimmedValue : "-";
 }
 
-function padNumber(value: number, length = 2): string {
-  return String(value).padStart(length, "0");
-}
-
 export function createDefaultTaskJobName(now = new Date(), randomNumber?: number): string {
   const safeRandomNumber = randomNumber ?? Math.floor(Math.random() * 10_000);
-  const randomSuffix = padNumber(Math.max(0, safeRandomNumber) % 10_000, 4);
-
-  const year = now.getUTCFullYear();
-  const month = padNumber(now.getUTCMonth() + 1);
-  const day = padNumber(now.getUTCDate());
-
-  // const hour = padNumber(now.getUTCHours());
-  // const minute = padNumber(now.getUTCMinutes());
-  // const second = padNumber(now.getUTCSeconds());
-  // return `Job-${year}${month}${day}-${hour}${minute}${second}-${randomSuffix}`;
-
-  return `Job-${year}${month}${day}-${randomSuffix}`;
+  const randomSuffix = String(Math.max(0, safeRandomNumber) % 10_000).padStart(4, "0");
+  const date = formatLocalDateExact(now).replaceAll("-", "");
+  return `Job-${date}-${randomSuffix}`;
 }
 
 export function createQuickTaskAt(now = new Date()): string {

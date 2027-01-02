@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Button, ResizablePanel } from "@agw/components";
+import { Button, formatLocalDateTime, ResizablePanel } from "@agw/components";
 import { Check, ChevronDown, ChevronUp, CircleAlert, Play, Plus } from "lucide-react";
 
 import type { AgentflowProblem, AgentflowRevisionDto } from "../../../../types/agentflow";
@@ -192,7 +192,9 @@ export function AgentflowBottomPanel(props: AgentflowBottomPanelProps) {
             props.revisions.map((item) => (
               <div key={item.revision} className="flex items-center gap-3 text-sm">
                 <span className="font-medium">v{item.revision}</span>
-                <span className="flex-1 text-xs text-muted-foreground">{item.createTime}</span>
+                <span className="flex-1 text-xs text-muted-foreground tabular-nums">
+                  {formatLocalDateTime(item.createTime)}
+                </span>
                 {item.revision === props.publishedRevision ? (
                   <span className="text-xs text-muted-foreground">Published</span>
                 ) : null}

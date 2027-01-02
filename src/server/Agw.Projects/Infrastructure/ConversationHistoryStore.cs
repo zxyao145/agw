@@ -564,8 +564,7 @@ public sealed partial class ConversationHistoryStore : IConversationHistoryStore
             throw new AgwException(ErrorCodes.InvalidParam);
         if (!Guid.TryParse(snapshot.Message.MessageId, out var messageId) || messageId != snapshot.MessageId)
             throw new AgwException(ErrorCodes.InvalidParam);
-        // 时间戳以 DateTimeOffset 值写出，负载中保持 RFC 3339 原文；在浅复制上补齐，捕获的消息保持不变。
-        // The timestamp is written as a DateTimeOffset value, keeping its RFC 3339 text in the payload; it is filled on a shallow copy so the captured message stays unchanged.
+        // 在浅复制上统一使用 UTC，保留原始消息。Normalize timestamps to UTC on a shallow copy.
         var message = MessageTimestampMetadata.EnsureCreatedAt(snapshot.Message.Clone(), snapshot.CreatedAt);
         var metadata = ProjectConversationChatHistoryMetadataFactory.FromMessage(message) ?? [];
         foreach (var (key, value) in snapshot.Metadata)

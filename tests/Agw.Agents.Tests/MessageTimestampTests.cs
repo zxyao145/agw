@@ -22,7 +22,7 @@ public sealed class MessageTimestampTests
         var clock = new TestClock(CreatedAt.AddMinutes(1));
         var input = new AgwUserInput
         {
-            CreatedAt = supplied ? CreatedAt : null,
+            CreatedAt = supplied ? CreatedAt.ToOffset(TimeSpan.FromHours(8)) : null,
             Contents = [new AgwTextContent { Content = "question" }],
         };
 
@@ -30,7 +30,7 @@ public sealed class MessageTimestampTests
         var message = AgwMessageUtil.CreateUserChatMessage(input, clock).ToAiMessage();
 
         // Assert
-        Assert.Equal(supplied ? CreatedAt : clock.GetUtcNow(), message!.CreatedAt);
+        Assert.True((supplied ? CreatedAt : clock.GetUtcNow()).EqualsExact(message!.CreatedAt!.Value));
     }
 
     [Fact]
@@ -42,7 +42,11 @@ public sealed class MessageTimestampTests
 
         // Act
         var first = projection.Append(
-            new ChatMessage(ChatRole.Assistant, "first ") { MessageId = "item", CreatedAt = CreatedAt }
+            new ChatMessage(ChatRole.Assistant, "first ")
+            {
+                MessageId = "item",
+                CreatedAt = CreatedAt.ToOffset(TimeSpan.FromHours(-5)),
+            }
         );
         clock.Now = CreatedAt.AddHours(1);
         var second = projection.Append(new ChatMessage(ChatRole.Assistant, "second") { MessageId = "item" });
@@ -51,8 +55,8 @@ public sealed class MessageTimestampTests
 
         // Assert
         Assert.Equal(first.MessageId, second.MessageId);
-        Assert.Equal(CreatedAt, second.CreatedAt);
-        Assert.Equal(CreatedAt, restored.ToAiMessage()!.CreatedAt);
+        Assert.True(CreatedAt.EqualsExact(second.CreatedAt!.Value));
+        Assert.True(CreatedAt.EqualsExact(restored.ToAiMessage()!.CreatedAt!.Value));
         Assert.Equal(CreatedAt, MessageTimestampMetadata.GetCreatedAt(restored.AdditionalProperties));
         Assert.Equal("first second", restored.Text);
     }

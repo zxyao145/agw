@@ -41,7 +41,7 @@ public static class MessageTimestampMetadata
 
     public static ChatMessage EnsureCreatedAt(ChatMessage message, DateTimeOffset fallback)
     {
-        var timestamp = GetCreatedAt(message.AdditionalProperties) ?? message.CreatedAt ?? fallback;
+        var timestamp = (GetCreatedAt(message.AdditionalProperties) ?? message.CreatedAt ?? fallback).ToUniversalTime();
         message.CreatedAt = timestamp;
         message.AdditionalProperties = WithCreatedAt(message.AdditionalProperties, timestamp);
         return message;
