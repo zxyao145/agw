@@ -51,15 +51,18 @@ public sealed class RepositoryHistory : IRepositoryHistory
         if (query.Exact && (string.IsNullOrEmpty(query.Query) || query.Query.Any(char.IsControl)))
             throw new AgwException(ErrorCodes.InvalidParam, "A branch name is required for an exact match.");
 
-        // 先按名称分页，只读取当前页的提交和上游状态。
-        // Page by name before reading commit and upstream details for the selected refs.
         var searchSubjects = query.SearchSubjects && !query.Exact && !string.IsNullOrEmpty(query.Query);
         var suffix = query.Exact ? query.Query : "";
         var remotes = GitRefs.RemoteReferencePrefix + suffix;
         string[] patterns = query.RemoteOnly ? [remotes] : [GitRefs.LocalReferencePrefix + suffix, remotes];
         var names = git.RunCheckedAsync(
             main,
-            ["for-each-ref", searchSubjects ? "--format=%(refname)%00%(subject)" : "--format=%(refname)", .. patterns],
+            [
+                "for-each-ref",
+                "--sort=-committerdate",
+                searchSubjects ? "--format=%(refname)%00%(subject)" : "--format=%(refname)",
+                .. patterns,
+            ],
             ct
         );
         var checkouts = query.RemoteOnly
@@ -135,10 +138,10 @@ public sealed class RepositoryHistory : IRepositoryHistory
                 : 2;
             candidates.Add((branchName, order));
         }
+        // 稳定排序保留各组内 Git 返回的提交时间顺序。
+        // Stable sorting preserves Git's committer date order within each group.
         var page = candidates
             .OrderBy(item => item.Order)
-            .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.Name, StringComparer.Ordinal)
             .Skip(query.Skip)
             .Take(query.Limit)
             .Select(item =>

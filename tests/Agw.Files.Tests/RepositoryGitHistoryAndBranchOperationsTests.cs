@@ -9,6 +9,33 @@ public sealed class RepositoryGitHistoryAndBranchOperationsTests
     public static bool IsUnix => !OperatingSystem.IsWindows();
 
     [Fact]
+    public async Task ListBranchesAsync_DifferentCommitterDates_OrdersEachGroupNewestFirstBeforePaging()
+    {
+        using var repository = CreateRepository();
+        var history = CreateServices().History;
+        var name = RepositoryName(repository);
+        repository.Git("branch", "alpha");
+        repository.Git("update-ref", "refs/remotes/origin/alpha", Head(repository));
+
+        // Git 的提交时间精度为秒。
+        // Git stores commit timestamps in whole seconds.
+        await Task.Delay(TimeSpan.FromSeconds(1), Token);
+        repository.Git("commit", "--allow-empty", "--date=2000-01-01T00:00:00Z", "-m", "Recent commit");
+        repository.Git("branch", "zulu");
+        repository.Git("update-ref", "refs/remotes/origin/zulu", Head(repository));
+
+        var first = await history.ListBranchesAsync(repository.Path, name, Token, new(Limit: 2));
+        var second = await history.ListBranchesAsync(repository.Path, name, Token, new(Skip: 2, Limit: 2));
+        var last = await history.ListBranchesAsync(repository.Path, name, Token, new(Skip: 4, Limit: 2));
+
+        Assert.Equal(["main", "zulu"], first.Local.Select(branch => branch.Name));
+        Assert.Equal("alpha", Assert.Single(second.Local).Name);
+        Assert.Equal("origin/zulu", Assert.Single(second.Remote).Name);
+        Assert.Equal("origin/alpha", Assert.Single(last.Remote).Name);
+        Assert.False(last.HasMore);
+    }
+
+    [Fact]
     public async Task ListBranchesAsync_MultiplePages_PreservesOrderSelectionAndSearch()
     {
         using var repository = CreateRepository();
